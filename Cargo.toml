@@ -1,0 +1,40 @@
+[package]
+name = "rstudio"
+version = "0.1.0"
+edition = "2021"
+description = "Rust Studio - native Android IDE in Rust."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "rstudio"
+path = "src/lib.rs"
+
+# The tested build-and-deploy CLI. Kept as-is; the GUI drives it as a child.
+[[bin]]
+name = "rstudio"
+path = "src/main.rs"
+
+# Test-only stand-in for adb.exe.
+[[bin]]
+name = "fake-adb"
+path = "src/bin/fake_adb.rs"
+
+# The native window.
+[[bin]]
+name = "rust-studio"
+path = "src/bin/rust_studio.rs"
+
+[dependencies]
+serde_json = "1.0.154"
+egui = "0.38"
+eframe = { version = "0.38", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+
+rfd = "0.15"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe"] }

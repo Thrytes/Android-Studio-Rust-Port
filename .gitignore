@@ -1,0 +1,13 @@
+# Rust build artifacts
+/target/
+
+# Freebuff local state
+/.freebuff/
+
+# Gradle/Android fixture build artifacts
+.gradle/
+build/
+.idea/
+local.properties
+*.apk
+*.aab
