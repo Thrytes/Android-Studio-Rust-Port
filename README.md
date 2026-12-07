@@ -1,0 +1,110 @@
+# Rust Studio
+
+A native Android IDE written in Rust, with a GUI built on [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/eframe). The window is laid out like Android Studio: toolbar, tool-window rail, Project pane, tabbed editor, Structure tool window, Build output, and a device/logcat strip.
+
+Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`, and that is the path the test suite exercises.
+
+![Rust Studio editing a project](docs/re/02-rust-studio-editing.png)
+
+## Features
+
+- **Welcome / open / new project** - no-argument launch opens Welcome; the New Project wizard generates an empty-activity Android app (layout, manifest, Gradle wrapper).
+- **Code editor** - tabs, recent files, syntax highlighting, per-document undo/redo, line commands, scroll-aware gutter.
+- **Project sync through the project's own Gradle wrapper** - module discovery, build variants, local resource resolution that follows the active variant, and the Android view tree with jump-to-declaration.
+- **Structure tool window** - line-oriented file outline, no compiler front end required.
+- **Find in Files** - project-wide text search on a worker thread, using open editor buffers instead of stale disk contents.
+- **Build and run** - `rstudio run` builds one variant with the project wrapper, resolves the APK and application ID from AGP's `output-metadata.json`, then installs and launches it through ADB. Any failed step stops the chain.
+- **Devices and logcat** - device listing and log streaming through the SDK's `adb.exe`.
+- **UTF-8-safe output** - build tools and logcat print localized text in the console code page; output reading survives undecodable bytes.
+
+## Requirements
+
+- Windows 10/11 (the CLI integration is written against `gradlew.bat` / `adb.exe`; the GUI crates are cross-platform but other platforms are untested).
+- Rust toolchain - developed with `rustc`/`cargo` 1.99.1, edition 2021.
+- For real Android builds/tests only: a JDK, Android SDK (`ANDROID_HOME` or `LOCALAPPDATA`), and a warm Gradle cache.
+
+## Build
+
+```powershell
+cargo build            # debug
+cargo build --release  # release
+```
+
+Or run `RustStudio.bat` (Windows): builds release, refuses to start if the window is already running, then launches the GUI. Pass a project folder to open it directly: `RustStudio.bat "D:\path\to\project"`.
+
+## Run
+
+GUI:
+
+```powershell
+cargo run --bin rust-studio
+cargo run --bin rust-studio -- --open "D:\path\to\project" --sync
+```
+
+CLI build-and-launch:
+
+```powershell
+cargo run --bin rstudio -- run --project "D:\path\to\project" --task :app:assembleFreeDebug [--device SERIAL] [--adb PATH] [--module-dir DIR]
+```
+
+`--help` on either binary prints the full option list.
+
+## Tests
+
+Fast suite (stub Gradle wrapper and `fake-adb`, headless GUI via `egui_kittest`, subprocess UTF-8 handling):
+
+```powershell
+cargo test
+```
+
+Real-Gradle tests are `#[ignore]`d by default because they need the Android SDK, a JDK and a warm Gradle cache. Run them explicitly:
+
+```powershell
+cargo test --test real_build    -- --ignored --nocapture
+cargo test --test real_sync     -- --ignored --nocapture
+cargo test --test real_variants -- --ignored --nocapture
+cargo test --test real_new_project -- --ignored --nocapture
+cargo test --test gui_real_run  -- --ignored --nocapture
+```
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `src/gui.rs` | The egui window and widget tree. |
+| `src/studio.rs` | State and behaviour behind the window, free of egui types so it can be tested headlessly. |
+| `src/sync.rs` | Gradle-wrapper project discovery. |
+| `src/resources.rs` | Variant-aware local Android resource resolution. |
+| `src/main.rs` | The `rstudio run` CLI: build -> resolve APK -> deploy. |
+| `src/bin/rust_studio.rs` | The native window binary (`rust-studio`). |
+| `src/bin/fake_adb.rs`, `src/bin/fake_gradle.rs` | Test stand-ins for ADB and a build tool. |
+| `tests/` | Integration tests: fast CLI/GUI/subprocess tests and ignored real-Gradle proofs. |
+| `fixtures/demo-app` | Two-flavor Android fixture app (Free/Pro) with distinct application IDs and labels. |
+| `fixtures/modules-app`, `fixtures/variants-app` | Multi-module and variant-resolution fixtures. |
+| `docs/re/` | Day-by-day reverse-engineering and implementation notes with screenshots. |
+
+## Repository and pushing
+
+- Remote: `https://github.com/Thrytes/Android-Studio-Rust-Port.git`
+- Default branch: `main`, tracking `origin/main`
+- History: linear, one commit per working session; messages describe the slice that landed.
+
+```powershell
+git fetch origin
+git rebase origin/main
+git add -A
+git commit -m "Describe the change"
+git push origin main
+```
+
+Authentication is machine-local (Git Credential Manager / GitHub CLI). Do not commit tokens. Check access with `gh auth status` before pushing; the repo lives under the `Thrytes` account.
+
+Never commit `target/`, `.freebuff/`, or fixture build output (`build/`, `.gradle/`, `.idea/`, APKs) - `.gitignore` covers these.
+
+## Agent handoff
+
+If you are an AI agent picking this repo up, read [`AGENTS.md`](AGENTS.md) first. It records the current state, exact commands, conventions, and the push procedure.
+
+## License
+
+MIT OR Apache-2.0, as declared in `Cargo.toml`.
