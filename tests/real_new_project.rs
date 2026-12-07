@@ -1,0 +1,157 @@
+//! End-to-end proof of the New Project path with a real Gradle build.
+//!
+//! Ignored by default: needs the Android SDK and a warm Gradle cache. It
+//! generates a project through the wizard model, syncs it, edits the greeting
+//! and runs the selected configuration. With no device attached, deployment is
+//! expected to stop after a successful build; the APK and application ID are
+//! then checked directly.
+
+#![cfg(windows)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use rstudio::studio::{RunPhase, Studio, SyncState};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "rstudio-e2e-{}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst),
+        name
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn pump(studio: &mut Studio, timeout: Duration, mut done: impl FnMut(&Studio) -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        studio.poll();
+        studio.poll_sync();
+        if done(studio) {
+            return true;
+        }
+        sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+#[test]
+#[ignore = "needs Android SDK + Gradle cache; run with --ignored"]
+fn create_sync_edit_and_build_a_fresh_app() {
+    let root = scratch("fresh");
+    let mut studio = Studio::new(PathBuf::from(env!("CARGO_BIN_EXE_rstudio")));
+    studio.restore_session = false;
+    studio.start_new_project();
+    {
+        let wizard = studio.new_project.as_mut().unwrap();
+        wizard.app_name = "Fresh & App".into();
+        wizard.package = "com.example.fresh".into();
+        wizard.location = root.display().to_string();
+    }
+
+    let project = studio.finish_new_project().expect("generation should succeed");
+    assert!(project.is_dir());
+    assert!(
+        matches!(studio.sync, SyncState::Never),
+        "Finish must not block on sync"
+    );
+
+    // The IDE starts discovery on a worker thread and keeps polling.
+    studio.start_sync();
+    assert!(
+        matches!(studio.sync, SyncState::Running { .. }),
+        "sync should start immediately"
+    );
+    assert!(
+        pump(&mut studio, Duration::from_secs(240), |s| {
+            !matches!(s.sync, SyncState::Running { .. })
+        }),
+        "sync did not finish"
+    );
+    match &studio.sync {
+        SyncState::Ready { model, .. } => {
+            assert_eq!(model.variants.len(), 2, "debug + release");
+            assert!(model.variants.iter().any(|v| v.name == "debug"));
+        }
+        other => panic!("sync failed: {other:?}"),
+    }
+    assert_eq!(
+        studio.task_label(),
+        "app · debug",
+        "the fresh module should be the selected configuration"
+    );
+    assert_eq!(studio.task().unwrap(), ":app:assembleDebug");
+
+    // Change the visible greeting in the generated strings.xml.
+    let strings = project.join("app/src/main/res/values/strings.xml");
+    studio.request_file(&strings);
+    let original = studio.doc().unwrap().text.clone();
+    let edited = original.replace(
+        "Hello from Fresh &amp; App!",
+        "Hello from the edited greeting!",
+    );
+    assert_ne!(original, edited, "the generated greeting was not found");
+    studio.doc_mut().unwrap().text = edited.clone();
+    studio.save_active().expect("the edited greeting should save");
+    assert_eq!(fs::read_to_string(&strings).unwrap(), edited);
+
+    // Run the synced configuration. A real build must reach the APK.
+    studio.run_active().expect("run should start");
+    assert!(
+        pump(&mut studio, Duration::from_secs(300), |s| !s.is_running()),
+        "the build did not finish"
+    );
+
+    let run = studio.run.as_ref().expect("run state");
+    let log: String = run.log.iter().cloned().collect::<Vec<_>>().join("\n");
+    assert!(
+        log.contains("BUILD SUCCESSFUL"),
+        "expected a successful real build:\n{log}"
+    );
+    assert!(
+        log.contains("com.example.fresh"),
+        "the run should identify the generated application ID:\n{log}"
+    );
+
+    let apk = project.join("app/build/outputs/apk/debug/app-debug.apk");
+    assert!(apk.is_file(), "the debug APK was not produced at {}", apk.display());
+
+    // The APK metadata is the authority on the artifact and application ID.
+    let task_ref = rstudio::apk::validate_task(":app:assembleDebug").unwrap();
+    let info = rstudio::apk::resolve_with(
+        &project,
+        &task_ref,
+        Some(project.join("app").as_path()),
+    )
+    .expect("APK metadata should resolve from the real module directory");
+    assert_eq!(info.application_id, "com.example.fresh");
+
+    match run.phase {
+        RunPhase::Succeeded => {
+            // Only if a device was attached; then the greeting on screen is
+            // reported by the run log.
+            assert!(log.contains("result: OK"), "{log}");
+        }
+        RunPhase::Failed => {
+            assert!(
+                log.contains("no authorized device")
+                    || log.contains("no authorized devices")
+                    || log.contains("adb install failed"),
+                "expected only a deployment failure with no device:\n{log}"
+            );
+            assert!(!log.contains("result: OK"));
+        }
+        other => panic!("unexpected final phase {other:?}"),
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
+

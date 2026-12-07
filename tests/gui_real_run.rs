@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use rstudio::gui::{apply_theme, StudioApp};
-use rstudio::studio::{find_cli, RunPhase, Studio};
+use rstudio::studio::{find_cli, RunPhase, Studio, SyncState};
 
 fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
@@ -72,6 +72,22 @@ fn pump_until_finished(h: &mut Harness<'static, StudioApp>, timeout: Duration) -
     panic!("run did not finish within {timeout:?}");
 }
 
+fn pump_until_synced(h: &mut Harness<'static, StudioApp>, timeout: Duration) {
+    let start = Instant::now();
+    h.state_mut().studio.start_sync();
+    while start.elapsed() < timeout {
+        h.step();
+        if matches!(h.state().studio.sync, SyncState::Ready { .. }) {
+            return;
+        }
+        if let SyncState::Failed { message } = &h.state().studio.sync {
+            panic!("sync failed: {message}");
+        }
+        sleep(Duration::from_millis(50));
+    }
+    panic!("sync did not finish within {timeout:?}");
+}
+
 #[test]
 #[ignore = "needs Android SDK + Gradle cache; run with --ignored"]
 fn edit_save_and_run_through_the_window() {
@@ -85,6 +101,8 @@ fn edit_save_and_run_through_the_window() {
 
     let mut h = harness(work.clone());
     h.run();
+    // Discovery drives the toolbar: only synced variants are runnable.
+    pump_until_synced(&mut h, Duration::from_secs(180));
 
     // 1. Open the string resource from the Project tool window.
     h.get_by_label("strings.xml").click();
@@ -104,9 +122,9 @@ fn edit_save_and_run_through_the_window() {
 
     // 3. Choose Free Debug from the toolbar dropdown, then Run. Run must save
     //    first.
-    h.get_by_label("Free Debug").click();
+    h.get_by_label("app · freeDebug").click();
     h.run();
-    h.get_by_label("Free Debug  (:app:assembleFreeDebug)").click();
+    h.get_by_label("app · freeDebug  (:app:assembleFreeDebug)").click();
     h.run();
     h.get_by_label("Run").click();
     // The window shows a spinner and keeps repainting while the build runs, so
@@ -148,11 +166,11 @@ fn edit_save_and_run_through_the_window() {
     println!("--- first run finished with {:?} ---", run.phase);
 
     // 4. Switch variant through the toolbar dropdown and build the Pro flavor.
-    h.get_by_label("Free Debug").click();
+    h.get_by_label("app · freeDebug").click();
     h.run();
-    h.get_by_label("Pro Debug  (:app:assembleProDebug)").click();
+    h.get_by_label("app · proDebug  (:app:assembleProDebug)").click();
     h.run();
-    assert_eq!(h.state().studio.selected_config, 1);
+    assert_eq!(h.state().studio.task_label(), "app · proDebug");
     h.get_by_label("Run").click();
     h.step();
     pump_until_finished(&mut h, Duration::from_secs(240));

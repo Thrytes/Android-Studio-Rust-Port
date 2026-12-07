@@ -5,7 +5,7 @@
 //! to speak the ADB protocol here.
 
 use std::path::{Path, PathBuf};
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::Receiver;
 use std::thread;
@@ -396,18 +396,36 @@ impl LogcatStream {
         if let Some(stdout) = child.stdout.take() {
             let tx_out = tx.clone();
             thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if tx_out.send(line).is_err() {
-                        break;
+                for line in crate::lines::lossy_lines(BufReader::new(stdout)) {
+                    match line {
+                        Ok(line) => {
+                            if tx_out.send(line).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx_out
+                                .send(format!("[logcat] {}", crate::lines::stream_error(&e)));
+                            break;
+                        }
                     }
                 }
             });
         }
         if let Some(stderr) = child.stderr.take() {
             thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    if tx.send(line).is_err() {
-                        break;
+                for line in crate::lines::lossy_lines(BufReader::new(stderr)) {
+                    match line {
+                        Ok(line) => {
+                            if tx.send(line).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx
+                                .send(format!("[logcat] {}", crate::lines::stream_error(&e)));
+                            break;
+                        }
                     }
                 }
             });

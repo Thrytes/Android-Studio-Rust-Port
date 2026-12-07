@@ -4,9 +4,9 @@
 //! Order is deliberate: build -> identify output -> deploy. Any failure stops
 //! the chain, so a failed build never reaches `adb install` or `am start`.
 
-mod apk;
 mod build;
 
+use rstudio::apk;
 use rstudio::adb;
 use std::path::PathBuf;
 
@@ -14,12 +14,14 @@ const USAGE: &str = "\
 rstudio - Rust Studio (build-and-run slice)
 
 USAGE:
-    rstudio run --project <DIR> --task <GRADLE_TASK> [--device <SERIAL>] [--adb <PATH>]
+    rstudio run --project <DIR> --task <GRADLE_TASK> [--module-dir <DIR>]
+                 [--device <SERIAL>] [--adb <PATH>]
 
 OPTIONS:
     --project <DIR>     Android project root containing gradlew.bat and settings.gradle[.kts]
     --task <TASK>       Module-qualified assemble task, e.g. :app:assembleFreeDebug
     --device <SERIAL>   Required when more than one authorized device is attached
+    --module-dir <DIR>  Build output directory of the task's module (from project sync)
     --adb <PATH>        Override adb.exe (default: SDK from ANDROID_HOME/LOCALAPPDATA, then PATH)
 
 EXIT CODES:
@@ -31,6 +33,7 @@ EXIT CODES:
 struct Args {
     project: PathBuf,
     task: String,
+    module_dir: Option<PathBuf>,
     device: Option<String>,
     adb: Option<PathBuf>,
 }
@@ -38,6 +41,7 @@ struct Args {
 fn parse_args(raw: Vec<String>) -> Result<Args, String> {
     let mut project: Option<PathBuf> = None;
     let mut task: Option<String> = None;
+    let mut module_dir = None;
     let mut device = None;
     let mut adb = None;
 
@@ -51,6 +55,11 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
                 ))
             }
             "--task" | "-t" => task = Some(iter.next().ok_or("--task needs a task name")?),
+            "--module-dir" => {
+                module_dir = Some(PathBuf::from(
+                    iter.next().ok_or("--module-dir needs a path")?,
+                ))
+            }
             "--device" | "-d" => device = Some(iter.next().ok_or("--device needs a serial")?),
             "--adb" => adb = Some(PathBuf::from(iter.next().ok_or("--adb needs a path")?)),
             other => return Err(format!("unknown argument `{other}`")),
@@ -60,6 +69,7 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
     Ok(Args {
         project: project.ok_or("missing --project <DIR>")?,
         task: task.ok_or("missing --task <GRADLE_TASK>")?,
+        module_dir,
         device,
         adb,
     })
@@ -88,6 +98,21 @@ fn main() {
         std::process::exit(2);
     }
 
+    // Absolute from here on: the wrapper is spawned with the project as its
+    // working directory, so a relative path would otherwise be resolved twice
+    // (once here, once after the chdir). `absolute` keeps the path stable
+    // without resolving symlinks.
+    let project = match std::path::absolute(&args.project) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!(
+                "rstudio: could not resolve project directory {}: {e}",
+                args.project.display()
+            );
+            std::process::exit(2);
+        }
+    };
+
     // Validate the task before Gradle exists. An unsupported task must never
     // reach the wrapper: `clean` and friends delete build outputs on contact.
     let task_ref = match apk::validate_task(&args.task) {
@@ -99,7 +124,7 @@ fn main() {
         }
     };
 
-    if let Err(failure) = build::run(&args.project, &args.task) {
+    if let Err(failure) = build::run(&project, &args.task) {
         eprintln!();
         eprintln!("rstudio: {}", failure.reason);
         if !failure.tail.is_empty() {
@@ -115,7 +140,7 @@ fn main() {
     }
 
     // ---- identify the output from build metadata -------------------------
-    let info = match apk::resolve_validated(&args.project, &task_ref) {
+    let info = match apk::resolve_with(&project, &task_ref, args.module_dir.as_deref()) {
         Ok(info) => info,
         Err(message) => {
             eprintln!("rstudio: could not identify the APK: {message}");

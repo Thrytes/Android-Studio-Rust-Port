@@ -19,6 +19,11 @@ path = "src/main.rs"
 name = "fake-adb"
 path = "src/bin/fake_adb.rs"
 
+# Test-only stand-in for a build tool that prints invalid UTF-8.
+[[bin]]
+name = "fake-gradle"
+path = "src/bin/fake_gradle.rs"
+
 # The native window.
 [[bin]]
 name = "rust-studio"

@@ -6,7 +6,7 @@
 //! a shell string.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -25,40 +25,6 @@ impl std::fmt::Display for BuildFailure {
     }
 }
 
-/// Quote one argument for `cmd.exe /C`.
-fn cmd_arg(arg: &str) -> String {
-    if arg.is_empty() {
-        return "\"\"".to_string();
-    }
-    let needs_quotes = arg
-        .chars()
-        .any(|c| c.is_whitespace() || matches!(c, '&' | '|' | '<' | '>' | '^' | '(' | ')'));
-    if needs_quotes {
-        format!("\"{}\"", arg)
-    } else {
-        arg.to_string()
-    }
-}
-
-/// Build the command-line string for `cmd.exe /C`.
-///
-/// cmd strips the first and last quote of the line, so a quoted program path has
-/// to be wrapped once more: `cmd /C ""C:\a b\gradlew.bat" arg"`.
-fn cmd_line(program: &Path, args: &[String]) -> String {
-    let prog = program.to_string_lossy().to_string();
-    let mut line = String::new();
-    line.push('"');
-    line.push('"');
-    line.push_str(&prog);
-    line.push('"');
-    for arg in args {
-        line.push(' ');
-        line.push_str(&cmd_arg(arg));
-    }
-    line.push('"');
-    line
-}
-
 fn spawn_wrapper(
     project: &Path,
     gradlew: &Path,
@@ -68,9 +34,12 @@ fn spawn_wrapper(
 
     #[cfg(windows)]
     let mut cmd = {
-        use std::os::windows::process::CommandExt;
+        // Run `gradlew.bat` relative to the child's working directory (the
+        // project root). An absolute path would have to go through a cmd
+        // command line, where `&` in a folder name is a separator.
+        let _ = gradlew;
         let mut c = Command::new("cmd.exe");
-        c.arg("/C").raw_arg(cmd_line(gradlew, &args));
+        c.arg("/C").arg(".\\gradlew.bat").args(&args);
         c
     };
     #[cfg(not(windows))]
@@ -117,16 +86,36 @@ pub fn run(project: &Path, task: &str) -> Result<(), BuildFailure> {
     if let Some(out) = child.stdout.take() {
         let tx = tx.clone();
         readers.push(std::thread::spawn(move || {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
-                let _ = tx.send(line);
+            for line in rstudio::lines::lossy_lines(BufReader::new(out)) {
+                match line {
+                    Ok(line) => {
+                        if tx.send(line).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(format!("[rstudio] {}", rstudio::lines::stream_error(&e)));
+                        break;
+                    }
+                }
             }
         }));
     }
     if let Some(err) = child.stderr.take() {
         let tx = tx.clone();
         readers.push(std::thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                let _ = tx.send(line);
+            for line in rstudio::lines::lossy_lines(BufReader::new(err)) {
+                match line {
+                    Ok(line) => {
+                        if tx.send(line).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(format!("[rstudio] {}", rstudio::lines::stream_error(&e)));
+                        break;
+                    }
+                }
             }
         }));
     }

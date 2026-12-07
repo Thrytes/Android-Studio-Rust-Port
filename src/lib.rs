@@ -1,5 +1,13 @@
 pub mod adb;
+pub mod apk;
+pub mod findinfiles;
 pub mod gui;
 pub mod highlight;
+pub mod history;
+pub mod lines;
+pub mod newproject;
+pub mod resources;
+pub mod startup;
 pub mod studio;
 pub mod structure;
+pub mod sync;

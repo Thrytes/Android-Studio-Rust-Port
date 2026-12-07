@@ -3,13 +3,15 @@
 //! Free of egui types so the edit-save-run loop can be exercised headlessly. The
 //! GUI renders this state; every action the window offers lives here.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::thread;
+
+use crate::history::{Caret, EditHistory, EditKind};
 
 /// Directories that are generated or irrelevant and never shown in the tree.
 pub const SKIP_DIRS: &[&str] = &[
@@ -133,13 +135,244 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<FileNode>) {
     }
 }
 
+/// Build the Android view from the synced variant: manifests, packages and
+/// resource types. Files are the real files; groups are display-only.
+fn build_android_nodes(variant: &crate::sync::Variant) -> Vec<AndroidNode> {
+    let base = format!("android/{}", variant.module_path);
+    let mut out = vec![AndroidNode {
+        key: base.clone(),
+        label: variant.module_name.clone(),
+        depth: 0,
+        is_dir: true,
+        file: None,
+    }];
+
+    let manifests_key = format!("{base}/manifests");
+    out.push(AndroidNode {
+        key: manifests_key.clone(),
+        label: "manifests".into(),
+        depth: 1,
+        is_dir: true,
+        file: None,
+    });
+    for manifest in &variant.manifests {
+        if manifest.is_file() {
+            let label = manifest
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            out.push(AndroidNode {
+                key: format!("{manifests_key}/{label}"),
+                label,
+                depth: 2,
+                is_dir: false,
+                file: Some(manifest.clone()),
+            });
+        }
+    }
+
+    let java_key = format!("{base}/java");
+    out.push(AndroidNode {
+        key: java_key.clone(),
+        label: "java".into(),
+        depth: 1,
+        is_dir: true,
+        file: None,
+    });
+    let mut packages: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for root in &variant.java_dirs {
+        walk_android_files(root, &mut |file| {
+            let ext = file
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default();
+            if ext != "java" && ext != "kt" {
+                return;
+            }
+            let relative = file.strip_prefix(root).unwrap_or(file);
+            let package = relative
+                .parent()
+                .map(|p| {
+                    p.components()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string())
+                        .collect::<Vec<_>>()
+                        .join(".")
+                })
+                .unwrap_or_default();
+            packages.entry(package).or_default().push(file.to_path_buf());
+        });
+    }
+    for (package, files) in packages {
+        let package_key = format!("{java_key}/{package}");
+        out.push(AndroidNode {
+            key: package_key.clone(),
+            label: if package.is_empty() {
+                "(default)".into()
+            } else {
+                package.clone()
+            },
+            depth: 2,
+            is_dir: true,
+            file: None,
+        });
+        for file in files {
+            let label = file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            out.push(AndroidNode {
+                key: format!("{package_key}/{label}"),
+                label,
+                depth: 3,
+                is_dir: false,
+                file: Some(file),
+            });
+        }
+    }
+
+    let res_key = format!("{base}/res");
+    out.push(AndroidNode {
+        key: res_key.clone(),
+        label: "res".into(),
+        depth: 1,
+        is_dir: true,
+        file: None,
+    });
+    // Highest-priority root first: a file with the same name in a flavor wins
+    // over main, matching what the build packages.
+    let mut types: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for root in &variant.resource_dirs {
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        dirs.sort();
+        for dir in dirs {
+            let Some(kind) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                continue;
+            };
+            walk_android_files(&dir, &mut |file| {
+                let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                    return;
+                };
+                if seen.insert((kind.clone(), name)) {
+                    types.entry(kind.clone()).or_default().push(file.to_path_buf());
+                }
+            });
+        }
+    }
+    for (kind, files) in types {
+        let kind_key = format!("{res_key}/{kind}");
+        out.push(AndroidNode {
+            key: kind_key.clone(),
+            label: kind.clone(),
+            depth: 2,
+            is_dir: true,
+            file: None,
+        });
+        for file in files {
+            let label = file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            out.push(AndroidNode {
+                key: format!("{kind_key}/{label}"),
+                label,
+                depth: 3,
+                is_dir: false,
+                file: Some(file),
+            });
+        }
+    }
+
+    out
+}
+
+fn other_summary_ambiguous(name: &str, items: &[crate::resources::Declaration]) -> String {
+    format!(
+        "@string/{name} has {} candidate declarations; pick one in the dialog.",
+        items.len()
+    )
+}
+
+fn resource_fingerprint(dirs: &[PathBuf]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for dir in dirs {
+        walk_android_files(dir, &mut |file| {
+            file.hash(&mut hasher);
+            if let Ok(meta) = file.metadata() {
+                meta.len().hash(&mut hasher);
+                if let Ok(modified) = meta.modified() {
+                    modified.hash(&mut hasher);
+                }
+            }
+        });
+    }
+    hasher.finish()
+}
+
+fn walk_android_files(dir: &Path, visit: &mut dyn FnMut(&Path)) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            let skip = path
+                .file_name()
+                .map(|n| {
+                    let name = n.to_string_lossy();
+                    SKIP_DIRS.contains(&name.as_ref()) || name.starts_with('.')
+                })
+                .unwrap_or(false);
+            if !skip {
+                walk_android_files(&path, visit);
+            }
+        } else {
+            visit(&path);
+        }
+    }
+}
+
 // ------------------------------------------------------------------ document
+
+/// A save that could not be applied because the file changed underneath it.
+/// Nothing was written; the caller has to choose how to resolve it.
+#[derive(Debug)]
+pub enum SaveError {
+    Conflict,
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveError::Conflict => write!(f, "the file changed on disk since it was opened"),
+            SaveError::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
 
 #[derive(Clone, Debug)]
 pub struct Document {
     pub path: PathBuf,
     pub text: String,
+    /// Exact bytes of the version last read or written successfully. Undo/redo
+    /// cleanliness and conflict detection both compare against this one truth.
     saved_text: String,
+    /// Text as of the last recorded edit. The next change is diffed against
+    /// this so history stores only the changed region, never the whole file.
+    mirror: String,
+    /// This buffer's own undo/redo stack. Switching tabs never mixes them.
+    pub history: EditHistory,
+    /// Caret and anchor as character offsets into `text`, remembered per tab.
+    pub caret: usize,
+    pub anchor: usize,
 }
 
 impl Document {
@@ -148,22 +381,148 @@ impl Document {
         Ok(Self {
             path: path.to_path_buf(),
             saved_text: text.clone(),
+            mirror: text.clone(),
             text,
+            history: EditHistory::new(),
+            caret: 0,
+            anchor: 0,
         })
     }
 
     pub fn dirty(&self) -> bool {
+        // Compared against the saved bytes, so saving and undo always agree:
+        // undoing back to the saved version is clean, redoing away from it is
+        // dirty, and undoing past it is dirty too.
         self.text != self.saved_text
     }
 
-    pub fn save(&mut self) -> std::io::Result<()> {
-        fs::write(&self.path, &self.text)?;
-        self.saved_text = self.text.clone();
+    /// Save, but only if the disk still holds the version this buffer was last
+    /// read from or written to. An external edit therefore never gets silently
+    /// replaced; the caller must resolve the conflict explicitly.
+    pub fn save(&mut self) -> Result<(), SaveError> {
+        self.ensure_unchanged_on_disk()?;
+        write_atomically(&self.path, self.text.as_bytes()).map_err(SaveError::Io)?;
+        self.mark_saved();
         Ok(())
+    }
+
+    /// Write this buffer even though the disk changed (the user chose
+    /// "Overwrite disk" after a conflict).
+    pub fn overwrite_disk(&mut self) -> std::io::Result<()> {
+        write_atomically(&self.path, self.text.as_bytes())?;
+        self.mark_saved();
+        Ok(())
+    }
+
+    /// Replace the buffer with the current disk version (the user chose
+    /// "Reload from disk"). Recorded as one undo step, so the editor content
+    /// that was discarded can still be recovered.
+    pub fn reload_from_disk(&mut self) -> std::io::Result<()> {
+        let bytes = fs::read(&self.path)?;
+        let disk = String::from_utf8_lossy(&bytes).into_owned();
+        if disk != self.text {
+            let before = self.caret_state();
+            let old = self.text.clone();
+            self.text = disk.clone();
+            let max = self.text.chars().count();
+            self.caret = self.caret.min(max);
+            self.anchor = self.anchor.min(max);
+            self.history.record(
+                &old,
+                &self.text,
+                EditKind::Command,
+                before,
+                self.caret_state(),
+            );
+            self.refresh_mirror();
+        }
+        self.saved_text = disk;
+        self.history.break_run();
+        Ok(())
+    }
+
+    fn ensure_unchanged_on_disk(&self) -> Result<(), SaveError> {
+        match fs::read(&self.path) {
+            Ok(disk) if disk == self.saved_text.as_bytes() => Ok(()),
+            // A missing file counts as a change too: recreating it blindly
+            // could overwrite something a Git operation is about to restore.
+            Ok(_) => Err(SaveError::Conflict),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(SaveError::Conflict),
+            Err(e) => Err(SaveError::Io(e)),
+        }
+    }
+
+    fn mark_saved(&mut self) {
+        self.saved_text.clear();
+        self.saved_text.push_str(&self.text);
+        // Saving ends the typing run: a later keystroke is a new undo step, so
+        // undoing it returns to exactly the saved bytes.
+        self.history.break_run();
     }
 
     pub fn revert(&mut self) {
         self.text = self.saved_text.clone();
+        self.history.clear();
+        self.refresh_mirror();
+        self.caret = self.caret.min(self.text.chars().count());
+        self.anchor = self.caret;
+    }
+
+    pub fn caret_state(&self) -> Caret {
+        Caret {
+            primary: self.caret,
+            secondary: self.anchor,
+        }
+    }
+
+    pub fn set_caret(&mut self, primary: usize, secondary: usize) {
+        let max = self.text.chars().count();
+        self.caret = primary.min(max);
+        self.anchor = secondary.min(max);
+    }
+
+    /// Record a text change made through the editor widget against the text as
+    /// it was before the change. Called once per changed frame.
+    pub fn record_typed_change(&mut self, before: Caret, after: Caret) {
+        if self.text == self.mirror {
+            return;
+        }
+        self.history
+            .record(&self.mirror, &self.text, EditKind::Typing, before, after);
+        self.refresh_mirror();
+    }
+
+    /// Record an application command (duplicate line, toggle comment, ...) as a
+    /// single undo step.
+    pub fn record_command(&mut self, old: &str, before: Caret, after: Caret) {
+        self.history
+            .record(old, &self.text, EditKind::Command, before, after);
+        self.refresh_mirror();
+    }
+
+    pub fn undo(&mut self) -> Option<Caret> {
+        let caret = self.history.undo(&mut self.text)?;
+        self.refresh_mirror();
+        Some(caret)
+    }
+
+    pub fn redo(&mut self) -> Option<Caret> {
+        let caret = self.history.redo(&mut self.text)?;
+        self.refresh_mirror();
+        Some(caret)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    fn refresh_mirror(&mut self) {
+        self.mirror.clear();
+        self.mirror.push_str(&self.text);
     }
 
     pub fn file_name(&self) -> String {
@@ -183,23 +542,56 @@ impl Document {
 
 // -------------------------------------------------------------- run configs
 
+/// A selectable Run configuration, produced by a project sync. There are no
+/// built-in configurations: an unsynced project has none rather than a fixture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunConfig {
-    pub label: &'static str,
-    pub task: &'static str,
+    /// What the toolbar shows, e.g. `mobile · demoDebug`.
+    pub label: String,
+    /// The exact assemble task, e.g. `:mobile:assembleDemoDebug`.
+    pub task: String,
+    pub module: String,
+    pub variant: String,
+    /// The module's real directory, which need not match the module name.
+    pub module_dir: PathBuf,
+    pub application_id: String,
 }
 
-pub fn fixture_configs() -> Vec<RunConfig> {
-    vec![
-        RunConfig {
-            label: "Free Debug",
-            task: ":app:assembleFreeDebug",
-        },
-        RunConfig {
-            label: "Pro Debug",
-            task: ":app:assembleProDebug",
-        },
-    ]
+impl RunConfig {
+    pub fn from_variant(variant: &crate::sync::Variant) -> Self {
+        Self {
+            label: variant.label(),
+            task: variant.task(),
+            module: variant.module_path.clone(),
+            variant: variant.name.clone(),
+            module_dir: variant.module_dir.clone(),
+            application_id: variant.application_id.clone(),
+        }
+    }
+}
+
+
+#[derive(Clone, Debug, Default)]
+pub enum SyncState {
+    #[default]
+    Never,
+    Running {
+        started: std::time::Instant,
+    },
+    Ready {
+        model: crate::sync::ProjectModel,
+        at: std::time::SystemTime,
+        elapsed: std::time::Duration,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+impl SyncState {
+    pub fn is_running(&self) -> bool {
+        matches!(self, SyncState::Running { .. })
+    }
 }
 
 /// The rule the CLI enforces, applied before a wrapper can start.
@@ -301,14 +693,23 @@ pub struct Run {
 }
 
 impl Run {
-    pub fn start(cli: &Path, project: &Path, task: &str) -> std::io::Result<Self> {
+    pub fn start(
+        cli: &Path,
+        project: &Path,
+        task: &str,
+        module_dir: Option<&Path>,
+    ) -> std::io::Result<Self> {
         let mut command = Command::new(cli);
         command
             .arg("run")
             .arg("--project")
             .arg(project)
             .arg("--task")
-            .arg(task)
+            .arg(task);
+        if let Some(dir) = module_dir {
+            command.arg("--module-dir").arg(dir);
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -324,16 +725,38 @@ impl Run {
         if let Some(stdout) = child.stdout.take() {
             let tx_out = tx.clone();
             thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    let _ = tx_out.send(line);
+                for line in crate::lines::lossy_lines(BufReader::new(stdout)) {
+                    match line {
+                        Ok(line) => {
+                            if tx_out.send(line).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx_out
+                                .send(format!("[rstudio] {}", crate::lines::stream_error(&e)));
+                            break;
+                        }
+                    }
                 }
             });
         }
         if let Some(stderr) = child.stderr.take() {
             let tx_err = tx;
             thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    let _ = tx_err.send(line);
+                for line in crate::lines::lossy_lines(BufReader::new(stderr)) {
+                    match line {
+                        Ok(line) => {
+                            if tx_err.send(line).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx_err
+                                .send(format!("[rstudio] {}", crate::lines::stream_error(&e)));
+                            break;
+                        }
+                    }
                 }
             });
         }
@@ -511,7 +934,115 @@ pub enum SwitchChoice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingSwitch {
     Project(PathBuf),
+    CloseProject,
     CloseTab(PathBuf),
+}
+
+/// Write through a temp file in the same directory, then swap it into place.
+/// A failed write never truncates the original: the old bytes stay until the
+/// replacement succeeds.
+fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = temp_sibling(path);
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        replace_file(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+fn temp_sibling(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "document".to_string());
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    for attempt in 0..100u32 {
+        let candidate = parent.join(format!(
+            ".{name}.rstudio-{}-{attempt}.tmp",
+            std::process::id()
+        ));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    parent.join(format!(".{name}.rstudio-{}.tmp", std::process::id()))
+}
+
+#[cfg(windows)]
+fn replace_file(temp: &Path, target: &Path) -> std::io::Result<()> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn ReplaceFileW(
+            replaced: *const u16,
+            replacement: *const u16,
+            backup: *const u16,
+            flags: u32,
+            exclude: *mut c_void,
+            reserved: *mut c_void,
+        ) -> i32;
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+    let wide = |p: &Path| {
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let replacement = wide(temp);
+    let replaced = wide(target);
+
+    // ReplaceFile preserves the destination's attributes; it fails (leaving the
+    // destination untouched) when the file is locked or read-only.
+    let ok = unsafe {
+        ReplaceFileW(
+            replaced.as_ptr(),
+            replacement.as_ptr(),
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok != 0 {
+        return Ok(());
+    }
+
+    // Fall back for destinations that do not exist yet.
+    let ok = unsafe {
+        MoveFileExW(
+            replacement.as_ptr(),
+            replaced.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok != 0 {
+        return Ok(());
+    }
+    Err(std::io::Error::last_os_error())
+}
+
+#[cfg(not(windows))]
+fn replace_file(temp: &Path, target: &Path) -> std::io::Result<()> {
+    fs::rename(temp, target)
 }
 
 // ------------------------------------------------------------------ settings
@@ -713,6 +1244,36 @@ pub enum Banner {
     Info(String),
 }
 
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// An unresolved save where the disk changed underneath the buffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveConflict {
+    pub path: PathBuf,
+    pub file_name: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProjectView {
+    #[default]
+    Project,
+    Android,
+}
+
+/// One row of the Android view: a group, a package, or an actual file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AndroidNode {
+    pub key: String,
+    pub label: String,
+    pub depth: usize,
+    pub is_dir: bool,
+    pub file: Option<PathBuf>,
+}
+
 pub struct Studio {
     pub project: Option<PathBuf>,
     /// Projects opened before, most recent first (Welcome screen).
@@ -730,6 +1291,25 @@ pub struct Studio {
     pub run: Option<Run>,
     pub banner: Option<Banner>,
     pub pending: Option<PendingSwitch>,
+    /// Set when a save found a newer version on disk; the dialog must be
+    /// answered before anything is written or built.
+    pub save_conflict: Option<SaveConflict>,
+    /// Open New Project wizard, if any.
+    pub new_project: Option<crate::newproject::NewProjectWizard>,
+    /// Startup demo helpers: show the Android view and jump to a reference
+    /// once sync completes.
+    pub demo_android_view: bool,
+    pub demo_goto: Option<String>,
+    pub demo_variant: Option<String>,
+    /// Candidate declarations awaiting an explicit choice.
+    pub declaration_candidates: Vec<crate::resources::Declaration>,
+    pub declaration_candidates_open: bool,
+    /// Filesystem view or the synced Android view.
+    pub project_view: ProjectView,
+    pub android_collapsed: HashSet<String>,
+    android_cache: Option<(String, Vec<AndroidNode>)>,
+    android_fingerprint: u64,
+    android_checked: Option<std::time::Instant>,
     pub cli: PathBuf,
     /// Tool windows.
     pub show_project: bool,
@@ -752,6 +1332,10 @@ pub struct Studio {
     pub logcat_error: Option<String>,
     /// Find in file.
     pub find: FindState,
+    /// Project-wide search dialog and its in-flight worker.
+    pub find_in_files: crate::findinfiles::FindInFilesState,
+    find_in_files_generation: u64,
+    find_in_files_rx: Option<Receiver<crate::findinfiles::SearchOutcome>>,
     /// A character offset to reveal in the editor after the next frame.
     pub caret: Option<(PathBuf, usize)>,
     /// Go to File dialog.
@@ -777,6 +1361,9 @@ pub struct Studio {
     pub history_index: Option<usize>,
     /// Cursor position in the active editor, 1-based (line, column).
     pub cursor: (usize, usize),
+    /// Caret and anchor to hand back to the editor after a tab switch, a
+    /// Back/Forward move or an undo. Character offsets into that file.
+    pub restore_editor: Option<(PathBuf, usize, usize)>,
     /// A file/line to reveal in the editor after the next frame (set by
     /// clicking a build error).
     pub goto: Option<(PathBuf, usize)>,
@@ -785,6 +1372,11 @@ pub struct Studio {
     pub build_height: f32,
     pub structure_height: f32,
     pub restore_session: bool,
+    /// Whether the Welcome screen's "More Actions" list is expanded.
+    pub welcome_more_actions: bool,
+    /// On-demand Gradle project discovery.
+    pub sync: SyncState,
+    sync_rx: Option<Receiver<Result<crate::sync::ProjectModel, String>>>,
 }
 
 impl Studio {
@@ -797,7 +1389,7 @@ impl Studio {
             collapsed: HashSet::new(),
             tabs: Vec::new(),
             active_tab: 0,
-            configs: fixture_configs(),
+            configs: Vec::new(),
             selected_config: 0,
             custom_task: String::new(),
             use_custom: false,
@@ -805,6 +1397,18 @@ impl Studio {
             run: None,
             banner: None,
             pending: None,
+            save_conflict: None,
+            new_project: None,
+            demo_android_view: false,
+            demo_goto: None,
+            demo_variant: None,
+            declaration_candidates: Vec::new(),
+            declaration_candidates_open: false,
+            project_view: ProjectView::Project,
+            android_collapsed: HashSet::new(),
+            android_cache: None,
+            android_fingerprint: 0,
+            android_checked: None,
             cli,
             show_project: true,
             show_build: false,
@@ -822,6 +1426,9 @@ impl Studio {
             logcat_level: crate::adb::LogLevel::default(),
             logcat_error: None,
             find: FindState::default(),
+            find_in_files: crate::findinfiles::FindInFilesState::default(),
+            find_in_files_generation: 0,
+            find_in_files_rx: None,
             caret: None,
             goto_file_open: false,
             goto_file_query: String::new(),
@@ -840,11 +1447,15 @@ impl Studio {
             history: Vec::new(),
             history_index: None,
             cursor: (1, 1),
+            restore_editor: None,
             goto: None,
             project_width,
             build_height,
             structure_height: 240.0,
             restore_session: true,
+            welcome_more_actions: false,
+            sync: SyncState::Never,
+            sync_rx: None,
         }
     }
 
@@ -853,10 +1464,24 @@ impl Studio {
             validate_task(&self.custom_task)?;
             Ok(self.custom_task.trim().to_string())
         } else {
+            let config = self.configs.get(self.selected_config).ok_or_else(|| {
+                "No run configuration available. Sync the project first, or enter a task manually."
+                    .to_string()
+            })?;
+            validate_task(&config.task)?;
+            Ok(config.task.clone())
+        }
+    }
+
+    /// Module directory for the selected configuration, so the APK lookup does
+    /// not have to guess a folder from the module name.
+    pub fn module_dir(&self) -> Option<PathBuf> {
+        if self.use_custom {
+            None
+        } else {
             self.configs
                 .get(self.selected_config)
-                .map(|c| c.task.to_string())
-                .ok_or_else(|| "No run configuration selected".to_string())
+                .map(|c| c.module_dir.clone())
         }
     }
 
@@ -871,8 +1496,142 @@ impl Studio {
         } else {
             self.configs
                 .get(self.selected_config)
-                .map(|c| c.label.to_string())
-                .unwrap_or_else(|| "Select configuration".to_string())
+                .map(|c| c.label.clone())
+                .unwrap_or_else(|| "No configurations — Sync".to_string())
+        }
+    }
+
+    // -------------------------------------------------------------- sync
+
+    /// Start project discovery on a worker thread. Browsing stays responsive;
+    /// the result arrives through `poll_sync`.
+    pub fn start_sync(&mut self) {
+        let Some(project) = self.project.clone() else {
+            self.banner = Some(Banner::Error("Open a project before syncing.".into()));
+            return;
+        };
+        if self.sync.is_running() {
+            return;
+        }
+        self.sync = SyncState::Running {
+            started: std::time::Instant::now(),
+        };
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let _ = tx.send(crate::sync::sync_project(&project));
+        });
+        self.sync_rx = Some(rx);
+    }
+
+    pub fn poll_sync(&mut self) {
+        let Some(rx) = self.sync_rx.as_ref() else {
+            return;
+        };
+        let elapsed = match &self.sync {
+            SyncState::Running { started } => started.elapsed(),
+            _ => std::time::Duration::ZERO,
+        };
+        match rx.try_recv() {
+            Ok(Ok(model)) => {
+                self.sync_rx = None;
+                self.apply_sync_timed(model, elapsed);
+                if let Some(name) = self.demo_variant.take() {
+                    if let Some(position) = self.configs.iter().position(|c| c.variant == name) {
+                        self.selected_config = position;
+                    } else {
+                        self.banner = Some(Banner::Error(format!("No synced variant {name}")));
+                    }
+                }
+                if self.demo_android_view {
+                    self.project_view = ProjectView::Android;
+                }
+                if let Some(name) = self.demo_goto.take() {
+                    if let Err(error) = self.open_resource_reference(&name) {
+                        self.banner = Some(Banner::Error(error));
+                    }
+                }
+            }
+            Ok(Err(message)) => {
+                self.sync_rx = None;
+                self.sync = SyncState::Failed {
+                    message: message.clone(),
+                };
+                self.banner = Some(Banner::Error(format!("Sync failed: {message}")));
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.sync_rx = None;
+                self.sync = SyncState::Failed {
+                    message: "The sync worker stopped unexpectedly.".into(),
+                };
+            }
+        }
+    }
+
+    pub fn apply_sync(&mut self, model: crate::sync::ProjectModel) {
+        self.apply_sync_timed(model, std::time::Duration::ZERO);
+    }
+
+    fn apply_sync_timed(
+        &mut self,
+        model: crate::sync::ProjectModel,
+        elapsed: std::time::Duration,
+    ) {
+        // Replace, never merge: a stale configuration must not survive a sync
+        // that no longer produces it.
+        self.configs = model
+            .variants
+            .iter()
+            .map(RunConfig::from_variant)
+            .collect();
+        self.selected_config = 0;
+        let summary = format!(
+            "Synced {} runnable variant{} in {:.1} s (Gradle {})",
+            model.variants.len(),
+            if model.variants.len() == 1 { "" } else { "s" },
+            elapsed.as_secs_f32(),
+            model.gradle
+        );
+        self.android_cache = None;
+        self.sync = SyncState::Ready {
+            model,
+            at: std::time::SystemTime::now(),
+            elapsed,
+        };
+        self.banner = Some(Banner::Info(summary));
+    }
+
+    /// True when a build file changed after the last successful sync.
+    pub fn sync_is_stale(&self) -> bool {
+        let SyncState::Ready { model, at, .. } = &self.sync else {
+            return false;
+        };
+        let Some(project) = self.project.as_ref() else {
+            return false;
+        };
+        model.watch_files(project).iter().any(|path| {
+            path.metadata()
+                .and_then(|meta| meta.modified())
+                .map(|modified| modified > *at)
+                .unwrap_or(false)
+        })
+    }
+
+    pub fn synced_summary(&self) -> Option<String> {
+        match &self.sync {
+            SyncState::Ready { model, .. } => {
+                let agp = model.agp.clone().unwrap_or_else(|| "AGP ?".into());
+                Some(format!(
+                    "Gradle {} · AGP {} · {} app variant(s), {} library module(s)",
+                    model.gradle,
+                    agp,
+                    model.variants.len(),
+                    model.library_modules.len()
+                ))
+            }
+            SyncState::Failed { message } => Some(format!("Sync failed: {message}")),
+            SyncState::Running { .. } => Some("Syncing project…".into()),
+            SyncState::Never => None,
         }
     }
 
@@ -886,6 +1645,260 @@ impl Studio {
 
     pub fn doc_mut(&mut self) -> Option<&mut Document> {
         self.tabs.get_mut(self.active_tab)
+    }
+
+    // ------------------------------------------------- android / resources
+
+    /// The variant behind the selected run configuration.
+    pub fn active_variant(&self) -> Option<&crate::sync::Variant> {
+        let SyncState::Ready { model, .. } = &self.sync else {
+            return None;
+        };
+        let config = self.configs.get(self.selected_config)?;
+        model
+            .variants
+            .iter()
+            .find(|v| v.module_path == config.module && v.name == config.variant)
+    }
+
+    /// Android view rows for the active variant, cached until the variant or
+    /// sync result changes.
+    pub fn android_nodes(&mut self) -> Vec<AndroidNode> {
+        let Some(variant) = self.active_variant().cloned() else {
+            return Vec::new();
+        };
+        let key = format!("{}|{}", variant.module_path, variant.name);
+        if let Some((cached, nodes)) = &self.android_cache {
+            if cached == &key {
+                return nodes.clone();
+            }
+        }
+        let nodes = build_android_nodes(&variant);
+        self.android_cache = Some((key, nodes.clone()));
+        nodes
+    }
+
+    /// Apply collapsed groups to the Android view.
+    pub fn visible_android(&self, nodes: &[AndroidNode]) -> Vec<AndroidNode> {
+        let mut hidden_until: Option<usize> = None;
+        let mut out = Vec::new();
+        for node in nodes {
+            if let Some(depth) = hidden_until {
+                if node.depth > depth {
+                    continue;
+                }
+                hidden_until = None;
+            }
+            out.push(node.clone());
+            if node.is_dir && self.android_collapsed.contains(&node.key) {
+                hidden_until = Some(node.depth);
+            }
+        }
+        out
+    }
+
+    pub fn toggle_android_group(&mut self, key: &str) {
+        if !self.android_collapsed.remove(key) {
+            self.android_collapsed.insert(key.to_string());
+        }
+    }
+
+    /// Drop cached rows after a save. Ordinary typing does not clear anything:
+    /// the files on disk have not changed yet.
+    fn invalidate_android_view(&mut self) {
+        self.android_cache = None;
+    }
+
+    /// Rebuild rows when a resource file appears, changes or disappears outside
+    /// the editor. Runs at most every couple of seconds and never starts Gradle.
+    pub fn maintain_android_view(&mut self) {
+        if self.project_view != ProjectView::Android {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if let Some(checked) = self.android_checked {
+            if now.duration_since(checked) < std::time::Duration::from_secs(2) {
+                return;
+            }
+        }
+        self.android_checked = Some(now);
+        let Some(variant) = self.active_variant().cloned() else {
+            return;
+        };
+        let fingerprint = resource_fingerprint(&variant.resource_dirs);
+        if fingerprint != self.android_fingerprint {
+            self.android_fingerprint = fingerprint;
+            self.android_cache = None;
+        }
+    }
+
+    /// Resolve a local `@string/name` (XML) or `R.string.name` (Java/Kotlin) at
+    /// the caret and open the winning declaration with its name selected.
+    pub fn goto_declaration_at(&mut self, path: &Path, offset: usize) -> Result<(), String> {
+        let Some(doc) = self.tabs.iter().find(|d| d.path == path) else {
+            return Ok(());
+        };
+        let ext = doc.extension().to_ascii_lowercase();
+        let reference = if ext == "xml" {
+            crate::resources::xml_string_reference_at(&doc.text, offset)
+        } else if ext == "java" || ext == "kt" {
+            crate::resources::r_string_reference_at(&doc.text, offset)
+        } else {
+            None
+        };
+        let Some(name) = reference else {
+            return Ok(());
+        };
+        if ext == "java" || ext == "kt" {
+            if let Some(other) = crate::resources::unrelated_r_import(&doc.text) {
+                let message = format!(
+                    "R in this file is imported from {other}, so this reference is outside the module. Local resource lookup does not follow it."
+                );
+                self.banner = Some(Banner::Error(message.clone()));
+                return Err(message);
+            }
+        }
+
+        let variant = self
+            .active_variant()
+            .cloned()
+            .ok_or_else(|| {
+                "Sync the project before using Go to Declaration.".to_string()
+            })?;
+        let model = match &self.sync {
+            SyncState::Ready { model, .. } => model.clone(),
+            _ => return Err("Sync the project before using Go to Declaration.".into()),
+        };
+        match crate::resources::resolve_string(&model, &variant, &name) {
+            crate::resources::Resolution::Found(declaration) => {
+                self.open_declaration(&declaration);
+                Ok(())
+            }
+            crate::resources::Resolution::Ambiguous(items) => {
+                let message = other_summary_ambiguous(&name, &items);
+                self.declaration_candidates = items;
+                self.declaration_candidates_open = true;
+                self.banner = Some(Banner::Info(message));
+                Err("Several declarations match; choose one in the dialog.".into())
+            }
+            other => {
+                let message = other.summary(&name);
+                self.banner = Some(Banner::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
+    /// Open the first XML file in the active variant that references
+    /// `@string/name`, then jump to its declaration.
+    pub fn open_resource_reference(&mut self, name: &str) -> Result<(), String> {
+        let Some(variant) = self.active_variant().cloned() else {
+            return Err("Sync the project first.".into());
+        };
+        let needle = format!("@string/{name}");
+        let mut reference: Option<(PathBuf, usize)> = None;
+        for root in &variant.resource_dirs {
+            walk_android_files(root, &mut |file| {
+                if reference.is_some()
+                    || file.extension().and_then(|e| e.to_str()) != Some("xml")
+                {
+                    return;
+                }
+                let Ok(text) = fs::read_to_string(file) else {
+                    return;
+                };
+                if let Some(byte) = text.find(&needle) {
+                    let offset = text[..byte].chars().count();
+                    reference = Some((file.to_path_buf(), offset));
+                }
+            });
+            if reference.is_some() {
+                break;
+            }
+        }
+        let (file, offset) = reference
+            .ok_or_else(|| format!("No @string/{name} reference found in this variant"))?;
+        self.request_file(&file);
+        self.goto_declaration_at(&file, offset)
+    }
+
+    pub fn goto_declaration_at_caret(&mut self) -> Result<(), String> {
+        let Some(doc) = self.doc() else {
+            return Ok(());
+        };
+        let path = doc.path.clone();
+        let offset = doc.caret;
+        self.goto_declaration_at(&path, offset)
+    }
+
+    /// Open one of the candidates listed by the chooser.
+    pub fn choose_declaration(&mut self, index: usize) {
+        if let Some(declaration) = self.declaration_candidates.get(index).cloned() {
+            self.open_declaration(&declaration);
+        }
+        self.declaration_candidates.clear();
+        self.declaration_candidates_open = false;
+    }
+
+    fn open_declaration(&mut self, declaration: &crate::resources::Declaration) {
+        self.open_at_line(&declaration.path, declaration.line);
+        let start_col = declaration.name_start_col;
+        let end_col = declaration.name_end_col;
+        if let Some(doc) = self.tabs.iter_mut().find(|d| d.path == declaration.path) {
+            let text = doc.text.clone();
+            let start = offset_of(&text, declaration.line, start_col);
+            let end = offset_of(&text, declaration.line, end_col);
+            doc.set_caret(start, end);
+            self.restore_editor = Some((declaration.path.clone(), start, end));
+            self.cursor = (declaration.line, start_col);
+            self.caret = None;
+            self.goto = None;
+            // Back should return to this declaration, not the start of the line.
+            if let Some((path, offset)) = self.history.last_mut() {
+                if path == &declaration.path {
+                    *offset = start;
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------- new project
+
+    pub fn start_new_project(&mut self) {
+        self.new_project = Some(crate::newproject::NewProjectWizard::new());
+        self.banner = None;
+    }
+
+    /// Leave the wizard without touching the filesystem.
+    pub fn cancel_new_project(&mut self) {
+        self.new_project = None;
+    }
+
+    /// Validate, generate, open the project, and show the starter activity.
+    /// The caller starts sync so the window is never blocked by Gradle.
+    /// Nothing is written when validation fails, and a generation failure
+    /// leaves the wizard open with the error.
+    pub fn finish_new_project(&mut self) -> Result<PathBuf, String> {
+        let Some(wizard) = self.new_project.as_ref() else {
+            return Err("The New Project wizard is not open.".into());
+        };
+        let spec = wizard.spec()?;
+        crate::newproject::generate(&spec)?;
+        self.new_project = None;
+        self.load_project(&spec.destination());
+
+        let activity = spec
+            .destination()
+            .join("app/src/main/java")
+            .join(spec.package_path())
+            .join("MainActivity.java");
+        self.open_tab(&activity);
+        self.banner = Some(Banner::Info(format!(
+            "Created {} in {}",
+            spec.app_name,
+            spec.destination().display()
+        )));
+        Ok(spec.destination())
     }
 
     pub fn request_project(&mut self, dir: &Path) {
@@ -914,10 +1927,21 @@ impl Studio {
         self.recent_projects.truncate(10);
         remember_recent_projects(&self.recent_projects);
         self.tree = scan_tree(dir);
+        // Discovery is explicit per project; never carry another project's
+        // configurations into this one.
+        self.configs.clear();
+        self.selected_config = 0;
+        self.use_custom = false;
+        self.sync = SyncState::Never;
+        self.sync_rx = None;
         self.tabs.clear();
         self.active_tab = 0;
+        self.android_cache = None;
+        self.android_collapsed.clear();
         self.history.clear();
         self.history_index = None;
+        self.restore_editor = None;
+        self.cursor = (1, 1);
         self.collapsed.clear();
         self.banner = None;
         self.run = None;
@@ -957,13 +1981,16 @@ impl Studio {
             self.focus_tab(index);
             return;
         }
+        self.update_history_position();
         match Document::open(path) {
             Ok(doc) => {
                 self.tabs.push(doc);
                 self.active_tab = self.tabs.len() - 1;
                 self.banner = None;
+                self.cursor = (1, 1);
+                self.restore_editor = Some((path.to_path_buf(), 0, 0));
                 self.remember_tabs();
-                self.record_history(path, 1);
+                self.record_history(path, 0);
                 self.remember_recent_file(path);
             }
             Err(e) => {
@@ -979,16 +2006,27 @@ impl Studio {
     pub fn open_at_line(&mut self, path: &Path, line: usize) {
         self.open_tab(path);
         let line = line.max(1);
-        self.goto = Some((path.to_path_buf(), line));
+        // An explicit jump always lands on the requested line, even if this tab
+        // was last scrolled somewhere else.
+        let offset = self
+            .tabs
+            .iter()
+            .find(|doc| doc.path == path)
+            .map(|doc| offset_of(&doc.text, line, 1))
+            .unwrap_or(0);
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+            doc.set_caret(offset, offset);
+        }
+        self.restore_editor = Some((path.to_path_buf(), offset, offset));
+        self.goto = None;
         self.caret = None;
         self.cursor = (line, 1);
-        self.record_history(path, line);
+        self.record_history(path, offset);
     }
 
     pub fn select_tab(&mut self, index: usize) {
         if index < self.tabs.len() {
             self.focus_tab(index);
-            self.cursor = (1, 1);
             self.remember_tabs();
         }
     }
@@ -1000,11 +2038,19 @@ impl Studio {
             return;
         }
         let changed = self.active_tab != index;
+        if changed {
+            self.update_history_position();
+        }
         self.active_tab = index;
         let path = self.tabs[index].path.clone();
+        let caret = self.tabs[index].caret;
+        let anchor = self.tabs[index].anchor;
+        self.cursor = line_col_at(&self.tabs[index].text, caret);
+        // Returning to a tab restores its own caret and selection.
+        self.restore_editor = Some((path.clone(), caret, anchor));
         self.remember_recent_file(&path);
         if changed {
-            self.record_history(&path, 1);
+            self.record_history(&path, caret);
             self.remember_tabs();
         }
     }
@@ -1041,7 +2087,12 @@ impl Studio {
         if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len().saturating_sub(1);
         }
-        self.cursor = (1, 1);
+        let caret = self.tabs.get(self.active_tab).map(|d| d.caret).unwrap_or(0);
+        if let Some(doc) = self.tabs.get(self.active_tab) {
+            self.cursor = line_col_at(&doc.text, caret);
+        } else {
+            self.cursor = (1, 1);
+        }
         self.remember_tabs();
     }
 
@@ -1055,20 +2106,37 @@ impl Studio {
             return;
         }
 
-        // The affected buffer: the tab being closed, or the dirty tab(s) for a
-        // project switch.
-        let target_index = match &pending {
-            PendingSwitch::CloseTab(path) => self.tabs.iter().position(|d| &d.path == path),
-            PendingSwitch::Project(_) => {
-                let active = self.active_tab.min(self.tabs.len().saturating_sub(1));
-                Some(active)
-            }
-        };
-
         if choice == SwitchChoice::Save {
-            if let Some(index) = target_index {
-                if let Some(doc) = self.tabs.get_mut(index) {
-                    if let Err(e) = doc.save() {
+            // A tab close saves that one buffer; leaving a project saves every
+            // dirty buffer, so the prompt covers all of them.
+            let targets: Vec<usize> = match &pending {
+                PendingSwitch::CloseTab(path) => self
+                    .tabs
+                    .iter()
+                    .position(|d| &d.path == path)
+                    .into_iter()
+                    .collect(),
+                PendingSwitch::Project(_) | PendingSwitch::CloseProject => (0..self.tabs.len())
+                    .filter(|index| self.tabs[*index].dirty())
+                    .collect(),
+            };
+            for index in targets {
+                if !self.tabs.get(index).is_some_and(|doc| doc.dirty()) {
+                    continue;
+                }
+                let path = self.tabs[index].path.clone();
+                match self.tabs[index].save() {
+                    Ok(()) => {}
+                    Err(SaveError::Conflict) => {
+                        self.raise_save_conflict(&path);
+                        self.banner = Some(Banner::Error(format!(
+                            "{} changed on disk, so nothing was saved. Resolve the conflict first.",
+                            display_name(&path)
+                        )));
+                        self.pending = None;
+                        return;
+                    }
+                    Err(SaveError::Io(e)) => {
                         self.banner = Some(Banner::Error(format!("Save failed: {e}")));
                         self.pending = None;
                         return;
@@ -1080,12 +2148,20 @@ impl Studio {
         self.pending = None;
         match pending {
             PendingSwitch::Project(path) => {
-                for doc in self.tabs.iter_mut() {
-                    if choice == SwitchChoice::Discard {
+                if choice == SwitchChoice::Discard {
+                    for doc in self.tabs.iter_mut() {
                         doc.revert();
                     }
                 }
                 self.load_project(&path);
+            }
+            PendingSwitch::CloseProject => {
+                if choice == SwitchChoice::Discard {
+                    for doc in self.tabs.iter_mut() {
+                        doc.revert();
+                    }
+                }
+                self.close_project();
             }
             PendingSwitch::CloseTab(path) => {
                 if let Some(index) = self.tabs.iter().position(|d| d.path == path) {
@@ -1101,14 +2177,69 @@ impl Studio {
     }
 
     pub fn save_active(&mut self) -> Result<(), String> {
-        let Some(doc) = self.doc_mut() else {
+        let Some(path) = self.doc().map(|d| d.path.clone()) else {
             return Ok(());
         };
-        if !doc.dirty() {
+        let Some(index) = self.tabs.iter().position(|d| d.path == path) else {
+            return Ok(());
+        };
+        if !self.tabs[index].dirty() {
             return Ok(());
         }
-        doc.save()
-            .map_err(|e| format!("Save failed, so Run did not start: {e}"))
+        match self.tabs[index].save() {
+            Ok(()) => {
+                self.invalidate_android_view();
+                Ok(())
+            }
+            Err(SaveError::Conflict) => {
+                self.raise_save_conflict(&path);
+                Err(format!(
+                    "{} changed on disk, so nothing was saved. Choose Overwrite disk, Reload from disk, or Cancel.",
+                    display_name(&path)
+                ))
+            }
+            Err(SaveError::Io(e)) => Err(format!("Save failed: {e}")),
+        }
+    }
+
+    fn raise_save_conflict(&mut self, path: &Path) {
+        self.save_conflict = Some(SaveConflict {
+            path: path.to_path_buf(),
+            file_name: display_name(path),
+        });
+    }
+
+    /// Overwrite the disk version with the buffer after a conflict.
+    pub fn overwrite_save_conflict(&mut self) -> Result<(), String> {
+        let Some(conflict) = self.save_conflict.take() else {
+            return Ok(());
+        };
+        let Some(doc) = self.tabs.iter_mut().find(|d| d.path == conflict.path) else {
+            return Ok(());
+        };
+        doc.overwrite_disk()
+            .map_err(|e| format!("Could not overwrite {}: {e}", conflict.file_name))?;
+        self.invalidate_android_view();
+        Ok(())
+    }
+
+    /// Take the disk version into the buffer after a conflict.
+    pub fn reload_save_conflict(&mut self) -> Result<(), String> {
+        let Some(conflict) = self.save_conflict.take() else {
+            return Ok(());
+        };
+        let Some(doc) = self.tabs.iter_mut().find(|d| d.path == conflict.path) else {
+            return Ok(());
+        };
+        doc.reload_from_disk()
+            .map_err(|e| format!("Could not reload {}: {e}", conflict.file_name))?;
+        self.invalidate_android_view();
+        Ok(())
+    }
+
+    /// Leave the buffer dirty and the disk untouched.
+    pub fn cancel_save_conflict(&mut self) {
+        self.save_conflict = None;
     }
 
     /// Save every dirty buffer, then start the selected configuration.
@@ -1122,18 +2253,31 @@ impl Studio {
             .ok_or_else(|| "Open a project first".to_string())?;
         let task = self.task()?;
 
-        for doc in self.tabs.iter_mut() {
-            if doc.dirty() {
-                doc.save().map_err(|e| {
-                    format!(
+        for index in 0..self.tabs.len() {
+            if !self.tabs[index].dirty() {
+                continue;
+            }
+            let path = self.tabs[index].path.clone();
+            match self.tabs[index].save() {
+                Ok(()) => self.invalidate_android_view(),
+                Err(SaveError::Conflict) => {
+                    self.raise_save_conflict(&path);
+                    return Err(format!(
+                        "{} changed on disk, so Run did not start. Resolve the save conflict first.",
+                        display_name(&path)
+                    ));
+                }
+                Err(SaveError::Io(e)) => {
+                    return Err(format!(
                         "Save failed for {}, so Run did not start: {e}",
-                        doc.file_name()
-                    )
-                })?;
+                        display_name(&path)
+                    ));
+                }
             }
         }
 
-        match Run::start(&self.cli, &project, &task) {
+        let module_dir = self.module_dir();
+        match Run::start(&self.cli, &project, &task, module_dir.as_deref()) {
             Ok(run) => {
                 self.banner = None;
                 self.run = Some(run);
@@ -1153,6 +2297,7 @@ impl Studio {
         if let Some(run) = self.run.as_mut() {
             run.poll();
         }
+        self.poll_find_in_files();
     }
 
     /// Called after polling so a failure surfaces the Build tool window.
@@ -1326,6 +2471,18 @@ impl Studio {
         needle.is_empty() || line.to_lowercase().contains(&needle)
     }
 
+    /// Close Project with the same Save / Discard / Cancel prompt as AS.
+    pub fn request_close_project(&mut self) {
+        if self.project.is_none() {
+            return;
+        }
+        if self.tabs.iter().any(Document::dirty) {
+            self.pending = Some(PendingSwitch::CloseProject);
+        } else {
+            self.close_project();
+        }
+    }
+
     /// Close the current project and return to the Welcome screen.
     pub fn close_project(&mut self) {
         self.project = None;
@@ -1335,7 +2492,15 @@ impl Studio {
         self.run = None;
         self.banner = None;
         self.pending = None;
+        self.configs.clear();
+        self.selected_config = 0;
+        self.use_custom = false;
+        self.sync = SyncState::Never;
+        self.sync_rx = None;
         self.find = FindState::default();
+        self.find_in_files = crate::findinfiles::FindInFilesState::default();
+        self.find_in_files_generation = 0;
+        self.find_in_files_rx = None;
         self.caret = None;
         self.goto = None;
         self.structure_cache.clear();
@@ -1344,12 +2509,16 @@ impl Studio {
         self.recent_files_open = false;
         self.history.clear();
         self.history_index = None;
+        self.restore_editor = None;
+        self.cursor = (1, 1);
     }
 
     // ------------------------------------------------------------- history
 
-    fn record_history(&mut self, path: &Path, line: usize) {
-        let entry = (path.to_path_buf(), line.max(1));
+    /// Record a destination as a character offset into that file, so Back can
+    /// return to the caret instead of the top of the file.
+    fn record_history(&mut self, path: &Path, offset: usize) {
+        let entry = (path.to_path_buf(), offset);
         if let Some(index) = self.history_index {
             self.history.truncate(index + 1);
             if self.history.last() == Some(&entry) {
@@ -1372,8 +2541,27 @@ impl Studio {
         self.history_index = Some(self.history.len() - 1);
     }
 
-    /// Open a file at a line without creating a new history entry.
-    fn reveal_without_history(&mut self, path: &Path, line: usize) {
+    /// Keep the current history entry pointing at the caret the developer is
+    /// leaving, so Back returns to the exact line rather than where the file
+    /// was first opened.
+    fn update_history_position(&mut self) {
+        let Some(index) = self.history_index else {
+            return;
+        };
+        let Some(doc) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        let caret = doc.caret;
+        let path = doc.path.clone();
+        if let Some(entry) = self.history.get_mut(index) {
+            if entry.0 == path {
+                entry.1 = caret;
+            }
+        }
+    }
+
+    /// Open a file at a character offset without creating a new history entry.
+    fn reveal_without_history(&mut self, path: &Path, offset: usize) {
         if !path.is_file() {
             return;
         }
@@ -1387,9 +2575,18 @@ impl Studio {
         } else {
             return;
         }
-        self.goto = Some((path.to_path_buf(), line.max(1)));
+        let offset = self
+            .tabs
+            .get(self.active_tab)
+            .map(|doc| offset.min(doc.text.chars().count()))
+            .unwrap_or(0);
+        if let Some(doc) = self.tabs.get_mut(self.active_tab) {
+            doc.set_caret(offset, offset);
+            self.cursor = line_col_at(&doc.text, offset);
+        }
+        self.restore_editor = Some((path.to_path_buf(), offset, offset));
+        self.goto = None;
         self.caret = None;
-        self.cursor = (line.max(1), 1);
     }
 
     pub fn can_nav_back(&self) -> bool {
@@ -1411,9 +2608,10 @@ impl Studio {
         if index == 0 {
             return false;
         }
+        self.update_history_position();
         self.history_index = Some(index - 1);
-        let (path, line) = self.history[index - 1].clone();
-        self.reveal_without_history(&path, line);
+        let (path, offset) = self.history[index - 1].clone();
+        self.reveal_without_history(&path, offset);
         true
     }
 
@@ -1424,9 +2622,10 @@ impl Studio {
         if index + 1 >= self.history.len() {
             return false;
         }
+        self.update_history_position();
         self.history_index = Some(index + 1);
-        let (path, line) = self.history[index + 1].clone();
-        self.reveal_without_history(&path, line);
+        let (path, offset) = self.history[index + 1].clone();
+        self.reveal_without_history(&path, offset);
         true
     }
 
@@ -1500,6 +2699,173 @@ impl Studio {
             return "No matches".to_string();
         }
         format!("{}/{}", self.find.active + 1, self.find.matches.len())
+    }
+
+    // ------------------------------------------------------- find in files
+
+    /// Open the project-wide search dialog and search the current query.
+    pub fn open_find_in_files(&mut self) {
+        self.find_in_files.open = true;
+        self.find_in_files.focus = true;
+        self.start_find_in_files();
+    }
+
+    /// Open the dialog with a prefilled query (used by `--find` for a
+    /// reproducible screenshot of the results view).
+    pub fn open_find_in_files_with(&mut self, query: &str) {
+        self.find_in_files.query = query.to_string();
+        self.find_in_files.open = true;
+        self.find_in_files.focus = true;
+        self.start_find_in_files();
+    }
+
+    pub fn close_find_in_files(&mut self) {
+        self.find_in_files.open = false;
+        self.find_in_files.focus = false;
+        self.find_in_files_generation += 1;
+        self.find_in_files_rx = None;
+        self.find_in_files.searching = false;
+    }
+
+    /// Start a scan for the current query. Every query gets a new generation,
+    /// and its receiver replaces the previous one, so an older scan can never
+    /// install results over a newer query.
+    pub fn start_find_in_files(&mut self) {
+        let Some(root) = self.project.clone() else {
+            return;
+        };
+        self.find_in_files_generation += 1;
+        let generation = self.find_in_files_generation;
+        self.find_in_files_rx = None;
+        self.find_in_files.error = None;
+        let query = self.find_in_files.query.clone();
+        let case_sensitive = self.find_in_files.case_sensitive;
+        if query.is_empty() {
+            self.find_in_files.searching = false;
+            self.find_in_files.results.clear();
+            self.find_in_files.selected = 0;
+            self.find_in_files.truncated = false;
+            return;
+        }
+        let buffers: Vec<(PathBuf, String)> = self
+            .tabs
+            .iter()
+            .map(|doc| (doc.path.clone(), doc.text.clone()))
+            .collect();
+        self.find_in_files.searching = true;
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let (files, truncated) = crate::findinfiles::search_project(
+                &root,
+                &buffers,
+                &query,
+                case_sensitive,
+            );
+            let _ = tx.send(crate::findinfiles::SearchOutcome {
+                generation,
+                query,
+                case_sensitive,
+                files,
+                truncated,
+            });
+        });
+        self.find_in_files_rx = Some(rx);
+    }
+
+    /// Install a finished scan only when it still belongs to the query in the
+    /// field. Results arriving late are dropped silently.
+    pub fn poll_find_in_files(&mut self) {
+        let Some(rx) = self.find_in_files_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(outcome) => {
+                self.apply_find_outcome(outcome);
+                self.find_in_files_rx = None;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.find_in_files_rx = None;
+                if self.find_in_files.searching {
+                    self.find_in_files.error = Some("The search worker stopped.".into());
+                    self.find_in_files.searching = false;
+                }
+            }
+        }
+    }
+
+    fn apply_find_outcome(&mut self, outcome: crate::findinfiles::SearchOutcome) {
+        if outcome.generation != self.find_in_files_generation
+            || outcome.query != self.find_in_files.query
+            || outcome.case_sensitive != self.find_in_files.case_sensitive
+        {
+            return;
+        }
+        self.find_in_files.results = outcome.files;
+        self.find_in_files.truncated = outcome.truncated;
+        self.find_in_files.selected = 0;
+        self.find_in_files.searching = false;
+    }
+
+    pub fn step_find_in_files(&mut self, delta: isize) {
+        self.find_in_files.step(delta);
+    }
+
+    pub fn open_find_in_files_selected(&mut self) -> Result<(), String> {
+        let index = self.find_in_files.selected;
+        self.open_find_in_files_hit(index)
+    }
+
+    /// Open a result and select exactly the matched text at its character
+    /// offsets. Back returns to the caret the developer left.
+    pub fn open_find_in_files_hit(&mut self, index: usize) -> Result<(), String> {
+        let Some((path, line, column, length)) = self.find_in_files.hit_at(index) else {
+            return Err("No search result selected.".into());
+        };
+        let previous = self.doc().map(|doc| (doc.path.clone(), doc.caret));
+        self.find_in_files.open = false;
+        self.find_in_files.focus = false;
+        self.find_in_files_generation += 1;
+        self.find_in_files_rx = None;
+        self.find_in_files.searching = false;
+
+        self.update_history_position();
+        self.open_tab(&path);
+        let (start, end, position) = {
+            let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) else {
+                return Err(format!("Could not open {}", path.display()));
+            };
+            let start = offset_of(&doc.text, line, column);
+            let end = (start + length).min(doc.text.chars().count());
+            doc.set_caret(end, start);
+            (start, end, line_col_at(&doc.text, start))
+        };
+        self.cursor = position;
+        self.restore_editor = Some((path.clone(), end, start));
+        self.caret = None;
+        self.goto = None;
+
+        if previous.as_ref().map(|(p, _)| p) == Some(&path) {
+            // A jump inside the same file must not be merged into the old
+            // history entry, or Back would land on the destination again.
+            if let Some((_, before)) = previous {
+                let old = (path.clone(), before);
+                if self.history.last() != Some(&old) {
+                    self.history.truncate(
+                        self.history_index.map(|i| i + 1).unwrap_or(self.history.len()),
+                    );
+                    self.history.push(old);
+                }
+            }
+            self.history.push((path.clone(), start));
+            if self.history.len() > 100 {
+                self.history.remove(0);
+            }
+            self.history_index = Some(self.history.len() - 1);
+        } else {
+            self.record_history(&path, start);
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------ go to file
@@ -1661,6 +3027,10 @@ impl Studio {
     /// `Ctrl+D`: copy the caret's line below it and keep the caret on the copy.
     pub fn duplicate_line(&mut self) {
         let (line, column) = self.cursor;
+        let Some(before) = self.doc().map(Document::caret_state) else {
+            return;
+        };
+        let old_text = self.doc().map(|d| d.text.clone()).unwrap_or_default();
         let Some(doc) = self.doc_mut() else {
             return;
         };
@@ -1676,7 +3046,12 @@ impl Studio {
         insertion.push('\n');
         doc.text.insert_str(end, &insertion);
         let width = snippet.chars().count() + 1;
-        self.cursor = (line + 1, column.min(width));
+        let new_cursor = (line + 1, column.min(width));
+        let offset = offset_of(&doc.text, new_cursor.0, new_cursor.1);
+        doc.set_caret(offset, offset);
+        let after = doc.caret_state();
+        doc.record_command(&old_text, before, after);
+        self.cursor = new_cursor;
         self.caret = None;
         self.goto = None;
     }
@@ -1684,6 +3059,10 @@ impl Studio {
     /// `Ctrl+Y`: remove the caret's whole line.
     pub fn delete_line(&mut self) {
         let (line, column) = self.cursor;
+        let Some(before) = self.doc().map(Document::caret_state) else {
+            return;
+        };
+        let old_text = self.doc().map(|d| d.text.clone()).unwrap_or_default();
         let Some(doc) = self.doc_mut() else {
             return;
         };
@@ -1698,7 +3077,12 @@ impl Studio {
         let width = line_span(&doc.text, new_line)
             .map(|(start, _, content_end)| doc.text[start..content_end].chars().count() + 1)
             .unwrap_or(1);
-        self.cursor = (new_line, column.min(width));
+        let new_cursor = (new_line, column.min(width));
+        let offset = offset_of(&doc.text, new_cursor.0, new_cursor.1);
+        doc.set_caret(offset, offset);
+        let after = doc.caret_state();
+        doc.record_command(&old_text, before, after);
+        self.cursor = new_cursor;
         self.caret = None;
         self.goto = None;
     }
@@ -1706,9 +3090,14 @@ impl Studio {
     /// `Alt+Shift+Up/Down`: swap the caret's line with its neighbour.
     pub fn move_line(&mut self, down: bool) {
         let (line, column) = self.cursor;
+        let Some(before) = self.doc().map(Document::caret_state) else {
+            return;
+        };
+        let old_text = self.doc().map(|d| d.text.clone()).unwrap_or_default();
         let Some(doc) = self.doc_mut() else {
             return;
         };
+        let new_cursor;
         if down {
             let Some((start, end, _)) = line_span(&doc.text, line) else {
                 return;
@@ -1723,7 +3112,7 @@ impl Studio {
             let next = doc.text[end..next_end].to_string();
             doc.text
                 .replace_range(start..next_end, &format!("{next}{current}"));
-            self.cursor = (line + 1, column);
+            new_cursor = (line + 1, column);
         } else {
             if line <= 1 {
                 return;
@@ -1742,8 +3131,13 @@ impl Studio {
                 format!("{current}\n{}", previous.trim_end_matches('\n'))
             };
             doc.text.replace_range(prev_start..end, &combined);
-            self.cursor = (line - 1, column);
+            new_cursor = (line - 1, column);
         }
+        let offset = offset_of(&doc.text, new_cursor.0, new_cursor.1);
+        doc.set_caret(offset, offset);
+        let after = doc.caret_state();
+        doc.record_command(&old_text, before, after);
+        self.cursor = new_cursor;
         self.caret = None;
         self.goto = None;
     }
@@ -1751,6 +3145,10 @@ impl Studio {
     /// `Ctrl+/`: comment or uncomment the caret's line.
     pub fn toggle_comment(&mut self) {
         let (line, column) = self.cursor;
+        let Some(before) = self.doc().map(Document::caret_state) else {
+            return;
+        };
+        let old_text = self.doc().map(|d| d.text.clone()).unwrap_or_default();
         let Some(doc) = self.doc_mut() else {
             return;
         };
@@ -1780,7 +3178,57 @@ impl Studio {
         let delta = replacement.chars().count() as isize - original.chars().count() as isize;
         doc.text.replace_range(start..content_end, &replacement);
         let column = (column as isize + delta).max(1) as usize;
-        self.cursor = (line, column);
+        let new_cursor = (line, column);
+        let offset = offset_of(&doc.text, new_cursor.0, new_cursor.1);
+        doc.set_caret(offset, offset);
+        let after = doc.caret_state();
+        doc.record_command(&old_text, before, after);
+        self.cursor = new_cursor;
+        self.caret = None;
+        self.goto = None;
+    }
+
+    // ---------------------------------------------------------- undo / redo
+
+    /// Undo the newest edit in the active tab. Returns false when there is
+    /// nothing to undo, so the shortcut stays inert instead of swallowing the
+    /// key.
+    pub fn undo(&mut self) -> bool {
+        let Some(index) = self.doc().map(|_| self.active_tab) else {
+            return false;
+        };
+        let Some(caret) = self.tabs[index].undo() else {
+            return false;
+        };
+        self.after_history_move(index, caret);
+        true
+    }
+
+    /// Redo the newest undone edit in the active tab.
+    pub fn redo(&mut self) -> bool {
+        let Some(index) = self.doc().map(|_| self.active_tab) else {
+            return false;
+        };
+        let Some(caret) = self.tabs[index].redo() else {
+            return false;
+        };
+        self.after_history_move(index, caret);
+        true
+    }
+
+    fn after_history_move(&mut self, index: usize, caret: Caret) {
+        let (path, primary, secondary, cursor) = {
+            let doc = &mut self.tabs[index];
+            doc.set_caret(caret.primary, caret.secondary);
+            (
+                doc.path.clone(),
+                doc.caret,
+                doc.anchor,
+                line_col_at(&doc.text, doc.caret),
+            )
+        };
+        self.cursor = cursor;
+        self.restore_editor = Some((path, primary, secondary));
         self.caret = None;
         self.goto = None;
     }
@@ -2113,10 +3561,32 @@ mod tests {
         let mut studio = studio_for(&root);
         studio.request_file(&file);
         studio.doc_mut().unwrap().text = "edited".into();
+        // Run needs a synced configuration before it can try to save.
+        studio.configs = vec![RunConfig {
+            label: "app · debug".into(),
+            task: ":app:assembleDebug".into(),
+            module: ":app".into(),
+            variant: "debug".into(),
+            module_dir: root.join("app"),
+            application_id: "example.app".into(),
+        }];
+        // An I/O failure during the replacement (not a conflict): the file is
+        // still there, but Windows refuses to swap it while it is locked.
+        #[cfg(windows)]
+        let _lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&file)
+                .unwrap()
+        };
+        #[cfg(not(windows))]
         fs::remove_dir_all(&dir).unwrap();
 
         let err = studio.run_active().unwrap_err();
-        assert!(err.contains("Run did not start"), "{err}");
+        assert!(err.contains("Save failed for"), "{err}");
+        assert!(err.contains("did not start"), "{err}");
         assert!(studio.run.is_none());
 
         let _ = fs::remove_dir_all(&root);
@@ -2188,7 +3658,9 @@ mod tests {
         let mut studio = studio_for(&root);
         studio.open_at_line(&file, 3);
         assert_eq!(studio.cursor, (3, 1));
-        assert_eq!(studio.goto, Some((file, 3)));
+        let offset = offset_of("one\ntwo\nthree\n", 3, 1);
+        assert_eq!(studio.restore_editor, Some((file.clone(), offset, offset)));
+        assert_eq!(studio.doc().unwrap().caret, offset);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -2530,6 +4002,741 @@ mod tests {
         assert_eq!(studio.doc().map(|d| d.file_name()), Some("b.txt".to_string()));
         assert!(studio.nav_forward());
         assert_eq!(studio.doc().map(|d| d.file_name()), Some("a.txt".to_string()));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn non_ascii_selection_replacement_undoes_in_one_step() {
+        let root = scratch("unicode-selection");
+        let path = root.join("unicode.txt");
+        fs::write(&path, "héllo 🌍 café").unwrap();
+        let mut doc = Document::open(&path).unwrap();
+        let original = doc.text.clone();
+        let byte = doc.text.find("🌍").unwrap();
+        let char_index = doc.text[..byte].chars().count();
+        let selection_end = char_index + 1;
+
+        doc.caret = selection_end;
+        doc.anchor = char_index;
+        doc.text.replace_range(byte..byte + "🌍".len(), "wörld");
+        doc.record_typed_change(
+            Caret {
+                primary: selection_end,
+                secondary: char_index,
+            },
+            Caret::at(char_index + 5),
+        );
+        assert_eq!(doc.text, "héllo wörld café");
+        assert!(doc.dirty());
+        assert_eq!(doc.history.depth(), 1);
+
+        let caret = doc.undo().unwrap();
+        assert_eq!(doc.text, original, "undo must restore the emoji exactly");
+        assert_eq!(caret.primary, selection_end);
+        assert_eq!(caret.secondary, char_index);
+        assert!(!doc.dirty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn each_line_command_is_a_single_undo_step() {
+        let root = scratch("line-command-undo");
+        fs::write(root.join("a.txt"), "alpha\nbeta\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&root.join("a.txt"));
+        studio.cursor = (1, 1);
+        studio.tabs[0].set_caret(0, 0);
+
+        studio.duplicate_line();
+        assert_eq!(studio.doc().unwrap().text, "alpha\nalpha\nbeta\n");
+        // Back to the first line before commenting it.
+        studio.cursor = (1, 1);
+        studio.doc_mut().unwrap().set_caret(0, 0);
+        studio.toggle_comment();
+        assert_eq!(studio.doc().unwrap().text, "// alpha\nalpha\nbeta\n");
+
+        assert!(studio.undo());
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "alpha\nalpha\nbeta\n",
+            "one undo must remove the comment, not half of it"
+        );
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, "alpha\nbeta\n");
+        assert!(!studio.doc().unwrap().dirty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn closing_a_project_is_prompted_when_a_tab_is_dirty() {
+        let root = scratch("close-project-prompt");
+        fs::write(root.join("a.txt"), "alpha").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&root.join("a.txt"));
+        studio.doc_mut().unwrap().text.push('!');
+
+        studio.request_close_project();
+        assert_eq!(studio.pending, Some(PendingSwitch::CloseProject));
+        studio.resolve_pending(SwitchChoice::Cancel);
+        assert!(studio.project.is_some());
+        assert!(studio.pending.is_none());
+
+        studio.request_close_project();
+        studio.resolve_pending(SwitchChoice::Save);
+        assert!(studio.project.is_none());
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "alpha!");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn new_project_generates_opens_and_shows_the_starter_activity() {
+        let root = scratch("new-project");
+        let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
+        studio.restore_session = false;
+        studio.start_new_project();
+        {
+            let wizard = studio.new_project.as_mut().unwrap();
+            wizard.app_name = "Hello & Co".into();
+            wizard.package = "com.example.hello".into();
+            wizard.location = root.display().to_string();
+        }
+
+        let destination = studio.finish_new_project().unwrap();
+        assert_eq!(destination, root.join("Hello & Co"));
+        assert_eq!(studio.project.as_deref(), Some(destination.as_path()));
+        assert!(studio.new_project.is_none(), "the wizard closes after Finish");
+        assert_eq!(
+            studio.doc().map(|d| d.file_name()),
+            Some("MainActivity.java".to_string()),
+            "the starter activity should be open"
+        );
+        assert!(studio.doc().unwrap().path.ends_with(Path::new(
+            "app/src/main/java/com/example/hello/MainActivity.java"
+        )));
+        // The window starts discovery itself; the model never blocks on it.
+        assert!(matches!(studio.sync, SyncState::Never));
+        assert!(studio.configs.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cancelling_the_new_project_wizard_writes_nothing() {
+        let root = scratch("new-cancel");
+        let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
+        studio.restore_session = false;
+        studio.start_new_project();
+        let wizard = studio.new_project.as_mut().unwrap();
+        wizard.app_name = "Never Written".into();
+        wizard.location = root.display().to_string();
+
+        studio.cancel_new_project();
+        assert!(studio.new_project.is_none());
+        assert!(!root.join("Never Written").exists());
+        assert!(studio.project.is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_invalid_new_project_destination_keeps_the_wizard_and_writes_nothing() {
+        let root = scratch("new-invalid");
+        let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
+        studio.restore_session = false;
+        studio.start_new_project();
+        let wizard = studio.new_project.as_mut().unwrap();
+        wizard.location = root.join("missing parent").display().to_string();
+
+        let error = studio.finish_new_project().unwrap_err();
+        assert!(error.contains("does not exist"), "{error}");
+        assert!(studio.new_project.is_some(), "wizard must stay open");
+        assert!(studio.project.is_none());
+        assert!(!root.join("missing parent/My Application").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn variants_fixture_model() -> (crate::sync::ProjectModel, PathBuf) {
+        use crate::sync::{ProjectModel, Variant};
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/variants-app");
+        let dir = project.join("products/client");
+        let make = |name: &str, flavor: &str, id: &str| Variant {
+            module_path: ":mobile".into(),
+            module_name: "mobile".into(),
+            module_dir: dir.clone(),
+            name: name.into(),
+            build_type: "debug".into(),
+            flavors: vec![flavor.into()],
+            application_id: id.into(),
+            resource_dirs: vec![
+                dir.join("src/debug/res"),
+                dir.join(format!("src/{flavor}/res")),
+                dir.join("src/main/res"),
+            ],
+            java_dirs: vec![dir.join("src/main/java")],
+            manifests: vec![dir.join("src/main/AndroidManifest.xml")],
+        };
+        let model = ProjectModel {
+            gradle: "9.5.0".into(),
+            agp: Some("9.3.1".into()),
+            variants: vec![
+                make("freeDebug", "free", "com.example.variants.free"),
+                make("proDebug", "pro", "com.example.variants.pro"),
+            ],
+            library_modules: vec![],
+        };
+        (model, project)
+    }
+
+    fn selected_text(doc: &Document) -> String {
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        doc.text.chars().skip(start).take(end - start).collect()
+    }
+
+    #[test]
+    fn android_view_uses_the_remapped_module_and_opens_real_files() {
+        let (model, project) = variants_fixture_model();
+        let mut studio = studio_for(&project);
+        studio.apply_sync(model);
+
+        let nodes = studio.android_nodes();
+        assert!(nodes.iter().any(|n| n.label == "mobile"), "module row");
+        assert!(nodes.iter().any(|n| n.label == "manifests"));
+        assert!(nodes.iter().any(|n| n.label == "layout"));
+        assert!(nodes.iter().any(|n| n.label == "values"));
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.label == "activity_main.xml"
+                    && n.file.as_ref().is_some_and(|p| p.ends_with(Path::new("src/main/res/layout/activity_main.xml")))),
+            "layout row should point at the real file"
+        );
+        assert!(
+            nodes
+                .iter()
+                .filter(|n| n.label == "AndroidManifest.xml")
+                .all(|n| n.file.as_ref().is_some_and(|p| p.is_file())),
+            "every manifest row must be a real file"
+        );
+
+        // Collapsing a group hides its files.
+        let res_key = nodes
+            .iter()
+            .find(|n| n.label == "res")
+            .map(|n| n.key.clone())
+            .unwrap();
+        studio.toggle_android_group(&res_key);
+        let nodes = studio.android_nodes();
+        let visible = studio.visible_android(&nodes);
+        assert!(visible.iter().any(|n| n.label == "res"));
+        assert!(
+            !visible.iter().any(|n| n.label == "activity_main.xml"),
+            "collapsed res still showed files"
+        );
+    }
+
+    #[test]
+    fn declaration_jump_follows_the_variant_and_back_returns() {
+        let (model, project) = variants_fixture_model();
+        let mut studio = studio_for(&project);
+        studio.apply_sync(model);
+
+        let layout = project.join("products/client/src/main/res/layout/activity_main.xml");
+        studio.request_file(&layout);
+        let offset = studio
+            .doc()
+            .unwrap()
+            .text
+            .find("@string/app_name")
+            .unwrap()
+            + 3;
+        studio.goto_declaration_at(&layout, offset).unwrap();
+        let doc = studio.doc().unwrap();
+        assert!(
+            doc.path.ends_with(Path::new("src/free/res/values/overlay.xml")),
+            "freeDebug must open the free declaration: {:?}",
+            doc.path
+        );
+        assert_eq!(selected_text(doc), "app_name", "the name must be selected");
+
+        studio.nav_back();
+        assert_eq!(
+            studio.doc().map(|d| d.path.clone()),
+            Some(layout.clone()),
+            "Back must return to the reference"
+        );
+
+        // Switch variant without touching the layout buffer.
+        studio.selected_config = 1;
+        studio.request_file(&layout);
+        studio.goto_declaration_at(&layout, offset).unwrap();
+        assert!(
+            studio
+                .doc()
+                .unwrap()
+                .path
+                .ends_with(Path::new("src/pro/res/values/overlay.xml")),
+            "proDebug must open the pro declaration"
+        );
+    }
+
+    #[test]
+    fn switching_variants_refreshes_the_tree_but_keeps_unsaved_edits() {
+        let (model, project) = variants_fixture_model();
+        let mut studio = studio_for(&project);
+        studio.apply_sync(model);
+        let layout = project.join("products/client/src/main/res/layout/activity_main.xml");
+        studio.request_file(&layout);
+        studio.doc_mut().unwrap().text.push_str("<!-- edit -->");
+        assert!(studio.doc().unwrap().dirty());
+
+        studio.selected_config = 1;
+        let nodes = studio.android_nodes();
+        assert_eq!(
+            studio.android_cache.as_ref().map(|(key, _)| key.as_str()),
+            Some(":mobile|proDebug"),
+            "switching variants must rebuild the Android roots"
+        );
+        assert!(
+            nodes.iter().any(|n| n.label == "activity_main.xml"),
+            "tree should still list the layout"
+        );
+        let doc = studio.doc().unwrap();
+        assert!(doc.dirty(), "variant switch dropped the unsaved edit");
+        assert!(doc.text.ends_with("<!-- edit -->"));
+    }
+
+    #[test]
+    fn java_r_string_references_resolve_or_refuse_a_foreign_r() {
+        let (model, project) = variants_fixture_model();
+        let mut studio = studio_for(&project);
+        studio.apply_sync(model);
+
+        let activity = project.join("products/client/src/main/java/com/example/variants/MainActivity.java");
+        studio.request_file(&activity);
+        let offset = studio
+            .doc()
+            .unwrap()
+            .text
+            .find("R.string.only_main")
+            .unwrap()
+            + 3;
+        studio.goto_declaration_at(&activity, offset).unwrap();
+        let doc = studio.doc().unwrap();
+        assert!(doc.path.ends_with(Path::new("src/main/res/values/strings.xml")));
+        assert_eq!(selected_text(doc), "only_main");
+
+        // The same Java reference follows the selected variant too.
+        studio.request_file(&activity);
+        let text = studio.doc().unwrap().text.clone();
+        studio.doc_mut().unwrap().text = text.replace("R.string.only_main", "R.string.app_name");
+        let offset = studio.doc().unwrap().text.find("R.string.app_name").unwrap() + 3;
+        studio.goto_declaration_at(&activity, offset).unwrap();
+        assert!(studio
+            .doc()
+            .unwrap()
+            .path
+            .ends_with(Path::new("src/free/res/values/overlay.xml")));
+        studio.selected_config = 1;
+        studio.request_file(&activity);
+        let offset = studio.doc().unwrap().text.find("R.string.app_name").unwrap() + 3;
+        studio.goto_declaration_at(&activity, offset).unwrap();
+        assert!(
+            studio
+                .doc()
+                .unwrap()
+                .path
+                .ends_with(Path::new("src/pro/res/values/overlay.xml")),
+            "R.string.app_name must follow the variant"
+        );
+
+        studio.request_file(&activity);
+        let text = studio.doc().unwrap().text.clone();
+        let missing = text.find("R.string.app_name").unwrap() + 3;
+        studio.doc_mut().unwrap().text = text.replace("R.string.app_name", "R.string.does_not_exist");
+        let error = studio.goto_declaration_at(&activity, missing).unwrap_err();
+        assert!(error.contains("No declaration"), "{error}");
+
+        // A file whose R is another module's must not claim a local match.
+        let foreign = project.join("products/client/src/main/java/com/example/variants/Foreign.java");
+        fs::write(
+            &foreign,
+            "package com.example.variants;\nimport com.other.R;\nclass Foreign { int x = R.string.app_name; }\n",
+        )
+        .unwrap();
+        studio.request_file(&foreign);
+        let offset = studio.doc().unwrap().text.find("R.string").unwrap() + 2;
+        let error = studio.goto_declaration_at(&foreign, offset).unwrap_err();
+        assert!(error.contains("imported from com.other"), "{error}");
+        fs::remove_file(&foreign).unwrap();
+    }
+
+    #[test]
+    fn find_in_files_searches_saved_and_unsaved_files_and_excludes_build() {
+        let root = scratch("find-files");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("build")).unwrap();
+        fs::write(
+            root.join("src/Saved.java"),
+            "// needleSaved\nclass Saved {}\n",
+        )
+        .unwrap();
+        let buffer = root.join("src/Buffer.java");
+        fs::write(&buffer, "// needleOnDisk\n").unwrap();
+        fs::write(root.join("build/Generated.java"), "// needleBuild\n").unwrap();
+        fs::write(root.join("src/blob.bin"), b"needle\0binary").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&buffer);
+        studio.doc_mut().unwrap().text = "// héllo 🌍 needleUnsaved\n".into();
+        studio.find_in_files.query = "needle".into();
+        studio.find_in_files.case_sensitive = true;
+        studio.open_find_in_files();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio.find_in_files.searching && std::time::Instant::now() < deadline {
+            studio.poll_find_in_files();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!studio.find_in_files.searching, "search did not finish");
+        let relatives: Vec<&str> = studio
+            .find_in_files
+            .results
+            .iter()
+            .map(|f| f.relative.as_str())
+            .collect();
+        assert_eq!(relatives, vec!["src/Buffer.java", "src/Saved.java"]);
+        let buffer_hits = &studio.find_in_files.results[0].matches;
+        assert_eq!(buffer_hits.len(), 1, "fresh and disk copies must not duplicate");
+        assert!(buffer_hits[0].preview.contains("needleUnsaved"));
+        assert!(!buffer_hits[0].preview.contains("needleOnDisk"));
+
+        // Selection lands on the exact characters after the Unicode prefix.
+        studio.open_find_in_files_hit(0).unwrap();
+        let doc = studio.doc().unwrap();
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        let selected: String = doc.text.chars().skip(start).take(end - start).collect();
+        assert_eq!(selected, "needle", "Enter must select exactly the match");
+        assert_eq!(studio.cursor, (1, 12), "selection starts after the emoji");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_in_files_enter_jump_is_backed_out_to_the_original_caret() {
+        let root = scratch("find-back");
+        fs::write(root.join("a.txt"), "alpha beta gamma\n").unwrap();
+        fs::write(root.join("b.txt"), "delta needle epsilon\n").unwrap();
+        let mut studio = studio_for(&root);
+        let a = root.join("a.txt");
+        studio.request_file(&a);
+        studio.doc_mut().unwrap().set_caret(7, 7);
+        studio.update_history_position();
+
+        studio.find_in_files.query = "needle".into();
+        studio.open_find_in_files();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio.find_in_files.searching && std::time::Instant::now() < deadline {
+            studio.poll_find_in_files();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        studio.open_find_in_files_hit(0).unwrap();
+        assert_eq!(studio.doc().map(|d| d.file_name()), Some("b.txt".into()));
+        assert!(studio.nav_back());
+        assert_eq!(studio.doc().map(|d| d.file_name()), Some("a.txt".into()));
+        assert_eq!(studio.doc().unwrap().caret, 7, "Back must restore the original caret");
+
+        // A hit in the file already open must also leave a separate history
+        // entry; otherwise Back would stay on the match.
+        studio.find_in_files.query = "beta".into();
+        studio.start_find_in_files();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio.find_in_files.searching && std::time::Instant::now() < deadline {
+            studio.poll_find_in_files();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        studio.open_find_in_files_hit(0).unwrap();
+        assert_eq!(studio.doc().map(|d| d.file_name()), Some("a.txt".into()));
+        assert_eq!(studio.cursor, (1, 7));
+        assert!(studio.nav_back());
+        assert_eq!(
+            studio.doc().unwrap().caret,
+            7,
+            "same-file Back must return to the pre-search caret"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stale_find_results_never_replace_a_newer_query() {
+        use crate::findinfiles::{FindInFilesState, SearchOutcome};
+        let mut studio = studio_for(&scratch("find-stale"));
+        studio.find_in_files = FindInFilesState {
+            query: "new".into(),
+            ..FindInFilesState::default()
+        };
+        studio.find_in_files_generation = 5;
+        studio.apply_find_outcome(SearchOutcome {
+            generation: 4,
+            query: "old".into(),
+            case_sensitive: false,
+            files: vec![],
+            truncated: false,
+        });
+        assert!(
+            studio.find_in_files.results.is_empty(),
+            "an older generation replaced the newest query"
+        );
+        studio.apply_find_outcome(SearchOutcome {
+            generation: 5,
+            query: "new".into(),
+            case_sensitive: false,
+            files: vec![],
+            truncated: false,
+        });
+        assert!(!studio.find_in_files.searching);
+    }
+
+    #[test]
+    fn ambiguous_qualified_declarations_open_a_chooser_instead_of_guessing() {
+        use crate::sync::{ProjectModel, Variant};
+        let root = scratch("qualified");
+        let res = root.join("values-fr");
+        fs::create_dir_all(&res).unwrap();
+        let declared = res.join("strings.xml");
+        fs::write(
+            &declared,
+            "<resources>\n    <string name=\"app_name\">Bonjour</string>\n</resources>\n",
+        )
+        .unwrap();
+        let layout = root.join("activity_main.xml");
+        fs::write(&layout, "<TextView android:text=\"@string/app_name\"/>\n").unwrap();
+
+        let variant = Variant {
+            module_path: ":app".into(),
+            module_name: "app".into(),
+            module_dir: root.clone(),
+            name: "debug".into(),
+            build_type: "debug".into(),
+            flavors: vec![],
+            application_id: "com.example.qualified".into(),
+            resource_dirs: vec![root.clone()],
+            java_dirs: vec![],
+            manifests: vec![],
+        };
+        let model = ProjectModel {
+            gradle: "9.5.0".into(),
+            agp: Some("9.3.1".into()),
+            variants: vec![variant],
+            library_modules: vec![],
+        };
+        let mut studio = studio_for(&root);
+        studio.apply_sync(model);
+        studio.request_file(&layout);
+        let offset = studio.doc().unwrap().text.find("app_name").unwrap();
+        let error = studio.goto_declaration_at(&layout, offset).unwrap_err();
+        assert!(error.contains("choose one"));
+        assert_eq!(studio.declaration_candidates.len(), 1);
+        assert!(studio.declaration_candidates_open);
+        assert_eq!(
+            studio.doc().map(|d| d.path.clone()),
+            Some(layout.clone()),
+            "ambiguity must not move the editor"
+        );
+
+        studio.choose_declaration(0);
+        assert!(!studio.declaration_candidates_open);
+        assert_eq!(studio.doc().map(|d| d.path.clone()), Some(declared));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resource_view_refreshes_on_save_and_external_change_but_not_typing() {
+        let (model, project) = variants_fixture_model();
+        let mut studio = studio_for(&project);
+        studio.apply_sync(model);
+        studio.project_view = ProjectView::Android;
+        let _ = studio.android_nodes();
+        assert!(studio.android_cache.is_some());
+
+        let strings = project.join("products/client/src/main/res/values/strings.xml");
+        studio.request_file(&strings);
+        studio.doc_mut().unwrap().text.push(' ');
+        assert!(studio.doc().unwrap().dirty());
+        assert!(
+            matches!(studio.sync, SyncState::Ready { .. }),
+            "typing must not start Gradle"
+        );
+        assert!(studio.android_cache.is_some(), "typing should not rebuild the tree");
+
+        studio.save_active().unwrap();
+        assert!(studio.android_cache.is_none(), "saving a resource should refresh rows");
+
+        let _ = studio.android_nodes();
+        let added = project.join("products/client/src/free/res/values/extra.xml");
+        fs::write(&added, "<resources><string name=\"extra\">Extra</string></resources>\n").unwrap();
+        studio.android_checked = Some(
+            std::time::Instant::now() - std::time::Duration::from_secs(10),
+        );
+        studio.maintain_android_view();
+        assert!(
+            studio.android_cache.is_none(),
+            "an external resource file must refresh the Android view"
+        );
+        assert!(
+            matches!(studio.sync, SyncState::Ready { .. }),
+            "refresh must not start Gradle sync"
+        );
+        fs::remove_file(&added).unwrap();
+    }
+
+    #[test]
+    fn a_normal_save_writes_the_buffer_and_cleans_it() {
+        let root = scratch("save-normal");
+        let file = root.join("notes.txt");
+        fs::write(&file, "A").unwrap();
+        let mut doc = Document::open(&file).unwrap();
+        doc.text = "B".to_string();
+        assert!(doc.dirty());
+
+        doc.save().unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "B");
+        assert!(!doc.dirty());
+        assert!(!doc.can_undo());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_refuses_to_overwrite_a_newer_version_on_disk() {
+        let root = scratch("save-conflict");
+        let file = root.join("notes.txt");
+        fs::write(&file, "A").unwrap();
+        let mut doc = Document::open(&file).unwrap();
+        doc.text = "B".to_string();
+
+        // Another editor or a Git operation writes C after open.
+        fs::write(&file, "C").unwrap();
+
+        let error = doc.save().unwrap_err();
+        assert!(matches!(error, SaveError::Conflict), "{error}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "C", "C must stay on disk");
+        assert_eq!(doc.text, "B", "B must stay in the editor");
+        assert!(doc.dirty());
+
+        // The explicit overwrite is the only way the disk version is replaced.
+        doc.overwrite_disk().unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "B");
+        assert!(!doc.dirty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reload_takes_the_disk_version_and_can_be_undone() {
+        let root = scratch("save-reload");
+        let file = root.join("notes.txt");
+        fs::write(&file, "A").unwrap();
+        let mut doc = Document::open(&file).unwrap();
+        doc.text = "B".to_string();
+        fs::write(&file, "C").unwrap();
+        assert!(doc.save().is_err());
+
+        doc.reload_from_disk().unwrap();
+        assert_eq!(doc.text, "C");
+        assert!(!doc.dirty());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "C");
+
+        // The discarded buffer is still recoverable through undo.
+        doc.undo().expect("reload is undoable");
+        assert_eq!(doc.text, "B");
+        assert!(doc.dirty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_replacement_keeps_the_original_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = scratch("save-locked");
+        let file = root.join("notes.txt");
+        fs::write(&file, "A").unwrap();
+        let mut doc = Document::open(&file).unwrap();
+        doc.text = "B".to_string();
+
+        // Hold the destination without sharing so the replacement must fail.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+
+        let error = doc.save().unwrap_err();
+        assert!(matches!(error, SaveError::Io(_)), "{error}");
+        drop(lock);
+
+        assert_eq!(fs::read_to_string(&file).unwrap(), "A", "original was damaged");
+        assert_eq!(doc.text, "B");
+        assert!(doc.dirty());
+        let leftovers = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".rstudio-"))
+            .count();
+        assert_eq!(leftovers, 0, "a failed save left a temp file behind");
+
+        // With the lock gone the same save succeeds.
+        doc.save().unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "B");
+        assert!(!doc.dirty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_conflicted_save_blocks_run_and_keeps_the_buffer_dirty() {
+        let root = scratch("run-conflict");
+        fs::write(root.join("settings.gradle.kts"), "").unwrap();
+        let file = root.join("notes.txt");
+        fs::write(&file, "A").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        studio.configs = vec![RunConfig {
+            label: "app · debug".into(),
+            task: ":app:assembleDebug".into(),
+            module: ":app".into(),
+            variant: "debug".into(),
+            module_dir: root.join("app"),
+            application_id: "example.app".into(),
+        }];
+        studio.doc_mut().unwrap().text = "B".to_string();
+        fs::write(&file, "C").unwrap();
+
+        let error = studio.run_active().unwrap_err();
+        assert!(error.contains("did not start"), "{error}");
+        assert!(studio.run.is_none(), "the build must not start");
+        assert!(studio.save_conflict.is_some(), "the conflict dialog must open");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "C");
+        assert_eq!(studio.doc().unwrap().text, "B");
+        assert!(studio.doc().unwrap().dirty());
+
+        // Cancelling keeps the buffer dirty, and Run still refuses.
+        studio.cancel_save_conflict();
+        assert!(studio.run_active().is_err());
+        assert!(studio.run.is_none());
+        assert!(studio.doc().unwrap().dirty());
+
+        // Overwriting from the dialog is an explicit resolution.
+        assert!(studio.save_active().is_err());
+        studio.overwrite_save_conflict().unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "B");
+        assert!(!studio.doc().unwrap().dirty());
 
         let _ = fs::remove_dir_all(&root);
     }

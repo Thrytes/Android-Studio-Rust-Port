@@ -186,6 +186,101 @@ fn failed_activity_lookup_is_not_launched() {
 }
 
 #[test]
+fn relative_project_path_with_spaces_runs_the_wrapper_from_the_project_root() {
+    let parent = scratch("relative-parent");
+    let project = parent.join("project with spaces");
+    fs::create_dir_all(&project).unwrap();
+    let record = parent.join("wrapper.log");
+    let bat = format!(
+        "@echo off\r\necho cwd=%CD%>>\"{}\"\r\necho args=%*>>\"{}\"\r\nexit /b 1\r\n",
+        record.display(),
+        record.display()
+    );
+    fs::write(project.join("gradlew.bat"), bat).unwrap();
+    let adb_log = parent.join("adb.log");
+
+    // Run from the parent with a relative path that contains spaces.
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rstudio"));
+    cmd.current_dir(&parent)
+        .arg("run")
+        .arg("--project")
+        .arg("project with spaces")
+        .arg("--task")
+        .arg(":app:assembleDebug")
+        .arg("--adb")
+        .arg(env!("CARGO_BIN_EXE_fake-adb"))
+        .env("FAKE_ADB_LOG", &adb_log);
+    let out = run(cmd);
+
+    assert_eq!(out.status.code(), Some(1), "the stub build fails");
+    let log = fs::read_to_string(&record).expect("the wrapper should have run");
+    let entries: Vec<&str> = log.lines().collect();
+    assert_eq!(entries.len(), 2, "wrapper must run exactly once: {log}");
+    let cwd = entries[0].trim().trim_start_matches("cwd=");
+    assert_eq!(
+        cwd.to_ascii_lowercase(),
+        project.display().to_string().to_ascii_lowercase(),
+        "the wrapper ran in the wrong directory"
+    );
+    assert!(
+        entries[1].contains(":app:assembleDebug"),
+        "the wrapper did not receive the task: {}",
+        entries[1]
+    );
+    assert!(
+        !adb_log.exists(),
+        "a failed build must not deploy"
+    );
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[test]
+fn dot_project_and_absolute_paths_still_build() {
+    // `.` from inside the project.
+    let project = stub_project();
+    let dot_log = project.join("adb-dot.log");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rstudio"));
+    cmd.current_dir(&project)
+        .arg("run")
+        .arg("--project")
+        .arg(".")
+        .arg("--task")
+        .arg(":app:assembleFreeDebug")
+        .arg("--adb")
+        .arg(env!("CARGO_BIN_EXE_fake-adb"))
+        .env("FAKE_ADB_LOG", &dot_log)
+        .env("RSTUDIO_STUB_ROOT", &project)
+        .env("RSTUDIO_STUB_MARKER", project.join("wrapper-called.txt"));
+    let out = run(cmd);
+    assert!(
+        out.status.success(),
+        "`--project .` failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(dot_log.exists(), "the deployment steps should have run");
+
+    // An absolute path keeps working (the other tests rely on this, but state
+    // it here explicitly next to the relative case).
+    let absolute = stub_project();
+    let abs_log = absolute.join("adb-absolute.log");
+    let out = run(rstudio(
+        &absolute,
+        ":app:assembleFreeDebug",
+        Some(&abs_log),
+    ));
+    assert!(
+        out.status.success(),
+        "absolute --project failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(abs_log.exists());
+
+    let _ = fs::remove_dir_all(&project);
+    let _ = fs::remove_dir_all(&absolute);
+}
+
+#[test]
 fn happy_path_runs_the_full_sequence() {
     let project = stub_project();
     let adb_log = project.join("adb-ok.log");

@@ -29,6 +29,16 @@ fn main() {
 
     let joined = args.join(" ");
 
+    if joined.contains("logcat") {
+        // A localized line with an invalid UTF-8 byte must not end the stream.
+        let mut out = std::io::stdout();
+        let _ = out.write_all(b"09-01 10:00:00.000 I/App( 123): valid log line\n");
+        let _ = out.write_all(b"09-01 10:00:01.000 W/App( 123): localis\xE9 \xFF broken\n");
+        let _ = out.write_all(b"09-01 10:00:02.000 E/App( 123): FINAL: logcat error\n");
+        let _ = out.flush();
+        return;
+    }
+
     if args.first().map(String::as_str) == Some("devices") {
         println!("List of devices attached");
         let devices = env::var("FAKE_ADB_DEVICES").unwrap_or_else(|_| "FAKE0001:device".to_string());

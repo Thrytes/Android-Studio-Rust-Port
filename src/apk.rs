@@ -123,9 +123,24 @@ fn resolve(project: &Path, task: &str) -> Result<ApkInfo, String> {
     resolve_validated(project, &task_ref)
 }
 
-/// Resolve using an already validated task.
+/// Resolve using an already validated task and the task's module path.
 pub fn resolve_validated(project: &Path, task_ref: &TaskRef) -> Result<ApkInfo, String> {
-    let modules = candidate_modules(project, task_ref.module.as_deref());
+    resolve_with(project, task_ref, None)
+}
+
+/// Resolve using an already validated task and an explicit module directory.
+/// The directory comes from the synced project model, so a module whose folder
+/// does not match its Gradle path (`:mobile` in `products/android-client`) still
+/// resolves its own build outputs.
+pub fn resolve_with(
+    project: &Path,
+    task_ref: &TaskRef,
+    module_dir: Option<&Path>,
+) -> Result<ApkInfo, String> {
+    let modules = match module_dir {
+        Some(dir) => vec![dir.to_path_buf()],
+        None => candidate_modules(project, task_ref.module.as_deref()),
+    };
     if modules.is_empty() {
         return Err(match &task_ref.module {
             Some(m) => format!("module `{m}` not found under {}", project.display()),

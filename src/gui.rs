@@ -9,8 +9,11 @@ use std::time::Duration;
 use eframe::egui;
 use egui::{Color32, CornerRadius, FontId, Margin, RichText, Stroke};
 
+use crate::history::Caret;
+use crate::newproject::{Field, WizardStep, MIN_SDKS, TEMPLATE_NAME};
 use crate::studio::{
-    line_col_at, offset_of, Banner, BuildTab, PendingSwitch, RunPhase, Studio, SwitchChoice,
+    line_col_at, offset_of, Banner, BuildTab, PendingSwitch, ProjectView, RunPhase, Studio,
+    SwitchChoice,
 };
 
 const BG: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2B);
@@ -25,6 +28,14 @@ const ACCENT: Color32 = Color32::from_rgb(0x58, 0x9D, 0xF6);
 const RUN_GREEN: Color32 = Color32::from_rgb(0x39, 0x7D, 0x3C);
 const ERROR: Color32 = Color32::from_rgb(0xF2, 0x7B, 0x72);
 const EDITOR_FONT: f32 = 13.0;
+
+// Welcome screen palette, close to the supplied Android Studio screenshot.
+const WELCOME_SIDE: Color32 = Color32::from_rgb(0x2B, 0x2D, 0x2E);
+const WELCOME_MAIN: Color32 = Color32::from_rgb(0x3C, 0x3F, 0x41);
+const WELCOME_SELECT: Color32 = Color32::from_rgb(0x4A, 0x6F, 0xB5);
+const WELCOME_TILE: Color32 = Color32::from_rgb(0x4A, 0x6F, 0xB5);
+const WELCOME_TILE_OFF: Color32 = Color32::from_rgb(0x45, 0x48, 0x4A);
+const WELCOME_OFF_TEXT: Color32 = Color32::from_rgb(0x7A, 0x7E, 0x81);
 
 pub fn apply_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -84,7 +95,17 @@ fn icon_for(name: &str, is_dir: bool) -> (&'static str, Color32) {
 
 pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     studio.poll_logcat();
+    studio.poll_sync();
+    studio.maintain_android_view();
     shortcuts(ui, studio);
+    if studio.project.is_none() {
+        // A dedicated pre-project screen: no editor toolbar, file tree, rail or
+        // Build pane behind it.
+        welcome_screen(ui, studio);
+        pending_dialog(ui, studio);
+        new_project_dialog(ui, studio);
+        return;
+    }
     toolbar(ui, studio);
     status_bar(ui, studio);
     if studio.show_build {
@@ -96,14 +117,26 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     editor_area(ui, studio);
     edit_configurations_dialog(ui, studio);
+    declaration_candidates_dialog(ui, studio);
     pending_dialog(ui, studio);
+    save_conflict_dialog(ui, studio);
     goto_file_dialog(ui, studio);
     file_structure_dialog(ui, studio);
     recent_files_dialog(ui, studio);
+    find_in_files_dialog(ui, studio);
+    new_project_dialog(ui, studio);
 }
 
 fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     let ctx = ui.ctx().clone();
+    // The wizard is modal: Escape cancels it and editor shortcuts stay out of
+    // the way of its text fields.
+    if studio.new_project.is_some() {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            studio.cancel_new_project();
+        }
+        return;
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
         save(studio);
     }
@@ -115,6 +148,14 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.open_goto_file();
     }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::F,
+        )
+    }) {
+        studio.open_find_in_files();
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
         studio.open_find();
     }
@@ -124,14 +165,49 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::E)) {
         studio.open_recent_files();
     }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) {
+        if let Err(message) = studio.goto_declaration_at_caret() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::D)) {
         studio.duplicate_line();
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)) {
+    // Delete Line moved off Ctrl+Y: that shortcut is Redo in this editor.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::Y,
+        )
+    }) {
         studio.delete_line();
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Slash)) {
         studio.toggle_comment();
+    }
+
+    // Application undo, not the widget's: the editor's own undoer is bypassed
+    // while it has focus so the two histories never compete. Keys are left for
+    // the focused field (Find, Go to File) when the editor does not have focus.
+    let editor_focused = studio
+        .doc()
+        .map(|doc| egui::Id::unique(("code-editor", &doc.path)))
+        .map(|id| ctx.memory(|memory| memory.has_focus(id)))
+        .unwrap_or(false);
+    if editor_focused {
+        let redo = ctx.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+                egui::Key::Z,
+            )
+        }) || ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y));
+        if redo {
+            studio.redo();
+            clear_widget_undo(ui, studio);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
+            studio.undo();
+            clear_widget_undo(ui, studio);
+        }
     }
     let move_up = ctx.input_mut(|i| {
         i.consume_key(
@@ -188,12 +264,28 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if studio.find_in_files.open {
+            studio.close_find_in_files();
+        }
         if studio.find.open {
             studio.close_find();
         }
         studio.goto_file_open = false;
         studio.file_structure_open = false;
         studio.recent_files_open = false;
+    }
+}
+
+/// Drop egui's own undo stack for the active editor, so Ctrl+Z after an
+/// application undo cannot replay a stale widget-level snapshot.
+fn clear_widget_undo(ui: &egui::Ui, studio: &Studio) {
+    let Some(doc) = studio.doc() else {
+        return;
+    };
+    let id = egui::Id::unique(("code-editor", &doc.path));
+    if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), id) {
+        state.clear_undoer();
+        state.store(ui.ctx(), id);
     }
 }
 
@@ -266,7 +358,7 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.close();
                     }
                     if studio.project.is_some() && ui.button("Close Project").clicked() {
-                        studio.close_project();
+                        studio.request_close_project();
                         ui.close();
                     }
                     ui.separator();
@@ -274,6 +366,48 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
                 if !full_path.is_empty() {
                     menu.response.on_hover_text(&full_path);
+                }
+
+                // Project discovery is explicit and on demand.
+                let syncing = studio.sync.is_running();
+                if ui
+                    .add_enabled(
+                        !syncing && studio.project.is_some(),
+                        egui::Button::new(RichText::new(if syncing {
+                            "Syncing…"
+                        } else {
+                            "Sync Project"
+                        })
+                        .size(12.0)),
+                    )
+                    .on_hover_text(
+                        "Ask Gradle for this project's modules and runnable variants",
+                    )
+                    .clicked()
+                {
+                    studio.start_sync();
+                }
+                if syncing {
+                    ui.spinner();
+                }
+                let stale = studio.sync_is_stale();
+                if stale
+                    && ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Stale — Sync")
+                                    .size(11.0)
+                                    .color(ERROR),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("A build file changed since the last sync")
+                        .clicked()
+                {
+                    studio.start_sync();
+                }
+                if let Some(summary) = studio.synced_summary() {
+                    ui.label(RichText::new(summary).size(10.0).color(MUTED));
                 }
 
                 ui.separator();
@@ -532,7 +666,20 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                 .inner_margin(Margin::symmetric(8, 3))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Project").size(11.5).strong().color(BRIGHT));
+                        let android = ui.selectable_label(
+                            studio.project_view == ProjectView::Android,
+                            RichText::new("Android").size(11.5),
+                        );
+                        if android.clicked() {
+                            studio.project_view = ProjectView::Android;
+                        }
+                        let project = ui.selectable_label(
+                            studio.project_view == ProjectView::Project,
+                            RichText::new("Project").size(11.5),
+                        );
+                        if project.clicked() {
+                            studio.project_view = ProjectView::Project;
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .small_button("x")
@@ -552,6 +699,61 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                     if studio.project.is_none() {
                         ui.add_space(8.0);
                         ui.label(RichText::new("No project open").color(MUTED).size(11.5));
+                        return;
+                    }
+
+                    if studio.project_view == ProjectView::Android {
+                        if !matches!(studio.sync, crate::studio::SyncState::Ready { .. }) {
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new("Sync the project to see the Android view")
+                                    .color(MUTED)
+                                    .size(11.5),
+                            );
+                            return;
+                        }
+                        let nodes = studio.android_nodes();
+                        let visible = studio.visible_android(&nodes);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for node in visible {
+                            ui.horizontal(|ui| {
+                                ui.add_space(4.0 + node.depth as f32 * 12.0);
+                                if node.is_dir {
+                                    let arrow = if studio.android_collapsed.contains(&node.key) {
+                                        ">"
+                                    } else {
+                                        "v"
+                                    };
+                                    if ui
+                                        .selectable_label(false, format!("{arrow} {}", node.label))
+                                        .clicked()
+                                    {
+                                        studio.toggle_android_group(&node.key);
+                                    }
+                                } else if let Some(file) = node.file.clone() {
+                                    let opened = studio.tabs.iter().any(|d| d.path == file);
+                                    let selected = studio
+                                        .doc()
+                                        .map(|d| d.path == file)
+                                        .unwrap_or(false);
+                                    let (icon, color) = icon_for(&node.label, false);
+                                    ui.label(
+                                        RichText::new(icon)
+                                            .size(11.0)
+                                            .monospace()
+                                            .color(color),
+                                    );
+                                    let text = if opened {
+                                        RichText::new(&node.label).color(BRIGHT)
+                                    } else {
+                                        RichText::new(&node.label)
+                                    };
+                                    if ui.selectable_label(selected, text).clicked() {
+                                        studio.request_file(&file);
+                                    }
+                                }
+                            });
+                        }
                         return;
                     }
 
@@ -1199,11 +1401,6 @@ fn editor_area(ui: &mut egui::Ui, studio: &mut Studio) {
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(BG))
         .show(ui, |ui| {
-            if studio.project.is_none() {
-                welcome(ui, studio);
-                return;
-            }
-
             // Tab strip.
             egui::Frame::NONE
                 .fill(HEADER)
@@ -1310,63 +1507,400 @@ fn editor_area(ui: &mut egui::Ui, studio: &mut Studio) {
         });
 }
 
-fn welcome(ui: &mut egui::Ui, studio: &mut Studio) {
+fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open: Option<PathBuf> = None;
-    ui.vertical_centered(|ui| {
-        ui.add_space(60.0);
-        ui.label(
-            RichText::new("Rust Studio")
-                .size(28.0)
-                .strong()
-                .color(BRIGHT),
-        );
-        ui.add_space(2.0);
-        ui.label(
-            RichText::new("Android projects, built with Gradle")
-                .size(12.0)
-                .color(MUTED),
-        );
-        ui.add_space(24.0);
-        if ui
-            .add(
-                egui::Button::new(RichText::new("Open Project…").size(12.5))
-                    .min_size(egui::vec2(160.0, 28.0)),
-            )
-            .clicked()
-        {
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                open = Some(dir);
-            }
-        }
 
-        if !studio.recent_projects.is_empty() {
+    egui::Panel::left("welcome-nav")
+        .exact_size(300.0)
+        .frame(egui::Frame::NONE.fill(WELCOME_SIDE))
+        .show(ui, |ui| {
+            ui.add_space(44.0);
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                welcome_mark(ui, 44.0);
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Rust Studio").size(18.0).color(BRIGHT));
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(env!("CARGO_PKG_VERSION"))
+                            .size(12.5)
+                            .color(MUTED),
+                    );
+                });
+            });
             ui.add_space(30.0);
-            ui.label(
-                RichText::new("Recent projects")
-                    .size(11.0)
-                    .strong()
-                    .color(MUTED),
-            );
-            ui.add_space(8.0);
-            let recent = studio.recent_projects.clone();
-            for path in recent {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| path.display().to_string());
-                let button = ui.add(
-                    egui::Button::new(RichText::new(name).size(12.0))
-                        .min_size(egui::vec2(360.0, 26.0))
-                        .fill(PANEL),
-                );
-                if button.on_hover_text(path.display().to_string()).clicked() {
-                    open = Some(path);
-                }
+
+            // Projects is the screen that is showing. The other entries are
+            // planned items this slice does not implement; the tooltip and the
+            // follow-up tickets say so plainly.
+            welcome_nav_item(ui, "Projects", true);
+            for (label, ticket) in [
+                ("Customize", "RS-004"),
+                ("Plugins", "RS-005"),
+                ("Learn Rust Studio", "RS-006"),
+                ("My Courses", "RS-007"),
+            ] {
+                welcome_nav_item(ui, label, false)
+                    .on_hover_text(format!("Not available yet ({ticket})"));
             }
-        }
-    });
+
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(22.0);
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                    paint_gear(ui.painter(), rect);
+                    response.on_hover_text("Settings are not available yet (RS-008)");
+                });
+            });
+        });
+
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE.fill(WELCOME_MAIN))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_space(90.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("Welcome to Rust Studio")
+                                .size(34.0)
+                                .strong()
+                                .color(BRIGHT),
+                        );
+                        ui.add_space(20.0);
+                        ui.label(
+                            RichText::new("Create a new project to start from scratch.")
+                                .size(14.0)
+                                .color(MUTED),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(
+                                "Open an existing project from disk or version control.",
+                            )
+                            .size(14.0)
+                            .color(MUTED),
+                        );
+                        ui.add_space(46.0);
+                    });
+
+                    // Fixed-width tile slots: each tile owns exactly its own
+                    // column, so one tile cannot grow and push the others off
+                    // the row.
+                    let tile_width = 120.0;
+                    let gap = 36.0;
+                    let total = tile_width * 3.0 + gap * 2.0;
+                    ui.horizontal(|ui| {
+                        let pad = ((ui.available_width() - total) / 2.0).max(0.0);
+                        ui.add_space(pad);
+                        if welcome_tile(ui, WelcomeIcon::New, "New Project", true, tile_width) {
+                            studio.start_new_project();
+                        }
+                        ui.add_space(gap);
+                        if welcome_tile(ui, WelcomeIcon::Open, "Open", true, tile_width) {
+                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                                open = Some(dir);
+                            }
+                        }
+                        ui.add_space(gap);
+                        welcome_tile(ui, WelcomeIcon::Vcs, "Get from VCS", false, tile_width);
+                    });
+
+                    ui.add_space(24.0);
+                    ui.vertical_centered(|ui| {
+                        let more = ui.add(
+                            egui::Button::new(
+                                RichText::new("More Actions v").size(13.0).color(ACCENT),
+                            )
+                            .frame(false),
+                        );
+                        if more.clicked() {
+                            studio.welcome_more_actions = !studio.welcome_more_actions;
+                        }
+                        if studio.welcome_more_actions {
+                            ui.add_space(4.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Open Project…").size(12.0).color(ACCENT),
+                                    )
+                                    .frame(false),
+                                )
+                                .clicked()
+                            {
+                                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                                    open = Some(dir);
+                                }
+                            }
+                            ui.label(
+                                RichText::new(
+                                    "Import Project and New Project from Version Control \
+                                     are not available yet (RS-003).",
+                                )
+                                .size(10.5)
+                                .color(WELCOME_OFF_TEXT),
+                            );
+                        }
+
+                        if let Some(Banner::Error(message)) = &studio.banner {
+                            ui.add_space(12.0);
+                            ui.label(RichText::new(message).size(11.5).color(ERROR));
+                        }
+                    });
+
+                    if !studio.recent_projects.is_empty() {
+                        ui.add_space(34.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new("Recent projects")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(MUTED),
+                            );
+                            ui.add_space(8.0);
+                        });
+                        for path in studio.recent_projects.clone() {
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| path.display().to_string());
+                            ui.vertical_centered(|ui| {
+                                let button = ui.add(
+                                    egui::Button::new(
+                                        RichText::new(format!("{name}    {}", path.display()))
+                                            .size(11.5),
+                                    )
+                                    .min_size(egui::vec2(520.0, 34.0))
+                                    .fill(PANEL),
+                                );
+                                if button
+                                    .on_hover_text(path.display().to_string())
+                                    .clicked()
+                                {
+                                    open = Some(path.clone());
+                                }
+                            });
+                        }
+                    }
+                    ui.add_space(40.0);
+                });
+        });
+
     if let Some(dir) = open {
         studio.request_project(&dir);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WelcomeIcon {
+    New,
+    Open,
+    Vcs,
+}
+
+/// One of the three large action tiles in the middle of the Welcome screen.
+fn welcome_tile(
+    ui: &mut egui::Ui,
+    icon: WelcomeIcon,
+    label: &str,
+    enabled: bool,
+    width: f32,
+) -> bool {
+    let mut clicked = false;
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 136.0),
+        egui::Layout::top_down(egui::Align::Center),
+        |ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+        let sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(96.0, 96.0), sense);
+        let fill = if !enabled {
+            WELCOME_TILE_OFF
+        } else if response.hovered() {
+            Color32::from_rgb(0x5B, 0x83, 0xCD)
+        } else {
+            WELCOME_TILE
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+        paint_welcome_icon(
+            ui.painter(),
+            rect,
+            icon,
+            if enabled { Color32::WHITE } else { WELCOME_OFF_TEXT },
+        );
+
+        let response = if enabled {
+            response
+        } else {
+            let ticket = match icon {
+                WelcomeIcon::New => "RS-002",
+                WelcomeIcon::Vcs => "RS-003",
+                WelcomeIcon::Open => "RS-002",
+            };
+            response.on_hover_text(format!("Not available yet ({ticket})"))
+        };
+        if enabled && response.clicked() {
+            clicked = true;
+        }
+
+        ui.add_space(10.0);
+        let caption = ui.add(
+            egui::Label::new(
+                RichText::new(label)
+                    .size(14.0)
+                    .color(if enabled { BRIGHT } else { WELCOME_OFF_TEXT }),
+            )
+            .sense(if enabled {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            }),
+        );
+        if enabled && caption.clicked() {
+            clicked = true;
+        }
+    },
+    );
+    clicked
+}
+
+fn welcome_nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, 52.0),
+        if selected {
+            egui::Sense::hover()
+        } else {
+            egui::Sense::click()
+        },
+    );
+    let background = if selected {
+        WELCOME_SELECT
+    } else if response.hovered() {
+        Color32::from_rgb(0x34, 0x37, 0x39)
+    } else {
+        Color32::TRANSPARENT
+    };
+    if background != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, 0.0, background);
+    }
+    ui.painter().text(
+        rect.left_center() + egui::vec2(28.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        if selected {
+            Color32::from_rgb(0xF2, 0xF2, 0xF2)
+        } else {
+            TEXT
+        },
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, !selected, label)
+    });
+    response
+}
+
+/// Product mark: a white disc with an original blue glyph, painted rather than
+/// bundled so there is no icon licensing question.
+fn welcome_mark(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    let centre = rect.center();
+    painter.circle_filled(centre, size * 0.5, Color32::from_rgb(0xF1, 0xF1, 0xF1));
+    painter.circle_filled(centre + egui::vec2(-5.0, -6.0), 4.0, WELCOME_SELECT);
+    painter.circle_filled(centre + egui::vec2(6.0, -6.0), 4.0, WELCOME_SELECT);
+    painter.rect_filled(
+        egui::Rect::from_min_max(
+            centre + egui::vec2(-10.0, 1.0),
+            centre + egui::vec2(10.0, 3.5),
+        ),
+        1.0,
+        WELCOME_SELECT,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_max(
+            centre + egui::vec2(-12.0, 7.0),
+            centre + egui::vec2(12.0, 9.5),
+        ),
+        1.0,
+        WELCOME_SELECT,
+    );
+}
+
+fn paint_welcome_icon(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    icon: WelcomeIcon,
+    color: Color32,
+) {
+    let centre = rect.center();
+    match icon {
+        WelcomeIcon::New => {
+            painter.rect_filled(
+                egui::Rect::from_center_size(centre, egui::vec2(5.0, 40.0)),
+                1.0,
+                color,
+            );
+            painter.rect_filled(
+                egui::Rect::from_center_size(centre, egui::vec2(40.0, 5.0)),
+                1.0,
+                color,
+            );
+        }
+        WelcomeIcon::Open => {
+            let body = egui::Rect::from_min_max(
+                centre + egui::vec2(-22.0, -14.0),
+                centre + egui::vec2(22.0, 16.0),
+            );
+            painter.rect_filled(body, 2.0, color);
+            let tab = egui::Rect::from_min_max(
+                centre + egui::vec2(-22.0, -21.0),
+                centre + egui::vec2(1.0, -13.0),
+            );
+            painter.rect_filled(tab, 2.0, color);
+        }
+        WelcomeIcon::Vcs => {
+            let stroke = Stroke::new(2.0, color);
+            painter.circle_filled(centre + egui::vec2(-14.0, -14.0), 5.0, color);
+            painter.circle_filled(centre + egui::vec2(14.0, 0.0), 5.0, color);
+            painter.circle_filled(centre + egui::vec2(-14.0, 14.0), 5.0, color);
+            painter.line_segment(
+                [
+                    centre + egui::vec2(-14.0, -9.0),
+                    centre + egui::vec2(-14.0, 9.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    centre + egui::vec2(-9.0, -14.0),
+                    centre + egui::vec2(9.0, 0.0),
+                ],
+                stroke,
+            );
+        }
+    }
+}
+
+fn paint_gear(painter: &egui::Painter, rect: egui::Rect) {
+    let centre = rect.center();
+    painter.circle_stroke(centre, 7.0, Stroke::new(2.0, MUTED));
+    for index in 0..8 {
+        let angle = index as f32 * std::f32::consts::TAU / 8.0;
+        let dir = egui::vec2(angle.cos(), angle.sin());
+        painter.line_segment(
+            [centre + dir * 8.0, centre + dir * 10.5],
+            Stroke::new(2.0, MUTED),
+        );
     }
 }
 
@@ -1474,10 +2008,12 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
         lines.to_string().len().max(2)
     };
     let gutter_width = 14.0 + digits as f32 * 7.5;
+    let active_path = studio.doc().map(|doc| doc.path.clone()).unwrap_or_default();
 
     egui::ScrollArea::both()
         .auto_shrink([false, false])
-        .id_salt("editor-scroll")
+        // One scroll state per tab, so switching tabs returns to the same place.
+        .id_salt(("editor-scroll", &active_path))
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -1522,11 +2058,12 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.ctx().fonts_mut(|f| f.layout_job(job))
                     };
 
-                let (editor_id, buffer_path, buffer_name, cursor_now) = {
+                let mut ctrl_click: Option<usize> = None;
+                let (editor_id, buffer_path, buffer_name, cursor_now, _caret_range) = {
                     let doc = studio.doc_mut().unwrap();
                     let buffer_name = doc.file_name();
                     let buffer_path = doc.path.clone();
-                    let editor_id = ui.make_persistent_id(("code-editor", &buffer_path));
+                    let editor_id = egui::Id::unique(("code-editor", &buffer_path));
                     let output = egui::TextEdit::multiline(&mut doc.text)
                         .id(editor_id)
                         .code_editor()
@@ -1544,23 +2081,58 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                         )
                     });
 
-                    let cursor_now = output.cursor_range.map(|range| {
-                        let index = range.primary.index.0.min(doc.text.chars().count());
-                        let consumed: String = doc.text.chars().take(index).collect();
+                    let max = doc.text.chars().count();
+                    let caret_range = output.cursor_range.map(|range| {
+                        (
+                            range.primary.index.0.min(max),
+                            range.secondary.index.0.min(max),
+                        )
+                    });
+                    if output.response.clicked()
+                        && ui.input(|i| i.modifiers.command)
+                    {
+                        if let Some((primary, _)) = caret_range {
+                            ctrl_click = Some(primary);
+                        }
+                    }
+                    let cursor_now = caret_range.map(|(primary, _)| {
+                        let consumed: String = doc.text.chars().take(primary).collect();
                         let line = consumed.matches('\n').count() + 1;
                         let column = consumed.rsplit('\n').next().unwrap_or("").chars().count() + 1;
                         (line, column)
                     });
-                    (editor_id, buffer_path, buffer_name, cursor_now)
+
+                    // The widget already wrote its edit into `text`; diff it
+                    // against the last recorded revision so this tab's history
+                    // gets exactly one entry (or a coalesced typing run).
+                    let before = doc.caret_state();
+                    let after = caret_range
+                        .map(|(primary, secondary)| Caret {
+                            primary,
+                            secondary,
+                        })
+                        .unwrap_or(before);
+                    doc.record_typed_change(before, after);
+                    if let Some((primary, secondary)) = caret_range {
+                        doc.set_caret(primary, secondary);
+                    }
+                    (editor_id, buffer_path, buffer_name, cursor_now, caret_range)
                 };
                 let _ = buffer_name;
+
+                if let Some(offset) = ctrl_click {
+                    if let Err(message) = studio.goto_declaration_at(&buffer_path, offset) {
+                        studio.banner = Some(Banner::Error(message));
+                    }
+                }
 
                 if let Some(position) = cursor_now {
                     studio.cursor = position;
                 }
 
-                // A find match or a build-error link was requested: place the
-                // caret at that character offset.
+                // Precedence: an explicit find hit or build-error link wins,
+                // then the caret/selection remembered for this tab (tab switch,
+                // Back/Forward or undo), then the widget's own state.
                 let text = studio.doc().map(|d| d.text.clone()).unwrap_or_default();
                 let goto_offset = studio
                     .goto
@@ -1572,18 +2144,32 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                     .as_ref()
                     .filter(|(path, _)| path == &buffer_path)
                     .map(|(_, offset)| *offset);
-                if let Some(offset) = find_offset.or(goto_offset) {
-                    let offset = offset.min(text.chars().count());
+                let restore = studio
+                    .restore_editor
+                    .as_ref()
+                    .filter(|(path, _, _)| path == &buffer_path)
+                    .map(|(_, primary, secondary)| (*primary, *secondary));
+                let target = find_offset
+                    .map(|offset| (offset, offset))
+                    .or_else(|| goto_offset.map(|offset| (offset, offset)))
+                    .or(restore);
+                if let Some((primary, secondary)) = target {
+                    let max = text.chars().count();
+                    let primary = primary.min(max);
+                    let secondary = secondary.min(max);
                     let mut state = egui::text_edit::TextEditState::load(ui.ctx(), editor_id)
                         .unwrap_or_default();
                     state.cursor.set_char_range(Some(egui::text::CCursorRange {
-                        primary: egui::text::CCursor::new(offset),
-                        secondary: egui::text::CCursor::new(offset),
+                        primary: egui::text::CCursor::new(primary),
+                        secondary: egui::text::CCursor::new(secondary),
                         h_pos: None,
                     }));
                     state.store(ui.ctx(), editor_id);
+                    if let Some(doc) = studio.doc_mut() {
+                        doc.set_caret(primary, secondary);
+                    }
                     ui.memory_mut(|m| m.request_focus(editor_id));
-                    studio.cursor = line_col_at(&text, offset);
+                    studio.cursor = line_col_at(&text, primary);
                 }
                 if studio.caret.as_ref().map(|(p, _)| p == &buffer_path).unwrap_or(false) {
                     studio.caret = None;
@@ -1591,8 +2177,47 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                 if studio.goto.as_ref().map(|(p, _)| p == &buffer_path).unwrap_or(false) {
                     studio.goto = None;
                 }
+                if studio
+                    .restore_editor
+                    .as_ref()
+                    .map(|(p, _, _)| p == &buffer_path)
+                    .unwrap_or(false)
+                {
+                    studio.restore_editor = None;
+                }
             });
         });
+}
+
+fn declaration_candidates_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.declaration_candidates_open {
+        return;
+    }
+    let candidates = studio.declaration_candidates.clone();
+    let mut choice = None;
+    let mut close = false;
+    egui::Window::new("Choose declaration")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label("Several declarations match this reference in the active variant.");
+            for (index, declaration) in candidates.iter().enumerate() {
+                let label = format!("{}:{}", declaration.path.display(), declaration.line);
+                if ui.selectable_label(false, label).clicked() {
+                    choice = Some(index);
+                }
+            }
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+        });
+    if let Some(index) = choice {
+        studio.choose_declaration(index);
+    } else if close {
+        studio.declaration_candidates.clear();
+        studio.declaration_candidates_open = false;
+    }
 }
 
 fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -1666,6 +2291,306 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+fn wizard_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    id: &str,
+    text: &mut String,
+    width: f32,
+) -> egui::Response {
+    let mut response = None;
+    ui.horizontal(|ui| {
+        let caption = ui.add_sized(
+            [132.0, 20.0],
+            egui::Label::new(RichText::new(label).size(12.0)).truncate(),
+        );
+        response = Some(
+            ui.add_sized(
+                [width, 22.0],
+                egui::TextEdit::singleline(text).id(egui::Id::unique(id)),
+            )
+            .labelled_by(caption.id),
+        );
+    });
+    response.expect("a field row")
+}
+
+/// Welcome -> New Project. One fully supported template; the configuration
+/// page only offers choices the generator honors.
+fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    let Some(mut wizard) = studio.new_project.take() else {
+        return;
+    };
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Action {
+        Next,
+        Back,
+        Cancel,
+        Finish,
+    }
+    let mut action: Option<Action> = None;
+    let mut browse = false;
+    let width = if wizard.step == WizardStep::Template {
+        640.0
+    } else {
+        600.0
+    };
+
+    egui::Window::new("New Project")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(width)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(18)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.set_width(width);
+            match wizard.step {
+                WizardStep::Template => {
+                    ui.label(
+                        RichText::new("Choose a project template")
+                            .size(15.0)
+                            .strong()
+                            .color(BRIGHT),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(
+                            "The template creates the project structure and starter source.",
+                        )
+                        .size(11.0)
+                        .color(MUTED),
+                    );
+                    ui.add_space(12.0);
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgb(0x4A, 0x6F, 0xB5))
+                        .stroke(Stroke::new(1.0, ACCENT))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(TEMPLATE_NAME)
+                                    .size(13.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new(
+                                    "Creates one activity with a centered text view you can edit.",
+                                )
+                                .size(10.5)
+                                .color(Color32::from_rgb(0xD7, 0xE3, 0xF7)),
+                            );
+                        });
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(
+                            "Other templates are not available yet. This list only shows templates that generate a working project.",
+                        )
+                        .size(10.5)
+                        .color(MUTED),
+                    );
+
+                    ui.add_space(16.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if ui.button("Next").clicked() {
+                                action = Some(Action::Next);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                action = Some(Action::Cancel);
+                            }
+                        },
+                    );
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        action = Some(Action::Next);
+                    }
+                }
+                WizardStep::Configure => {
+                    ui.label(
+                        RichText::new(TEMPLATE_NAME)
+                            .size(15.0)
+                            .strong()
+                            .color(BRIGHT),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new("Configure the new project.")
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                    ui.add_space(14.0);
+
+                    if wizard.focus.take() == Some(Field::Name) {
+                        ui.memory_mut(|m| m.request_focus(egui::Id::unique("new-project-name")));
+                    }
+                    let response = wizard_field(
+                        ui,
+                        "Name",
+                        "new-project-name",
+                        &mut wizard.app_name,
+                        380.0,
+                    );
+                    if response.changed() {
+                        wizard.error = None;
+                    }
+                    ui.add_space(6.0);
+                    let response = wizard_field(
+                        ui,
+                        "Package name",
+                        "new-project-package",
+                        &mut wizard.package,
+                        380.0,
+                    );
+                    if response.changed() {
+                        wizard.error = None;
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let caption = ui.add_sized(
+                            [132.0, 20.0],
+                            egui::Label::new(RichText::new("Save location").size(12.0))
+                                .truncate(),
+                        );
+                        let field = ui.add_sized(
+                            [300.0, 22.0],
+                            egui::TextEdit::singleline(&mut wizard.location)
+                                .id(egui::Id::unique("new-project-location")),
+                        );
+                        field.labelled_by(caption.id);
+                        if ui.button("Browse…").clicked() {
+                            browse = true;
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let caption = ui.add_sized(
+                            [132.0, 20.0],
+                            egui::Label::new(RichText::new("Language").size(12.0)).truncate(),
+                        );
+                        egui::ComboBox::from_id_salt("new-project-language")
+                            .selected_text(format!("{} (supported)", wizard.language.label()))
+                            .width(220.0)
+                            .show_ui(ui, |ui| {
+                                for language in crate::newproject::languages() {
+                                    ui.selectable_value(
+                                        &mut wizard.language,
+                                        *language,
+                                        language.label(),
+                                    );
+                                }
+                            })
+                            .response
+                            .labelled_by(caption.id);
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let caption = ui.add_sized(
+                            [132.0, 20.0],
+                            egui::Label::new(RichText::new("Minimum SDK").size(12.0)).truncate(),
+                        );
+                        egui::ComboBox::from_id_salt("new-project-min-sdk")
+                            .selected_text(format!("API {}", wizard.min_sdk))
+                            .width(220.0)
+                            .show_ui(ui, |ui| {
+                                for sdk in MIN_SDKS {
+                                    ui.selectable_value(
+                                        &mut wizard.min_sdk,
+                                        *sdk,
+                                        format!("API {sdk}"),
+                                    );
+                                }
+                            })
+                            .response
+                            .labelled_by(caption.id);
+                    });
+
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "The project goes into {}{}.",
+                            wizard.location.trim().trim_end_matches(['/', '\\']),
+                            format!("\\{}", wizard.app_name.trim())
+                        ))
+                        .size(10.5)
+                        .color(MUTED),
+                    );
+                    if let Some(error) = &wizard.error {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(error).size(11.5).color(ERROR));
+                    }
+
+                    ui.add_space(16.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if ui.button("Finish").clicked() {
+                                action = Some(Action::Finish);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                action = Some(Action::Cancel);
+                            }
+                            if ui.button("Back").clicked() {
+                                action = Some(Action::Back);
+                            }
+                        },
+                    );
+                }
+            }
+        });
+
+    if browse {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            wizard.location = dir.display().to_string();
+            wizard.error = None;
+        }
+    }
+
+    match action {
+        Some(Action::Cancel) => {
+            // No filesystem work happens until Finish, so this is enough.
+            return;
+        }
+        Some(Action::Next) => {
+            wizard.next();
+        }
+        Some(Action::Back) => {
+            wizard.back();
+        }
+        Some(Action::Finish) => {
+            studio.new_project = Some(wizard);
+            match studio.finish_new_project() {
+                Ok(_) => {
+                    // Discovery is on a worker thread: the window stays live.
+                    studio.start_sync();
+                    return;
+                }
+                Err(error) => {
+                    if let Some(wizard) = studio.new_project.as_mut() {
+                        wizard.error = Some(error);
+                    }
+                    return;
+                }
+            }
+        }
+        None => {}
+    }
+
+    studio.new_project = Some(wizard);
+}
+
 fn pending_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let Some(pending) = studio.pending.clone() else {
         return;
@@ -1677,6 +2602,7 @@ fn pending_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default()
         ),
+        PendingSwitch::CloseProject => "Save changes before closing the project?".to_string(),
         PendingSwitch::CloseTab(_) => "Save changes before closing this file?".to_string(),
     };
 
@@ -1714,6 +2640,70 @@ fn pending_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.resolve_pending(choice);
     } else if !open {
         studio.resolve_pending(SwitchChoice::Cancel);
+    }
+}
+
+/// A save found a newer file on disk. Nothing is written until one of these
+/// buttons is chosen; closing or cancelling leaves the buffer dirty.
+fn save_conflict_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    let Some(conflict) = studio.save_conflict.clone() else {
+        return;
+    };
+    let mut action: Option<u8> = None;
+    egui::Window::new("File changed on disk")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(14)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} changed on disk after it was opened here.",
+                    conflict.file_name
+                ))
+                .size(12.0),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Nothing has been written. Overwrite keeps the editor version; Reload takes the disk version.",
+                )
+                .size(11.0)
+                .color(MUTED),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Overwrite disk").clicked() {
+                    action = Some(0);
+                }
+                if ui.button("Reload from disk").clicked() {
+                    action = Some(1);
+                }
+                if ui.button("Cancel").clicked() {
+                    action = Some(2);
+                }
+            });
+        });
+
+    match action {
+        Some(0) => {
+            if let Err(message) = studio.overwrite_save_conflict() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        Some(1) => {
+            if let Err(message) = studio.reload_save_conflict() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        Some(2) => studio.cancel_save_conflict(),
+        _ => {}
     }
 }
 
@@ -1876,6 +2866,209 @@ fn file_structure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.find_in_files.open {
+        return;
+    }
+    let mut reveal = false;
+    if ui
+        .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
+    {
+        studio.step_find_in_files(1);
+        reveal = true;
+    }
+    if ui
+        .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
+    {
+        studio.step_find_in_files(-1);
+        reveal = true;
+    }
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+        if let Err(message) = studio.open_find_in_files_selected() {
+            studio.banner = Some(Banner::Error(message));
+        }
+        return;
+    }
+
+    let mut query_changed = false;
+    let mut chosen = None;
+    let mut open = true;
+    egui::Window::new("Find in Files")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(720.0)
+        .default_height(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                let field_width = (ui.available_width() - 70.0).max(120.0);
+                let response = ui.add_sized(
+                    [field_width, 22.0],
+                    egui::TextEdit::singleline(&mut studio.find_in_files.query)
+                        .id(ui.make_persistent_id("find-in-files-field"))
+                        .hint_text("Search project"),
+                );
+                if studio.find_in_files.focus {
+                    response.request_focus();
+                    studio.find_in_files.focus = false;
+                }
+                if response.changed() {
+                    query_changed = true;
+                }
+                if ui
+                    .checkbox(
+                        &mut studio.find_in_files.case_sensitive,
+                        RichText::new("Aa").size(11.0),
+                    )
+                    .on_hover_text("Match case")
+                    .changed()
+                {
+                    query_changed = true;
+                }
+            });
+
+            let total = studio.find_in_files.total_matches();
+            let summary = if studio.find_in_files.query.is_empty() {
+                "Type to search all project files".to_string()
+            } else if studio.find_in_files.searching {
+                "Searching…".to_string()
+            } else if let Some(error) = &studio.find_in_files.error {
+                error.clone()
+            } else if total == 0 {
+                "No matches".to_string()
+            } else {
+                let mut text = format!(
+                    "{total} match{} in {} file{}",
+                    if total == 1 { "" } else { "es" },
+                    studio.find_in_files.results.len(),
+                    if studio.find_in_files.results.len() == 1 {
+                        ""
+                    } else {
+                        "s"
+                    }
+                );
+                if studio.find_in_files.truncated {
+                    text.push_str(" (showing the first 1000)");
+                }
+                text
+            };
+            ui.label(
+                RichText::new(summary)
+                    .size(11.0)
+                    .color(if studio.find_in_files.searching { MUTED } else { TEXT }),
+            );
+            ui.separator();
+
+            let mut flat = 0;
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    if studio.find_in_files.query.is_empty() {
+                        ui.label(
+                            RichText::new("Search results appear here, grouped by file.")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                    let font = FontId::monospace(12.0);
+                    for file in &studio.find_in_files.results {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&file.relative)
+                                    .size(11.5)
+                                    .color(BRIGHT)
+                                    .strong(),
+                            );
+                            ui.label(
+                                RichText::new(format!("({})", file.matches.len()))
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                        });
+                        for hit in &file.matches {
+                            let selected = flat == studio.find_in_files.selected;
+                            let mut job = egui::text::LayoutJob::default();
+                            job.append(
+                                &format!("{:>5}: ", hit.line),
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: font.clone(),
+                                    color: MUTED,
+                                    ..Default::default()
+                                },
+                            );
+                            let chars: Vec<char> = hit.preview.chars().collect();
+                            let highlight = hit.highlight.min(chars.len());
+                            let end = (highlight + hit.length).min(chars.len());
+                            job.append(
+                                &chars[..highlight].iter().collect::<String>(),
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: font.clone(),
+                                    color: TEXT,
+                                    ..Default::default()
+                                },
+                            );
+                            job.append(
+                                &chars[highlight..end].iter().collect::<String>(),
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: font.clone(),
+                                    color: BRIGHT,
+                                    background: Color32::from_rgb(0x4A, 0x6D, 0x3A),
+                                    ..Default::default()
+                                },
+                            );
+                            job.append(
+                                &chars[end..].iter().collect::<String>(),
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: font.clone(),
+                                    color: TEXT,
+                                    ..Default::default()
+                                },
+                            );
+                            let response = ui.selectable_label(selected, job);
+                            if selected && reveal {
+                                response.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if response.clicked() {
+                                chosen = Some(flat);
+                            }
+                            flat += 1;
+                        }
+                    }
+                });
+            ui.separator();
+            ui.label(
+                RichText::new("Enter open - Esc close - Up/Down select - Ctrl+Shift+F")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+        });
+
+    if query_changed {
+        studio.start_find_in_files();
+    }
+    if let Some(index) = chosen {
+        if let Err(message) = studio.open_find_in_files_hit(index) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if !open {
+        studio.close_find_in_files();
+    }
+}
+
 fn goto_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.goto_file_open {
         return;
@@ -1954,7 +3147,7 @@ impl eframe::App for StudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.studio.poll();
         self.studio.sync_tool_windows();
-        if self.studio.is_running() {
+        if self.studio.is_running() || self.studio.sync.is_running() {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
         draw(ui, &mut self.studio);

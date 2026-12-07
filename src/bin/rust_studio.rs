@@ -1,51 +1,43 @@
 //! Rust Studio - native window.
 
-use std::path::PathBuf;
-
 use rstudio::gui::{apply_theme, StudioApp};
+use rstudio::startup::{self, USAGE};
 use rstudio::studio::{find_cli, Studio};
 
-const USAGE: &str = "\
-Rust Studio
-
-USAGE:
-    rust-studio [--open <PROJECT_DIR>]
-
-OPTIONS:
-    --open <DIR>   Open an Android project at startup
-    -h, --help     Show this help
-
-The window drives the `rstudio` CLI for builds and deployment. Set RSTUDIO_CLI
-to point at a specific CLI binary; otherwise the one next to this executable is
-used.
-";
-
 fn main() -> eframe::Result<()> {
-    let mut open: Option<PathBuf> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--open" | "-o" => match args.next() {
-                Some(dir) => open = Some(PathBuf::from(dir)),
-                None => {
-                    eprintln!("--open needs a directory");
-                    std::process::exit(2);
-                }
-            },
-            "--help" | "-h" => {
-                print!("{USAGE}");
-                return Ok(());
-            }
-            other => {
-                eprintln!("unknown argument `{other}`\n\n{USAGE}");
-                std::process::exit(2);
-            }
+    let startup = match startup::parse(std::env::args().skip(1)) {
+        Ok(startup) => startup,
+        Err(message) => {
+            eprintln!("{message}\n\n{USAGE}");
+            std::process::exit(2);
         }
+    };
+    if startup.help {
+        print!("{USAGE}");
+        return Ok(());
     }
 
     let mut studio = Studio::new(find_cli());
-    if let Some(dir) = open {
+    // No argument means Welcome: the window never reopens a project on its own.
+    if let Some(dir) = startup.project {
         studio.request_project(&dir);
+        if startup.sync {
+            studio.start_sync();
+        }
+    }
+    studio.demo_android_view = startup.android_view;
+    studio.demo_goto = startup.goto_resource;
+    studio.demo_variant = startup.variant;
+    if let Some(query) = startup.find_in_files {
+        studio.open_find_in_files_with(&query);
+    }
+    if startup.new_project {
+        studio.start_new_project();
+        if startup.new_project_configure {
+            if let Some(wizard) = studio.new_project.as_mut() {
+                wizard.next();
+            }
+        }
     }
 
     let options = eframe::NativeOptions {

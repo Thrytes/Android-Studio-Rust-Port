@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use rstudio::gui::{apply_theme, StudioApp};
-use rstudio::studio::{BuildTab, Studio};
+use rstudio::newproject::WizardStep;
+use rstudio::studio::{BuildTab, RunConfig, Studio, SyncState};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -48,6 +49,27 @@ fn harness_for(studio: Studio) -> Harness<'static, StudioApp> {
             apply_theme(&cc.egui_ctx);
             StudioApp::new(studio)
         })
+}
+
+fn mobile_configs() -> Vec<RunConfig> {
+    vec![
+        RunConfig {
+            label: "mobile · demoDebug".to_string(),
+            task: ":mobile:assembleDemoDebug".to_string(),
+            module: ":mobile".to_string(),
+            variant: "demoDebug".to_string(),
+            module_dir: PathBuf::from("products/android-client"),
+            application_id: "com.example.mobile.demo".to_string(),
+        },
+        RunConfig {
+            label: "mobile · fullDebug".to_string(),
+            task: ":mobile:assembleFullDebug".to_string(),
+            module: ":mobile".to_string(),
+            variant: "fullDebug".to_string(),
+            module_dir: PathBuf::from("products/android-client"),
+            application_id: "com.example.mobile.full".to_string(),
+        },
+    ]
 }
 
 fn harness(project: &Path) -> Harness<'static, StudioApp> {
@@ -86,8 +108,12 @@ fn window_shows_the_android_studio_layout() {
     assert!(h.query_by_label("Run").is_some(), "Run button missing");
     assert!(h.query_by_label("Save").is_some(), "Save button missing");
     assert!(
-        h.query_by_label("Free Debug").is_some(),
-        "run configuration dropdown missing"
+        h.query_by_label("No configurations — Sync").is_some(),
+        "an unsynced project must not show a fixture configuration"
+    );
+    assert!(
+        h.query_by_label("Sync Project").is_some(),
+        "Sync action missing from the toolbar"
     );
 
     // Tool windows: rail buttons plus a collapsed Build.
@@ -118,26 +144,32 @@ fn window_shows_the_android_studio_layout() {
 #[test]
 fn run_configuration_dropdown_lists_variants_and_opens_the_dialog() {
     let root = project_with("configs", &[("a.txt", "alpha")]);
-    let mut h = harness(&root);
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.load_project(&root);
+    studio.configs = mobile_configs();
+    let mut h = harness_for(studio);
     h.run();
 
-    h.get_by_label("Free Debug").click();
+    h.get_by_label("mobile · demoDebug").click();
     h.run();
     assert!(
-        h.query_by_label("Pro Debug  (:app:assembleProDebug)").is_some(),
-        "Pro Debug variant missing from the dropdown"
+        h.query_by_label("mobile · fullDebug  (:mobile:assembleFullDebug)")
+            .is_some(),
+        "fullDebug variant missing from the dropdown"
     );
     assert!(
         h.query_by_label("Edit Configurations…").is_some(),
         "Edit Configurations entry missing"
     );
 
-    h.get_by_label("Pro Debug  (:app:assembleProDebug)").click();
+    h.get_by_label("mobile · fullDebug  (:mobile:assembleFullDebug)")
+        .click();
     h.run();
     assert_eq!(h.state().studio.selected_config, 1);
-    assert!(h.query_by_label("Pro Debug").is_some());
+    assert!(h.query_by_label("mobile · fullDebug").is_some());
 
-    h.get_by_label("Pro Debug").click();
+    h.get_by_label("mobile · fullDebug").click();
     h.run();
     h.get_by_label("Edit Configurations…").click();
     h.run();
@@ -433,17 +465,81 @@ fn invalid_task_is_refused_by_the_window() {
 }
 
 #[test]
+fn welcome_new_project_wizard_keeps_values_when_going_back() {
+    let root = scratch("new-project-ui");
+    let studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    let mut h = harness_for(studio);
+    h.run();
+
+    h.get_by_label("New Project").click();
+    h.run();
+    assert!(
+        h.query_by_label("Choose a project template").is_some(),
+        "the template page did not open"
+    );
+    assert!(
+        h.query_by_label("Empty Views Activity").is_some(),
+        "the supported template is missing"
+    );
+
+    h.get_by_label("Next").click();
+    h.run();
+    let wizard = h.state().studio.new_project.as_ref().expect("wizard");
+    assert_eq!(wizard.step, WizardStep::Configure);
+    assert_eq!(wizard.app_name, "My Application");
+    assert_eq!(wizard.language.label(), "Java");
+    assert!(
+        h.query_by_label("Package name").is_some()
+            && h.query_by_label("Minimum SDK").is_some()
+            && h.query_by_label("Finish").is_some(),
+        "configuration fields or Finish are missing"
+    );
+
+    {
+        let wizard = h.state_mut().studio.new_project.as_mut().unwrap();
+        wizard.app_name = "Space & Co".into();
+        wizard.location = root.display().to_string();
+    }
+    h.run();
+    h.get_by_label("Back").click();
+    h.run();
+    assert!(
+        h.query_by_label("Choose a project template").is_some(),
+        "Back did not return to the template page"
+    );
+    h.get_by_label("Next").click();
+    h.run();
+    let wizard = h.state().studio.new_project.as_ref().expect("wizard");
+    assert_eq!(wizard.app_name, "Space & Co", "Back lost the name");
+    assert_eq!(wizard.location, root.display().to_string());
+
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(h.state().studio.new_project.is_none());
+    assert!(h.state().studio.project.is_none());
+    assert!(
+        h.query_by_label("Welcome to Rust Studio").is_some(),
+        "Cancel should return to Welcome"
+    );
+    assert!(!root.join("Space & Co").exists(), "Cancel wrote files");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn run_without_a_project_is_refused() {
     let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
     studio.project = None;
     let mut h = harness_for(studio);
     h.run();
 
-    h.get_by_label("Run").click();
-    h.run();
-    assert!(h.state().studio.run.is_none());
-    let banner = format!("{:?}", h.state().studio.banner);
-    assert!(banner.contains("Open a project first"), "banner was {banner}");
+    // Welcome has no Run control; starting a run from the model must refuse.
+    assert!(
+        h.query_by_label("Run").is_none(),
+        "the pre-project screen must not show the editor toolbar"
+    );
+    let error = h.state_mut().studio.run_active().unwrap_err();
+    assert!(error.contains("Open a project first"), "error was {error}");
 }
 
 #[test]
@@ -573,23 +669,205 @@ fn problems_tab_reports_no_problems_when_idle() {
 
 #[test]
 fn welcome_screen_replaces_the_editor_until_a_project_is_open() {
-    let studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
     assert!(studio.project.is_none());
+    // Keep the user's real recent-project list out of this assertion.
+    studio.recent_projects.clear();
     let mut h = harness_for(studio);
     h.run();
 
+    // The supplied screenshot's layout: product name and version in the
+    // sidebar, Projects selected, and the three action tiles.
     assert!(
-        h.query_by_label("Android projects, built with Gradle").is_some(),
-        "welcome screen missing"
+        h.query_by_label("Welcome to Rust Studio").is_some(),
+        "welcome heading missing"
+    );
+    assert!(h.query_by_label("Rust Studio").is_some(), "product name missing");
+    assert!(
+        h.query_by_label(env!("CARGO_PKG_VERSION")).is_some(),
+        "actual version missing"
     );
     assert!(
-        h.query_by_label("Open Project…").is_some(),
-        "welcome screen has no Open Project button"
+        h.query_by_label("Projects").is_some(),
+        "Projects entry missing from the sidebar"
+    );
+    assert!(h.query_by_label("New Project").is_some());
+    assert!(h.query_by_label("Open").is_some());
+    assert!(h.query_by_label("Get from VCS").is_some());
+    assert!(h.query_by_label("More Actions v").is_some());
+
+    // All three tiles share one row, in order, inside the window. A tile that
+    // grows to fill the row (which hid Open and Get from VCS) fails this.
+    let new = h.query_by_label("New Project").unwrap().rect();
+    let open_tile = h.query_by_label("Open").unwrap().rect();
+    let vcs = h.query_by_label("Get from VCS").unwrap().rect();
+    assert!(
+        new.left() < open_tile.left() && open_tile.left() < vcs.left(),
+        "action tiles are not laid out left to right: {new:?} {open_tile:?} {vcs:?}"
+    );
+    assert!(
+        vcs.right() <= 1366.0 && new.left() >= 0.0,
+        "action tiles overflow the window: {new:?} {vcs:?}"
+    );
+    assert!(
+        (new.center().y - vcs.center().y).abs() < 1.0,
+        "action tiles are not on the same row"
+    );
+
+    // The sidebar is a real left column, and the welcome content sits to its
+    // right (not on top of it).
+    let projects = h.query_by_label("Projects").unwrap().rect();
+    let heading = h.query_by_label("Welcome to Rust Studio").unwrap().rect();
+    assert!(
+        projects.left() < 320.0 && projects.width() > 100.0,
+        "Projects is not inside the left sidebar: {projects:?}"
+    );
+    assert!(
+        heading.left() > projects.right(),
+        "the welcome heading overlaps the sidebar: heading={heading:?} projects={projects:?}"
+    );
+
+    // No editor chrome behind the welcome screen.
+    assert!(
+        h.query_by_label("P").is_none() && h.query_by_label("B").is_none(),
+        "tool window rail must not show on Welcome"
+    );
+    assert!(
+        h.query_by_label("Build").is_none(),
+        "Build toggle must not show on Welcome"
     );
     assert!(
         h.query_by_label("Open a file from the Project pane to start editing").is_none(),
         "the editor placeholder should not show on the welcome screen"
     );
+}
+
+#[test]
+fn launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one() {
+    let bat = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("RustStudio.bat"),
+    )
+    .expect("RustStudio.bat must exist at the project root");
+
+    assert!(
+        !bat.contains("fixtures"),
+        "the launcher must not force the demo fixture; that bypassed Welcome"
+    );
+    assert!(
+        bat.contains("start \"\" \"%~dp0target\\release\\rust-studio.exe\"\n") ||
+            bat.contains("start \"\" \"%~dp0target\\release\\rust-studio.exe\"\r\n"),
+        "the no-argument branch must start the window with no project"
+    );
+    assert!(
+        bat.contains("--open \"%~1\""),
+        "an explicit folder argument must still open that project"
+    );
+}
+
+#[test]
+fn undo_in_one_tab_leaves_the_saved_file_clean_and_the_other_dirty() {
+    let java = "package dev.rstudio.fixture;\n\npublic class MainActivity {\n    int value = 1;\n}\n";
+    let xml = "<resources>\n    <string name=\"greeting\">one</string>\n</resources>\n";
+    let root = project_with(
+        "undo-two-files",
+        &[("MainActivity.java", java), ("strings.xml", xml)],
+    );
+    let mut h = harness(&root);
+    h.run();
+
+    h.get_by_label("MainActivity.java").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .set_text_value_accesskit("package dev.rstudio.fixture;\n\n// saved edit\npublic class MainActivity {\n    int value = 1;\n}\n");
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run();
+    let saved_java = h.state().studio.doc().unwrap().text.clone();
+    assert!(!h.state().studio.doc().unwrap().dirty());
+
+    // Duplicate the first line, then switch away and edit the XML file.
+    let java_path = root.join("MainActivity.java");
+    h.state_mut().studio.restore_editor = Some((java_path, 0, 0));
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
+    h.run();
+    assert_ne!(h.state().studio.doc().unwrap().text, saved_java);
+
+    h.get_by_label("strings.xml").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .set_text_value_accesskit("<resources>\n    <string name=\"greeting\">two</string>\n</resources>\n");
+    h.run();
+    assert!(h.state().studio.doc().unwrap().dirty());
+
+    // Back to Java, undo the duplicate through the keyboard.
+    h.get_by_label("MainActivity.java").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run();
+
+    let java_doc = h.state().studio.doc().unwrap();
+    assert_eq!(java_doc.text, saved_java, "undo did not revert the duplicate");
+    assert!(
+        !java_doc.dirty(),
+        "undoing back to the saved version must clear the dirty marker"
+    );
+    assert_eq!(
+        h.state().studio.cursor,
+        (1, 1),
+        "undo must return the caret to where the edit started"
+    );
+
+    // The XML tab keeps its own history and its own unsaved change.
+    h.get_by_label("strings.xml *").click();
+    h.run();
+    assert!(
+        h.state().studio.doc().unwrap().dirty(),
+        "the XML tab must still be dirty"
+    );
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().unwrap().text,
+        xml,
+        "the XML tab's undo history must be its own"
+    );
+    assert!(!h.state().studio.doc().unwrap().dirty());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn ctrl_z_in_the_find_field_does_not_undo_the_file() {
+    let root = project_with("undo-find-focus", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("a.txt").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .set_text_value_accesskit("alpha edited");
+    h.run();
+    let edited = h.state().studio.doc().unwrap().text.clone();
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run();
+    // Click into the Find field, then press Ctrl+Z there.
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run();
+
+    assert_eq!(
+        h.state().studio.doc().unwrap().text,
+        edited,
+        "Ctrl+Z while Find has focus must not undo the editor buffer"
+    );
+
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -726,5 +1004,425 @@ fn ctrl_d_duplicates_the_caret_line() {
     );
     assert!(h.state().studio.doc().unwrap().dirty());
 
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn close_project_asks_about_dirty_tabs_and_returns_to_welcome() {
+    let root = project_with("close-project-ui", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("a.txt").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .set_text_value_accesskit("alpha edited");
+    h.run();
+
+    h.state_mut().studio.request_close_project();
+    h.run();
+    assert!(
+        h.query_by_label("Save changes before closing the project?").is_some(),
+        "Close Project must prompt for dirty tabs"
+    );
+
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(
+        h.state().studio.project.is_some(),
+        "Cancel must keep the project open"
+    );
+    assert!(h.query_by_label("Welcome to Rust Studio").is_none());
+
+    h.state_mut().studio.request_close_project();
+    h.run();
+    h.get_by_label("Discard changes").click();
+    h.run();
+
+    assert!(h.state().studio.project.is_none(), "project did not close");
+    assert!(
+        h.query_by_label("Welcome to Rust Studio").is_some(),
+        "Welcome must come back after Close Project"
+    );
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "alpha");
+    assert!(
+        h.state().studio.recent_projects.iter().any(|p| p == &root),
+        "recent project history must survive closing the project"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn back_returns_to_the_caret_remembered_for_that_tab() {
+    let source = "class A {\n  int a;\n  int b;\n  int c;\n}\n";
+    let root = project_with("nav-caret", &[("A.java", source), ("b.txt", "beta")]);
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("A.java").click();
+    h.run();
+
+    // Land on line 3, then leave the file.
+    let path = root.join("A.java");
+    let offset = rstudio::studio::offset_of(source, 3, 1);
+    h.state_mut().studio.restore_editor = Some((path, offset, offset));
+    h.run();
+    assert_eq!(h.state().studio.cursor.0, 3);
+
+    h.get_by_label("b.txt").click();
+    h.run();
+    h.get_by_label("Back").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.cursor.0,
+        3,
+        "Back must return to the recorded caret line"
+    );
+    assert_eq!(
+        h.state().studio.doc().map(|d| d.file_name()),
+        Some("A.java".to_string())
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn redo_after_undo_marks_the_saved_buffer_dirty_again() {
+    let root = project_with("redo-dirty", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("a.txt").click();
+    h.run();
+
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .set_text_value_accesskit("alpha B");
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run();
+    assert!(!h.state().studio.doc().unwrap().dirty());
+
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .set_text_value_accesskit("alpha B C");
+    h.run();
+    assert!(h.state().studio.doc().unwrap().dirty());
+
+    assert!(h.state_mut().studio.undo(), "nothing to undo");
+    h.run();
+    assert_eq!(h.state().studio.doc().unwrap().text, "alpha B");
+    assert!(
+        !h.state().studio.doc().unwrap().dirty(),
+        "undoing to the saved text must clear the dirty marker"
+    );
+
+    assert!(h.state_mut().studio.redo(), "nothing to redo");
+    h.run();
+    assert_eq!(h.state().studio.doc().unwrap().text, "alpha B C");
+    assert!(
+        h.state().studio.doc().unwrap().dirty(),
+        "redoing away from the saved text must be dirty"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn synced_model_populates_configurations_and_the_run_target() {
+    use rstudio::sync::{ProjectModel, Variant};
+
+    let root = project_with("sync-apply", &[("settings.gradle.kts", "")]);
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.load_project(&root);
+
+    // Unsynced: no fixture fallback, and Run explains what to do.
+    assert!(studio.configs.is_empty());
+    let error = studio.task().unwrap_err();
+    assert!(error.contains("Sync"), "unexpected error: {error}");
+
+    studio.apply_sync(ProjectModel {
+        gradle: "9.5.0".to_string(),
+        agp: Some("9.3.1".to_string()),
+        library_modules: vec!["shared".to_string()],
+        variants: vec![
+            Variant {
+                module_path: ":mobile".to_string(),
+                module_name: "mobile".to_string(),
+                module_dir: PathBuf::from("products/android-client"),
+                name: "demoDebug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: vec!["demo".to_string()],
+                application_id: "com.example.mobile.demo".to_string(),
+                resource_dirs: Vec::new(),
+                java_dirs: Vec::new(),
+                manifests: Vec::new(),
+            },
+            Variant {
+                module_path: ":mobile".to_string(),
+                module_name: "mobile".to_string(),
+                module_dir: PathBuf::from("products/android-client"),
+                name: "fullDebug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: vec!["full".to_string()],
+                application_id: "com.example.mobile.full".to_string(),
+                resource_dirs: Vec::new(),
+                java_dirs: Vec::new(),
+                manifests: Vec::new(),
+            },
+        ],
+    });
+
+    assert_eq!(
+        studio.configs.len(),
+        2,
+        "only application variants become Run configurations"
+    );
+    assert_eq!(studio.task_label(), "mobile · demoDebug");
+    assert_eq!(studio.task().unwrap(), ":mobile:assembleDemoDebug");
+    assert_eq!(
+        studio.module_dir().unwrap(),
+        PathBuf::from("products/android-client"),
+        "the real module directory must be handed to the build runner"
+    );
+    assert_eq!(studio.configs[1].application_id, "com.example.mobile.full");
+    assert!(matches!(studio.sync, SyncState::Ready { .. }));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn android_view_and_ctrl_b_follow_the_selected_variant() {
+    use rstudio::sync::{ProjectModel, Variant};
+
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures")
+        .join("variants-app");
+    let dir = project.join("products").join("client");
+    let make = |name: &str, flavor: &str, id: &str| Variant {
+        module_path: ":mobile".to_string(),
+        module_name: "mobile".to_string(),
+        module_dir: dir.clone(),
+        name: name.to_string(),
+        build_type: "debug".to_string(),
+        flavors: vec![flavor.to_string()],
+        application_id: id.to_string(),
+        resource_dirs: vec![
+            dir.join("src/debug/res"),
+            dir.join(format!("src/{flavor}/res")),
+            dir.join("src/main/res"),
+        ],
+        java_dirs: vec![dir.join("src/main/java")],
+        manifests: vec![dir.join("src/main/AndroidManifest.xml")],
+    };
+    let model = ProjectModel {
+        gradle: "9.5.0".to_string(),
+        agp: Some("9.3.1".to_string()),
+        variants: vec![
+            make("freeDebug", "free", "com.example.variants.free"),
+            make("proDebug", "pro", "com.example.variants.pro"),
+        ],
+        library_modules: vec![],
+    };
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.load_project(&project);
+    studio.apply_sync(model);
+    let mut h = harness_for(studio);
+    h.run();
+
+    assert!(h.query_by_label("mobile · freeDebug").is_some());
+    h.get_by_label("Android").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.project_view,
+        rstudio::studio::ProjectView::Android
+    );
+    for label in ["v manifests", "v layout", "v values", "v com.example.variants"] {
+        assert!(
+            h.query_by_label(label).is_some(),
+            "Android view is missing {label}"
+        );
+    }
+    assert!(
+        h.query_by_label("settings.gradle.kts").is_none(),
+        "Android view must not just repeat the filesystem tree"
+    );
+
+    h.get_by_label("activity_main.xml").click();
+    h.run();
+    let layout = dir.join("src/main/res/layout/activity_main.xml");
+    assert_eq!(h.state().studio.doc().map(|d| d.path.clone()), Some(layout.clone()));
+
+    let offset = h
+        .state()
+        .studio
+        .doc()
+        .unwrap()
+        .text
+        .find("@string/app_name")
+        .unwrap()
+        + 4;
+    h.state_mut().studio.restore_editor = Some((layout.clone(), offset, offset));
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::B);
+    h.run();
+    assert!(
+        h.state()
+            .studio
+            .doc()
+            .unwrap()
+            .path
+            .ends_with(Path::new("src/free/res/values/overlay.xml")),
+        "Go to Declaration did not open the free declaration"
+    );
+
+    h.state_mut().studio.selected_config = 1;
+    h.state_mut().studio.request_file(&layout);
+    h.run();
+    h.state_mut().studio.restore_editor = Some((layout.clone(), offset, offset));
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::B);
+    h.run();
+    let doc = h.state().studio.doc().unwrap();
+    assert!(
+        doc.path.ends_with(Path::new("src/pro/res/values/overlay.xml")),
+        "Ctrl+B did not follow the pro variant: {:?}",
+        doc.path
+    );
+    let selected: String = {
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        doc.text.chars().skip(start).take(end - start).collect()
+    };
+    assert_eq!(selected, "app_name");
+
+    h.get_by_label("Project").click();
+    h.run();
+    assert!(
+        h.query_by_label("settings.gradle.kts").is_some(),
+        "filesystem view must still be available"
+    );
+}
+
+#[test]
+fn ambiguous_declarations_show_a_chooser_that_opens_the_picked_file() {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures")
+        .join("variants-app");
+    let overlay = project.join("products/client/src/free/res/values/overlay.xml");
+    let text = std::fs::read_to_string(&overlay).unwrap();
+    let declarations =
+        rstudio::resources::parse_declarations(&overlay, &text, false);
+    assert_eq!(declarations.len(), 1);
+
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.load_project(&project);
+    studio.declaration_candidates = declarations;
+    studio.declaration_candidates_open = true;
+    let mut h = harness_for(studio);
+    h.run();
+
+    let label = format!("{}:2", overlay.display());
+    assert!(h.query_by_label("Choose declaration").is_some());
+    h.get_by_label(&label).click();
+    h.run();
+    assert!(!h.state().studio.declaration_candidates_open);
+    assert_eq!(
+        h.state().studio.doc().map(|d| d.path.clone()),
+        Some(overlay)
+    );
+    let doc = h.state().studio.doc().unwrap();
+    let start = doc.caret.min(doc.anchor);
+    let end = doc.caret.max(doc.anchor);
+    let selected: String = doc.text.chars().skip(start).take(end - start).collect();
+    assert_eq!(selected, "app_name");
+}
+
+#[test]
+fn find_in_files_groups_results_and_enter_opens_the_exact_match() {
+    let root = project_with(
+        "find-in-files-ui",
+        &[
+            ("src/Saved.java", "// needleSaved\nclass Saved {}\n"),
+            ("src/Buffer.java", "// needleOnDisk\n"),
+            ("build/Generated.java", "// needleBuild\n"),
+        ],
+    );
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("Buffer.java").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .set_text_value_accesskit("// héllo wörld needleUnsaved\n");
+    h.run();
+    assert!(h.state().studio.doc().unwrap().dirty());
+
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+        egui::Key::F,
+    );
+    h.run();
+    assert!(
+        h.state().studio.find_in_files.open,
+        "Ctrl+Shift+F did not open Find in Files"
+    );
+    assert!(h.query_by_label("Find in Files").is_some());
+
+    h.get_by_role(egui::accesskit::Role::TextInput)
+        .set_text_value_accesskit("needle");
+    h.run();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.state().studio.find_in_files.searching
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run();
+    }
+    h.run();
+    assert_eq!(
+        h.state().studio.find_in_files.total_matches(),
+        2,
+        "saved + unsaved hits, build/ excluded"
+    );
+    assert!(h.query_by_label("src/Buffer.java").is_some());
+    assert!(h.query_by_label("src/Saved.java").is_some());
+    assert!(
+        h.query_by_label("build/Generated.java").is_none(),
+        "generated directory leaked into results"
+    );
+    let rows = h.query_all_by_label_contains("needle");
+    assert_eq!(rows.count(), 2, "each matching line needs one result row");
+
+    h.key_press(egui::Key::ArrowDown);
+    h.run();
+    assert_eq!(h.state().studio.find_in_files.selected, 1);
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(!h.state().studio.find_in_files.open, "Enter must close the dialog");
+    assert_eq!(
+        h.state().studio.doc().map(|d| d.file_name()),
+        Some("Saved.java".to_string())
+    );
+    let doc = h.state().studio.doc().unwrap();
+    let start = doc.caret.min(doc.anchor);
+    let end = doc.caret.max(doc.anchor);
+    let selected: String = doc.text.chars().skip(start).take(end - start).collect();
+    assert_eq!(selected, "needle");
+
+    h.get_by_label("Back").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|d| d.file_name()),
+        Some("Buffer.java".to_string()),
+        "Back must return to the original buffer"
+    );
+
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+        egui::Key::F,
+    );
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.find_in_files.open, "Escape must dismiss the dialog");
     let _ = fs::remove_dir_all(&root);
 }
