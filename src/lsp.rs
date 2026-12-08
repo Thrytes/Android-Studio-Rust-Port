@@ -1,0 +1,1438 @@
+//! Minimal LSP client: JSON-RPC over a child process's stdio.
+//!
+//! This is the boundary that lets the IDE delegate language intelligence to an
+//! external server instead of reimplementing it. The client is deliberately
+//! small: initialize handshake, full-text document sync, published diagnostics
+//! and go-to-definition. Anything else is one method at a time.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+/// LSP diagnostic severity, ordered worst first so `min` picks what matters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+    Hint,
+}
+
+impl Severity {
+    fn from_lsp(value: u64) -> Self {
+        match value {
+            1 => Self::Error,
+            2 => Self::Warning,
+            3 => Self::Info,
+            _ => Self::Hint,
+        }
+    }
+}
+
+/// One diagnostic published by the server. Lines and columns are 0-based LSP
+/// positions; columns count UTF-16 code units.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub line: usize,
+    pub start_col: usize,
+    pub end_col: usize,
+    pub severity: Severity,
+    pub message: String,
+    pub source: Option<String>,
+}
+
+/// A go-to-definition target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Location {
+    pub path: PathBuf,
+    pub line: usize,
+    pub character: usize,
+}
+
+/// One edit returned by the server, in LSP coordinates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextEdit {
+    pub start_line: usize,
+    pub start_col: usize,
+    pub end_line: usize,
+    pub end_col: usize,
+    pub new_text: String,
+}
+
+/// One completion candidate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletionItem {
+    pub label: String,
+    pub detail: Option<String>,
+    pub insert_text: String,
+    /// Exact replacement range when the server supplies one.
+    pub text_edit: Option<TextEdit>,
+}
+
+/// A command the server can execute.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandAction {
+    pub command: String,
+    pub arguments: Vec<Value>,
+}
+
+/// A quick fix or intention offered at the caret.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeAction {
+    pub title: String,
+    pub kind: Option<String>,
+    pub edit: Option<WorkspaceEdit>,
+    pub command: Option<CommandAction>,
+}
+
+/// Edits grouped by file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceEdit {
+    pub changes: Vec<(PathBuf, Vec<TextEdit>)>,
+}
+
+/// Parameter info for the call at the caret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignatureHelp {
+    pub signatures: Vec<String>,
+    pub active_signature: usize,
+    pub active_parameter: Option<usize>,
+}
+
+/// One node of the server's document outline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentSymbol {
+    pub name: String,
+    /// LSP SymbolKind (5 class, 6 method, 10 enum, 11 interface, 12 function...).
+    pub kind: u64,
+    /// 0-based line of the symbol.
+    pub line: usize,
+    pub children: Vec<DocumentSymbol>,
+}
+
+/// One project-wide symbol search hit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SymbolInfo {
+    pub name: String,
+    pub kind: u64,
+    pub location: Location,
+}
+
+/// A running language server plus the shared state its reader thread fills.
+pub struct LspClient {
+    child: Child,
+    stdin: Arc<Mutex<ChildStdin>>,
+    pending: Arc<Mutex<HashMap<u64, Sender<Value>>>>,
+    diagnostics: Arc<Mutex<HashMap<PathBuf, Vec<Diagnostic>>>>,
+    versions: Mutex<HashMap<PathBuf, i32>>,
+    /// Text last sent per document, for minimal incremental changes.
+    sent_text: Mutex<HashMap<PathBuf, String>>,
+    /// The server's textDocumentSync change kind: 1 full, 2 incremental.
+    sync_kind: Mutex<u8>,
+    next_id: Mutex<u64>,
+}
+
+impl LspClient {
+    /// Spawn `command` and complete the initialize handshake for `root`.
+    pub fn start(mut command: Command, root: &Path) -> Result<Self, String> {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("could not start language server: {e}"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "language server has no stdin".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "language server has no stdout".to_string())?;
+
+        let stdin = Arc::new(Mutex::new(stdin));
+        let pending: Arc<Mutex<HashMap<u64, Sender<Value>>>> = Arc::default();
+        let diagnostics: Arc<Mutex<HashMap<PathBuf, Vec<Diagnostic>>>> = Arc::default();
+
+        {
+            let pending = Arc::clone(&pending);
+            let diagnostics = Arc::clone(&diagnostics);
+            let stdin = Arc::clone(&stdin);
+            thread::spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                while let Ok(Some(message)) = read_message(&mut reader) {
+                    let id = message.get("id").cloned();
+                    let method = message
+                        .get("method")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+
+                    match (id, method) {
+                        // A response to one of our requests.
+                        (Some(id), None) => {
+                            let Some(id) = id.as_u64() else { continue };
+                            let waiter = pending.lock().ok().and_then(|mut p| p.remove(&id));
+                            if let Some(waiter) = waiter {
+                                let _ = waiter.send(message);
+                            }
+                        }
+                        // A request from the server. Answer it so the server
+                        // never blocks on us; unsupported methods get null.
+                        (Some(id), Some(method)) => {
+                            let params = message.get("params").cloned().unwrap_or(Value::Null);
+                            let result = match method.as_str() {
+                                "workspace/configuration" => {
+                                    let count = params
+                                        .get("items")
+                                        .and_then(Value::as_array)
+                                        .map_or(0, Vec::len);
+                                    Value::Array(vec![Value::Null; count])
+                                }
+                                _ => Value::Null,
+                            };
+                            let reply = json!({"jsonrpc": "2.0", "id": id, "result": result});
+                            if let Ok(mut stdin) = stdin.lock() {
+                                let _ = write_message(&mut *stdin, &reply);
+                            }
+                        }
+                        // A notification.
+                        (None, Some(method)) => {
+                            if method == "textDocument/publishDiagnostics" {
+                                if let Some(params) = message.get("params") {
+                                    if let Some((path, list)) = parse_publish(params) {
+                                        if let Ok(mut map) = diagnostics.lock() {
+                                            map.insert(path, list);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
+
+        let client = Self {
+            child,
+            stdin,
+            pending,
+            diagnostics,
+            versions: Mutex::new(HashMap::new()),
+            sent_text: Mutex::new(HashMap::new()),
+            sync_kind: Mutex::new(1),
+            next_id: Mutex::new(0),
+        };
+
+        let root_uri = path_to_uri(root);
+        let root_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let initialized = client.request(
+            "initialize",
+            json!({
+                "processId": std::process::id(),
+                "clientInfo": {"name": "Rust Studio", "version": env!("CARGO_PKG_VERSION")},
+                "rootUri": root_uri,
+                "workspaceFolders": [{"uri": root_uri, "name": root_name}],
+                "capabilities": {
+                    "workspace": {"workspaceFolders": true},
+                    "window": {"workDoneProgress": false},
+                    "textDocument": {
+                        "synchronization": {"dynamicRegistration": false},
+                        "definition": {"dynamicRegistration": false, "linkSupport": false}
+                    }
+                }
+            }),
+            Duration::from_secs(60),
+        )?;
+        if let Ok(mut kind) = client.sync_kind.lock() {
+            *kind = server_sync_kind(&initialized);
+        }
+        client.notify("initialized", json!({}))?;
+        Ok(client)
+    }
+
+    /// Send one request and wait for its response, up to `timeout`.
+    pub fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let id = {
+            let mut next = self
+                .next_id
+                .lock()
+                .map_err(|_| "language server id counter poisoned".to_string())?;
+            *next += 1;
+            *next
+        };
+        let (tx, rx) = channel();
+        self.pending
+            .lock()
+            .map_err(|_| "language server pending map poisoned".to_string())?
+            .insert(id, tx);
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        match rx.recv_timeout(timeout) {
+            Ok(message) => {
+                if let Some(error) = message.get("error") {
+                    Err(format!("{method}: {error}"))
+                } else {
+                    Ok(message.get("result").cloned().unwrap_or(Value::Null))
+                }
+            }
+            Err(_) => {
+                if let Ok(mut pending) = self.pending.lock() {
+                    pending.remove(&id);
+                }
+                Err(format!("{method}: no response from language server"))
+            }
+        }
+    }
+
+    /// Send a notification (no response expected).
+    pub fn notify(&self, method: &str, params: Value) -> Result<(), String> {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    fn send(&self, message: Value) -> Result<(), String> {
+        let mut stdin = self
+            .stdin
+            .lock()
+            .map_err(|_| "language server stdin poisoned".to_string())?;
+        write_message(&mut *stdin, &message)
+            .map_err(|e| format!("could not write to language server: {e}"))
+    }
+
+    /// Tell the server a document is open. Versions start at 1.
+    pub fn did_open(&self, path: &Path, language_id: &str, text: &str) -> Result<(), String> {
+        if let Ok(mut versions) = self.versions.lock() {
+            versions.insert(path.to_path_buf(), 1);
+        }
+        let result = self.notify(
+            "textDocument/didOpen",
+            json!({
+                "textDocument": {
+                    "uri": path_to_uri(path),
+                    "languageId": language_id,
+                    "version": 1,
+                    "text": text
+                }
+            }),
+        );
+        if result.is_ok() {
+            if let Ok(mut texts) = self.sent_text.lock() {
+                texts.insert(path.to_path_buf(), text.to_string());
+            }
+        }
+        result
+    }
+
+    /// Change notification. When the server advertised incremental sync, send
+    /// only the smallest changed range; otherwise replace the whole document.
+    pub fn did_change(&self, path: &Path, text: &str) -> Result<(), String> {
+        let version = {
+            let mut versions = self
+                .versions
+                .lock()
+                .map_err(|_| "language server versions poisoned".to_string())?;
+            let version = versions.entry(path.to_path_buf()).or_insert(0);
+            *version += 1;
+            *version
+        };
+        let old = self
+            .sent_text
+            .lock()
+            .ok()
+            .and_then(|texts| texts.get(path).cloned());
+        let sync_kind = self.sync_kind.lock().map(|kind| *kind).unwrap_or(1);
+        let change = if sync_kind == 2 {
+            old.as_deref().and_then(|old| incremental_change(old, text))
+        } else {
+            None
+        };
+        let content_changes = match change {
+            Some(edit) => json!([{
+                "range": {
+                    "start": {"line": edit.start_line, "character": edit.start_col},
+                    "end": {"line": edit.end_line, "character": edit.end_col}
+                },
+                "text": edit.new_text
+            }]),
+            None => json!([{"text": text}]),
+        };
+        self.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": path_to_uri(path), "version": version},
+                "contentChanges": content_changes
+            }),
+        )?;
+        if let Ok(mut texts) = self.sent_text.lock() {
+            texts.insert(path.to_path_buf(), text.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn did_close(&self, path: &Path) -> Result<(), String> {
+        if let Ok(mut versions) = self.versions.lock() {
+            versions.remove(path);
+        }
+        if let Ok(mut texts) = self.sent_text.lock() {
+            texts.remove(path);
+        }
+        self.notify(
+            "textDocument/didClose",
+            json!({"textDocument": {"uri": path_to_uri(path)}}),
+        )
+    }
+
+    /// Ask for the definition at a 0-based LSP position.
+    pub fn definition(
+        &self,
+        path: &Path,
+        line: usize,
+        character: usize,
+    ) -> Result<Vec<Location>, String> {
+        let result = self.request(
+            "textDocument/definition",
+            json!({
+                "textDocument": {"uri": path_to_uri(path)},
+                "position": {"line": line, "character": character}
+            }),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_locations(&result))
+    }
+
+    /// Latest diagnostics for one document. An empty list means clean.
+    pub fn diagnostics_for(&self, path: &Path) -> Vec<Diagnostic> {
+        self.diagnostics
+            .lock()
+            .ok()
+            .and_then(|map| map.get(path).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Quick documentation at a 0-based LSP position.
+    pub fn hover(
+        &self,
+        path: &Path,
+        line: usize,
+        character: usize,
+    ) -> Result<Option<String>, String> {
+        let result = self.request(
+            "textDocument/hover",
+            json!({
+                "textDocument": {"uri": path_to_uri(path)},
+                "position": {"line": line, "character": character}
+            }),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_hover(&result))
+    }
+
+    /// Every reference to the symbol at a 0-based LSP position.
+    pub fn references(
+        &self,
+        path: &Path,
+        line: usize,
+        character: usize,
+        include_declaration: bool,
+    ) -> Result<Vec<Location>, String> {
+        let result = self.request(
+            "textDocument/references",
+            json!({
+                "textDocument": {"uri": path_to_uri(path)},
+                "position": {"line": line, "character": character},
+                "context": {"includeDeclaration": include_declaration}
+            }),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_locations(&result))
+    }
+
+    /// Whole-document formatting edits.
+    pub fn formatting(&self, path: &Path) -> Result<Vec<TextEdit>, String> {
+        let result = self.request(
+            "textDocument/formatting",
+            json!({
+                "textDocument": {"uri": path_to_uri(path)},
+                "options": {"tabSize": 4, "insertSpaces": true}
+            }),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_text_edits(&result))
+    }
+
+    /// Completion candidates at a 0-based LSP position.
+    pub fn completion(
+        &self,
+        path: &Path,
+        line: usize,
+        character: usize,
+    ) -> Result<Vec<CompletionItem>, String> {
+        let result = self.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": path_to_uri(path)},
+                "position": {"line": line, "character": character},
+                "context": {"triggerKind": 1}
+            }),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_completions(&result))
+    }
+
+    /// Quick fixes / intentions at a position, given the diagnostics there.
+    pub fn code_actions(
+        &self,
+        path: &Path,
+        line: usize,
+        character: usize,
+        diagnostics: &[Diagnostic],
+    ) -> Result<Vec<CodeAction>, String> {
+        let diagnostics: Vec<Value> = diagnostics
+            .iter()
+            .map(|diagnostic| {
+                json!({
+                    "range": {
+                        "start": {"line": diagnostic.line, "character": diagnostic.start_col},
+                        "end": {"line": diagnostic.line, "character": diagnostic.end_col}
+                    },
+                    "severity": severity_to_lsp(diagnostic.severity),
+                    "message": diagnostic.message,
+                    "source": diagnostic.source,
+                })
+            })
+            .collect();
+        let result = self.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": {"uri": path_to_uri(path)},
+                "range": {
+                    "start": {"line": line, "character": character},
+                    "end": {"line": line, "character": character}
+                },
+                "context": {"diagnostics": diagnostics}
+            }),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_code_actions(&result))
+    }
+
+    /// Run a server-side command (the second half of some code actions).
+    pub fn execute_command(&self, command: &str, arguments: Vec<Value>) -> Result<(), String> {
+        self.request(
+            "workspace/executeCommand",
+            json!({"command": command, "arguments": arguments}),
+            Duration::from_secs(10),
+        )?;
+        Ok(())
+    }
+
+    /// Rename the symbol at a position. `None` means the server declined.
+    pub fn rename(
+        &self,
+        path: &Path,
+        line: usize,
+        character: usize,
+        new_name: &str,
+    ) -> Result<Option<WorkspaceEdit>, String> {
+        let result = self.request(
+            "textDocument/rename",
+            json!({
+                "textDocument": {"uri": path_to_uri(path)},
+                "position": {"line": line, "character": character},
+                "newName": new_name
+            }),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_workspace_edit(&result))
+    }
+
+    /// Parameter info for the call at a position.
+    pub fn signature_help(
+        &self,
+        path: &Path,
+        line: usize,
+        character: usize,
+    ) -> Result<Option<SignatureHelp>, String> {
+        let result = self.request(
+            "textDocument/signatureHelp",
+            json!({
+                "textDocument": {"uri": path_to_uri(path)},
+                "position": {"line": line, "character": character}
+            }),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_signature_help(&result))
+    }
+
+    /// Hierarchical outline of one document.
+    pub fn document_symbols(&self, path: &Path) -> Result<Vec<DocumentSymbol>, String> {
+        let result = self.request(
+            "textDocument/documentSymbol",
+            json!({"textDocument": {"uri": path_to_uri(path)}}),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_document_symbols(&result))
+    }
+
+    /// Project-wide symbol search.
+    pub fn workspace_symbols(&self, query: &str) -> Result<Vec<SymbolInfo>, String> {
+        let result = self.request(
+            "workspace/symbol",
+            json!({"query": query}),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_symbol_infos(&result))
+    }
+
+    /// Whether the server process is still alive.
+    pub fn is_running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for LspClient {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Language id for a file the client is willing to sync.
+pub fn language_id(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "kt" | "kts" => Some("kotlin"),
+        "java" => Some("java"),
+        "xml" => Some("xml"),
+        "gradle" => Some("groovy"),
+        _ => None,
+    }
+}
+
+/// The worst severity per 0-based line, for gutter markers.
+pub fn worst_per_line(diagnostics: &[Diagnostic]) -> HashMap<usize, Severity> {
+    let mut out: HashMap<usize, Severity> = HashMap::new();
+    for diagnostic in diagnostics {
+        out.entry(diagnostic.line)
+            .and_modify(|severity| *severity = (*severity).min(diagnostic.severity))
+            .or_insert(diagnostic.severity);
+    }
+    out
+}
+
+/// Convert a character offset into the file into a 0-based LSP position.
+/// Columns count UTF-16 code units, as the LSP default requires.
+pub fn position_at(text: &str, offset: usize) -> (usize, usize) {
+    let offset = offset.min(text.chars().count());
+    let mut line = 0;
+    let mut line_start = 0;
+    for (index, ch) in text.chars().enumerate() {
+        if index >= offset {
+            break;
+        }
+        if ch == '\n' {
+            line += 1;
+            line_start = index + 1;
+        }
+    }
+    let character = text
+        .chars()
+        .skip(line_start)
+        .take(offset - line_start)
+        .map(char::len_utf16)
+        .sum();
+    (line, character)
+}
+
+/// Inverse of [`position_at`]: a 0-based LSP position to a character offset.
+/// Characters past the end of a line clamp to the line end.
+pub fn offset_at(text: &str, line: usize, character: usize) -> usize {
+    let mut offset = 0;
+    for (index, raw) in text.split_inclusive('\n').enumerate() {
+        if index == line {
+            let mut units = 0;
+            for ch in raw.chars() {
+                if units >= character || ch == '\n' {
+                    return offset;
+                }
+                units += ch.len_utf16();
+                offset += 1;
+            }
+            return offset;
+        }
+        offset += raw.chars().count();
+    }
+    offset
+}
+
+/// Apply server edits to `text`. Edits are applied from the end backwards so
+/// earlier ranges stay valid; `None` means a range was outside the document.
+pub fn apply_text_edits(text: &str, edits: &[TextEdit]) -> Option<String> {
+    let length = text.chars().count();
+    let mut ranges: Vec<(usize, usize, &str)> = edits
+        .iter()
+        .map(|edit| {
+            (
+                offset_at(text, edit.start_line, edit.start_col),
+                offset_at(text, edit.end_line, edit.end_col),
+                edit.new_text.as_str(),
+            )
+        })
+        .collect();
+    if ranges
+        .iter()
+        .any(|(start, end, _)| start > end || *end > length)
+    {
+        return None;
+    }
+    ranges.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut chars: Vec<char> = text.chars().collect();
+    for (start, end, new_text) in ranges {
+        chars.splice(start..end, new_text.chars());
+    }
+    Some(chars.into_iter().collect())
+}
+
+/// Accept one completion: returns the new text and the caret offset after it.
+/// Uses the server's exact edit range when present, otherwise replaces the
+/// identifier prefix before the caret.
+pub fn apply_completion(
+    text: &str,
+    caret: usize,
+    item: &CompletionItem,
+) -> Option<(String, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let caret = caret.min(chars.len());
+    if let Some(edit) = &item.text_edit {
+        let start = offset_at(text, edit.start_line, edit.start_col);
+        let end = offset_at(text, edit.end_line, edit.end_col);
+        if start > end || end > chars.len() {
+            return None;
+        }
+        let mut out = chars;
+        out.splice(start..end, edit.new_text.chars());
+        let caret = start + edit.new_text.chars().count();
+        return Some((out.into_iter().collect(), caret));
+    }
+    let mut start = caret;
+    while start > 0 && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_') {
+        start -= 1;
+    }
+    let insert = if item.insert_text.is_empty() {
+        item.label.clone()
+    } else {
+        item.insert_text.clone()
+    };
+    let mut out: Vec<char> = chars[..start].to_vec();
+    out.extend(insert.chars());
+    out.extend_from_slice(&chars[caret..]);
+    let caret = start + insert.chars().count();
+    Some((out.into_iter().collect(), caret))
+}
+
+/// The smallest single edit turning `old` into `new`, in LSP coordinates.
+/// `None` when the texts are equal. Used for incremental document sync.
+pub fn incremental_change(old: &str, new: &str) -> Option<TextEdit> {
+    if old == new {
+        return None;
+    }
+    let old_chars: Vec<char> = old.chars().collect();
+    let new_chars: Vec<char> = new.chars().collect();
+    let mut prefix = 0;
+    while prefix < old_chars.len()
+        && prefix < new_chars.len()
+        && old_chars[prefix] == new_chars[prefix]
+    {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < old_chars.len() - prefix
+        && suffix < new_chars.len() - prefix
+        && old_chars[old_chars.len() - 1 - suffix] == new_chars[new_chars.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let start = position_at(old, prefix);
+    let end = position_at(old, old_chars.len() - suffix);
+    Some(TextEdit {
+        start_line: start.0,
+        start_col: start.1,
+        end_line: end.0,
+        end_col: end.1,
+        new_text: new_chars[prefix..new_chars.len() - suffix].iter().collect(),
+    })
+}
+
+/// The server's textDocumentSync change kind from its initialize result:
+/// 1 (full, default) or 2 (incremental). 3 (none) is treated as full.
+fn server_sync_kind(initialized: &Value) -> u8 {
+    let sync = &initialized["capabilities"]["textDocumentSync"];
+    let kind = sync
+        .as_u64()
+        .or_else(|| sync["change"].as_u64())
+        .unwrap_or(1);
+    if kind == 2 {
+        2
+    } else {
+        1
+    }
+}
+
+/// `file:///D:/dir/name.kt`, percent-encoded where needed.
+pub fn path_to_uri(path: &Path) -> String {
+    let mut text = path.to_string_lossy().replace('\\', "/");
+    if !text.starts_with('/') {
+        text.insert(0, '/');
+    }
+    format!("file://{}", percent_encode(&text))
+}
+
+/// Inverse of [`path_to_uri`].
+pub fn uri_to_path(uri: &str) -> PathBuf {
+    let rest = uri.strip_prefix("file://").unwrap_or(uri);
+    let decoded = percent_decode(rest);
+    if cfg!(windows) {
+        PathBuf::from(decoded.trim_start_matches('/').replace('/', "\\"))
+    } else {
+        PathBuf::from(decoded)
+    }
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let Ok(value) = u8::from_str_radix(&input[index + 1..index + 3], 16) {
+                out.push(value);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn write_message(writer: &mut impl Write, message: &Value) -> std::io::Result<()> {
+    let body = serde_json::to_vec(message)?;
+    write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
+    writer.write_all(&body)?;
+    writer.flush()
+}
+
+fn read_message(reader: &mut impl BufRead) -> std::io::Result<Option<Value>> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(None);
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length:") {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let length = length.ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "missing Content-Length")
+    })?;
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body)?;
+    serde_json::from_slice(&body)
+        .map(Some)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+fn parse_publish(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
+    let uri = params.get("uri")?.as_str()?;
+    let list = params.get("diagnostics")?.as_array()?;
+    let diagnostics = list
+        .iter()
+        .map(|item| {
+            let start = &item["range"]["start"];
+            let end = &item["range"]["end"];
+            Diagnostic {
+                line: start["line"].as_u64().unwrap_or(0) as usize,
+                start_col: start["character"].as_u64().unwrap_or(0) as usize,
+                end_col: end["character"].as_u64().unwrap_or(0) as usize,
+                severity: item["severity"]
+                    .as_u64()
+                    .map(Severity::from_lsp)
+                    .unwrap_or(Severity::Warning),
+                message: item["message"].as_str().unwrap_or_default().to_string(),
+                source: item["source"].as_str().map(str::to_string),
+            }
+        })
+        .collect();
+    Some((uri_to_path(uri), diagnostics))
+}
+
+fn parse_hover(value: &Value) -> Option<String> {
+    let contents = value.get("contents")?;
+    let text = match contents {
+        Value::String(text) => text.clone(),
+        Value::Object(map) => map
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        Value::Array(items) => {
+            let parts: Vec<&str> = items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::String(text) => Some(text.as_str()),
+                    Value::Object(map) => map.get("value").and_then(Value::as_str),
+                    _ => None,
+                })
+                .collect();
+            parts.join("\n")
+        }
+        _ => return None,
+    };
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn parse_text_edits(value: &Value) -> Vec<TextEdit> {
+    value
+        .as_array()
+        .map(|items| items.iter().filter_map(parse_text_edit).collect())
+        .unwrap_or_default()
+}
+
+fn parse_text_edit(value: &Value) -> Option<TextEdit> {
+    let new_text = value["newText"].as_str()?.to_string();
+    // Plain TextEdit {range, newText} or InsertReplaceEdit {insert, replace, newText}.
+    let range = if value["range"].is_object() {
+        &value["range"]
+    } else if value["insert"].is_object() {
+        &value["insert"]
+    } else {
+        return None;
+    };
+    let start = &range["start"];
+    let end = &range["end"];
+    Some(TextEdit {
+        start_line: start["line"].as_u64()? as usize,
+        start_col: start["character"].as_u64()? as usize,
+        end_line: end["line"].as_u64()? as usize,
+        end_col: end["character"].as_u64()? as usize,
+        new_text,
+    })
+}
+
+fn parse_completions(value: &Value) -> Vec<CompletionItem> {
+    let items = match value {
+        Value::Array(items) => items.as_slice(),
+        Value::Object(map) => map
+            .get("items")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
+        _ => return Vec::new(),
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let label = item["label"].as_str()?.to_string();
+            Some(CompletionItem {
+                detail: item["detail"].as_str().map(str::to_string),
+                insert_text: item["insertText"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| label.clone()),
+                text_edit: parse_text_edit(&item["textEdit"]),
+                label,
+            })
+        })
+        .collect()
+}
+
+fn severity_to_lsp(severity: Severity) -> u64 {
+    match severity {
+        Severity::Error => 1,
+        Severity::Warning => 2,
+        Severity::Info => 3,
+        Severity::Hint => 4,
+    }
+}
+
+fn parse_code_actions(value: &Value) -> Vec<CodeAction> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let title = item["title"].as_str()?.to_string();
+            // Top-level Command form: {title, command: "name", arguments}.
+            if item["command"].is_string() {
+                return Some(CodeAction {
+                    title,
+                    kind: None,
+                    edit: None,
+                    command: Some(CommandAction {
+                        command: item["command"].as_str()?.to_string(),
+                        arguments: item["arguments"].as_array().cloned().unwrap_or_default(),
+                    }),
+                });
+            }
+            // CodeAction form, optionally with a nested command.
+            let command = &item["command"];
+            Some(CodeAction {
+                title,
+                kind: item["kind"].as_str().map(str::to_string),
+                edit: parse_workspace_edit(&item["edit"]),
+                command: command["command"].as_str().map(|name| CommandAction {
+                    command: name.to_string(),
+                    arguments: command["arguments"].as_array().cloned().unwrap_or_default(),
+                }),
+            })
+        })
+        .collect()
+}
+
+fn parse_workspace_edit(value: &Value) -> Option<WorkspaceEdit> {
+    let mut changes = Vec::new();
+    if let Some(map) = value.get("changes").and_then(Value::as_object) {
+        for (uri, edits) in map {
+            changes.push((uri_to_path(uri), parse_text_edits(edits)));
+        }
+    }
+    if let Some(items) = value.get("documentChanges").and_then(Value::as_array) {
+        for item in items {
+            let Some(uri) = item["textDocument"]["uri"].as_str() else {
+                continue;
+            };
+            changes.push((uri_to_path(uri), parse_text_edits(&item["edits"])));
+        }
+    }
+    if changes.is_empty() {
+        None
+    } else {
+        Some(WorkspaceEdit { changes })
+    }
+}
+
+fn parse_signature_help(value: &Value) -> Option<SignatureHelp> {
+    let signatures: Vec<String> = value
+        .get("signatures")?
+        .as_array()?
+        .iter()
+        .filter_map(|item| item["label"].as_str().map(str::to_string))
+        .collect();
+    if signatures.is_empty() {
+        return None;
+    }
+    let active_signature =
+        (value["activeSignature"].as_u64().unwrap_or(0) as usize).min(signatures.len() - 1);
+    let active_parameter = value["activeParameter"].as_u64().map(|v| v as usize);
+    Some(SignatureHelp {
+        signatures,
+        active_signature,
+        active_parameter,
+    })
+}
+
+fn parse_document_symbols(value: &Value) -> Vec<DocumentSymbol> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    items.iter().filter_map(parse_document_symbol).collect()
+}
+
+fn parse_document_symbol(value: &Value) -> Option<DocumentSymbol> {
+    let name = value["name"].as_str()?.to_string();
+    let kind = value["kind"].as_u64().unwrap_or(0);
+    // DocumentSymbol carries selectionRange; flat SymbolInformation carries location.
+    let line = value["selectionRange"]["start"]["line"]
+        .as_u64()
+        .or_else(|| value["range"]["start"]["line"].as_u64())
+        .or_else(|| value["location"]["range"]["start"]["line"].as_u64())
+        .unwrap_or(0) as usize;
+    let children = value["children"]
+        .as_array()
+        .map(|items| items.iter().filter_map(parse_document_symbol).collect())
+        .unwrap_or_default();
+    Some(DocumentSymbol {
+        name,
+        kind,
+        line,
+        children,
+    })
+}
+
+fn parse_symbol_infos(value: &Value) -> Vec<SymbolInfo> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let name = item["name"].as_str()?.to_string();
+            let kind = item["kind"].as_u64().unwrap_or(0);
+            let uri = item["location"]["uri"].as_str()?;
+            let start = &item["location"]["range"]["start"];
+            Some(SymbolInfo {
+                name,
+                kind,
+                location: Location {
+                    path: uri_to_path(uri),
+                    line: start["line"].as_u64().unwrap_or(0) as usize,
+                    character: start["character"].as_u64().unwrap_or(0) as usize,
+                },
+            })
+        })
+        .collect()
+}
+
+fn parse_locations(result: &Value) -> Vec<Location> {
+    match result {
+        Value::Array(items) => items.iter().filter_map(parse_location).collect(),
+        other => parse_location(other).into_iter().collect(),
+    }
+}
+
+fn parse_location(value: &Value) -> Option<Location> {
+    if let Some(uri) = value.get("uri").and_then(Value::as_str) {
+        let start = &value["range"]["start"];
+        return Some(Location {
+            path: uri_to_path(uri),
+            line: start["line"].as_u64()? as usize,
+            character: start["character"].as_u64()? as usize,
+        });
+    }
+    // LocationLink
+    let uri = value.get("targetUri").and_then(Value::as_str)?;
+    let start = &value["targetSelectionRange"]["start"];
+    Some(Location {
+        path: uri_to_path(uri),
+        line: start["line"].as_u64()? as usize,
+        character: start["character"].as_u64()? as usize,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framing_roundtrip() {
+        let message = json!({"jsonrpc": "2.0", "method": "x", "params": {"a": 1}});
+        let mut buffer = Vec::new();
+        write_message(&mut buffer, &message).unwrap();
+        assert!(buffer.starts_with(b"Content-Length: "));
+        let mut reader = BufReader::new(buffer.as_slice());
+        assert_eq!(read_message(&mut reader).unwrap().unwrap(), message);
+    }
+
+    #[test]
+    fn file_uri_preserves_spaces_and_drive() {
+        let path = Path::new("D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\src\\main.kt");
+        let uri = path_to_uri(path);
+        assert_eq!(
+            uri,
+            "file:///D:/PROJECTS/ANDROID%20STUDIO%20RUST%20PORT/src/main.kt"
+        );
+        #[cfg(windows)]
+        assert_eq!(uri_to_path(&uri), path);
+    }
+
+    #[test]
+    fn position_counts_utf16_units() {
+        let text = "a\nb\u{1F600}c";
+        assert_eq!(position_at(text, 0), (0, 0));
+        // After 'b' (char offset 3): line 1, column 1.
+        assert_eq!(position_at(text, 3), (1, 1));
+        // After the emoji (char offset 4): the emoji is two UTF-16 units.
+        assert_eq!(position_at(text, 4), (1, 3));
+        // Past the end clamps instead of panicking.
+        assert_eq!(position_at(text, 99), (1, 4));
+    }
+
+    #[test]
+    fn diagnostics_parse_and_rank() {
+        let params = json!({
+            "uri": "file:///D:/x/Sample.kt",
+            "diagnostics": [
+                {"range": {"start": {"line": 2, "character": 1}, "end": {"line": 2, "character": 4}}, "severity": 2, "message": "warn"},
+                {"range": {"start": {"line": 2, "character": 1}, "end": {"line": 2, "character": 4}}, "severity": 1, "message": "err"}
+            ]
+        });
+        let (path, diagnostics) = parse_publish(&params).unwrap();
+        assert!(path.ends_with("Sample.kt"));
+        assert_eq!(diagnostics.len(), 2);
+        let worst = worst_per_line(&diagnostics);
+        assert_eq!(worst.get(&2), Some(&Severity::Error));
+    }
+
+    #[test]
+    fn locations_parse_array_object_and_link() {
+        let array = json!([
+            {"uri": "file:///D:/a.kt", "range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 5}}},
+            {"targetUri": "file:///D:/b.kt", "targetSelectionRange": {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 4}}}
+        ]);
+        let locations = parse_locations(&array);
+        assert_eq!(locations.len(), 2);
+        assert_eq!(locations[0].line, 1);
+        assert!(locations[1].path.ends_with("b.kt"));
+        assert_eq!(locations[1].line, 3);
+
+        let single = json!({"uri": "file:///D:/c.kt", "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}});
+        assert_eq!(parse_locations(&single).len(), 1);
+        assert!(parse_locations(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn offset_at_counts_utf16_units() {
+        let text = "a\u{1F600}b\nc";
+        // The emoji is one char but two UTF-16 units.
+        assert_eq!(offset_at(text, 0, 3), 2);
+        assert_eq!(offset_at(text, 1, 0), 4);
+        // Past the end of a line clamps to its end.
+        assert_eq!(offset_at(text, 0, 99), 3);
+    }
+
+    #[test]
+    fn text_edits_apply_backwards() {
+        let text = "line one\nline two\nline three";
+        let edits = vec![
+            TextEdit {
+                start_line: 2,
+                start_col: 0,
+                end_line: 2,
+                end_col: 4,
+                new_text: "LINE".to_string(),
+            },
+            TextEdit {
+                start_line: 0,
+                start_col: 5,
+                end_line: 0,
+                end_col: 8,
+                new_text: "1".to_string(),
+            },
+        ];
+        assert_eq!(
+            apply_text_edits(text, &edits).unwrap(),
+            "line 1\nline two\nLINE three"
+        );
+        let outside = vec![TextEdit {
+            start_line: 9,
+            start_col: 0,
+            end_line: 9,
+            end_col: 1,
+            new_text: "x".to_string(),
+        }];
+        assert!(apply_text_edits(text, &outside).is_some());
+    }
+
+    #[test]
+    fn hover_parses_string_markup_and_array() {
+        assert_eq!(parse_hover(&json!({"contents": "plain"})).unwrap(), "plain");
+        assert_eq!(
+            parse_hover(&json!({"contents": {"kind": "markdown", "value": "**bold**"}})).unwrap(),
+            "**bold**"
+        );
+        assert_eq!(
+            parse_hover(&json!({"contents": ["a", {"value": "b"}]})).unwrap(),
+            "a\nb"
+        );
+        assert!(parse_hover(&json!({"contents": ""})).is_none());
+        assert!(parse_hover(&Value::Null).is_none());
+    }
+
+    #[test]
+    fn completions_parse_list_and_array_forms() {
+        let list = json!({"isIncomplete": false, "items": [
+            {"label": "missing", "detail": "fun missing()", "textEdit": {"range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 11}}, "newText": "missing"}},
+            {"label": "main", "insertText": "main()"}
+        ]});
+        let items = parse_completions(&list);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].label, "missing");
+        assert_eq!(items[0].text_edit.as_ref().unwrap().start_col, 4);
+        assert_eq!(items[1].insert_text, "main()");
+
+        let array = json!([{"label": "only"}]);
+        assert_eq!(parse_completions(&array).len(), 1);
+        assert!(parse_completions(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn completion_applies_exact_edit_or_word_prefix() {
+        let text = "fun main() {\n    miss\n}\n";
+        let caret = 21; // after "miss"
+        let exact = CompletionItem {
+            label: "missing".to_string(),
+            detail: None,
+            insert_text: "missing".to_string(),
+            text_edit: Some(TextEdit {
+                start_line: 1,
+                start_col: 4,
+                end_line: 1,
+                end_col: 8,
+                new_text: "missing()".to_string(),
+            }),
+        };
+        let (new, new_caret) = apply_completion(text, caret, &exact).unwrap();
+        assert_eq!(new, "fun main() {\n    missing()\n}\n");
+        assert_eq!(new_caret, 26);
+
+        let fallback = CompletionItem {
+            label: "missing".to_string(),
+            detail: None,
+            insert_text: "missing".to_string(),
+            text_edit: None,
+        };
+        let (new, new_caret) = apply_completion(text, caret, &fallback).unwrap();
+        assert_eq!(new, "fun main() {\n    missing\n}\n");
+        assert_eq!(new_caret, 24);
+    }
+
+    #[test]
+    fn code_actions_parse_edits_and_commands() {
+        let value = json!([
+            {"title": "Replace", "kind": "quickfix", "edit": {"changes": {"file:///D:/a.kt": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}}, "newText": "main"}]}}},
+            {"title": "Run command", "command": "org.example.fix", "arguments": [1]},
+            {"title": "Nested", "edit": {"documentChanges": [{"textDocument": {"uri": "file:///D:/b.kt"}, "edits": [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}}, "newText": "x"}]}]}, "command": {"command": "nested.cmd", "arguments": []}}
+        ]);
+        let actions = parse_code_actions(&value);
+        assert_eq!(actions.len(), 3);
+        let edit = actions[0].edit.as_ref().unwrap();
+        assert_eq!(edit.changes[0].0, uri_to_path("file:///D:/a.kt"));
+        assert_eq!(
+            actions[1].command.as_ref().unwrap().command,
+            "org.example.fix"
+        );
+        assert_eq!(
+            actions[2].edit.as_ref().unwrap().changes[0].1[0].start_line,
+            1
+        );
+        assert_eq!(actions[2].command.as_ref().unwrap().command, "nested.cmd");
+        assert_eq!(severity_to_lsp(Severity::Error), 1);
+    }
+
+    #[test]
+    fn signature_help_parse_clamps_active() {
+        let value =
+            json!({"signatures": [{"label": "a()"}], "activeSignature": 9, "activeParameter": 1});
+        let help = parse_signature_help(&value).unwrap();
+        assert_eq!(help.active_signature, 0);
+        assert_eq!(help.active_parameter, Some(1));
+        assert!(parse_signature_help(&json!({"signatures": []})).is_none());
+        assert!(parse_signature_help(&Value::Null).is_none());
+    }
+
+    #[test]
+    fn incremental_change_reconstructs_new_text() {
+        let cases = [
+            ("fun main() {}", "fun main() { }"),
+            ("abc", "abc\n"),
+            ("abc\n", "abc"),
+            ("line\n", "line\nnew\n"),
+            ("a\u{1F600}b", "a\u{1F600}xb"),
+            ("", "hello"),
+            ("hello", ""),
+            ("fun  main", "fun main"),
+        ];
+        for (old, new) in cases {
+            match incremental_change(old, new) {
+                Some(edit) => {
+                    assert_eq!(
+                        apply_text_edits(old, &[edit]).unwrap(),
+                        new,
+                        "old={old:?} new={new:?}"
+                    );
+                }
+                None => assert_eq!(old, new),
+            }
+        }
+        assert!(incremental_change("same", "same").is_none());
+    }
+
+    #[test]
+    fn server_sync_kind_reads_number_and_object() {
+        assert_eq!(
+            server_sync_kind(&json!({"capabilities": {"textDocumentSync": 2}})),
+            2
+        );
+        assert_eq!(
+            server_sync_kind(&json!({"capabilities": {"textDocumentSync": {"change": 2}}})),
+            2
+        );
+        assert_eq!(
+            server_sync_kind(&json!({"capabilities": {"textDocumentSync": 1}})),
+            1
+        );
+        assert_eq!(server_sync_kind(&json!({"capabilities": {}})), 1);
+    }
+
+    #[test]
+    fn document_symbols_parse_nested_and_flat() {
+        let nested = json!([
+            {"name": "Screen", "kind": 5, "selectionRange": {"start": {"line": 3, "character": 0}}, "range": {"start": {"line": 3, "character": 0}}, "children": [
+                {"name": "show()", "kind": 6, "selectionRange": {"start": {"line": 5, "character": 2}}, "range": {"start": {"line": 5, "character": 2}}}
+            ]}
+        ]);
+        let symbols = parse_document_symbols(&nested);
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].name, "Screen");
+        assert_eq!(symbols[0].line, 3);
+        assert_eq!(symbols[0].children[0].name, "show()");
+        assert_eq!(symbols[0].children[0].line, 5);
+
+        let flat = json!([
+            {"name": "main", "kind": 12, "location": {"uri": "file:///D:/a.kt", "range": {"start": {"line": 7, "character": 4}}}}
+        ]);
+        let symbols = parse_document_symbols(&flat);
+        assert_eq!(symbols[0].line, 7);
+    }
+
+    #[test]
+    fn workspace_symbols_parse_locations() {
+        let value = json!([
+            {"name": "Sample", "kind": 5, "location": {"uri": "file:///D:/a.kt", "range": {"start": {"line": 2, "character": 6}}}},
+            {"name": "main", "kind": 12, "location": {"uri": "file:///D:/b.kt", "range": {"start": {"line": 0, "character": 0}}}}
+        ]);
+        let infos = parse_symbol_infos(&value);
+        assert_eq!(infos.len(), 2);
+        assert_eq!(infos[0].name, "Sample");
+        assert_eq!(infos[0].location.line, 2);
+        assert!(infos[1].location.path.ends_with("b.kt"));
+        assert!(parse_symbol_infos(&Value::Null).is_empty());
+    }
+}

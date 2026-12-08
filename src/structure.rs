@@ -48,9 +48,53 @@ pub fn parse(text: &str, extension: &str) -> Vec<Item> {
     }
 }
 
+/// Convert language-server document symbols into outline items. The server's
+/// hierarchy becomes `depth`, and its 0-based lines become 1-based.
+pub fn from_lsp_symbols(symbols: &[crate::lsp::DocumentSymbol]) -> Vec<Item> {
+    fn walk(symbols: &[crate::lsp::DocumentSymbol], depth: usize, items: &mut Vec<Item>) {
+        for symbol in symbols {
+            items.push(Item {
+                label: symbol.name.clone(),
+                kind: kind_from_lsp(symbol.kind),
+                line: symbol.line + 1,
+                depth,
+            });
+            walk(&symbol.children, depth + 1, items);
+        }
+    }
+    let mut items = Vec::new();
+    walk(symbols, 0, &mut items);
+    items
+}
+
+fn kind_from_lsp(kind: u64) -> ItemKind {
+    match kind {
+        5 | 23 => ItemKind::Class,          // Class, Struct
+        11 => ItemKind::Interface,          // Interface
+        10 => ItemKind::Enum,               // Enum
+        6 | 9 | 12 => ItemKind::Method,     // Method, Constructor, Function
+        7 | 8 | 13 | 14 => ItemKind::Field, // Property, Field, Variable, Constant
+        1..=4 => ItemKind::Element,         // File, Module, Namespace, Package
+        _ => ItemKind::Field,
+    }
+}
+
 const CONTROL: &[&str] = &[
-    "if", "for", "while", "switch", "catch", "return", "new", "else", "throw", "assert", "case",
-    "do", "try", "synchronized", "yield",
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "return",
+    "new",
+    "else",
+    "throw",
+    "assert",
+    "case",
+    "do",
+    "try",
+    "synchronized",
+    "yield",
 ];
 
 /// Count `{` minus `}`, ignoring comments and string/char literals. A block
@@ -183,16 +227,17 @@ fn code(text: &str, extension: &str) -> Vec<Item> {
                 // `enum class Color` and `companion object`: the keyword itself
                 // is never the declared name, so take the token after it until
                 // a real identifier appears.
-                let Some((_, name)) = tokens
-                    .iter()
-                    .filter(|(p, _)| p > position)
-                    .find(|(_, w)| {
-                        !matches!(w.as_str(), "class" | "interface" | "enum" | "record")
-                    })
-                else {
+                let Some((_, name)) = tokens.iter().filter(|(p, _)| p > position).find(|(_, w)| {
+                    !matches!(w.as_str(), "class" | "interface" | "enum" | "record")
+                }) else {
                     continue;
                 };
-                if !name.chars().next().map(|c| c.is_alphabetic()).unwrap_or(false) {
+                if !name
+                    .chars()
+                    .next()
+                    .map(|c| c.is_alphabetic())
+                    .unwrap_or(false)
+                {
                     continue;
                 }
                 items.push(Item {
@@ -402,7 +447,10 @@ public class MainActivity extends Activity {
         let items = parse(source, "java");
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(labels[0], "A");
-        assert!(labels.iter().any(|l| l.starts_with("String s")), "{labels:?}");
+        assert!(
+            labels.iter().any(|l| l.starts_with("String s")),
+            "{labels:?}"
+        );
         let method = items.iter().find(|i| i.label == "f()").expect("f()");
         assert_eq!(
             method.depth, 1,
@@ -434,5 +482,28 @@ public class MainActivity extends Activity {
     #[test]
     fn unknown_files_have_no_outline() {
         assert!(parse("hello", "txt").is_empty());
+    }
+
+    #[test]
+    fn lsp_symbols_become_a_nested_outline() {
+        let symbols = vec![crate::lsp::DocumentSymbol {
+            name: "Screen".to_string(),
+            kind: 5,
+            line: 3,
+            children: vec![crate::lsp::DocumentSymbol {
+                name: "show()".to_string(),
+                kind: 6,
+                line: 5,
+                children: Vec::new(),
+            }],
+        }];
+        let items = from_lsp_symbols(&symbols);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].label, "Screen");
+        assert_eq!(items[0].kind, ItemKind::Class);
+        assert_eq!(items[0].line, 4);
+        assert_eq!(items[0].depth, 0);
+        assert_eq!(items[1].kind, ItemKind::Method);
+        assert_eq!(items[1].depth, 1);
     }
 }

@@ -921,7 +921,37 @@ pub enum BuildTab {
     #[default]
     Build,
     Problems,
+    Todo,
     Logcat,
+}
+
+/// A line the developer marked with F11.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bookmark {
+    pub path: PathBuf,
+    /// 1-based line.
+    pub line: usize,
+    pub label: String,
+}
+
+/// A TODO/FIXME-style comment found in the project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TodoItem {
+    pub path: PathBuf,
+    /// 1-based line.
+    pub line: usize,
+    pub marker: String,
+    pub text: String,
+}
+
+/// One stored revision of a file, from Local History.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryEntry {
+    /// Snapshot file on disk.
+    pub path: PathBuf,
+    /// Milliseconds since the Unix epoch.
+    pub stamp: u64,
+    pub bytes: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1377,6 +1407,51 @@ pub struct Studio {
     /// On-demand Gradle project discovery.
     pub sync: SyncState,
     sync_rx: Option<Receiver<Result<crate::sync::ProjectModel, String>>>,
+    /// Optional Kotlin LSP: IntelliJ language intelligence without the IDE
+    /// shell. Opt-in through RUSTUDIO_KOTLIN_LSP.
+    pub lsp: Option<crate::lsp::LspClient>,
+    pub lsp_enabled: bool,
+    pub lsp_error: Option<String>,
+    /// Text last sent to the language server, per document.
+    lsp_sent: HashMap<PathBuf, String>,
+    /// Quick documentation popup contents, when shown.
+    pub hover_text: Option<String>,
+    /// Find Usages results awaiting a choice.
+    pub references: Vec<crate::lsp::Location>,
+    pub references_open: bool,
+    /// Completion candidates at the caret, when the popup is open.
+    pub completions: Vec<crate::lsp::CompletionItem>,
+    pub completion_open: bool,
+    pub completion_index: usize,
+    /// Quick fixes offered at the caret.
+    pub code_actions: Vec<crate::lsp::CodeAction>,
+    pub code_actions_open: bool,
+    /// Rename dialog (Shift+F6).
+    pub rename_open: bool,
+    pub rename_query: String,
+    pub rename_focus: bool,
+    /// Parameter info for the call at the caret, when shown.
+    pub signature_help: Option<crate::lsp::SignatureHelp>,
+    /// Go to Symbol search state.
+    pub symbols_open: bool,
+    pub symbols_query: String,
+    pub symbols_results: Vec<crate::lsp::SymbolInfo>,
+    pub symbols_index: usize,
+    pub symbols_focus: bool,
+    /// Bookmarks (F11) in the open project.
+    pub bookmarks: Vec<Bookmark>,
+    pub bookmarks_open: bool,
+    /// TODO/FIXME scan shown in the Build window's TODO tab.
+    pub todos: Vec<TodoItem>,
+    pub todos_scanned: bool,
+    /// Local History revisions of the active file.
+    pub local_history: Vec<HistoryEntry>,
+    pub local_history_open: bool,
+    local_history_root: Option<PathBuf>,
+    /// Go to Line dialog (Ctrl+G).
+    pub goto_line_open: bool,
+    pub goto_line_query: String,
+    pub goto_line_focus: bool,
 }
 
 impl Studio {
@@ -1456,6 +1531,37 @@ impl Studio {
             welcome_more_actions: false,
             sync: SyncState::Never,
             sync_rx: None,
+            lsp: None,
+            lsp_enabled: crate::kotlin_lsp::enabled(),
+            lsp_error: None,
+            lsp_sent: HashMap::new(),
+            hover_text: None,
+            references: Vec::new(),
+            references_open: false,
+            completions: Vec::new(),
+            completion_open: false,
+            completion_index: 0,
+            code_actions: Vec::new(),
+            code_actions_open: false,
+            rename_open: false,
+            rename_query: String::new(),
+            rename_focus: false,
+            signature_help: None,
+            symbols_open: false,
+            symbols_query: String::new(),
+            symbols_results: Vec::new(),
+            symbols_index: 0,
+            symbols_focus: false,
+            bookmarks: Vec::new(),
+            bookmarks_open: false,
+            todos: Vec::new(),
+            todos_scanned: false,
+            local_history: Vec::new(),
+            local_history_open: false,
+            local_history_root: default_history_root(),
+            goto_line_open: false,
+            goto_line_query: String::new(),
+            goto_line_focus: false,
         }
     }
 
@@ -1747,7 +1853,8 @@ impl Studio {
             None
         };
         let Some(name) = reference else {
-            return Ok(());
+            // No local resource reference: let the language server answer.
+            return self.lsp_goto_definition(path, offset);
         };
         if ext == "java" || ext == "kt" {
             if let Some(other) = crate::resources::unrelated_r_import(&doc.text) {
@@ -1829,6 +1936,404 @@ impl Studio {
         let path = doc.path.clone();
         let offset = doc.caret;
         self.goto_declaration_at(&path, offset)
+    }
+
+    // ------------------------------------------------------- language server
+
+    /// Start the Kotlin LSP on first use. A failure disables the integration
+    /// for this project instead of nagging on every file open.
+    fn ensure_lsp(&mut self) {
+        if self.lsp.is_some() || !self.lsp_enabled {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        match crate::kotlin_lsp::start(&project) {
+            Ok(client) => {
+                self.lsp = Some(client);
+                self.lsp_error = None;
+            }
+            Err(message) => {
+                self.lsp_error = Some(message);
+                self.lsp_enabled = false;
+            }
+        }
+    }
+
+    fn lsp_did_open(&mut self, path: &Path, text: &str) {
+        if !self.lsp_enabled || crate::lsp::language_id(path) != Some("kotlin") {
+            return;
+        }
+        self.ensure_lsp();
+        let Some(client) = self.lsp.as_ref() else {
+            return;
+        };
+        if client.did_open(path, "kotlin", text).is_ok() {
+            self.lsp_sent.insert(path.to_path_buf(), text.to_string());
+        }
+    }
+
+    /// Push the buffer's current text to the server after an edit.
+    pub fn lsp_did_change(&mut self, path: &Path) {
+        if self.lsp.is_none() {
+            return;
+        }
+        let Some(doc) = self.tabs.iter().find(|doc| doc.path == path) else {
+            return;
+        };
+        let text = doc.text.clone();
+        if self.lsp_sent.get(path).map(String::as_str) == Some(text.as_str()) {
+            return;
+        }
+        let Some(client) = self.lsp.as_ref() else {
+            return;
+        };
+        if client.did_change(path, &text).is_ok() {
+            self.lsp_sent.insert(path.to_path_buf(), text);
+        }
+    }
+
+    /// Diagnostics for one file; empty when the server is off or the file is clean.
+    pub fn lsp_diagnostics(&self, path: &Path) -> Vec<crate::lsp::Diagnostic> {
+        self.lsp
+            .as_ref()
+            .map(|client| client.diagnostics_for(path))
+            .unwrap_or_default()
+    }
+
+    /// Short status for the status bar.
+    pub fn lsp_status(&self) -> Option<String> {
+        if self.lsp.is_some() {
+            Some("Kotlin LSP".to_string())
+        } else {
+            self.lsp_error.clone()
+        }
+    }
+
+    /// Language-server go-to-definition at a character offset.
+    fn lsp_goto_definition(&mut self, path: &Path, offset: usize) -> Result<(), String> {
+        if crate::lsp::language_id(path) != Some("kotlin") {
+            return Ok(());
+        }
+        let Some(client) = self.lsp.as_ref() else {
+            return Ok(());
+        };
+        let Some(doc) = self.tabs.iter().find(|doc| doc.path == path) else {
+            return Ok(());
+        };
+        let (line, character) = crate::lsp::position_at(&doc.text, offset);
+        let locations = client.definition(path, line, character)?;
+        let Some(location) = locations.first() else {
+            return Ok(());
+        };
+        let line = location.line + 1;
+        let path = location.path.clone();
+        self.open_at_line(&path, line);
+        Ok(())
+    }
+
+    /// Quick documentation for the symbol at the caret (F1).
+    pub fn lsp_hover_at_caret(&mut self) -> Result<(), String> {
+        let hover = {
+            let Some(client) = self.lsp.as_ref() else {
+                return Ok(());
+            };
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+                return Ok(());
+            }
+            let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
+            client.hover(&doc.path, line, character)?
+        };
+        self.hover_text = hover;
+        Ok(())
+    }
+
+    /// Find Usages for the symbol at the caret (Alt+F7).
+    pub fn lsp_find_usages_at_caret(&mut self) -> Result<(), String> {
+        let locations = {
+            let Some(client) = self.lsp.as_ref() else {
+                return Ok(());
+            };
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+                return Ok(());
+            }
+            let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
+            client.references(&doc.path, line, character, true)?
+        };
+        if locations.is_empty() {
+            self.banner = Some(Banner::Info("No usages found.".to_string()));
+            return Ok(());
+        }
+        self.references = locations;
+        self.references_open = true;
+        Ok(())
+    }
+
+    /// Open one of the Find Usages results.
+    pub fn open_reference(&mut self, index: usize) {
+        if let Some(location) = self.references.get(index).cloned() {
+            self.open_at_line(&location.path, location.line + 1);
+        }
+        self.references.clear();
+        self.references_open = false;
+    }
+
+    /// Reformat the active document with server edits, as one undo step
+    /// (Ctrl+Alt+L).
+    pub fn lsp_format_active(&mut self) -> Result<(), String> {
+        let edits = {
+            let Some(client) = self.lsp.as_ref() else {
+                return Ok(());
+            };
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+                return Ok(());
+            }
+            client.formatting(&doc.path)?
+        };
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let index = self.active_tab;
+        let Some(doc) = self.tabs.get_mut(index) else {
+            return Ok(());
+        };
+        let old = doc.text.clone();
+        let Some(new) = crate::lsp::apply_text_edits(&old, &edits) else {
+            return Err("Language server returned an invalid edit range.".to_string());
+        };
+        if new == old {
+            return Ok(());
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        let path = doc.path.clone();
+        self.lsp_did_change(&path);
+        Ok(())
+    }
+
+    /// Open the completion popup for the caret (Ctrl+Space).
+    pub fn lsp_complete_at_caret(&mut self) -> Result<(), String> {
+        let items = {
+            let Some(client) = self.lsp.as_ref() else {
+                return Ok(());
+            };
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+                return Ok(());
+            }
+            let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
+            client.completion(&doc.path, line, character)?
+        };
+        if items.is_empty() {
+            self.banner = Some(Banner::Info("No completions at the caret.".to_string()));
+            return Ok(());
+        }
+        self.completions = items;
+        self.completion_index = 0;
+        self.completion_open = true;
+        Ok(())
+    }
+
+    /// Move the completion selection, wrapping at both ends.
+    pub fn completion_step(&mut self, delta: isize) {
+        if self.completions.is_empty() {
+            return;
+        }
+        let length = self.completions.len() as isize;
+        self.completion_index =
+            (self.completion_index as isize + delta).rem_euclid(length) as usize;
+    }
+
+    pub fn close_completion(&mut self) {
+        self.completions.clear();
+        self.completion_open = false;
+        self.completion_index = 0;
+    }
+
+    pub fn apply_selected_completion(&mut self) {
+        let index = self.completion_index;
+        self.apply_completion(index);
+    }
+
+    /// Insert one candidate, as a single undo step.
+    pub fn apply_completion(&mut self, index: usize) {
+        let Some(item) = self.completions.get(index).cloned() else {
+            self.close_completion();
+            return;
+        };
+        let tab = self.active_tab;
+        let path = {
+            let Some(doc) = self.tabs.get_mut(tab) else {
+                self.close_completion();
+                return;
+            };
+            let old = doc.text.clone();
+            let before = doc.caret_state();
+            let Some((new, caret)) =
+                crate::lsp::apply_completion(&old, doc.caret, &item)
+            else {
+                self.close_completion();
+                return;
+            };
+            doc.text = new;
+            doc.set_caret(caret, caret);
+            let after = doc.caret_state();
+            doc.record_command(&old, before, after);
+            doc.path.clone()
+        };
+        self.close_completion();
+        self.lsp_did_change(&path);
+    }
+
+    /// Quick fixes / intentions at the caret (Alt+Enter).
+    pub fn lsp_code_actions_at_caret(&mut self) -> Result<(), String> {
+        let actions = {
+            let Some(client) = self.lsp.as_ref() else {
+                return Ok(());
+            };
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+                return Ok(());
+            }
+            let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
+            let diagnostics = self.lsp_diagnostics(&doc.path);
+            client.code_actions(&doc.path, line, character, &diagnostics)?
+        };
+        if actions.is_empty() {
+            self.banner = Some(Banner::Info("No quick fixes at the caret.".to_string()));
+            return Ok(());
+        }
+        self.code_actions = actions;
+        self.code_actions_open = true;
+        Ok(())
+    }
+
+    /// Apply one quick fix: its workspace edit first, then its command.
+    pub fn apply_code_action(&mut self, index: usize) -> Result<(), String> {
+        let Some(action) = self.code_actions.get(index).cloned() else {
+            return Ok(());
+        };
+        self.code_actions.clear();
+        self.code_actions_open = false;
+        if let Some(edit) = action.edit {
+            self.apply_workspace_edit(&edit)?;
+        }
+        if let Some(command) = action.command {
+            if let Some(client) = self.lsp.as_ref() {
+                client.execute_command(&command.command, command.arguments)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply edits to every affected file: open buffers as undoable edits,
+    /// closed files atomically on disk.
+    fn apply_workspace_edit(&mut self, edit: &crate::lsp::WorkspaceEdit) -> Result<(), String> {
+        let mut changed = Vec::new();
+        for (path, edits) in &edit.changes {
+            if let Some(doc) = self.tabs.iter_mut().find(|doc| &doc.path == path) {
+                let old = doc.text.clone();
+                let Some(new) = crate::lsp::apply_text_edits(&old, edits) else {
+                    return Err(format!("Invalid edit range for {}", path.display()));
+                };
+                if new == old {
+                    continue;
+                }
+                let before = doc.caret_state();
+                doc.text = new;
+                let (caret, anchor) = (doc.caret, doc.anchor);
+                doc.set_caret(caret, anchor);
+                let after = doc.caret_state();
+                doc.record_command(&old, before, after);
+                changed.push(path.clone());
+            } else if path.is_file() {
+                let old = fs::read_to_string(path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let Some(new) = crate::lsp::apply_text_edits(&old, edits) else {
+                    return Err(format!("Invalid edit range for {}", path.display()));
+                };
+                if new != old {
+                    write_atomically(path, new.as_bytes())
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                }
+            }
+        }
+        for path in changed {
+            self.lsp_did_change(&path);
+        }
+        Ok(())
+    }
+
+    /// Open the rename dialog for the symbol at the caret.
+    pub fn open_rename(&mut self) {
+        self.rename_open = true;
+        self.rename_query.clear();
+        self.rename_focus = true;
+    }
+
+    /// Request the rename with the typed name and apply the workspace edit.
+    pub fn apply_rename(&mut self) -> Result<(), String> {
+        let edit = {
+            let Some(client) = self.lsp.as_ref() else {
+                return Ok(());
+            };
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+                return Ok(());
+            }
+            if self.rename_query.trim().is_empty() {
+                return Err("Enter a new name.".to_string());
+            }
+            let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
+            client.rename(&doc.path, line, character, self.rename_query.trim())?
+        };
+        self.rename_open = false;
+        if let Some(edit) = edit {
+            self.apply_workspace_edit(&edit)?;
+        }
+        Ok(())
+    }
+
+    /// Parameter info for the call at the caret (Ctrl+P).
+    pub fn lsp_signature_at_caret(&mut self) -> Result<(), String> {
+        let help = {
+            let Some(client) = self.lsp.as_ref() else {
+                return Ok(());
+            };
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+                return Ok(());
+            }
+            let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
+            client.signature_help(&doc.path, line, character)?
+        };
+        if help.is_none() {
+            self.banner = Some(Banner::Info("No parameter info here.".to_string()));
+        }
+        self.signature_help = help;
+        Ok(())
     }
 
     /// Open one of the candidates listed by the chooser.
@@ -1934,6 +2439,28 @@ impl Studio {
         self.use_custom = false;
         self.sync = SyncState::Never;
         self.sync_rx = None;
+        // The previous project's language server (and its index) is dropped;
+        // a new one starts lazily when the first Kotlin file opens.
+        self.lsp = None;
+        self.lsp_error = None;
+        self.lsp_sent.clear();
+        self.hover_text = None;
+        self.references.clear();
+        self.references_open = false;
+        self.close_completion();
+        self.code_actions.clear();
+        self.code_actions_open = false;
+        self.rename_open = false;
+        self.signature_help = None;
+        self.symbols_open = false;
+        self.symbols_results.clear();
+        self.bookmarks.clear();
+        self.bookmarks_open = false;
+        self.todos.clear();
+        self.todos_scanned = false;
+        self.local_history.clear();
+        self.local_history_open = false;
+        self.goto_line_open = false;
         self.tabs.clear();
         self.active_tab = 0;
         self.android_cache = None;
@@ -1984,6 +2511,7 @@ impl Studio {
         self.update_history_position();
         match Document::open(path) {
             Ok(doc) => {
+                let text = doc.text.clone();
                 self.tabs.push(doc);
                 self.active_tab = self.tabs.len() - 1;
                 self.banner = None;
@@ -1992,6 +2520,7 @@ impl Studio {
                 self.remember_tabs();
                 self.record_history(path, 0);
                 self.remember_recent_file(path);
+                self.lsp_did_open(path, &text);
             }
             Err(e) => {
                 self.banner = Some(Banner::Error(format!(
@@ -2186,6 +2715,9 @@ impl Studio {
         if !self.tabs[index].dirty() {
             return Ok(());
         }
+        // Local History keeps the version that is about to be replaced.
+        let previous = self.tabs[index].saved_text.clone();
+        self.snapshot_history(&path, &previous);
         match self.tabs[index].save() {
             Ok(()) => {
                 self.invalidate_android_view();
@@ -2214,6 +2746,11 @@ impl Studio {
         let Some(conflict) = self.save_conflict.take() else {
             return Ok(());
         };
+        // Keep the version on disk before it is overwritten.
+        if let Some(doc) = self.tabs.iter().find(|d| d.path == conflict.path) {
+            let previous = doc.saved_text.clone();
+            self.snapshot_history(&conflict.path, &previous);
+        }
         let Some(doc) = self.tabs.iter_mut().find(|d| d.path == conflict.path) else {
             return Ok(());
         };
@@ -2228,6 +2765,11 @@ impl Studio {
         let Some(conflict) = self.save_conflict.take() else {
             return Ok(());
         };
+        // Reload discards the buffer, so keep its unsaved text first.
+        if let Some(doc) = self.tabs.iter().find(|d| d.path == conflict.path) {
+            let pending = doc.text.clone();
+            self.snapshot_history(&conflict.path, &pending);
+        }
         let Some(doc) = self.tabs.iter_mut().find(|d| d.path == conflict.path) else {
             return Ok(());
         };
@@ -2298,6 +2840,15 @@ impl Studio {
             run.poll();
         }
         self.poll_find_in_files();
+        let exited = self
+            .lsp
+            .as_mut()
+            .map(|client| !client.is_running())
+            .unwrap_or(false);
+        if exited {
+            self.lsp = None;
+            self.lsp_error = Some("Kotlin LSP exited".to_string());
+        }
     }
 
     /// Called after polling so a failure surfaces the Build tool window.
@@ -3235,19 +3786,423 @@ impl Studio {
 
     // ------------------------------------------------------------- structure
 
-    /// Outline of the active file, parsed once per distinct buffer revision.
+    /// Outline of the active file. The language server wins when it is running
+    /// and returns symbols; otherwise the local line-oriented parser is used.
+    /// Parsed once per distinct buffer revision.
     pub fn structure(&mut self) -> &[crate::structure::Item] {
         let key = self.doc().map(|doc| (doc.path.clone(), text_hash(&doc.text)));
         if key != self.structure_key {
-            let parsed = match self.doc() {
-                Some(doc) => crate::structure::parse(&doc.text, &doc.extension()),
-                None => Vec::new(),
+            let from_server = self.lsp_document_symbols();
+            let parsed = match from_server {
+                Some(items) if !items.is_empty() => items,
+                _ => match self.doc() {
+                    Some(doc) => crate::structure::parse(&doc.text, &doc.extension()),
+                    None => Vec::new(),
+                },
             };
             self.structure_cache = parsed;
             self.structure_key = key;
         }
         &self.structure_cache
     }
+
+    /// Outline from the language server, when it is running for a Kotlin file.
+    fn lsp_document_symbols(&mut self) -> Option<Vec<crate::structure::Item>> {
+        let symbols = {
+            let client = self.lsp.as_ref()?;
+            let doc = self.doc()?;
+            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+                return None;
+            }
+            client.document_symbols(&doc.path).ok()?
+        };
+        Some(crate::structure::from_lsp_symbols(&symbols))
+    }
+
+    /// Open Go to Symbol (Ctrl+Alt+Shift+N).
+    pub fn open_symbol_search(&mut self) {
+        self.symbols_open = true;
+        self.symbols_query.clear();
+        self.symbols_results.clear();
+        self.symbols_index = 0;
+        self.symbols_focus = true;
+    }
+
+    /// Run the project-wide symbol query for the current text.
+    pub fn request_symbols(&mut self) -> Result<(), String> {
+        let results = {
+            let Some(client) = self.lsp.as_ref() else {
+                return Ok(());
+            };
+            client.workspace_symbols(&self.symbols_query)?
+        };
+        self.symbols_results = results;
+        self.symbols_index = 0;
+        Ok(())
+    }
+
+    /// Move the symbol selection, wrapping at both ends.
+    pub fn symbol_step(&mut self, delta: isize) {
+        if self.symbols_results.is_empty() {
+            return;
+        }
+        let length = self.symbols_results.len() as isize;
+        self.symbols_index = (self.symbols_index as isize + delta).rem_euclid(length) as usize;
+    }
+
+    /// Open one symbol search hit and close the dialog.
+    pub fn open_symbol_result(&mut self, index: usize) {
+        if let Some(symbol) = self.symbols_results.get(index).cloned() {
+            self.open_at_line(&symbol.location.path, symbol.location.line + 1);
+        }
+        self.symbols_open = false;
+    }
+
+    // ------------------------------------------------------------ bookmarks
+
+    /// Add or remove a bookmark on the caret's line (F11).
+    pub fn toggle_bookmark(&mut self) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let path = doc.path.clone();
+        let (line, _) = line_col_at(&doc.text, doc.caret);
+        if let Some(index) = self
+            .bookmarks
+            .iter()
+            .position(|bookmark| bookmark.path == path && bookmark.line == line)
+        {
+            self.bookmarks.remove(index);
+            return;
+        }
+        let label: String = doc
+            .text
+            .lines()
+            .nth(line.saturating_sub(1))
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(60)
+            .collect();
+        self.bookmarks.push(Bookmark { path, line, label });
+        self.bookmarks
+            .sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+    }
+
+    pub fn open_bookmarks(&mut self) {
+        self.bookmarks_open = true;
+    }
+
+    /// Jump to one bookmark and close the list.
+    pub fn open_bookmark(&mut self, index: usize) {
+        if let Some(bookmark) = self.bookmarks.get(index).cloned() {
+            self.open_at_line(&bookmark.path, bookmark.line);
+        }
+        self.bookmarks_open = false;
+    }
+
+    // ---------------------------------------------------------------- todos
+
+    /// Rescan the project for TODO-style comments, capped so a huge tree
+    /// cannot stall a frame.
+    pub fn scan_todos(&mut self) {
+        self.todos.clear();
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let tree = scan_tree(&project);
+        for node in tree.iter().filter(|node| !node.is_dir).take(2000) {
+            if self.todos.len() >= 500 {
+                break;
+            }
+            let Ok(metadata) = fs::metadata(&node.path) else {
+                continue;
+            };
+            if metadata.len() > 512 * 1024 {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&node.path) else {
+                continue;
+            };
+            self.todos.extend(todo_items_in(&node.path, &text));
+        }
+    }
+
+    // -------------------------------------------------------- local history
+
+    /// Show the stored revisions of the active file (Ctrl+Alt+H).
+    pub fn open_local_history(&mut self) {
+        let Some(root) = self.local_history_root.as_ref() else {
+            return;
+        };
+        let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
+            return;
+        };
+        self.local_history = list_history(root, &path);
+        self.local_history_open = true;
+    }
+
+    /// Put a stored revision back into the buffer as one undo step.
+    pub fn restore_history(&mut self, index: usize) -> Result<(), String> {
+        let Some(entry) = self.local_history.get(index).cloned() else {
+            return Ok(());
+        };
+        let text = fs::read_to_string(&entry.path)
+            .map_err(|e| format!("Could not read revision: {e}"))?;
+        let tab = self.active_tab;
+        let changed = {
+            let Some(doc) = self.tabs.get_mut(tab) else {
+                return Ok(());
+            };
+            let old = doc.text.clone();
+            if old == text {
+                false
+            } else {
+                let before = doc.caret_state();
+                doc.text = text;
+                let (caret, anchor) = (doc.caret, doc.anchor);
+                doc.set_caret(caret, anchor);
+                let after = doc.caret_state();
+                doc.record_command(&old, before, after);
+                true
+            }
+        };
+        self.local_history_open = false;
+        if changed {
+            if let Some(path) = self.doc().map(|doc| doc.path.clone()) {
+                self.lsp_did_change(&path);
+            }
+        }
+        Ok(())
+    }
+
+    fn snapshot_history(&self, path: &Path, text: &str) {
+        if let Some(root) = self.local_history_root.as_ref() {
+            snapshot_file(root, path, text);
+        }
+    }
+
+    // ------------------------------------------------------------ go to line
+
+    pub fn open_goto_line(&mut self) {
+        self.goto_line_open = true;
+        self.goto_line_query.clear();
+        self.goto_line_focus = true;
+    }
+
+    /// Jump to the typed line in the active file (Ctrl+G).
+    pub fn apply_goto_line(&mut self) -> Result<(), String> {
+        let line: usize = self
+            .goto_line_query
+            .trim()
+            .parse()
+            .map_err(|_| "Enter a line number.".to_string())?;
+        let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
+            return Ok(());
+        };
+        let max = self
+            .doc()
+            .map(|doc| doc.text.lines().count().max(1))
+            .unwrap_or(1);
+        self.goto_line_open = false;
+        self.open_at_line(&path, line.clamp(1, max));
+        Ok(())
+    }
+}
+
+// ------------------------------------------------------------ local history
+
+fn default_history_root() -> Option<PathBuf> {
+    let base = std::env::var("APPDATA").ok()?;
+    Some(PathBuf::from(base).join("RustStudio").join("local-history"))
+}
+
+/// Stable per-file directory name: readable prefix plus a path hash.
+fn history_key(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{name}-{:016x}", text_hash(&path.display().to_string()))
+}
+
+/// Copy `text` into the history store before the file is overwritten.
+fn snapshot_file(root: &Path, path: &Path, text: &str) -> Option<PathBuf> {
+    let dir = root.join(history_key(path));
+    fs::create_dir_all(&dir).ok()?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    let mut file = dir.join(format!("{stamp}.txt"));
+    let mut counter = 0;
+    while file.exists() {
+        counter += 1;
+        file = dir.join(format!("{stamp}-{counter}.txt"));
+    }
+    fs::write(&file, text).ok()?;
+    prune_history(&dir, 50);
+    Some(file)
+}
+
+/// Keep only the newest `keep` revisions in one history directory.
+fn prune_history(dir: &Path, keep: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(u64, PathBuf)> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let path = entry.path();
+            if !path.is_file() {
+                return None;
+            }
+            let stamp = entry
+                .file_name()
+                .to_string_lossy()
+                .split(['-', '.'])
+                .next()?
+                .parse()
+                .ok()?;
+            Some((stamp, path))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in files.into_iter().skip(keep) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Stored revisions of `path`, newest first.
+fn list_history(root: &Path, path: &Path) -> Vec<HistoryEntry> {
+    let dir = root.join(history_key(path));
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<HistoryEntry> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let file = entry.path();
+            if !file.is_file() {
+                return None;
+            }
+            let stamp = entry
+                .file_name()
+                .to_string_lossy()
+                .split(['-', '.'])
+                .next()?
+                .parse()
+                .ok()?;
+            let bytes = entry.metadata().ok()?.len() as usize;
+            Some(HistoryEntry {
+                path: file,
+                stamp,
+                bytes,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.stamp.cmp(&a.stamp));
+    out
+}
+
+/// UTC timestamp for the history list, without a date-time dependency.
+pub fn format_timestamp(millis: u64) -> String {
+    let seconds = millis / 1000;
+    let days = (seconds / 86_400) as i64;
+    let rest = seconds % 86_400;
+    let (hour, minute, second) = (rest / 3600, (rest % 3600) / 60, rest % 60);
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
+/// The first char index where a line starts a comment, ignoring markers that
+/// only appear inside string literals (a URL's `//`, for example).
+fn comment_start(line: &str) -> Option<usize> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut index = 0;
+    let mut quote: Option<char> = None;
+    while index < chars.len() {
+        let ch = chars[index];
+        if let Some(q) = quote {
+            if ch == '\\' {
+                index += 2;
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            index += 1;
+            continue;
+        }
+        if ch == '/' && matches!(chars.get(index + 1), Some('/') | Some('*')) {
+            return Some(index);
+        }
+        if ch == '#' {
+            return Some(index);
+        }
+        if ch == '<' && chars.get(index + 1) == Some(&'!') && chars.get(index + 2) == Some(&'-') {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// TODO-style markers that appear inside a comment, with their line numbers.
+pub fn todo_items_in(path: &Path, text: &str) -> Vec<TodoItem> {
+    const MARKERS: &[&str] = &["TODO", "FIXME", "HACK", "XXX"];
+    let mut items = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let upper = line.to_ascii_uppercase();
+        let Some((byte_position, marker)) = MARKERS
+            .iter()
+            .filter_map(|marker| upper.find(marker).map(|position| (position, *marker)))
+            .min_by_key(|(position, _)| *position)
+        else {
+            continue;
+        };
+        let marker_column = line[..byte_position].chars().count();
+        let in_comment = match comment_start(line) {
+            Some(comment) => comment < marker_column,
+            // Continuation lines of a block comment start with `*`.
+            None => line.trim_start().starts_with('*'),
+        };
+        if !in_comment {
+            continue;
+        }
+        items.push(TodoItem {
+            path: path.to_path_buf(),
+            line: index + 1,
+            marker: marker.to_string(),
+            text: line.trim().chars().take(120).collect(),
+        });
+    }
+    items
 }
 
 /// Pull `path/File.java:18:` style locations out of a build log line and resolve
@@ -3396,6 +4351,8 @@ mod tests {
     fn studio_for(root: &Path) -> Studio {
         let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
         studio.restore_session = false;
+        // Tests never write Local History into the real %APPDATA%.
+        studio.local_history_root = None;
         studio.load_project(root);
         studio
     }
@@ -3681,6 +4638,94 @@ mod tests {
             Some("MainActivity.java")
         );
         assert!(trail.contains(&"java".to_string()));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bookmark_toggles_on_the_caret_line() {
+        let root = scratch("bookmarks");
+        let file = root.join("Main.kt");
+        fs::write(&file, "class A {\n  fun b() {}\n}\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_at_line(&file, 2);
+        studio.toggle_bookmark();
+        assert_eq!(studio.bookmarks.len(), 1);
+        assert_eq!(studio.bookmarks[0].line, 2);
+        assert!(studio.bookmarks[0].label.contains("fun b"));
+
+        studio.toggle_bookmark();
+        assert!(studio.bookmarks.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn todo_scan_finds_commented_markers_only() {
+        let text = "\
+// TODO: wire the toolbar
+fun x() { val TODO = 1 }
+/* FIXME: race */
+val url = \"https://example.com/XXX\"
+# HACK: gradle workaround
+ * XXX continuation
+";
+        let items = todo_items_in(Path::new("a.kt"), text);
+        let markers: Vec<&str> = items.iter().map(|item| item.marker.as_str()).collect();
+        assert_eq!(markers, vec!["TODO", "FIXME", "HACK", "XXX"]);
+        assert_eq!(items[0].line, 1);
+        assert_eq!(items[1].line, 3);
+        assert_eq!(items[2].line, 5);
+        assert_eq!(items[3].line, 6);
+    }
+
+    #[test]
+    fn history_snapshots_are_listed_newest_first_and_pruned() {
+        let root = scratch("history");
+        let file = Path::new("D:\\work\\Main.kt");
+        snapshot_file(&root, file, "one").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        snapshot_file(&root, file, "two").unwrap();
+        let entries = list_history(&root, file);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(fs::read_to_string(&entries[0].path).unwrap(), "two");
+        assert!(list_history(&root, Path::new("D:\\work\\Other.kt")).is_empty());
+
+        for index in 0..55 {
+            snapshot_file(&root, file, &format!("v{index}"));
+        }
+        assert_eq!(list_history(&root, file).len(), 50);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn timestamps_render_utc() {
+        assert_eq!(format_timestamp(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(
+            format_timestamp(1_767_225_600_000),
+            "2026-01-01 00:00:00 UTC"
+        );
+    }
+
+    #[test]
+    fn goto_line_clamps_to_the_file() {
+        let root = scratch("gotoline");
+        let file = root.join("Main.kt");
+        fs::write(&file, "one\ntwo\nthree\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.open_goto_line();
+        studio.goto_line_query = "2".to_string();
+        studio.apply_goto_line().unwrap();
+        assert_eq!(studio.cursor, (2, 1));
+
+        studio.open_goto_line();
+        studio.goto_line_query = "99".to_string();
+        studio.apply_goto_line().unwrap();
+        assert_eq!(studio.cursor.0, 3);
 
         let _ = fs::remove_dir_all(&root);
     }
