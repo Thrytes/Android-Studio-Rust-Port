@@ -29,6 +29,11 @@ path = "src/bin/fake_gradle.rs"
 name = "fake-lsp"
 path = "src/bin/fake_lsp.rs"
 
+# Test-only stand-in for a shell.
+[[bin]]
+name = "fake-terminal"
+path = "src/bin/fake_terminal.rs"
+
 # The native window.
 [[bin]]
 name = "rust-studio"
@@ -45,6 +50,8 @@ eframe = { version = "0.38", default-features = false, features = [
 ] }
 
 rfd = "0.15"
+qrcode = "0.15.0"
+openh264 = "0.9.10"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["eframe"] }

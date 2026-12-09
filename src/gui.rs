@@ -129,6 +129,20 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     bookmarks_dialog(ui, studio);
     goto_line_dialog(ui, studio);
     local_history_dialog(ui, studio);
+    recent_locations_dialog(ui, studio);
+    new_file_dialog(ui, studio);
+    delete_file_dialog(ui, studio);
+    surround_dialog(ui, studio);
+    diff_dialog(ui, studio);
+    class_search_dialog(ui, studio);
+    markdown_preview_dialog(ui, studio);
+    settings_dialog(ui, studio);
+    clipboard_dialog(ui, studio);
+    gradle_tasks_dialog(ui, studio);
+    apk_analyzer_dialog(ui, studio);
+    device_manager_dialog(ui, studio);
+    wireless_pairing_dialog(ui, studio);
+    avd_wizard_dialog(ui, studio);
     pending_dialog(ui, studio);
     save_conflict_dialog(ui, studio);
     goto_file_dialog(ui, studio);
@@ -140,6 +154,15 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
 
 fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     let ctx = ui.ctx().clone();
+    // Keep a clipboard ring: the native copy still happens, we only observe it.
+    let copied = ctx.input(|i| {
+        i.events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Copy | egui::Event::Cut))
+    });
+    if copied {
+        studio.remember_selection_in_clipboard();
+    }
     // The wizard is modal: Escape cancels it and editor shortcuts stay out of
     // the way of its text fields.
     if studio.new_project.is_some() {
@@ -216,6 +239,121 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
         studio.open_find();
     }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::R)) {
+        studio.open_replace();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::E,
+        )
+    }) {
+        studio.open_recent_locations();
+    }
+    // Line commands: whole document or selection.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::S,
+        )
+    }) {
+        studio.apply_line_operation(crate::studio::LineOperation::Sort);
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::S,
+        )
+    }) {
+        studio.open_settings();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::U,
+        )
+    }) {
+        studio.apply_line_operation(crate::studio::LineOperation::RemoveDuplicates);
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::W,
+        )
+    }) {
+        studio.apply_line_operation(crate::studio::LineOperation::TrimWhitespace);
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::E,
+        )
+    }) {
+        studio.apply_line_operation(crate::studio::LineOperation::ToggleLineEndings);
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::T,
+        )
+    }) {
+        studio.open_surround();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::O,
+        )
+    }) {
+        studio.optimize_imports_active();
+    }
+    // APK Analyzer: pick a package and list its entries.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::A,
+        )
+    }) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Android package", &["apk", "aab", "zip"])
+            .pick_file()
+        {
+            studio.load_apk(&path);
+        }
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::U,
+        )
+    }) {
+        studio.toggle_case_selection();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::M,
+        )
+    }) {
+        studio.open_markdown_preview();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::V,
+        )
+    }) {
+        studio.clipboard_open = true;
+    }
+    // File operations.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Insert)) {
+        studio.open_new_file();
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Delete)) {
+        studio.open_delete_file();
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F12)) {
         studio.open_file_structure();
     }
@@ -253,6 +391,9 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
         studio.open_goto_line();
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
+        studio.open_class_search();
     }
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -393,6 +534,19 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.bookmarks_open = false;
         studio.goto_line_open = false;
         studio.local_history_open = false;
+        studio.recent_locations_open = false;
+        studio.new_file_open = false;
+        studio.delete_file_open = false;
+        studio.surround_open = false;
+        studio.diff_view = None;
+        studio.class_search_open = false;
+        studio.markdown_preview_open = false;
+        studio.settings_open = false;
+        studio.clipboard_open = false;
+        studio.gradle_tasks_open = false;
+        studio.apk_analyzer_open = false;
+        studio.wireless_open = false;
+        studio.avd_wizard_open = false;
     }
 }
 
@@ -604,6 +758,14 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                         );
                     }
                     ui.separator();
+                    if ui.button("Device Manager…").clicked() {
+                        studio.device_manager_open = true;
+                        ui.close();
+                    }
+                    if ui.button("Connect Phone…").clicked() {
+                        studio.open_wireless_pairing();
+                        ui.close();
+                    }
                     if ui.button("Refresh devices").clicked() {
                         studio.refresh_devices();
                     }
@@ -1070,6 +1232,58 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                         if ui
                             .selectable_label(
+                                studio.build_tab == BuildTab::Terminal,
+                                RichText::new("Terminal").size(11.5),
+                            )
+                            .on_hover_text("Shell in the project directory")
+                            .clicked()
+                        {
+                            studio.build_tab = BuildTab::Terminal;
+                            studio.terminal_focus = true;
+                        }
+                        if ui
+                            .selectable_label(
+                                studio.build_tab == BuildTab::DeviceFiles,
+                                RichText::new("Devices").size(11.5),
+                            )
+                            .on_hover_text("Files on the selected device")
+                            .clicked()
+                        {
+                            studio.build_tab = BuildTab::DeviceFiles;
+                        }
+                        if ui
+                            .selectable_label(
+                                studio.build_tab == BuildTab::Git,
+                                RichText::new("Git").size(11.5),
+                            )
+                            .on_hover_text("Changed files in this project")
+                            .clicked()
+                        {
+                            studio.build_tab = BuildTab::Git;
+                            studio.refresh_git_status();
+                        }
+                        if ui
+                            .selectable_label(
+                                studio.build_tab == BuildTab::RunningDevices,
+                                RichText::new("Running Devices").size(11.5),
+                            )
+                            .on_hover_text("Device controls and mirroring")
+                            .clicked()
+                        {
+                            studio.build_tab = BuildTab::RunningDevices;
+                        }
+                        if ui
+                            .selectable_label(
+                                studio.build_tab == BuildTab::Preview,
+                                RichText::new("Preview").size(11.5),
+                            )
+                            .on_hover_text("Rendered preview of the active layout XML")
+                            .clicked()
+                        {
+                            studio.build_tab = BuildTab::Preview;
+                        }
+                        if ui
+                            .selectable_label(
                                 studio.build_tab == BuildTab::Logcat,
                                 RichText::new("Logcat").size(11.5),
                             )
@@ -1129,6 +1343,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                     &mut studio.autoscroll,
                                     RichText::new("Follow").size(10.5),
                                 );
+                                if ui
+                                    .small_button("Gradle")
+                                    .on_hover_text("Task list")
+                                    .clicked()
+                                {
+                                    studio.open_gradle_tasks();
+                                }
                                 if ui.small_button("Clear").clicked() {
                                     if studio.build_tab == BuildTab::Logcat {
                                         studio.logcat_log.clear();
@@ -1149,6 +1370,26 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             }
             if studio.build_tab == BuildTab::Todo {
                 todo_view(ui, studio);
+                return;
+            }
+            if studio.build_tab == BuildTab::Terminal {
+                terminal_view(ui, studio);
+                return;
+            }
+            if studio.build_tab == BuildTab::DeviceFiles {
+                device_files_view(ui, studio);
+                return;
+            }
+            if studio.build_tab == BuildTab::Git {
+                git_view(ui, studio);
+                return;
+            }
+            if studio.build_tab == BuildTab::RunningDevices {
+                running_devices_view(ui, studio);
+                return;
+            }
+            if studio.build_tab == BuildTab::Preview {
+                layout_preview_view(ui, studio);
                 return;
             }
             if studio.build_tab == BuildTab::Logcat {
@@ -1580,6 +1821,380 @@ fn todo_view(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Interactive shell in the Build window.
+fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    studio.ensure_terminal();
+    let lines: Vec<String> = studio
+        .terminal
+        .as_ref()
+        .map(|terminal| terminal.log().iter().cloned().collect())
+        .unwrap_or_default();
+    let output_height = (ui.available_height() - 26.0).max(40.0);
+    egui::ScrollArea::vertical()
+        .stick_to_bottom(true)
+        .max_height(output_height)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if lines.is_empty() {
+                ui.label(RichText::new("Shell ready").size(11.0).color(MUTED));
+            }
+            for line in &lines {
+                ui.label(RichText::new(line).monospace().size(11.0).color(TEXT));
+            }
+        });
+    ui.horizontal(|ui| {
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut studio.terminal_input)
+                .id(ui.make_persistent_id("terminal-input"))
+                .desired_width(ui.available_width() - 64.0)
+                .hint_text("Command"),
+        );
+        if studio.terminal_focus {
+            response.request_focus();
+            studio.terminal_focus = false;
+        }
+        let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.button("Run").clicked() || enter {
+            if let Err(message) = studio.send_terminal_line() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+    });
+}
+
+/// Device File Explorer: browse the selected device and pull files open.
+fn device_files_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.device_files_loaded {
+        studio.refresh_device_files();
+    }
+    ui.horizontal(|ui| {
+        if ui.small_button("Up").clicked() {
+            studio.device_up();
+        }
+        if ui.small_button("Refresh").clicked() {
+            studio.refresh_device_files();
+        }
+        ui.label(
+            RichText::new(&studio.device_path)
+                .monospace()
+                .size(11.0)
+                .color(MUTED),
+        );
+    });
+    if let Some(error) = studio.device_files_error.clone() {
+        ui.label(RichText::new(error).size(11.0).color(ERROR));
+    }
+    let files = studio.device_files.clone();
+    let mut open = None;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for (index, file) in files.iter().enumerate() {
+                let label = if file.directory {
+                    format!("[D] {}", file.name)
+                } else {
+                    format!("      {}  ({} B)", file.name, file.size)
+                };
+                if ui.selectable_label(false, label).clicked() {
+                    open = Some(index);
+                }
+            }
+        });
+    if let Some(index) = open {
+        studio.open_device_entry(index);
+    }
+}
+
+/// VCS panel: changed files from `git status`, click to open.
+fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    ui.horizontal(|ui| {
+        if ui.small_button("Refresh").clicked() {
+            studio.refresh_git_status();
+        }
+        ui.label(
+            RichText::new(format!("{} changed files", studio.git_files.len()))
+                .size(10.5)
+                .color(MUTED),
+        );
+    });
+    if let Some(error) = studio.git_error.clone() {
+        ui.label(RichText::new(error).size(11.0).color(ERROR));
+    }
+    let files = studio.git_files.clone();
+    let project = studio.project.clone();
+    let mut open = None;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for file in &files {
+                let (label, color) = match file.status {
+                    crate::gitparse::GitStatus::Added => ("A", RUN_GREEN),
+                    crate::gitparse::GitStatus::Modified => ("M", ACCENT),
+                    crate::gitparse::GitStatus::Deleted => ("D", ERROR),
+                    crate::gitparse::GitStatus::Renamed => ("R", WARNING),
+                    crate::gitparse::GitStatus::Untracked => ("?", MUTED),
+                    crate::gitparse::GitStatus::Conflict => ("C", ERROR),
+                };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(label).monospace().size(10.5).color(color));
+                    if ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(&file.path).size(11.0).color(ACCENT).underline(),
+                            )
+                            .sense(egui::Sense::click()),
+                        )
+                        .clicked()
+                    {
+                        open = Some(file.path.clone());
+                    }
+                });
+            }
+        });
+    if let Some(path) = open {
+        let full = project
+            .map(|project| project.join(&path))
+            .unwrap_or_else(|| PathBuf::from(&path));
+        studio.open_at_line(&full, 1);
+    }
+}
+
+/// Running Devices: the selected device plus Android navigation controls.
+fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(studio.device_label()).size(11.5).color(BRIGHT));
+        if let Some(serial) = studio.selected_device.clone() {
+            ui.label(RichText::new(serial).size(10.5).color(MUTED));
+        }
+    });
+    ui.separator();
+    let mut action: Option<&str> = None;
+    let mut screenshot = false;
+    let mut mirror = false;
+    let mut embedded_toggle = false;
+    ui.horizontal(|ui| {
+        if ui
+            .small_button("Home")
+            .on_hover_text("KEYCODE_HOME")
+            .clicked()
+        {
+            action = Some("3");
+        }
+        if ui
+            .small_button("Back")
+            .on_hover_text("KEYCODE_BACK")
+            .clicked()
+        {
+            action = Some("4");
+        }
+        if ui
+            .small_button("Recents")
+            .on_hover_text("KEYCODE_APP_SWITCH")
+            .clicked()
+        {
+            action = Some("187");
+        }
+        ui.separator();
+        if ui.small_button("Vol -").clicked() {
+            action = Some("25");
+        }
+        if ui.small_button("Vol +").clicked() {
+            action = Some("24");
+        }
+        ui.separator();
+        if ui
+            .small_button("Screenshot")
+            .on_hover_text("Save a PNG in the project's screenshots/ folder")
+            .clicked()
+        {
+            screenshot = true;
+        }
+        let mirroring = studio
+            .selected_device
+            .as_deref()
+            .map(|serial| studio.mirror_state(serial).is_some())
+            .unwrap_or(false);
+        if ui
+            .small_button(if mirroring { "Stop Mirror" } else { "Mirror" })
+            .on_hover_text("External scrcpy window for the selected device")
+            .clicked()
+        {
+            mirror = true;
+        }
+    });
+    if let Some(code) = action {
+        if let Err(message) = studio.device_key(code) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if screenshot {
+        match studio.device_screenshot() {
+            Ok(path) => {
+                studio.banner = Some(Banner::Info(format!(
+                    "Screenshot saved to {}",
+                    path.display()
+                )));
+            }
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
+    if mirror {
+        let result = match studio.selected_device.clone() {
+            Some(serial) if studio.mirror_state(&serial).is_some() => studio.stop_mirror(&serial),
+            _ => studio.start_mirror(),
+        };
+        if let Err(message) = result {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if embedded_toggle {
+        let result = if studio.mirror_stream.is_some() {
+            studio.stop_embedded_mirror();
+            Ok(())
+        } else {
+            studio.start_embedded_mirror()
+        };
+        if let Err(message) = result {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    ui.horizontal(|ui| {
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut studio.device_text)
+                .desired_width(260.0)
+                .hint_text("Type text on the device"),
+        );
+        let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.small_button("Send").clicked() || enter {
+            if let Err(message) = studio.send_device_text() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        let embedded = studio.mirror_stream.is_some();
+        if ui
+            .small_button(if embedded { "Stop Embedded" } else { "Embed Screen" })
+            .on_hover_text("Live screen inside Rust Studio (raw H.264 + openh264)")
+            .clicked()
+        {
+            embedded_toggle = true;
+        }
+        if let Some(stream) = studio.mirror_stream.as_ref() {
+            ui.label(
+                RichText::new(format!(
+                    "frames {} · dropped {}",
+                    stream.decoded(),
+                    stream.dropped()
+                ))
+                .size(10.0)
+                .color(MUTED),
+            );
+        } else if studio.mirror_frame.is_none() {
+            ui.label(
+                RichText::new("Embedded view needs a selected device and scrcpy")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+        }
+    });
+    embedded_view(ui, studio);
+    if studio.selected_device.is_none() {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("Select a device in the toolbar first.")
+                .size(11.0)
+                .color(MUTED),
+        );
+    }
+}
+
+/// Live mirrored screen inside the IDE, uploaded as an egui texture and
+/// cached in the context until a newer decoded frame arrives.
+fn embedded_view(ui: &mut egui::Ui, studio: &Studio) {
+    let Some(frame) = studio.mirror_frame.as_ref() else {
+        return;
+    };
+    let image =
+        egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
+    let id = egui::Id::unique("embedded-mirror-texture");
+    let generation = studio.mirror_generation;
+    let cached = ui
+        .ctx()
+        .data(|data| data.get_temp::<(u64, egui::TextureHandle)>(id));
+    let handle = match cached {
+        Some((cached_generation, handle)) if cached_generation == generation => handle,
+        _ => {
+            let handle = ui.ctx().load_texture(
+                "embedded-mirror",
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(id, (generation, handle.clone())));
+            handle
+        }
+    };
+    let available = ui.available_size();
+    let aspect = frame.width as f32 / frame.height as f32;
+    let mut size = egui::vec2(available.x, available.x / aspect);
+    if size.y > available.y {
+        size = egui::vec2(available.y * aspect, available.y);
+    }
+    let sized = egui::load::SizedTexture::new(handle.id(), size);
+    ui.add(egui::Image::new(sized));
+}
+
+/// Preview: the active layout XML rendered as a phone-sized box tree.
+fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    let Some(doc) = studio.doc() else {
+        ui.label(RichText::new("Open an XML layout file.").size(11.0).color(MUTED));
+        return;
+    };
+    if doc.extension() != "xml" {
+        ui.label(
+            RichText::new("Open an XML layout file to preview it.")
+                .size(11.0)
+                .color(MUTED),
+        );
+        return;
+    }
+    let text = doc.text.clone();
+    let root = crate::layout_preview::parse_layout(&text);
+    // A phone-ish canvas in dp; the preview scales to the panel.
+    let (screen_width, screen_height) = (360u32, 800u32);
+    let placed = crate::layout_preview::layout(&root, screen_width, screen_height);
+    let available = ui.available_size();
+    let scale = (available.x / screen_width as f32)
+        .min(available.y / screen_height as f32)
+        .max(0.05);
+    let size = egui::vec2(screen_width as f32 * scale, screen_height as f32 * scale);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 4.0, Color32::from_rgb(0x1E, 0x1E, 0x1E));
+    for item in &placed {
+        let min = rect.min
+            + egui::vec2(item.rect.x as f32 * scale, item.rect.y as f32 * scale);
+        let box_rect = egui::Rect::from_min_size(
+            min,
+            egui::vec2(item.rect.width as f32 * scale, item.rect.height as f32 * scale),
+        );
+        painter.rect_stroke(
+            box_rect,
+            2.0,
+            egui::Stroke::new(1.0, ACCENT),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            box_rect.min + egui::vec2(2.0, 1.0),
+            egui::Align2::LEFT_TOP,
+            &item.label,
+            egui::FontId::monospace(8.0),
+            TEXT,
+        );
+    }
+}
+
 fn remember_build_height(ui: &egui::Ui, studio: &mut Studio, shown: &egui::InnerResponse<()>) {
     if ui.input(|i| i.pointer.any_released()) {
         let height = shown.response.rect.height();
@@ -1645,9 +2260,14 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                         );
                     }
                     if let Some(doc) = studio.doc() {
+                        let facts = crate::filefacts::detect(&doc.text);
                         ui.label(RichText::new("UTF-8").size(10.5).color(MUTED));
-                        ui.label(RichText::new("Spaces: 4").size(10.5).color(MUTED));
-                        ui.label(RichText::new("LF").size(10.5).color(MUTED));
+                        ui.label(
+                            RichText::new(format!("{}: {}", facts.indent, facts.indent_size))
+                                .size(10.5)
+                                .color(MUTED),
+                        );
+                        ui.label(RichText::new(facts.eol).size(10.5).color(MUTED));
                         ui.label(
                             RichText::new(doc.extension().to_uppercase())
                                 .size(10.5)
@@ -2225,11 +2845,46 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.request_focus();
                     studio.find.focus = false;
                 }
+                // Up/Down recall earlier queries, newest first.
+                if response.has_focus() {
+                    if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                        let steps = studio.find.history_index + 1;
+                        let recalled = studio
+                            .find
+                            .history
+                            .recall(steps - 1)
+                            .map(str::to_string);
+                        if let Some(query) = recalled {
+                            studio.find.query = query;
+                            studio.find.history_index = steps;
+                        }
+                    }
+                    if ui.input(|i| i.key_pressed(egui::Key::ArrowDown))
+                        && studio.find.history_index > 0
+                    {
+                        studio.find.history_index -= 1;
+                        let recalled = if studio.find.history_index == 0 {
+                            Some(String::new())
+                        } else {
+                            studio
+                                .find
+                                .history
+                                .recall(studio.find.history_index - 1)
+                                .map(str::to_string)
+                        };
+                        studio.find.query = recalled.unwrap_or_default();
+                    }
+                    if response.changed() {
+                        studio.find.history_index = 0;
+                    }
+                }
                 ui.checkbox(
                     &mut studio.find.case_sensitive,
                     RichText::new("Aa").size(11.0),
                 )
                 .on_hover_text("Match case");
+                ui.checkbox(&mut studio.find.regex, RichText::new(".*").size(11.0))
+                    .on_hover_text("Regex");
                 studio.refresh_find();
                 let label = studio.find_label();
                 if !label.is_empty() {
@@ -2259,6 +2914,33 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                 });
             });
+            if studio.find.replace_open {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Replace").size(11.0).color(MUTED));
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut studio.find.replace)
+                            .id(ui.make_persistent_id("replace-field"))
+                            .desired_width(220.0)
+                            .hint_text("Replace with"),
+                    );
+                    if studio.find.replace_focus {
+                        response.request_focus();
+                        studio.find.replace_focus = false;
+                    }
+                    let enter = response.has_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.small_button("Replace").clicked() || enter {
+                        studio.replace_active();
+                    }
+                    if ui
+                        .small_button("All")
+                        .on_hover_text("Replace every match")
+                        .clicked()
+                    {
+                        studio.replace_all_active();
+                    }
+                });
+            }
         });
 }
 
@@ -2314,7 +2996,9 @@ fn paint_underline(
 }
 
 fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
-    let font = FontId::monospace(EDITOR_FONT);
+    let editor_font = studio.editor_settings.font_size;
+    let soft_wrap = studio.editor_settings.soft_wrap;
+    let font = FontId::monospace(editor_font);
     let row_height = ui.ctx().fonts_mut(|f| f.row_height(&font));
     let digits = {
         let lines = studio
@@ -2395,7 +3079,7 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                 egui::Label::new(
                                     RichText::new(line.to_string())
                                         .monospace()
-                                        .size(EDITOR_FONT)
+                                        .size(editor_font)
                                         .color(color),
                                 ),
                             );
@@ -2422,7 +3106,11 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                         .id(editor_id)
                         .code_editor()
                         .frame(egui::Frame::NONE)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(if soft_wrap {
+                            ui.available_width()
+                        } else {
+                            f32::INFINITY
+                        })
                         .desired_rows(line_count)
                         .layouter(&mut layouter)
                         .show(ui);
@@ -3045,6 +3733,7 @@ fn local_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let entries = studio.local_history.clone();
     let mut open = true;
     let mut restore = None;
+    let mut diff = None;
     egui::Window::new("Local History")
         .collapsible(false)
         .resizable(true)
@@ -3082,18 +3771,1189 @@ fn local_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             crate::studio::format_timestamp(entry.stamp),
                             entry.bytes
                         );
-                        if ui.selectable_label(false, label).clicked() {
-                            restore = Some(index);
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(false, label).clicked() {
+                                restore = Some(index);
+                            }
+                            if ui
+                                .small_button("Diff")
+                                .on_hover_text("Compare with the current buffer")
+                                .clicked()
+                            {
+                                diff = Some(index);
+                            }
+                        });
                     }
                 });
         });
-    if let Some(index) = restore {
+    if let Some(index) = diff {
+        if let Err(message) = studio.open_history_diff(index) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if let Some(index) = restore {
         if let Err(message) = studio.restore_history(index) {
             studio.banner = Some(Banner::Error(message));
         }
     } else if !open {
         studio.local_history_open = false;
+    }
+}
+
+/// Recent Locations (Ctrl+Shift+E): the last places the editor jumped to.
+fn recent_locations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.recent_locations_open {
+        return;
+    }
+    let entries: Vec<(PathBuf, usize)> = studio.recent_locations.entries().to_vec();
+    let mut open = true;
+    let mut chosen = None;
+    egui::Window::new("Recent Locations")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if entries.is_empty() {
+                        ui.label(
+                            RichText::new("No recent locations")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                    for (index, (path, line)) in entries.iter().enumerate() {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| path.display().to_string());
+                        if ui
+                            .selectable_label(false, format!("{name}:{line}"))
+                            .on_hover_text(path.display().to_string())
+                            .clicked()
+                        {
+                            chosen = Some(index);
+                        }
+                    }
+                });
+        });
+    if let Some(index) = chosen {
+        studio.open_recent_location(index);
+    } else if !open {
+        studio.recent_locations_open = false;
+    }
+}
+
+/// New File (Alt+Insert): a path relative to the project root.
+fn new_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.new_file_open {
+        return;
+    }
+    let mut create = false;
+    let mut close = false;
+    egui::Window::new("New File")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(420.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Path relative to the project root")
+                    .size(10.5)
+                    .color(MUTED),
+            );
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut studio.new_file_query)
+                    .id(ui.make_persistent_id("new-file-field"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("app/src/main/java/Foo.kt"),
+            );
+            if studio.new_file_focus {
+                response.request_focus();
+                studio.new_file_focus = false;
+            }
+            let enter =
+                response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if ui.button("Create").clicked() || enter {
+                    create = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if create {
+        if let Err(message) = studio.create_new_file() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.new_file_open = false;
+    }
+}
+
+/// Delete File (Alt+Delete): explicit confirmation, files only.
+fn delete_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.delete_file_open {
+        return;
+    }
+    let name = studio.doc().map(|doc| doc.file_name()).unwrap_or_default();
+    let mut delete = false;
+    let mut close = false;
+    egui::Window::new("Delete File")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(360.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(format!("Delete {name}? This cannot be undone."))
+                    .size(11.5)
+                    .color(TEXT),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Delete").clicked() {
+                    delete = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if delete {
+        if let Err(message) = studio.delete_active_file() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.delete_file_open = false;
+    }
+}
+
+/// Surround With (Ctrl+Alt+T): wrap the selection in a template.
+fn surround_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.surround_open {
+        return;
+    }
+    let templates: Vec<(usize, &'static str)> = crate::surround::templates()
+        .iter()
+        .enumerate()
+        .map(|(index, template)| (index, template.label))
+        .collect();
+    let mut chosen = None;
+    let mut close = false;
+    egui::Window::new("Surround With")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(320.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            for (index, label) in &templates {
+                if ui.selectable_label(false, *label).clicked() {
+                    chosen = Some(*index);
+                }
+            }
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+        });
+    if let Some(index) = chosen {
+        studio.apply_surround(index);
+    } else if close {
+        studio.surround_open = false;
+    }
+}
+
+/// Unified diff window opened from Local History.
+fn diff_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    let Some(view) = studio.diff_view.clone() else {
+        return;
+    };
+    let mut open = true;
+    egui::Window::new("Diff")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(760.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new(&view.title).size(10.5).color(MUTED));
+            ui.separator();
+            egui::ScrollArea::both()
+                .max_height(420.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for line in &view.lines {
+                        let (marker, color) = match line.kind {
+                            crate::diff::DiffKind::Equal => (" ", TEXT),
+                            crate::diff::DiffKind::Insert => ("+", RUN_GREEN),
+                            crate::diff::DiffKind::Delete => ("-", ERROR),
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "{marker} {}",
+                                line.text.trim_end_matches(['\n', '\r'])
+                            ))
+                            .monospace()
+                            .size(11.0)
+                            .color(color),
+                        );
+                    }
+                });
+        });
+    if !open {
+        studio.diff_view = None;
+    }
+}
+
+/// Go to Class (Ctrl+N): local declaration index when no language server is
+/// running.
+fn class_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.class_search_open {
+        return;
+    }
+    let mut open = true;
+    let mut chosen: Option<usize> = None;
+    egui::Window::new("Go to Class")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(540.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut studio.class_search_query)
+                    .id(ui.make_persistent_id("class-search-field"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Class or symbol name"),
+            );
+            if studio.class_search_focus {
+                response.request_focus();
+                studio.class_search_focus = false;
+            }
+            ui.label(RichText::new("Ctrl+N").size(10.0).color(MUTED));
+            ui.separator();
+            let results = studio.class_search_results();
+            let enter =
+                response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if results.is_empty() {
+                        ui.label(
+                            RichText::new("No matching symbols")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                    for (index, declaration) in results.iter().enumerate() {
+                        let badge = match declaration.kind {
+                            crate::symbolindex::SymbolKind::Class => "C",
+                            crate::symbolindex::SymbolKind::Interface => "I",
+                            crate::symbolindex::SymbolKind::Enum => "E",
+                            crate::symbolindex::SymbolKind::Function => "M",
+                            crate::symbolindex::SymbolKind::Field => "F",
+                        };
+                        let name = declaration
+                            .path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let label = format!(
+                            "{badge} {}  ({name}:{})",
+                            declaration.name, declaration.line
+                        );
+                        if ui.selectable_label(false, label).clicked() {
+                            chosen = Some(index);
+                        }
+                    }
+                });
+            if enter && !results.is_empty() {
+                chosen = Some(0);
+            }
+        });
+    if let Some(index) = chosen {
+        studio.open_class_search_result(index);
+    } else if !open {
+        studio.class_search_open = false;
+    }
+}
+
+/// Markdown preview (Ctrl+Shift+M): headings, paragraphs, bullets, quotes and
+/// code blocks rendered with the editor's palette.
+fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.markdown_preview_open {
+        return;
+    }
+    let blocks = studio
+        .doc()
+        .map(|doc| crate::markdown::blocks(&doc.text))
+        .unwrap_or_default();
+    let mut open = true;
+    egui::Window::new("Markdown Preview")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(520.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if blocks.is_empty() {
+                        ui.label(RichText::new("Empty document").size(11.0).color(MUTED));
+                    }
+                    for block in &blocks {
+                        match block.kind {
+                            crate::markdown::BlockKind::Heading(level) => {
+                                let size = match level {
+                                    1 => 20.0,
+                                    2 => 17.0,
+                                    3 => 15.0,
+                                    _ => 13.0,
+                                };
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(&block.text)
+                                        .size(size)
+                                        .strong()
+                                        .color(BRIGHT),
+                                );
+                            }
+                            crate::markdown::BlockKind::Paragraph => {
+                                ui.label(RichText::new(&block.text).size(11.5).color(TEXT));
+                                ui.add_space(4.0);
+                            }
+                            crate::markdown::BlockKind::Bullet => {
+                                ui.label(
+                                    RichText::new(format!("• {}", block.text))
+                                        .size(11.5)
+                                        .color(TEXT),
+                                );
+                            }
+                            crate::markdown::BlockKind::Quote => {
+                                ui.label(
+                                    RichText::new(format!("▏ {}", block.text))
+                                        .size(11.5)
+                                        .italics()
+                                        .color(MUTED),
+                                );
+                            }
+                            crate::markdown::BlockKind::Code => {
+                                ui.label(
+                                    RichText::new(&block.text)
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(ACCENT),
+                                );
+                                ui.add_space(4.0);
+                            }
+                        }
+                    }
+                });
+        });
+    if !open {
+        studio.markdown_preview_open = false;
+    }
+}
+
+/// Settings (Ctrl+Alt+S): editor preferences, persisted on Close.
+fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.settings_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Settings")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(380.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("Editor").size(12.0).strong().color(BRIGHT));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Font size").size(11.5));
+                ui.add(egui::Slider::new(&mut studio.editor_settings.font_size, 8.0..=28.0));
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Tab size").size(11.5));
+                ui.add(egui::Slider::new(&mut studio.editor_settings.tab_size, 1..=8));
+            });
+            ui.checkbox(
+                &mut studio.editor_settings.soft_wrap,
+                RichText::new("Soft wrap").size(11.5),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Apply").clicked() {
+                    studio.apply_editor_settings();
+                }
+                if ui.button("Close").clicked() {
+                    studio.apply_editor_settings();
+                    studio.settings_open = false;
+                }
+            });
+        });
+    if !open {
+        studio.apply_editor_settings();
+        studio.settings_open = false;
+    }
+}
+
+/// Clipboard ring (Ctrl+Shift+V): paste an earlier copy.
+fn clipboard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.clipboard_open {
+        return;
+    }
+    let entries = studio.clip_history.entries().to_vec();
+    let mut open = true;
+    let mut chosen = None;
+    let mut clear = false;
+    egui::Window::new("Clipboard History")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Ctrl+Shift+V - click an entry to paste it")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if entries.is_empty() {
+                        ui.label(
+                            RichText::new("Nothing copied yet")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                    for (index, entry) in entries.iter().enumerate() {
+                        let preview: String =
+                            entry.lines().next().unwrap_or("").chars().take(80).collect();
+                        if ui
+                            .selectable_label(false, preview)
+                            .on_hover_text(entry)
+                            .clicked()
+                        {
+                            chosen = Some(index);
+                        }
+                    }
+                });
+            if ui.button("Clear").clicked() {
+                clear = true;
+            }
+        });
+    if let Some(index) = chosen {
+        studio.paste_clipboard_entry(index);
+    } else if clear {
+        studio.clip_history.clear();
+    } else if !open {
+        studio.clipboard_open = false;
+    }
+}
+
+/// Gradle tool window: filter the parsed `gradlew tasks --all` output and run
+/// the chosen task.
+fn gradle_tasks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.gradle_tasks_open {
+        return;
+    }
+    let loading = studio.gradle_tasks_loading();
+    let tasks: Vec<crate::gradletasks::GradleTask> =
+        crate::gradletasks::matching(&studio.gradle_tasks, &studio.gradle_tasks_query)
+            .into_iter()
+            .cloned()
+            .collect();
+    let mut open = true;
+    let mut chosen: Option<String> = None;
+    let mut reload = false;
+    egui::Window::new("Gradle Tasks")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.gradle_tasks_query)
+                    .id(ui.make_persistent_id("gradle-task-filter"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Filter tasks"),
+            );
+            if loading {
+                ui.label(
+                    RichText::new("Loading tasks from Gradle...")
+                        .size(11.0)
+                        .color(ACCENT),
+                );
+            } else if studio.gradle_tasks.is_empty() {
+                ui.label(RichText::new("No tasks loaded").size(11.0).color(MUTED));
+            }
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for task in &tasks {
+                        let label = if task.description.is_empty() {
+                            task.name.clone()
+                        } else {
+                            format!("{}  - {}", task.name, task.description)
+                        };
+                        if ui
+                            .selectable_label(false, label)
+                            .on_hover_text(&task.group)
+                            .clicked()
+                        {
+                            chosen = Some(task.name.clone());
+                        }
+                    }
+                });
+            if ui.button("Reload").clicked() {
+                reload = true;
+            }
+        });
+    if reload {
+        studio.reload_gradle_tasks();
+    }
+    if let Some(name) = chosen {
+        if let Err(message) = studio.run_gradle_task(&name) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if !open {
+        studio.gradle_tasks_open = false;
+    }
+}
+
+/// APK Analyzer: entry sizes from the ZIP central directory, largest first.
+fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.apk_analyzer_open {
+        return;
+    }
+    let title = studio
+        .apk_path
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let entries = studio.apk_entries.clone();
+    let total = crate::apkentries::total_uncompressed(&entries);
+    let mut rows = entries.clone();
+    rows.sort_by(|a, b| b.uncompressed.cmp(&a.uncompressed));
+    let mut open = true;
+    egui::Window::new(format!("APK Analyzer - {title}"))
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} entries - {} bytes uncompressed",
+                    entries.len(),
+                    total
+                ))
+                .size(10.5)
+                .color(MUTED),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Share over Wi-Fi")
+                    .on_hover_text("Temporary LAN download link for this APK")
+                    .clicked()
+                {
+                    if let Some(path) = studio.apk_path.clone() {
+                        if let Err(message) = studio.share_apk(&path) {
+                            studio.banner = Some(Banner::Error(message));
+                        }
+                    }
+                }
+                if studio.share_info.is_some() && ui.button("Stop sharing").clicked() {
+                    studio.stop_share();
+                }
+            });
+            if let Some(share) = studio.share_info.clone() {
+                ui.label(
+                    RichText::new(format!("Sharing {} ({} bytes)", share.url, share.bytes))
+                        .monospace()
+                        .size(10.5)
+                        .color(ACCENT),
+                );
+                ui.label(
+                    RichText::new(format!("SHA-256 {}", share.sha256))
+                        .monospace()
+                        .size(9.5)
+                        .color(MUTED),
+                );
+                ui.label(
+                    RichText::new(format!("Downloads: {}", studio.share_downloads()))
+                        .size(10.5)
+                        .color(MUTED),
+                );
+            }
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(420.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for entry in rows.iter().take(500) {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{:>12}", entry.uncompressed))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(MUTED),
+                            );
+                            ui.label(
+                                RichText::new(&entry.name)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(TEXT),
+                            );
+                        });
+                    }
+                });
+        });
+    if !open {
+        studio.apk_analyzer_open = false;
+    }
+}
+
+/// Device Manager: SDK status, physical devices, virtual devices with
+/// launch/stop, and a wireless pairing entry point.
+fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.device_manager_open {
+        return;
+    }
+    if studio.sdk_location.is_none() && studio.sdk_error.is_none() {
+        studio.refresh_device_manager();
+    }
+    let mut open = true;
+    let mut refresh = false;
+    let mut pair = false;
+    let mut create = false;
+    let mut launch: Option<String> = None;
+    let mut stop: Option<String> = None;
+    egui::Window::new("Device Manager")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Refresh").clicked() {
+                    refresh = true;
+                }
+                if ui.button("Create Virtual Device").clicked() {
+                    create = true;
+                }
+                if ui.button("Pair Devices Using Wi-Fi").clicked() {
+                    pair = true;
+                }
+            });
+            match (&studio.sdk_location, &studio.sdk_error) {
+                (Some(sdk), _) => {
+                    ui.label(
+                        RichText::new(format!("SDK: {}", sdk.root.display()))
+                            .size(10.0)
+                            .color(MUTED),
+                    );
+                }
+                (None, Some(error)) => {
+                    ui.label(RichText::new(error).size(10.5).color(ERROR));
+                }
+                _ => {}
+            }
+            if let Some(error) = studio.device_manager_error.clone() {
+                ui.label(RichText::new(error).size(10.5).color(ERROR));
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.device_manager_filter)
+                    .hint_text("Search devices")
+                    .desired_width(f32::INFINITY),
+            );
+            let filter = studio.device_manager_filter.to_lowercase();
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(420.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Physical devices").strong().size(12.0));
+                    let physical: Vec<crate::devices::DeviceInfo> = studio
+                        .device_infos
+                        .iter()
+                        .filter(|device| device.kind == crate::devices::DeviceKind::Physical)
+                        .filter(|device| {
+                            filter.is_empty()
+                                || device.serial.to_lowercase().contains(&filter)
+                                || device.model.to_lowercase().contains(&filter)
+                        })
+                        .cloned()
+                        .collect();
+                    if physical.is_empty() {
+                        ui.label(RichText::new("None connected").size(11.0).color(MUTED));
+                    }
+                    for device in physical {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&device.model).size(11.5).color(TEXT));
+                            ui.label(RichText::new(&device.serial).size(10.5).color(MUTED));
+                            let (state, color) = device_state_label(device.state);
+                            ui.label(RichText::new(state).size(10.5).color(color));
+                        });
+                    }
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Virtual devices").strong().size(12.0));
+                    let avds = studio.avd_names.clone();
+                    if avds.is_empty() {
+                        ui.label(RichText::new("No AVDs installed").size(11.0).color(MUTED));
+                    }
+                    for avd in avds {
+                        if !filter.is_empty() && !avd.to_lowercase().contains(&filter) {
+                            continue;
+                        }
+                        let state = studio.emulator_state(&avd);
+                        let running = studio.emulator_running(&avd);
+                        let serial = studio
+                            .device_infos
+                            .iter()
+                            .find(|device| device.avd.as_deref() == Some(avd.as_str()))
+                            .map(|device| device.serial.clone());
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&avd).size(11.5).color(TEXT));
+                            let (label, color) = match state {
+                                Some(crate::emulator::EmulatorState::Ready) => ("Ready", RUN_GREEN),
+                                Some(crate::emulator::EmulatorState::Starting)
+                                | Some(crate::emulator::EmulatorState::WaitingForAdb)
+                                | Some(crate::emulator::EmulatorState::Booting) => {
+                                    ("Starting…", ACCENT)
+                                }
+                                Some(crate::emulator::EmulatorState::Stopping) => {
+                                    ("Stopping…", WARNING)
+                                }
+                                Some(crate::emulator::EmulatorState::Failed) => ("Failed", ERROR),
+                                Some(crate::emulator::EmulatorState::Disconnected) => {
+                                    ("Disconnected", ERROR)
+                                }
+                                Some(crate::emulator::EmulatorState::Stopped) => ("Stopped", MUTED),
+                                None if running => ("Running", RUN_GREEN),
+                                None => ("Stopped", MUTED),
+                            };
+                            ui.label(RichText::new(label).size(10.5).color(color));
+                            if let Some(serial) = serial {
+                                ui.label(RichText::new(serial).size(10.0).color(MUTED));
+                            }
+                            if running {
+                                if ui.small_button("Stop").clicked() {
+                                    stop = Some(avd.clone());
+                                }
+                            } else if ui.small_button("Launch").clicked() {
+                                launch = Some(avd.clone());
+                            }
+                        });
+                    }
+                });
+        });
+    if refresh {
+        studio.refresh_device_manager();
+    }
+    if pair {
+        studio.open_wireless_pairing();
+    }
+    if create {
+        studio.open_avd_wizard();
+    }
+    if let Some(avd) = launch {
+        if let Err(message) = studio.launch_avd(&avd) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if let Some(avd) = stop {
+        if let Err(message) = studio.stop_avd(&avd) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if !open {
+        studio.device_manager_open = false;
+    }
+}
+
+fn device_state_label(state: crate::devices::DeviceState) -> (&'static str, egui::Color32) {
+    use crate::devices::DeviceState::*;
+    match state {
+        Online => ("Online", RUN_GREEN),
+        Offline => ("Offline", WARNING),
+        Unauthorized => ("Unauthorized", ERROR),
+        Booting => ("Booting", ACCENT),
+        Disconnected => ("Disconnected", MUTED),
+    }
+}
+
+/// Wireless debugging: pair with the code (password field, never logged) and
+/// connect on the adb port.
+fn wireless_pairing_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.wireless_open {
+        return;
+    }
+    let mut open = true;
+    let mut qr_generate = false;
+    let mut qr_pair = false;
+    egui::Window::new("Pair Devices Using Wi-Fi")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(
+                    "On the device: Developer options > Wireless debugging > Pair device with pairing code.",
+                )
+                .size(10.5)
+                .color(MUTED),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label("IP address");
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.wireless_host)
+                        .desired_width(150.0)
+                        .hint_text("192.168.1.5"),
+                );
+                if ui
+                    .small_button("Discover")
+                    .on_hover_text("Look for wireless debugging services (adb mDNS)")
+                    .clicked()
+                {
+                    if let Err(message) = studio.discover_wireless() {
+                        studio.banner = Some(Banner::Error(message));
+                    }
+                }
+            });
+            if !studio.mdns_services.is_empty() {
+                for service in studio.mdns_services.clone() {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}  {}  {}",
+                            service.name, service.service_type, service.address
+                        ))
+                        .monospace()
+                        .size(10.0)
+                        .color(TEXT),
+                    );
+                }
+            }
+            ui.horizontal(|ui| {
+                ui.label("Pairing port");
+                ui.add(egui::TextEdit::singleline(&mut studio.wireless_pair_port).desired_width(70.0));
+                ui.label("Code");
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.wireless_code)
+                        .password(true)
+                        .desired_width(70.0),
+                );
+            });
+            if ui.button("Pair").clicked() {
+                if let Err(message) = studio.pair_wireless() {
+                    studio.banner = Some(Banner::Error(message));
+                }
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button("Pair using QR code").clicked() {
+                    qr_generate = true;
+                }
+                if studio.qr_modules.is_some() {
+                    if ui.button("Regenerate").clicked() {
+                        qr_generate = true;
+                    }
+                    if ui
+                        .add_enabled(studio.qr_ready, egui::Button::new("Pair with QR"))
+                        .clicked()
+                    {
+                        qr_pair = true;
+                    }
+                }
+            });
+            if let Some(modules) = studio.qr_modules.clone() {
+                qr_view(ui, &modules);
+                ui.label(
+                    RichText::new(format!("Service: {}", studio.qr_service))
+                        .monospace()
+                        .size(10.0)
+                        .color(MUTED),
+                );
+                ui.label(
+                    RichText::new(if studio.qr_ready {
+                        "Pairing service found - ready to pair"
+                    } else {
+                        "Scan the code on the phone, then press Discover"
+                    })
+                    .size(10.5)
+                    .color(if studio.qr_ready { RUN_GREEN } else { MUTED }),
+                );
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Connection port");
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.wireless_connect_port)
+                        .desired_width(70.0),
+                );
+                if ui.button("Connect").clicked() {
+                    if let Err(message) = studio.connect_wireless() {
+                        studio.banner = Some(Banner::Error(message));
+                    }
+                }
+            });
+            let (label, color) = match &studio.wireless_state {
+                crate::wireless::PairState::Idle => ("Idle", MUTED),
+                crate::wireless::PairState::Pairing => ("Pairing…", ACCENT),
+                crate::wireless::PairState::Paired => ("Paired", RUN_GREEN),
+                crate::wireless::PairState::Connecting => ("Connecting…", ACCENT),
+                crate::wireless::PairState::Connected => ("Connected", RUN_GREEN),
+                crate::wireless::PairState::Failed(message) => (message.as_str(), ERROR),
+            };
+            ui.label(RichText::new(label).size(11.0).color(color));
+        });
+    if qr_generate {
+        if let Err(message) = studio.start_qr_pairing() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if qr_pair {
+        if let Err(message) = studio.pair_with_qr() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if !open {
+        studio.wireless_open = false;
+    }
+}
+
+/// Draw a QR matrix (true = dark) with a white quiet zone.
+fn qr_view(ui: &mut egui::Ui, modules: &[Vec<bool>]) {
+    const SCALE: f32 = 3.0;
+    const QUIET: usize = 4;
+    let rows = modules.len();
+    let cols = modules.iter().map(Vec::len).max().unwrap_or(0);
+    if rows == 0 || cols == 0 {
+        return;
+    }
+    let side = (rows.max(cols) + QUIET * 2) as f32 * SCALE;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, Color32::WHITE);
+    let origin = rect.min + egui::vec2(QUIET as f32 * SCALE, QUIET as f32 * SCALE);
+    for (y, row) in modules.iter().enumerate() {
+        for (x, dark) in row.iter().enumerate() {
+            if *dark {
+                painter.rect_filled(
+                    egui::Rect::from_min_size(
+                        origin + egui::vec2(x as f32 * SCALE, y as f32 * SCALE),
+                        egui::vec2(SCALE, SCALE),
+                    ),
+                    0.0,
+                    Color32::BLACK,
+                );
+            }
+        }
+    }
+}
+
+/// Create Virtual Device wizard: name, installed system image, hardware
+/// profile, RAM and cores. Writes a new AVD only after validation.
+fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.avd_wizard_open {
+        return;
+    }
+    let mut open = true;
+    let mut create = false;
+    egui::Window::new("Create Virtual Device")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("AVD name").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.avd_wizard_name)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(6.0);
+            ui.label(RichText::new("System image").size(11.0).color(MUTED));
+            let images: Vec<(usize, String)> = studio
+                .avd_wizard_images
+                .iter()
+                .enumerate()
+                .map(|(index, image)| {
+                    (
+                        index,
+                        format!("{} {} {}", image.api, image.variant, image.abi),
+                    )
+                })
+                .collect();
+            egui::ComboBox::from_id_salt("avd-wizard-image")
+                .selected_text(
+                    images
+                        .get(studio.avd_wizard_image)
+                        .map(|(_, label)| label.clone())
+                        .unwrap_or_else(|| "No images installed".to_string()),
+                )
+                .width(380.0)
+                .show_ui(ui, |ui| {
+                    for (index, label) in &images {
+                        ui.selectable_value(&mut studio.avd_wizard_image, *index, label);
+                    }
+                });
+            ui.add_space(6.0);
+            ui.label(RichText::new("Hardware profile").size(11.0).color(MUTED));
+            let profiles: Vec<(usize, String)> = studio
+                .avd_wizard_profiles
+                .iter()
+                .enumerate()
+                .map(|(index, profile)| {
+                    (
+                        index,
+                        format!(
+                            "{} - {}x{} @ {}",
+                            profile.name, profile.width, profile.height, profile.density
+                        ),
+                    )
+                })
+                .collect();
+            egui::ComboBox::from_id_salt("avd-wizard-profile")
+                .selected_text(
+                    profiles
+                        .get(studio.avd_wizard_profile)
+                        .map(|(_, label)| label.clone())
+                        .unwrap_or_else(|| "No profiles".to_string()),
+                )
+                .width(380.0)
+                .show_ui(ui, |ui| {
+                    for (index, label) in &profiles {
+                        ui.selectable_value(&mut studio.avd_wizard_profile, *index, label);
+                    }
+                });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("RAM (MB)").size(11.0));
+                ui.add(egui::Slider::new(&mut studio.avd_wizard_ram, 256..=8192));
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("CPU cores").size(11.0));
+                ui.add(egui::Slider::new(&mut studio.avd_wizard_cores, 1..=8));
+            });
+            if let Some(error) = studio.avd_wizard_error.clone() {
+                ui.label(RichText::new(error).size(11.0).color(ERROR));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Create").clicked() {
+                    create = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    studio.avd_wizard_open = false;
+                }
+            });
+        });
+    if create {
+        if let Err(message) = studio.create_avd() {
+            studio.avd_wizard_error = Some(message);
+        }
+    }
+    if !open {
+        studio.avd_wizard_open = false;
     }
 }
 

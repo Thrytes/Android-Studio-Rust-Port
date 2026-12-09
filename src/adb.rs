@@ -75,6 +75,85 @@ fn text(output: &Output) -> String {
     s
 }
 
+/// Run one shell command on the selected device and return its output.
+pub fn shell(adb: &Path, serial: &str, command: &str) -> Result<String, String> {
+    let output = run(adb, &["-s", serial, "shell", command])?;
+    if !output.status.success() {
+        return Err(format!("adb shell failed: {}", text(&output).trim()));
+    }
+    Ok(text(&output))
+}
+
+/// Copy a device file to a local path.
+pub fn pull(adb: &Path, serial: &str, remote: &str, local: &Path) -> Result<(), String> {
+    let local = local.to_string_lossy().to_string();
+    let output = run(adb, &["-s", serial, "pull", remote, &local])?;
+    if !output.status.success() {
+        return Err(format!("adb pull failed: {}", text(&output).trim()));
+    }
+    Ok(())
+}
+
+/// Pair with a device over Wi-Fi. The code goes to stdin, never argv, so it
+/// cannot leak through a process listing or log.
+pub fn pair(adb: &Path, host: &str, port: u16, code: &str) -> Result<String, String> {
+    if is_batch(adb) {
+        return Err("wireless pairing needs adb.exe, not a batch wrapper".to_string());
+    }
+    let address = format!("{host}:{port}");
+    let mut child = Command::new(adb)
+        .args(["pair", &address])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not run {}: {e}", adb.display()))?;
+    if let Some(stdin) = child.stdin.as_mut() {
+        use std::io::Write;
+        writeln!(stdin, "{code}").map_err(|e| format!("could not send pairing code: {e}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("adb pair failed: {e}"))?;
+    Ok(text(&output))
+}
+
+/// Connect to a paired device over Wi-Fi.
+pub fn connect(adb: &Path, address: &str) -> Result<String, String> {
+    let output = run(adb, &["connect", address])?;
+    Ok(text(&output))
+}
+
+/// Drop one wireless connection.
+pub fn disconnect(adb: &Path, address: &str) -> Result<String, String> {
+    let output = run(adb, &["disconnect", address])?;
+    Ok(text(&output))
+}
+
+/// Raw `adb devices -l` text, for the richer device model.
+pub fn devices_long(adb: &Path) -> Result<String, String> {
+    let output = run(adb, &["devices", "-l"])?;
+    if !output.status.success() {
+        return Err(format!("adb devices failed: {}", text(&output).trim()));
+    }
+    Ok(text(&output))
+}
+
+/// The AVD name behind an emulator serial (`adb -s <serial> emu avd name`).
+pub fn avd_name(adb: &Path, serial: &str) -> Result<String, String> {
+    let output = run(adb, &["-s", serial, "emu", "avd", "name"])?;
+    Ok(text(&output))
+}
+
+/// Ask an emulator to shut down (`adb -s <serial> emu kill`).
+pub fn emu_kill(adb: &Path, serial: &str) -> Result<String, String> {
+    let output = run(adb, &["-s", serial, "emu", "kill"])?;
+    if !output.status.success() {
+        return Err(format!("adb emu kill failed: {}", text(&output).trim()));
+    }
+    Ok(text(&output))
+}
+
 /// Find `adb.exe`: explicit flag, then the SDK environment, then the usual SDK
 /// locations, then `PATH`.
 pub fn locate(explicit: Option<&Path>) -> Result<PathBuf, String> {

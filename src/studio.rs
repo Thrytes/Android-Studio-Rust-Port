@@ -698,6 +698,7 @@ impl Run {
         project: &Path,
         task: &str,
         module_dir: Option<&Path>,
+        device: Option<&str>,
     ) -> std::io::Result<Self> {
         let mut command = Command::new(cli);
         command
@@ -708,6 +709,11 @@ impl Run {
             .arg(task);
         if let Some(dir) = module_dir {
             command.arg("--module-dir").arg(dir);
+        }
+        // Forward the explicitly selected device. The CLI refuses ambiguity,
+        // and a stale selection must never silently deploy elsewhere.
+        if let Some(serial) = device {
+            command.arg("--device").arg(serial);
         }
         command
             .stdin(Stdio::null())
@@ -818,10 +824,20 @@ pub struct FindState {
     pub open: bool,
     pub query: String,
     pub case_sensitive: bool,
+    /// Interpret the query as a regular expression (regexlite subset).
+    pub regex: bool,
     pub matches: Vec<usize>,
     pub active: usize,
     /// Request keyboard focus on the next frame (set when the bar opens).
     pub focus: bool,
+    /// Replace row, shown by Ctrl+R.
+    pub replace: String,
+    pub replace_open: bool,
+    pub replace_focus: bool,
+    /// Previous queries, recalled with Up/Down.
+    pub history: crate::searchhistory::SearchHistory,
+    /// How many steps back the field is showing; 0 is the live query.
+    pub history_index: usize,
 }
 
 /// Non-overlapping matches of `query` in `text`, as character offsets.
@@ -922,7 +938,21 @@ pub enum BuildTab {
     Build,
     Problems,
     Todo,
+    Terminal,
+    DeviceFiles,
+    Git,
+    RunningDevices,
+    Preview,
     Logcat,
+}
+
+/// A text transformation from the editor's line commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineOperation {
+    Sort,
+    RemoveDuplicates,
+    TrimWhitespace,
+    ToggleLineEndings,
 }
 
 /// A line the developer marked with F11.
@@ -952,6 +982,22 @@ pub struct HistoryEntry {
     /// Milliseconds since the Unix epoch.
     pub stamp: u64,
     pub bytes: usize,
+}
+
+/// A computed diff opened in the viewer.
+#[derive(Clone, Debug)]
+pub struct DiffView {
+    pub title: String,
+    pub lines: Vec<crate::diff::DiffLine>,
+}
+
+/// An APK being served to testers on the local network.
+#[derive(Clone, Debug)]
+pub struct ShareInfo {
+    pub url: String,
+    pub apk: PathBuf,
+    pub sha256: String,
+    pub bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1115,6 +1161,36 @@ pub fn save_ui_sizes(project_width: f32, build_height: f32) {
     value["ui"] = serde_json::json!({
         "project_width": project_width,
         "build_height": build_height,
+    });
+    write_settings(&value);
+}
+
+/// Editor preferences stored under `editor` in the workspace settings.
+fn load_editor_settings() -> crate::editorsettings::EditorSettings {
+    let value = settings_json();
+    let editor = value.get("editor");
+    let mut settings = crate::editorsettings::EditorSettings::default();
+    if let Some(font) = editor.and_then(|e| e.get("font_size")).and_then(|v| v.as_f64()) {
+        settings.font_size = font as f32;
+    }
+    if let Some(tab) = editor.and_then(|e| e.get("tab_size")).and_then(|v| v.as_u64()) {
+        settings.tab_size = tab as usize;
+    }
+    if let Some(wrap) = editor.and_then(|e| e.get("soft_wrap")).and_then(|v| v.as_bool()) {
+        settings.soft_wrap = wrap;
+    }
+    settings.clamped()
+}
+
+fn save_editor_settings(settings: &crate::editorsettings::EditorSettings) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    value["editor"] = serde_json::json!({
+        "font_size": settings.font_size,
+        "tab_size": settings.tab_size,
+        "soft_wrap": settings.soft_wrap,
     });
     write_settings(&value);
 }
@@ -1452,6 +1528,108 @@ pub struct Studio {
     pub goto_line_open: bool,
     pub goto_line_query: String,
     pub goto_line_focus: bool,
+    /// Interactive terminal in the Build window.
+    pub terminal: Option<crate::terminal::Terminal>,
+    pub terminal_input: String,
+    pub terminal_focus: bool,
+    /// Recently visited file/line pairs (Ctrl+Shift+E).
+    pub recent_locations: crate::recent_locations::RecentLocations,
+    pub recent_locations_open: bool,
+    /// New File (Alt+Insert) and delete (Alt+Delete) dialogs.
+    pub new_file_open: bool,
+    pub new_file_query: String,
+    pub new_file_focus: bool,
+    pub delete_file_open: bool,
+    /// Surround With dialog (Ctrl+Alt+T).
+    pub surround_open: bool,
+    pub surround_index: usize,
+    /// Unified diff opened from Local History.
+    pub diff_view: Option<DiffView>,
+    /// Local Go to Class index and dialog (Ctrl+N).
+    pub symbol_index: Vec<crate::symbolindex::Declaration>,
+    pub symbol_index_scanned: bool,
+    pub class_search_open: bool,
+    pub class_search_query: String,
+    pub class_search_focus: bool,
+    /// On-disk stamps of open tabs, to notice outside edits.
+    disk_stamps: HashMap<PathBuf, crate::filewatch::FileStamp>,
+    /// Markdown preview window.
+    pub markdown_preview_open: bool,
+    /// Editor settings (Settings dialog) and the clipboard ring.
+    pub editor_settings: crate::editorsettings::EditorSettings,
+    pub settings_open: bool,
+    pub clip_history: crate::cliphistory::ClipHistory,
+    pub clipboard_open: bool,
+    /// Device File Explorer tab.
+    pub device_path: String,
+    pub device_files: Vec<crate::adbfiles::DeviceFile>,
+    pub device_files_error: Option<String>,
+    pub device_files_loaded: bool,
+    /// Gradle tool window.
+    pub gradle_tasks: Vec<crate::gradletasks::GradleTask>,
+    pub gradle_tasks_open: bool,
+    pub gradle_tasks_query: String,
+    gradle_tasks_rx: Option<Receiver<Result<Vec<crate::gradletasks::GradleTask>, String>>>,
+    /// VCS panel.
+    pub git_files: Vec<crate::gitparse::GitFile>,
+    pub git_error: Option<String>,
+    git_rx: Option<Receiver<Result<Vec<crate::gitparse::GitFile>, String>>>,
+    /// APK Analyzer window.
+    pub apk_path: Option<PathBuf>,
+    pub apk_entries: Vec<crate::apkentries::ApkEntry>,
+    pub apk_analyzer_open: bool,
+    /// Device Manager tool window.
+    pub device_manager_open: bool,
+    pub device_manager_filter: String,
+    pub device_infos: Vec<crate::devices::DeviceInfo>,
+    pub device_manager_error: Option<String>,
+    pub sdk_location: Option<crate::sdk::SdkLocation>,
+    pub sdk_error: Option<String>,
+    /// AVDs installed in the SDK.
+    pub avd_names: Vec<String>,
+    /// Emulator launches owned by this session, with their processes.
+    emulator_processes: Vec<(crate::emulator::EmulatorLaunch, Child)>,
+    /// Throttle for boot polling.
+    emulator_checked: Option<std::time::Instant>,
+    /// Wireless pairing dialog.
+    pub wireless_open: bool,
+    pub wireless_host: String,
+    pub wireless_pair_port: String,
+    pub wireless_code: String,
+    pub wireless_connect_port: String,
+    pub wireless_state: crate::wireless::PairState,
+    /// Wireless services discovered through adb mDNS.
+    pub mdns_services: Vec<crate::connect::MdnsService>,
+    /// QR pairing: module matrix, service name, discovery state.
+    pub qr_modules: Option<Vec<Vec<bool>>>,
+    pub qr_service: String,
+    pub qr_ready: bool,
+    qr_password: String,
+    /// Text typed into the selected device from Running Devices.
+    pub device_text: String,
+    /// scrcpy mirror sessions owned by this session.
+    mirror_processes: Vec<(crate::mirror::MirrorSession, Child)>,
+    /// User-selected scrcpy executable.
+    pub scrcpy_path: Option<PathBuf>,
+    /// Embedded mirror stream and its newest decoded frame.
+    pub mirror_stream: Option<crate::device_stream::MirrorStream>,
+    pub mirror_frame: Option<crate::video_decode::VideoFrame>,
+    pub mirror_generation: u64,
+    /// Running APK share server and what it is serving.
+    share_server: Option<crate::apkshare::ShareServer>,
+    pub share_info: Option<ShareInfo>,
+    /// Create Virtual Device wizard.
+    pub avd_wizard_open: bool,
+    pub avd_wizard_name: String,
+    pub avd_wizard_ram: u32,
+    pub avd_wizard_cores: u32,
+    pub avd_wizard_images: Vec<crate::avd::SystemImage>,
+    pub avd_wizard_image: usize,
+    pub avd_wizard_profiles: Vec<crate::avd::HardwareProfile>,
+    pub avd_wizard_profile: usize,
+    pub avd_wizard_error: Option<String>,
+    /// AVD home directory (injectable so tests never write the real one).
+    avd_home: PathBuf,
 }
 
 impl Studio {
@@ -1562,6 +1740,81 @@ impl Studio {
             goto_line_open: false,
             goto_line_query: String::new(),
             goto_line_focus: false,
+            terminal: None,
+            terminal_input: String::new(),
+            terminal_focus: false,
+            recent_locations: crate::recent_locations::RecentLocations::new(50),
+            recent_locations_open: false,
+            new_file_open: false,
+            new_file_query: String::new(),
+            new_file_focus: false,
+            delete_file_open: false,
+            surround_open: false,
+            surround_index: 0,
+            diff_view: None,
+            symbol_index: Vec::new(),
+            symbol_index_scanned: false,
+            class_search_open: false,
+            class_search_query: String::new(),
+            class_search_focus: false,
+            disk_stamps: HashMap::new(),
+            markdown_preview_open: false,
+            editor_settings: load_editor_settings(),
+            settings_open: false,
+            clip_history: crate::cliphistory::ClipHistory::new(30),
+            clipboard_open: false,
+            device_path: "/sdcard".to_string(),
+            device_files: Vec::new(),
+            device_files_error: None,
+            device_files_loaded: false,
+            gradle_tasks: Vec::new(),
+            gradle_tasks_open: false,
+            gradle_tasks_query: String::new(),
+            gradle_tasks_rx: None,
+            git_files: Vec::new(),
+            git_error: None,
+            git_rx: None,
+            apk_path: None,
+            apk_entries: Vec::new(),
+            apk_analyzer_open: false,
+            device_manager_open: false,
+            device_manager_filter: String::new(),
+            device_infos: Vec::new(),
+            device_manager_error: None,
+            sdk_location: None,
+            sdk_error: None,
+            avd_names: Vec::new(),
+            emulator_processes: Vec::new(),
+            emulator_checked: None,
+            wireless_open: false,
+            wireless_host: String::new(),
+            wireless_pair_port: String::new(),
+            wireless_code: String::new(),
+            wireless_connect_port: String::new(),
+            wireless_state: crate::wireless::PairState::Idle,
+            mdns_services: Vec::new(),
+            qr_modules: None,
+            qr_service: String::new(),
+            qr_ready: false,
+            qr_password: String::new(),
+            device_text: String::new(),
+            mirror_processes: Vec::new(),
+            scrcpy_path: None,
+            mirror_stream: None,
+            mirror_frame: None,
+            mirror_generation: 0,
+            share_server: None,
+            share_info: None,
+            avd_wizard_open: false,
+            avd_wizard_name: "Pixel_API".to_string(),
+            avd_wizard_ram: 1024,
+            avd_wizard_cores: 2,
+            avd_wizard_images: Vec::new(),
+            avd_wizard_image: 0,
+            avd_wizard_profiles: Vec::new(),
+            avd_wizard_profile: 0,
+            avd_wizard_error: None,
+            avd_home: avd_home(),
         }
     }
 
@@ -2088,6 +2341,14 @@ impl Studio {
     /// Reformat the active document with server edits, as one undo step
     /// (Ctrl+Alt+L).
     pub fn lsp_format_active(&mut self) -> Result<(), String> {
+        // JSON and XML are formatted locally: there is no server for them.
+        let extension = self.doc().map(|doc| doc.extension()).unwrap_or_default();
+        if extension == "json" {
+            return self.format_json_active();
+        }
+        if extension == "xml" {
+            return self.format_xml_active();
+        }
         let edits = {
             let Some(client) = self.lsp.as_ref() else {
                 return Ok(());
@@ -2122,6 +2383,46 @@ impl Studio {
         doc.record_command(&old, before, after);
         let path = doc.path.clone();
         self.lsp_did_change(&path);
+        Ok(())
+    }
+
+    /// Format the active XML buffer locally, as one undo step.
+    fn format_xml_active(&mut self) -> Result<(), String> {
+        let index = self.active_tab;
+        let Some(doc) = self.tabs.get_mut(index) else {
+            return Ok(());
+        };
+        let old = doc.text.clone();
+        let new = crate::xmlformat::format(&old);
+        if new == old {
+            return Ok(());
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        Ok(())
+    }
+
+    /// Format the active JSON buffer locally, as one undo step.
+    fn format_json_active(&mut self) -> Result<(), String> {
+        let index = self.active_tab;
+        let Some(doc) = self.tabs.get_mut(index) else {
+            return Ok(());
+        };
+        let old = doc.text.clone();
+        let new = crate::jsonformat::format(&old)?;
+        if new == old {
+            return Ok(());
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
         Ok(())
     }
 
@@ -2461,6 +2762,33 @@ impl Studio {
         self.local_history.clear();
         self.local_history_open = false;
         self.goto_line_open = false;
+        self.terminal = None;
+        self.terminal_input.clear();
+        self.recent_locations.clear();
+        self.recent_locations_open = false;
+        self.new_file_open = false;
+        self.delete_file_open = false;
+        self.surround_open = false;
+        self.diff_view = None;
+        self.symbol_index.clear();
+        self.symbol_index_scanned = false;
+        self.class_search_open = false;
+        self.disk_stamps.clear();
+        self.markdown_preview_open = false;
+        self.settings_open = false;
+        self.clipboard_open = false;
+        self.device_files.clear();
+        self.device_files_loaded = false;
+        self.device_files_error = None;
+        self.gradle_tasks.clear();
+        self.gradle_tasks_open = false;
+        self.gradle_tasks_rx = None;
+        self.git_files.clear();
+        self.git_error = None;
+        self.git_rx = None;
+        self.apk_entries.clear();
+        self.apk_path = None;
+        self.apk_analyzer_open = false;
         self.tabs.clear();
         self.active_tab = 0;
         self.android_cache = None;
@@ -2520,6 +2848,9 @@ impl Studio {
                 self.remember_tabs();
                 self.record_history(path, 0);
                 self.remember_recent_file(path);
+                if let Some(stamp) = crate::filewatch::FileStamp::read(path) {
+                    self.disk_stamps.insert(path.to_path_buf(), stamp);
+                }
                 self.lsp_did_open(path, &text);
             }
             Err(e) => {
@@ -2535,6 +2866,7 @@ impl Studio {
     pub fn open_at_line(&mut self, path: &Path, line: usize) {
         self.open_tab(path);
         let line = line.max(1);
+        self.recent_locations.record(path, line);
         // An explicit jump always lands on the requested line, even if this tab
         // was last scrolled somewhere else.
         let offset = self
@@ -2721,6 +3053,7 @@ impl Studio {
         match self.tabs[index].save() {
             Ok(()) => {
                 self.invalidate_android_view();
+                self.refresh_disk_stamp(&path);
                 Ok(())
             }
             Err(SaveError::Conflict) => {
@@ -2746,6 +3079,7 @@ impl Studio {
         let Some(conflict) = self.save_conflict.take() else {
             return Ok(());
         };
+        let path = conflict.path.clone();
         // Keep the version on disk before it is overwritten.
         if let Some(doc) = self.tabs.iter().find(|d| d.path == conflict.path) {
             let previous = doc.saved_text.clone();
@@ -2757,6 +3091,7 @@ impl Studio {
         doc.overwrite_disk()
             .map_err(|e| format!("Could not overwrite {}: {e}", conflict.file_name))?;
         self.invalidate_android_view();
+        self.refresh_disk_stamp(&path);
         Ok(())
     }
 
@@ -2765,6 +3100,7 @@ impl Studio {
         let Some(conflict) = self.save_conflict.take() else {
             return Ok(());
         };
+        let path = conflict.path.clone();
         // Reload discards the buffer, so keep its unsaved text first.
         if let Some(doc) = self.tabs.iter().find(|d| d.path == conflict.path) {
             let pending = doc.text.clone();
@@ -2776,6 +3112,7 @@ impl Studio {
         doc.reload_from_disk()
             .map_err(|e| format!("Could not reload {}: {e}", conflict.file_name))?;
         self.invalidate_android_view();
+        self.refresh_disk_stamp(&path);
         Ok(())
     }
 
@@ -2819,7 +3156,13 @@ impl Studio {
         }
 
         let module_dir = self.module_dir();
-        match Run::start(&self.cli, &project, &task, module_dir.as_deref()) {
+        match Run::start(
+            &self.cli,
+            &project,
+            &task,
+            module_dir.as_deref(),
+            self.selected_device.as_deref(),
+        ) {
             Ok(run) => {
                 self.banner = None;
                 self.run = Some(run);
@@ -2840,6 +3183,151 @@ impl Studio {
             run.poll();
         }
         self.poll_find_in_files();
+        if let Some(terminal) = self.terminal.as_mut() {
+            terminal.poll(200);
+        }
+        // Gradle task list and git status arrive from worker threads.
+        let gradle = self.gradle_tasks_rx.as_ref().map(|rx| rx.try_recv());
+        match gradle {
+            Some(Ok(Ok(tasks))) => {
+                self.gradle_tasks = tasks;
+                self.gradle_tasks_rx = None;
+            }
+            Some(Ok(Err(message))) => {
+                self.banner = Some(Banner::Error(message));
+                self.gradle_tasks_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.gradle_tasks_rx = None,
+            _ => {}
+        }
+        let git = self.git_rx.as_ref().map(|rx| rx.try_recv());
+        match git {
+            Some(Ok(Ok(files))) => {
+                self.git_files = files;
+                self.git_rx = None;
+            }
+            Some(Ok(Err(message))) => {
+                self.git_error = Some(message);
+                self.git_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.git_rx = None,
+            _ => {}
+        }
+
+        // Advance IDE-launched emulators from their process and adb state.
+        let online: Vec<String> = self
+            .device_infos
+            .iter()
+            .filter(|device| device.state == crate::devices::DeviceState::Online)
+            .map(|device| device.serial.clone())
+            .collect();
+        let serial_map: Vec<(String, String)> = self
+            .device_infos
+            .iter()
+            .filter_map(|device| Some((device.serial.clone(), device.avd.clone()?)))
+            .collect();
+        for (launch, child) in self.emulator_processes.iter_mut() {
+            if let Ok(Some(status)) = child.try_wait() {
+                launch.apply(crate::emulator::EmulatorEvent::ProcessExited(
+                    status.code().unwrap_or(-1),
+                ));
+                continue;
+            }
+            if launch.serial.is_none() {
+                if let Some((serial, _)) = serial_map.iter().find(|(_, avd)| avd == &launch.avd) {
+                    launch.apply(crate::emulator::EmulatorEvent::AdbAppeared(serial.clone()));
+                }
+            }
+            if launch.state == crate::emulator::EmulatorState::WaitingForAdb {
+                if let Some(serial) = launch.serial.clone() {
+                    if online.contains(&serial) {
+                        launch.apply(crate::emulator::EmulatorEvent::AdbAppeared(serial));
+                    }
+                }
+            }
+        }
+        // Confirm Android finished booting before calling an emulator ready.
+        let boot_due = self
+            .emulator_checked
+            .map(|at| at.elapsed() > std::time::Duration::from_secs(1))
+            .unwrap_or(true);
+        let booting: Vec<String> = self
+            .emulator_processes
+            .iter()
+            .filter(|(launch, _)| launch.state == crate::emulator::EmulatorState::Booting)
+            .filter_map(|(launch, _)| launch.serial.clone())
+            .collect();
+        if boot_due && !booting.is_empty() {
+            self.emulator_checked = Some(std::time::Instant::now());
+            if let Ok(adb) = crate::adb::locate(None) {
+                let booted: Vec<String> = booting
+                    .into_iter()
+                    .filter(|serial| {
+                        crate::adb::shell(&adb, serial, "getprop sys.boot_completed")
+                            .map(|output| crate::emulator::boot_completed(&output))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                for (launch, _) in self.emulator_processes.iter_mut() {
+                    if launch
+                        .serial
+                        .as_ref()
+                        .map(|serial| booted.contains(serial))
+                        .unwrap_or(false)
+                    {
+                        launch.apply(crate::emulator::EmulatorEvent::BootCompleted);
+                    }
+                }
+            }
+        }
+
+        // Mirror processes: detect early exits and mark live ones Running.
+        for (session, child) in self.mirror_processes.iter_mut() {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    session.state = if status.success() {
+                        crate::mirror::MirrorState::Stopped
+                    } else {
+                        crate::mirror::MirrorState::Failed
+                    };
+                }
+                Ok(None) if matches!(&session.state, crate::mirror::MirrorState::Starting) => {
+                    session.state = crate::mirror::MirrorState::Running;
+                }
+                _ => {}
+            }
+        }
+        // The embedded mirror decodes in its own thread; take the newest frame.
+        if let Some(stream) = self.mirror_stream.as_ref() {
+            if let Some(frame) = stream.take_frame() {
+                self.mirror_frame = Some(frame);
+                self.mirror_generation += 1;
+            }
+        }
+        // Outside edits: reload clean tabs, warn about dirty ones.
+        let mut outside_changes: Vec<(PathBuf, bool)> = Vec::new();
+        for doc in &self.tabs {
+            let Some(stamp) = self.disk_stamps.get(&doc.path) else {
+                continue;
+            };
+            if matches!(
+                crate::filewatch::compare(stamp, &doc.path),
+                crate::filewatch::DiskChange::Changed
+            ) {
+                outside_changes.push((doc.path.clone(), doc.dirty()));
+            }
+        }
+        for (path, dirty) in outside_changes {
+            if dirty {
+                self.banner = Some(Banner::Info(format!(
+                    "{} changed on disk; saving will ask before overwriting.",
+                    display_name(&path)
+                )));
+            } else if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+                let _ = doc.reload_from_disk();
+            }
+            self.refresh_disk_stamp(&path);
+        }
         let exited = self
             .lsp
             .as_mut()
@@ -3191,14 +3679,134 @@ impl Studio {
     pub fn close_find(&mut self) {
         self.find.open = false;
         self.find.focus = false;
+        self.find.replace_open = false;
+        self.find.replace_focus = false;
+    }
+
+    /// Open the find bar with the replace row (Ctrl+R).
+    pub fn open_replace(&mut self) {
+        self.find.open = true;
+        self.find.replace_open = true;
+        self.find.replace_focus = true;
+        self.refresh_find();
+    }
+
+    /// Replace the active match, then move to the next one.
+    pub fn replace_active(&mut self) -> bool {
+        let (old, target, replacement, path) = {
+            let Some(doc) = self.doc() else {
+                return false;
+            };
+            let Some(&offset) = self.find.matches.get(self.find.active) else {
+                return false;
+            };
+            let text = doc.text.clone();
+            let length = if self.find.regex {
+                crate::regexlite::find_all(&self.find.query, &text, !self.find.case_sensitive)
+                    .ok()
+                    .and_then(|hits| hits.into_iter().find(|hit| hit.start == offset))
+                    .map(|hit| hit.end - hit.start)
+                    .unwrap_or(0)
+            } else {
+                self.find.query.chars().count()
+            };
+            if length == 0 {
+                return false;
+            }
+            (
+                text,
+                crate::replace::Match {
+                    start: offset,
+                    end: offset + length,
+                },
+                self.find.replace.clone(),
+                doc.path.clone(),
+            )
+        };
+        let new = crate::replace::replace_one(&old, &target, &replacement);
+        if new == old {
+            return false;
+        }
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+            let before = doc.caret_state();
+            doc.text = new;
+            doc.record_command(&old, before, before);
+        }
+        self.refresh_find();
+        self.lsp_did_change(&path);
+        self.find_step(false);
+        true
+    }
+
+    /// Replace every match in the active buffer as one undo step. Returns how
+    /// many replacements happened.
+    pub fn replace_all_active(&mut self) -> usize {
+        let (old, new, count, path) = {
+            let Some(doc) = self.doc() else {
+                return 0;
+            };
+            let old = doc.text.clone();
+            let path = doc.path.clone();
+            if self.find.regex {
+                let hits = match crate::regexlite::find_all(
+                    &self.find.query,
+                    &old,
+                    !self.find.case_sensitive,
+                ) {
+                    Ok(hits) => hits,
+                    Err(message) => {
+                        self.banner = Some(Banner::Error(message));
+                        return 0;
+                    }
+                };
+                if hits.is_empty() {
+                    return 0;
+                }
+                let mut chars: Vec<char> = old.chars().collect();
+                for hit in hits.iter().rev() {
+                    chars.splice(hit.start..hit.end, self.find.replace.chars());
+                }
+                (old, chars.into_iter().collect::<String>(), hits.len(), path)
+            } else {
+                let (new, count) = crate::replace::replace_all(
+                    &old,
+                    &self.find.query,
+                    &self.find.replace,
+                    self.find.case_sensitive,
+                );
+                (old, new, count, path)
+            }
+        };
+        if count == 0 || new == old {
+            return 0;
+        }
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+            let before = doc.caret_state();
+            doc.text = new;
+            doc.record_command(&old, before, before);
+        }
+        self.refresh_find();
+        self.lsp_did_change(&path);
+        count
     }
 
     /// Recompute matches for the active buffer, keeping the current match when
     /// it still exists.
     pub fn refresh_find(&mut self) {
         let case_sensitive = self.find.case_sensitive;
+        let regex = self.find.regex;
         let matches = match self.doc() {
-            Some(doc) => find_all(&doc.text, &self.find.query, case_sensitive),
+            Some(doc) => {
+                if regex {
+                    // An invalid pattern simply has no matches; the find bar
+                    // stays usable while the user is still typing it.
+                    crate::regexlite::find_all(&self.find.query, &doc.text, !case_sensitive)
+                        .map(|hits| hits.into_iter().map(|hit| hit.start).collect())
+                        .unwrap_or_default()
+                } else {
+                    find_all(&doc.text, &self.find.query, case_sensitive)
+                }
+            }
             None => Vec::new(),
         };
         if matches.is_empty() {
@@ -3215,6 +3823,9 @@ impl Studio {
         if self.find.matches.is_empty() {
             return false;
         }
+        // A search that actually ran is worth recalling later.
+        self.find.history.push(&self.find.query);
+        self.find.history_index = 0;
         let Some(doc) = self.doc() else {
             return false;
         };
@@ -3796,6 +4407,24 @@ impl Studio {
             let parsed = match from_server {
                 Some(items) if !items.is_empty() => items,
                 _ => match self.doc() {
+                    Some(doc) if doc.extension() == "properties" => crate::properties::parse(&doc.text)
+                        .into_iter()
+                        .map(|entry| crate::structure::Item {
+                            label: entry.key,
+                            kind: crate::structure::ItemKind::Field,
+                            line: entry.line,
+                            depth: 0,
+                        })
+                        .collect(),
+                    Some(doc) if doc.extension() == "json" => crate::jsonoutline::items(&doc.text)
+                        .into_iter()
+                        .map(|item| crate::structure::Item {
+                            label: item.label,
+                            kind: crate::structure::ItemKind::Field,
+                            line: item.line,
+                            depth: item.depth,
+                        })
+                        .collect(),
                     Some(doc) => crate::structure::parse(&doc.text, &doc.extension()),
                     None => Vec::new(),
                 },
@@ -4008,6 +4637,1132 @@ impl Studio {
         self.open_at_line(&path, line.clamp(1, max));
         Ok(())
     }
+
+    /// Send one Android key event to the selected device.
+    pub fn device_key(&mut self, code: &str) -> Result<(), String> {
+        let (adb, serial) = self.device_target()?;
+        crate::adb::shell(&adb, &serial, &format!("input keyevent {code}"))?;
+        Ok(())
+    }
+
+    /// Capture a PNG screenshot of the selected device into the project's
+    /// `screenshots/` folder and return its path.
+    pub fn device_screenshot(&mut self) -> Result<PathBuf, String> {
+        let (adb, serial) = self.device_target()?;
+        let args = crate::capture::screencap_args(&serial);
+        let output = Command::new(&adb)
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("could not run adb: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "screencap failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let directory = self
+            .project
+            .clone()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("screenshots");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis().to_string())
+            .unwrap_or_else(|_| "0".to_string());
+        crate::capture::write_screenshot(&directory, &stamp, &output.stdout)
+    }
+
+    // ------------------------------------------------------------- terminal
+
+    /// Start the shell for the Terminal tab on first use.
+    pub fn ensure_terminal(&mut self) {
+        if self.terminal.is_some() {
+            return;
+        }
+        let directory = self
+            .project
+            .clone()
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let command = if cfg!(windows) {
+            let mut command = Command::new("cmd.exe");
+            command.arg("/Q");
+            command
+        } else {
+            Command::new(std::env::var("SHELL").unwrap_or_else(|_| "sh".to_string()))
+        };
+        match crate::terminal::Terminal::start(command, &directory) {
+            Ok(terminal) => self.terminal = Some(terminal),
+            Err(message) => self.banner = Some(Banner::Error(message)),
+        }
+    }
+
+    /// Run the line typed in the Terminal tab.
+    pub fn send_terminal_line(&mut self) -> Result<(), String> {
+        self.ensure_terminal();
+        let line = std::mem::take(&mut self.terminal_input);
+        if line.trim().is_empty() {
+            return Ok(());
+        }
+        let Some(terminal) = self.terminal.as_mut() else {
+            return Ok(());
+        };
+        terminal.send(&line)?;
+        self.terminal_focus = true;
+        Ok(())
+    }
+
+    // ---------------------------------------------------- recent locations
+
+    pub fn open_recent_locations(&mut self) {
+        self.recent_locations_open = true;
+    }
+
+    /// Jump to one recently visited location and close the list.
+    pub fn open_recent_location(&mut self, index: usize) {
+        if let Some((path, line)) = self.recent_locations.entries().get(index).cloned() {
+            self.open_at_line(&path, line);
+        }
+        self.recent_locations_open = false;
+    }
+
+    // ------------------------------------------------------ line operations
+
+    /// Apply a line command to the selection, or to the whole document when
+    /// there is no selection. Recorded as one undo step.
+    pub fn apply_line_operation(&mut self, operation: LineOperation) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let old = doc.text.clone();
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        let (from, to) = if start == end {
+            (0, old.chars().count())
+        } else {
+            (start, end)
+        };
+        let selected: String = old.chars().skip(from).take(to - from).collect();
+        let changed = match operation {
+            LineOperation::Sort => crate::lineops::sort_lines(&selected, true),
+            LineOperation::RemoveDuplicates => {
+                crate::lineops::remove_duplicate_lines(&selected)
+            }
+            LineOperation::TrimWhitespace => {
+                crate::lineops::trim_trailing_whitespace(&selected)
+            }
+            LineOperation::ToggleLineEndings => {
+                if old.contains("\r\n") {
+                    crate::lineops::convert_line_endings(&selected, false)
+                } else {
+                    crate::lineops::convert_line_endings(&selected, true)
+                }
+            }
+        };
+        if changed == selected {
+            return;
+        }
+        let mut new: String = old.chars().take(from).collect();
+        new.push_str(&changed);
+        new.extend(old.chars().skip(to));
+
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        let path = doc.path.clone();
+        self.lsp_did_change(&path);
+    }
+
+    /// Toggle the case of the selection, or of the whole document.
+    pub fn toggle_case_selection(&mut self) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let old = doc.text.clone();
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        let (from, to) = if start == end {
+            (0, old.chars().count())
+        } else {
+            (start, end)
+        };
+        let selected: String = old.chars().skip(from).take(to - from).collect();
+        let changed = crate::caseconv::toggle_case(&selected);
+        if changed == selected {
+            return;
+        }
+        let mut new: String = old.chars().take(from).collect();
+        new.push_str(&changed);
+        new.extend(old.chars().skip(to));
+
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+    }
+
+    // --------------------------------------------------------- file actions
+
+    pub fn open_new_file(&mut self) {
+        self.new_file_open = true;
+        self.new_file_query.clear();
+        self.new_file_focus = true;
+    }
+
+    /// Create the typed relative path inside the project and open it, with the
+    /// starter content the file template gives that extension.
+    pub fn create_new_file(&mut self) -> Result<(), String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let relative = self.new_file_query.trim().to_string();
+        let future = crate::fileops::validate_new_path(&project, &relative)?;
+        let content = crate::filetemplate::template_for(&future, &project);
+        let path = crate::fileops::create_file(&project, &relative, &content)?;
+        self.new_file_open = false;
+        self.tree = scan_tree(&project);
+        self.request_file(&path);
+        Ok(())
+    }
+
+    pub fn open_delete_file(&mut self) {
+        if self.doc().is_some() {
+            self.delete_file_open = true;
+        }
+    }
+
+    /// Delete the active file after confirmation, then close its tab.
+    pub fn delete_active_file(&mut self) -> Result<(), String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let Some(doc) = self.doc() else {
+            return Ok(());
+        };
+        if doc.dirty() {
+            return Err("Save or revert the file before deleting it.".to_string());
+        }
+        let path = doc.path.clone();
+        crate::fileops::delete_file(&project, &path)?;
+        self.delete_file_open = false;
+        self.tabs.retain(|doc| doc.path != path);
+        if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len().saturating_sub(1);
+        }
+        self.tree = scan_tree(&project);
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- surround
+
+    pub fn open_surround(&mut self) {
+        if self.doc().is_some() {
+            self.surround_open = true;
+            self.surround_index = 0;
+        }
+    }
+
+    /// Wrap the selection (or the caret) in the chosen template.
+    pub fn apply_surround(&mut self, index: usize) {
+        let Some(template) = crate::surround::templates().get(index) else {
+            return;
+        };
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let old = doc.text.clone();
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        let new = crate::surround::apply(&old, start, end, template, "    ");
+        if new == old {
+            return;
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        let path = doc.path.clone();
+        self.surround_open = false;
+        self.lsp_did_change(&path);
+    }
+
+    /// Compare a Local History revision with the current buffer.
+    pub fn open_history_diff(&mut self, index: usize) -> Result<(), String> {
+        let Some(entry) = self.local_history.get(index).cloned() else {
+            return Ok(());
+        };
+        let old = fs::read_to_string(&entry.path)
+            .map_err(|e| format!("Could not read revision: {e}"))?;
+        let Some(doc) = self.doc() else {
+            return Ok(());
+        };
+        let name = doc.file_name();
+        let new = doc.text.clone();
+        let lines = crate::diff::diff_lines(&old, &new);
+        self.diff_view = Some(DiffView {
+            title: format!(
+                "{} - {name} revision vs current",
+                format_timestamp(entry.stamp)
+            ),
+            lines,
+        });
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ go to class
+
+    /// Open Go to Class (Ctrl+N), indexing the project once.
+    pub fn open_class_search(&mut self) {
+        if !self.symbol_index_scanned {
+            self.scan_symbols();
+            self.symbol_index_scanned = true;
+        }
+        self.class_search_open = true;
+        self.class_search_query.clear();
+        self.class_search_focus = true;
+    }
+
+    /// Index declarations from the project tree, capped like the TODO scan.
+    fn scan_symbols(&mut self) {
+        self.symbol_index.clear();
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let tree = scan_tree(&project);
+        for node in tree.iter().filter(|node| !node.is_dir).take(2000) {
+            if self.symbol_index.len() >= 5000 {
+                break;
+            }
+            let Ok(metadata) = fs::metadata(&node.path) else {
+                continue;
+            };
+            if metadata.len() > 512 * 1024 {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&node.path) else {
+                continue;
+            };
+            self.symbol_index
+                .extend(crate::symbolindex::declarations_in(&node.path, &text));
+        }
+    }
+
+    /// Rebuild the index after files change.
+    pub fn invalidate_symbol_index(&mut self) {
+        self.symbol_index_scanned = false;
+    }
+
+    /// Filtered hits for the current query, capped for the list view.
+    pub fn class_search_results(&self) -> Vec<crate::symbolindex::Declaration> {
+        crate::symbolindex::matching(&self.symbol_index, &self.class_search_query)
+            .into_iter()
+            .take(200)
+            .cloned()
+            .collect()
+    }
+
+    /// Open one Go to Class hit.
+    pub fn open_class_search_result(&mut self, index: usize) {
+        if let Some(declaration) = self.class_search_results().get(index).cloned() {
+            self.open_at_line(&declaration.path, declaration.line);
+        }
+        self.class_search_open = false;
+    }
+
+    /// Show the Markdown preview for the active file (Ctrl+Shift+M).
+    pub fn open_markdown_preview(&mut self) {
+        if self
+            .doc()
+            .map(|doc| doc.extension() == "md")
+            .unwrap_or(false)
+        {
+            self.markdown_preview_open = true;
+        } else {
+            self.banner = Some(Banner::Info(
+                "Open a Markdown file to preview it.".to_string(),
+            ));
+        }
+    }
+
+    /// Re-read a file's on-disk stamp after we wrote it ourselves.
+    fn refresh_disk_stamp(&mut self, path: &Path) {
+        match crate::filewatch::FileStamp::read(path) {
+            Some(stamp) => {
+                self.disk_stamps.insert(path.to_path_buf(), stamp);
+            }
+            None => {
+                self.disk_stamps.remove(path);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- mirroring
+
+    /// Start an external scrcpy mirror for the selected device.
+    pub fn start_mirror(&mut self) -> Result<(), String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        if self.mirror_running(&serial) {
+            return Err(format!("Already mirroring {serial}"));
+        }
+        let binary = crate::mirror::locate(self.scrcpy_path.as_deref()).ok_or_else(|| {
+            "scrcpy was not found; set RUSTUDIO_SCRCPY to its path".to_string()
+        })?;
+        let options = crate::mirror::MirrorOptions::default();
+        let args = crate::mirror::launch_args(&serial, &options);
+        let mut command = Command::new(&binary);
+        command
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // The scrcpy window is separate; hide only the console.
+            command.creation_flags(0x0800_0000);
+        }
+        let child = command
+            .spawn()
+            .map_err(|e| format!("could not launch scrcpy: {e}"))?;
+        let session = crate::mirror::MirrorSession {
+            serial,
+            state: crate::mirror::MirrorState::Starting,
+            args,
+        };
+        self.mirror_processes.push((session, child));
+        Ok(())
+    }
+
+    /// Stop and reap one mirror process.
+    pub fn stop_mirror(&mut self, serial: &str) -> Result<(), String> {
+        let Some(index) = self
+            .mirror_processes
+            .iter()
+            .position(|(session, _)| session.serial == serial)
+        else {
+            return Err(format!("No mirror session for {serial}"));
+        };
+        let (_, mut child) = self.mirror_processes.remove(index);
+        let _ = child.kill();
+        let _ = child.wait();
+        Ok(())
+    }
+
+    /// Whether a mirror session for this serial is active.
+    pub fn mirror_running(&self, serial: &str) -> bool {
+        self.mirror_processes.iter().any(|(session, _)| {
+            session.serial == serial
+                && matches!(
+                    &session.state,
+                    crate::mirror::MirrorState::Starting | crate::mirror::MirrorState::Running
+                )
+        })
+    }
+
+    /// State of the mirror session for a serial, if any.
+    pub fn mirror_state(&self, serial: &str) -> Option<crate::mirror::MirrorState> {
+        self.mirror_processes
+            .iter()
+            .find(|(session, _)| session.serial == serial)
+            .map(|(session, _)| session.state.clone())
+    }
+
+    /// Start the embedded mirror for the selected device.
+    pub fn start_embedded_mirror(&mut self) -> Result<(), String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        if self.mirror_stream.is_some() {
+            return Err("Embedded mirror already running.".to_string());
+        }
+        let adb = self.wireless_adb()?;
+        let scrcpy = crate::mirror::locate(self.scrcpy_path.as_deref())
+            .ok_or_else(|| "scrcpy not found; set RUSTUDIO_SCRCPY".to_string())?;
+        let stream = crate::device_stream::MirrorStream::start(&adb, &serial, &scrcpy)?;
+        self.mirror_stream = Some(stream);
+        Ok(())
+    }
+
+    pub fn stop_embedded_mirror(&mut self) {
+        if let Some(mut stream) = self.mirror_stream.take() {
+            stream.stop();
+        }
+        self.mirror_frame = None;
+    }
+
+    /// Discover wireless debugging services through adb mDNS and prefill the
+    /// pairing dialog when a pairing service is found.
+    pub fn discover_wireless(&mut self) -> Result<(), String> {
+        let adb = self.wireless_adb()?;
+        let output = Command::new(&adb)
+            .args(["mdns", "services"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("could not run adb mdns: {e}"))?;
+        let text = String::from_utf8_lossy(&output.stdout).to_string();
+        self.mdns_services = crate::connect::mdns_services(&text);
+        let pairing = crate::connect::pairing_services(&text);
+        if let Some(service) = pairing.first() {
+            if let Some((host, port)) = service.address.rsplit_once(':') {
+                self.wireless_host = host.to_string();
+                self.wireless_pair_port = port.to_string();
+            }
+        }
+        // QR flow: only claim readiness when the discovered service belongs
+        // to the credentials we generated.
+        self.qr_ready = !self.qr_service.is_empty()
+            && pairing
+                .iter()
+                .any(|service| service.name.starts_with(self.qr_service.as_str()));
+        Ok(())
+    }
+
+    /// Generate fresh QR pairing credentials and their QR matrix. The payload
+    /// is Android's `WIFI:T:ADB;S:<service>;P:<password>;;` descriptor.
+    pub fn start_qr_pairing(&mut self) -> Result<(), String> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos() as u64)
+            .unwrap_or(0);
+        let seed = now ^ ((std::process::id() as u64) << 32);
+        let password = crate::apkshare::token(seed);
+        let service = format!("adb-{}", &password[..8]);
+        let payload = format!("WIFI:T:ADB;S:{service};P:{password};;");
+        let code = qrcode::QrCode::new(payload.as_bytes())
+            .map_err(|e| format!("QR generation failed: {e}"))?;
+        let rendered = code
+            .render::<char>()
+            .quiet_zone(false)
+            .dark_color('#')
+            .light_color(' ')
+            .build();
+        let modules: Vec<Vec<bool>> = rendered
+            .lines()
+            .map(|line| line.chars().map(|ch| ch == '#').collect())
+            .collect();
+        self.qr_modules = Some(modules);
+        self.qr_service = service;
+        self.qr_password = password;
+        self.qr_ready = false;
+        Ok(())
+    }
+
+    /// Pair using the QR credentials once discovery matched the service.
+    pub fn pair_with_qr(&mut self) -> Result<(), String> {
+        if !self.qr_ready {
+            return Err("The pairing service has not been discovered yet.".to_string());
+        }
+        let port: u16 = self
+            .wireless_pair_port
+            .trim()
+            .parse()
+            .map_err(|_| "Pairing port must be a number.".to_string())?;
+        let host = self.wireless_host.trim().to_string();
+        crate::wireless::validate_connect(&host, port)?;
+        let adb = self.wireless_adb()?;
+        let output = crate::adb::pair(&adb, &host, port, &self.qr_password)?;
+        self.wireless_state = crate::wireless::parse_pair_output(&output);
+        Ok(())
+    }
+
+    /// Type text into the selected device from the IDE.
+    pub fn send_device_text(&mut self) -> Result<(), String> {
+        let (adb, serial) = self.device_target()?;
+        let text = std::mem::take(&mut self.device_text);
+        if text.is_empty() {
+            return Ok(());
+        }
+        crate::adb::shell(&adb, &serial, &crate::device_input::key_text(&text))?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ apk sharing
+
+    /// Serve one APK over the local network and remember its URL.
+    pub fn share_apk(&mut self, apk: &Path) -> Result<(), String> {
+        self.stop_share();
+        let bytes =
+            fs::read(apk).map_err(|e| format!("Could not read {}: {e}", apk.display()))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let seed = now ^ ((std::process::id() as u64) << 32) ^ bytes.len() as u64;
+        let token = crate::apkshare::token(seed);
+        let sha256 = crate::apkshare::sha256_hex(&bytes);
+        let session = crate::apkshare::ShareSession {
+            token: token.clone(),
+            apk: apk.to_path_buf(),
+            sha256: sha256.clone(),
+            expires_at: now + 600,
+            single_use: false,
+            downloads: 0,
+        };
+        let server = crate::apkshare::ShareServer::start(session)?;
+        self.share_info = Some(ShareInfo {
+            url: crate::apkshare::share_url(&server.base_url(), &token),
+            apk: apk.to_path_buf(),
+            sha256,
+            bytes: bytes.len() as u64,
+        });
+        self.share_server = Some(server);
+        Ok(())
+    }
+
+    pub fn stop_share(&mut self) {
+        if let Some(mut server) = self.share_server.take() {
+            server.stop();
+        }
+        self.share_info = None;
+    }
+
+    /// Downloads counted by the running share server.
+    pub fn share_downloads(&self) -> u32 {
+        self.share_server
+            .as_ref()
+            .map(|server| server.downloads())
+            .unwrap_or(0)
+    }
+
+    /// Open the Settings dialog (Ctrl+Alt+S).
+    pub fn open_settings(&mut self) {
+        self.settings_open = true;
+    }
+
+    /// Clamp and persist the editor settings (Apply/Close).
+    pub fn apply_editor_settings(&mut self) {
+        self.editor_settings = self.editor_settings.clone().clamped();
+        save_editor_settings(&self.editor_settings);
+    }
+
+    /// Keep the selection in the clipboard ring when the editor copies/cuts.
+    pub fn remember_selection_in_clipboard(&mut self) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        if start == end {
+            return;
+        }
+        let selected: String = doc.text.chars().skip(start).take(end - start).collect();
+        self.clip_history.push(&selected);
+    }
+
+    /// Insert a clipboard-ring entry over the selection as one undo step.
+    pub fn paste_clipboard_entry(&mut self, index: usize) {
+        let Some(text) = self.clip_history.entries().get(index).cloned() else {
+            return;
+        };
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let old = doc.text.clone();
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        let mut new: String = old.chars().take(start).collect();
+        new.push_str(&text);
+        new.extend(old.chars().skip(end));
+        let before = doc.caret_state();
+        doc.text = new;
+        let caret = start + text.chars().count();
+        doc.set_caret(caret, caret);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        self.clipboard_open = false;
+    }
+
+    /// Remove unused imports from the active file (Ctrl+Alt+O).
+    pub fn optimize_imports_active(&mut self) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let extension = doc.extension();
+        let old = doc.text.clone();
+        let unused = crate::imports::unused_imports(&old, &extension);
+        if unused.is_empty() {
+            return;
+        }
+        let lines: Vec<usize> = unused.iter().map(|import| import.line).collect();
+        let new = crate::imports::remove_lines(&old, &lines);
+        if new == old {
+            return;
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+    }
+
+    // --------------------------------------------------------- device files
+
+    fn device_target(&self) -> Result<(PathBuf, String), String> {
+        let adb = crate::adb::locate(None)?;
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        Ok((adb, serial))
+    }
+
+    /// Re-read the current device directory (Device Files tab).
+    pub fn refresh_device_files(&mut self) {
+        self.device_files.clear();
+        self.device_files_error = None;
+        self.device_files_loaded = true;
+        let path = self.device_path.clone();
+        let target = self.device_target();
+        let (adb, serial) = match target {
+            Ok(target) => target,
+            Err(message) => {
+                self.device_files_error = Some(message);
+                return;
+            }
+        };
+        let command = format!("ls -la {}", shell_quote(&path));
+        match crate::adb::shell(&adb, &serial, &command) {
+            Ok(output) => self.device_files = crate::adbfiles::parse_ls(&output),
+            Err(message) => self.device_files_error = Some(message),
+        }
+    }
+
+    pub fn device_up(&mut self) {
+        self.device_path = crate::adbfiles::parent_path(&self.device_path);
+        self.refresh_device_files();
+    }
+
+    /// Enter a directory or pull a file from the device listing.
+    pub fn open_device_entry(&mut self, index: usize) {
+        let Some(entry) = self.device_files.get(index).cloned() else {
+            return;
+        };
+        if entry.directory {
+            self.device_path = crate::adbfiles::join_path(&self.device_path, &entry.name);
+            self.refresh_device_files();
+            return;
+        }
+        let Ok((adb, serial)) = self.device_target() else {
+            return;
+        };
+        let remote = crate::adbfiles::join_path(&self.device_path, &entry.name);
+        let local = std::env::temp_dir()
+            .join("rstudio-device")
+            .join(&entry.name);
+        if let Some(parent) = local.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        match crate::adb::pull(&adb, &serial, &remote, &local) {
+            Ok(()) => self.request_file(&local),
+            Err(message) => self.device_files_error = Some(message),
+        }
+    }
+
+    // --------------------------------------------------------- gradle tasks
+
+    /// Load `gradlew tasks --all` in the background and open the chooser.
+    pub fn open_gradle_tasks(&mut self) {
+        if self.gradle_tasks_rx.is_some() {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let wrapper = if cfg!(windows) {
+            project.join("gradlew.bat")
+        } else {
+            project.join("gradlew")
+        };
+        if !wrapper.is_file() {
+            self.banner = Some(Banner::Error(
+                "No Gradle wrapper in this project.".to_string(),
+            ));
+            return;
+        }
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd.exe");
+            command.arg("/C").arg(&wrapper);
+            command
+        } else {
+            Command::new(&wrapper)
+        };
+        command.arg("tasks").arg("--all");
+        self.gradle_tasks_rx = Some(spawn_output(project, command, |text| {
+            Ok(crate::gradletasks::parse_tasks(&text))
+        }));
+        self.gradle_tasks_open = true;
+        self.gradle_tasks_query.clear();
+    }
+
+    /// Run a task chosen in the Gradle tool window.
+    pub fn run_gradle_task(&mut self, name: &str) -> Result<(), String> {
+        self.gradle_tasks_open = false;
+        self.custom_task = name.to_string();
+        self.use_custom = true;
+        self.run_active()
+    }
+
+    // ------------------------------------------------------------------ git
+
+    /// Refresh the changed-file list in the background.
+    pub fn refresh_git_status(&mut self) {
+        if self.git_rx.is_some() {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let mut command = Command::new("git");
+        command.arg("status").arg("--porcelain=v1");
+        self.git_rx = Some(spawn_output(project, command, |text| {
+            Ok(crate::gitparse::parse_status(&text))
+        }));
+    }
+
+    // --------------------------------------------------------- apk analyzer
+
+    /// Parse a picked APK/AAB/ZIP and open the analyzer.
+    pub fn load_apk(&mut self, path: &Path) {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                self.banner = Some(Banner::Error(format!(
+                    "Could not read {}: {e}",
+                    path.display()
+                )));
+                return;
+            }
+        };
+        match crate::apkentries::entries(&bytes) {
+            Ok(entries) => {
+                self.apk_entries = entries;
+                self.apk_path = Some(path.to_path_buf());
+                self.apk_analyzer_open = true;
+            }
+            Err(message) => self.banner = Some(Banner::Error(message)),
+        }
+    }
+
+    pub fn gradle_tasks_loading(&self) -> bool {
+        self.gradle_tasks_rx.is_some()
+    }
+
+    pub fn reload_gradle_tasks(&mut self) {
+        self.gradle_tasks_rx = None;
+        self.open_gradle_tasks();
+    }
+
+    // ------------------------------------------------------- device manager
+
+    /// Re-read SDK, devices and AVDs for the Device Manager.
+    pub fn refresh_device_manager(&mut self) {
+        self.device_manager_error = None;
+        match crate::sdk::discover(None) {
+            Ok(location) => {
+                self.sdk_location = Some(location);
+                self.sdk_error = None;
+            }
+            Err(message) => {
+                self.sdk_location = None;
+                self.sdk_error = Some(message);
+                return;
+            }
+        }
+        let sdk = self.sdk_location.clone().unwrap();
+        if let Some(adb) = sdk.adb.clone() {
+            match crate::adb::devices_long(&adb) {
+                Ok(output) => {
+                    self.device_infos = crate::devices::parse_devices(&output);
+                    self.devices = self
+                        .device_infos
+                        .iter()
+                        .map(|info| crate::adb::Device {
+                            serial: info.serial.clone(),
+                            state: match info.state {
+                                crate::devices::DeviceState::Online => "device",
+                                crate::devices::DeviceState::Unauthorized => "unauthorized",
+                                crate::devices::DeviceState::Offline => "offline",
+                                _ => "offline",
+                            }
+                            .to_string(),
+                        })
+                        .collect();
+                    self.devices_loaded = true;
+                    self.device_error = None;
+                }
+                Err(message) => self.device_error = Some(message),
+            }
+            // Resolve the AVD behind each emulator serial instead of assuming
+            // the first emulator is emulator-5554.
+            for index in 0..self.device_infos.len() {
+                if self.device_infos[index].kind != crate::devices::DeviceKind::Emulator {
+                    continue;
+                }
+                let serial = self.device_infos[index].serial.clone();
+                if let Ok(output) = crate::adb::avd_name(&adb, &serial) {
+                    self.device_infos[index].avd = crate::devices::avd_name_from_console(&output);
+                }
+            }
+        }
+        if let Some(emulator) = sdk.emulator.as_deref() {
+            match list_avds(emulator) {
+                Ok(names) => self.avd_names = names,
+                Err(message) => self.device_manager_error = Some(message),
+            }
+        }
+    }
+
+    /// Launch one AVD in an external emulator window.
+    pub fn launch_avd(&mut self, avd: &str) -> Result<(), String> {
+        if self.emulator_running(avd) {
+            return Err(format!("{avd} is already running"));
+        }
+        let sdk = self
+            .sdk_location
+            .as_ref()
+            .ok_or("No Android SDK configured")?;
+        let emulator = sdk
+            .emulator
+            .as_ref()
+            .ok_or("emulator.exe was not found in the SDK")?;
+        let args = crate::emulator::launch_args(avd, false);
+        let mut command = Command::new(emulator);
+        command
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // Hide the console; the emulator draws its own window.
+            command.creation_flags(0x0800_0000);
+        }
+        let child = command
+            .spawn()
+            .map_err(|e| format!("could not launch emulator: {e}"))?;
+        let mut launch = crate::emulator::EmulatorLaunch::new(avd);
+        launch.apply(crate::emulator::EmulatorEvent::ProcessStarted);
+        self.emulator_processes.push((launch, child));
+        Ok(())
+    }
+
+    /// Whether an AVD is running, launched here or already attached.
+    pub fn emulator_running(&self, avd: &str) -> bool {
+        self.emulator_processes
+            .iter()
+            .any(|(launch, _)| launch.avd == avd && launch.is_busy())
+            || self
+                .device_infos
+                .iter()
+                .any(|device| device.avd.as_deref() == Some(avd))
+    }
+
+    /// State of one AVD launch, if this session launched it.
+    pub fn emulator_state(&self, avd: &str) -> Option<crate::emulator::EmulatorState> {
+        self.emulator_processes
+            .iter()
+            .find(|(launch, _)| launch.avd == avd)
+            .map(|(launch, _)| launch.state)
+    }
+
+    /// Stop one emulator through its adb serial.
+    pub fn stop_avd(&mut self, avd: &str) -> Result<(), String> {
+        let serial = self
+            .device_infos
+            .iter()
+            .find(|device| {
+                device.avd.as_deref() == Some(avd)
+                    && device.kind == crate::devices::DeviceKind::Emulator
+            })
+            .map(|device| device.serial.clone())
+            .or_else(|| {
+                self.emulator_processes
+                    .iter()
+                    .find(|(launch, _)| launch.avd == avd)
+                    .and_then(|(launch, _)| launch.serial.clone())
+            })
+            .ok_or_else(|| format!("No running emulator for {avd}"))?;
+        let sdk = self
+            .sdk_location
+            .as_ref()
+            .ok_or("No Android SDK configured")?;
+        let adb = sdk.adb.as_ref().ok_or("adb.exe was not found in the SDK")?;
+        crate::adb::emu_kill(adb, &serial)?;
+        if let Some((launch, _)) = self
+            .emulator_processes
+            .iter_mut()
+            .find(|(launch, _)| launch.avd == avd)
+        {
+            launch.apply(crate::emulator::EmulatorEvent::StopRequested);
+        }
+        Ok(())
+    }
+
+    // ----------------------------------------------------------- wireless
+
+    pub fn open_wireless_pairing(&mut self) {
+        self.wireless_open = true;
+        self.wireless_state = crate::wireless::PairState::Idle;
+    }
+
+    /// Pair over Wi-Fi. The code goes to adb's stdin and is never logged.
+    pub fn pair_wireless(&mut self) -> Result<(), String> {
+        let port: u16 = self
+            .wireless_pair_port
+            .trim()
+            .parse()
+            .map_err(|_| "Pairing port must be a number.".to_string())?;
+        let input = crate::wireless::PairingInput {
+            host: self.wireless_host.trim().to_string(),
+            port,
+            code: self.wireless_code.trim().to_string(),
+        };
+        crate::wireless::validate_pairing(&input)?;
+        let adb = self.wireless_adb()?;
+        self.wireless_state = crate::wireless::PairState::Pairing;
+        let output = crate::adb::pair(&adb, &input.host, input.port, &input.code)?;
+        self.wireless_state = crate::wireless::parse_pair_output(&output);
+        Ok(())
+    }
+
+    /// Connect to the paired device on the connection port.
+    pub fn connect_wireless(&mut self) -> Result<(), String> {
+        let port: u16 = self
+            .wireless_connect_port
+            .trim()
+            .parse()
+            .map_err(|_| "Connection port must be a number.".to_string())?;
+        let host = self.wireless_host.trim().to_string();
+        crate::wireless::validate_connect(&host, port)?;
+        let adb = self.wireless_adb()?;
+        let output = crate::adb::connect(&adb, &format!("{host}:{port}"))?;
+        self.wireless_state = crate::wireless::parse_connect_output(&output);
+        Ok(())
+    }
+
+    fn wireless_adb(&self) -> Result<PathBuf, String> {
+        self.sdk_location
+            .as_ref()
+            .and_then(|sdk| sdk.adb.clone())
+            .or_else(|| crate::adb::locate(None).ok())
+            .ok_or_else(|| "adb.exe not found".to_string())
+    }
+
+    // ------------------------------------------------------------ avd wizard
+
+    /// Open the Create Virtual Device wizard with the installed images.
+    pub fn open_avd_wizard(&mut self) {
+        self.avd_wizard_error = None;
+        self.avd_wizard_images = self
+            .sdk_location
+            .as_ref()
+            .map(|sdk| crate::avd::system_images(&sdk.root))
+            .unwrap_or_default();
+        if self.avd_wizard_profiles.is_empty() {
+            self.avd_wizard_profiles =
+                crate::avd::parse_hardware_profiles(DEFAULT_HARDWARE_PROFILES);
+        }
+        self.avd_wizard_image = 0;
+        self.avd_wizard_profile = 0;
+        self.avd_wizard_open = true;
+    }
+
+    /// Write the new AVD from the wizard values. Never overwrites one.
+    pub fn create_avd(&mut self) -> Result<(), String> {
+        let name = self.avd_wizard_name.trim().to_string();
+        crate::avd::validate_name(&name)?;
+        crate::avd::validate_ram(self.avd_wizard_ram)?;
+        let image = self
+            .avd_wizard_images
+            .get(self.avd_wizard_image)
+            .cloned()
+            .ok_or_else(|| "Choose a system image.".to_string())?;
+        let profile = self
+            .avd_wizard_profiles
+            .get(self.avd_wizard_profile)
+            .cloned()
+            .ok_or_else(|| "Choose a hardware profile.".to_string())?;
+        let avd_dir = self.avd_home.join(format!("{name}.avd"));
+        let ini_path = self.avd_home.join(format!("{name}.ini"));
+        if avd_dir.exists() || ini_path.exists() {
+            return Err(format!("An AVD named {name} already exists."));
+        }
+        fs::create_dir_all(&avd_dir)
+            .map_err(|e| format!("Could not create {}: {e}", avd_dir.display()))?;
+        let config = crate::avd::config_ini(
+            &name,
+            &image,
+            self.avd_wizard_ram,
+            self.avd_wizard_cores,
+            &profile,
+        );
+        fs::write(avd_dir.join("config.ini"), config)
+            .map_err(|e| format!("Could not write config.ini: {e}"))?;
+        let ini = format!(
+            "avd.ini.encoding=UTF-8\npath={}\npath.rel=avd\\{name}.avd\ntarget={}\n",
+            avd_dir.display(),
+            image.api
+        );
+        fs::write(&ini_path, ini).map_err(|e| format!("Could not write {name}.ini: {e}"))?;
+        self.avd_wizard_open = false;
+        // Only re-read devices when an SDK session already exists; a headless
+        // test never touches the real one.
+        if self.sdk_location.is_some() {
+            self.refresh_device_manager();
+        }
+        Ok(())
+    }
+}
+
+/// AVD names installed in the SDK, from `emulator -list-avds`.
+fn list_avds(emulator: &Path) -> Result<Vec<String>, String> {
+    let output = Command::new(emulator)
+        .arg("-list-avds")
+        .output()
+        .map_err(|e| format!("could not run emulator: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "emulator -list-avds failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('[') && !line.contains("INFO"))
+        .map(str::to_string)
+        .collect())
+}
+
+/// A few built-in hardware profiles, in the emulator's devices XML shape.
+const DEFAULT_HARDWARE_PROFILES: &str = r#"<devices>
+  <device id="pixel_10a" name="Pixel 10a" width="1080" height="2424" density="420"></device>
+  <device id="medium_phone" name="Medium Phone"><skin width="1080" height="2400" density="420"></skin></device>
+  <device id="tablet" name="Tablet" width="1600" height="2560" density="320"></device>
+</devices>"#;
+
+/// Where AVDs live; `ANDROID_AVD_HOME` wins over the user default.
+fn avd_home() -> PathBuf {
+    std::env::var_os("ANDROID_AVD_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(|home| PathBuf::from(home).join(".android").join("avd"))
+        })
+        .unwrap_or_else(|| PathBuf::from(".android").join("avd"))
 }
 
 // ------------------------------------------------------------ local history
@@ -4203,6 +5958,43 @@ pub fn todo_items_in(path: &Path, text: &str) -> Vec<TodoItem> {
         });
     }
     items
+}
+
+/// Quote one value for a POSIX shell command line (adb shell runs one).
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// Run `command` in `directory` on a worker thread, then map its combined
+/// output text through `parse`. Used by the Gradle task list and the git status
+/// panel so the window never blocks on either tool.
+fn spawn_output<T: Send + 'static>(
+    directory: PathBuf,
+    mut command: Command,
+    parse: impl FnOnce(String) -> Result<T, String> + Send + 'static,
+) -> Receiver<Result<T, String>> {
+    let (tx, rx) = channel();
+    thread::spawn(move || {
+        let result = command
+            .current_dir(&directory)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("could not run command: {e}"))
+            .and_then(|output| {
+                let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+                text.push_str(&String::from_utf8_lossy(&output.stderr));
+                if output.status.success() {
+                    parse(text)
+                } else {
+                    Err(format!(
+                        "command failed: {}",
+                        text.lines().last().unwrap_or("unknown error")
+                    ))
+                }
+            });
+        let _ = tx.send(result);
+    });
+    rx
 }
 
 /// Pull `path/File.java:18:` style locations out of a build log line and resolve
@@ -4726,6 +6518,200 @@ val url = \"https://example.com/XXX\"
         studio.goto_line_query = "99".to_string();
         studio.apply_goto_line().unwrap();
         assert_eq!(studio.cursor.0, 3);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recent_locations_record_navigation() {
+        let root = scratch("recent");
+        let a = root.join("A.kt");
+        fs::write(&a, "one\ntwo\n").unwrap();
+        let b = root.join("B.kt");
+        fs::write(&b, "x\ny\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_at_line(&a, 2);
+        studio.open_at_line(&b, 1);
+        studio.open_at_line(&a, 2);
+        let entries = studio.recent_locations.entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0], (a.clone(), 2));
+        assert_eq!(entries[1], (b.clone(), 1));
+
+        studio.open_recent_location(1);
+        assert_eq!(studio.doc().unwrap().path, b);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn line_operations_edit_the_whole_document() {
+        let root = scratch("lineops");
+        let file = root.join("a.txt");
+        fs::write(&file, "b\na\nb\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.apply_line_operation(LineOperation::Sort);
+        assert_eq!(studio.doc().unwrap().text, "a\nb\nb\n");
+        studio.apply_line_operation(LineOperation::RemoveDuplicates);
+        assert_eq!(studio.doc().unwrap().text, "a\nb\n");
+        studio.apply_line_operation(LineOperation::ToggleLineEndings);
+        assert_eq!(studio.doc().unwrap().text, "a\r\nb\r\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replace_active_and_all_edit_the_buffer() {
+        let root = scratch("replace");
+        let file = root.join("a.txt");
+        fs::write(&file, "alpha beta alpha\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.find.open = true;
+        studio.find.query = "alpha".to_string();
+        studio.find.replace = "gamma".to_string();
+        studio.refresh_find();
+
+        assert!(studio.replace_active());
+        assert_eq!(studio.doc().unwrap().text, "gamma beta alpha\n");
+
+        let count = studio.replace_all_active();
+        assert_eq!(count, 1);
+        assert_eq!(studio.doc().unwrap().text, "gamma beta gamma\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn surround_wraps_the_caret_line() {
+        let root = scratch("surround");
+        let file = root.join("a.kt");
+        fs::write(&file, "val x = 1\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        // Select the whole line so the block template keeps it intact.
+        studio.doc_mut().unwrap().set_caret(9, 0);
+        let index = crate::surround::templates()
+            .iter()
+            .position(|template| template.label == "if")
+            .unwrap();
+        studio.apply_surround(index);
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("if"));
+        assert!(text.contains("val x = 1"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn class_search_indexes_project_declarations() {
+        let root = scratch("symbols");
+        let package = root.join("app/src/main/java/com/example");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("MainActivity.kt"),
+            "package com.example\n\nclass MainActivity {\n  fun onCreate() {}\n}\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_class_search();
+        let results = studio.class_search_results();
+        assert!(results
+            .iter()
+            .any(|declaration| declaration.name == "MainActivity"));
+        assert!(results.iter().any(|declaration| declaration.name == "onCreate"));
+
+        studio.class_search_query = "mainact".to_string();
+        let results = studio.class_search_results();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].name, "MainActivity");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn toggle_case_flips_the_whole_document() {
+        let root = scratch("casetoggle");
+        let file = root.join("a.txt");
+        fs::write(&file, "AbC").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.toggle_case_selection();
+        assert_eq!(studio.doc().unwrap().text, "aBc");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn properties_files_get_an_outline() {
+        let root = scratch("properties");
+        let file = root.join("gradle.properties");
+        fs::write(
+            &file,
+            "# comment\norg.gradle.jvmargs=-Xmx2g\nandroid.useAndroidX=true\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let labels: Vec<String> = studio
+            .structure()
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert_eq!(labels, vec!["org.gradle.jvmargs", "android.useAndroidX"]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn qr_pairing_generates_a_square_matrix_and_service() {
+        let root = scratch("qr");
+        let mut studio = studio_for(&root);
+        studio.start_qr_pairing().unwrap();
+        let modules = studio.qr_modules.as_ref().unwrap();
+        assert!(!modules.is_empty());
+        assert!(modules.iter().all(|row| row.len() == modules.len()));
+        assert!(studio.qr_service.starts_with("adb-"));
+        assert_eq!(studio.qr_password.len(), 32);
+        assert!(!studio.qr_ready);
+        assert!(studio.pair_with_qr().is_err());
+
+        let first = studio.qr_password.clone();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        studio.start_qr_pairing().unwrap();
+        assert_ne!(first, studio.qr_password);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn avd_wizard_creates_and_refuses_duplicates() {
+        let root = scratch("avdhome");
+        let mut studio = studio_for(&root);
+        studio.avd_home = root.clone();
+        studio.avd_wizard_images = vec![crate::avd::SystemImage {
+            api: "android-37.0".to_string(),
+            variant: "google_apis_playstore".to_string(),
+            abi: "x86_64".to_string(),
+            path: root.join("system-images"),
+        }];
+        studio.avd_wizard_profiles =
+            crate::avd::parse_hardware_profiles(DEFAULT_HARDWARE_PROFILES);
+        studio.avd_wizard_name = "Test_AVD".to_string();
+        studio.avd_wizard_ram = 1024;
+
+        studio.create_avd().unwrap();
+        assert!(root.join("Test_AVD.avd").join("config.ini").is_file());
+        assert!(root.join("Test_AVD.ini").is_file());
+        assert!(studio.create_avd().is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

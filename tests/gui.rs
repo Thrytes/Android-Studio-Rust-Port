@@ -370,7 +370,7 @@ fn editor_shows_a_line_number_gutter() {
         "status bar cursor position missing"
     );
     assert!(
-        h.query_by_label("UTF-8").is_some() && h.query_by_label("Spaces: 4").is_some(),
+        h.query_by_label("UTF-8").is_some() && h.query_by_label("Spaces: 2").is_some(),
         "status bar file details missing"
     );
 
