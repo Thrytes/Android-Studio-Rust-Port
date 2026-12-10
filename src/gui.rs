@@ -143,6 +143,12 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     device_manager_dialog(ui, studio);
     wireless_pairing_dialog(ui, studio);
     avd_wizard_dialog(ui, studio);
+    convert_dialog(ui, studio);
+    live_templates_dialog(ui, studio);
+    blame_dialog(ui, studio);
+    emoji_dialog(ui, studio);
+    coverage_dialog(ui, studio);
+    line_filter_dialog(ui, studio);
     pending_dialog(ui, studio);
     save_conflict_dialog(ui, studio);
     goto_file_dialog(ui, studio);
@@ -323,6 +329,20 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.load_apk(&path);
         }
     }
+    // Coverage: pick a JaCoCo XML report.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::F11,
+        )
+    }) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("JaCoCo report", &["xml"])
+            .pick_file()
+        {
+            studio.load_coverage(&path);
+        }
+    }
     if ctx.input_mut(|i| {
         i.consume_key(
             egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
@@ -330,6 +350,66 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         )
     }) {
         studio.toggle_case_selection();
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::J)) {
+        studio.templates_open = true;
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::C,
+        )
+    }) {
+        studio.convert_open = true;
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::Insert,
+        )
+    }) {
+        if let Err(message) = studio.new_scratch_file("kt") {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::B,
+        )
+    }) {
+        studio.open_blame();
+    }
+    // Copy the caret's file:line:column reference.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::C,
+        )
+    }) {
+        if let Some(doc) = studio.doc() {
+            let reference =
+                crate::pathactions::file_reference(&doc.path, studio.cursor.0, studio.cursor.1);
+            ctx.copy_text(reference);
+        }
+    }
+    // Reveal the active file in the OS file manager.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::X,
+        )
+    }) {
+        if let Some(path) = studio.doc().map(|doc| doc.path.clone()) {
+            let (program, args) = crate::pathactions::explorer_command(&path);
+            let _ = std::process::Command::new(program).args(args).spawn();
+        }
     }
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -479,6 +559,16 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
         studio.request_close_tab(studio.active_tab);
     }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::T,
+        )
+    }) {
+        if let Err(message) = studio.reopen_closed_tab() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num1)) {
         studio.toggle_project();
     }
@@ -512,8 +602,62 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Minus)) {
         ctx.set_zoom_factor((ctx.zoom_factor() - 0.1).max(0.5));
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Num0)) {
-        ctx.set_zoom_factor(1.0);
+    const DIGITS: [egui::Key; 10] = [
+        egui::Key::Num0,
+        egui::Key::Num1,
+        egui::Key::Num2,
+        egui::Key::Num3,
+        egui::Key::Num4,
+        egui::Key::Num5,
+        egui::Key::Num6,
+        egui::Key::Num7,
+        egui::Key::Num8,
+        egui::Key::Num9,
+    ];
+    for (slot, key) in DIGITS.iter().enumerate() {
+        if ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT), *key)
+        }) {
+            if let Some(path) = studio.doc().map(|doc| doc.path.clone()) {
+                let line = studio.cursor.0;
+                studio.toggle_numbered_bookmark(slot as u8, &path, line);
+            }
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, *key)) {
+            studio.goto_numbered_bookmark(slot as u8);
+        }
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::E,
+        )
+    }) {
+        studio.emojis_open = true;
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::L,
+        )
+    }) {
+        studio.line_filter_open = true;
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::M,
+        )
+    }) {
+        if let Err(message) = studio.export_markdown_html() {
+            studio.banner = Some(Banner::Error(message));
+        }
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         if studio.find_in_files.open {
@@ -541,7 +685,11 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.diff_view = None;
         studio.class_search_open = false;
         studio.markdown_preview_open = false;
+        studio.blame_open = false;
+        studio.emojis_open = false;
+        studio.coverage_open = false;
         studio.settings_open = false;
+        studio.line_filter_open = false;
         studio.clipboard_open = false;
         studio.gradle_tasks_open = false;
         studio.apk_analyzer_open = false;
@@ -811,6 +959,16 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
                 if running {
                     ui.spinner();
+                }
+                if ui
+                    .add_enabled(!running, egui::Button::new(RichText::new("Debug").size(12.0)))
+                    .on_hover_text("Attach the Java debugger to the running app (JDWP)")
+                    .clicked()
+                {
+                    match studio.start_debug() {
+                        Ok(message) => studio.banner = Some(Banner::Info(message)),
+                        Err(message) => studio.banner = Some(Banner::Error(message)),
+                    }
                 }
 
                 ui.separator();
@@ -1853,6 +2011,18 @@ fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
             response.request_focus();
             studio.terminal_focus = false;
         }
+        if response.has_focus() {
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                let recalled = studio.terminal_history.previous().map(str::to_string);
+                if let Some(entry) = recalled {
+                    studio.terminal_input = entry;
+                }
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                let recalled = studio.terminal_history.next().map(str::to_string);
+                studio.terminal_input = recalled.unwrap_or_default();
+            }
+        }
         let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui.button("Run").clicked() || enter {
             if let Err(message) = studio.send_terminal_line() {
@@ -2235,6 +2405,31 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                             .color(MUTED),
                     );
                     if let Some(doc) = studio.doc() {
+                        let selection = if doc.caret != doc.anchor {
+                            Some((doc.caret.min(doc.anchor), doc.caret.max(doc.anchor)))
+                        } else {
+                            None
+                        };
+                        let stats = crate::wordstats::stats(&doc.text, selection);
+                        let label = if stats.selected_chars > 0 {
+                            format!("{} selected", stats.selected_chars)
+                        } else {
+                            format!("{} words, {} chars", stats.words, stats.chars)
+                        };
+                        ui.label(RichText::new(label).size(10.5).color(MUTED));
+                        if doc.text.len() < 200_000 {
+                            let hits =
+                                crate::selectionhighlight::highlight_for(&doc.text, doc.caret);
+                            if hits.len() > 1 {
+                                ui.label(
+                                    RichText::new(format!("{} occurrences", hits.len()))
+                                        .size(10.5)
+                                        .color(MUTED),
+                                );
+                            }
+                        }
+                    }
+                    if let Some(doc) = studio.doc() {
                         let diagnostics = studio.lsp_diagnostics(&doc.path);
                         if !diagnostics.is_empty() {
                             let errors = diagnostics
@@ -2261,7 +2456,11 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     if let Some(doc) = studio.doc() {
                         let facts = crate::filefacts::detect(&doc.text);
-                        ui.label(RichText::new("UTF-8").size(10.5).color(MUTED));
+                        ui.label(
+                            RichText::new(crate::encoding::label(doc.encoding))
+                                .size(10.5)
+                                .color(MUTED),
+                        );
                         ui.label(
                             RichText::new(format!("{}: {}", facts.indent, facts.indent_size))
                                 .size(10.5)
@@ -2388,7 +2587,25 @@ fn editor_area(ui: &mut egui::Ui, studio: &mut Studio) {
                 return;
             }
 
-            editor_body(ui, studio);
+            let layout_xml = studio
+                .doc()
+                .map(|doc| doc.extension() == "xml")
+                .unwrap_or(false);
+            if layout_xml {
+                layout_mode_bar(ui, studio);
+                match studio.layout_mode {
+                    crate::studio::LayoutMode::Code => editor_body(ui, studio),
+                    crate::studio::LayoutMode::Split => {
+                        ui.columns(2, |columns| {
+                            editor_body(&mut columns[0], studio);
+                            design_panel(&mut columns[1], studio);
+                        });
+                    }
+                    crate::studio::LayoutMode::Design => design_panel(ui, studio),
+                }
+            } else {
+                editor_body(ui, studio);
+            }
         });
 }
 
@@ -3007,7 +3224,7 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
             .unwrap_or(1);
         lines.to_string().len().max(2)
     };
-    let gutter_width = 14.0 + digits as f32 * 7.5;
+    let gutter_width = 14.0 + digits as f32 * 7.5 + 12.0;
     let active_path = studio.doc().map(|doc| doc.path.clone()).unwrap_or_default();
 
     // Diagnostic ranges as char offsets, for underlines under the text. LSP
@@ -3028,6 +3245,21 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                 })
                 .collect()
         })
+        .unwrap_or_default();
+
+    // Matching bracket under the caret, highlighted with the same painter.
+    let bracket_marks: Vec<usize> = studio
+        .doc()
+        .and_then(|doc| {
+            crate::bracketmatch::matching_bracket(&doc.text, doc.caret)
+                .map(|target| vec![doc.caret, target])
+        })
+        .unwrap_or_default();
+
+    // Breakpoints for the active file, for the gutter dots.
+    let breakpoints: Vec<usize> = studio
+        .doc()
+        .map(|doc| studio.breakpoints_for(&doc.path))
         .unwrap_or_default();
 
     egui::ScrollArea::both()
@@ -3063,6 +3295,33 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                 crate::lsp::worst_per_line(&studio.lsp_diagnostics(&doc.path))
                             })
                             .unwrap_or_default();
+                        // Android Studio shows a colour swatch next to colour
+                        // literals in the gutter.
+                        let color_swatches: std::collections::HashMap<usize, egui::Color32> =
+                            studio
+                                .doc()
+                                .map(|doc| {
+                                    doc.text
+                                        .lines()
+                                        .enumerate()
+                                        .filter_map(|(index, line)| {
+                                            crate::colormarker::colors(line).first().map(
+                                                |span| {
+                                                    (
+                                                        index,
+                                                        egui::Color32::from_rgba_unmultiplied(
+                                                            span.rgba.0,
+                                                            span.rgba.1,
+                                                            span.rgba.2,
+                                                            span.rgba.3,
+                                                        ),
+                                                    )
+                                                },
+                                            )
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for line in 1..=line_count {
                             let color = diagnostic_lines
@@ -3074,15 +3333,29 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                     crate::lsp::Severity::Hint => GUTTER,
                                 })
                                 .unwrap_or(GUTTER);
-                            ui.add_sized(
-                                egui::vec2(gutter_width - 6.0, row_height),
-                                egui::Label::new(
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                if let Some(swatch) = color_swatches.get(&(line - 1)) {
+                                    ui.label(RichText::new("  ").background_color(*swatch));
+                                }
+                                let has_breakpoint = breakpoints.contains(&line);
+                                let (dot, response) = ui.allocate_exact_size(
+                                    egui::vec2(10.0, row_height),
+                                    egui::Sense::click(),
+                                );
+                                if has_breakpoint {
+                                    ui.painter().circle_filled(dot.center(), 4.0, ERROR);
+                                }
+                                if response.clicked() {
+                                    studio.toggle_breakpoint_at_line(line);
+                                }
+                                ui.label(
                                     RichText::new(line.to_string())
                                         .monospace()
                                         .size(editor_font)
                                         .color(color),
-                                ),
-                            );
+                                );
+                            });
                         }
                     },
                 );
@@ -3131,6 +3404,16 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                             *start,
                             *end,
                             *severity,
+                        );
+                    }
+                    for mark in &bracket_marks {
+                        paint_underline(
+                            ui,
+                            &output.galley,
+                            output.galley_pos,
+                            *mark,
+                            *mark + 1,
+                            crate::lsp::Severity::Info,
                         );
                     }
 
@@ -4224,6 +4507,14 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 &mut studio.editor_settings.soft_wrap,
                 RichText::new("Soft wrap").size(11.5),
             );
+            ui.checkbox(
+                &mut studio.save_actions.trim_trailing_whitespace,
+                RichText::new("Trim trailing whitespace on save").size(11.5),
+            );
+            ui.checkbox(
+                &mut studio.save_actions.ensure_final_newline,
+                RichText::new("Ensure final newline on save").size(11.5),
+            );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("Apply").clicked() {
@@ -4957,6 +5248,497 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Convert the selection (or the whole file) with one text transformation.
+fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.convert_open {
+        return;
+    }
+    use crate::textconvert::Conversion;
+    let conversions = [
+        Conversion::Base64Encode,
+        Conversion::Base64Decode,
+        Conversion::UrlEncode,
+        Conversion::UrlDecode,
+        Conversion::HexEncode,
+        Conversion::HexDecode,
+        Conversion::JsonEscape,
+        Conversion::JsonUnescape,
+    ];
+    let mut open = true;
+    let mut chosen = None;
+    egui::Window::new("Convert")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(320.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Applies to the selection, or to the whole file")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            for conversion in conversions {
+                if ui.selectable_label(false, conversion.label()).clicked() {
+                    chosen = Some(conversion);
+                }
+            }
+        });
+    if let Some(conversion) = chosen {
+        match studio.convert_selection(conversion) {
+            Ok(()) => studio.convert_open = false,
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
+    if !open {
+        studio.convert_open = false;
+    }
+}
+
+/// Insert Live Template (Ctrl+J): filter the template table and insert.
+fn live_templates_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.templates_open {
+        return;
+    }
+    let mut open = true;
+    let mut chosen: Option<&'static str> = None;
+    egui::Window::new("Insert Live Template")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.templates_query)
+                    .id(ui.make_persistent_id("live-template-field"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Template prefix"),
+            );
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let matches = crate::livetemplates::matching(&studio.templates_query);
+                    if matches.is_empty() {
+                        ui.label(
+                            RichText::new("No matching template")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                    for template in matches {
+                        let label =
+                            format!("{}  -  {}", template.abbrev, template.description);
+                        if ui.selectable_label(false, label).clicked() {
+                            chosen = Some(template.abbrev);
+                        }
+                    }
+                });
+        });
+    if let Some(abbrev) = chosen {
+        if let Some(index) = crate::livetemplates::templates()
+            .iter()
+            .position(|template| template.abbrev == abbrev)
+        {
+            studio.insert_live_template(index);
+        }
+    }
+    if !open {
+        studio.templates_open = false;
+    }
+}
+
+/// Git Blame (Ctrl+Alt+B): per-line author and commit summary.
+fn blame_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.blame_open {
+        return;
+    }
+    let mut open = true;
+    let lines = studio.blame_lines.clone();
+    egui::Window::new("Git Blame")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(420.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if lines.is_empty() {
+                        ui.label(
+                            RichText::new("No blame yet (is this a git repository?)")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                    for line in &lines {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{:>4}", line.line))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(MUTED),
+                            );
+                            ui.label(RichText::new(&line.author).size(11.0).color(TEXT));
+                            ui.label(
+                                RichText::new(&line.summary).size(10.5).color(MUTED),
+                            );
+                        });
+                    }
+                });
+        });
+    if !open {
+        studio.blame_open = false;
+    }
+}
+
+/// Emoji picker (Ctrl+Alt+Shift+E): search by name, click to insert.
+fn emoji_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.emojis_open {
+        return;
+    }
+    let mut open = true;
+    let mut chosen: Option<&'static str> = None;
+    egui::Window::new("Emoji")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(420.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.emoji_query)
+                    .id(ui.make_persistent_id("emoji-field"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Search emoji"),
+            );
+            ui.separator();
+            let matches = crate::emojipicker::matching(&studio.emoji_query);
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for emoji in matches {
+                            if ui
+                                .button(RichText::new(emoji.glyph).size(18.0))
+                                .on_hover_text(emoji.name)
+                                .clicked()
+                            {
+                                chosen = Some(emoji.glyph);
+                            }
+                        }
+                    });
+                });
+        });
+    if let Some(glyph) = chosen {
+        studio.insert_emoji(glyph);
+    }
+    if !open {
+        studio.emojis_open = false;
+    }
+}
+
+/// Coverage results (Ctrl+Alt+F11): JaCoCo line coverage per class.
+fn coverage_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.coverage_open {
+        return;
+    }
+    let Some(report) = studio.coverage_report.clone() else {
+        return;
+    };
+    let mut open = true;
+    egui::Window::new(format!("Coverage - {}", studio.coverage_title))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            let total = crate::coverage::percent(&report.line);
+            ui.label(
+                RichText::new(format!(
+                    "Line coverage {total:.1}%  ({} covered, {} missed)",
+                    report.line.covered, report.line.missed
+                ))
+                .size(11.5)
+                .color(BRIGHT),
+            );
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(400.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for class in &report.classes {
+                        let percent = crate::coverage::percent(&class.line);
+                        let color = if percent >= 80.0 {
+                            RUN_GREEN
+                        } else if percent >= 50.0 {
+                            WARNING
+                        } else {
+                            ERROR
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{percent:>5.1}%"))
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(color),
+                            );
+                            ui.label(
+                                RichText::new(&class.name).monospace().size(11.0).color(TEXT),
+                            );
+                        });
+                    }
+                });
+        });
+    if !open {
+        studio.coverage_open = false;
+    }
+}
+
+/// Filter Lines (Ctrl+Alt+Shift+L): keep or remove lines matching a query.
+fn line_filter_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.line_filter_open {
+        return;
+    }
+    let mut open = true;
+    let mut keep = false;
+    let mut remove = false;
+    egui::Window::new("Filter Lines")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(380.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Applies to the selection, or the whole file")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut studio.line_filter_query)
+                    .id(ui.make_persistent_id("line-filter-field"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Text to match"),
+            );
+            let enter =
+                response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if ui.button("Keep matching").clicked() || enter {
+                    keep = true;
+                }
+                if ui.button("Remove matching").clicked() {
+                    remove = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    studio.line_filter_open = false;
+                }
+            });
+        });
+    if keep {
+        studio.filter_lines(true);
+    }
+    if remove {
+        studio.filter_lines(false);
+    }
+    if !open {
+        studio.line_filter_open = false;
+    }
+}
+
+/// Code / Split / Design switch for XML layout files.
+fn layout_mode_bar(ui: &mut egui::Ui, studio: &mut Studio) {
+    ui.horizontal(|ui| {
+        for (mode, label) in [
+            (crate::studio::LayoutMode::Code, "Code"),
+            (crate::studio::LayoutMode::Split, "Split"),
+            (crate::studio::LayoutMode::Design, "Design"),
+        ] {
+            if ui
+                .selectable_label(studio.layout_mode == mode, RichText::new(label).size(11.0))
+                .clicked()
+            {
+                studio.layout_mode = mode;
+            }
+        }
+        ui.separator();
+        ui.label(RichText::new("Layout editor").size(10.0).color(MUTED));
+    });
+    ui.separator();
+}
+
+fn flatten_view(
+    node: &crate::layout_preview::ViewNode,
+    depth: usize,
+    out: &mut Vec<(String, usize)>,
+) {
+    let label = match &node.id {
+        Some(id) => format!("{}#{}", node.tag, id),
+        None => node.tag.clone(),
+    };
+    out.push((label, depth));
+    for child in &node.children {
+        flatten_view(child, depth + 1, out);
+    }
+}
+
+/// Design mode: component tree, clickable preview and the attribute panel.
+/// All three share one selection through `layout_editor`.
+fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
+    let Some(text) = studio.doc().map(|doc| doc.text.clone()) else {
+        return;
+    };
+    studio.refresh_layout_elements();
+    if studio.layout_editor.elements().is_empty() {
+        ui.label(
+            RichText::new("No XML elements found")
+                .size(11.0)
+                .color(MUTED),
+        );
+        return;
+    }
+
+    let root = crate::layout_preview::parse_layout(&text);
+    let mut flat: Vec<(String, usize)> = Vec::new();
+    flatten_view(&root, 0, &mut flat);
+    let selected = studio.layout_editor.selected_index();
+
+    ui.label(RichText::new("Component tree").strong().size(11.5));
+    let mut choose: Option<usize> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("layout-tree")
+        .max_height(150.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for (index, (label, depth)) in flat.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add_space(*depth as f32 * 10.0);
+                    if ui
+                        .selectable_label(selected == Some(index), label)
+                        .clicked()
+                    {
+                        choose = Some(index);
+                    }
+                });
+            }
+        });
+
+    ui.separator();
+    let placed = crate::layout_preview::layout(&root, 360, 640);
+    let scale = (ui.available_width() / 360.0f32).min(200.0 / 640.0).max(0.05);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(360.0 * scale, 640.0 * scale),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, Color32::from_rgb(0x1E, 0x1E, 0x1E));
+    let mut preview_choice: Option<usize> = None;
+    for (index, item) in placed.iter().enumerate() {
+        let min = rect.min + egui::vec2(item.rect.x as f32 * scale, item.rect.y as f32 * scale);
+        let box_rect = egui::Rect::from_min_size(
+            min,
+            egui::vec2(item.rect.width as f32 * scale, item.rect.height as f32 * scale),
+        );
+        let is_selected = selected == Some(index);
+        painter.rect_stroke(
+            box_rect,
+            2.0,
+            egui::Stroke::new(
+                if is_selected { 2.0 } else { 1.0 },
+                if is_selected { WARNING } else { ACCENT },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            box_rect.min + egui::vec2(2.0, 1.0),
+            egui::Align2::LEFT_TOP,
+            &item.label,
+            egui::FontId::monospace(8.0),
+            TEXT,
+        );
+        let response = ui.interact(
+            box_rect,
+            egui::Id::unique(("layout-box", index)),
+            egui::Sense::click(),
+        );
+        if response.clicked() {
+            preview_choice = Some(index);
+        }
+    }
+
+    ui.separator();
+    ui.label(RichText::new("Attributes").strong().size(11.5));
+    if studio.layout_editor.selected().is_none() {
+        ui.label(RichText::new("Select a component").size(10.5).color(MUTED));
+    } else {
+        let tag = studio
+            .layout_editor
+            .selected()
+            .map(|element| element.tag.clone())
+            .unwrap_or_default();
+        ui.label(RichText::new(format!("Selected: {tag}")).size(10.0).color(MUTED));
+        // Resolved value of a string reference while the reference is kept.
+        let resolved_text: Option<String> = {
+            let reference = studio.layout_attr_text.clone();
+            let name = reference.strip_prefix("@string/").map(str::to_string);
+            match (name, studio.active_variant().cloned(), &studio.sync) {
+                (Some(name), Some(variant), crate::studio::SyncState::Ready { model, .. }) => {
+                    let model = model.clone();
+                    let resolution = crate::resources::resolve_string(&model, &variant, &name);
+                    if matches!(&resolution, crate::resources::Resolution::Found(_)) {
+                        Some(resolution.summary(&name))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        };
+        let properties = crate::layout_props::editable_for(&tag);
+        let mut apply: Option<(&'static str, String)> = None;
+        for property in properties {
+            let buffer = match property.name {
+                "android:text" => &mut studio.layout_attr_text,
+                "android:padding" => &mut studio.layout_attr_padding,
+                "android:orientation" => &mut studio.layout_attr_orientation,
+                _ => continue,
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(property.label).size(10.5).color(MUTED));
+                let response = ui.add(egui::TextEdit::singleline(buffer).desired_width(120.0));
+                let enter =
+                    response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.small_button("Apply").clicked() || enter {
+                    apply = Some((property.name, buffer.clone()));
+                }
+            });
+            if property.name == "android:text" {
+                if let Some(resolved) = resolved_text.as_ref() {
+                    ui.label(RichText::new(format!("= {resolved}")).size(9.5).color(MUTED));
+                }
+            }
+        }
+        if let Some((name, value)) = apply {
+            if let Err(message) = studio.apply_layout_attribute(name, &value) {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+    }
+
+    if let Some(index) = choose {
+        studio.select_layout_element(index);
+    }
+    if let Some(index) = preview_choice {
+        studio.select_layout_element(index);
+    }
+}
+
 fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.edit_configs_open {
         return;
@@ -5668,6 +6450,19 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .on_hover_text("Match case")
                     .changed()
                 {
+                    query_changed = true;
+                }
+            });
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Mask").size(11.0).color(MUTED));
+                let response = ui.add_sized(
+                    [(ui.available_width() - 12.0).max(120.0), 20.0],
+                    egui::TextEdit::singleline(&mut studio.find_in_files.masks)
+                        .id(ui.make_persistent_id("find-in-files-masks"))
+                        .hint_text("*.kt,*.java  !build/**"),
+                );
+                if response.changed() {
                     query_changed = true;
                 }
             });

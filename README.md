@@ -82,6 +82,8 @@ cargo test --test gui_real_run  -- --ignored --nocapture
 | `fixtures/demo-app` | Two-flavor Android fixture app (Free/Pro) with distinct application IDs and labels. |
 | `fixtures/modules-app`, `fixtures/variants-app` | Multi-module and variant-resolution fixtures. |
 | `docs/re/` | Day-by-day reverse-engineering and implementation notes with screenshots. |
+| `FEATURES.md` | Everything ported so far, by area, with status. |
+| `DEVELOPING.md` | Contributor guide: setup, architecture, conventions, workflow. |
 
 ## Repository and pushing
 

@@ -75,6 +75,9 @@ fn mobile_configs() -> Vec<RunConfig> {
 fn harness(project: &Path) -> Harness<'static, StudioApp> {
     let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
     studio.restore_session = false;
+    // Save actions are a user preference; these tests assert exact file
+    // contents, so keep the no-op default here (the model tests cover them).
+    studio.save_actions.ensure_final_newline = false;
     studio.load_project(project);
     harness_for(studio)
 }
@@ -1367,8 +1370,13 @@ fn find_in_files_groups_results_and_enter_opens_the_exact_match() {
     );
     assert!(h.query_by_label("Find in Files").is_some());
 
-    h.get_by_role(egui::accesskit::Role::TextInput)
-        .set_text_value_accesskit("needle");
+    {
+        let field = h
+            .get_all_by_role(egui::accesskit::Role::TextInput)
+            .next()
+            .expect("find query field");
+        field.set_text_value_accesskit("needle");
+    }
     h.run();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while h.state().studio.find_in_files.searching

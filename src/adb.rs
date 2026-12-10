@@ -154,6 +154,39 @@ pub fn emu_kill(adb: &Path, serial: &str) -> Result<String, String> {
     Ok(text(&output))
 }
 
+/// PID of one package on the device, when it is running.
+pub fn pid_of(adb: &Path, serial: &str, package: &str) -> Result<Option<u32>, String> {
+    let output = run(adb, &["-s", serial, "shell", "pidof", package])?;
+    Ok(text(&output)
+        .split_whitespace()
+        .next()
+        .and_then(|pid| pid.parse().ok()))
+}
+
+/// Forward a local TCP port to a device endpoint (e.g. `jdwp:<pid>`).
+pub fn forward(adb: &Path, serial: &str, local: u16, remote: &str) -> Result<(), String> {
+    let output = run(
+        adb,
+        &["-s", serial, "forward", &format!("tcp:{local}"), remote],
+    )?;
+    if !output.status.success() {
+        return Err(format!("adb forward failed: {}", text(&output).trim()));
+    }
+    Ok(())
+}
+
+/// Drop a forward created by [`forward`].
+pub fn forward_remove(adb: &Path, serial: &str, local: u16) -> Result<(), String> {
+    let output = run(adb, &["-s", serial, "forward", "--remove", &format!("tcp:{local}")])?;
+    if !output.status.success() {
+        return Err(format!(
+            "adb forward --remove failed: {}",
+            text(&output).trim()
+        ));
+    }
+    Ok(())
+}
+
 /// Find `adb.exe`: explicit flag, then the SDK environment, then the usual SDK
 /// locations, then `PATH`.
 pub fn locate(explicit: Option<&Path>) -> Result<PathBuf, String> {

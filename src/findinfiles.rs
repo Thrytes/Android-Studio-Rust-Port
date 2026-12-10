@@ -52,6 +52,8 @@ pub struct FindInFilesState {
     pub open: bool,
     pub query: String,
     pub case_sensitive: bool,
+    /// Include/exclude masks, e.g. `*.kt,*.java !build/**`.
+    pub masks: String,
     pub results: Vec<FileMatches>,
     /// Flat index across all files, in display order.
     pub selected: usize,
@@ -67,6 +69,7 @@ impl Default for FindInFilesState {
             open: false,
             query: String::new(),
             case_sensitive: false,
+            masks: String::new(),
             results: Vec::new(),
             selected: 0,
             focus: false,

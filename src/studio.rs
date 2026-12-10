@@ -362,6 +362,8 @@ impl std::error::Error for SaveError {}
 pub struct Document {
     pub path: PathBuf,
     pub text: String,
+    /// Encoding the file was read with; saves use the same one.
+    pub encoding: crate::encoding::Encoding,
     /// Exact bytes of the version last read or written successfully. Undo/redo
     /// cleanliness and conflict detection both compare against this one truth.
     saved_text: String,
@@ -377,9 +379,12 @@ pub struct Document {
 
 impl Document {
     pub fn open(path: &Path) -> std::io::Result<Self> {
-        let text = fs::read_to_string(path)?;
+        let bytes = fs::read(path)?;
+        let decoded = crate::encoding::decode(&bytes);
+        let text = decoded.text;
         Ok(Self {
             path: path.to_path_buf(),
+            encoding: decoded.encoding,
             saved_text: text.clone(),
             mirror: text.clone(),
             text,
@@ -401,7 +406,8 @@ impl Document {
     /// replaced; the caller must resolve the conflict explicitly.
     pub fn save(&mut self) -> Result<(), SaveError> {
         self.ensure_unchanged_on_disk()?;
-        write_atomically(&self.path, self.text.as_bytes()).map_err(SaveError::Io)?;
+        let bytes = crate::encoding::encode(&self.text, self.encoding);
+        write_atomically(&self.path, &bytes).map_err(SaveError::Io)?;
         self.mark_saved();
         Ok(())
     }
@@ -409,7 +415,8 @@ impl Document {
     /// Write this buffer even though the disk changed (the user chose
     /// "Overwrite disk" after a conflict).
     pub fn overwrite_disk(&mut self) -> std::io::Result<()> {
-        write_atomically(&self.path, self.text.as_bytes())?;
+        let bytes = crate::encoding::encode(&self.text, self.encoding);
+        write_atomically(&self.path, &bytes)?;
         self.mark_saved();
         Ok(())
     }
@@ -419,7 +426,9 @@ impl Document {
     /// that was discarded can still be recovered.
     pub fn reload_from_disk(&mut self) -> std::io::Result<()> {
         let bytes = fs::read(&self.path)?;
-        let disk = String::from_utf8_lossy(&bytes).into_owned();
+        let decoded = crate::encoding::decode(&bytes);
+        let disk = decoded.text;
+        self.encoding = decoded.encoding;
         if disk != self.text {
             let before = self.caret_state();
             let old = self.text.clone();
@@ -443,7 +452,7 @@ impl Document {
 
     fn ensure_unchanged_on_disk(&self) -> Result<(), SaveError> {
         match fs::read(&self.path) {
-            Ok(disk) if disk == self.saved_text.as_bytes() => Ok(()),
+            Ok(disk) if disk == crate::encoding::encode(&self.saved_text, self.encoding) => Ok(()),
             // A missing file counts as a change too: recreating it blindly
             // could overwrite something a Git operation is about to restore.
             Ok(_) => Err(SaveError::Conflict),
@@ -953,6 +962,15 @@ pub enum LineOperation {
     RemoveDuplicates,
     TrimWhitespace,
     ToggleLineEndings,
+}
+
+/// How the layout editor shows an XML layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LayoutMode {
+    #[default]
+    Code,
+    Split,
+    Design,
 }
 
 /// A line the developer marked with F11.
@@ -1528,13 +1546,30 @@ pub struct Studio {
     pub goto_line_open: bool,
     pub goto_line_query: String,
     pub goto_line_focus: bool,
+    /// Convert-selection dialog.
+    pub convert_open: bool,
+    /// Emoji picker.
+    pub emojis_open: bool,
+    pub emoji_query: String,
+    /// Filter Lines dialog.
+    pub line_filter_open: bool,
+    pub line_filter_query: String,
+    /// Live template chooser (Ctrl+J).
+    pub templates_open: bool,
+    pub templates_query: String,
     /// Interactive terminal in the Build window.
     pub terminal: Option<crate::terminal::Terminal>,
     pub terminal_input: String,
     pub terminal_focus: bool,
+    /// Up/Down recall of commands typed in the Terminal tab.
+    pub terminal_history: crate::terminalhistory::TerminalHistory,
     /// Recently visited file/line pairs (Ctrl+Shift+E).
     pub recent_locations: crate::recent_locations::RecentLocations,
     pub recent_locations_open: bool,
+    /// Tabs closed this session, for Ctrl+Shift+T.
+    closed_tabs: crate::reopen::ClosedTabs,
+    /// Numbered bookmarks (Ctrl+Shift+digit sets, Ctrl+digit jumps).
+    numbered_bookmarks: crate::numberedbookmarks::NumberedBookmarks,
     /// New File (Alt+Insert) and delete (Alt+Delete) dialogs.
     pub new_file_open: bool,
     pub new_file_query: String,
@@ -1551,6 +1586,28 @@ pub struct Studio {
     pub class_search_open: bool,
     pub class_search_query: String,
     pub class_search_focus: bool,
+    /// Cleanup applied when saving.
+    pub save_actions: crate::saveactions::SaveActions,
+    /// Scratch files live outside the project.
+    scratch: crate::scratch::Scratch,
+    scratch_dir: PathBuf,
+    /// Git blame for the active file.
+    pub blame_lines: Vec<crate::gitblame::BlameLine>,
+    pub blame_open: bool,
+    blame_rx: Option<Receiver<Result<String, String>>>,
+    /// JaCoCo coverage report window.
+    pub coverage_open: bool,
+    pub coverage_title: String,
+    pub coverage_report: Option<crate::coverage::Report>,
+    /// Layout editor: Code/Split/Design, the shared selection and the
+    /// attribute panel's edit buffers.
+    pub layout_mode: LayoutMode,
+    pub layout_editor: crate::layout_editor::EditorState,
+    pub layout_attr_text: String,
+    pub layout_attr_padding: String,
+    pub layout_attr_orientation: String,
+    /// Java debugger state (breakpoints, threads, frames, variables).
+    pub debug: crate::debugger::DebugSession,
     /// On-disk stamps of open tabs, to notice outside edits.
     disk_stamps: HashMap<PathBuf, crate::filewatch::FileStamp>,
     /// Markdown preview window.
@@ -1740,11 +1797,21 @@ impl Studio {
             goto_line_open: false,
             goto_line_query: String::new(),
             goto_line_focus: false,
+            convert_open: false,
+            emojis_open: false,
+            emoji_query: String::new(),
+            line_filter_open: false,
+            line_filter_query: String::new(),
+            templates_open: false,
+            templates_query: String::new(),
             terminal: None,
             terminal_input: String::new(),
             terminal_focus: false,
+            terminal_history: crate::terminalhistory::TerminalHistory::new(50),
             recent_locations: crate::recent_locations::RecentLocations::new(50),
             recent_locations_open: false,
+            closed_tabs: crate::reopen::ClosedTabs::new(20),
+            numbered_bookmarks: crate::numberedbookmarks::NumberedBookmarks::new(),
             new_file_open: false,
             new_file_query: String::new(),
             new_file_focus: false,
@@ -1757,6 +1824,21 @@ impl Studio {
             class_search_open: false,
             class_search_query: String::new(),
             class_search_focus: false,
+            save_actions: crate::saveactions::SaveActions::default(),
+            scratch: crate::scratch::Scratch::new(),
+            scratch_dir: default_scratch_dir(),
+            blame_lines: Vec::new(),
+            blame_open: false,
+            blame_rx: None,
+            coverage_open: false,
+            coverage_title: String::new(),
+            coverage_report: None,
+            layout_mode: LayoutMode::Code,
+            layout_editor: crate::layout_editor::EditorState::new(),
+            layout_attr_text: String::new(),
+            layout_attr_padding: String::new(),
+            layout_attr_orientation: String::new(),
+            debug: crate::debugger::DebugSession::new(),
             disk_stamps: HashMap::new(),
             markdown_preview_open: false,
             editor_settings: load_editor_settings(),
@@ -2762,6 +2844,10 @@ impl Studio {
         self.local_history.clear();
         self.local_history_open = false;
         self.goto_line_open = false;
+        self.convert_open = false;
+        self.templates_open = false;
+        self.emojis_open = false;
+        self.line_filter_open = false;
         self.terminal = None;
         self.terminal_input.clear();
         self.recent_locations.clear();
@@ -2789,6 +2875,12 @@ impl Studio {
         self.apk_entries.clear();
         self.apk_path = None;
         self.apk_analyzer_open = false;
+        self.layout_mode = LayoutMode::Code;
+        self.layout_editor = crate::layout_editor::EditorState::new();
+        self.layout_attr_text.clear();
+        self.layout_attr_padding.clear();
+        self.layout_attr_orientation.clear();
+        self.debug = crate::debugger::DebugSession::new();
         self.tabs.clear();
         self.active_tab = 0;
         self.android_cache = None;
@@ -2944,6 +3036,11 @@ impl Studio {
         if index >= self.tabs.len() {
             return;
         }
+        // Remember it for Ctrl+Shift+T before dropping the buffer.
+        let closed = self.tabs.get(index).map(|doc| (doc.path.clone(), doc.caret));
+        if let Some((path, caret)) = closed {
+            self.closed_tabs.record(&path, caret);
+        }
         self.tabs.remove(index);
         if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len().saturating_sub(1);
@@ -2955,6 +3052,21 @@ impl Studio {
             self.cursor = (1, 1);
         }
         self.remember_tabs();
+    }
+
+    /// Reopen the most recently closed tab and restore its caret
+    /// (Ctrl+Shift+T).
+    pub fn reopen_closed_tab(&mut self) -> Result<(), String> {
+        let Some((path, caret)) = self.closed_tabs.pop() else {
+            return Ok(());
+        };
+        self.request_file(&path);
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+            let caret = caret.min(doc.text.chars().count());
+            doc.set_caret(caret, caret);
+            self.restore_editor = Some((path, caret, caret));
+        }
+        Ok(())
     }
 
     pub fn resolve_pending(&mut self, choice: SwitchChoice) {
@@ -3050,6 +3162,25 @@ impl Studio {
         // Local History keeps the version that is about to be replaced.
         let previous = self.tabs[index].saved_text.clone();
         self.snapshot_history(&path, &previous);
+        // Save actions clean the buffer before the bytes hit disk - but never
+        // when the save is going to be refused: a failed save must leave the
+        // buffer exactly as the user left it.
+        let can_write = !matches!(
+            self.tabs[index].ensure_unchanged_on_disk(),
+            Err(SaveError::Conflict)
+        );
+        if can_write {
+            let cleaned = crate::saveactions::apply(&self.tabs[index].text, &self.save_actions);
+            if cleaned != self.tabs[index].text {
+                let old = self.tabs[index].text.clone();
+                let before = self.tabs[index].caret_state();
+                self.tabs[index].text = cleaned;
+                let (caret, anchor) = (self.tabs[index].caret, self.tabs[index].anchor);
+                self.tabs[index].set_caret(caret, anchor);
+                let after = self.tabs[index].caret_state();
+                self.tabs[index].record_command(&old, before, after);
+            }
+        }
         match self.tabs[index].save() {
             Ok(()) => {
                 self.invalidate_android_view();
@@ -3211,6 +3342,19 @@ impl Studio {
                 self.git_rx = None;
             }
             Some(Err(TryRecvError::Disconnected)) => self.git_rx = None,
+            _ => {}
+        }
+        let blame = self.blame_rx.as_ref().map(|rx| rx.try_recv());
+        match blame {
+            Some(Ok(Ok(text))) => {
+                self.blame_lines = crate::gitblame::parse_porcelain(&text);
+                self.blame_rx = None;
+            }
+            Some(Ok(Err(message))) => {
+                self.banner = Some(Banner::Error(message));
+                self.blame_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.blame_rx = None,
             _ => {}
         }
 
@@ -3963,7 +4107,12 @@ impl Studio {
         {
             return;
         }
-        self.find_in_files.results = outcome.files;
+        // File masks filter the finished scan; the walker has already skipped
+        // generated directories.
+        let masks = crate::filemask::parse(&self.find_in_files.masks);
+        let mut files = outcome.files;
+        files.retain(|file| crate::filemask::accepts(&masks, &file.path.to_string_lossy()));
+        self.find_in_files.results = files;
         self.find_in_files.truncated = outcome.truncated;
         self.find_in_files.selected = 0;
         self.find_in_files.searching = false;
@@ -4425,6 +4574,17 @@ impl Studio {
                             depth: item.depth,
                         })
                         .collect(),
+                    Some(doc) if doc.extension() == "http" || doc.extension() == "rest" => {
+                        crate::httpfile::parse(&doc.text)
+                            .into_iter()
+                            .map(|request| crate::structure::Item {
+                                label: format!("{} {}", request.method, request.url),
+                                kind: crate::structure::ItemKind::Element,
+                                line: request.line,
+                                depth: 0,
+                            })
+                            .collect()
+                    }
                     Some(doc) => crate::structure::parse(&doc.text, &doc.extension()),
                     None => Vec::new(),
                 },
@@ -4708,8 +4868,96 @@ impl Studio {
             return Ok(());
         };
         terminal.send(&line)?;
+        self.terminal_history.push(&line);
         self.terminal_focus = true;
         Ok(())
+    }
+
+    /// Convert the selection (or the whole document) in place as one undo step.
+    pub fn convert_selection(
+        &mut self,
+        conversion: crate::textconvert::Conversion,
+    ) -> Result<(), String> {
+        let Some(doc) = self.doc_mut() else {
+            return Ok(());
+        };
+        let old = doc.text.clone();
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        let (from, to) = if start == end {
+            (0, old.chars().count())
+        } else {
+            (start, end)
+        };
+        let selected: String = old.chars().skip(from).take(to - from).collect();
+        let converted = crate::textconvert::convert(&selected, conversion)?;
+        if converted == selected {
+            return Ok(());
+        }
+        let mut new: String = old.chars().take(from).collect();
+        new.push_str(&converted);
+        new.extend(old.chars().skip(to));
+
+        let before = doc.caret_state();
+        doc.text = new;
+        let caret = from + converted.chars().count();
+        doc.set_caret(caret, caret);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        Ok(())
+    }
+
+    /// Insert the chosen live template at the caret as one undo step.
+    pub fn insert_live_template(&mut self, index: usize) {
+        let Some(template) = crate::livetemplates::templates().get(index) else {
+            return;
+        };
+        let body = template.body;
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let old = doc.text.clone();
+        let indent: String = {
+            let (line, _) = line_col_at(&old, doc.caret);
+            let line_start = offset_of(&old, line, 1);
+            old.chars()
+                .skip(line_start)
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .collect()
+        };
+        let (expanded, caret_in_body) = crate::livetemplates::expand(body, &indent);
+        let caret = doc.caret;
+        let mut new: String = old.chars().take(caret).collect();
+        new.push_str(&expanded);
+        new.extend(old.chars().skip(caret));
+
+        let before = doc.caret_state();
+        doc.text = new;
+        let new_caret = caret + caret_in_body;
+        doc.set_caret(new_caret, new_caret);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        self.templates_open = false;
+    }
+
+    /// Insert a picked emoji at the caret as one undo step.
+    pub fn insert_emoji(&mut self, glyph: &str) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let old = doc.text.clone();
+        let caret = doc.caret;
+        let mut new: String = old.chars().take(caret).collect();
+        new.push_str(glyph);
+        new.extend(old.chars().skip(caret));
+
+        let before = doc.caret_state();
+        doc.text = new;
+        let new_caret = caret + glyph.chars().count();
+        doc.set_caret(new_caret, new_caret);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        self.emojis_open = false;
     }
 
     // ---------------------------------------------------- recent locations
@@ -4974,6 +5222,18 @@ impl Studio {
             self.open_at_line(&declaration.path, declaration.line);
         }
         self.class_search_open = false;
+    }
+
+    /// Set or clear a numbered bookmark (Ctrl+Shift+digit).
+    pub fn toggle_numbered_bookmark(&mut self, slot: u8, path: &Path, line: usize) {
+        self.numbered_bookmarks.toggle(slot, path, line);
+    }
+
+    /// Jump to a numbered bookmark (Ctrl+digit).
+    pub fn goto_numbered_bookmark(&mut self, slot: u8) {
+        if let Some((path, line)) = self.numbered_bookmarks.get(slot).cloned() {
+            self.open_at_line(&path, line);
+        }
     }
 
     /// Show the Markdown preview for the active file (Ctrl+Shift+M).
@@ -5725,6 +5985,255 @@ impl Studio {
         }
         Ok(())
     }
+
+    // --------------------------------------------------------- scratch files
+
+    /// Create a scratch file outside the project and open it.
+    pub fn new_scratch_file(&mut self, extension: &str) -> Result<(), String> {
+        let name = self.scratch.create("scratch", extension);
+        fs::create_dir_all(&self.scratch_dir)
+            .map_err(|e| format!("Could not create scratch folder: {e}"))?;
+        let path = self.scratch_dir.join(&name);
+        fs::write(&path, "").map_err(|e| format!("Could not write {name}: {e}"))?;
+        self.request_file(&path);
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- blame
+
+    /// Load git blame for the active file in the background.
+    pub fn open_blame(&mut self) {
+        if self.blame_rx.is_some() {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            self.banner = Some(Banner::Error("Open a project first.".to_string()));
+            return;
+        };
+        let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
+            return;
+        };
+        let mut command = Command::new("git");
+        command.arg("blame").arg("--line-porcelain").arg(&path);
+        self.blame_rx = Some(spawn_output(project, command, |text| Ok(text)));
+        self.blame_open = true;
+        self.blame_lines.clear();
+    }
+
+    /// Parse a JaCoCo XML report and open the Coverage window.
+    pub fn load_coverage(&mut self, path: &Path) {
+        match fs::read_to_string(path) {
+            Ok(xml) => {
+                self.coverage_report = Some(crate::coverage::parse_jacoco(&xml));
+                self.coverage_title = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                self.coverage_open = true;
+            }
+            Err(e) => {
+                self.banner = Some(Banner::Error(format!(
+                    "Could not read coverage report: {e}"
+                )));
+            }
+        }
+    }
+
+    /// Keep or remove lines matching the filter query (selection or file).
+    pub fn filter_lines(&mut self, keep: bool) {
+        let query = self.line_filter_query.clone();
+        if query.trim().is_empty() {
+            return;
+        }
+        {
+            let Some(doc) = self.doc_mut() else {
+                return;
+            };
+            let old = doc.text.clone();
+            let start = doc.caret.min(doc.anchor);
+            let end = doc.caret.max(doc.anchor);
+            let (from, to) = if start == end {
+                (0, old.chars().count())
+            } else {
+                (start, end)
+            };
+            let selected: String = old.chars().skip(from).take(to - from).collect();
+            let changed = if keep {
+                crate::linefilter::keep_lines_containing(&selected, &query, false)
+            } else {
+                crate::linefilter::remove_lines_containing(&selected, &query, false)
+            };
+            if changed != selected {
+                let mut new: String = old.chars().take(from).collect();
+                new.push_str(&changed);
+                new.extend(old.chars().skip(to));
+
+                let before = doc.caret_state();
+                doc.text = new;
+                let (caret, anchor) = (doc.caret, doc.anchor);
+                doc.set_caret(caret, anchor);
+                let after = doc.caret_state();
+                doc.record_command(&old, before, after);
+            }
+        }
+        self.line_filter_open = false;
+    }
+
+    /// Export the active Markdown file to HTML beside it and open the result.
+    pub fn export_markdown_html(&mut self) -> Result<PathBuf, String> {
+        let Some(doc) = self.doc() else {
+            return Err("Open a Markdown file first.".to_string());
+        };
+        if doc.extension() != "md" {
+            return Err("Open a Markdown file first.".to_string());
+        }
+        let source = doc.path.clone();
+        let html = crate::markdownexport::to_html(&doc.text);
+        let target = source.with_extension("html");
+        fs::write(&target, html)
+            .map_err(|e| format!("Could not write {}: {e}", target.display()))?;
+        self.request_file(&target);
+        Ok(target)
+    }
+
+    // ------------------------------------------------------- layout editor
+
+    /// Select one element from the layout tree/preview and load its attributes.
+    pub fn select_layout_element(&mut self, index: usize) {
+        self.layout_editor.select(index);
+        self.sync_layout_attributes();
+    }
+
+    fn sync_layout_attributes(&mut self) {
+        let element = self.layout_editor.selected().cloned();
+        let text = self.doc().map(|doc| doc.text.clone());
+        let (Some(element), Some(text)) = (element, text) else {
+            self.layout_attr_text.clear();
+            self.layout_attr_padding.clear();
+            self.layout_attr_orientation.clear();
+            return;
+        };
+        let value = |name: &str| {
+            crate::xmlattr::attribute(&text, element.start, name)
+                .map(|attribute| attribute.value)
+                .unwrap_or_default()
+        };
+        self.layout_attr_text = value("android:text");
+        self.layout_attr_padding = value("android:padding");
+        self.layout_attr_orientation = value("android:orientation");
+    }
+
+    /// Replace one attribute of the selected element as one undo step.
+    pub fn apply_layout_attribute(&mut self, name: &str, value: &str) -> Result<(), String> {
+        crate::layout_props::validate(name, value)?;
+        let Some(element) = self.layout_editor.selected().cloned() else {
+            return Err("Select an element first.".to_string());
+        };
+        let Some(doc) = self.doc_mut() else {
+            return Ok(());
+        };
+        let old = doc.text.clone();
+        let Some(new) = crate::xmlattr::set_attribute(&old, element.start, name, value) else {
+            return Err("Could not edit that element.".to_string());
+        };
+        if new == old {
+            return Ok(());
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        Ok(())
+    }
+
+    /// Re-map the layout selection onto the current XML document.
+    pub fn refresh_layout_elements(&mut self) {
+        let Some(text) = self.doc().map(|doc| doc.text.clone()) else {
+            return;
+        };
+        let elements: Vec<crate::layout_editor::ElementRef> = crate::xmlattr::elements(&text)
+            .into_iter()
+            .map(|element| crate::layout_editor::ElementRef {
+                tag: element.tag,
+                id: element.id,
+                start: element.start,
+                end: element.end,
+            })
+            .collect();
+        if elements.is_empty() {
+            return;
+        }
+        if self.layout_editor.elements().is_empty() {
+            self.layout_editor.refresh(elements);
+        } else {
+            self.layout_editor.after_edit(elements);
+        }
+    }
+
+    // ------------------------------------------------------------ debugger
+
+    /// Toggle a breakpoint on the active file's line (gutter click).
+    pub fn toggle_breakpoint_at_line(&mut self, line: usize) {
+        let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
+            return;
+        };
+        self.debug.toggle_breakpoint(&path, line);
+    }
+
+    /// Breakpoint lines for one file, for the gutter.
+    pub fn breakpoints_for(&self, path: &Path) -> Vec<usize> {
+        self.debug
+            .breakpoints
+            .iter()
+            .filter(|breakpoint| breakpoint.path == path)
+            .map(|breakpoint| breakpoint.line)
+            .collect()
+    }
+
+    /// Attach to the running app's JVM over JDWP and report the VM identity.
+    /// This is the working attach slice: the session stack (client, values,
+    /// model) is in place; breakpoint delivery and stepping are the next
+    /// increment.
+    pub fn start_debug(&mut self) -> Result<String, String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        let config = self
+            .configs
+            .get(self.selected_config)
+            .cloned()
+            .ok_or_else(|| "Sync the project and pick a run configuration first.".to_string())?;
+        let adb = crate::adb::locate(None)?;
+        let pid = crate::adb::pid_of(&adb, &serial, &config.application_id)?.ok_or_else(|| {
+            format!(
+                "{} is not running on {serial}. Launch it first.",
+                config.application_id
+            )
+        })?;
+        let port = 27183u16;
+        crate::adb::forward(&adb, &serial, port, &format!("jdwp:{pid}"))?;
+        let result = (|| -> Result<String, String> {
+            let transport =
+                crate::jdwp_transport::TcpTransport::connect(&format!("127.0.0.1:{port}"))?;
+            let mut client = crate::debugger_client::DebuggerClient::new(transport);
+            client.handshake()?;
+            let version = client.execute(1, 1, &[])?;
+            let mut reader = crate::jdwp::Reader::new(&version);
+            let description = reader.string()?;
+            let _major = reader.u4()?;
+            let _minor = reader.u4()?;
+            let vm_version = reader.string()?;
+            let vm_name = reader.string()?;
+            Ok(format!(
+                "{vm_name} {vm_version} ({description}) - attached to pid {pid}"
+            ))
+        })();
+        let _ = crate::adb::forward_remove(&adb, &serial, port);
+        result
+    }
 }
 
 /// AVD names installed in the SDK, from `emulator -list-avds`.
@@ -5763,6 +6272,13 @@ fn avd_home() -> PathBuf {
                 .map(|home| PathBuf::from(home).join(".android").join("avd"))
         })
         .unwrap_or_else(|| PathBuf::from(".android").join("avd"))
+}
+
+/// Scratch files live in the app data folder, never in the project.
+fn default_scratch_dir() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(|base| PathBuf::from(base).join("RustStudio").join("scratch"))
+        .unwrap_or_else(|| std::env::temp_dir().join("rstudio-scratch"))
 }
 
 // ------------------------------------------------------------ local history
@@ -6667,6 +7183,82 @@ val url = \"https://example.com/XXX\"
             .map(|item| item.label.clone())
             .collect();
         assert_eq!(labels, vec!["org.gradle.jvmargs", "android.useAndroidX"]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn closed_tabs_reopen_with_their_caret() {
+        let root = scratch("reopen");
+        let file = root.join("a.txt");
+        fs::write(&file, "one\ntwo\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.doc_mut().unwrap().set_caret(5, 5);
+        studio.request_close_tab(0);
+        assert!(studio.tabs.is_empty());
+
+        studio.reopen_closed_tab().unwrap();
+        assert_eq!(studio.tabs.len(), 1);
+        assert_eq!(studio.doc().unwrap().caret, 5);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn utf16_files_open_and_save_in_their_encoding() {
+        let root = scratch("encoding");
+        let file = root.join("notes.txt");
+        let bytes = crate::encoding::encode("héllo\n", crate::encoding::Encoding::Utf16Le);
+        fs::write(&file, &bytes).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        assert_eq!(studio.doc().unwrap().text, "héllo\n");
+        assert_eq!(
+            studio.doc().unwrap().encoding,
+            crate::encoding::Encoding::Utf16Le
+        );
+        // The default save action would add a newline; keep this about encoding.
+        studio.save_actions.ensure_final_newline = false;
+        studio.doc_mut().unwrap().text.push('!');
+        studio.save_active().unwrap();
+        let saved = fs::read(&file).unwrap();
+        assert_eq!(crate::encoding::decode(&saved).text, "héllo\n!");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn layout_attribute_edit_changes_only_the_selected_element() {
+        let root = scratch("layoutedit");
+        let file = root.join("activity_main.xml");
+        fs::write(
+            &file,
+            "<LinearLayout android:orientation=\"vertical\">\n  <Button android:text=\"A\" />\n  <Button android:text=\"B\" />\n</LinearLayout>\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.refresh_layout_elements();
+        // Elements in document order: LinearLayout, Button, Button.
+        studio.select_layout_element(2);
+        assert_eq!(studio.layout_attr_text, "B");
+        studio.apply_layout_attribute("android:text", "Save").unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(
+            text.contains("android:text=\"A\""),
+            "first button changed: {text}"
+        );
+        assert!(text.contains("android:text=\"Save\""));
+        assert!(!text.contains("android:text=\"B\""));
+
+        // One undo step puts the old value back.
+        studio.undo();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("android:text=\"B\""), "undo failed: {text}");
 
         let _ = fs::remove_dir_all(&root);
     }
