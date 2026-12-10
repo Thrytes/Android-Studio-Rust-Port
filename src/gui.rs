@@ -83,15 +83,20 @@ fn icon_for(name: &str, is_dir: bool) -> (&'static str, Color32) {
     if is_dir {
         return ("", MUTED);
     }
-    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    match ext.as_str() {
-        "java" => ("J", Color32::from_rgb(0x6E, 0x9B, 0xD1)),
-        "kt" | "kts" => ("K", Color32::from_rgb(0xA9, 0x7B, 0xE0)),
-        "xml" => ("X", Color32::from_rgb(0xE0, 0x9A, 0x4A)),
-        "gradle" => ("G", Color32::from_rgb(0x7F, 0xB8, 0x6A)),
-        "md" => ("M", Color32::from_rgb(0xB0, 0xB0, 0xB0)),
-        _ => ("-", MUTED),
-    }
+    // One icon model for every file type; the GUI only adds colours.
+    let icon = crate::fileicons::for_path(name);
+    let color = match icon.badge {
+        "K" => Color32::from_rgb(0xA9, 0x7B, 0xE0),
+        "J" => Color32::from_rgb(0x6E, 0x9B, 0xD1),
+        "X" => Color32::from_rgb(0xE0, 0x9A, 0x4A),
+        "G" => Color32::from_rgb(0x7F, 0xB8, 0x6A),
+        "M" => Color32::from_rgb(0xB0, 0xB0, 0xB0),
+        "I" => Color32::from_rgb(0xD1, 0x7B, 0xA9),
+        "A" | "B" => Color32::from_rgb(0xC9, 0xA2, 0x6B),
+        "{}" | "P" | "T" | "Y" => Color32::from_rgb(0x8A, 0xB4, 0xB8),
+        _ => MUTED,
+    };
+    (icon.badge, color)
 }
 
 pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -139,6 +144,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     settings_dialog(ui, studio);
     clipboard_dialog(ui, studio);
     gradle_tasks_dialog(ui, studio);
+    dependencies_dialog(ui, studio);
     apk_analyzer_dialog(ui, studio);
     device_manager_dialog(ui, studio);
     wireless_pairing_dialog(ui, studio);
@@ -149,6 +155,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     emoji_dialog(ui, studio);
     coverage_dialog(ui, studio);
     line_filter_dialog(ui, studio);
+    hex_view_dialog(ui, studio);
     pending_dialog(ui, studio);
     save_conflict_dialog(ui, studio);
     goto_file_dialog(ui, studio);
@@ -1455,7 +1462,18 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                             None => ("Ready".to_string(), MUTED),
                             Some(run) => match run.phase {
                                 RunPhase::Running => {
-                                    (format!("Running {}", run.task), ACCENT)
+                                    let elapsed = run
+                                        .started
+                                        .map(|at| at.elapsed().as_secs() as u32)
+                                        .unwrap_or(0);
+                                    (
+                                        format!(
+                                            "Running {} ({})",
+                                            run.task,
+                                            crate::durationfmt::clock(elapsed)
+                                        ),
+                                        ACCENT,
+                                    )
                                 }
                                 RunPhase::Succeeded => ("Build succeeded".to_string(), RUN_GREEN),
                                 RunPhase::Failed => {
@@ -1507,6 +1525,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .clicked()
                                 {
                                     studio.open_gradle_tasks();
+                                }
+                                if ui
+                                    .small_button("Deps")
+                                    .on_hover_text("Dependency list")
+                                    .clicked()
+                                {
+                                    studio.open_dependencies();
                                 }
                                 if ui.small_button("Clear").clicked() {
                                     if studio.build_tab == BuildTab::Logcat {
@@ -1731,6 +1756,11 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 .hint_text("Filter")
                 .desired_width(170.0),
         );
+        ui.add(
+            egui::TextEdit::singleline(&mut studio.logcat_tag)
+                .hint_text("Tag")
+                .desired_width(80.0),
+        );
         let level_combo = egui::ComboBox::from_id_salt("logcat-level")
             .selected_text(RichText::new(studio.logcat_level.label()).size(11.0))
             .width(78.0)
@@ -1778,13 +1808,35 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 if !studio.logcat_visible(line) {
                     continue;
                 }
+                let entry = crate::logcatfilter::parse_threadtime(line);
+                // Tag filter on top of the existing text/level filter.
+                if !studio.logcat_tag.trim().is_empty() {
+                    let matches_tag = entry
+                        .as_ref()
+                        .map(|entry| {
+                            entry
+                                .tag
+                                .eq_ignore_ascii_case(studio.logcat_tag.trim())
+                        })
+                        .unwrap_or(false);
+                    if !matches_tag {
+                        continue;
+                    }
+                }
                 let level = crate::adb::LogLevel::of_line(line);
+                let color = match entry.as_ref().map(|entry| &entry.level) {
+                    Some(crate::logcatfilter::Level::Error) |
+                    Some(crate::logcatfilter::Level::Fatal) => ERROR,
+                    Some(crate::logcatfilter::Level::Warn) => WARNING,
+                    Some(crate::logcatfilter::Level::Info) => TEXT,
+                    _ => logcat_color(level),
+                };
                 ui.add(
                     egui::Label::new(
                         RichText::new(line)
                             .monospace()
                             .size(11.0)
-                            .color(logcat_color(level)),
+                            .color(color),
                     )
                     .wrap_mode(egui::TextWrapMode::Extend),
                 );
@@ -1799,6 +1851,33 @@ fn collect_problems(studio: &Studio) -> Vec<(PathBuf, usize, String, crate::lsp:
         if run.phase == RunPhase::Failed {
             let project = studio.project.clone();
             let mut seen: Vec<(PathBuf, usize)> = Vec::new();
+            // Structured javac/kotlinc locations first.
+            for issue in crate::builderror::parse_log(&run.log.text()) {
+                let raw = PathBuf::from(issue.path.replace('/', "\\"));
+                let path = if raw.is_absolute() {
+                    raw
+                } else if let Some(root) = project.as_deref() {
+                    root.join(raw)
+                } else {
+                    raw
+                };
+                if seen.contains(&(path.clone(), issue.line)) {
+                    continue;
+                }
+                seen.push((path.clone(), issue.line));
+                found.push((
+                    path,
+                    issue.line,
+                    issue.message,
+                    match issue.severity {
+                        crate::builderror::Severity::Error => crate::lsp::Severity::Error,
+                        crate::builderror::Severity::Warning => crate::lsp::Severity::Warning,
+                    },
+                ));
+                if found.len() >= 200 {
+                    break;
+                }
+            }
             for line in run.log.iter() {
                 if let Some((path, number)) =
                     crate::studio::error_location(line, project.as_deref())
@@ -1917,7 +1996,7 @@ fn todo_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let todos = studio.todos.clone();
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new(format!("{} TODO comments", todos.len()))
+            RichText::new(crate::pluralize::plural_auto(todos.len(), "TODO comment"))
                 .size(10.5)
                 .color(MUTED),
         );
@@ -2063,7 +2142,7 @@ fn device_files_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 let label = if file.directory {
                     format!("[D] {}", file.name)
                 } else {
-                    format!("      {}  ({} B)", file.name, file.size)
+                    format!("      {}  ({})", file.name, crate::byteunit::human(file.size))
                 };
                 if ui.selectable_label(false, label).clicked() {
                     open = Some(index);
@@ -2081,10 +2160,19 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         if ui.small_button("Refresh").clicked() {
             studio.refresh_git_status();
         }
+        if ui.small_button("Branches").clicked() {
+            studio.refresh_branches();
+        }
+        if ui.small_button("Log").clicked() {
+            studio.refresh_log();
+        }
         ui.label(
-            RichText::new(format!("{} changed files", studio.git_files.len()))
-                .size(10.5)
-                .color(MUTED),
+            RichText::new(crate::pluralize::plural_auto(
+                studio.git_files.len(),
+                "changed file",
+            ))
+            .size(10.5)
+            .color(MUTED),
         );
     });
     if let Some(error) = studio.git_error.clone() {
@@ -2093,6 +2181,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let files = studio.git_files.clone();
     let project = studio.project.clone();
     let mut open = None;
+    let mut diff_request: Option<String> = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -2118,14 +2207,54 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     {
                         open = Some(file.path.clone());
                     }
+                    if ui.small_button("Diff").clicked() {
+                        diff_request = Some(file.path.clone());
+                    }
                 });
             }
         });
+    if !studio.git_branches.is_empty() {
+        ui.separator();
+        ui.label(RichText::new("Branches").strong().size(11.0));
+        for branch in &studio.git_branches {
+            let prefix = if branch.current {
+                "* "
+            } else if branch.remote {
+                "  remote: "
+            } else {
+                "  "
+            };
+            ui.label(
+                RichText::new(format!("{prefix}{}", branch.name))
+                    .size(10.5)
+                    .color(if branch.current { RUN_GREEN } else { TEXT }),
+            );
+        }
+    }
+    if !studio.git_commits.is_empty() {
+        ui.separator();
+        ui.label(RichText::new("Recent commits").strong().size(11.0));
+        for commit in &studio.git_commits {
+            ui.label(
+                RichText::new(format!(
+                    "{} {} - {}",
+                    commit.short, commit.author, commit.message
+                ))
+                .size(10.5)
+                .color(TEXT),
+            );
+        }
+    }
     if let Some(path) = open {
         let full = project
             .map(|project| project.join(&path))
             .unwrap_or_else(|| PathBuf::from(&path));
         studio.open_at_line(&full, 1);
+    }
+    if let Some(path) = diff_request {
+        if let Err(message) = studio.open_git_diff(&path) {
+            studio.banner = Some(Banner::Error(message));
+        }
     }
 }
 
@@ -4050,9 +4179,9 @@ fn local_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     for (index, entry) in entries.iter().enumerate() {
                         let label = format!(
-                            "{}  ({} bytes)",
+                            "{}  ({})",
                             crate::studio::format_timestamp(entry.stamp),
-                            entry.bytes
+                            crate::byteunit::human(entry.bytes as u64)
                         );
                         ui.horizontal(|ui| {
                             if ui.selectable_label(false, label).clicked() {
@@ -4677,6 +4806,44 @@ fn gradle_tasks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Dependency list parsed from `gradlew dependencies`.
+fn dependencies_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.dependencies_open {
+        return;
+    }
+    let lines = studio.dependency_lines.clone();
+    let loading = studio.dependencies_loading();
+    let mut open = true;
+    egui::Window::new("Dependencies")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if loading {
+                ui.label(
+                    RichText::new("Loading dependency list…")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            } else if lines.is_empty() {
+                ui.label(RichText::new("No dependencies found").size(11.0).color(MUTED));
+            }
+            egui::ScrollArea::vertical()
+                .max_height(420.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for line in &lines {
+                        ui.label(RichText::new(line).monospace().size(11.0).color(TEXT));
+                    }
+                });
+        });
+    if !open {
+        studio.dependencies_open = false;
+    }
+}
+
 /// APK Analyzer: entry sizes from the ZIP central directory, largest first.
 fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.apk_analyzer_open {
@@ -4734,10 +4901,14 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             if let Some(share) = studio.share_info.clone() {
                 ui.label(
-                    RichText::new(format!("Sharing {} ({} bytes)", share.url, share.bytes))
-                        .monospace()
-                        .size(10.5)
-                        .color(ACCENT),
+                    RichText::new(format!(
+                        "Sharing {} ({})",
+                        share.url,
+                        crate::byteunit::human(share.bytes)
+                    ))
+                    .monospace()
+                    .size(10.5)
+                    .color(ACCENT),
                 );
                 ui.label(
                     RichText::new(format!("SHA-256 {}", share.sha256))
@@ -4759,10 +4930,13 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     for entry in rows.iter().take(500) {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!("{:>12}", entry.uncompressed))
-                                    .monospace()
-                                    .size(10.5)
-                                    .color(MUTED),
+                                RichText::new(format!(
+                                    "{:>12}",
+                                    crate::byteunit::human(entry.uncompressed)
+                                ))
+                                .monospace()
+                                .size(10.5)
+                                .color(MUTED),
                             );
                             ui.label(
                                 RichText::new(&entry.name)
@@ -5266,6 +5440,7 @@ fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     ];
     let mut open = true;
     let mut chosen = None;
+    let mut line_action = None;
     egui::Window::new("Convert")
         .open(&mut open)
         .collapsible(false)
@@ -5283,12 +5458,32 @@ fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     chosen = Some(conversion);
                 }
             }
+            ui.separator();
+            ui.label(RichText::new("Lines").size(10.0).color(MUTED));
+            for (operation, label) in [
+                (crate::studio::LineOperation::TabsToSpaces, "Tabs to spaces"),
+                (crate::studio::LineOperation::SpacesToTabs, "Spaces to tabs"),
+                (crate::studio::LineOperation::Wrap, "Wrap at 80"),
+                (crate::studio::LineOperation::Unwrap, "Unwrap"),
+                (
+                    crate::studio::LineOperation::AlignAssignments,
+                    "Align assignments",
+                ),
+            ] {
+                if ui.selectable_label(false, label).clicked() {
+                    line_action = Some(operation);
+                }
+            }
         });
     if let Some(conversion) = chosen {
         match studio.convert_selection(conversion) {
             Ok(()) => studio.convert_open = false,
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
+    }
+    if let Some(operation) = line_action {
+        studio.apply_line_operation(operation);
+        studio.convert_open = false;
     }
     if !open {
         studio.convert_open = false;
@@ -5736,6 +5931,40 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if let Some(index) = preview_choice {
         studio.select_layout_element(index);
+    }
+}
+
+/// Read-only hex view for binary files (they never enter the text editor).
+fn hex_view_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    let Some((path, text)) = studio.hex_view.clone() else {
+        return;
+    };
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string());
+    let mut open = true;
+    egui::Window::new(format!("Hex - {name}"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(720.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(path.display().to_string())
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            egui::ScrollArea::both()
+                .max_height(520.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.label(RichText::new(text).monospace().size(11.0).color(TEXT));
+                });
+        });
+    if !open {
+        studio.hex_view = None;
     }
 }
 
@@ -6478,14 +6707,9 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 "No matches".to_string()
             } else {
                 let mut text = format!(
-                    "{total} match{} in {} file{}",
-                    if total == 1 { "" } else { "es" },
-                    studio.find_in_files.results.len(),
-                    if studio.find_in_files.results.len() == 1 {
-                        ""
-                    } else {
-                        "s"
-                    }
+                    "{} in {}",
+                    crate::pluralize::plural_auto(total, "match"),
+                    crate::pluralize::plural_auto(studio.find_in_files.results.len(), "file")
                 );
                 if studio.find_in_files.truncated {
                     text.push_str(" (showing the first 1000)");
@@ -6658,7 +6882,7 @@ fn goto_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             }
         });
     if let Some(path) = chosen {
-        studio.open_goto_file_path(&path);
+        studio.open_goto_query(&path);
     } else if !open {
         studio.goto_file_open = false;
     }

@@ -697,6 +697,8 @@ pub struct Run {
     pub phase: RunPhase,
     pub exit_code: Option<i32>,
     pub log: LogBuffer,
+    /// When the child started, for the elapsed-time display.
+    pub started: Option<std::time::Instant>,
     child: Option<Child>,
     rx: Receiver<String>,
 }
@@ -781,6 +783,7 @@ impl Run {
             phase: RunPhase::Running,
             exit_code: None,
             log: LogBuffer::new(),
+            started: Some(std::time::Instant::now()),
             child: Some(child),
             rx,
         })
@@ -962,6 +965,11 @@ pub enum LineOperation {
     RemoveDuplicates,
     TrimWhitespace,
     ToggleLineEndings,
+    TabsToSpaces,
+    SpacesToTabs,
+    Wrap,
+    Unwrap,
+    AlignAssignments,
 }
 
 /// How the layout editor shows an XML layout.
@@ -1452,6 +1460,8 @@ pub struct Studio {
     pub logcat_serial: Option<String>,
     pub logcat_log: LogBuffer,
     pub logcat_filter: String,
+    /// Exact tag filter for the structured logcat view.
+    pub logcat_tag: String,
     pub logcat_level: crate::adb::LogLevel,
     pub logcat_error: Option<String>,
     /// Find in file.
@@ -1608,6 +1618,8 @@ pub struct Studio {
     pub layout_attr_orientation: String,
     /// Java debugger state (breakpoints, threads, frames, variables).
     pub debug: crate::debugger::DebugSession,
+    /// Binary file shown as a hex dump instead of an editor tab.
+    pub hex_view: Option<(PathBuf, String)>,
     /// On-disk stamps of open tabs, to notice outside edits.
     disk_stamps: HashMap<PathBuf, crate::filewatch::FileStamp>,
     /// Markdown preview window.
@@ -1631,10 +1643,19 @@ pub struct Studio {
     pub git_files: Vec<crate::gitparse::GitFile>,
     pub git_error: Option<String>,
     git_rx: Option<Receiver<Result<Vec<crate::gitparse::GitFile>, String>>>,
+    /// Branch list and recent commits in the VCS panel.
+    pub git_branches: Vec<crate::branchlist::Branch>,
+    pub git_commits: Vec<crate::gitlog::Commit>,
+    branch_rx: Option<Receiver<Result<Vec<crate::branchlist::Branch>, String>>>,
+    log_rx: Option<Receiver<Result<Vec<crate::gitlog::Commit>, String>>>,
     /// APK Analyzer window.
     pub apk_path: Option<PathBuf>,
     pub apk_entries: Vec<crate::apkentries::ApkEntry>,
     pub apk_analyzer_open: bool,
+    /// Gradle dependency list window.
+    pub dependency_lines: Vec<String>,
+    pub dependencies_open: bool,
+    dependencies_rx: Option<Receiver<Result<Vec<String>, String>>>,
     /// Device Manager tool window.
     pub device_manager_open: bool,
     pub device_manager_filter: String,
@@ -1733,6 +1754,7 @@ impl Studio {
             logcat_serial: None,
             logcat_log: LogBuffer::new(),
             logcat_filter: String::new(),
+            logcat_tag: String::new(),
             logcat_level: crate::adb::LogLevel::default(),
             logcat_error: None,
             find: FindState::default(),
@@ -1839,6 +1861,7 @@ impl Studio {
             layout_attr_padding: String::new(),
             layout_attr_orientation: String::new(),
             debug: crate::debugger::DebugSession::new(),
+            hex_view: None,
             disk_stamps: HashMap::new(),
             markdown_preview_open: false,
             editor_settings: load_editor_settings(),
@@ -1856,9 +1879,16 @@ impl Studio {
             git_files: Vec::new(),
             git_error: None,
             git_rx: None,
+            git_branches: Vec::new(),
+            git_commits: Vec::new(),
+            branch_rx: None,
+            log_rx: None,
             apk_path: None,
             apk_entries: Vec::new(),
             apk_analyzer_open: false,
+            dependency_lines: Vec::new(),
+            dependencies_open: false,
+            dependencies_rx: None,
             device_manager_open: false,
             device_manager_filter: String::new(),
             device_infos: Vec::new(),
@@ -2928,6 +2958,19 @@ impl Studio {
             self.focus_tab(index);
             return;
         }
+        // Binary files would garble in a text editor (and saving would corrupt
+        // them), so they open in the read-only hex view instead. An explicit
+        // text BOM (UTF-8/UTF-16) wins over the binary heuristic, because
+        // UTF-16 text is full of NUL bytes.
+        if let Ok(bytes) = fs::read(path) {
+            let has_text_bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF])
+                || bytes.starts_with(&[0xFF, 0xFE])
+                || bytes.starts_with(&[0xFE, 0xFF]);
+            if !has_text_bom && crate::hexdump::looks_binary(&bytes) {
+                self.hex_view = Some((path.to_path_buf(), crate::hexdump::dump_text(&bytes)));
+                return;
+            }
+        }
         self.update_history_position();
         match Document::open(path) {
             Ok(doc) => {
@@ -3344,6 +3387,32 @@ impl Studio {
             Some(Err(TryRecvError::Disconnected)) => self.git_rx = None,
             _ => {}
         }
+        let branches = self.branch_rx.as_ref().map(|rx| rx.try_recv());
+        match branches {
+            Some(Ok(Ok(list))) => {
+                self.git_branches = list;
+                self.branch_rx = None;
+            }
+            Some(Ok(Err(message))) => {
+                self.git_error = Some(message);
+                self.branch_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.branch_rx = None,
+            _ => {}
+        }
+        let log = self.log_rx.as_ref().map(|rx| rx.try_recv());
+        match log {
+            Some(Ok(Ok(list))) => {
+                self.git_commits = list;
+                self.log_rx = None;
+            }
+            Some(Ok(Err(message))) => {
+                self.git_error = Some(message);
+                self.log_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.log_rx = None,
+            _ => {}
+        }
         let blame = self.blame_rx.as_ref().map(|rx| rx.try_recv());
         match blame {
             Some(Ok(Ok(text))) => {
@@ -3355,6 +3424,19 @@ impl Studio {
                 self.blame_rx = None;
             }
             Some(Err(TryRecvError::Disconnected)) => self.blame_rx = None,
+            _ => {}
+        }
+        let dependencies = self.dependencies_rx.as_ref().map(|rx| rx.try_recv());
+        match dependencies {
+            Some(Ok(Ok(lines))) => {
+                self.dependency_lines = lines;
+                self.dependencies_rx = None;
+            }
+            Some(Ok(Err(message))) => {
+                self.banner = Some(Banner::Error(message));
+                self.dependencies_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.dependencies_rx = None,
             _ => {}
         }
 
@@ -4190,41 +4272,42 @@ impl Studio {
     /// Project files whose path or name matches `query`, best match first.
     pub fn file_candidates(&self, query: &str) -> Vec<(PathBuf, String)> {
         let project = self.project.as_deref();
-        let needle = query.trim().to_lowercase();
-        let mut hits: Vec<(u8, usize, PathBuf, String)> = Vec::new();
-        for node in &self.tree {
-            if node.is_dir {
-                continue;
-            }
-            let relative = project
-                .and_then(|root| node.path.strip_prefix(root).ok())
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|| node.name.clone());
-            let name = node.name.to_lowercase();
-            if !needle.is_empty() && !relative.to_lowercase().contains(&needle) {
-                continue;
-            }
-            let rank = if needle.is_empty() {
-                2
-            } else if name.starts_with(&needle) {
-                0
-            } else if name.contains(&needle) {
-                1
-            } else {
-                2
-            };
-            hits.push((rank, relative.len(), node.path.clone(), relative));
-        }
-        hits.sort_by(|a, b| (a.0, a.1, &a.3).cmp(&(b.0, b.1, &b.3)));
-        hits.into_iter()
+        let relatives: Vec<(PathBuf, String)> = self
+            .tree
+            .iter()
+            .filter(|node| !node.is_dir)
+            .map(|node| {
+                let relative = project
+                    .and_then(|root| node.path.strip_prefix(root).ok())
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|| node.name.clone());
+                (node.path.clone(), relative)
+            })
+            .collect();
+        let names: Vec<String> = relatives
+            .iter()
+            .map(|(_, relative)| relative.clone())
+            .collect();
+        crate::fuzzy::matches(&names, query.trim())
+            .into_iter()
             .take(50)
-            .map(|(_, _, path, relative)| (path, relative))
+            .map(|(index, _)| relatives[index].clone())
             .collect()
     }
 
     pub fn open_goto_file_path(&mut self, path: &Path) {
         self.goto_file_open = false;
         self.request_file(path);
+    }
+
+    /// Open a Go to File hit, honouring a `:line[:column]` suffix in the query.
+    pub fn open_goto_query(&mut self, path: &Path) {
+        let query = crate::gotoquery::parse(&self.goto_file_query);
+        self.goto_file_open = false;
+        self.request_file(path);
+        if let Some(line) = query.line {
+            self.open_at_line(path, line);
+        }
     }
 
     // -------------------------------------------------------- file structure
@@ -4700,7 +4783,19 @@ impl Studio {
             return;
         };
         let tree = scan_tree(&project);
+        let ignores = fs::read_to_string(project.join(".gitignore"))
+            .map(|text| crate::ignore::parse(&text))
+            .unwrap_or_else(|_| crate::ignore::parse(""));
         for node in tree.iter().filter(|node| !node.is_dir).take(2000) {
+            let relative = node
+                .path
+                .strip_prefix(&project)
+                .unwrap_or(&node.path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if crate::ignore::is_ignored(&ignores, &relative, false) {
+                continue;
+            }
             if self.todos.len() >= 500 {
                 break;
             }
@@ -5006,6 +5101,11 @@ impl Studio {
                     crate::lineops::convert_line_endings(&selected, true)
                 }
             }
+            LineOperation::TabsToSpaces => crate::spaces::tabs_to_spaces(&selected, 4),
+            LineOperation::SpacesToTabs => crate::spaces::spaces_to_tabs(&selected, 4),
+            LineOperation::Wrap => crate::wordwrap::wrap(&selected, 80),
+            LineOperation::Unwrap => crate::wordwrap::unwrap(&selected),
+            LineOperation::AlignAssignments => crate::tabsalign::align_assignments(&selected),
         };
         if changed == selected {
             return;
@@ -5234,6 +5334,54 @@ impl Studio {
         if let Some((path, line)) = self.numbered_bookmarks.get(slot).cloned() {
             self.open_at_line(&path, line);
         }
+    }
+
+    /// Show `git diff` for one file in the diff viewer.
+    pub fn open_git_diff(&mut self, relative: &str) -> Result<(), String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let output = Command::new("git")
+            .arg("diff")
+            .arg("--")
+            .arg(relative)
+            .current_dir(&project)
+            .output()
+            .map_err(|e| format!("could not run git: {e}"))?;
+        let text = String::from_utf8_lossy(&output.stdout).to_string();
+        let files = crate::patchparser::parse(&text);
+        let mut lines = Vec::new();
+        for file in &files {
+            for hunk in &file.hunks {
+                for line in &hunk.lines {
+                    let (kind, text) = match line {
+                        crate::patchparser::PatchLine::Context(text) => {
+                            (crate::diff::DiffKind::Equal, text)
+                        }
+                        crate::patchparser::PatchLine::Add(text) => {
+                            (crate::diff::DiffKind::Insert, text)
+                        }
+                        crate::patchparser::PatchLine::Remove(text) => {
+                            (crate::diff::DiffKind::Delete, text)
+                        }
+                    };
+                    lines.push(crate::diff::DiffLine {
+                        kind,
+                        text: text.clone(),
+                        left_line: None,
+                        right_line: None,
+                    });
+                }
+            }
+        }
+        if lines.is_empty() {
+            return Err(format!("No changes to diff for {relative}"));
+        }
+        self.diff_view = Some(DiffView {
+            title: format!("git diff - {relative}"),
+            lines,
+        });
+        Ok(())
     }
 
     /// Show the Markdown preview for the active file (Ctrl+Shift+M).
@@ -5691,6 +5839,36 @@ impl Studio {
         }));
     }
 
+    /// Load the branch list in the background.
+    pub fn refresh_branches(&mut self) {
+        if self.branch_rx.is_some() {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let mut command = Command::new("git");
+        command.arg("branch").arg("-a");
+        self.branch_rx = Some(spawn_output(project, command, |text| {
+            Ok(crate::branchlist::parse(&text))
+        }));
+    }
+
+    /// Load the recent commit log in the background.
+    pub fn refresh_log(&mut self) {
+        if self.log_rx.is_some() {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let mut command = Command::new("git");
+        command.args(["log", "-20", "--pretty=format:%H|%h|%an|%ad|%s"]);
+        self.log_rx = Some(spawn_output(project, command, |text| {
+            Ok(crate::gitlog::parse_pipe(&text))
+        }));
+    }
+
     // --------------------------------------------------------- apk analyzer
 
     /// Parse a picked APK/AAB/ZIP and open the analyzer.
@@ -5719,9 +5897,66 @@ impl Studio {
         self.gradle_tasks_rx.is_some()
     }
 
+    pub fn dependencies_loading(&self) -> bool {
+        self.dependencies_rx.is_some()
+    }
+
     pub fn reload_gradle_tasks(&mut self) {
         self.gradle_tasks_rx = None;
         self.open_gradle_tasks();
+    }
+
+    /// Load the dependency list for the selected module in the background.
+    pub fn open_dependencies(&mut self) {
+        if self.dependencies_rx.is_some() {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let wrapper = if cfg!(windows) {
+            project.join("gradlew.bat")
+        } else {
+            project.join("gradlew")
+        };
+        if !wrapper.is_file() {
+            self.banner = Some(Banner::Error(
+                "No Gradle wrapper in this project.".to_string(),
+            ));
+            return;
+        }
+        let module = self
+            .configs
+            .get(self.selected_config)
+            .map(|config| config.module.clone())
+            .unwrap_or_default();
+        let task = if module.is_empty() {
+            "dependencies".to_string()
+        } else {
+            format!("{module}:dependencies")
+        };
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd.exe");
+            command.arg("/C").arg(&wrapper);
+            command
+        } else {
+            Command::new(&wrapper)
+        };
+        command.arg(&task);
+        self.dependencies_rx = Some(spawn_output(project, command, |text| {
+            let tree = crate::dependencytree::parse(&text);
+            Ok(crate::dependencytree::flatten(&tree)
+                .into_iter()
+                .map(|(depth, name)| {
+                    // Normalise coordinates and keep the tree indentation.
+                    let label = crate::artifactcoords::parse(&name)
+                        .map(|coords| crate::artifactcoords::display(&coords))
+                        .unwrap_or(name);
+                    format!("{}{}", "  ".repeat(depth), label)
+                })
+                .collect())
+        }));
+        self.dependencies_open = true;
     }
 
     // ------------------------------------------------------- device manager
@@ -7226,6 +7461,58 @@ val url = \"https://example.com/XXX\"
         studio.save_active().unwrap();
         let saved = fs::read(&file).unwrap();
         assert_eq!(crate::encoding::decode(&saved).text, "héllo\n!");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn go_to_file_uses_fuzzy_matching() {
+        let root = scratch("fuzzy");
+        fs::write(root.join("MainActivity.kt"), "").unwrap();
+        fs::write(root.join("other.txt"), "").unwrap();
+
+        let studio = studio_for(&root);
+        // "mact" is a subsequence of MainActivity, not a substring.
+        let hits = studio.file_candidates("mact");
+        assert_eq!(
+            hits.first().map(|(_, name)| name.as_str()),
+            Some("MainActivity.kt")
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn binary_files_open_in_the_hex_view() {
+        let root = scratch("hexview");
+        let file = root.join("image.bin");
+        fs::write(&file, [0u8, 1, 2, 0xFF, 0x41]).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        assert!(studio.tabs.is_empty(), "binary file entered the text editor");
+        let (path, text) = studio.hex_view.clone().unwrap();
+        assert_eq!(path, file);
+        assert!(text.contains("41"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn indent_conversion_runs_through_line_operations() {
+        let root = scratch("indent");
+        let file = root.join("a.txt");
+        fs::write(&file, "\tif (x) {\n\t\treturn;\n\t}\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.apply_line_operation(LineOperation::TabsToSpaces);
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "    if (x) {\n        return;\n    }\n"
+        );
+        studio.apply_line_operation(LineOperation::SpacesToTabs);
+        assert_eq!(studio.doc().unwrap().text, "\tif (x) {\n\t\treturn;\n\t}\n");
 
         let _ = fs::remove_dir_all(&root);
     }

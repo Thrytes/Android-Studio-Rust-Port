@@ -33,6 +33,15 @@ covered by automated tests), **partial** (working slice with a documented gap),
 | Word stats, occurrence count, bracket matching | done | `wordstats.rs`, `selectionhighlight.rs`, `bracketmatch.rs` |
 | Markdown preview + HTML export | done | `markdown.rs`, `markdownexport.rs` |
 | Properties / HTTP / JSON outlines | done | `properties.rs`, `httpfile.rs`, `jsonoutline.rs` |
+| Hex viewer for binary files | done | `hexdump.rs` |
+| Indent conversion (tabs <-> spaces), hard wrap, column align | done | `spaces.rs`, `wordwrap.rs`, `tabsalign.rs` |
+| Fuzzy matching for Go to File | done | `fuzzy.rs` |
+| Human sizes, plural counts, durations | done | `byteunit.rs`, `pluralize.rs`, `durationfmt.rs` |
+| Semver + Maven coordinates for dependency views | done | `semver.rs`, `artifactcoords.rs` |
+| Gradle dependency tree view | done | `dependencytree.rs` |
+| Structured build errors in Problems | done | `builderror.rs` |
+| Structured logcat levels + tag filter | done | `logcatfilter.rs` |
+| Git diff viewer from the VCS panel | done | `patchparser.rs` |
 
 ## Android integration
 
