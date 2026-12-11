@@ -21,9 +21,14 @@ Android SDK (`%LOCALAPPDATA%\Android\Sdk` or `ANDROID_HOME`), `kotlin-lsp`
 
 ## Current state (verify it, do not trust this snapshot)
 
-- ~723 library tests, 34 GUI tests, plus CLI/LSP/session/terminal suites, all
-  green at the time of writing.
-- `cargo build --release` is clean.
+- 2023 library tests and 34 GUI tests green at the time of writing, plus
+  CLI/LSP/session/terminal suites.
+- `cargo build --all-targets` is clean and warning-free.
+- The 400-item port catalog (`Rust-Studio-400-Feature-Port-Catalog.md`) is
+  being worked through in ID order: `docs/re/parity-ledger.md` records the
+  honest status of every ID, and FEATURES.md has the done/partial subset.
+- Child processes must never flash a console window: always call
+  `crate::processext::hide_window(&mut command)` before spawning on Windows.
 - Latest engineering notes: `docs/re/day-20` through `day-24`.
 
 Run these first:

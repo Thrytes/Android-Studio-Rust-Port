@@ -145,11 +145,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-137 | S | Select preview theme | implemented |
 | RS-138 | S | Zoom to fit layout | implemented |
 | RS-139 | S | Show sample design-time text | implemented |
-| RS-140 | S | Surface render failures | todo |
-| RS-141 | B | Compiled Compose Preview | todo |
-| RS-142 | B | Interactive Compose Preview | todo |
-| RS-143 | B | Compose animation inspection | todo |
-| RS-144 | B | Live Edit on a device | todo |
+| RS-140 | S | Surface render failures | implemented |
+| RS-141 | B | Compiled Compose Preview | partial |
+| RS-142 | B | Interactive Compose Preview | partial |
+| RS-143 | B | Compose animation inspection | partial |
+| RS-144 | B | Live Edit on a device | partial |
 | RS-145 | B | Compose UI Check | todo |
 | RS-146 | M | Multipreview annotations | todo |
 | RS-147 | M | Preview parameter providers | todo |

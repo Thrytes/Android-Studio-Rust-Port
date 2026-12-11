@@ -146,6 +146,10 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     agp_upgrade_dialog(ui, studio);
     add_dependency_dialog(ui, studio);
     task_output_dialog(ui, studio);
+    render_failures_dialog(ui, studio);
+    compose_preview_dialog(ui, studio);
+    compose_animations_dialog(ui, studio);
+    live_edit_dialog(ui, studio);
     artifact_dialog(ui, studio);
     resource_browser_dialog(ui, studio);
     res_rename_dialog(ui, studio);
@@ -4904,6 +4908,211 @@ fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Compose Preview: preview targets, their configuration and remembered
+/// state that can be toggled like taps in the interactive preview.
+fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.compose_preview_open {
+        return;
+    }
+    let mut select: Option<usize> = None;
+    let mut open_source: Option<usize> = None;
+    let mut reset = false;
+    let mut toggle: Option<usize> = None;
+    let mut close = false;
+    egui::Window::new("Compose Preview")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if studio.compose_targets.is_empty() {
+                ui.label(
+                    RichText::new("No @Preview functions found.")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("compose-targets")
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    for (index, target) in studio.compose_targets.iter().enumerate() {
+                        let selected = studio.compose_selected == Some(index);
+                        if ui
+                            .selectable_label(selected, crate::composepreview::render_plan(target))
+                            .clicked()
+                        {
+                            select = Some(index);
+                        }
+                    }
+                });
+            if let Some(index) = studio.compose_selected {
+                if let Some(target) = studio.compose_targets.get(index) {
+                    ui.separator();
+                    let function = target.function.clone();
+                    let mode = crate::composepreview::ui_mode(&target.annotation);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("State of {function} ({mode} mode)"))
+                                .size(10.5)
+                                .color(MUTED),
+                        );
+                        if ui.small_button("Open source").clicked() {
+                            open_source = Some(index);
+                        }
+                    });
+                }
+                for (state_index, state) in studio.compose_states.iter().enumerate() {
+                    if ui
+                        .selectable_label(false, format!("{} = {}", state.name, state.value))
+                        .on_hover_text("Click to toggle, like tapping in the preview")
+                        .clicked()
+                    {
+                        toggle = Some(state_index);
+                    }
+                }
+                if ui.small_button("Reset state").clicked() {
+                    reset = true;
+                }
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if let Some(index) = select {
+        studio.select_compose_target(index);
+    }
+    if let Some(index) = toggle {
+        studio.toggle_compose_state(index);
+    }
+    if reset {
+        studio.reset_compose_states();
+    }
+    if let Some(index) = open_source {
+        studio.open_compose_target(index);
+    }
+    if close {
+        studio.compose_preview_open = false;
+    }
+}
+
+/// Compose Animations: timeline scrubbing for animateFloatAsState calls.
+fn compose_animations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.compose_animations_open {
+        return;
+    }
+    let mut close = false;
+    egui::Window::new("Compose Animations")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if studio.compose_animations.is_empty() {
+                ui.label(
+                    RichText::new("No animateFloatAsState calls in this file.")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("compose-animations")
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for animation in &studio.compose_animations {
+                        ui.label(
+                            RichText::new(format!("{}  {} ms", animation.name, animation.duration_ms))
+                                .strong()
+                                .size(11.0),
+                        );
+                        ui.label(
+                            RichText::new(crate::composeanim::timeline(animation, 48))
+                                .monospace()
+                                .size(10.5),
+                        );
+                        let samples = crate::composeanim::scrub(animation, 4);
+                        ui.label(
+                            RichText::new(
+                                samples
+                                    .iter()
+                                    .map(|(ms, value)| format!("{ms}ms={value:.2}"))
+                                    .collect::<Vec<_>>()
+                                    .join("  "),
+                            )
+                            .monospace()
+                            .size(10.0)
+                            .color(MUTED),
+                        );
+                    }
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.compose_animations_open = false;
+    }
+}
+
+/// Live Edit: the patches an editor change would push to a running app, with
+/// unsupported edits called out before anything is sent.
+fn live_edit_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.live_edit_open {
+        return;
+    }
+    let patches = studio.live_edit_patches();
+    let mut close = false;
+    egui::Window::new("Live Edit")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if patches.is_empty() {
+                ui.label(
+                    RichText::new("No unsaved changes to push.")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            } else {
+                ui.label(RichText::new(crate::liveedit::summary(&patches)).size(11.0));
+                egui::ScrollArea::vertical()
+                    .id_salt("live-edit-patches")
+                    .max_height(380.0)
+                    .show(ui, |ui| {
+                        for patch in &patches {
+                            let supported = crate::liveedit::is_supported(patch);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} [{}..{}]",
+                                    patch.path, patch.start, patch.end
+                                ))
+                                .monospace()
+                                .size(10.5)
+                                .color(if supported { TEXT } else { ERROR }),
+                            );
+                            if let Some(reason) = crate::liveedit::unsupported_reason(patch) {
+                                ui.label(RichText::new(reason).size(10.0).color(ERROR));
+                            }
+                            for line in patch.replacement.lines() {
+                                ui.label(
+                                    RichText::new(format!("+ {line}"))
+                                        .monospace()
+                                        .size(10.0),
+                                );
+                            }
+                        }
+                    });
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.live_edit_open = false;
+    }
+}
+
 /// Rename Resource: update XML, code and file references together.
 fn res_rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.res_rename_open {
@@ -5051,6 +5260,49 @@ fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if close {
         studio.resource_browser_open = false;
+    }
+}
+
+/// Render Failures: layout inflation errors from the last run, linked to
+/// their class or resource.
+fn render_failures_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.render_failures_open {
+        return;
+    }
+    let failures = studio.render_failures.clone();
+    let mut open: Option<usize> = None;
+    let mut close = false;
+    egui::Window::new("Render Failures")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("render-failures")
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for (index, failure) in failures.iter().enumerate() {
+                        if ui
+                            .selectable_label(false, &failure.message)
+                            .on_hover_text(crate::renderfailure::link(failure))
+                            .clicked()
+                        {
+                            open = Some(index);
+                        }
+                    }
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if let Some(index) = open {
+        if let Err(message) = studio.open_render_failure(index) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if close {
+        studio.render_failures_open = false;
     }
 }
 
@@ -8540,6 +8792,10 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         }
         "stop-build" => studio.cancel_run(),
         "task-output" => studio.task_output_open = true,
+        "render-failures" => studio.open_render_failures(),
+        "compose-preview" => studio.open_compose_preview(),
+        "compose-animations" => studio.open_compose_animations(),
+        "live-edit" => studio.live_edit_open = true,
         "locate-artifact" => studio.open_artifact(),
         "resource-browser" => studio.open_resource_browser(),
         "rename-resource" => studio.open_res_rename(),

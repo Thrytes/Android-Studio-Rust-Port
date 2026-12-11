@@ -1692,6 +1692,19 @@ pub struct Studio {
     pub add_dependency_edit: Option<crate::adddependency::Edit>,
     /// Task Output window: the failed task's log, isolated.
     pub task_output_open: bool,
+    /// Render failures collected from the last run log.
+    pub render_failures_open: bool,
+    pub render_failures: Vec<crate::renderfailure::RenderFailure>,
+    /// Compose preview targets and animations.
+    pub compose_preview_open: bool,
+    pub compose_targets: Vec<crate::composepreview::PreviewTarget>,
+    pub compose_selected: Option<usize>,
+    pub compose_states: Vec<crate::composeinteract::StateSnapshot>,
+    pub compose_states_initial: Vec<crate::composeinteract::StateSnapshot>,
+    pub compose_animations_open: bool,
+    pub compose_animations: Vec<crate::composeanim::Animation>,
+    /// Live Edit patch preview.
+    pub live_edit_open: bool,
     /// Built Artifact locator.
     pub artifact_open: bool,
     pub artifacts: Vec<crate::builtartifact::Artifact>,
@@ -2092,6 +2105,16 @@ impl Studio {
             add_dependency_configuration: "implementation".to_string(),
             add_dependency_edit: None,
             task_output_open: false,
+            render_failures_open: false,
+            render_failures: Vec::new(),
+            compose_preview_open: false,
+            compose_targets: Vec::new(),
+            compose_selected: None,
+            compose_states: Vec::new(),
+            compose_states_initial: Vec::new(),
+            compose_animations_open: false,
+            compose_animations: Vec::new(),
+            live_edit_open: false,
             artifact_open: false,
             artifacts: Vec::new(),
             resource_browser_open: false,
@@ -6912,6 +6935,152 @@ impl Studio {
         }
         self.replace_active_text(&path, &old, &new_text);
         Ok(())
+    }
+
+    /// Collect render failures from the last run log.
+    pub fn open_render_failures(&mut self) {
+        let text = self
+            .run
+            .as_ref()
+            .map(|run| run.log.text())
+            .unwrap_or_default();
+        self.render_failures = crate::renderfailure::dedupe(&crate::renderfailure::parse_log(&text));
+        if self.render_failures.is_empty() {
+            self.banner = Some(Banner::Info(
+                "No layout inflation failures in the last run.".to_string(),
+            ));
+            return;
+        }
+        self.render_failures_open = true;
+    }
+
+    /// Jump to the class or resource of one failure.
+    pub fn open_render_failure(&mut self, index: usize) -> Result<(), String> {
+        let Some(failure) = self.render_failures.get(index).cloned() else {
+            return Ok(());
+        };
+        if let Some(class) = &failure.class {
+            let short = class.rsplit('.').next().unwrap_or(class).to_string();
+            let files = self.active_variant_files();
+            let borrowed: Vec<(String, &str)> = files
+                .iter()
+                .map(|(path, text)| (path.clone(), text.as_str()))
+                .collect();
+            let index = crate::project_index::ProjectIndex::build(&borrowed);
+            if let Some(entry) = index.query(&short).into_iter().find(|entry| entry.name == short)
+            {
+                let path = PathBuf::from(&entry.path);
+                let line = entry.line;
+                self.open_at_line(&path, line);
+                return Ok(());
+            }
+            return Err(format!("{class} is not in this project."));
+        }
+        if let Some(resource) = &failure.resource {
+            if let Some(name) = resource.strip_prefix("@string/") {
+                let Some(variant) = self.active_variant().cloned() else {
+                    return Err("Sync the project first.".to_string());
+                };
+                let model = match &self.sync {
+                    SyncState::Ready { model, .. } => model.clone(),
+                    _ => return Err("Sync the project first.".to_string()),
+                };
+                match crate::resources::resolve_string(&model, &variant, name) {
+                    crate::resources::Resolution::Found(declaration) => {
+                        self.open_declaration(&declaration);
+                        return Ok(());
+                    }
+                    _ => {
+                        return Err(format!("{resource} is not declared in this variant."));
+                    }
+                }
+            }
+        }
+        Err("This failure has no jump target.".to_string())
+    }
+
+    /// Collect @Preview targets from the project's Kotlin files.
+    pub fn open_compose_preview(&mut self) {
+        let mut targets = Vec::new();
+        for (path, text) in self.project_source_files() {
+            if !path.ends_with(".kt") {
+                continue;
+            }
+            targets.extend(crate::composepreview::targets(&path, &text));
+        }
+        self.compose_targets = targets;
+        self.compose_selected = None;
+        self.compose_states.clear();
+        self.compose_states_initial.clear();
+        self.compose_preview_open = true;
+    }
+
+    /// Select a preview target and load its remembered state.
+    pub fn select_compose_target(&mut self, index: usize) {
+        let Some(target) = self.compose_targets.get(index) else {
+            return;
+        };
+        let path = target.path.clone();
+        // Read from the opened buffer when possible: it is the live text.
+        let text = self
+            .tabs
+            .iter()
+            .find(|doc| doc.path.display().to_string() == path)
+            .map(|doc| doc.text.clone())
+            .or_else(|| {
+                self.project_source_files()
+                    .into_iter()
+                    .find(|(candidate, _)| *candidate == path)
+                    .map(|(_, text)| text)
+            })
+            .unwrap_or_default();
+        let states = crate::composeinteract::remembered_states(&text);
+        self.compose_states_initial = crate::composeinteract::reset(&states);
+        self.compose_states = states;
+        self.compose_selected = Some(index);
+    }
+
+    /// Toggle one remembered state, like clicking the interactive preview.
+    pub fn toggle_compose_state(&mut self, index: usize) {
+        if let Some(state) = self.compose_states.get(index) {
+            let toggled = crate::composeinteract::toggle(state);
+            self.compose_states[index] = toggled;
+        }
+    }
+
+    /// Reset every state to its initial value.
+    pub fn reset_compose_states(&mut self) {
+        self.compose_states = crate::composeinteract::reset(&self.compose_states_initial);
+    }
+
+    /// Open one preview target's source.
+    pub fn open_compose_target(&mut self, index: usize) {
+        if let Some(target) = self.compose_targets.get(index) {
+            let path = PathBuf::from(&target.path);
+            let line = target.line;
+            self.open_at_line(&path, line);
+        }
+        self.compose_preview_open = false;
+    }
+
+    /// Collect animateFloatAsState animations from the active file.
+    pub fn open_compose_animations(&mut self) {
+        self.compose_animations = self
+            .doc()
+            .map(|doc| crate::composeanim::parse(&doc.text))
+            .unwrap_or_default();
+        self.compose_animations_open = true;
+    }
+
+    /// Patches between the saved file and the buffer, for Live Edit.
+    pub fn live_edit_patches(&self) -> Vec<crate::liveedit::Patch> {
+        let Some(doc) = self.doc() else {
+            return Vec::new();
+        };
+        let path = doc.path.display().to_string();
+        let new = doc.text.clone();
+        let old = fs::read_to_string(&doc.path).unwrap_or_default();
+        crate::liveedit::diff(&path, &old, &new)
     }
 
     /// Open Move Class for the type at the caret (F6).

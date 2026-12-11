@@ -105,3 +105,125 @@ installed separately).
 - Test Runner foundations: JUnit XML reports, test scopes, instrumentation.
 - Database Inspector foundations: WAL-aware snapshot planning, read-only SQL
   classification, database/table/query models.
+
+## Parity catalog wave (RS-001..RS-400)
+
+Working through `Rust-Studio-400-Feature-Port-Catalog.md` in ID order. `docs/re/parity-ledger.md` is the per-ID record; this table is the done/partial subset (114 entries). New modules are std-only and standalone-verifiable; integration lives in `lib.rs`/`studio.rs`/`gui.rs`.
+
+| ID | Feature | Size | Status |
+|---|---|:---:|---|
+| RS-001 | Project import | B | partial |
+| RS-002 | Project creation wizard | B | implemented |
+| RS-003 | Workspace session restoration | B | implemented |
+| RS-004 | Integrated terminal | B | implemented |
+| RS-005 | Module creation wizard | M | implemented |
+| RS-006 | Keymap customization | M | partial |
+| RS-007 | Editor split groups | M | partial |
+| RS-008 | Recent projects | S | implemented |
+| RS-009 | Close project | S | implemented |
+| RS-012 | Reopen closed tab | S | implemented |
+| RS-013 | Close other tabs | S | implemented |
+| RS-015 | Hide tool windows | S | implemented |
+| RS-016 | Resize a tool window | S | implemented |
+| RS-018 | Editor font and zoom | S | implemented |
+| RS-019 | Project scratch file | S | implemented |
+| RS-020 | Reveal file in Explorer | S | implemented |
+| RS-027 | Code folding | M | partial |
+| RS-033 | Extend and shrink selection | S | implemented |
+| RS-041 | Search Everywhere | B | implemented |
+| RS-042 | Indexed symbol navigation | B | implemented |
+| RS-045 | Type hierarchy | M | partial |
+| RS-046 | Call hierarchy | M | partial |
+| RS-047 | Structure view | M | implemented |
+| RS-048 | Go to implementation | M | implemented |
+| RS-049 | Go to file | S | implemented |
+| RS-050 | Go to line and column | S | implemented |
+| RS-051 | Go to last edit | S | implemented |
+| RS-052 | Navigate back and forward | S | implemented |
+| RS-053 | Recent files switcher | S | implemented |
+| RS-054 | Named or numbered bookmarks | S | implemented |
+| RS-055 | Breadcrumb navigation | S | implemented |
+| RS-056 | File-mask filtering | S | implemented |
+| RS-057 | Regex search | S | implemented |
+| RS-058 | Whole-word matching | S | implemented |
+| RS-059 | Find next occurrence | S | implemented |
+| RS-060 | Preview a definition | S | implemented |
+| RS-061 | Variant-aware Kotlin analysis | B | partial |
+| RS-062 | Java–Kotlin cross-language navigation | B | partial |
+| RS-063 | Typed code completion | B | partial |
+| RS-064 | Cross-module rename | B | implemented |
+| RS-065 | Change method signature | B | partial |
+| RS-066 | Extract method | B | partial |
+| RS-067 | Move class or package | B | implemented |
+| RS-068 | Safe delete | M | implemented |
+| RS-069 | Inline variable | M | implemented |
+| RS-070 | Introduce variable | M | implemented |
+| RS-071 | Implement interface methods | M | implemented |
+| RS-072 | Generate overrides | M | implemented |
+| RS-073 | Optimize imports | M | implemented |
+| RS-074 | Type-aware quick fixes | M | partial |
+| RS-075 | Parameter information | S | implemented |
+| RS-076 | Quick documentation | S | implemented |
+| RS-077 | Auto-import prompt | S | implemented |
+| RS-078 | Generate getters and setters | S | implemented |
+| RS-079 | Surround with try/catch | S | implemented |
+| RS-080 | Highlight usages in file | S | implemented |
+| RS-085 | Build Analyzer | B | implemented |
+| RS-086 | AGP Upgrade Assistant | B | implemented |
+| RS-087 | Version catalog navigation | M | implemented |
+| RS-088 | Composite build import | M | implemented |
+| RS-089 | Generated source roots | M | implemented |
+| RS-090 | Build script editor support | M | implemented |
+| RS-091 | Add a library dependency | M | implemented |
+| RS-092 | Gradle JDK selector | S | implemented |
+| RS-093 | Offline Gradle mode | S | implemented |
+| RS-094 | Resync action | S | implemented |
+| RS-095 | Rebuild project | S | implemented |
+| RS-096 | Cancel an active build | S | implemented |
+| RS-097 | Click a build error | S | implemented |
+| RS-098 | Expand a task's output | S | implemented |
+| RS-099 | Copy build output | S | implemented |
+| RS-100 | Locate built artifact | S | implemented |
+| RS-101 | Android resource browser | B | implemented |
+| RS-102 | Resource reference resolution | B | implemented |
+| RS-103 | Resource rename | B | implemented |
+| RS-104 | Merged manifest inspection | B | implemented |
+| RS-105 | Translations editor | B | implemented |
+| RS-106 | Vector Asset Studio | M | implemented |
+| RS-107 | Adaptive launcher icon generation | M | implemented |
+| RS-108 | Extract string resource | M | implemented |
+| RS-109 | Resource qualifier creation | M | implemented |
+| RS-110 | New resource file | S | implemented |
+| RS-111 | New values resource | S | implemented |
+| RS-112 | Resource name validation | S | implemented |
+| RS-113 | Color gutter swatch | S | implemented |
+| RS-114 | Edit color with picker | S | implemented |
+| RS-115 | Preview a drawable | S | implemented |
+| RS-116 | Filter translations by locale | S | implemented |
+| RS-117 | Flag missing translations | S | implemented |
+| RS-118 | Mark string non-translatable | S | implemented |
+| RS-119 | Inspect manifest permissions | S | implemented |
+| RS-120 | Jump from manifest to component | S | implemented |
+| RS-121 | Android layout rendering | B | partial |
+| RS-122 | Layout design surface | B | partial |
+| RS-123 | ConstraintLayout editing | B | partial |
+| RS-125 | Bidirectional component tree | M | partial |
+| RS-126 | Attribute inspector | M | implemented |
+| RS-128 | Constraint chains | M | partial |
+| RS-129 | Guidelines and barriers | M | implemented |
+| RS-130 | Code, Split and Design modes | S | implemented |
+| RS-131 | Widget palette search | S | implemented |
+| RS-132 | Assign a view ID | S | implemented |
+| RS-133 | Adjust a margin | S | implemented |
+| RS-134 | Set wrap or match dimensions | S | implemented |
+| RS-135 | Preview screen orientation | S | implemented |
+| RS-136 | Select preview device | S | implemented |
+| RS-137 | Select preview theme | S | implemented |
+| RS-138 | Zoom to fit layout | S | implemented |
+| RS-139 | Show sample design-time text | S | implemented |
+| RS-140 | Surface render failures | S | implemented |
+| RS-141 | Compiled Compose Preview | B | partial |
+| RS-142 | Interactive Compose Preview | B | partial |
+| RS-143 | Compose animation inspection | B | partial |
+| RS-144 | Live Edit on a device | B | partial |
+
