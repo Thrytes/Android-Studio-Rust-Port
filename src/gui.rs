@@ -132,6 +132,11 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     change_signature_dialog(ui, studio);
     move_class_dialog(ui, studio);
     extract_method_dialog(ui, studio);
+    inline_var_dialog(ui, studio);
+    introduce_var_dialog(ui, studio);
+    safe_delete_dialog(ui, studio);
+    generate_overrides_dialog(ui, studio);
+    implement_members_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
     bookmarks_dialog(ui, studio);
@@ -337,6 +342,12 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.optimize_imports_active();
     }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
+        studio.open_generate_overrides();
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::I)) {
+        studio.open_implement_members();
+    }
     // APK Analyzer: pick a package and list its entries.
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -453,6 +464,22 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if ctx.input_mut(|i| {
         i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::N,
+        )
+    }) {
+        studio.open_inline_var();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::V,
+        )
+    }) {
+        studio.open_introduce_var();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
             egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
             egui::Key::M,
         )
@@ -483,7 +510,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.open_new_file();
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Delete)) {
-        studio.open_delete_file();
+        // Android Studio binds Alt+Delete to Safe Delete of the symbol.
+        if let Err(message) = studio.safe_delete_at_caret() {
+            studio.banner = Some(Banner::Error(message));
+        }
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F12)) {
         studio.open_file_structure();
@@ -4138,6 +4168,216 @@ fn code_actions_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Override Members (Ctrl+O): pick inherited members and insert typed
+/// overrides into the class body.
+fn generate_overrides_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.generate_overrides_open {
+        return;
+    }
+    let mut apply = false;
+    let mut close = false;
+    egui::Window::new("Override Members")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(620.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for (index, member) in studio.generate_overrides_members.iter().enumerate() {
+                        let mut checked = studio
+                            .generate_overrides_selected
+                            .get(index)
+                            .copied()
+                            .unwrap_or(false);
+                        let label = format!("{}  [{}]", member.signature, member.origin);
+                        if ui.checkbox(&mut checked, label).changed() {
+                            if let Some(slot) = studio.generate_overrides_selected.get_mut(index) {
+                                *slot = checked;
+                            }
+                        }
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui.button("Generate").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if apply {
+        if let Err(message) = studio.apply_generate_overrides() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.generate_overrides_open = false;
+    }
+}
+
+/// Implement Methods (Ctrl+I): pick abstract members and insert stubs.
+fn implement_members_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.implement_members_open {
+        return;
+    }
+    let mut apply = false;
+    let mut close = false;
+    egui::Window::new("Implement Members")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(620.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for (index, member) in studio.implement_members_members.iter().enumerate() {
+                        let mut checked = studio
+                            .implement_members_selected
+                            .get(index)
+                            .copied()
+                            .unwrap_or(false);
+                        let label = format!("{}  [{}]", member.signature, member.kind);
+                        if ui.checkbox(&mut checked, label).changed() {
+                            if let Some(slot) = studio.implement_members_selected.get_mut(index) {
+                                *slot = checked;
+                            }
+                        }
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui.button("Implement").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if apply {
+        if let Err(message) = studio.apply_implement_members() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.implement_members_open = false;
+    }
+}
+
+/// Safe Delete (Alt+Delete): remaining usages block the deletion and are
+/// listed so they can be reviewed first.
+fn safe_delete_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.safe_delete_open {
+        return;
+    }
+    let mut close = false;
+    let usages = studio.safe_delete_usages.clone();
+    let symbol = studio.safe_delete_symbol.clone();
+    egui::Window::new("Safe Delete")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{symbol} is still used {} time(s); it was not deleted.",
+                    usages.len()
+                ))
+                .size(11.0)
+                .color(ERROR),
+            );
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for usage in &usages {
+                        ui.label(
+                            RichText::new(format!(
+                                "{}:{}  {}",
+                                usage.path, usage.line, usage.context
+                            ))
+                            .monospace()
+                            .size(10.5),
+                        );
+                    }
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.safe_delete_open = false;
+        studio.safe_delete_usages.clear();
+    }
+}
+
+/// Inline Variable (Ctrl+Alt+N): substitute the value and drop the declaration.
+fn inline_var_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.inline_var_open {
+        return;
+    }
+    let mut apply = false;
+    let mut close = false;
+    egui::Window::new("Inline Variable")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(360.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("Variable").size(11.0).color(MUTED));
+            ui.text_edit_singleline(&mut studio.inline_var_name);
+            ui.horizontal(|ui| {
+                if ui.button("Inline").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if apply {
+        if let Err(message) = studio.apply_inline_var() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.inline_var_open = false;
+    }
+}
+
+/// Introduce Variable (Ctrl+Alt+V): the selection becomes a named local.
+fn introduce_var_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.introduce_var_open {
+        return;
+    }
+    let mut apply = false;
+    let mut close = false;
+    egui::Window::new("Introduce Variable")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(360.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("Variable name").size(11.0).color(MUTED));
+            ui.text_edit_singleline(&mut studio.introduce_var_name);
+            ui.horizontal(|ui| {
+                if ui.button("Introduce").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if apply {
+        if let Err(message) = studio.apply_introduce_var() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.introduce_var_open = false;
+    }
+}
+
 /// Extract Method (Ctrl+Alt+M): the selection becomes a call to a generated
 /// method appended after the enclosing function.
 fn extract_method_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -6973,6 +7213,15 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "change-signature" => studio.open_change_signature(),
         "move-class" => studio.open_move_class(),
         "extract-method" => studio.open_extract_method(),
+        "inline-variable" => studio.open_inline_var(),
+        "introduce-variable" => studio.open_introduce_var(),
+        "safe-delete" => {
+            if let Err(message) = studio.safe_delete_at_caret() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        "generate-overrides" => studio.open_generate_overrides(),
+        "implement-methods" => studio.open_implement_members(),
         _ => {}
     }
 }

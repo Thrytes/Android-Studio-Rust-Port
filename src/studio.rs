@@ -1616,6 +1616,23 @@ pub struct Studio {
     /// Extract Method dialog (Ctrl+Alt+M).
     pub extract_method_open: bool,
     pub extract_method_name: String,
+    /// Inline Variable dialog (Ctrl+Alt+N).
+    pub inline_var_open: bool,
+    pub inline_var_name: String,
+    /// Introduce Variable dialog (Ctrl+Alt+V).
+    pub introduce_var_open: bool,
+    pub introduce_var_name: String,
+    /// Safe Delete results (Alt+Delete).
+    pub safe_delete_open: bool,
+    pub safe_delete_symbol: String,
+    pub safe_delete_usages: Vec<crate::safedelete::Usage>,
+    /// Generate Overrides (Ctrl+O) and Implement Methods (Ctrl+I).
+    pub generate_overrides_open: bool,
+    pub generate_overrides_members: Vec<crate::generateoverrides::InheritedMember>,
+    pub generate_overrides_selected: Vec<bool>,
+    pub implement_members_open: bool,
+    pub implement_members_members: Vec<crate::implementmembers::Member>,
+    pub implement_members_selected: Vec<bool>,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -1916,6 +1933,19 @@ impl Studio {
             move_class_plan: None,
             extract_method_open: false,
             extract_method_name: String::new(),
+            inline_var_open: false,
+            inline_var_name: String::new(),
+            introduce_var_open: false,
+            introduce_var_name: String::new(),
+            safe_delete_open: false,
+            safe_delete_symbol: String::new(),
+            safe_delete_usages: Vec::new(),
+            generate_overrides_open: false,
+            generate_overrides_members: Vec::new(),
+            generate_overrides_selected: Vec::new(),
+            implement_members_open: false,
+            implement_members_members: Vec::new(),
+            implement_members_selected: Vec::new(),
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -5138,6 +5168,331 @@ impl Studio {
         self.extract_method_open = false;
         self.lsp_did_change(&path);
         Ok(())
+    }
+
+    /// Open Inline Variable for the symbol at the caret (Ctrl+Alt+N).
+    pub fn open_inline_var(&mut self) {
+        self.inline_var_name = self.word_at_caret().unwrap_or_default();
+        self.inline_var_open = true;
+    }
+
+    /// Inline the variable at the caret (Ctrl+Alt+N).
+    pub fn apply_inline_var(&mut self) -> Result<(), String> {
+        let (old, path) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            (doc.text.clone(), doc.path.clone())
+        };
+        let name = self.inline_var_name.trim().to_string();
+        if name.is_empty() {
+            return Err("Enter the variable name.".to_string());
+        }
+        let Some(result) = crate::inlinevar::inline(&old, &name) else {
+            return Err(format!("Cannot inline {name} safely."));
+        };
+        self.replace_active_text(&path, &old, &result.text);
+        self.inline_var_open = false;
+        self.banner = Some(Banner::Info(format!(
+            "Inlined {name} at {} use(s).",
+            result.replaced
+        )));
+        Ok(())
+    }
+
+    /// Open Introduce Variable for the selection (Ctrl+Alt+V).
+    pub fn open_introduce_var(&mut self) {
+        let suggestion = self
+            .doc()
+            .and_then(|doc| {
+                let start = doc.caret.min(doc.anchor);
+                crate::introducevar::name_at(&doc.text, start)
+            })
+            .map(|word| word.to_lowercase())
+            .unwrap_or_else(|| "value".to_string());
+        self.introduce_var_name = suggestion;
+        self.introduce_var_open = true;
+    }
+
+    /// Introduce a variable for the selection (Ctrl+Alt+V).
+    pub fn apply_introduce_var(&mut self) -> Result<(), String> {
+        let (old, path, start, end) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            (
+                doc.text.clone(),
+                doc.path.clone(),
+                doc.caret.min(doc.anchor),
+                doc.caret.max(doc.anchor),
+            )
+        };
+        let name = self.introduce_var_name.trim().to_string();
+        if name.is_empty() {
+            return Err("Enter the variable name.".to_string());
+        }
+        let Some(introduction) = crate::introducevar::introduce(&old, start, end, &name) else {
+            return Err(
+                "Cannot introduce a variable here: select one line of a side-effect-free expression."
+                    .to_string(),
+            );
+        };
+        self.replace_active_text(&path, &old, &introduction.text);
+        self.introduce_var_open = false;
+        self.banner = Some(Banner::Info(format!(
+            "Introduced {} = {}.",
+            introduction.name, introduction.expression
+        )));
+        Ok(())
+    }
+
+    /// Replace the active buffer text as one undo step and notify the server.
+    fn replace_active_text(&mut self, path: &Path, old: &str, new: &str) {
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+            let before = doc.caret_state();
+            doc.text = new.to_string();
+            let (caret, anchor) = (doc.caret, doc.anchor);
+            doc.set_caret(caret, anchor);
+            let after = doc.caret_state();
+            doc.record_command(old, before, after);
+        }
+        self.lsp_did_change(path);
+    }
+
+    /// Safe Delete (Alt+Delete): delete only when the symbol has no usages,
+    /// otherwise show them first.
+    pub fn safe_delete_at_caret(&mut self) -> Result<(), String> {
+        let (text, path) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            (doc.text.clone(), doc.path.clone())
+        };
+        let Some(symbol) = self.word_at_caret() else {
+            return Err("No symbol at caret.".to_string());
+        };
+        let declaring = path.display().to_string();
+        let files = self.project_source_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let usages = crate::safedelete::find_usages(&borrowed, &symbol, &declaring);
+        if !usages.is_empty() {
+            self.safe_delete_symbol = symbol;
+            self.safe_delete_usages = usages;
+            self.safe_delete_open = true;
+            return Ok(());
+        }
+        let (new_text, removed) = crate::safedelete::delete_declaration(&text, &symbol);
+        if removed == 0 {
+            return Err(format!("No declaration of {symbol} in this file."));
+        }
+        self.replace_active_text(&path, &text, &new_text);
+        self.banner = Some(Banner::Info(format!(
+            "Deleted {symbol} ({removed} line(s))."
+        )));
+        Ok(())
+    }
+
+    /// Enclosing type, its file text, all parsed type declarations and the
+    /// project files, for member generation.
+    #[allow(clippy::type_complexity)]
+    fn member_generation_context(
+        &self,
+    ) -> Option<(
+        String,
+        String,
+        Vec<crate::typehierarchy::TypeDecl>,
+        Vec<(String, String)>,
+    )> {
+        let doc = self.doc()?;
+        let text = doc.text.clone();
+        let type_name = self.enclosing_type_at_caret()?;
+        let files = self.project_source_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, file)| (path.clone(), file.as_str()))
+            .collect();
+        let mut declarations = Vec::new();
+        for (path, file_text) in &borrowed {
+            declarations.extend(crate::typehierarchy::parse_declarations(path, file_text));
+        }
+        Some((type_name, text, declarations, files))
+    }
+
+    /// Open Generate Overrides (Ctrl+O) for the class at the caret.
+    pub fn open_generate_overrides(&mut self) {
+        let Some((type_name, class_text, declarations, files)) =
+            self.member_generation_context()
+        else {
+            self.banner = Some(Banner::Error("No enclosing class at caret.".to_string()));
+            return;
+        };
+        let Some(decl) = crate::typehierarchy::declaration(&declarations, &type_name) else {
+            self.banner = Some(Banner::Error(format!("{type_name} is not indexed.")));
+            return;
+        };
+        let mut members = Vec::new();
+        for supertype in &decl.supertypes {
+            let Some(base) = crate::typehierarchy::declaration(&declarations, supertype) else {
+                continue;
+            };
+            let Some((_, base_text)) = files.iter().find(|(path, _)| *path == base.path) else {
+                continue;
+            };
+            members.extend(crate::generateoverrides::inherited_members(
+                base_text,
+                supertype,
+                &class_text,
+            ));
+        }
+        if members.is_empty() {
+            self.banner = Some(Banner::Info("No overridable members.".to_string()));
+            return;
+        }
+        self.generate_overrides_selected = vec![true; members.len()];
+        self.generate_overrides_members = members;
+        self.generate_overrides_open = true;
+    }
+
+    /// Insert the chosen overrides after the class's opening brace.
+    pub fn apply_generate_overrides(&mut self) -> Result<(), String> {
+        let selected: Vec<crate::generateoverrides::InheritedMember> = self
+            .generate_overrides_members
+            .iter()
+            .zip(&self.generate_overrides_selected)
+            .filter(|(_, chosen)| **chosen)
+            .map(|(member, _)| member.clone())
+            .collect();
+        if selected.is_empty() {
+            return Err("Select at least one member.".to_string());
+        }
+        let (old, path, type_name) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            let Some(type_name) = self.enclosing_type_at_caret() else {
+                return Err("No enclosing class at caret.".to_string());
+            };
+            (doc.text.clone(), doc.path.clone(), type_name)
+        };
+        let snippet = crate::generateoverrides::generate(&selected, "    ", "kotlin");
+        let Some(new) = Self::insert_after_class_open(&old, &type_name, &snippet) else {
+            return Err("Cannot find the class body.".to_string());
+        };
+        self.replace_active_text(&path, &old, &new);
+        self.generate_overrides_open = false;
+        self.banner = Some(Banner::Info(format!(
+            "Generated {} override(s).",
+            selected.len()
+        )));
+        Ok(())
+    }
+
+    /// Open Implement Methods (Ctrl+I) for the class at the caret.
+    pub fn open_implement_members(&mut self) {
+        let Some((type_name, class_text, declarations, files)) =
+            self.member_generation_context()
+        else {
+            self.banner = Some(Banner::Error("No enclosing class at caret.".to_string()));
+            return;
+        };
+        let Some(decl) = crate::typehierarchy::declaration(&declarations, &type_name) else {
+            self.banner = Some(Banner::Error(format!("{type_name} is not indexed.")));
+            return;
+        };
+        let mut members = Vec::new();
+        for supertype in &decl.supertypes {
+            let Some(base) = crate::typehierarchy::declaration(&declarations, supertype) else {
+                continue;
+            };
+            let Some((_, base_text)) = files.iter().find(|(path, _)| *path == base.path) else {
+                continue;
+            };
+            for member in crate::implementmembers::missing(base_text, &class_text) {
+                if !members.iter().any(|m: &crate::implementmembers::Member| m.name == member.name)
+                {
+                    members.push(member);
+                }
+            }
+        }
+        if members.is_empty() {
+            self.banner = Some(Banner::Info("No abstract members to implement.".to_string()));
+            return;
+        }
+        self.implement_members_selected = vec![true; members.len()];
+        self.implement_members_members = members;
+        self.implement_members_open = true;
+    }
+
+    /// Insert stubs for the chosen abstract members.
+    pub fn apply_implement_members(&mut self) -> Result<(), String> {
+        let selected: Vec<crate::implementmembers::Member> = self
+            .implement_members_members
+            .iter()
+            .zip(&self.implement_members_selected)
+            .filter(|(_, chosen)| **chosen)
+            .map(|(member, _)| member.clone())
+            .collect();
+        if selected.is_empty() {
+            return Err("Select at least one member.".to_string());
+        }
+        let (old, path, type_name) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            let Some(type_name) = self.enclosing_type_at_caret() else {
+                return Err("No enclosing class at caret.".to_string());
+            };
+            (doc.text.clone(), doc.path.clone(), type_name)
+        };
+        let snippet = crate::implementmembers::stubs(&selected, "    ", "TODO()");
+        let Some(new) = Self::insert_after_class_open(&old, &type_name, &snippet) else {
+            return Err("Cannot find the class body.".to_string());
+        };
+        self.replace_active_text(&path, &old, &new);
+        self.implement_members_open = false;
+        self.banner = Some(Banner::Info(format!(
+            "Implemented {} member(s).",
+            selected.len()
+        )));
+        Ok(())
+    }
+
+    /// Insert `snippet` right after the opening brace of `type_name`'s body.
+    fn insert_after_class_open(text: &str, type_name: &str, snippet: &str) -> Option<String> {
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let needles = [
+            format!("class {type_name}"),
+            format!("interface {type_name}"),
+            format!("object {type_name}"),
+            format!("enum {type_name}"),
+            format!("record {type_name}"),
+        ];
+        let mut in_type = false;
+        let mut depth = 0i32;
+        for (index, line) in lines.iter().enumerate() {
+            if !in_type {
+                in_type = needles.iter().any(|needle| line.contains(needle.as_str()));
+            }
+            if !in_type {
+                continue;
+            }
+            depth += line.matches('{').count() as i32;
+            depth -= line.matches('}').count() as i32;
+            if depth > 0 {
+                for (offset, snippet_line) in snippet.lines().enumerate() {
+                    lines.insert(index + 1 + offset, snippet_line.to_string());
+                }
+                let mut out = lines.join("\n");
+                if text.ends_with('\n') {
+                    out.push('\n');
+                }
+                return Some(out);
+            }
+        }
+        None
     }
 
     /// Open Move Class for the type at the caret (F6).

@@ -73,11 +73,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-065 | B | Change method signature | partial |
 | RS-066 | B | Extract method | partial |
 | RS-067 | B | Move class or package | implemented |
-| RS-068 | M | Safe delete | todo |
-| RS-069 | M | Inline variable | todo |
-| RS-070 | M | Introduce variable | todo |
-| RS-071 | M | Implement interface methods | todo |
-| RS-072 | M | Generate overrides | todo |
+| RS-068 | M | Safe delete | implemented |
+| RS-069 | M | Inline variable | implemented |
+| RS-070 | M | Introduce variable | implemented |
+| RS-071 | M | Implement interface methods | implemented |
+| RS-072 | M | Generate overrides | implemented |
 | RS-073 | M | Optimize imports | todo |
 | RS-074 | M | Type-aware quick fixes | todo |
 | RS-075 | S | Parameter information | todo |

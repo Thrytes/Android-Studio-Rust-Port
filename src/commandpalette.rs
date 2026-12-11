@@ -56,6 +56,11 @@ pub fn actions() -> Vec<Action> {
         action("change-signature", "Change Signature", "Refactor", Some("Ctrl+F6")),
         action("move-class", "Move Class", "Refactor", Some("F6")),
         action("extract-method", "Extract Method", "Refactor", Some("Ctrl+Alt+M")),
+        action("inline-variable", "Inline Variable", "Refactor", Some("Ctrl+Alt+N")),
+        action("introduce-variable", "Introduce Variable", "Refactor", Some("Ctrl+Alt+V")),
+        action("safe-delete", "Safe Delete", "Refactor", Some("Alt+Delete")),
+        action("generate-overrides", "Override Members", "Generate", Some("Ctrl+O")),
+        action("implement-methods", "Implement Methods", "Generate", Some("Ctrl+I")),
     ]
 }
 
