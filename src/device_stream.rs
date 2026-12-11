@@ -62,7 +62,8 @@ impl MirrorStream {
             ],
         )?;
 
-        let mut server = Command::new(adb)
+        let mut server_command = Command::new(adb);
+        server_command
             .args([
                 "-s",
                 serial,
@@ -75,7 +76,9 @@ impl MirrorStream {
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        crate::processext::hide_window(&mut server_command);
+        let mut server = server_command
             .spawn()
             .map_err(|e| format!("could not start scrcpy server: {e}"))?;
 
@@ -244,8 +247,10 @@ pub fn parse_full_version(output: &str) -> Option<String> {
 }
 
 fn full_version(scrcpy: &Path) -> Result<String, String> {
-    let output = Command::new(scrcpy)
-        .arg("--version")
+    let mut command = Command::new(scrcpy);
+    command.arg("--version");
+    crate::processext::hide_window(&mut command);
+    let output = command
         .output()
         .map_err(|e| format!("could not run scrcpy: {e}"))?;
     let text = String::from_utf8_lossy(&output.stdout);
@@ -253,8 +258,10 @@ fn full_version(scrcpy: &Path) -> Result<String, String> {
 }
 
 fn run_adb(adb: &Path, args: &[&str]) -> Result<(), String> {
-    let output = Command::new(adb)
-        .args(args)
+    let mut command = Command::new(adb);
+    command.args(args);
+    crate::processext::hide_window(&mut command);
+    let output = command
         .output()
         .map_err(|e| format!("could not run adb: {e}"))?;
     if !output.status.success() {

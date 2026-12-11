@@ -58,6 +58,7 @@ fn spawn_wrapper(
         c
     };
 
+    rstudio::processext::hide_window(&mut cmd);
     cmd.current_dir(project)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

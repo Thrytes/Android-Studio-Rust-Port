@@ -57,6 +57,7 @@ fn run(adb: &Path, args: &[&str]) -> Result<Output, String> {
         c
     };
 
+    crate::processext::hide_window(&mut command);
     command
         .stdin(std::process::Stdio::null())
         .output()
@@ -101,11 +102,14 @@ pub fn pair(adb: &Path, host: &str, port: u16, code: &str) -> Result<String, Str
         return Err("wireless pairing needs adb.exe, not a batch wrapper".to_string());
     }
     let address = format!("{host}:{port}");
-    let mut child = Command::new(adb)
+    let mut command = Command::new(adb);
+    command
         .args(["pair", &address])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::processext::hide_window(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("could not run {}: {e}", adb.display()))?;
     if let Some(stdin) = child.stdin.as_mut() {
@@ -222,7 +226,10 @@ pub fn locate(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
 
-    if let Ok(output) = Command::new("where").arg("adb.exe").output() {
+    let mut where_command = Command::new("where");
+    where_command.arg("adb.exe");
+    crate::processext::hide_window(&mut where_command);
+    if let Ok(output) = where_command.output() {
         if output.status.success() {
             let first = String::from_utf8_lossy(&output.stdout)
                 .lines()

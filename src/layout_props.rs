@@ -33,10 +33,28 @@ fn local_name(name: &str) -> &str {
 /// `LinearLayout` adds `android:orientation`. The local tag name is compared
 /// case-sensitively, exactly like the XML element it comes from.
 pub fn editable_for(tag: &str) -> Vec<Property> {
-    let mut properties = vec![Property {
-        name: "android:padding",
-        label: "Padding",
-    }];
+    let mut properties = vec![
+        Property {
+            name: "android:id",
+            label: "Id",
+        },
+        Property {
+            name: "android:layout_width",
+            label: "Width",
+        },
+        Property {
+            name: "android:layout_height",
+            label: "Height",
+        },
+        Property {
+            name: "android:padding",
+            label: "Padding",
+        },
+        Property {
+            name: "android:layout_margin",
+            label: "Margin",
+        },
+    ];
     match local_name(tag) {
         "TextView" | "Button" | "EditText" => properties.push(Property {
             name: "android:text",
@@ -75,7 +93,34 @@ pub fn display_value(value: &str, strings: &[(String, String)]) -> String {
 /// panel is allowed to show attributes this milestone does not police yet.
 pub fn validate(name: &str, value: &str) -> Result<(), String> {
     match local_name(name) {
-        "padding" => {
+        "id" => {
+            let bare = value
+                .strip_prefix("@+id/")
+                .or_else(|| value.strip_prefix("@id/"))
+                .unwrap_or(value);
+            let mut chars = bare.chars();
+            let valid = matches!(chars.next(), Some(first) if first.is_ascii_alphabetic() || first == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if valid {
+                Ok(())
+            } else {
+                Err(format!(
+                    "id must be a Java identifier, optionally prefixed with @+id/, got {value:?}"
+                ))
+            }
+        }
+        "layout_width" | "layout_height" => {
+            if matches!(value, "wrap_content" | "match_parent" | "fill_parent")
+                || is_valid_padding(value)
+            {
+                Ok(())
+            } else {
+                Err(format!(
+                    "size must be wrap_content, match_parent or a non-negative dimension, got {value:?}"
+                ))
+            }
+        }
+        "padding" | "layout_margin" => {
             if is_valid_padding(value) {
                 Ok(())
             } else {
@@ -161,43 +206,63 @@ mod tests {
         editable_for(tag).into_iter().map(|p| p.name).collect()
     }
 
+    fn base() -> Vec<&'static str> {
+        vec![
+            "android:id",
+            "android:layout_width",
+            "android:layout_height",
+            "android:padding",
+            "android:layout_margin",
+        ]
+    }
+
     #[test]
     fn padding_for_every_view() {
-        assert_eq!(names("View"), vec!["android:padding"]);
-        assert_eq!(names("ImageView"), vec!["android:padding"]);
-        assert_eq!(names("com.example.CustomView"), vec!["android:padding"]);
+        assert_eq!(names("View"), base());
+        assert_eq!(names("ImageView"), base());
+        assert_eq!(names("com.example.CustomView"), base());
     }
 
     #[test]
     fn text_for_text_views_only() {
-        assert_eq!(names("TextView"), vec!["android:padding", "android:text"]);
-        assert_eq!(names("Button"), vec!["android:padding", "android:text"]);
-        assert_eq!(names("EditText"), vec!["android:padding", "android:text"]);
+        let mut expected = base();
+        expected.push("android:text");
+        assert_eq!(names("TextView"), expected);
+        assert_eq!(names("Button"), expected);
+        assert_eq!(names("EditText"), expected);
         assert!(!names("ImageView").contains(&"android:text"));
     }
 
     #[test]
     fn orientation_for_linear_layout_only() {
-        assert_eq!(
-            names("LinearLayout"),
-            vec!["android:padding", "android:orientation"]
-        );
-        assert_eq!(
-            names("android.widget.LinearLayout"),
-            vec!["android:padding", "android:orientation"]
-        );
+        let mut expected = base();
+        expected.push("android:orientation");
+        assert_eq!(names("LinearLayout"), expected);
+        assert_eq!(names("android.widget.LinearLayout"), expected);
         assert!(!names("RelativeLayout").contains(&"android:orientation"));
     }
 
     #[test]
+    fn id_size_and_margin_validation() {
+        assert!(validate("android:id", "@+id/title").is_ok());
+        assert!(validate("android:id", "title_2").is_ok());
+        assert!(validate("android:id", "2bad").is_err());
+        assert!(validate("android:layout_width", "match_parent").is_ok());
+        assert!(validate("android:layout_height", "wrap_content").is_ok());
+        assert!(validate("android:layout_width", "120dp").is_ok());
+        assert!(validate("android:layout_height", "wide").is_err());
+        assert!(validate("android:layout_margin", "8dp").is_ok());
+        assert!(validate("android:layout_margin", "-1dp").is_err());
+    }
+
+    #[test]
     fn namespaced_tag_uses_local_name_case_sensitively() {
-        assert_eq!(
-            names("android.widget.TextView"),
-            vec!["android:padding", "android:text"]
-        );
+        let mut expected = base();
+        expected.push("android:text");
+        assert_eq!(names("android.widget.TextView"), expected);
         // Local name comparison is case-sensitive: these are not TextView.
-        assert_eq!(names("textview"), vec!["android:padding"]);
-        assert_eq!(names("android.widget.TEXTVIEW"), vec!["android:padding"]);
+        assert_eq!(names("textview"), base());
+        assert_eq!(names("android.widget.TEXTVIEW"), base());
     }
 
     #[test]

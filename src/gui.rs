@@ -156,6 +156,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     res_create_dialog(ui, studio);
     extract_string_dialog(ui, studio);
     guidelines_dialog(ui, studio);
+    widget_palette_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
     bookmarks_dialog(ui, studio);
@@ -4656,6 +4657,64 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Widget Palette: search and insert a widget at the caret.
+fn widget_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.widget_palette_open {
+        return;
+    }
+    let mut chosen: Option<String> = None;
+    let mut close = false;
+    egui::Window::new("Widget Palette")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Search").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.widget_palette_query)
+                        .desired_width(240.0),
+                );
+            });
+            let catalog = crate::widgetpalette::catalog();
+            let filtered = crate::widgetpalette::filter(&catalog, &studio.widget_palette_query);
+            egui::ScrollArea::vertical()
+                .id_salt("widget-palette")
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for (group, widgets) in crate::widgetpalette::groups(&filtered) {
+                        egui::CollapsingHeader::new(
+                            RichText::new(group).strong().size(11.0),
+                        )
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for widget in widgets {
+                                if ui
+                                    .selectable_label(false, &widget.name)
+                                    .on_hover_text(&widget.description)
+                                    .clicked()
+                                {
+                                    chosen = Some(widget.tag.clone());
+                                }
+                            }
+                        });
+                    }
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if let Some(tag) = chosen {
+        if let Err(message) = studio.insert_widget(&tag) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if close {
+        studio.widget_palette_open = false;
+    }
+}
+
 /// Guidelines and Barriers: helpers in the active layout.
 fn guidelines_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.guidelines_open {
@@ -7974,6 +8033,10 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 "android:text" => &mut studio.layout_attr_text,
                 "android:padding" => &mut studio.layout_attr_padding,
                 "android:orientation" => &mut studio.layout_attr_orientation,
+                "android:id" => &mut studio.layout_attr_id,
+                "android:layout_margin" => &mut studio.layout_attr_margin,
+                "android:layout_width" => &mut studio.layout_attr_width,
+                "android:layout_height" => &mut studio.layout_attr_height,
                 _ => continue,
             };
             ui.horizontal(|ui| {
@@ -8384,6 +8447,7 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
             }
         }
         "guidelines" => studio.open_guidelines(),
+        "widget-palette" => studio.widget_palette_open = true,
         _ => {}
     }
 }

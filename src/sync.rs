@@ -384,6 +384,7 @@ fn wrapper_command(_gradlew: &Path, script: &Path) -> Command {
         .arg("--init-script")
         .arg(script)
         .arg("help");
+    crate::processext::hide_window(&mut command);
     command
 }
 
@@ -396,6 +397,7 @@ fn wrapper_command(gradlew: &Path, script: &Path) -> Command {
         .arg("--init-script")
         .arg(script)
         .arg("help");
+    crate::processext::hide_window(&mut command);
     command
 }
 

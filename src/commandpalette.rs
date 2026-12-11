@@ -86,6 +86,7 @@ pub fn actions() -> Vec<Action> {
         action("extract-string", "Extract String Resource", "Refactor", None),
         action("mark-nontranslatable", "Mark Non-Translatable", "Refactor", None),
         action("guidelines", "Guidelines and Barriers", "Layout", None),
+        action("widget-palette", "Widget Palette", "Layout", None),
     ]
 }
 

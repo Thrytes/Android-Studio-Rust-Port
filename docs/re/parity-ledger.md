@@ -131,15 +131,15 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-123 | B | ConstraintLayout editing | partial |
 | RS-124 | B | Layout validation grid | todo |
 | RS-125 | M | Bidirectional component tree | partial |
-| RS-126 | M | Attribute inspector | partial |
+| RS-126 | M | Attribute inspector | implemented |
 | RS-127 | M | Blueprint view | todo |
 | RS-128 | M | Constraint chains | partial |
 | RS-129 | M | Guidelines and barriers | implemented |
-| RS-130 | S | Code, Split and Design modes | todo |
-| RS-131 | S | Widget palette search | todo |
-| RS-132 | S | Assign a view ID | todo |
-| RS-133 | S | Adjust a margin | todo |
-| RS-134 | S | Set wrap or match dimensions | todo |
+| RS-130 | S | Code, Split and Design modes | implemented |
+| RS-131 | S | Widget palette search | implemented |
+| RS-132 | S | Assign a view ID | implemented |
+| RS-133 | S | Adjust a margin | implemented |
+| RS-134 | S | Set wrap or match dimensions | implemented |
 | RS-135 | S | Preview screen orientation | todo |
 | RS-136 | S | Select preview device | todo |
 | RS-137 | S | Select preview theme | todo |

@@ -1734,6 +1734,9 @@ pub struct Studio {
     pub guideline_id: String,
     pub guideline_orientation: String,
     pub guideline_position: String,
+    /// Widget palette search.
+    pub widget_palette_open: bool,
+    pub widget_palette_query: String,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -1794,6 +1797,10 @@ pub struct Studio {
     pub layout_attr_text: String,
     pub layout_attr_padding: String,
     pub layout_attr_orientation: String,
+    pub layout_attr_id: String,
+    pub layout_attr_margin: String,
+    pub layout_attr_width: String,
+    pub layout_attr_height: String,
     /// Java debugger state (breakpoints, threads, frames, variables).
     pub debug: crate::debugger::DebugSession,
     /// Binary file shown as a hex dump instead of an editor tab.
@@ -2112,6 +2119,8 @@ impl Studio {
             guideline_id: String::new(),
             guideline_orientation: String::new(),
             guideline_position: String::new(),
+            widget_palette_open: false,
+            widget_palette_query: String::new(),
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -2154,6 +2163,10 @@ impl Studio {
             layout_attr_text: String::new(),
             layout_attr_padding: String::new(),
             layout_attr_orientation: String::new(),
+            layout_attr_id: String::new(),
+            layout_attr_margin: String::new(),
+            layout_attr_width: String::new(),
+            layout_attr_height: String::new(),
             debug: crate::debugger::DebugSession::new(),
             hex_view: None,
             disk_stamps: HashMap::new(),
@@ -3455,6 +3468,10 @@ impl Studio {
         self.layout_attr_text.clear();
         self.layout_attr_padding.clear();
         self.layout_attr_orientation.clear();
+        self.layout_attr_id.clear();
+        self.layout_attr_margin.clear();
+        self.layout_attr_width.clear();
+        self.layout_attr_height.clear();
         self.debug = crate::debugger::DebugSession::new();
         self.tabs.clear();
         self.active_tab = 0;
@@ -6769,6 +6786,53 @@ impl Studio {
         Ok(())
     }
 
+    /// Insert a widget from the palette at the caret, with a fresh id.
+    pub fn insert_widget(&mut self, tag: &str) -> Result<(), String> {
+        let Some(widget) = crate::widgetpalette::catalog()
+            .into_iter()
+            .find(|widget| widget.tag == tag)
+        else {
+            return Err(format!("Unknown widget {tag}"));
+        };
+        let (old, path) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            (doc.text.clone(), doc.path.clone())
+        };
+        let mut taken = Vec::new();
+        let mut rest = old.as_str();
+        while let Some(position) = rest.find("@+id/") {
+            let after = &rest[position + "@+id/".len()..];
+            let name: String = after
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                taken.push(name);
+            }
+            rest = after;
+        }
+        let id = crate::widgetpalette::suggest_id(&widget.tag, &taken);
+        let mut snippet = crate::widgetpalette::default_insert(&widget);
+        snippet = snippet.replace(&format!("@+id/{}", widget.tag.to_lowercase()), &format!("@+id/{id}"));
+        let caret_line = old.chars().take(self.doc().map(|doc| doc.caret).unwrap_or(0)).filter(|c| *c == '\n').count();
+        let mut lines: Vec<String> = old.lines().map(str::to_string).collect();
+        let indent: String = lines
+            .get(caret_line)
+            .map(|line| line.chars().take_while(|c| c.is_whitespace()).collect())
+            .unwrap_or_else(|| "    ".to_string());
+        for (offset, snippet_line) in snippet.lines().enumerate() {
+            lines.insert(caret_line + offset, format!("{indent}{snippet_line}"));
+        }
+        let mut new_text = lines.join("\n");
+        if old.ends_with('\n') {
+            new_text.push('\n');
+        }
+        self.replace_active_text(&path, &old, &new_text);
+        Ok(())
+    }
+
     /// Open Move Class for the type at the caret (F6).
     pub fn open_move_class(&mut self) {
         self.move_class_type = self.word_at_caret().unwrap_or_default();
@@ -7523,9 +7587,10 @@ impl Studio {
     pub fn device_screenshot(&mut self) -> Result<PathBuf, String> {
         let (adb, serial) = self.device_target()?;
         let args = crate::capture::screencap_args(&serial);
-        let output = Command::new(&adb)
-            .args(&args)
-            .stdin(Stdio::null())
+        let mut command = Command::new(&adb);
+        command.args(&args).stdin(Stdio::null());
+        crate::processext::hide_window(&mut command);
+        let output = command
             .output()
             .map_err(|e| format!("could not run adb: {e}"))?;
         if !output.status.success() {
@@ -8072,10 +8137,14 @@ impl Studio {
         let Some(project) = self.project.clone() else {
             return Err("Open a project first.".to_string());
         };
-        let output = Command::new("git")
-            .arg("diff")
-            .arg("--")
-            .arg(relative)
+        let mut command = Command::new("git");
+        command.arg("diff").arg("--").arg(relative);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let output = command
             .current_dir(&project)
             .output()
             .map_err(|e| format!("could not run git: {e}"))?;
@@ -8244,9 +8313,10 @@ impl Studio {
     /// pairing dialog when a pairing service is found.
     pub fn discover_wireless(&mut self) -> Result<(), String> {
         let adb = self.wireless_adb()?;
-        let output = Command::new(&adb)
-            .args(["mdns", "services"])
-            .stdin(Stdio::null())
+        let mut command = Command::new(&adb);
+        command.args(["mdns", "services"]).stdin(Stdio::null());
+        crate::processext::hide_window(&mut command);
+        let output = command
             .output()
             .map_err(|e| format!("could not run adb mdns: {e}"))?;
         let text = String::from_utf8_lossy(&output.stdout).to_string();
@@ -9187,6 +9257,10 @@ impl Studio {
             self.layout_attr_text.clear();
             self.layout_attr_padding.clear();
             self.layout_attr_orientation.clear();
+            self.layout_attr_id.clear();
+            self.layout_attr_margin.clear();
+            self.layout_attr_width.clear();
+            self.layout_attr_height.clear();
             return;
         };
         let value = |name: &str| {
@@ -9197,6 +9271,10 @@ impl Studio {
         self.layout_attr_text = value("android:text");
         self.layout_attr_padding = value("android:padding");
         self.layout_attr_orientation = value("android:orientation");
+        self.layout_attr_id = value("android:id");
+        self.layout_attr_margin = value("android:layout_margin");
+        self.layout_attr_width = value("android:layout_width");
+        self.layout_attr_height = value("android:layout_height");
     }
 
     /// Replace one attribute of the selected element as one undo step.
@@ -9314,8 +9392,10 @@ impl Studio {
 
 /// AVD names installed in the SDK, from `emulator -list-avds`.
 fn list_avds(emulator: &Path) -> Result<Vec<String>, String> {
-    let output = Command::new(emulator)
-        .arg("-list-avds")
+    let mut command = Command::new(emulator);
+    command.arg("-list-avds");
+    crate::processext::hide_window(&mut command);
+    let output = command
         .output()
         .map_err(|e| format!("could not run emulator: {e}"))?;
     if !output.status.success() {
@@ -9585,6 +9665,13 @@ fn spawn_output<T: Send + 'static>(
     mut command: Command,
     parse: impl FnOnce(String) -> Result<T, String> + Send + 'static,
 ) -> Receiver<Result<T, String>> {
+    // Background helpers must never flash a console window over the IDE (or
+    // a game running next to it).
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
     let (tx, rx) = channel();
     thread::spawn(move || {
         let result = command
