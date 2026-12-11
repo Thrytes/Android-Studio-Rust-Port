@@ -156,6 +156,9 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     coverage_dialog(ui, studio);
     line_filter_dialog(ui, studio);
     hex_view_dialog(ui, studio);
+    json_path_dialog(ui, studio);
+    color_picker_dialog(ui, studio);
+    command_palette_dialog(ui, studio);
     pending_dialog(ui, studio);
     save_conflict_dialog(ui, studio);
     goto_file_dialog(ui, studio);
@@ -429,6 +432,16 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| {
         i.consume_key(
             egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::A,
+        )
+    }) {
+        studio.command_palette_open = true;
+        studio.command_palette_focus = true;
+        studio.command_palette_query.clear();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
             egui::Key::V,
         )
     }) {
@@ -666,6 +679,26 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::J,
+        )
+    }) {
+        studio.json_path_open = true;
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::K,
+        )
+    }) {
+        studio.color_picker_open = true;
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         if studio.find_in_files.open {
             studio.close_find_in_files();
@@ -697,6 +730,9 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.coverage_open = false;
         studio.settings_open = false;
         studio.line_filter_open = false;
+        studio.json_path_open = false;
+        studio.color_picker_open = false;
+        studio.command_palette_open = false;
         studio.clipboard_open = false;
         studio.gradle_tasks_open = false;
         studio.apk_analyzer_open = false;
@@ -2450,15 +2486,155 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(RichText::new("Open an XML layout file.").size(11.0).color(MUTED));
         return;
     };
-    if doc.extension() != "xml" {
+    let extension = doc.extension();
+    let text = doc.text.clone();
+    // CSV gets a table view here; the layout preview is XML-specific.
+    if extension == "csv" {
+        let table = crate::csvtable::parse_csv(&text);
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                egui::Grid::new("csv-preview").striped(true).show(ui, |ui| {
+                    for header in &table.headers {
+                        ui.label(RichText::new(header).size(11.0).strong().color(BRIGHT));
+                    }
+                    ui.end_row();
+                    for row in &table.rows {
+                        for cell in row {
+                            ui.label(RichText::new(cell).size(11.0).color(TEXT));
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+        return;
+    }
+    // .env files show their expanded values.
+    if doc.file_name() == ".env" {
+        let entries = crate::dotenv::parse(&text);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for entry in &entries {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} = {}",
+                            entry.key,
+                            crate::dotenv::expand(&entry.value, &entries)
+                        ))
+                        .size(10.5)
+                        .color(TEXT),
+                    );
+                }
+            });
+        return;
+    }
+    // ProGuard rule files get a parsed summary.
+    if doc.file_name().ends_with("proguard-rules.pro") || extension == "pro" {
+        let (keep, dontwarn, other) = crate::proguardparse::summarize(&text);
+        let rules = crate::proguardparse::parse(&text);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{keep} keep, {dontwarn} dontwarn, {other} other directives"
+                    ))
+                    .size(11.5)
+                    .color(BRIGHT),
+                );
+                ui.separator();
+                for rule in &rules {
+                    let directive = if rule.keep { "-keep" } else { "-rule" };
+                    ui.label(
+                        RichText::new(format!(
+                            "{directive} {}   (line {})",
+                            rule.classes.join(", "),
+                            rule.line
+                        ))
+                        .size(10.5)
+                        .color(TEXT),
+                    );
+                }
+            });
+        return;
+    }
+    if extension != "xml" {
         ui.label(
-            RichText::new("Open an XML layout file to preview it.")
+            RichText::new("Open an XML layout or CSV file to preview it.")
                 .size(11.0)
                 .color(MUTED),
         );
         return;
     }
-    let text = doc.text.clone();
+    // styles.xml gets a resolved view instead of a box preview.
+    if doc.file_name() == "styles.xml" {
+        let styles = crate::styleparser::parse_styles(&text);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for style in &styles {
+                    ui.label(RichText::new(&style.name).strong().size(12.0).color(BRIGHT));
+                    for (key, value) in crate::styleparser::resolved_items(&styles, &style.name) {
+                        ui.label(
+                            RichText::new(format!("  {key} = {value}")).size(10.5).color(TEXT),
+                        );
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+        return;
+    }
+    // The manifest gets its summary instead of a box preview.
+    if doc.file_name() == "AndroidManifest.xml" {
+        let manifest = crate::manifestinfo::parse(&text);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(crate::manifestinfo::summary(&manifest))
+                        .size(11.5)
+                        .color(BRIGHT),
+                );
+                ui.separator();
+                if !manifest.permissions.is_empty() {
+                    ui.label(RichText::new("Permissions").strong().size(11.0));
+                    for permission in &manifest.permissions {
+                        ui.label(RichText::new(permission).size(10.5).color(TEXT));
+                    }
+                }
+                if !manifest.activities.is_empty() {
+                    ui.label(RichText::new("Activities").strong().size(11.0));
+                    for activity in &manifest.activities {
+                        ui.label(RichText::new(activity).size(10.5).color(TEXT));
+                    }
+                }
+            });
+        return;
+    }
+    // Gradle files show their android block settings.
+    if doc.file_name().starts_with("build.gradle") {
+        let assignments = crate::gradleparser::android_block(&text);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(RichText::new("android {}").strong().size(12.0).color(BRIGHT));
+                if assignments.is_empty() {
+                    ui.label(RichText::new("No android block").size(11.0).color(MUTED));
+                }
+                for assignment in &assignments {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} = {}   (line {})",
+                            assignment.key, assignment.value, assignment.line
+                        ))
+                        .size(10.5)
+                        .color(TEXT),
+                    );
+                }
+            });
+        return;
+    }
     let root = crate::layout_preview::parse_layout(&text);
     // A phone-ish canvas in dp; the preview scales to the panel.
     let (screen_width, screen_height) = (360u32, 800u32);
@@ -2587,6 +2763,11 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                         let facts = crate::filefacts::detect(&doc.text);
                         ui.label(
                             RichText::new(crate::encoding::label(doc.encoding))
+                                .size(10.5)
+                                .color(MUTED),
+                        );
+                        ui.label(
+                            RichText::new(crate::mime::for_path(&doc.path.to_string_lossy()))
                                 .size(10.5)
                                 .color(MUTED),
                         );
@@ -5965,6 +6146,246 @@ fn hex_view_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         });
     if !open {
         studio.hex_view = None;
+    }
+}
+
+/// JSON Path (Ctrl+Alt+Shift+J): resolve an RFC 6901 pointer in the active
+/// JSON buffer and show the selected value.
+fn json_path_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.json_path_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("JSON Path")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(420.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("RFC 6901 pointer, e.g. /dependencies/0/name")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut studio.json_path_query)
+                    .id(ui.make_persistent_id("json-path-field"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("/path/to/value"),
+            );
+            let enter =
+                response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.button("Resolve").clicked() || enter {
+                studio.resolve_json_path();
+            }
+            if !studio.json_path_result.is_empty() {
+                ui.separator();
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&studio.json_path_result)
+                            .monospace()
+                            .size(11.0)
+                            .color(TEXT),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend),
+                );
+            }
+        });
+    if !open {
+        studio.json_path_open = false;
+    }
+}
+
+/// Color picker (Ctrl+Alt+Shift+K): hex input, preview, HSV and WCAG contrast
+/// against the editor background.
+fn color_picker_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.color_picker_open {
+        return;
+    }
+    let mut open = true;
+    let rgb = crate::colorconv::hex_to_rgb(&studio.color_hex);
+    egui::Window::new("Color")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(320.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.color_hex)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("#RRGGBB"),
+            );
+            if let Some(rgb) = rgb {
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 48.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter()
+                    .rect_filled(rect, 3.0, Color32::from_rgb(rgb.r, rgb.g, rgb.b));
+                let hsv = crate::colorconv::rgb_to_hsv(rgb);
+                ui.label(
+                    RichText::new(format!(
+                        "RGB {}, {}, {}   HSV {:.0}°, {:.0}%, {:.0}%",
+                        rgb.r,
+                        rgb.g,
+                        rgb.b,
+                        hsv.h,
+                        hsv.s * 100.0,
+                        hsv.v * 100.0
+                    ))
+                    .size(10.5)
+                    .color(MUTED),
+                );
+                let background = crate::colorconv::Rgb {
+                    r: 0x2B,
+                    g: 0x2B,
+                    b: 0x2B,
+                };
+                let ratio = crate::colorconv::contrast(rgb, background);
+                ui.label(
+                    RichText::new(format!("Contrast on editor background: {ratio:.2}:1"))
+                        .size(10.5)
+                        .color(if ratio >= 4.5 { RUN_GREEN } else { WARNING }),
+                );
+            } else {
+                ui.label(RichText::new("Not a valid color").size(11.0).color(ERROR));
+            }
+            ui.horizontal(|ui| {
+                for hex in [
+                    "#F27B72", "#E5C07B", "#7FB86A", "#589DF6", "#A97BE0", "#FFFFFF",
+                    "#000000",
+                ] {
+                    let color = crate::colorconv::hex_to_rgb(hex)
+                        .map(|rgb| Color32::from_rgb(rgb.r, rgb.g, rgb.b))
+                        .unwrap_or(MUTED);
+                    if ui
+                        .add(
+                            egui::Button::new(" ")
+                                .fill(color)
+                                .min_size(egui::vec2(22.0, 18.0)),
+                        )
+                        .clicked()
+                    {
+                        studio.color_hex = hex.to_string();
+                    }
+                }
+            });
+        });
+    if !open {
+        studio.color_picker_open = false;
+    }
+}
+
+/// Find Action (Ctrl+Shift+A): fuzzy action list that runs a command.
+fn command_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.command_palette_open {
+        return;
+    }
+    let registry = crate::commandpalette::actions();
+    let matches: Vec<crate::commandpalette::Action> =
+        crate::commandpalette::matching(&registry, &studio.command_palette_query)
+            .into_iter()
+            .cloned()
+            .collect();
+    let mut open = true;
+    let mut chosen: Option<String> = None;
+    egui::Window::new("Find Action")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut studio.command_palette_query)
+                    .id(ui.make_persistent_id("command-palette-field"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Action name"),
+            );
+            if studio.command_palette_focus {
+                response.request_focus();
+                studio.command_palette_focus = false;
+            }
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for action in &matches {
+                        let label = match &action.shortcut {
+                            Some(shortcut) => format!("{}   ({shortcut})", action.title),
+                            None => action.title.clone(),
+                        };
+                        if ui
+                            .selectable_label(false, label)
+                            .on_hover_text(&action.category)
+                            .clicked()
+                        {
+                            chosen = Some(action.id.clone());
+                        }
+                    }
+                });
+            if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if let Some(first) = matches.first() {
+                    chosen = Some(first.id.clone());
+                }
+            }
+        });
+    if let Some(id) = chosen {
+        studio.command_palette_open = false;
+        run_palette_action(studio, &id);
+    }
+    if !open {
+        studio.command_palette_open = false;
+    }
+}
+
+/// Map a palette action id to the real command.
+fn run_palette_action(studio: &mut Studio, id: &str) {
+    match id {
+        "open-file" => studio.open_goto_file(),
+        "find-in-files" => studio.open_find_in_files(),
+        "replace" => studio.open_replace(),
+        "go-to-line" => studio.open_goto_line(),
+        "go-to-class" => studio.open_class_search(),
+        "settings" => studio.open_settings(),
+        "terminal" => {
+            studio.show_build = true;
+            studio.build_tab = crate::studio::BuildTab::Terminal;
+            studio.terminal_focus = true;
+        }
+        "device-manager" => studio.device_manager_open = true,
+        "run" => {
+            if let Err(message) = studio.run_active() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        "debug" => match studio.start_debug() {
+            Ok(message) => studio.banner = Some(Banner::Info(message)),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        },
+        "reformat-code" => {
+            if let Err(message) = studio.lsp_format_active() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        "optimize-imports" => studio.optimize_imports_active(),
+        "toggle-case" => studio.toggle_case_selection(),
+        "surround-with" => studio.open_surround(),
+        "local-history" => studio.open_local_history(),
+        "markdown-preview" => studio.open_markdown_preview(),
+        "apk-analyzer" => {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Android package", &["apk", "aab", "zip"])
+                .pick_file()
+            {
+                studio.load_apk(&path);
+            }
+        }
+        "new-file" => studio.open_new_file(),
+        "delete-file" => studio.open_delete_file(),
+        _ => {}
     }
 }
 

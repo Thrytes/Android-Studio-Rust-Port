@@ -36,6 +36,10 @@ covered by automated tests), **partial** (working slice with a documented gap),
 | Hex viewer for binary files | done | `hexdump.rs` |
 | Indent conversion (tabs <-> spaces), hard wrap, column align | done | `spaces.rs`, `wordwrap.rs`, `tabsalign.rs` |
 | Fuzzy matching for Go to File | done | `fuzzy.rs` |
+| TOML outline, CSV table preview | done | `tomlmini.rs`, `csvtable.rs` |
+| JSON path query dialog | done | `jsonpointer.rs` |
+| Color picker with WCAG contrast | done | `colorconv.rs` |
+| Shell argument quoting | done | `shquote.rs` |
 | Human sizes, plural counts, durations | done | `byteunit.rs`, `pluralize.rs`, `durationfmt.rs` |
 | Semver + Maven coordinates for dependency views | done | `semver.rs`, `artifactcoords.rs` |
 | Gradle dependency tree view | done | `dependencytree.rs` |
@@ -87,5 +91,15 @@ installed separately).
 
 ## Test totals
 
-- Library: 654+ tests
-- GUI: 34, CLI: 8, LSP: 8, session: 2, terminal: 1
+- Library: 1076 tests
+- GUI: 34, CLI: 8, LSP: 8, session: 2, terminal: 1, doctest: 1
+
+## Day 26 additions
+
+- TOML/CSV/JSON-pointer previews, color picker, MIME, CRC32, natural sort,
+  UTF-8 boundary helpers, search filter syntax, Markdown lint, manifest /
+  style / Gradle / ProGuard summaries, `.env` preview, string templates in
+  tasks, Find Action palette, line index navigation.
+- Test Runner foundations: JUnit XML reports, test scopes, instrumentation.
+- Database Inspector foundations: WAL-aware snapshot planning, read-only SQL
+  classification, database/table/query models.

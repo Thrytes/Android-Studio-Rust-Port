@@ -1,0 +1,450 @@
+//! Merged-manifest summary for the Android tool window.
+//!
+//! A merged manifest is ordinary XML, but the summary only needs a handful of
+//! attributes. Pulling in an XML parser for that would be a large dependency,
+//! so the scan below walks tags directly, honours quoted `>` in attribute
+//! values, and skips comments and declarations. It is deliberately tolerant:
+//! a manifest can be half-typed in the editor, and missing attributes are
+//! normal in a partial merge.
+
+/// The merged-manifest fields shown by the summary line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Manifest {
+    /// `package` on `<manifest>`.
+    pub package: String,
+    /// `android:versionName` on `<manifest>`.
+    pub version_name: String,
+    /// `android:versionCode` on `<manifest>`, when it is a valid `u32`.
+    pub version_code: Option<u32>,
+    /// `android:minSdkVersion` on `<uses-sdk>`.
+    pub min_sdk: Option<u32>,
+    /// `android:targetSdkVersion` on `<uses-sdk>`.
+    pub target_sdk: Option<u32>,
+    /// Every `android:name` from `<uses-permission>`, in document order.
+    pub permissions: Vec<String>,
+    /// Every `android:name` from `<activity>`, in document order.
+    pub activities: Vec<String>,
+    /// `android:label` from `<application>`.
+    pub application_label: Option<String>,
+}
+
+/// Read the summary fields from a merged Android manifest.
+///
+/// Attribute order and quote style do not matter. Numeric attributes that are
+/// absent or not a `u32` become `None`, and malformed XML is scanned as far as
+/// possible instead of being rejected wholesale.
+pub fn parse(xml: &str) -> Manifest {
+    let mut manifest = Manifest::default();
+    let mut pos = 0;
+
+    while pos < xml.len() {
+        let Some(offset) = xml[pos..].find('<') else {
+            break;
+        };
+        pos += offset;
+        let rest = &xml[pos..];
+
+        // Comments and declarations may contain `>` or even tag-like text, so
+        // consume the whole construct before looking for the next element.
+        if rest.starts_with("<!--") {
+            let Some(end) = rest.find("-->") else { break };
+            pos += end + 3;
+            continue;
+        }
+        if rest.starts_with("<![CDATA[") {
+            let Some(end) = rest.find("]]>") else { break };
+            pos += end + 3;
+            continue;
+        }
+        if rest.starts_with("<?") {
+            let Some(end) = rest.find("?>") else { break };
+            pos += end + 2;
+            continue;
+        }
+        if rest.starts_with("<!") {
+            let Some(end) = find_doctype_end(rest) else { break };
+            pos += end;
+            continue;
+        }
+
+        let Some(end) = find_tag_end(rest) else { break };
+        let raw = &rest[..end];
+        pos += end;
+
+        if raw.starts_with("</") {
+            continue;
+        }
+        let Some(body) = raw
+            .strip_prefix('<')
+            .and_then(|body| body.strip_suffix('>'))
+        else {
+            continue;
+        };
+        // The trailing slash of `<tag />` is not part of the tag name or an
+        // attribute, so remove it before scanning attributes.
+        let body = body.trim_end();
+        let body = body.strip_suffix('/').unwrap_or(body);
+        let element = tag_name(body);
+
+        match element {
+            "manifest" => {
+                assign_string(&mut manifest.package, attr_value(body, "package"));
+                assign_string(
+                    &mut manifest.version_name,
+                    attr_value(body, "android:versionName"),
+                );
+                assign_number(
+                    &mut manifest.version_code,
+                    attr_value(body, "android:versionCode"),
+                );
+            }
+            "uses-sdk" => {
+                assign_number(
+                    &mut manifest.min_sdk,
+                    attr_value(body, "android:minSdkVersion"),
+                );
+                assign_number(
+                    &mut manifest.target_sdk,
+                    attr_value(body, "android:targetSdkVersion"),
+                );
+            }
+            // Exact names matter: `uses-permission-sdk-23` and
+            // `activity-alias` are different elements and must not leak into
+            // these lists.
+            "uses-permission" => {
+                if let Some(name) = attr_value(body, "android:name") {
+                    manifest.permissions.push(name.to_string());
+                }
+            }
+            "activity" => {
+                if let Some(name) = attr_value(body, "android:name") {
+                    manifest.activities.push(name.to_string());
+                }
+            }
+            "application" => {
+                if let Some(label) = attr_value(body, "android:label") {
+                    manifest.application_label = Some(label.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    manifest
+}
+
+/// One-line identity, SDK range and component counts.
+pub fn summary(manifest: &Manifest) -> String {
+    let version_code = match manifest.version_code {
+        Some(code) => format!(" ({code})"),
+        None => String::new(),
+    };
+    format!(
+        "{} {}{} - SDK {} - {} permissions - {} activities",
+        manifest.package,
+        manifest.version_name,
+        version_code,
+        sdk_range(manifest.min_sdk, manifest.target_sdk),
+        manifest.permissions.len(),
+        manifest.activities.len()
+    )
+}
+
+/// Copy a present attribute into a string field, leaving the old value alone
+/// when the attribute is absent.
+fn assign_string(target: &mut String, value: Option<&str>) {
+    if let Some(value) = value {
+        *target = value.to_string();
+    }
+}
+
+/// Replace an optional number with the parsed attribute, or `None` when it is
+/// absent or out of range.
+fn assign_number(target: &mut Option<u32>, value: Option<&str>) {
+    *target = value.and_then(|text| text.trim().parse::<u32>().ok());
+}
+
+/// Format an SDK range; an undeclared endpoint is shown as `?`.
+fn sdk_range(min: Option<u32>, target: Option<u32>) -> String {
+    let min = min.map_or_else(|| "?".to_string(), |sdk| sdk.to_string());
+    let target = target.map_or_else(|| "?".to_string(), |sdk| sdk.to_string());
+    format!("{min}..{target}")
+}
+
+/// Element name at the start of a tag body.
+fn tag_name(body: &str) -> &str {
+    let body = body.trim_start();
+    let end = body
+        .find(|c: char| c.is_whitespace() || c == '/')
+        .unwrap_or(body.len());
+    &body[..end]
+}
+
+/// Value of `wanted`, ignoring attribute order and quote style.
+fn attr_value<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
+    let mut rest = tag.trim_start();
+    // Skip the element name; it is not an attribute.
+    let name_end = rest
+        .find(|c: char| c.is_whitespace() || c == '/')
+        .unwrap_or(rest.len());
+    rest = &rest[name_end..];
+
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() || rest.starts_with('/') {
+            return None;
+        }
+
+        let name_end = rest
+            .find(|c: char| c.is_whitespace() || c == '=' || c == '/')
+            .unwrap_or(rest.len());
+        if name_end == 0 {
+            // A stray `=` has no attribute name; consume it so malformed input
+            // cannot spin this loop forever.
+            rest = &rest[1..];
+            continue;
+        }
+        let name = &rest[..name_end];
+        rest = rest[name_end..].trim_start();
+
+        let Some(after_eq) = rest.strip_prefix('=') else {
+            // Boolean attribute: there is no value to compare.
+            continue;
+        };
+        rest = after_eq.trim_start();
+
+        let value;
+        match rest.chars().next() {
+            Some(quote @ ('"' | '\'')) => {
+                let after_quote = &rest[quote.len_utf8()..];
+                let Some(end) = after_quote.find(quote) else {
+                    return None;
+                };
+                value = &after_quote[..end];
+                rest = &after_quote[end + quote.len_utf8()..];
+            }
+            Some(_) => {
+                let end = rest
+                    .find(|c: char| c.is_whitespace() || c == '/')
+                    .unwrap_or(rest.len());
+                value = &rest[..end];
+                rest = &rest[end..];
+            }
+            None => return None,
+        }
+
+        if name == wanted {
+            return Some(value);
+        }
+    }
+}
+
+/// Find the closing `>` of a tag, ignoring `>` inside quoted attributes.
+fn find_tag_end(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut quote = None;
+
+    for (index, &byte) in bytes.iter().enumerate().skip(1) {
+        match quote {
+            Some(q) if byte == q => quote = None,
+            Some(_) => {}
+            None => match byte {
+                b'\'' | b'"' => quote = Some(byte),
+                b'>' => return Some(index + 1),
+                _ => {}
+            },
+        }
+    }
+    None
+}
+
+/// Find the end of `<!...>`, allowing a DOCTYPE internal subset to contain `>`.
+fn find_doctype_end(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut quote = None;
+    let mut brackets = 0usize;
+
+    for (index, &byte) in bytes.iter().enumerate().skip(2) {
+        match quote {
+            Some(q) if byte == q => quote = None,
+            Some(_) => {}
+            None => match byte {
+                b'\'' | b'"' => quote = Some(byte),
+                b'[' => brackets += 1,
+                b']' => brackets = brackets.saturating_sub(1),
+                b'>' if brackets == 0 => return Some(index + 1),
+                _ => {}
+            },
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MERGED: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!-- merged from the app and its libraries -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    android:versionCode="42"
+    package="com.example.demo"
+    android:versionName='1.2.3'>
+    <uses-sdk
+        android:targetSdkVersion="35"
+        android:minSdkVersion='24' />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission
+        android:name='android.permission.CAMERA' />
+    <uses-permission-sdk-23 android:name="android.permission.IGNORED" />
+    <application
+        android:theme="@style/AppTheme"
+        android:label="Demo > Co">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:exported="false"
+            android:name='com.example.demo.SettingsActivity' />
+        <activity-alias android:name=".Alias" />
+    </application>
+</manifest>
+"#;
+
+    #[test]
+    fn reads_a_realistic_merged_manifest() {
+        let manifest = parse(MERGED);
+
+        assert_eq!(manifest.package, "com.example.demo");
+        assert_eq!(manifest.version_name, "1.2.3");
+        assert_eq!(manifest.version_code, Some(42));
+        assert_eq!(manifest.min_sdk, Some(24));
+        assert_eq!(manifest.target_sdk, Some(35));
+        assert_eq!(
+            manifest.permissions,
+            vec![
+                "android.permission.INTERNET".to_string(),
+                "android.permission.CAMERA".to_string(),
+            ]
+        );
+        assert_eq!(
+            manifest.activities,
+            vec![
+                ".MainActivity".to_string(),
+                "com.example.demo.SettingsActivity".to_string(),
+            ]
+        );
+        assert_eq!(manifest.application_label.as_deref(), Some("Demo > Co"));
+    }
+
+    #[test]
+    fn missing_fields_default_to_empty() {
+        assert_eq!(parse("<manifest />"), Manifest::default());
+        assert_eq!(parse(""), Manifest::default());
+
+        let manifest = parse("<manifest></manifest>");
+        assert!(manifest.package.is_empty());
+        assert!(manifest.version_name.is_empty());
+        assert_eq!(manifest.version_code, None);
+        assert_eq!(manifest.min_sdk, None);
+        assert_eq!(manifest.target_sdk, None);
+        assert!(manifest.permissions.is_empty());
+        assert!(manifest.activities.is_empty());
+        assert_eq!(manifest.application_label, None);
+    }
+
+    #[test]
+    fn non_numeric_numbers_become_none() {
+        let manifest = parse(
+            r#"<manifest android:versionCode="beta">
+                 <uses-sdk android:minSdkVersion="S" android:targetSdkVersion="4294967296" />
+               </manifest>"#,
+        );
+
+        assert_eq!(manifest.version_code, None);
+        assert_eq!(manifest.min_sdk, None);
+        assert_eq!(manifest.target_sdk, None);
+    }
+
+    #[test]
+    fn attribute_order_and_quote_style_do_not_matter() {
+        let manifest = parse(
+            r#"<manifest android:versionName='9.0' package='p.q' android:versionCode='7'>
+                 <uses-sdk android:targetSdkVersion='33' android:minSdkVersion='21' />
+                 <application android:label='App'>
+                   <activity android:name='A' />
+                 </application>
+               </manifest>"#,
+        );
+
+        assert_eq!(manifest.package, "p.q");
+        assert_eq!(manifest.version_name, "9.0");
+        assert_eq!(manifest.version_code, Some(7));
+        assert_eq!(manifest.min_sdk, Some(21));
+        assert_eq!(manifest.target_sdk, Some(33));
+        assert_eq!(manifest.application_label.as_deref(), Some("App"));
+        assert_eq!(manifest.activities, vec!["A".to_string()]);
+    }
+
+    #[test]
+    fn permissions_and_activities_are_collected_in_order() {
+        let manifest = parse(
+            r#"<manifest>
+                 <uses-permission android:name="a" />
+                 <activity android:name="First" />
+                 <uses-permission android:name='b' />
+                 <activity android:name='Second' />
+               </manifest>"#,
+        );
+
+        assert_eq!(
+            manifest.permissions,
+            vec!["a".to_string(), "b".to_string()]
+        );
+        assert_eq!(
+            manifest.activities,
+            vec!["First".to_string(), "Second".to_string()]
+        );
+    }
+
+    #[test]
+    fn summary_formats_the_manifest_on_one_line() {
+        let manifest = parse(MERGED);
+
+        assert_eq!(
+            summary(&manifest),
+            "com.example.demo 1.2.3 (42) - SDK 24..35 - 2 permissions - 2 activities"
+        );
+    }
+
+    #[test]
+    fn summary_marks_an_unknown_sdk_endpoint() {
+        let manifest = Manifest {
+            package: "p.q".to_string(),
+            version_name: "0.1".to_string(),
+            min_sdk: Some(21),
+            activities: vec!["Only".to_string()],
+            ..Manifest::default()
+        };
+
+        assert_eq!(
+            summary(&manifest),
+            "p.q 0.1 - SDK 21..? - 0 permissions - 1 activities"
+        );
+    }
+
+    #[test]
+    fn truncated_manifest_is_scanned_as_far_as_possible() {
+        let manifest = parse(
+            r#"<manifest package="p">
+                 <uses-permission android:name="a" />
+                 <activity android:name="unfinished"#,
+        );
+
+        assert_eq!(manifest.package, "p");
+        assert_eq!(manifest.permissions, vec!["a".to_string()]);
+        assert!(manifest.activities.is_empty());
+    }
+}

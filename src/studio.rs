@@ -1564,6 +1564,17 @@ pub struct Studio {
     /// Filter Lines dialog.
     pub line_filter_open: bool,
     pub line_filter_query: String,
+    /// JSON path query dialog.
+    pub json_path_open: bool,
+    pub json_path_query: String,
+    pub json_path_result: String,
+    /// Color picker dialog.
+    pub color_picker_open: bool,
+    pub color_hex: String,
+    /// Find Action palette (Ctrl+Shift+A).
+    pub command_palette_open: bool,
+    pub command_palette_query: String,
+    pub command_palette_focus: bool,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -1824,6 +1835,14 @@ impl Studio {
             emoji_query: String::new(),
             line_filter_open: false,
             line_filter_query: String::new(),
+            json_path_open: false,
+            json_path_query: String::new(),
+            json_path_result: String::new(),
+            color_picker_open: false,
+            color_hex: "#589DF6".to_string(),
+            command_palette_open: false,
+            command_palette_query: String::new(),
+            command_palette_focus: false,
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -1932,8 +1951,28 @@ impl Studio {
 
     pub fn task(&self) -> Result<String, String> {
         if self.use_custom {
-            validate_task(&self.custom_task)?;
-            Ok(self.custom_task.trim().to_string())
+            // Custom tasks may use ${module}, ${variant} and ${project}.
+            let config = self.configs.get(self.selected_config);
+            let values: Vec<(String, String)> = vec![
+                (
+                    "module".to_string(),
+                    config.map(|c| c.module.clone()).unwrap_or_default(),
+                ),
+                (
+                    "variant".to_string(),
+                    config.map(|c| c.variant.clone()).unwrap_or_default(),
+                ),
+                (
+                    "project".to_string(),
+                    self.project
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_default(),
+                ),
+            ];
+            let expanded = crate::stringtemplate::expand(&self.custom_task, &values);
+            validate_task(&expanded)?;
+            Ok(expanded.trim().to_string())
         } else {
             let config = self.configs.get(self.selected_config).ok_or_else(|| {
                 "No run configuration available. Sync the project first, or enter a task manually."
@@ -2878,6 +2917,8 @@ impl Studio {
         self.templates_open = false;
         self.emojis_open = false;
         self.line_filter_open = false;
+        self.json_path_open = false;
+        self.color_picker_open = false;
         self.terminal = None;
         self.terminal_input.clear();
         self.recent_locations.clear();
@@ -2967,7 +3008,13 @@ impl Studio {
                 || bytes.starts_with(&[0xFF, 0xFE])
                 || bytes.starts_with(&[0xFE, 0xFF]);
             if !has_text_bom && crate::hexdump::looks_binary(&bytes) {
-                self.hex_view = Some((path.to_path_buf(), crate::hexdump::dump_text(&bytes)));
+                let mut text = format!(
+                    "CRC32 {}   {}\n\n",
+                    crate::crc32::crc32_hex(&bytes),
+                    crate::byteunit::human(bytes.len() as u64)
+                );
+                text.push_str(&crate::hexdump::dump_text(&bytes));
+                self.hex_view = Some((path.to_path_buf(), text));
                 return;
             }
         }
@@ -4127,8 +4174,21 @@ impl Studio {
         self.find_in_files_rx = None;
         self.find_in_files.error = None;
         let query = self.find_in_files.query.clone();
+        // Android Studio-style filters in the search field: `file:*.kt case:Aa`.
+        let parsed = crate::searchquery::parse(&query);
+        if let Some(case_sensitive) = parsed.case_sensitive {
+            self.find_in_files.case_sensitive = case_sensitive;
+        }
+        if let Some(mask) = parsed.file_mask.clone() {
+            self.find_in_files.masks = mask;
+        }
+        let search_text = if parsed.text.is_empty() {
+            query.clone()
+        } else {
+            parsed.text
+        };
         let case_sensitive = self.find_in_files.case_sensitive;
-        if query.is_empty() {
+        if search_text.is_empty() {
             self.find_in_files.searching = false;
             self.find_in_files.results.clear();
             self.find_in_files.selected = 0;
@@ -4146,7 +4206,7 @@ impl Studio {
             let (files, truncated) = crate::findinfiles::search_project(
                 &root,
                 &buffers,
-                &query,
+                &search_text,
                 case_sensitive,
             );
             let _ = tx.send(crate::findinfiles::SearchOutcome {
@@ -4228,10 +4288,11 @@ impl Studio {
             let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) else {
                 return Err(format!("Could not open {}", path.display()));
             };
-            let start = offset_of(&doc.text, line, column);
+            let index = crate::lineindex::LineIndex::new(&doc.text);
+            let start = index.offset(line, column).unwrap_or(0);
             let end = (start + length).min(doc.text.chars().count());
             doc.set_caret(end, start);
-            (start, end, line_col_at(&doc.text, start))
+            (start, end, index.line_of(start))
         };
         self.cursor = position;
         self.restore_editor = Some((path.clone(), end, start));
@@ -4657,6 +4718,20 @@ impl Studio {
                             depth: item.depth,
                         })
                         .collect(),
+                    Some(doc) if doc.extension() == "toml" => crate::tomlmini::parse(&doc.text)
+                        .entries
+                        .iter()
+                        .map(|entry| crate::structure::Item {
+                            label: if entry.section.is_empty() {
+                                entry.key.clone()
+                            } else {
+                                format!("{}.{}", entry.section, entry.key)
+                            },
+                            kind: crate::structure::ItemKind::Field,
+                            line: entry.line,
+                            depth: 0,
+                        })
+                        .collect(),
                     Some(doc) if doc.extension() == "http" || doc.extension() == "rest" => {
                         crate::httpfile::parse(&doc.text)
                             .into_iter()
@@ -4747,15 +4822,14 @@ impl Studio {
             self.bookmarks.remove(index);
             return;
         }
-        let label: String = doc
-            .text
-            .lines()
-            .nth(line.saturating_sub(1))
-            .unwrap_or("")
-            .trim()
-            .chars()
-            .take(60)
-            .collect();
+        let label: String = crate::utf8boundary::ellipsize(
+            doc.text
+                .lines()
+                .nth(line.saturating_sub(1))
+                .unwrap_or("")
+                .trim(),
+            60,
+        );
         self.bookmarks.push(Bookmark { path, line, label });
         self.bookmarks
             .sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
@@ -5170,6 +5244,18 @@ impl Studio {
         };
         let relative = self.new_file_query.trim().to_string();
         let future = crate::fileops::validate_new_path(&project, &relative)?;
+        // Android resources have strict folder and file name rules; catch a
+        // bad name before anything is written.
+        if let Some(resource) = crate::resname::parse_path(&relative.replace('\\', "/")) {
+            if let Some(folder) = future
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .map(|name| name.to_string_lossy().to_string())
+            {
+                crate::resname::validate_folder(&folder)?;
+            }
+            crate::resname::validate_name(&resource.name)?;
+        }
         let content = crate::filetemplate::template_for(&future, &project);
         let path = crate::fileops::create_file(&project, &relative, &content)?;
         self.new_file_open = false;
@@ -6331,6 +6417,18 @@ impl Studio {
         Ok(target)
     }
 
+    /// Resolve the JSON path query in the active JSON buffer (Ctrl+Alt+Shift+J).
+    pub fn resolve_json_path(&mut self) {
+        let result = self
+            .doc()
+            .filter(|doc| doc.extension() == "json")
+            .and_then(|doc| {
+                crate::jsonpointer::resolve(&doc.text, self.json_path_query.trim())
+            })
+            .unwrap_or_else(|| "No value at this path".to_string());
+        self.json_path_result = result;
+    }
+
     // ------------------------------------------------------- layout editor
 
     /// Select one element from the layout tree/preview and load its attributes.
@@ -6483,12 +6581,14 @@ fn list_avds(emulator: &Path) -> Result<Vec<String>, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
+    let mut names: Vec<String> = String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('[') && !line.contains("INFO"))
         .map(str::to_string)
-        .collect())
+        .collect();
+    crate::sortnatural::sort(&mut names);
+    Ok(names)
 }
 
 /// A few built-in hardware profiles, in the emulator's devices XML shape.
@@ -6705,7 +6805,7 @@ pub fn todo_items_in(path: &Path, text: &str) -> Vec<TodoItem> {
             path: path.to_path_buf(),
             line: index + 1,
             marker: marker.to_string(),
-            text: line.trim().chars().take(120).collect(),
+            text: crate::utf8boundary::ellipsize(line.trim(), 120),
         });
     }
     items
@@ -6713,7 +6813,7 @@ pub fn todo_items_in(path: &Path, text: &str) -> Vec<TodoItem> {
 
 /// Quote one value for a POSIX shell command line (adb shell runs one).
 fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+    crate::shquote::posix(value)
 }
 
 /// Run `command` in `directory` on a worker thread, then map its combined
@@ -7546,6 +7646,28 @@ val url = \"https://example.com/XXX\"
         studio.undo();
         let text = studio.doc().unwrap().text.clone();
         assert!(text.contains("android:text=\"B\""), "undo failed: {text}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn toml_files_get_an_outline() {
+        let root = scratch("toml");
+        let file = root.join("libs.versions.toml");
+        fs::write(
+            &file,
+            "[versions]\nagp = \"8.1.0\"\n\n[libraries]\ncore = \"x\"\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let labels: Vec<String> = studio
+            .structure()
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert_eq!(labels, vec!["versions.agp", "libraries.core"]);
 
         let _ = fs::remove_dir_all(&root);
     }
