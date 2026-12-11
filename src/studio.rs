@@ -1708,6 +1708,8 @@ pub struct Studio {
     pub translations_open: bool,
     pub translation_table: Vec<crate::translations::KeyRow>,
     pub translation_files: Vec<(String, String)>,
+    /// Locale filter for the translations table.
+    pub translation_filter: String,
     /// Launcher Icon generator.
     pub launcher_icon_open: bool,
     pub launcher_icon_foreground: String,
@@ -2083,6 +2085,7 @@ impl Studio {
             translations_open: false,
             translation_table: Vec::new(),
             translation_files: Vec::new(),
+            translation_filter: String::new(),
             launcher_icon_open: false,
             launcher_icon_foreground: String::new(),
             launcher_icon_background: String::new(),

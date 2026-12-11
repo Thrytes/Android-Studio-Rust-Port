@@ -4564,6 +4564,14 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .default_width(760.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Filter locale").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.translation_filter)
+                        .desired_width(160.0)
+                        .hint_text("de"),
+                );
+            });
             egui::ScrollArea::both()
                 .id_salt("translations-table")
                 .max_height(460.0)
@@ -4581,6 +4589,11 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             for column in 0..columns {
                                 let locale =
                                     studio.translation_table[row_index].values[column].0.clone();
+                                let filter = studio.translation_filter.trim().to_lowercase();
+                                if !filter.is_empty() && !locale.to_lowercase().contains(&filter)
+                                {
+                                    continue;
+                                }
                                 ui.label(
                                     RichText::new(if locale.is_empty() {
                                         "default".to_string()

@@ -117,11 +117,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-109 | M | Resource qualifier creation | implemented |
 | RS-110 | S | New resource file | implemented |
 | RS-111 | S | New values resource | implemented |
-| RS-112 | S | Resource name validation | todo |
-| RS-113 | S | Color gutter swatch | todo |
-| RS-114 | S | Edit color with picker | todo |
-| RS-115 | S | Preview a drawable | todo |
-| RS-116 | S | Filter translations by locale | todo |
+| RS-112 | S | Resource name validation | implemented |
+| RS-113 | S | Color gutter swatch | implemented |
+| RS-114 | S | Edit color with picker | implemented |
+| RS-115 | S | Preview a drawable | implemented |
+| RS-116 | S | Filter translations by locale | implemented |
 | RS-117 | S | Flag missing translations | todo |
 | RS-118 | S | Mark string non-translatable | todo |
 | RS-119 | S | Inspect manifest permissions | todo |
