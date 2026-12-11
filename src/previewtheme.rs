@@ -1,0 +1,441 @@
+//! Preview theme catalog: parse `<style>` themes from `values/styles.xml`,
+//! walk their parent chains and resolve item/color values.
+//!
+//! A theme is `<style name="Theme.App" parent="Theme.Material">` with
+//! `<item name="colorPrimary">@color/primary</item>` entries. Android infers a
+//! parent from a dotted name (`Theme.App.Light` inherits `Theme.App`) unless the
+//! element names one explicitly. Parsing is tolerant: comments are skipped,
+//! unknown tags are ignored and malformed input never panics.
+
+/// One `<style>` theme and the items declared directly inside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Theme {
+    pub name: String,
+    pub parent: Option<String>,
+    pub items: Vec<(String, String)>,
+}
+
+/// Parse every `<style>` theme in `text`, in document order.
+///
+/// `parent` is the effective parent: the explicit attribute when present,
+/// otherwise the dotted-name prefix. Item values are trimmed. An unterminated
+/// block is still returned with whatever items were read.
+pub fn parse_themes(text: &str) -> Vec<Theme> {
+    let clean = strip_comments(text);
+    let mut themes = Vec::new();
+    let mut current: Option<Theme> = None;
+    let mut rest = clean.as_str();
+
+    while let Some(offset) = rest.find('<') {
+        let tail = &rest[offset..];
+        // Advance by one by default; tag branches move past their '>' instead.
+        rest = &tail[1..];
+
+        if starts_tag(tail, "/style") {
+            if let Some(end) = tail.find('>') {
+                rest = &tail[end + 1..];
+            }
+            if let Some(theme) = current.take() {
+                themes.push(theme);
+            }
+        } else if starts_tag(tail, "style") {
+            let Some(end) = tail.find('>') else {
+                break;
+            };
+            let tag = &tail[..end];
+            rest = &tail[end + 1..];
+
+            let name = attr(tag, "name").unwrap_or_default().trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let parent = effective_parent(&name, tag);
+            if let Some(theme) = current.take() {
+                themes.push(theme);
+            }
+            let theme = Theme {
+                name,
+                parent,
+                items: Vec::new(),
+            };
+            if tag.trim_end().ends_with('/') {
+                themes.push(theme);
+            } else {
+                current = Some(theme);
+            }
+        } else if starts_tag(tail, "item") {
+            let Some(end) = tail.find('>') else {
+                break;
+            };
+            let tag = &tail[..end];
+
+            if tag.trim_end().ends_with('/') {
+                rest = &tail[end + 1..];
+                if let Some(theme) = current.as_mut() {
+                    if let Some(name) = attr(tag, "name") {
+                        theme.items.push((name.trim().to_string(), String::new()));
+                    }
+                }
+            } else {
+                let body = &tail[end + 1..];
+                let (value, after) = match body.find("</item>") {
+                    Some(close) => (&body[..close], &body[close + "</item>".len()..]),
+                    None => (body, ""),
+                };
+                rest = after;
+                if let Some(theme) = current.as_mut() {
+                    if let Some(name) = attr(tag, "name") {
+                        theme.items.push((name.trim().to_string(), value.trim().to_string()));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(theme) = current.take() {
+        themes.push(theme);
+    }
+    themes
+}
+
+/// Theme names, sorted for a stable picker order.
+pub fn available(themes: &[Theme]) -> Vec<String> {
+    let mut names: Vec<String> = themes.iter().map(|theme| theme.name.clone()).collect();
+    names.sort();
+    names
+}
+
+/// The named theme followed by its ancestors, nearest first.
+///
+/// Stops when a name repeats (a cycle) or a parent is missing, so a broken
+/// chain can never hang navigation.
+pub fn chain<'a>(themes: &'a [Theme], name: &str) -> Vec<&'a Theme> {
+    let mut out = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut current = Some(name.to_string());
+
+    while let Some(wanted) = current {
+        if seen.iter().any(|seen| seen == &wanted) {
+            break;
+        }
+        let Some(theme) = themes.iter().find(|theme| theme.name == wanted) else {
+            break;
+        };
+        seen.push(wanted);
+        out.push(theme);
+        current = theme.parent.clone();
+    }
+
+    out
+}
+
+/// First definition of `key` along the chain: nearest theme wins.
+pub fn item<'a>(themes: &'a [Theme], name: &str, key: &str) -> Option<&'a str> {
+    for theme in chain(themes, name) {
+        if let Some((_, value)) = theme.items.iter().find(|(item_key, _)| item_key == key) {
+            return Some(value.as_str());
+        }
+    }
+    None
+}
+
+/// Resolve `key` to a concrete color.
+///
+/// `@color/name` values are looked up in `colors`; literal `#RRGGBB` values are
+/// returned unchanged. Anything else (or an unknown color name) is `None`.
+pub fn resolve_color(
+    themes: &[Theme],
+    name: &str,
+    key: &str,
+    colors: &[(String, String)],
+) -> Option<String> {
+    let value = item(themes, name, key)?;
+    if let Some(color_name) = value.strip_prefix("@color/") {
+        colors
+            .iter()
+            .find(|(color, _)| color == color_name)
+            .map(|(_, hex)| hex.clone())
+    } else if value.starts_with('#') {
+        Some(value.to_string())
+    } else {
+        None
+    }
+}
+
+/// True when the theme name or its parent marks a dark variant.
+pub fn is_dark(theme: &Theme) -> bool {
+    let dark = |text: &str| text.contains("Dark") || text.contains("Night");
+    dark(&theme.name) || theme.parent.as_deref().map_or(false, dark)
+}
+
+/// Explicit parent wins; a dotted name supplies one only when none is named.
+///
+/// An explicitly empty `parent=""` also suppresses the dotted-name parent:
+/// Android uses it to cut inheritance on purpose.
+fn effective_parent(name: &str, tag: &str) -> Option<String> {
+    match attr(tag, "parent") {
+        Some(parent) => {
+            let parent = parent.trim();
+            if parent.is_empty() {
+                None
+            } else {
+                Some(parent.to_string())
+            }
+        }
+        None => implicit_parent(name),
+    }
+}
+
+/// `Theme.App.Light` -> `Theme.App`.
+fn implicit_parent(name: &str) -> Option<String> {
+    let dot = name.rfind('.')?;
+    if dot == 0 {
+        None
+    } else {
+        Some(name[..dot].to_string())
+    }
+}
+
+/// True when `text` begins with `<name` followed by a tag boundary.
+fn starts_tag(text: &str, name: &str) -> bool {
+    match text.strip_prefix('<').and_then(|rest| rest.strip_prefix(name)) {
+        Some(rest) => rest
+            .chars()
+            .next()
+            .map_or(true, |ch| ch.is_whitespace() || ch == '>' || ch == '/'),
+        None => false,
+    }
+}
+
+/// Remove `<!-- ... -->` comments, including multi-line ones.
+fn strip_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        match rest[start + 4..].find("-->") {
+            Some(end) => rest = &rest[start + 4 + end + 3..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// First attribute named `key` in a tag, quoted or bare.
+fn attr(tag: &str, key: &str) -> Option<String> {
+    let bytes = tag.as_bytes();
+    let mut from = 0;
+    while let Some(offset) = tag[from..].find(key) {
+        let pos = from + offset;
+        let boundary_before = pos == 0 || !is_name_byte(bytes[pos - 1]);
+        let after = tag[pos + key.len()..].trim_start();
+        if boundary_before {
+            if let Some(value_part) = after.strip_prefix('=') {
+                let value_part = value_part.trim_start();
+                match value_part.chars().next() {
+                    Some(quote) if quote == '"' || quote == '\'' => {
+                        let body = &value_part[1..];
+                        if let Some(end) = body.find(quote) {
+                            return Some(body[..end].to_string());
+                        }
+                    }
+                    Some(_) => {
+                        let end = value_part
+                            .find(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/')
+                            .unwrap_or(value_part.len());
+                        return Some(value_part[..end].to_string());
+                    }
+                    None => {}
+                }
+            }
+        }
+        from = pos + key.len();
+    }
+    None
+}
+
+/// Attribute-name characters, so `android:name` does not match `name`.
+fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b':'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Vec<Theme> {
+        parse_themes(
+            r#"
+            <resources>
+                <!-- A comment with a fake theme: <style name="Ghost" /> -->
+                <style name="Theme.App" parent="Theme.Material">
+                    <item name="colorPrimary">@color/primary</item>
+                    <item name="windowBackground">#FFFFFF</item>
+                </style>
+                <style name="Theme.Child" parent="Theme.App">
+                    <item name="colorPrimary">#123456</item>
+                </style>
+            </resources>
+            "#,
+        )
+    }
+
+    #[test]
+    fn parses_two_themes() {
+        let themes = sample();
+        assert_eq!(themes.len(), 2);
+        assert_eq!(themes[0].name, "Theme.App");
+        assert_eq!(themes[0].parent.as_deref(), Some("Theme.Material"));
+        assert_eq!(themes[0].items.len(), 2);
+        assert_eq!(themes[1].name, "Theme.Child");
+        assert_eq!(themes[1].parent.as_deref(), Some("Theme.App"));
+        assert_eq!(
+            themes[1].items,
+            vec![("colorPrimary".to_string(), "#123456".to_string())]
+        );
+    }
+
+    #[test]
+    fn dotted_name_infers_parent() {
+        let themes =
+            parse_themes(r#"<style name="Theme.App.Light"><item name="a">b</item></style>"#);
+        assert_eq!(themes.len(), 1);
+        assert_eq!(themes[0].parent.as_deref(), Some("Theme.App"));
+    }
+
+    #[test]
+    fn explicit_parent_wins() {
+        let themes = parse_themes(
+            r#"<style name="Theme.App.Light" parent="Base"><item name="a">b</item></style>"#,
+        );
+        assert_eq!(themes[0].parent.as_deref(), Some("Base"));
+    }
+
+    #[test]
+    fn chain_is_child_then_parents() {
+        let themes = parse_themes(
+            r#"
+            <style name="A" parent="B" />
+            <style name="B" parent="C" />
+            <style name="C" />
+            "#,
+        );
+        let names: Vec<&str> = chain(&themes, "A")
+            .iter()
+            .map(|theme| theme.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["A", "B", "C"]);
+    }
+
+    #[test]
+    fn chain_cycle_terminates() {
+        let themes = parse_themes(
+            r#"
+            <style name="A" parent="B" />
+            <style name="B" parent="A" />
+            "#,
+        );
+        let names: Vec<&str> = chain(&themes, "A")
+            .iter()
+            .map(|theme| theme.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["A", "B"]);
+    }
+
+    #[test]
+    fn item_resolves_through_parent() {
+        let themes = sample();
+        assert_eq!(
+            item(&themes, "Theme.Child", "windowBackground"),
+            Some("#FFFFFF")
+        );
+        assert_eq!(item(&themes, "Theme.Child", "colorPrimary"), Some("#123456"));
+        assert_eq!(item(&themes, "Theme.Child", "missing"), None);
+    }
+
+    #[test]
+    fn color_resolution() {
+        let mut themes = sample();
+        let colors = vec![("primary".to_string(), "#FF0000".to_string())];
+
+        // Child's literal value wins over the parent's reference.
+        assert_eq!(
+            resolve_color(&themes, "Theme.Child", "colorPrimary", &colors),
+            Some("#123456".to_string())
+        );
+        assert_eq!(
+            resolve_color(&themes, "Theme.Child", "windowBackground", &colors),
+            Some("#FFFFFF".to_string())
+        );
+
+        // Without the override, the parent's @color reference resolves.
+        themes[1].items.clear();
+        assert_eq!(
+            resolve_color(&themes, "Theme.Child", "colorPrimary", &colors),
+            Some("#FF0000".to_string())
+        );
+        assert_eq!(
+            resolve_color(&themes, "Theme.Child", "colorPrimary", &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn dark_detection() {
+        let dark = Theme {
+            name: "Theme.App.Dark".to_string(),
+            parent: None,
+            items: Vec::new(),
+        };
+        assert!(is_dark(&dark));
+
+        let night = Theme {
+            name: "Theme.App".to_string(),
+            parent: Some("Theme.Material.Night".to_string()),
+            items: Vec::new(),
+        };
+        assert!(is_dark(&night));
+
+        let light = Theme {
+            name: "Theme.App.Light".to_string(),
+            parent: Some("Theme.Material".to_string()),
+            items: Vec::new(),
+        };
+        assert!(!is_dark(&light));
+    }
+
+    #[test]
+    fn available_is_sorted() {
+        let themes = parse_themes(
+            r#"
+            <style name="Zeta" />
+            <style name="Alpha" />
+            <style name="Beta" />
+            "#,
+        );
+        assert_eq!(available(&themes), vec!["Alpha", "Beta", "Zeta"]);
+    }
+
+    #[test]
+    fn comments_are_skipped() {
+        let themes = parse_themes(
+            r#"
+            <!-- <style name="Ghost" parent="Base"> -->
+            <style name="Real">
+                <!-- <item name="ghost">#000000</item> -->
+                <item name="kept">#FFFFFF</item>
+            </style>
+            "#,
+        );
+        assert_eq!(themes.len(), 1);
+        assert_eq!(themes[0].name, "Real");
+        assert_eq!(
+            themes[0].items,
+            vec![("kept".to_string(), "#FFFFFF".to_string())]
+        );
+    }
+}

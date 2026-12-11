@@ -7899,6 +7899,26 @@ fn layout_mode_bar(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.separator();
 }
 
+/// Parse #RRGGBB or #AARRGGBB into an egui colour.
+fn egui_color(hex: &str) -> Option<Color32> {
+    let hex = hex.trim().trim_start_matches('#');
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        6 => Some(Color32::from_rgb(
+            (value >> 16) as u8,
+            (value >> 8) as u8,
+            value as u8,
+        )),
+        8 => Some(Color32::from_rgba_premultiplied(
+            (value >> 16) as u8,
+            (value >> 8) as u8,
+            value as u8,
+            (value >> 24) as u8,
+        )),
+        _ => None,
+    }
+}
+
 fn flatten_view(
     node: &crate::layout_preview::ViewNode,
     depth: usize,
@@ -7929,6 +7949,39 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         );
         return;
     }
+    // Preview configuration: device profile, orientation and fit scale.
+    ui.horizontal(|ui| {
+        let profiles = crate::previewdevice::profiles();
+        if ui.small_button("<").clicked() {
+            studio.preview_device = crate::previewdevice::previous(&profiles, &studio.preview_device);
+        }
+        ui.label(RichText::new(&studio.preview_device).size(10.5));
+        if ui.small_button(">").clicked() {
+            studio.preview_device = crate::previewdevice::next(&profiles, &studio.preview_device);
+        }
+        ui.separator();
+        if ui
+            .small_button(crate::previewrotate::label(studio.preview_orientation))
+            .clicked()
+        {
+            studio.preview_orientation =
+                crate::previewrotate::toggle(studio.preview_orientation);
+        }
+        ui.separator();
+        let theme_names = crate::previewtheme::available(&studio.project_themes());
+        egui::ComboBox::from_id_salt("preview-theme")
+            .selected_text(if studio.preview_theme.is_empty() {
+                "Theme".to_string()
+            } else {
+                studio.preview_theme.clone()
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut studio.preview_theme, String::new(), "(none)");
+                for name in theme_names {
+                    ui.selectable_value(&mut studio.preview_theme, name.clone(), name);
+                }
+            });
+    });
 
     let root = crate::layout_preview::parse_layout(&text);
     let mut flat: Vec<(String, usize)> = Vec::new();
@@ -7956,14 +8009,48 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         });
 
     ui.separator();
-    let placed = crate::layout_preview::layout(&root, 360, 640);
-    let scale = (ui.available_width() / 360.0f32).min(200.0 / 640.0).max(0.05);
+    let profile = crate::previewdevice::find(
+        &crate::previewdevice::profiles(),
+        &studio.preview_device,
+    );
+    let (base_width, base_height) = profile
+        .as_ref()
+        .map(|profile| {
+            let (width, height) = crate::previewdevice::dp(profile);
+            (width as u32, height as u32)
+        })
+        .unwrap_or((360, 640));
+    let (screen_width, screen_height) = crate::previewrotate::device_bounds(
+        base_width,
+        base_height,
+        studio.preview_orientation,
+    );
+    let placed = crate::layout_preview::layout(&root, screen_width, screen_height);
+    let available = (ui.available_width(), 200.0);
+    let scale = crate::zoomfit::fit(
+        available,
+        (screen_width as f32, screen_height as f32),
+        0.05,
+        2.0,
+    );
+    ui.label(
+        RichText::new(crate::zoomfit::zoom_to_fit_label(
+            available,
+            (screen_width as f32, screen_height as f32),
+        ))
+        .size(9.5)
+        .color(MUTED),
+    );
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(360.0 * scale, 640.0 * scale),
+        egui::vec2(screen_width as f32 * scale, screen_height as f32 * scale),
         egui::Sense::hover(),
     );
     let painter = ui.painter();
-    painter.rect_filled(rect, 3.0, Color32::from_rgb(0x1E, 0x1E, 0x1E));
+    let background = studio
+        .preview_background()
+        .and_then(|hex| egui_color(&hex))
+        .unwrap_or(Color32::from_rgb(0x1E, 0x1E, 0x1E));
+    painter.rect_filled(rect, 3.0, background);
     let mut preview_choice: Option<usize> = None;
     for (index, item) in placed.iter().enumerate() {
         let min = rect.min + egui::vec2(item.rect.x as f32 * scale, item.rect.y as f32 * scale);
@@ -8003,12 +8090,35 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
     if studio.layout_editor.selected().is_none() {
         ui.label(RichText::new("Select a component").size(10.5).color(MUTED));
     } else {
-        let tag = studio
+        let (tag, start) = studio
             .layout_editor
             .selected()
-            .map(|element| element.tag.clone())
+            .map(|element| (element.tag.clone(), element.start))
             .unwrap_or_default();
         ui.label(RichText::new(format!("Selected: {tag}")).size(10.0).color(MUTED));
+        // Design-time text: tools:text wins over android:text, then a sample.
+        let design_attrs: Vec<(String, String)> = studio
+            .doc()
+            .map(|doc| {
+                let read = |name: &str| {
+                    crate::xmlattr::attribute(&doc.text, start, name)
+                        .map(|attribute| attribute.value)
+                        .unwrap_or_default()
+                };
+                vec![
+                    ("android:text".to_string(), read("android:text")),
+                    ("tools:text".to_string(), read("tools:text")),
+                ]
+            })
+            .unwrap_or_default();
+        ui.label(
+            RichText::new(format!(
+                "Design text: {}",
+                crate::sampledata::resolve_text(&design_attrs, &tag)
+            ))
+            .size(9.5)
+            .color(MUTED),
+        );
         // Resolved value of a string reference while the reference is kept.
         let resolved_text: Option<String> = {
             let reference = studio.layout_attr_text.clone();

@@ -900,6 +900,15 @@ pub fn find_all(text: &str, query: &str, case_sensitive: bool) -> Vec<usize> {
     out
 }
 
+/// Value of one attribute in a raw XML tag string.
+fn attribute_value(tag: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let rest = &tag[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
 /// Rough member kind from a completion item's detail, used for ranking.
 fn completion_kind(item: &crate::lsp::CompletionItem) -> String {
     let detail = item.detail.as_deref().unwrap_or("");
@@ -1801,6 +1810,10 @@ pub struct Studio {
     pub layout_attr_margin: String,
     pub layout_attr_width: String,
     pub layout_attr_height: String,
+    /// Preview configuration for the design panel.
+    pub preview_device: String,
+    pub preview_orientation: crate::previewrotate::Orientation,
+    pub preview_theme: String,
     /// Java debugger state (breakpoints, threads, frames, variables).
     pub debug: crate::debugger::DebugSession,
     /// Binary file shown as a hex dump instead of an editor tab.
@@ -2167,6 +2180,9 @@ impl Studio {
             layout_attr_margin: String::new(),
             layout_attr_width: String::new(),
             layout_attr_height: String::new(),
+            preview_device: "Pixel 7".to_string(),
+            preview_orientation: crate::previewrotate::Orientation::Portrait,
+            preview_theme: String::new(),
             debug: crate::debugger::DebugSession::new(),
             hex_view: None,
             disk_stamps: HashMap::new(),
@@ -6734,6 +6750,71 @@ impl Studio {
         self.replace_active_text(&path, &old, &new_text);
         self.banner = Some(Banner::Info("Marked non-translatable.".to_string()));
         Ok(())
+    }
+
+    /// Themes declared in the project's values files.
+    pub fn project_themes(&self) -> Vec<crate::previewtheme::Theme> {
+        let mut themes = Vec::new();
+        for (path, text) in self.project_source_files() {
+            let normalized = path.replace('\\', "/");
+            if normalized.ends_with(".xml")
+                && normalized.contains("/res/values")
+                && text.contains("<style")
+            {
+                themes.extend(crate::previewtheme::parse_themes(&text));
+            }
+        }
+        themes
+    }
+
+    /// Colour table from the project's values files, for theme resolution.
+    fn project_colors(&self) -> Vec<(String, String)> {
+        let mut colors = Vec::new();
+        for (path, text) in self.project_source_files() {
+            let normalized = path.replace('\\', "/");
+            if !normalized.ends_with(".xml") || !normalized.contains("/res/values") {
+                continue;
+            }
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if !trimmed.starts_with("<color ") {
+                    continue;
+                }
+                let Some(name) = attribute_value(trimmed, "name") else {
+                    continue;
+                };
+                let (Some(start), Some(end)) = (trimmed.find('>'), trimmed.rfind("</color>")) else {
+                    continue;
+                };
+                if start < end {
+                    colors.push((name, trimmed[start + 1..end].trim().to_string()));
+                }
+            }
+        }
+        colors
+    }
+
+    /// Background colour of the selected preview theme, when it resolves.
+    pub fn preview_background(&self) -> Option<String> {
+        if self.preview_theme.is_empty() {
+            return None;
+        }
+        let themes = self.project_themes();
+        let colors = self.project_colors();
+        crate::previewtheme::resolve_color(
+            &themes,
+            &self.preview_theme,
+            "android:colorBackground",
+            &colors,
+        )
+        .or_else(|| {
+            crate::previewtheme::resolve_color(
+                &themes,
+                &self.preview_theme,
+                "colorBackground",
+                &colors,
+            )
+        })
     }
 
     /// Open the guidelines dialog for the active layout.

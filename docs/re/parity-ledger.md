@@ -140,11 +140,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-132 | S | Assign a view ID | implemented |
 | RS-133 | S | Adjust a margin | implemented |
 | RS-134 | S | Set wrap or match dimensions | implemented |
-| RS-135 | S | Preview screen orientation | todo |
-| RS-136 | S | Select preview device | todo |
-| RS-137 | S | Select preview theme | todo |
-| RS-138 | S | Zoom to fit layout | todo |
-| RS-139 | S | Show sample design-time text | todo |
+| RS-135 | S | Preview screen orientation | implemented |
+| RS-136 | S | Select preview device | implemented |
+| RS-137 | S | Select preview theme | implemented |
+| RS-138 | S | Zoom to fit layout | implemented |
+| RS-139 | S | Show sample design-time text | implemented |
 | RS-140 | S | Surface render failures | todo |
 | RS-141 | B | Compiled Compose Preview | todo |
 | RS-142 | B | Interactive Compose Preview | todo |
