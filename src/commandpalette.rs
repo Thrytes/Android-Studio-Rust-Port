@@ -75,6 +75,10 @@ pub fn actions() -> Vec<Action> {
         action("task-output", "Task Output", "Build", None),
         action("locate-artifact", "Locate Built Artifact", "Build", None),
         action("resource-browser", "Resource Browser", "View", None),
+        action("rename-resource", "Rename Resource", "Refactor", None),
+        action("merged-manifest", "Merged Manifest", "View", None),
+        action("vector-asset", "Vector Asset Studio", "View", None),
+        action("translations", "Translations Editor", "View", None),
     ]
 }
 

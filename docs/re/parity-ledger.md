@@ -107,11 +107,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-099 | S | Copy build output | implemented |
 | RS-100 | S | Locate built artifact | implemented |
 | RS-101 | B | Android resource browser | implemented |
-| RS-102 | B | Resource reference resolution | todo |
-| RS-103 | B | Resource rename | todo |
-| RS-104 | B | Merged manifest inspection | todo |
-| RS-105 | B | Translations editor | todo |
-| RS-106 | M | Vector Asset Studio | todo |
+| RS-102 | B | Resource reference resolution | implemented |
+| RS-103 | B | Resource rename | implemented |
+| RS-104 | B | Merged manifest inspection | implemented |
+| RS-105 | B | Translations editor | implemented |
+| RS-106 | M | Vector Asset Studio | implemented |
 | RS-107 | M | Adaptive launcher icon generation | todo |
 | RS-108 | M | Extract string resource | todo |
 | RS-109 | M | Resource qualifier creation | todo |

@@ -1689,6 +1689,25 @@ pub struct Studio {
     /// Resource Browser window.
     pub resource_browser_open: bool,
     pub browser_resources: Vec<crate::resourcebrowser::Resource>,
+    /// Rename Resource dialog.
+    pub res_rename_open: bool,
+    pub res_rename_kind: String,
+    pub res_rename_old: String,
+    pub res_rename_new: String,
+    pub res_rename_refs: Vec<crate::resrename::Reference>,
+    pub res_rename_plan: Vec<crate::resrename::Edit>,
+    /// Merged Manifest window.
+    pub manifest_merge_open: bool,
+    pub merged_manifest: Option<crate::manifestmerge::Element>,
+    pub manifest_conflicts: Vec<(String, Vec<String>)>,
+    /// Vector Asset Studio dialog.
+    pub vector_asset_open: bool,
+    pub vector_asset_name: String,
+    pub vector_asset_svg: String,
+    /// Translations editor.
+    pub translations_open: bool,
+    pub translation_table: Vec<crate::translations::KeyRow>,
+    pub translation_files: Vec<(String, String)>,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -2031,6 +2050,21 @@ impl Studio {
             artifacts: Vec::new(),
             resource_browser_open: false,
             browser_resources: Vec::new(),
+            res_rename_open: false,
+            res_rename_kind: "string".to_string(),
+            res_rename_old: String::new(),
+            res_rename_new: String::new(),
+            res_rename_refs: Vec::new(),
+            res_rename_plan: Vec::new(),
+            manifest_merge_open: false,
+            merged_manifest: None,
+            manifest_conflicts: Vec::new(),
+            vector_asset_open: false,
+            vector_asset_name: String::new(),
+            vector_asset_svg: String::new(),
+            translations_open: false,
+            translation_table: Vec::new(),
+            translation_files: Vec::new(),
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -6108,6 +6142,204 @@ impl Studio {
         }
         self.browser_resources = resources;
         self.resource_browser_open = true;
+    }
+
+    /// Open Rename Resource for the symbol at the caret.
+    pub fn open_res_rename(&mut self) {
+        self.res_rename_kind = "string".to_string();
+        self.res_rename_old = self.word_at_caret().unwrap_or_default();
+        self.res_rename_new.clear();
+        self.res_rename_refs.clear();
+        self.res_rename_plan.clear();
+        self.res_rename_open = true;
+    }
+
+    /// Find every reference and build the edit plan.
+    pub fn preview_res_rename(&mut self) {
+        let kind = self.res_rename_kind.trim().to_string();
+        let old = self.res_rename_old.trim().to_string();
+        let new = self.res_rename_new.trim().to_string();
+        if kind.is_empty() || old.is_empty() || new.is_empty() {
+            self.banner =
+                Some(Banner::Error("Kind, old and new names are required.".into()));
+            return;
+        }
+        let files = self.project_source_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        self.res_rename_refs = crate::resrename::find_references(&borrowed, &kind, &old);
+        self.res_rename_plan = crate::resrename::plan(&borrowed, &kind, &old, &new);
+        if self.res_rename_plan.is_empty() {
+            self.banner = Some(Banner::Info(format!("No references to @{kind}/{old}.")));
+        } else {
+            self.banner = Some(Banner::Info(format!(
+                "{} reference(s), {} edit(s)",
+                self.res_rename_refs.len(),
+                self.res_rename_plan.len()
+            )));
+        }
+    }
+
+    /// Apply the planned XML/code edits and file renames.
+    pub fn apply_res_rename(&mut self) -> Result<(), String> {
+        if self.res_rename_plan.is_empty() {
+            return Err("Preview the rename first.".to_string());
+        }
+        let mut groups: Vec<(String, Vec<(usize, String, String)>)> = Vec::new();
+        let mut renames: Vec<(String, String)> = Vec::new();
+        for edit in &self.res_rename_plan {
+            if edit.line == 0 {
+                renames.push((edit.path.clone(), edit.after.clone()));
+                continue;
+            }
+            let entry = (edit.line, edit.before.clone(), edit.after.clone());
+            match groups.iter_mut().find(|(path, _)| path == &edit.path) {
+                Some((_, edits)) => edits.push(entry),
+                None => groups.push((edit.path.clone(), vec![entry])),
+            }
+        }
+        let mut changed = 0;
+        for (path, edits) in groups {
+            changed += self.apply_edits_to_file(&path, &edits)?;
+        }
+        for (from, to) in renames {
+            fs::rename(&from, &to).map_err(|e| format!("{from}: {e}"))?;
+            changed += 1;
+        }
+        self.res_rename_open = false;
+        self.banner = Some(Banner::Info(format!("Renamed resource in {changed} place(s).")));
+        Ok(())
+    }
+
+    /// Inspect the variant's merged manifest with per-attribute origins.
+    pub fn open_merged_manifest(&mut self) {
+        let Some(variant) = self.active_variant().cloned() else {
+            self.banner = Some(Banner::Error("Sync the project first.".to_string()));
+            return;
+        };
+        let manifests: Vec<(String, String)> = variant
+            .manifests
+            .iter()
+            .filter_map(|path| {
+                fs::read_to_string(path)
+                    .ok()
+                    .map(|text| (path.display().to_string(), text))
+            })
+            .collect();
+        if manifests.is_empty() {
+            self.banner = Some(Banner::Info(
+                "No manifests found for this variant.".to_string(),
+            ));
+            return;
+        }
+        let borrowed: Vec<(String, &str)> = manifests
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let merged = crate::manifestmerge::merge(&borrowed);
+        self.manifest_conflicts = crate::manifestmerge::conflicts(&merged);
+        self.merged_manifest = Some(merged);
+        self.manifest_merge_open = true;
+    }
+
+    /// Open the Vector Asset importer.
+    pub fn open_vector_asset(&mut self) {
+        self.vector_asset_name = "ic_imported".to_string();
+        self.vector_asset_svg.clear();
+        self.vector_asset_open = true;
+    }
+
+    /// Generate the vector drawable from the pasted SVG and save it.
+    pub fn save_vector_asset(&mut self, path: &Path) -> Result<(), String> {
+        let drawable = crate::vectorasset::import(&self.vector_asset_name, &self.vector_asset_svg)?;
+        fs::write(path, drawable).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.vector_asset_open = false;
+        self.banner = Some(Banner::Info(format!("Wrote {}", path.display())));
+        Ok(())
+    }
+
+    /// Load every values-*/strings.xml into the translations table.
+    pub fn open_translations(&mut self) {
+        let mut files: Vec<(String, String)> = Vec::new();
+        for (path, text) in self.project_source_files() {
+            let normalized = path.replace('\\', "/");
+            if normalized.ends_with(".xml")
+                && normalized.contains("/res/values")
+                && normalized.contains("strings")
+            {
+                files.push((path, text));
+            }
+        }
+        if files.is_empty() {
+            self.banner = Some(Banner::Info("No strings.xml files found.".to_string()));
+            return;
+        }
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        self.translation_table = crate::translations::table(&borrowed);
+        self.translation_files = files;
+        self.translations_open = true;
+    }
+
+    /// Save edited translation values back to their values files.
+    pub fn save_translations(&mut self) -> Result<(), String> {
+        let borrowed: Vec<(String, &str)> = self
+            .translation_files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let plan = crate::translations::save_plan(&self.translation_table, &borrowed);
+        if plan.is_empty() {
+            self.banner = Some(Banner::Info("No translation changes to save.".to_string()));
+            return Ok(());
+        }
+        let mut changed = 0;
+        for (path, line, value) in plan {
+            let path_buf = PathBuf::from(&path);
+            let text = match self.tabs.iter().find(|doc| doc.path == path_buf) {
+                Some(doc) => doc.text.clone(),
+                None => fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
+            };
+            let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+            let index = line.saturating_sub(1);
+            if let Some(current) = lines.get(index) {
+                if let (Some(open), Some(close)) = (current.find('>'), current.rfind("</string>"))
+                {
+                    if open < close {
+                        let mut new_line = String::new();
+                        new_line.push_str(&current[..=open]);
+                        new_line.push_str(&crate::translations::escape(&value));
+                        new_line.push_str(&current[close..]);
+                        lines[index] = new_line;
+                        changed += 1;
+                    }
+                }
+            }
+            let mut new_text = lines.join("\n");
+            if text.ends_with('\n') {
+                new_text.push('\n');
+            }
+            if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path_buf) {
+                let old = doc.text.clone();
+                let before = doc.caret_state();
+                doc.text = new_text;
+                let (caret, anchor) = (doc.caret, doc.anchor);
+                doc.set_caret(caret, anchor);
+                let after = doc.caret_state();
+                doc.record_command(&old, before, after);
+            } else {
+                write_atomically(&path_buf, new_text.as_bytes())
+                    .map_err(|e| format!("{path}: {e}"))?;
+            }
+        }
+        self.banner = Some(Banner::Info(format!(
+            "Saved {changed} translation value(s)."
+        )));
+        Ok(())
     }
 
     /// Open Move Class for the type at the caret (F6).

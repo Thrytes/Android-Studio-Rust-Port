@@ -148,6 +148,10 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     task_output_dialog(ui, studio);
     artifact_dialog(ui, studio);
     resource_browser_dialog(ui, studio);
+    res_rename_dialog(ui, studio);
+    merged_manifest_dialog(ui, studio);
+    vector_asset_dialog(ui, studio);
+    translations_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
     bookmarks_dialog(ui, studio);
@@ -4427,6 +4431,267 @@ fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// One merged-manifest element; attribute tooltips name their origin.
+fn manifest_element_ui(ui: &mut egui::Ui, element: &crate::manifestmerge::Element) {
+    egui::CollapsingHeader::new(RichText::new(&element.tag).monospace().size(11.0))
+        .default_open(element.tag == "manifest" || element.tag == "application")
+        .show(ui, |ui| {
+            for attribute in &element.attributes {
+                ui.label(
+                    RichText::new(format!("{} = \"{}\"", attribute.name, attribute.value))
+                        .monospace()
+                        .size(10.5),
+                )
+                .on_hover_text(format!("from {}", attribute.origin));
+            }
+            for child in &element.children {
+                manifest_element_ui(ui, child);
+            }
+        });
+}
+
+/// Merged Manifest: the variant's final manifest with attribute origins.
+fn merged_manifest_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.manifest_merge_open {
+        return;
+    }
+    let merged = studio.merged_manifest.clone();
+    let conflicts = studio.manifest_conflicts.clone();
+    let mut close = false;
+    egui::Window::new("Merged Manifest")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(720.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if !conflicts.is_empty() {
+                ui.label(
+                    RichText::new(format!("{} attribute conflict(s)", conflicts.len()))
+                        .size(11.0)
+                        .color(ERROR),
+                );
+                for (name, values) in &conflicts {
+                    ui.label(
+                        RichText::new(format!("{name}: {}", values.join(" | ")))
+                            .monospace()
+                            .size(10.0),
+                    );
+                }
+                ui.separator();
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("merged-manifest")
+                .max_height(420.0)
+                .show(ui, |ui| {
+                    if let Some(merged) = &merged {
+                        manifest_element_ui(ui, merged);
+                    }
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.manifest_merge_open = false;
+    }
+}
+
+/// Vector Asset Studio: paste SVG artwork and write a vector drawable.
+fn vector_asset_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.vector_asset_open {
+        return;
+    }
+    let mut generate = false;
+    let mut close = false;
+    egui::Window::new("Vector Asset Studio")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Name").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.vector_asset_name)
+                        .desired_width(220.0),
+                );
+            });
+            ui.label(RichText::new("SVG artwork").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.vector_asset_svg)
+                    .desired_rows(12)
+                    .code_editor()
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Generate…").clicked() {
+                    generate = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if generate {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Android drawable", &["xml"])
+            .set_file_name(&studio.vector_asset_name)
+            .save_file()
+        {
+            if let Err(message) = studio.save_vector_asset(&path) {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+    }
+    if close {
+        studio.vector_asset_open = false;
+    }
+}
+
+/// Translations editor: one row per string key, one editable cell per locale.
+fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.translations_open {
+        return;
+    }
+    let mut save = false;
+    let mut close = false;
+    egui::Window::new("Translations Editor")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(760.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::both()
+                .id_salt("translations-table")
+                .max_height(460.0)
+                .show(ui, |ui| {
+                    for row_index in 0..studio.translation_table.len() {
+                        let key = studio.translation_table[row_index].key.clone();
+                        let columns = studio.translation_table[row_index].values.len();
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&key)
+                                    .monospace()
+                                    .size(10.5)
+                                    .strong(),
+                            );
+                            for column in 0..columns {
+                                let locale =
+                                    studio.translation_table[row_index].values[column].0.clone();
+                                ui.label(
+                                    RichText::new(if locale.is_empty() {
+                                        "default".to_string()
+                                    } else {
+                                        locale
+                                    })
+                                    .size(9.5)
+                                    .color(MUTED),
+                                );
+                                ui.add(
+                                    egui::TextEdit::singleline(
+                                        &mut studio.translation_table[row_index].values[column].1,
+                                    )
+                                    .desired_width(130.0),
+                                );
+                            }
+                        });
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui.button("Save").clicked() {
+                    save = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if save {
+        if let Err(message) = studio.save_translations() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if close {
+        studio.translations_open = false;
+    }
+}
+
+/// Rename Resource: update XML, code and file references together.
+fn res_rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.res_rename_open {
+        return;
+    }
+    let mut preview = false;
+    let mut apply = false;
+    let mut close = false;
+    let refs = studio.res_rename_refs.len();
+    let edits = studio.res_rename_plan.len();
+    egui::Window::new("Rename Resource")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Kind").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.res_rename_kind).desired_width(110.0),
+                );
+                ui.label(RichText::new("Old").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.res_rename_old).desired_width(150.0),
+                );
+                ui.label(RichText::new("New").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.res_rename_new).desired_width(150.0),
+                );
+            });
+            if refs > 0 {
+                ui.label(
+                    RichText::new(format!("{refs} reference(s), {edits} edit(s)"))
+                        .size(10.5)
+                        .color(MUTED),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("res-rename-refs")
+                    .max_height(200.0)
+                    .show(ui, |ui| {
+                        for reference in &studio.res_rename_refs {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}:{}  [{}]",
+                                    reference.path, reference.line, reference.kind
+                                ))
+                                .monospace()
+                                .size(10.0),
+                            );
+                        }
+                    });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Preview").clicked() {
+                    preview = true;
+                }
+                if ui.button("Rename").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if preview {
+        studio.preview_res_rename();
+    }
+    if apply {
+        if let Err(message) = studio.apply_res_rename() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.res_rename_open = false;
+    }
+}
+
 /// Resource Browser: resources grouped by type, name and qualifier.
 fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.resource_browser_open {
@@ -7875,6 +8140,10 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "task-output" => studio.task_output_open = true,
         "locate-artifact" => studio.open_artifact(),
         "resource-browser" => studio.open_resource_browser(),
+        "rename-resource" => studio.open_res_rename(),
+        "merged-manifest" => studio.open_merged_manifest(),
+        "vector-asset" => studio.open_vector_asset(),
+        "translations" => studio.open_translations(),
         _ => {}
     }
 }
