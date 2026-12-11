@@ -78,27 +78,27 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-070 | M | Introduce variable | implemented |
 | RS-071 | M | Implement interface methods | implemented |
 | RS-072 | M | Generate overrides | implemented |
-| RS-073 | M | Optimize imports | todo |
-| RS-074 | M | Type-aware quick fixes | todo |
-| RS-075 | S | Parameter information | todo |
-| RS-076 | S | Quick documentation | todo |
-| RS-077 | S | Auto-import prompt | todo |
-| RS-078 | S | Generate getters and setters | todo |
-| RS-079 | S | Surround with try/catch | todo |
-| RS-080 | S | Highlight usages in file | todo |
+| RS-073 | M | Optimize imports | implemented |
+| RS-074 | M | Type-aware quick fixes | partial |
+| RS-075 | S | Parameter information | implemented |
+| RS-076 | S | Quick documentation | implemented |
+| RS-077 | S | Auto-import prompt | implemented |
+| RS-078 | S | Generate getters and setters | implemented |
+| RS-079 | S | Surround with try/catch | implemented |
+| RS-080 | S | Highlight usages in file | implemented |
 | RS-081 | B | Android Gradle project sync | todo |
 | RS-082 | B | Variant switching | todo |
 | RS-083 | B | Gradle task execution | todo |
 | RS-084 | B | Dependency graph inspection | todo |
-| RS-085 | B | Build Analyzer | todo |
+| RS-085 | B | Build Analyzer | implemented |
 | RS-086 | B | AGP Upgrade Assistant | todo |
 | RS-087 | M | Version catalog navigation | todo |
 | RS-088 | M | Composite build import | todo |
 | RS-089 | M | Generated source roots | todo |
 | RS-090 | M | Build script editor support | todo |
 | RS-091 | M | Add a library dependency | todo |
-| RS-092 | S | Gradle JDK selector | todo |
-| RS-093 | S | Offline Gradle mode | todo |
+| RS-092 | S | Gradle JDK selector | implemented |
+| RS-093 | S | Offline Gradle mode | implemented |
 | RS-094 | S | Resync action | todo |
 | RS-095 | S | Rebuild project | todo |
 | RS-096 | S | Cancel an active build | todo |

@@ -137,6 +137,10 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     safe_delete_dialog(ui, studio);
     generate_overrides_dialog(ui, studio);
     implement_members_dialog(ui, studio);
+    getters_setters_dialog(ui, studio);
+    auto_import_dialog(ui, studio);
+    gradle_jdk_dialog(ui, studio);
+    build_analyzer_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
     bookmarks_dialog(ui, studio);
@@ -4265,6 +4269,216 @@ fn implement_members_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Auto Import prompt: several types share the short name, so the user picks.
+fn auto_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.auto_import_open {
+        return;
+    }
+    let symbol = studio.auto_import_symbol.clone();
+    let labels = crate::autoimport::prompt(&studio.auto_import_candidates);
+    let mut chosen = None;
+    let mut close = false;
+    egui::Window::new(format!("Import {symbol}"))
+        .collapsible(false)
+        .resizable(false)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            for (index, label) in labels.iter().enumerate() {
+                if ui.selectable_label(false, label).clicked() {
+                    chosen = Some(index);
+                }
+            }
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+        });
+    if let Some(index) = chosen {
+        studio.apply_auto_import(index);
+    } else if close {
+        studio.auto_import_open = false;
+    }
+}
+
+/// Gradle JDK selector: which Java installation runs the wrapper.
+fn gradle_jdk_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.gradle_jdk_open {
+        return;
+    }
+    let mut close = false;
+    egui::Window::new("Gradle JDK")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            match &studio.gradle_jdk_choice {
+                Some(choice) => {
+                    ui.label(
+                        RichText::new(crate::gradlejdk::describe(choice))
+                            .size(11.5)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "source: {}   path: {}",
+                            choice.source, choice.path
+                        ))
+                        .size(10.5)
+                        .color(MUTED),
+                    );
+                }
+                None => {
+                    ui.label(
+                        RichText::new(
+                            "No JDK found. Set JAVA_HOME or org.gradle.java.home in gradle.properties.",
+                        )
+                        .size(11.0)
+                        .color(ERROR),
+                    );
+                }
+            }
+            if let Some(version) = &studio.gradle_jdk_wrapper {
+                ui.label(
+                    RichText::new(format!("Gradle wrapper {version}"))
+                        .size(10.5)
+                        .color(MUTED),
+                );
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.gradle_jdk_open = false;
+    }
+}
+
+/// Build Analyzer: where build time goes, from a loaded Gradle profile.
+fn build_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.build_analyzer_open {
+        return;
+    }
+    let mut close = false;
+    let mut load = false;
+    egui::Window::new("Build Analyzer")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Load report…").clicked() {
+                    load = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+            if studio.build_analyzer_tasks.is_empty() {
+                ui.label(
+                    RichText::new("Load a Gradle profile or build log to see where time goes.")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            } else {
+                ui.label(
+                    RichText::new(crate::buildanalyzer::summary(&studio.build_analyzer_tasks))
+                        .size(11.0),
+                );
+                ui.separator();
+                ui.label(RichText::new("Slowest tasks").strong().size(11.0));
+                for timing in crate::buildanalyzer::slowest(&studio.build_analyzer_tasks, 12) {
+                    ui.label(
+                        RichText::new(format!(
+                            "{:>8} ms  {}  [{}]",
+                            timing.duration_ms, timing.name, timing.outcome
+                        ))
+                        .monospace()
+                        .size(10.5),
+                    );
+                }
+                ui.separator();
+                ui.label(RichText::new("By module").strong().size(11.0));
+                for (module, total) in crate::buildanalyzer::by_module(&studio.build_analyzer_tasks)
+                {
+                    ui.label(
+                        RichText::new(format!("{total:>8} ms  {module}"))
+                            .monospace()
+                            .size(10.5),
+                    );
+                }
+            }
+        });
+    if load {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Gradle profile or log", &["txt", "log", "html", "out"])
+            .pick_file()
+        {
+            if let Err(message) = studio.load_build_profile(&path) {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+    }
+    if close {
+        studio.build_analyzer_open = false;
+    }
+}
+
+/// Generate Getters and Setters: pick fields, then insert accessors.
+fn getters_setters_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.getters_setters_open {
+        return;
+    }
+    let mut action: Option<(bool, bool)> = None;
+    let mut close = false;
+    egui::Window::new("Generate Getters and Setters")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .show(ui, |ui| {
+                    for (index, field) in studio.getters_setters_fields.iter().enumerate() {
+                        let mut checked = studio
+                            .getters_setters_selected
+                            .get(index)
+                            .copied()
+                            .unwrap_or(false);
+                        let label = format!("{} {}", field.ty, field.name);
+                        if ui.checkbox(&mut checked, label).changed() {
+                            if let Some(slot) = studio.getters_setters_selected.get_mut(index) {
+                                *slot = checked;
+                            }
+                        }
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui.button("Getter").clicked() {
+                    action = Some((true, false));
+                }
+                if ui.button("Setter").clicked() {
+                    action = Some((false, true));
+                }
+                if ui.button("Getter and Setter").clicked() {
+                    action = Some((true, true));
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if let Some((getters, setters)) = action {
+        if let Err(message) = studio.apply_getters_setters(getters, setters) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.getters_setters_open = false;
+    }
+}
+
 /// Safe Delete (Alt+Delete): remaining usages block the deletion and are
 /// listed so they can be reviewed first.
 fn safe_delete_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -7222,6 +7436,11 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         }
         "generate-overrides" => studio.open_generate_overrides(),
         "implement-methods" => studio.open_implement_members(),
+        "generate-getters-setters" => studio.open_getters_setters(),
+        "auto-import" => studio.auto_import_at_caret(),
+        "toggle-offline" => studio.toggle_gradle_offline(),
+        "gradle-jdk" => studio.open_gradle_jdk(),
+        "build-analyzer" => studio.open_build_analyzer(),
         _ => {}
     }
 }

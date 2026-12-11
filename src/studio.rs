@@ -1633,6 +1633,23 @@ pub struct Studio {
     pub implement_members_open: bool,
     pub implement_members_members: Vec<crate::implementmembers::Member>,
     pub implement_members_selected: Vec<bool>,
+    /// Generate Getters and Setters dialog.
+    pub getters_setters_open: bool,
+    pub getters_setters_fields: Vec<crate::getterssetters::Field>,
+    pub getters_setters_selected: Vec<bool>,
+    /// Auto Import prompt.
+    pub auto_import_open: bool,
+    pub auto_import_symbol: String,
+    pub auto_import_candidates: Vec<crate::autoimport::Candidate>,
+    /// Request `--offline` for Gradle invocations.
+    pub gradle_offline: bool,
+    /// Gradle JDK selector window.
+    pub gradle_jdk_open: bool,
+    pub gradle_jdk_choice: Option<crate::gradlejdk::JdkChoice>,
+    pub gradle_jdk_wrapper: Option<String>,
+    /// Build Analyzer window.
+    pub build_analyzer_open: bool,
+    pub build_analyzer_tasks: Vec<crate::buildanalyzer::TaskTiming>,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -1946,6 +1963,18 @@ impl Studio {
             implement_members_open: false,
             implement_members_members: Vec::new(),
             implement_members_selected: Vec::new(),
+            getters_setters_open: false,
+            getters_setters_fields: Vec::new(),
+            getters_setters_selected: Vec::new(),
+            auto_import_open: false,
+            auto_import_symbol: String::new(),
+            auto_import_candidates: Vec::new(),
+            gradle_offline: false,
+            gradle_jdk_open: false,
+            gradle_jdk_choice: None,
+            gradle_jdk_wrapper: None,
+            build_analyzer_open: false,
+            build_analyzer_tasks: Vec::new(),
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -5495,6 +5524,189 @@ impl Studio {
         None
     }
 
+    /// Open Generate Getters and Setters for the active Java file.
+    pub fn open_getters_setters(&mut self) {
+        let fields = self
+            .doc()
+            .map(|doc| crate::getterssetters::parse_fields(&doc.text))
+            .unwrap_or_default();
+        if fields.is_empty() {
+            self.banner = Some(Banner::Info("No fields found in this file.".to_string()));
+            return;
+        }
+        self.getters_setters_selected = vec![true; fields.len()];
+        self.getters_setters_fields = fields;
+        self.getters_setters_open = true;
+    }
+
+    /// Insert accessors for the chosen fields.
+    pub fn apply_getters_setters(&mut self, getters: bool, setters: bool) -> Result<(), String> {
+        let selected: Vec<usize> = self
+            .getters_setters_selected
+            .iter()
+            .enumerate()
+            .filter(|(_, chosen)| **chosen)
+            .map(|(index, _)| index)
+            .collect();
+        if selected.is_empty() {
+            return Err("Select at least one field.".to_string());
+        }
+        let mut blocks = Vec::new();
+        for index in selected {
+            let Some(field) = self.getters_setters_fields.get(index) else {
+                continue;
+            };
+            if getters {
+                let method = crate::getterssetters::getter(field);
+                if !method.is_empty() {
+                    blocks.push(method);
+                }
+            }
+            if setters {
+                let method = crate::getterssetters::setter(field);
+                if !method.is_empty() {
+                    blocks.push(method);
+                }
+            }
+        }
+        if blocks.is_empty() {
+            return Err("Nothing to generate for these fields.".to_string());
+        }
+        let indent = "    ";
+        let methods = blocks
+            .iter()
+            .map(|block| {
+                block
+                    .lines()
+                    .map(|line| format!("{indent}{line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let (old, path) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            (doc.text.clone(), doc.path.clone())
+        };
+        let Some(new) = crate::getterssetters::insert_into_class(&old, &methods) else {
+            return Err("No class found in this file.".to_string());
+        };
+        self.replace_active_text(&path, &old, &new);
+        self.getters_setters_open = false;
+        self.banner = Some(Banner::Info(format!(
+            "Generated {} accessor(s).",
+            blocks.len()
+        )));
+        Ok(())
+    }
+
+    /// Resolve the symbol at the caret to an import, prompting when several
+    /// types share the short name.
+    pub fn auto_import_at_caret(&mut self) {
+        let Some(symbol) = self.word_at_caret() else {
+            self.banner = Some(Banner::Info("No symbol at caret.".to_string()));
+            return;
+        };
+        let (text, path) = match self.doc() {
+            Some(doc) => (doc.text.clone(), doc.path.clone()),
+            None => return,
+        };
+        if !crate::autoimport::needs_import(&text, &symbol) {
+            self.banner = Some(Banner::Info(format!(
+                "{symbol} is already imported or not used."
+            )));
+            return;
+        }
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let candidates = crate::autoimport::candidates(&borrowed, &symbol);
+        match candidates.len() {
+            0 => {
+                self.banner = Some(Banner::Error(format!("No type named {symbol} found.")));
+            }
+            1 => {
+                let new_text = crate::autoimport::insert_import(&text, &candidates[0]);
+                let imported = candidates[0].fq_name.clone();
+                self.replace_active_text(&path, &text, &new_text);
+                self.banner = Some(Banner::Info(format!("Imported {imported}.")));
+            }
+            _ => {
+                self.auto_import_symbol = symbol;
+                self.auto_import_candidates = candidates;
+                self.auto_import_open = true;
+            }
+        }
+    }
+
+    /// Insert the chosen import from the prompt.
+    pub fn apply_auto_import(&mut self, index: usize) {
+        let Some(candidate) = self.auto_import_candidates.get(index).cloned() else {
+            return;
+        };
+        let (text, path) = match self.doc() {
+            Some(doc) => (doc.text.clone(), doc.path.clone()),
+            None => return,
+        };
+        let new_text = crate::autoimport::insert_import(&text, &candidate);
+        self.replace_active_text(&path, &text, &new_text);
+        self.auto_import_open = false;
+        self.banner = Some(Banner::Info(format!("Imported {}.", candidate.fq_name)));
+    }
+
+    /// Toggle `--offline` for Gradle invocations.
+    pub fn toggle_gradle_offline(&mut self) {
+        self.gradle_offline = !self.gradle_offline;
+        let state = if self.gradle_offline { "on" } else { "off" };
+        self.banner = Some(Banner::Info(format!("Gradle offline mode {state}.")));
+    }
+
+    /// Show which JDK will run the Gradle wrapper.
+    pub fn open_gradle_jdk(&mut self) {
+        let Some(project) = self.project.clone() else {
+            self.banner = Some(Banner::Info("Open a project first.".to_string()));
+            return;
+        };
+        let gradle_properties =
+            fs::read_to_string(project.join("gradle.properties")).unwrap_or_default();
+        let wrapper = fs::read_to_string(
+            project
+                .join("gradle")
+                .join("wrapper")
+                .join("gradle-wrapper.properties"),
+        )
+        .unwrap_or_default();
+        let java_home = std::env::var("JAVA_HOME").ok();
+        self.gradle_jdk_choice =
+            crate::gradlejdk::resolve(&gradle_properties, java_home.as_deref(), &wrapper);
+        self.gradle_jdk_wrapper = crate::gradlejdk::wrapper_version(&wrapper);
+        self.gradle_jdk_open = true;
+    }
+
+    /// Open the Build Analyzer window.
+    pub fn open_build_analyzer(&mut self) {
+        self.build_analyzer_tasks.clear();
+        self.build_analyzer_open = true;
+    }
+
+    /// Load a Gradle profile or build log into the analyzer.
+    pub fn load_build_profile(&mut self, path: &Path) -> Result<(), String> {
+        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut tasks = crate::buildanalyzer::parse_profile(&text);
+        if tasks.is_empty() {
+            tasks = crate::buildanalyzer::parse_build_output(&text);
+        }
+        if tasks.is_empty() {
+            return Err("No Gradle task timings found in that file.".to_string());
+        }
+        self.build_analyzer_tasks = tasks;
+        Ok(())
+    }
+
     /// Open Move Class for the type at the caret (F6).
     pub fn open_move_class(&mut self) {
         self.move_class_type = self.word_at_caret().unwrap_or_default();
@@ -7264,6 +7476,9 @@ impl Studio {
             Command::new(&wrapper)
         };
         command.arg("tasks").arg("--all");
+        if self.gradle_offline {
+            command.arg("--offline");
+        }
         self.gradle_tasks_rx = Some(spawn_output(project, command, |text| {
             Ok(crate::gradletasks::parse_tasks(&text))
         }));
@@ -7467,7 +7682,19 @@ impl Studio {
             Command::new(&wrapper)
         };
         command.arg(&task);
+        if self.gradle_offline {
+            command.arg("--offline");
+        }
         self.dependencies_rx = Some(spawn_output(project, command, |text| {
+            if crate::gradleflags::is_offline_failure(&text) {
+                let artifacts = crate::gradleflags::missing_cached_artifacts(&text);
+                let hint = crate::gradleflags::offline_hint(&artifacts);
+                return Err(if hint.is_empty() {
+                    "Offline mode: dependencies are missing from the cache.".to_string()
+                } else {
+                    hint
+                });
+            }
             let tree = crate::dependencytree::parse(&text);
             Ok(crate::dependencytree::flatten(&tree)
                 .into_iter()

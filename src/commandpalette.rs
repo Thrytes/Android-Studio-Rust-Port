@@ -61,6 +61,11 @@ pub fn actions() -> Vec<Action> {
         action("safe-delete", "Safe Delete", "Refactor", Some("Alt+Delete")),
         action("generate-overrides", "Override Members", "Generate", Some("Ctrl+O")),
         action("implement-methods", "Implement Methods", "Generate", Some("Ctrl+I")),
+        action("generate-getters-setters", "Generate Getters and Setters", "Generate", None),
+        action("auto-import", "Auto Import", "Edit", None),
+        action("toggle-offline", "Toggle Gradle Offline Mode", "Build", None),
+        action("gradle-jdk", "Gradle JDK", "Build", None),
+        action("build-analyzer", "Build Analyzer", "Build", None),
     ]
 }
 
