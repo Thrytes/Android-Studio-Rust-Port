@@ -122,11 +122,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-114 | S | Edit color with picker | implemented |
 | RS-115 | S | Preview a drawable | implemented |
 | RS-116 | S | Filter translations by locale | implemented |
-| RS-117 | S | Flag missing translations | todo |
-| RS-118 | S | Mark string non-translatable | todo |
-| RS-119 | S | Inspect manifest permissions | todo |
-| RS-120 | S | Jump from manifest to component | todo |
-| RS-121 | B | Android layout rendering | todo |
+| RS-117 | S | Flag missing translations | implemented |
+| RS-118 | S | Mark string non-translatable | implemented |
+| RS-119 | S | Inspect manifest permissions | implemented |
+| RS-120 | S | Jump from manifest to component | implemented |
+| RS-121 | B | Android layout rendering | partial |
 | RS-122 | B | Layout design surface | todo |
 | RS-123 | B | ConstraintLayout editing | todo |
 | RS-124 | B | Layout validation grid | todo |

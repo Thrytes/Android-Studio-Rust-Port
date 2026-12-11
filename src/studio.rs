@@ -2513,6 +2513,10 @@ impl Studio {
     /// Resolve a local `@string/name` (XML) or `R.string.name` (Java/Kotlin) at
     /// the caret and open the winning declaration with its name selected.
     pub fn goto_declaration_at(&mut self, path: &Path, offset: usize) -> Result<(), String> {
+        // Manifest components jump to their class.
+        if self.goto_manifest_component(path, offset) {
+            return Ok(());
+        }
         // Version catalog references (libs.foo.bar) jump into the catalog.
         let catalog_jump = {
             let Some(doc) = self.tabs.iter().find(|d| d.path == path) else {
@@ -6610,6 +6614,97 @@ impl Studio {
         self.banner = Some(Banner::Info(format!(
             "Wrote {written} launcher icon file(s)."
         )));
+        Ok(())
+    }
+
+    /// Manifest component jump: `android:name=".MainActivity"` opens the class
+    /// named in the manifest. Returns true when it jumped.
+    fn goto_manifest_component(&mut self, path: &Path, offset: usize) -> bool {
+        if !path.to_string_lossy().ends_with("AndroidManifest.xml") {
+            return false;
+        }
+        let Some(doc) = self.tabs.iter().find(|d| d.path == path) else {
+            return false;
+        };
+        let text = doc.text.clone();
+        let line_number = text.chars().take(offset).filter(|c| *c == '\n').count() + 1;
+        let Some(line) = text.lines().nth(line_number - 1) else {
+            return false;
+        };
+        let Some(position) = line.find("android:name=") else {
+            return false;
+        };
+        let rest = &line[position + "android:name=".len()..];
+        let Some(quote) = rest.chars().next() else {
+            return false;
+        };
+        if quote != '"' && quote != '\'' {
+            return false;
+        }
+        let value: String = rest[1..].chars().take_while(|c| *c != quote).collect();
+        if value.is_empty() {
+            return false;
+        }
+        let package = crate::manifestinfo::parse(&text).package;
+        let fq = if value.starts_with('.') {
+            format!("{package}{value}")
+        } else if !value.contains('.') {
+            format!("{package}.{value}")
+        } else {
+            value.clone()
+        };
+        let short = fq.rsplit('.').next().unwrap_or(&fq).to_string();
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let index = crate::project_index::ProjectIndex::build(&borrowed);
+        let hits = index.query(&short);
+        let Some(entry) = hits.iter().find(|entry| entry.name == short) else {
+            return false;
+        };
+        let target = PathBuf::from(&entry.path);
+        let line = entry.line;
+        self.open_at_line(&target, line);
+        true
+    }
+
+    /// Mark the string at the caret as non-translatable.
+    pub fn mark_nontranslatable(&mut self) -> Result<(), String> {
+        let (old, path, offset) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            (doc.text.clone(), doc.path.clone(), doc.caret)
+        };
+        let line_number = old.chars().take(offset).filter(|c| *c == '\n').count() + 1;
+        let mut lines: Vec<String> = old.lines().map(str::to_string).collect();
+        let index = line_number.saturating_sub(1);
+        let Some(line) = lines.get(index).cloned() else {
+            return Err("No line at the caret.".to_string());
+        };
+        if !line.contains("<string ") {
+            return Err("Place the caret on a <string> entry.".to_string());
+        }
+        if line.contains("translatable=") {
+            return Err("This string already declares translatable.".to_string());
+        }
+        let Some(position) = line.find("<string ") else {
+            return Err("Malformed string entry.".to_string());
+        };
+        let Some(close) = line[position..].find('>') else {
+            return Err("Malformed string entry.".to_string());
+        };
+        let mut new_line = line.clone();
+        new_line.insert_str(position + close, " translatable=\"false\"");
+        lines[index] = new_line;
+        let mut new_text = lines.join("\n");
+        if old.ends_with('\n') {
+            new_text.push('\n');
+        }
+        self.replace_active_text(&path, &old, &new_text);
+        self.banner = Some(Banner::Info("Marked non-translatable.".to_string()));
         Ok(())
     }
 

@@ -4572,6 +4572,29 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("de"),
                 );
             });
+            // Missing translations per locale, so untranslated keys stand out.
+            let missing: Vec<(String, usize)> = crate::translations::locales(&studio.translation_table)
+                .into_iter()
+                .map(|locale| {
+                    let count =
+                        crate::translations::missing(&studio.translation_table, &locale).len();
+                    (locale, count)
+                })
+                .filter(|(_, count)| *count > 0)
+                .collect();
+            if !missing.is_empty() {
+                let text = missing
+                    .iter()
+                    .map(|(locale, count)| {
+                        format!(
+                            "{}: {count}",
+                            if locale.is_empty() { "default" } else { locale.as_str() }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                ui.label(RichText::new(format!("Missing - {text}")).size(10.0).color(ERROR));
+            }
             egui::ScrollArea::both()
                 .id_salt("translations-table")
                 .max_height(460.0)
@@ -8300,6 +8323,11 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "new-values-resource" => studio.open_res_create("values"),
         "new-qualified-resource" => studio.open_res_create("qualified"),
         "extract-string" => studio.open_extract_string(),
+        "mark-nontranslatable" => {
+            if let Err(message) = studio.mark_nontranslatable() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
         _ => {}
     }
 }
