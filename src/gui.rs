@@ -152,6 +152,9 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     merged_manifest_dialog(ui, studio);
     vector_asset_dialog(ui, studio);
     translations_dialog(ui, studio);
+    launcher_icon_dialog(ui, studio);
+    res_create_dialog(ui, studio);
+    extract_string_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
     bookmarks_dialog(ui, studio);
@@ -4616,6 +4619,141 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Extract String Resource: name the selection and declare it in strings.xml.
+fn extract_string_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.extract_string_open {
+        return;
+    }
+    let mut extract = false;
+    let mut close = false;
+    egui::Window::new("Extract String Resource")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(380.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            field_row(ui, "Name", &mut studio.extract_string_key, "app_name");
+            ui.horizontal(|ui| {
+                if ui.button("Extract").clicked() {
+                    extract = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if extract {
+        if let Err(message) = studio.apply_extract_string() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.extract_string_open = false;
+    }
+}
+
+/// Launcher Icon: adaptive foreground/background and density plan.
+fn launcher_icon_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.launcher_icon_open {
+        return;
+    }
+    let mut generate = false;
+    let mut close = false;
+    egui::Window::new("Launcher Icon")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            field_row(ui, "Foreground", &mut studio.launcher_icon_foreground, "ic_launcher_foreground");
+            field_row(ui, "Background", &mut studio.launcher_icon_background, "ic_launcher_background");
+            field_row(ui, "Color", &mut studio.launcher_icon_color, "#3DDC84");
+            ui.checkbox(&mut studio.launcher_icon_round, "Round icon");
+            ui.horizontal(|ui| {
+                if ui.button("Generate").clicked() {
+                    generate = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if generate {
+        if let Err(message) = studio.generate_launcher_icon() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if close {
+        studio.launcher_icon_open = false;
+    }
+}
+
+/// One label + text field row shared by the resource dialogs.
+fn field_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).size(11.0).color(MUTED));
+        ui.add(
+            egui::TextEdit::singleline(value)
+                .desired_width(260.0)
+                .hint_text(hint),
+        );
+    });
+}
+
+/// New Resource: file, values entry or qualified directory.
+fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.res_create_open {
+        return;
+    }
+    let title = match studio.res_create_mode.as_str() {
+        "values" => "New Values Resource",
+        "qualified" => "New Qualified Resource",
+        _ => "New Resource File",
+    };
+    let mut create = false;
+    let mut close = false;
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            match studio.res_create_mode.as_str() {
+                "file" => {
+                    field_row(ui, "Directory", &mut studio.res_create_dir, "res/values");
+                    field_row(ui, "Name", &mut studio.res_create_name, "colors");
+                    field_row(ui, "Extension", &mut studio.res_create_extension, "xml");
+                }
+                "values" => {
+                    field_row(ui, "Kind", &mut studio.res_create_kind, "string");
+                    field_row(ui, "Name", &mut studio.res_create_name, "app_name");
+                    field_row(ui, "Value", &mut studio.res_create_value, "My App");
+                }
+                "qualified" => {
+                    field_row(ui, "Kind", &mut studio.res_create_kind, "values");
+                    field_row(ui, "Qualifiers", &mut studio.res_create_qualifiers, "night");
+                    field_row(ui, "Name", &mut studio.res_create_name, "colors");
+                    field_row(ui, "Extension", &mut studio.res_create_extension, "xml");
+                }
+                _ => {}
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Create").clicked() {
+                    create = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if create {
+        if let Err(message) = studio.apply_res_create() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.res_create_open = false;
+    }
+}
+
 /// Rename Resource: update XML, code and file references together.
 fn res_rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.res_rename_open {
@@ -8144,6 +8282,11 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "merged-manifest" => studio.open_merged_manifest(),
         "vector-asset" => studio.open_vector_asset(),
         "translations" => studio.open_translations(),
+        "launcher-icon" => studio.open_launcher_icon(),
+        "new-resource-file" => studio.open_res_create("file"),
+        "new-values-resource" => studio.open_res_create("values"),
+        "new-qualified-resource" => studio.open_res_create("qualified"),
+        "extract-string" => studio.open_extract_string(),
         _ => {}
     }
 }

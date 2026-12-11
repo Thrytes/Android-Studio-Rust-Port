@@ -1708,6 +1708,24 @@ pub struct Studio {
     pub translations_open: bool,
     pub translation_table: Vec<crate::translations::KeyRow>,
     pub translation_files: Vec<(String, String)>,
+    /// Launcher Icon generator.
+    pub launcher_icon_open: bool,
+    pub launcher_icon_foreground: String,
+    pub launcher_icon_background: String,
+    pub launcher_icon_color: String,
+    pub launcher_icon_round: bool,
+    /// New Resource dialog: file, values entry or qualified directory.
+    pub res_create_open: bool,
+    pub res_create_mode: String,
+    pub res_create_dir: String,
+    pub res_create_name: String,
+    pub res_create_extension: String,
+    pub res_create_kind: String,
+    pub res_create_value: String,
+    pub res_create_qualifiers: String,
+    /// Extract String Resource dialog.
+    pub extract_string_open: bool,
+    pub extract_string_key: String,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -2065,6 +2083,21 @@ impl Studio {
             translations_open: false,
             translation_table: Vec::new(),
             translation_files: Vec::new(),
+            launcher_icon_open: false,
+            launcher_icon_foreground: String::new(),
+            launcher_icon_background: String::new(),
+            launcher_icon_color: String::new(),
+            launcher_icon_round: true,
+            res_create_open: false,
+            res_create_mode: "file".to_string(),
+            res_create_dir: "res/values".to_string(),
+            res_create_name: String::new(),
+            res_create_extension: "xml".to_string(),
+            res_create_kind: "string".to_string(),
+            res_create_value: String::new(),
+            res_create_qualifiers: String::new(),
+            extract_string_open: false,
+            extract_string_key: String::new(),
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -6338,6 +6371,241 @@ impl Studio {
         }
         self.banner = Some(Banner::Info(format!(
             "Saved {changed} translation value(s)."
+        )));
+        Ok(())
+    }
+
+    /// Main `res/` directory of the active variant.
+    fn main_res_dir(&self) -> Option<PathBuf> {
+        let variant = self.active_variant()?;
+        variant
+            .resource_dirs
+            .iter()
+            .find(|dir| dir.to_string_lossy().replace('\\', "/").contains("src/main"))
+            .cloned()
+            .or_else(|| variant.resource_dirs.first().cloned())
+    }
+
+    /// Open the New Resource dialog in one of its modes: "file", "values" or
+    /// "qualified".
+    pub fn open_res_create(&mut self, mode: &str) {
+        self.res_create_mode = mode.to_string();
+        self.res_create_name.clear();
+        self.res_create_value.clear();
+        self.res_create_qualifiers.clear();
+        self.res_create_extension = "xml".to_string();
+        self.res_create_kind = "string".to_string();
+        self.res_create_dir = "res/values".to_string();
+        self.res_create_open = true;
+    }
+
+    /// Create the resource described by the dialog.
+    pub fn apply_res_create(&mut self) -> Result<(), String> {
+        let res_root = self
+            .main_res_dir()
+            .ok_or_else(|| "Sync the project first.".to_string())?;
+        match self.res_create_mode.as_str() {
+            "file" => {
+                let (path, content) = crate::newresfile::create_plan(
+                    &self.res_create_dir,
+                    &self.res_create_name,
+                    &self.res_create_extension,
+                )?;
+                // The dialog's dir is relative to res/, so strip its prefix.
+                let relative = path.trim_start_matches("res/");
+                let target = res_root.join(relative);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                }
+                fs::write(&target, content).map_err(|e| format!("{}: {e}", target.display()))?;
+                self.request_file(&target);
+            }
+            "values" => {
+                let kind = crate::newvalues::parse_kind(&self.res_create_kind)
+                    .ok_or_else(|| format!("Unknown value kind {}", self.res_create_kind))?;
+                let entry = crate::newvalues::ValueEntry {
+                    kind,
+                    name: self.res_create_name.clone(),
+                    value: self.res_create_value.clone(),
+                };
+                crate::newvalues::validate_name(&entry.name)?;
+                crate::newvalues::validate_value(&entry)?;
+                let existing = self
+                    .project_source_files()
+                    .into_iter()
+                    .find(|(path, text)| {
+                        let normalized = path.replace('\\', "/");
+                        normalized.contains("/res/values")
+                            && normalized.ends_with(".xml")
+                            && text.contains("<resources")
+                    });
+                let (target, text) = match existing {
+                    Some((path, text)) => (PathBuf::from(path), text),
+                    None => (
+                        res_root.join("values").join("values.xml"),
+                        "<resources>\n</resources>\n".to_string(),
+                    ),
+                };
+                let new_text = crate::newvalues::insert(&text, &entry)?;
+                if self.tabs.iter().any(|doc| doc.path == target) {
+                    self.replace_active_text(&target, &text, &new_text);
+                } else {
+                    if let Some(parent) = target.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("{}: {e}", parent.display()))?;
+                    }
+                    fs::write(&target, new_text)
+                        .map_err(|e| format!("{}: {e}", target.display()))?;
+                    self.request_file(&target);
+                }
+            }
+            "qualified" => {
+                let qualifiers: Vec<&str> = self
+                    .res_create_qualifiers
+                    .split([',', ' '])
+                    .map(str::trim)
+                    .filter(|qualifier| !qualifier.is_empty())
+                    .collect();
+                let dir = crate::resqualifier::create_dir(&self.res_create_kind, &qualifiers)?;
+                let file = crate::resqualifier::target_file(
+                    &dir,
+                    &self.res_create_name,
+                    &self.res_create_extension,
+                );
+                let content = crate::resqualifier::initial_content(&dir);
+                let target = res_root.join(&file);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                }
+                fs::write(&target, content).map_err(|e| format!("{}: {e}", target.display()))?;
+                self.request_file(&target);
+            }
+            other => return Err(format!("Unknown mode {other}")),
+        }
+        self.res_create_open = false;
+        Ok(())
+    }
+
+    /// Open Extract String Resource for the selection.
+    pub fn open_extract_string(&mut self) {
+        let key = self
+            .doc()
+            .map(|doc| {
+                let start = doc.caret.min(doc.anchor);
+                let end = doc.caret.max(doc.anchor);
+                let value: String = doc.text.chars().skip(start).take(end - start).collect();
+                crate::extractstring::key_for(&value)
+            })
+            .unwrap_or_default();
+        self.extract_string_key = key;
+        self.extract_string_open = true;
+    }
+
+    /// Replace the selection with a resource reference and declare it.
+    pub fn apply_extract_string(&mut self) -> Result<(), String> {
+        let (old, path, start, end) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            (
+                doc.text.clone(),
+                doc.path.clone(),
+                doc.caret.min(doc.anchor),
+                doc.caret.max(doc.anchor),
+            )
+        };
+        if start == end {
+            return Err("Select the text to extract.".to_string());
+        }
+        let key = self.extract_string_key.trim().to_string();
+        if key.is_empty() {
+            return Err("Enter a resource name.".to_string());
+        }
+        let Some(extraction) = crate::extractstring::extract(&old, start, end, &key) else {
+            return Err("Cannot extract that selection.".to_string());
+        };
+        let mut new: String = old.chars().take(start).collect();
+        new.push_str(&extraction.text);
+        new.extend(old.chars().skip(end));
+        self.replace_active_text(&path, &old, &new);
+        // Declare the string in the main source set's strings.xml.
+        let res_root = self
+            .main_res_dir()
+            .ok_or_else(|| "Sync the project first.".to_string())?;
+        let strings_path = res_root.join("values").join("strings.xml");
+        let strings_text = self
+            .tabs
+            .iter()
+            .find(|doc| doc.path == strings_path)
+            .map(|doc| doc.text.clone())
+            .or_else(|| fs::read_to_string(&strings_path).ok())
+            .unwrap_or_default();
+        let declared =
+            crate::extractstring::append_declaration(&strings_text, &extraction.declaration);
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == strings_path) {
+            let before_text = doc.text.clone();
+            let before = doc.caret_state();
+            doc.text = declared;
+            let (caret, anchor) = (doc.caret, doc.anchor);
+            doc.set_caret(caret, anchor);
+            let after = doc.caret_state();
+            doc.record_command(&before_text, before, after);
+        } else {
+            if let Some(parent) = strings_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            fs::write(&strings_path, declared)
+                .map_err(|e| format!("{}: {e}", strings_path.display()))?;
+        }
+        self.extract_string_open = false;
+        self.banner = Some(Banner::Info(format!("Extracted @string/{key}.")));
+        Ok(())
+    }
+
+    /// Open the launcher icon generator.
+    pub fn open_launcher_icon(&mut self) {
+        self.launcher_icon_foreground = "ic_launcher_foreground".to_string();
+        self.launcher_icon_background = "ic_launcher_background".to_string();
+        self.launcher_icon_color = "#FFFFFF".to_string();
+        self.launcher_icon_round = true;
+        self.launcher_icon_open = true;
+    }
+
+    /// Write the adaptive icon files into the main resource directory.
+    pub fn generate_launcher_icon(&mut self) -> Result<(), String> {
+        let Some(variant) = self.active_variant().cloned() else {
+            return Err("Sync the project first.".to_string());
+        };
+        // Prefer src/main/res: variant dirs are priority-ordered, and launcher
+        // icons belong in the main source set unless overridden on purpose.
+        let res_dir = variant
+            .resource_dirs
+            .iter()
+            .find(|dir| dir.to_string_lossy().replace('\\', "/").contains("src/main"))
+            .cloned()
+            .or_else(|| variant.resource_dirs.first().cloned())
+            .ok_or_else(|| "No resource directory for this variant.".to_string())?;
+        let files = crate::launchericon::plan(
+            self.launcher_icon_foreground.trim(),
+            self.launcher_icon_background.trim(),
+            self.launcher_icon_color.trim(),
+            self.launcher_icon_round,
+        );
+        let mut written = 0;
+        for file in files {
+            let path = res_dir.join(&file.path);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            fs::write(&path, file.content).map_err(|e| format!("{}: {e}", path.display()))?;
+            written += 1;
+        }
+        self.launcher_icon_open = false;
+        self.banner = Some(Banner::Info(format!(
+            "Wrote {written} launcher icon file(s)."
         )));
         Ok(())
     }

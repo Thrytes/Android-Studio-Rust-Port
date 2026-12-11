@@ -79,6 +79,11 @@ pub fn actions() -> Vec<Action> {
         action("merged-manifest", "Merged Manifest", "View", None),
         action("vector-asset", "Vector Asset Studio", "View", None),
         action("translations", "Translations Editor", "View", None),
+        action("launcher-icon", "Launcher Icon", "Generate", None),
+        action("new-resource-file", "New Resource File", "Generate", None),
+        action("new-values-resource", "New Values Resource", "Generate", None),
+        action("new-qualified-resource", "New Qualified Resource", "Generate", None),
+        action("extract-string", "Extract String Resource", "Refactor", None),
     ]
 }
 

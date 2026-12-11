@@ -112,11 +112,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-104 | B | Merged manifest inspection | implemented |
 | RS-105 | B | Translations editor | implemented |
 | RS-106 | M | Vector Asset Studio | implemented |
-| RS-107 | M | Adaptive launcher icon generation | todo |
-| RS-108 | M | Extract string resource | todo |
-| RS-109 | M | Resource qualifier creation | todo |
-| RS-110 | S | New resource file | todo |
-| RS-111 | S | New values resource | todo |
+| RS-107 | M | Adaptive launcher icon generation | implemented |
+| RS-108 | M | Extract string resource | implemented |
+| RS-109 | M | Resource qualifier creation | implemented |
+| RS-110 | S | New resource file | implemented |
+| RS-111 | S | New values resource | implemented |
 | RS-112 | S | Resource name validation | todo |
 | RS-113 | S | Color gutter swatch | todo |
 | RS-114 | S | Edit color with picker | todo |

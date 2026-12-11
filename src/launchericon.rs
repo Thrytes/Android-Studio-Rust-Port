@@ -1,0 +1,237 @@
+//! Adaptive launcher icon generation.
+//!
+//! Android 8.0+ launchers mask an adaptive icon: a background layer and a
+//! foreground layer are composited, then the launcher applies its own shape.
+//! This module renders the small set of XML resources a project needs for
+//! that - the `mipmap-anydpi-v26` descriptors and the background color - and
+//! exposes the density table so raster fallbacks can be sized consistently.
+//! Everything is plain text; writing the files is left to the caller.
+
+/// One generated resource: a path relative to `res/` and its XML content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IconFile {
+    pub path: String,
+    pub content: String,
+}
+
+/// The adaptive icon descriptor for `mipmap-anydpi-v26/ic_launcher.xml`.
+///
+/// `foreground` and `background` are resource names, not file paths: the
+/// drawable is referenced as `@drawable/<foreground>` and the color as
+/// `@color/<background>`.
+pub fn adaptive_icon(foreground: &str, background: &str) -> String {
+    let mut out = String::new();
+    out.push_str("<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">");
+    out.push_str(&format!(
+        "<background android:drawable=\"@color/{}\"/>",
+        background
+    ));
+    out.push_str(&format!(
+        "<foreground android:drawable=\"@drawable/{}\"/>",
+        foreground
+    ));
+    out.push_str("</adaptive-icon>");
+    out
+}
+
+/// The round variant for `mipmap-anydpi-v26/ic_launcher_round.xml`.
+///
+/// Round and square launchers consume the same adaptive-icon grammar; only
+/// the file name differs, so this is the same document as [`adaptive_icon`].
+pub fn adaptive_icon_round(foreground: &str, background: &str) -> String {
+    adaptive_icon(foreground, background)
+}
+
+/// The `values/ic_launcher_background.xml` color resource.
+///
+/// The color must be `#RRGGBB`; anything else falls back to white so a typo
+/// cannot produce an unparseable resource.
+pub fn background_xml(color: &str) -> String {
+    let color = if valid_color(color) { color } else { "#FFFFFF" };
+    format!(
+        "<resources><color name=\"ic_launcher_background\">{}</color></resources>",
+        color
+    )
+}
+
+/// True for exactly `#RRGGBB` with six hex digits.
+fn valid_color(color: &str) -> bool {
+    let Some(hex) = color.strip_prefix('#') else {
+        return false;
+    };
+    hex.len() == 6 && hex.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+/// Launcher raster buckets and their nominal icon size in pixels.
+///
+/// These are the legacy launcher sizes; adaptive icons are 108dp overall,
+/// with the foreground and background art sized 72dp inside them.
+pub fn densities() -> &'static [(&'static str, u32)] {
+    &[
+        ("mdpi", 48),
+        ("hdpi", 72),
+        ("xhdpi", 96),
+        ("xxhdpi", 144),
+        ("xxxhdpi", 192),
+    ]
+}
+
+/// Scale `base` (a pixel size measured at mdpi) into every density bucket.
+pub fn density_sizes(base: u32) -> Vec<(&'static str, u32)> {
+    densities()
+        .iter()
+        .map(|&(name, size)| (name, scale(base, size)))
+        .collect()
+}
+
+/// Round `base * size / 48` half up without floating point.
+///
+/// 48 is the mdpi size and 24 is half of it, so adding 24 before the integer
+/// division rounds to nearest. A saturating conversion keeps absurd inputs
+/// from wrapping.
+fn scale(base: u32, size: u32) -> u32 {
+    let scaled = (u64::from(base) * u64::from(size) + 24) / 48;
+    u32::try_from(scaled).unwrap_or(u32::MAX)
+}
+
+/// Every resource file for an adaptive launcher icon.
+///
+/// Always emits the adaptive descriptor and the background color; `round`
+/// adds the `ic_launcher_round` variant that launchers with round masks
+/// request. Density rasters are not emitted here - the caller sizes them
+/// with [`density_sizes`].
+pub fn plan(foreground: &str, background: &str, color: &str, round: bool) -> Vec<IconFile> {
+    let mut files = Vec::with_capacity(if round { 3 } else { 2 });
+    files.push(IconFile {
+        path: "res/mipmap-anydpi-v26/ic_launcher.xml".to_string(),
+        content: adaptive_icon(foreground, background),
+    });
+    if round {
+        files.push(IconFile {
+            path: "res/mipmap-anydpi-v26/ic_launcher_round.xml".to_string(),
+            content: adaptive_icon_round(foreground, background),
+        });
+    }
+    files.push(IconFile {
+        path: "res/values/ic_launcher_background.xml".to_string(),
+        content: background_xml(color),
+    });
+    files
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adaptive_icon_references_foreground_and_background() {
+        let xml = adaptive_icon("ic_launcher_foreground", "ic_launcher_background");
+        assert!(xml.starts_with("<adaptive-icon"));
+        assert!(xml.ends_with("</adaptive-icon>"));
+        assert!(xml.contains("xmlns:android=\"http://schemas.android.com/apk/res/android\""));
+        assert!(xml.contains("<background android:drawable=\"@color/ic_launcher_background\"/>"));
+        assert!(xml.contains("<foreground android:drawable=\"@drawable/ic_launcher_foreground\"/>"));
+    }
+
+    #[test]
+    fn round_icon_has_same_structure() {
+        let round = adaptive_icon_round("fg", "bg");
+        assert_eq!(round, adaptive_icon("fg", "bg"));
+        assert!(round.contains("@color/bg"));
+        assert!(round.contains("@drawable/fg"));
+    }
+
+    #[test]
+    fn background_xml_keeps_a_valid_color() {
+        let xml = background_xml("#336699");
+        assert!(xml.contains("<color name=\"ic_launcher_background\">#336699</color>"));
+    }
+
+    #[test]
+    fn background_xml_falls_back_to_white() {
+        for bad in ["", "red", "#fff", "#12345", "#GGGGGG", "336699"] {
+            assert!(
+                background_xml(bad).contains(">#FFFFFF</color>"),
+                "color {bad:?} should fall back"
+            );
+        }
+    }
+
+    #[test]
+    fn densities_are_the_launcher_buckets() {
+        assert_eq!(
+            densities(),
+            &[
+                ("mdpi", 48),
+                ("hdpi", 72),
+                ("xhdpi", 96),
+                ("xxhdpi", 144),
+                ("xxxhdpi", 192)
+            ]
+        );
+    }
+
+    #[test]
+    fn density_sizes_scale_from_48() {
+        assert_eq!(
+            density_sizes(48),
+            vec![
+                ("mdpi", 48),
+                ("hdpi", 72),
+                ("xhdpi", 96),
+                ("xxhdpi", 144),
+                ("xxxhdpi", 192)
+            ]
+        );
+        assert_eq!(
+            density_sizes(108),
+            vec![
+                ("mdpi", 108),
+                ("hdpi", 162),
+                ("xhdpi", 216),
+                ("xxhdpi", 324),
+                ("xxxhdpi", 432)
+            ]
+        );
+    }
+
+    #[test]
+    fn density_sizes_round_half_up() {
+        // 1dp at mdpi scales to 1.5px at hdpi, which rounds up to 2.
+        assert_eq!(density_sizes(1)[1], ("hdpi", 2));
+    }
+
+    #[test]
+    fn plan_without_round_has_two_files() {
+        let files = plan(
+            "ic_launcher_foreground",
+            "ic_launcher_background",
+            "#FF0000",
+            false,
+        );
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, "res/mipmap-anydpi-v26/ic_launcher.xml");
+        assert_eq!(files[1].path, "res/values/ic_launcher_background.xml");
+        assert!(files[1].content.contains("#FF0000"));
+    }
+
+    #[test]
+    fn plan_with_round_has_three_files() {
+        let files = plan("fg", "bg", "#00FF00", true);
+        assert_eq!(files.len(), 3);
+        assert!(files
+            .iter()
+            .any(|file| file.path == "res/mipmap-anydpi-v26/ic_launcher_round.xml"));
+    }
+
+    #[test]
+    fn plan_paths_are_relative_and_under_res() {
+        for round in [false, true] {
+            for file in plan("fg", "bg", "#123456", round) {
+                assert!(file.path.starts_with("res/"), "{}", file.path);
+                assert!(!file.path.starts_with('/'), "{}", file.path);
+                assert!(!file.path.contains('\\'), "{}", file.path);
+            }
+        }
+    }
+}
