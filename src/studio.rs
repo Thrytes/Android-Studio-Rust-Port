@@ -490,15 +490,16 @@ impl Document {
         self.anchor = secondary.min(max);
     }
 
-    /// Record a text change made through the editor widget against the text as
-    /// it was before the change. Called once per changed frame.
-    pub fn record_typed_change(&mut self, before: Caret, after: Caret) {
+    /// Record a text change made through the editor widget. Returns true when
+    /// the buffer actually changed, so callers can track edit locations.
+    pub fn record_typed_change(&mut self, before: Caret, after: Caret) -> bool {
         if self.text == self.mirror {
-            return;
+            return false;
         }
         self.history
             .record(&self.mirror, &self.text, EditKind::Typing, before, after);
         self.refresh_mirror();
+        true
     }
 
     /// Record an application command (duplicate line, toggle comment, ...) as a
@@ -838,6 +839,8 @@ pub struct FindState {
     pub case_sensitive: bool,
     /// Interpret the query as a regular expression (regexlite subset).
     pub regex: bool,
+    /// Only match whole words, so `name` does not match `username`.
+    pub whole_words: bool,
     pub matches: Vec<usize>,
     pub active: usize,
     /// Request keyboard focus on the next frame (set when the bar opens).
@@ -881,6 +884,20 @@ pub fn find_all(text: &str, query: &str, case_sensitive: bool) -> Vec<usize> {
         }
     }
     out
+}
+
+/// Rough member kind from a completion item's detail, used for ranking.
+fn completion_kind(item: &crate::lsp::CompletionItem) -> String {
+    let detail = item.detail.as_deref().unwrap_or("");
+    if detail.contains("fun ") || detail.ends_with("()") {
+        "method".to_string()
+    } else if detail.contains("val ") || detail.contains("var ") {
+        "property".to_string()
+    } else if detail.contains("class ") || detail.contains("interface ") {
+        "class".to_string()
+    } else {
+        String::new()
+    }
 }
 
 /// 1-based line and column for a character offset.
@@ -1576,6 +1593,29 @@ pub struct Studio {
     pub command_palette_open: bool,
     pub command_palette_query: String,
     pub command_palette_focus: bool,
+    /// Merged symbol index for Search Everywhere.
+    search_index: Option<crate::project_index::ProjectIndex>,
+    /// Go to Implementation results awaiting a choice (Ctrl+Alt+B).
+    impl_sites: Vec<crate::implementations::ImplSite>,
+    pub impl_open: bool,
+    /// Quick Definition popup content (Ctrl+Shift+I).
+    pub definition_preview: Option<crate::definition_preview::Preview>,
+    pub definition_preview_open: bool,
+    /// Change Signature dialog (Ctrl+F6).
+    pub change_signature_open: bool,
+    pub change_signature_method: String,
+    pub change_signature_index: usize,
+    pub change_signature_param: String,
+    pub change_signature_preview: Vec<crate::signaturechange::CallPreview>,
+    change_signature_change: Option<crate::signaturechange::Change>,
+    /// Move Class dialog (F6).
+    pub move_class_open: bool,
+    pub move_class_type: String,
+    pub move_class_target: String,
+    pub move_class_plan: Option<crate::moveclass::MovePlan>,
+    /// Extract Method dialog (Ctrl+Alt+M).
+    pub extract_method_open: bool,
+    pub extract_method_name: String,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -1590,6 +1630,8 @@ pub struct Studio {
     pub recent_locations_open: bool,
     /// Tabs closed this session, for Ctrl+Shift+T.
     closed_tabs: crate::reopen::ClosedTabs,
+    /// Edit locations for Go to Last Edit (Ctrl+Shift+Backspace).
+    last_edits: crate::lastedits::LastEdits,
     /// Numbered bookmarks (Ctrl+Shift+digit sets, Ctrl+digit jumps).
     numbered_bookmarks: crate::numberedbookmarks::NumberedBookmarks,
     /// New File (Alt+Insert) and delete (Alt+Delete) dialogs.
@@ -1597,6 +1639,12 @@ pub struct Studio {
     pub new_file_query: String,
     pub new_file_focus: bool,
     pub delete_file_open: bool,
+    /// New Module wizard (RS-005).
+    pub new_module_open: bool,
+    pub new_module_name: String,
+    pub new_module_namespace: String,
+    pub new_module_min_sdk: u32,
+    pub new_module_error: Option<String>,
     /// Surround With dialog (Ctrl+Alt+T).
     pub surround_open: bool,
     pub surround_index: usize,
@@ -1851,6 +1899,23 @@ impl Studio {
             command_palette_open: false,
             command_palette_query: String::new(),
             command_palette_focus: false,
+            search_index: None,
+            impl_sites: Vec::new(),
+            impl_open: false,
+            definition_preview: None,
+            definition_preview_open: false,
+            change_signature_open: false,
+            change_signature_method: String::new(),
+            change_signature_index: 0,
+            change_signature_param: String::new(),
+            change_signature_preview: Vec::new(),
+            change_signature_change: None,
+            move_class_open: false,
+            move_class_type: String::new(),
+            move_class_target: String::new(),
+            move_class_plan: None,
+            extract_method_open: false,
+            extract_method_name: String::new(),
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -1860,11 +1925,17 @@ impl Studio {
             recent_locations: crate::recent_locations::RecentLocations::new(50),
             recent_locations_open: false,
             closed_tabs: crate::reopen::ClosedTabs::new(20),
+            last_edits: crate::lastedits::LastEdits::new(50),
             numbered_bookmarks: crate::numberedbookmarks::NumberedBookmarks::new(),
             new_file_open: false,
             new_file_query: String::new(),
             new_file_focus: false,
             delete_file_open: false,
+            new_module_open: false,
+            new_module_name: String::new(),
+            new_module_namespace: String::new(),
+            new_module_min_sdk: 24,
+            new_module_error: None,
             surround_open: false,
             surround_index: 0,
             diff_view: None,
@@ -2269,7 +2340,13 @@ impl Studio {
             None
         };
         let Some(name) = reference else {
-            // No local resource reference: let the language server answer.
+            // No local resource reference: try the Java/Kotlin interop names
+            // (getFoo() <-> foo) before asking the language server.
+            if ext == "java" || ext == "kt" {
+                if self.goto_interop_declaration(path, offset) {
+                    return Ok(());
+                }
+            }
             return self.lsp_goto_definition(path, offset);
         };
         if ext == "java" || ext == "kt" {
@@ -2310,6 +2387,44 @@ impl Studio {
                 Err(message)
             }
         }
+    }
+
+    /// Cross-language interop jump: a Java call `getFoo()` lands on Kotlin
+    /// `foo` and a Kotlin property lands on its Java accessor. Returns true
+    /// when a declaration was opened.
+    fn goto_interop_declaration(&mut self, path: &Path, offset: usize) -> bool {
+        let Some(doc) = self.tabs.iter().find(|d| d.path == path) else {
+            return false;
+        };
+        let Some(word) = Self::word_at_offset(&doc.text, offset) else {
+            return false;
+        };
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let index = crate::project_index::ProjectIndex::build(&borrowed);
+        let mut lookup = |name: &str| {
+            index
+                .query(name)
+                .into_iter()
+                .find(|entry| entry.name == name)
+                .map(|entry| crate::javakotlin::Decl {
+                    name: entry.name.clone(),
+                    path: entry.path.clone(),
+                    line: entry.line,
+                })
+        };
+        let Some((resolved, decl)) = crate::javakotlin::resolve(&word, &mut lookup) else {
+            return false;
+        };
+        let target = PathBuf::from(&decl.path);
+        self.open_at_line(&target, decl.line);
+        if resolved != word {
+            self.banner = Some(Banner::Info(format!("{word} -> {resolved}")));
+        }
+        true
     }
 
     /// Open the first XML file in the active variant that references
@@ -2608,6 +2723,49 @@ impl Studio {
             self.banner = Some(Banner::Info("No completions at the caret.".to_string()));
             return Ok(());
         }
+        // Rank by the prefix being typed so members that match it come first.
+        let prefix = self
+            .doc()
+            .map(|doc| {
+                let chars: Vec<char> = doc.text.chars().take(doc.caret).collect();
+                let mut start = chars.len();
+                while start > 0
+                    && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_')
+                {
+                    start -= 1;
+                }
+                chars[start..].iter().collect::<String>()
+            })
+            .unwrap_or_default();
+        let items = if prefix.is_empty() {
+            items
+        } else {
+            let candidates: Vec<crate::completionrank::Candidate> = items
+                .iter()
+                .map(|item| crate::completionrank::Candidate {
+                    name: item.label.clone(),
+                    kind: completion_kind(item),
+                    receiver: None,
+                })
+                .collect();
+            let ranked = crate::completionrank::rank(None, &prefix, &candidates);
+            let mut used = vec![false; items.len()];
+            let mut ordered = Vec::new();
+            for candidate in ranked {
+                if let Some(position) = candidates.iter().enumerate().position(|(index, c)| {
+                    !used[index] && c.name == candidate.name && c.kind == candidate.kind
+                }) {
+                    used[position] = true;
+                    ordered.push(items[position].clone());
+                }
+            }
+            // Nothing matched the prefix: keep the server's list untouched.
+            if ordered.is_empty() {
+                items
+            } else {
+                ordered
+            }
+        };
         self.completions = items;
         self.completion_index = 0;
         self.completion_open = true;
@@ -2755,6 +2913,13 @@ impl Studio {
 
     /// Request the rename with the typed name and apply the workspace edit.
     pub fn apply_rename(&mut self) -> Result<(), String> {
+        let new_name = self.rename_query.trim().to_string();
+        if new_name.is_empty() {
+            return Err("Enter a new name.".to_string());
+        }
+        if self.lsp.is_none() {
+            return self.rename_across_project(&new_name);
+        }
         let edit = {
             let Some(client) = self.lsp.as_ref() else {
                 return Ok(());
@@ -2765,16 +2930,81 @@ impl Studio {
             if crate::lsp::language_id(&doc.path) != Some("kotlin") {
                 return Ok(());
             }
-            if self.rename_query.trim().is_empty() {
-                return Err("Enter a new name.".to_string());
-            }
             let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
-            client.rename(&doc.path, line, character, self.rename_query.trim())?
+            client.rename(&doc.path, line, character, &new_name)?
         };
         self.rename_open = false;
         if let Some(edit) = edit {
             self.apply_workspace_edit(&edit)?;
         }
+        Ok(())
+    }
+
+    /// Cross-module rename without a language server: whole-word rename in
+    /// every open buffer and project file, skipping comments and strings and
+    /// never touching a dirty buffer (it would clobber unsaved work).
+    fn rename_across_project(&mut self, new_name: &str) -> Result<(), String> {
+        let Some(symbol) = self.word_at_caret() else {
+            return Err("No symbol at caret.".to_string());
+        };
+        if symbol == new_name {
+            self.rename_open = false;
+            return Ok(());
+        }
+        let buffers: Vec<(String, String, bool)> = self
+            .tabs
+            .iter()
+            .map(|doc| (doc.path.display().to_string(), doc.text.clone(), doc.dirty()))
+            .collect();
+        let results = crate::renamesites::rename_buffers(&buffers, &symbol, new_name);
+        let mut changed_paths = Vec::new();
+        for result in &results {
+            if result.replaced == 0 {
+                continue;
+            }
+            let Some(doc) = self
+                .tabs
+                .iter_mut()
+                .find(|doc| doc.path.display().to_string() == result.path)
+            else {
+                continue;
+            };
+            let old = doc.text.clone();
+            let before = doc.caret_state();
+            doc.text = result.text.clone();
+            let (caret, anchor) = (doc.caret, doc.anchor);
+            doc.set_caret(caret, anchor);
+            let after = doc.caret_state();
+            doc.record_command(&old, before, after);
+            changed_paths.push(doc.path.clone());
+        }
+        // Unopened project files are renamed on disk, like a workspace edit.
+        let mut disk_changed = 0;
+        for (path, text) in self.project_source_files() {
+            if self
+                .tabs
+                .iter()
+                .any(|doc| doc.path.display().to_string() == path)
+            {
+                continue;
+            }
+            let (new_text, count) = crate::renamesites::rename_in_text(&text, &symbol, new_name);
+            if count == 0 {
+                continue;
+            }
+            let path = PathBuf::from(path);
+            write_atomically(&path, new_text.as_bytes())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            disk_changed += 1;
+        }
+        for path in changed_paths {
+            self.lsp_did_change(&path);
+        }
+        let (files_changed, replacements) = crate::renamesites::summary(&results);
+        self.banner = Some(Banner::Info(format!(
+            "Renamed {symbol} -> {new_name}: {replacements} in {files_changed} open buffer(s), {disk_changed} file(s) on disk."
+        )));
+        self.rename_open = false;
         Ok(())
     }
 
@@ -2943,6 +3173,7 @@ impl Studio {
         self.recent_locations_open = false;
         self.new_file_open = false;
         self.delete_file_open = false;
+        self.new_module_open = false;
         self.surround_open = false;
         self.diff_view = None;
         self.symbol_index.clear();
@@ -3175,6 +3406,36 @@ impl Studio {
             self.restore_editor = Some((path, caret, caret));
         }
         Ok(())
+    }
+
+    /// Remember the caret as an edit location, once per line, so
+    /// Ctrl+Shift+Backspace returns to where editing actually happened.
+    pub fn note_edit_location(&mut self) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let path = doc.path.display().to_string();
+        let offset = doc.caret;
+        let line = line_col_at(&doc.text, offset).0;
+        if let Some(last) = self.last_edits.last() {
+            if last.path == path && line_col_at(&doc.text, last.offset).0 == line {
+                return;
+            }
+        }
+        self.last_edits.record(&path, offset);
+    }
+
+    /// Jump back to the previous edit location (Ctrl+Shift+Backspace).
+    pub fn go_to_last_edit(&mut self) {
+        if let Some(location) = self.last_edits.jump_back() {
+            let path = PathBuf::from(&location.path);
+            self.open_tab(&path);
+            if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+                let offset = location.offset.min(doc.text.chars().count());
+                doc.set_caret(offset, offset);
+                self.restore_editor = Some((path, offset, offset));
+            }
+        }
     }
 
     pub fn resolve_pending(&mut self, choice: SwitchChoice) {
@@ -3992,11 +4253,21 @@ impl Studio {
                 return false;
             };
             let text = doc.text.clone();
+            let whole_words = self.find.whole_words;
             let length = if self.find.regex {
                 crate::regexlite::find_all(&self.find.query, &text, !self.find.case_sensitive)
                     .ok()
-                    .and_then(|hits| hits.into_iter().find(|hit| hit.start == offset))
-                    .map(|hit| hit.end - hit.start)
+                    .map(|hits| {
+                        let pairs: Vec<(usize, usize)> =
+                            hits.iter().map(|hit| (hit.start, hit.end)).collect();
+                        if whole_words {
+                            crate::wholewords::filter_hits(&text, &pairs)
+                        } else {
+                            pairs
+                        }
+                    })
+                    .and_then(|pairs| pairs.into_iter().find(|(start, _)| *start == offset))
+                    .map(|(start, end)| end - start)
                     .unwrap_or(0)
             } else {
                 self.find.query.chars().count()
@@ -4038,24 +4309,47 @@ impl Studio {
             };
             let old = doc.text.clone();
             let path = doc.path.clone();
-            if self.find.regex {
-                let hits = match crate::regexlite::find_all(
-                    &self.find.query,
-                    &old,
-                    !self.find.case_sensitive,
-                ) {
-                    Ok(hits) => hits,
-                    Err(message) => {
-                        self.banner = Some(Banner::Error(message));
-                        return 0;
+            let whole_words = self.find.whole_words;
+            if self.find.regex || whole_words {
+                // Both regex and whole-word replacement operate on explicit
+                // (start, end) hits so multi-char patterns splice correctly.
+                let hits: Vec<(usize, usize)> = if self.find.regex {
+                    match crate::regexlite::find_all(
+                        &self.find.query,
+                        &old,
+                        !self.find.case_sensitive,
+                    ) {
+                        Ok(hits) => {
+                            let pairs: Vec<(usize, usize)> =
+                                hits.iter().map(|hit| (hit.start, hit.end)).collect();
+                            if whole_words {
+                                crate::wholewords::filter_hits(&old, &pairs)
+                            } else {
+                                pairs
+                            }
+                        }
+                        Err(message) => {
+                            self.banner = Some(Banner::Error(message));
+                            return 0;
+                        }
                     }
+                } else {
+                    let length = self.find.query.chars().count();
+                    crate::wholewords::find_all(
+                        &old,
+                        &self.find.query,
+                        self.find.case_sensitive,
+                    )
+                    .into_iter()
+                    .map(|start| (start, start + length))
+                    .collect()
                 };
                 if hits.is_empty() {
                     return 0;
                 }
                 let mut chars: Vec<char> = old.chars().collect();
-                for hit in hits.iter().rev() {
-                    chars.splice(hit.start..hit.end, self.find.replace.chars());
+                for (start, end) in hits.iter().rev() {
+                    chars.splice(*start..*end, self.find.replace.chars());
                 }
                 (old, chars.into_iter().collect::<String>(), hits.len(), path)
             } else {
@@ -4086,14 +4380,26 @@ impl Studio {
     pub fn refresh_find(&mut self) {
         let case_sensitive = self.find.case_sensitive;
         let regex = self.find.regex;
+        let whole_words = self.find.whole_words;
         let matches = match self.doc() {
             Some(doc) => {
                 if regex {
                     // An invalid pattern simply has no matches; the find bar
                     // stays usable while the user is still typing it.
                     crate::regexlite::find_all(&self.find.query, &doc.text, !case_sensitive)
-                        .map(|hits| hits.into_iter().map(|hit| hit.start).collect())
+                        .map(|hits| {
+                            let pairs: Vec<(usize, usize)> =
+                                hits.iter().map(|hit| (hit.start, hit.end)).collect();
+                            let pairs = if whole_words {
+                                crate::wholewords::filter_hits(&doc.text, &pairs)
+                            } else {
+                                pairs
+                            };
+                            pairs.into_iter().map(|(start, _)| start).collect()
+                        })
                         .unwrap_or_default()
+                } else if whole_words {
+                    crate::wholewords::find_all(&doc.text, &self.find.query, case_sensitive)
                 } else {
                     find_all(&doc.text, &self.find.query, case_sensitive)
                 }
@@ -4411,6 +4717,539 @@ impl Studio {
             }
             None => Err(format!("{needle} is not in this project.")),
         }
+    }
+
+    /// Rebuild the symbol index used by Search Everywhere.
+    pub fn refresh_search_index(&mut self) {
+        if self.project.is_none() {
+            return;
+        }
+        let files = self.project_source_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        self.search_index = Some(crate::project_index::ProjectIndex::build(&borrowed));
+    }
+
+    /// Symbols as (name, path:line) for Search Everywhere.
+    pub fn search_symbols(&self) -> Vec<(String, String)> {
+        self.search_index
+            .as_ref()
+            .map(|index| {
+                index
+                    .query("")
+                    .into_iter()
+                    .map(|entry| {
+                        (
+                            entry.name.clone(),
+                            format!("{}:{}", entry.path, entry.line),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Project files as (absolute path, text), skipping oversized files.
+    fn project_source_files(&self) -> Vec<(String, String)> {
+        self.tree
+            .iter()
+            .filter(|node| !node.is_dir)
+            .take(2000)
+            .filter_map(|node| {
+                let metadata = fs::metadata(&node.path).ok()?;
+                if metadata.len() > 512 * 1024 {
+                    return None;
+                }
+                let text = fs::read_to_string(&node.path).ok()?;
+                Some((node.path.display().to_string(), text))
+            })
+            .collect()
+    }
+
+    /// Identifier under, or immediately before, a char offset.
+    fn word_at_offset(text: &str, offset: usize) -> Option<String> {
+        let chars: Vec<char> = text.chars().collect();
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut index = offset;
+        if index >= chars.len() || !is_word(chars[index]) {
+            if index > 0 && is_word(chars[index - 1]) {
+                index -= 1;
+            } else {
+                return None;
+            }
+        }
+        let mut start = index;
+        while start > 0 && is_word(chars[start - 1]) {
+            start -= 1;
+        }
+        let mut end = index;
+        while end < chars.len() && is_word(chars[end]) {
+            end += 1;
+        }
+        Some(chars[start..end].iter().collect())
+    }
+
+    /// Identifier under, or immediately before, the caret.
+    fn word_at_caret(&self) -> Option<String> {
+        let doc = self.doc()?;
+        let offset = offset_of(&doc.text, self.cursor.0, self.cursor.1);
+        Self::word_at_offset(&doc.text, offset)
+    }
+
+    /// Name of the type enclosing the caret, from the nearest declaration
+    /// above it. Good enough to tell an interface method from a free function.
+    fn enclosing_type_at_caret(&self) -> Option<String> {
+        let doc = self.doc()?;
+        let lines: Vec<&str> = doc.text.lines().take(self.cursor.0).collect();
+        for line in lines.into_iter().rev() {
+            for keyword in ["class ", "interface ", "object ", "enum ", "record "] {
+                if let Some(position) = line.find(keyword) {
+                    let rest = &line[position + keyword.len()..];
+                    let name: String = rest
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    if !name.is_empty() {
+                        return Some(name);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Go to Implementation (Ctrl+Alt+B): from a type name or an interface
+    /// method at the caret to its concrete overrides.
+    pub fn goto_implementation_at_caret(&mut self) {
+        if self.project.is_none() {
+            self.banner = Some(Banner::Info("Open a project first.".to_string()));
+            return;
+        }
+        let Some(word) = self.word_at_caret() else {
+            self.banner = Some(Banner::Info("No symbol at caret.".to_string()));
+            return;
+        };
+        let enclosing = self.enclosing_type_at_caret();
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let mut sites = match &enclosing {
+            Some(target) => crate::implementations::find(&borrowed, target, &word),
+            None => Vec::new(),
+        };
+        if sites.is_empty() {
+            // The caret may be on the type itself rather than a method.
+            sites = crate::implementations::implementations_of(&borrowed, &word)
+                .into_iter()
+                .map(|(type_name, path, line)| crate::implementations::ImplSite {
+                    type_name,
+                    method: word.clone(),
+                    path,
+                    line,
+                })
+                .collect();
+        }
+        match sites.len() {
+            0 => {
+                self.banner = Some(Banner::Error(format!("No implementations of {word} found.")));
+            }
+            1 => {
+                let site = sites.remove(0);
+                self.open_at_line(Path::new(&site.path), site.line);
+            }
+            _ => {
+                self.impl_sites = sites;
+                self.impl_open = true;
+            }
+        }
+    }
+
+    /// Open one of the Go to Implementation results.
+    pub fn open_impl_site(&mut self, index: usize) {
+        if let Some(site) = self.impl_sites.get(index) {
+            let path = PathBuf::from(&site.path);
+            let line = site.line;
+            self.open_at_line(&path, line);
+        }
+        self.impl_open = false;
+    }
+
+    /// Go to Implementation results for the chooser.
+    pub fn impl_sites(&self) -> &[crate::implementations::ImplSite] {
+        &self.impl_sites
+    }
+
+    /// Quick Definition (Ctrl+Shift+I): show the declaration of the symbol at
+    /// the caret in a popup without leaving the call site.
+    pub fn quick_definition_at_caret(&mut self) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let path = doc.path.display().to_string();
+        let offset = doc.caret;
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        match crate::definition_preview::preview_at(&borrowed, &path, offset) {
+            Some(preview) => {
+                self.definition_preview = Some(preview);
+                self.definition_preview_open = true;
+            }
+            None => {
+                self.banner =
+                    Some(Banner::Info("No declaration found for the symbol at the caret.".into()));
+            }
+        }
+    }
+
+    /// Open Change Signature for the method at the caret (Ctrl+F6).
+    pub fn open_change_signature(&mut self) {
+        self.change_signature_method = self.word_at_caret().unwrap_or_default();
+        self.change_signature_index = 0;
+        self.change_signature_param.clear();
+        self.change_signature_preview.clear();
+        self.change_signature_change = None;
+        self.change_signature_open = true;
+    }
+
+    /// Recompute the call-site preview for the dialog fields. A non-empty
+    /// parameter field adds it at the index; an empty one removes that index.
+    pub fn preview_change_signature(&mut self) {
+        let method = self.change_signature_method.trim().to_string();
+        if method.is_empty() {
+            self.banner = Some(Banner::Error("Enter the method name.".to_string()));
+            return;
+        }
+        let change = if self.change_signature_param.trim().is_empty() {
+            crate::signaturechange::Change::Remove(self.change_signature_index)
+        } else {
+            let wrapped = format!("({})", self.change_signature_param);
+            let Some(param) = crate::signaturechange::parse_params(&wrapped)
+                .into_iter()
+                .next()
+            else {
+                self.banner = Some(Banner::Error("Cannot parse that parameter.".to_string()));
+                return;
+            };
+            crate::signaturechange::Change::Add(param, self.change_signature_index)
+        };
+        let files = self.project_source_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        self.change_signature_preview =
+            crate::signaturechange::preview_calls(&borrowed, &method, &change);
+        self.change_signature_change = Some(change);
+        if self.change_signature_preview.is_empty() {
+            self.banner = Some(Banner::Info("No call sites found.".to_string()));
+        }
+    }
+
+    /// Apply the previewed change to the declaration and every call site.
+    pub fn apply_change_signature(&mut self) -> Result<(), String> {
+        let Some(change) = self.change_signature_change.clone() else {
+            return Err("Preview the change first.".to_string());
+        };
+        let method = self.change_signature_method.trim().to_string();
+        // Group call edits by file: (line, before, after).
+        let mut groups: Vec<(String, Vec<(usize, String, String)>)> = Vec::new();
+        for preview in &self.change_signature_preview {
+            let edit = (preview.line, preview.before.clone(), preview.after.clone());
+            match groups.iter_mut().find(|(path, _)| path == &preview.path) {
+                Some((_, edits)) => edits.push(edit),
+                None => groups.push((preview.path.clone(), vec![edit])),
+            }
+        }
+        let mut changed = 0;
+        for (path, edits) in groups {
+            let path_buf = PathBuf::from(&path);
+            let text = match self.tabs.iter().find(|doc| doc.path == path_buf) {
+                Some(doc) => doc.text.clone(),
+                None => fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
+            };
+            let (mut new_text, count) = Self::apply_call_edits(&text, &edits);
+            if let Some(rewritten) =
+                Self::rewrite_declaration_params(&new_text, &method, &change)
+            {
+                new_text = rewritten;
+            }
+            if new_text == text {
+                continue;
+            }
+            if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path_buf) {
+                let old = doc.text.clone();
+                let before = doc.caret_state();
+                doc.text = new_text;
+                let (caret, anchor) = (doc.caret, doc.anchor);
+                doc.set_caret(caret, anchor);
+                let after = doc.caret_state();
+                doc.record_command(&old, before, after);
+            } else {
+                write_atomically(&path_buf, new_text.as_bytes())
+                    .map_err(|e| format!("{path}: {e}"))?;
+            }
+            changed += count;
+        }
+        self.change_signature_open = false;
+        self.banner = Some(Banner::Info(format!(
+            "Changed {method}: {changed} call site(s)."
+        )));
+        Ok(())
+    }
+
+    /// Replace previewed call lines, bottom-up so line numbers stay valid.
+    fn apply_call_edits(text: &str, edits: &[(usize, String, String)]) -> (String, usize) {
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let mut sorted = edits.to_vec();
+        sorted.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut count = 0;
+        for (line, before, after) in sorted {
+            let index = line.saturating_sub(1);
+            if let Some(current) = lines.get(index) {
+                if current.trim() == before.trim() {
+                    let indent: String =
+                        current.chars().take_while(|c| c.is_whitespace()).collect();
+                    lines[index] = format!("{indent}{after}");
+                    count += 1;
+                }
+            }
+        }
+        let mut out = lines.join("\n");
+        if text.ends_with('\n') {
+            out.push('\n');
+        }
+        (out, count)
+    }
+
+    /// Rewrite the parameter list of the first declaration of `method`.
+    fn rewrite_declaration_params(
+        text: &str,
+        method: &str,
+        change: &crate::signaturechange::Change,
+    ) -> Option<String> {
+        let declaration = format!("{method}(");
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        for line in lines.iter_mut() {
+            let trimmed = line.trim_start();
+            let looks_like_declaration = trimmed.starts_with("fun ")
+                || trimmed.contains(" fun ")
+                || trimmed.contains("void ")
+                || trimmed.contains("public ")
+                || trimmed.contains("private ")
+                || trimmed.contains("protected ");
+            if !looks_like_declaration || !trimmed.contains(&declaration) {
+                continue;
+            }
+            let Some(position) = line.find(&declaration) else {
+                continue;
+            };
+            let start = position + declaration.len();
+            let rest = &line[start..];
+            let mut depth = 1;
+            let mut end = None;
+            for (index, c) in rest.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(index);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some(end) = end else {
+                continue;
+            };
+            let rewritten = crate::signaturechange::rewrite_signature(&rest[..end], change);
+            let new_line = format!("{}{}{}", &line[..start], rewritten, &rest[end..]);
+            *line = new_line;
+            let mut out = lines.join("\n");
+            if text.ends_with('\n') {
+                out.push('\n');
+            }
+            return Some(out);
+        }
+        None
+    }
+
+    /// Project files filtered to the active variant's source sets, so a
+    /// symbol resolves from the variant-specific copy first.
+    fn active_variant_files(&self) -> Vec<(String, String)> {
+        let files = self.project_source_files();
+        match self.active_variant() {
+            Some(variant) => {
+                let name = variant.name.to_lowercase();
+                crate::variantsources::active_files(&files, &name)
+                    .into_iter()
+                    .cloned()
+                    .collect()
+            }
+            None => files,
+        }
+    }
+
+    /// Open Extract Method for the selection (Ctrl+Alt+M).
+    pub fn open_extract_method(&mut self) {
+        self.extract_method_name = "extracted".to_string();
+        self.extract_method_open = true;
+    }
+
+    /// Extract the selection into a new method (Ctrl+Alt+M).
+    pub fn apply_extract_method(&mut self) -> Result<(), String> {
+        let (old, path, start, end) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            if doc.caret == doc.anchor {
+                return Err("Select the block to extract.".to_string());
+            }
+            (
+                doc.text.clone(),
+                doc.path.clone(),
+                doc.caret.min(doc.anchor),
+                doc.caret.max(doc.anchor),
+            )
+        };
+        let name = self.extract_method_name.trim().to_string();
+        if name.is_empty() {
+            return Err("Enter a method name.".to_string());
+        }
+        let Some(new) = crate::extractmethod::apply(&old, start, end, &name) else {
+            return Err("Cannot extract that selection.".to_string());
+        };
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+            let before = doc.caret_state();
+            doc.text = new;
+            let (caret, anchor) = (doc.caret, doc.anchor);
+            doc.set_caret(caret, anchor);
+            let after = doc.caret_state();
+            doc.record_command(&old, before, after);
+        }
+        self.extract_method_open = false;
+        self.lsp_did_change(&path);
+        Ok(())
+    }
+
+    /// Open Move Class for the type at the caret (F6).
+    pub fn open_move_class(&mut self) {
+        self.move_class_type = self.word_at_caret().unwrap_or_default();
+        self.move_class_target.clear();
+        self.move_class_plan = None;
+        self.move_class_open = true;
+    }
+
+    /// Compute the move plan for the dialog fields.
+    pub fn preview_move_class(&mut self) {
+        let type_name = self.move_class_type.trim().to_string();
+        let target = self.move_class_target.trim().to_string();
+        if type_name.is_empty() || target.is_empty() {
+            self.banner = Some(Banner::Error(
+                "Type and target package are required.".to_string(),
+            ));
+            return;
+        }
+        let files = self.project_source_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        match crate::moveclass::plan(&borrowed, &type_name, &target) {
+            Some(plan) => {
+                self.banner = Some(Banner::Info(format!(
+                    "{} -> {}: {} edit(s)",
+                    plan.source,
+                    plan.target,
+                    plan.edits.len()
+                )));
+                self.move_class_plan = Some(plan);
+            }
+            None => {
+                self.banner = Some(Banner::Error(format!(
+                    "No declaration of {type_name} found."
+                )));
+                self.move_class_plan = None;
+            }
+        }
+    }
+
+    /// Apply the plan: package and import edits, then move the declaring file
+    /// on disk when it is not open in a buffer.
+    pub fn apply_move_class(&mut self) -> Result<(), String> {
+        let Some(plan) = self.move_class_plan.clone() else {
+            return Err("Preview the move first.".to_string());
+        };
+        let target = plan.target.clone();
+        let type_name = self.move_class_type.trim().to_string();
+        let mut groups: Vec<(String, Vec<crate::moveclass::Edit>)> = Vec::new();
+        for edit in &plan.edits {
+            match groups.iter_mut().find(|(path, _)| path == &edit.path) {
+                Some((_, edits)) => edits.push(edit.clone()),
+                None => groups.push((edit.path.clone(), vec![edit.clone()])),
+            }
+        }
+        let mut declaring_path: Option<String> = None;
+        for (path, edits) in groups {
+            let path_buf = PathBuf::from(&path);
+            let text = match self.tabs.iter().find(|doc| doc.path == path_buf) {
+                Some(doc) => doc.text.clone(),
+                None => fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
+            };
+            let new_text = crate::moveclass::apply_edits(&text, &edits);
+            if new_text == text {
+                continue;
+            }
+            if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path_buf) {
+                let old = doc.text.clone();
+                let before = doc.caret_state();
+                doc.text = new_text;
+                let (caret, anchor) = (doc.caret, doc.anchor);
+                doc.set_caret(caret, anchor);
+                let after = doc.caret_state();
+                doc.record_command(&old, before, after);
+            } else {
+                write_atomically(&path_buf, new_text.as_bytes())
+                    .map_err(|e| format!("{path}: {e}"))?;
+            }
+            if edits
+                .iter()
+                .any(|edit| edit.before.trim_start().starts_with("package "))
+            {
+                declaring_path = Some(path);
+            }
+        }
+        if let Some(path) = declaring_path {
+            let target_path = crate::moveclass::moved_path(&path, &target);
+            if target_path != path
+                && !self
+                    .tabs
+                    .iter()
+                    .any(|doc| doc.path.display().to_string() == path)
+            {
+                let source = PathBuf::from(&path);
+                let destination = PathBuf::from(&target_path);
+                if let Some(parent) = destination.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                }
+                fs::rename(&source, &destination)
+                    .map_err(|e| format!("{}: {e}", source.display()))?;
+                self.banner = Some(Banner::Info(format!(
+                    "Moved {type_name} to {target} ({target_path})."
+                )));
+            }
+        }
+        self.move_class_open = false;
+        Ok(())
     }
 
     /// Open a Go to File hit, honouring a `:line[:column]` suffix in the query.
@@ -5329,12 +6168,88 @@ impl Studio {
         doc.record_command(&old, before, after);
     }
 
+    /// Grow the selection to the next syntactic level (Ctrl+W).
+    pub fn extend_selection(&mut self) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        let (new_start, new_end) = crate::selections::expand(&doc.text, start, end);
+        doc.set_caret(new_end, new_start);
+    }
+
+    /// Shrink the selection one level (Ctrl+Shift+W).
+    pub fn shrink_selection(&mut self) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        let (new_start, new_end) = crate::selections::shrink(&doc.text, start, end);
+        doc.set_caret(new_end, new_start);
+    }
+
     // --------------------------------------------------------- file actions
 
     pub fn open_new_file(&mut self) {
         self.new_file_open = true;
         self.new_file_query.clear();
         self.new_file_focus = true;
+    }
+
+    /// Open the New Module wizard (RS-005).
+    pub fn open_new_module(&mut self) {
+        self.new_module_open = true;
+        self.new_module_error = None;
+        if self.new_module_namespace.is_empty() {
+            // Prefill from the project's applicationId when one is synced.
+            self.new_module_namespace = self
+                .configs
+                .get(self.selected_config)
+                .map(|config| config.application_id.clone())
+                .unwrap_or_default();
+        }
+    }
+
+    /// Create the module on disk and include it in settings.gradle(.kts).
+    pub fn create_module(&mut self) -> Result<(), String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let spec = crate::newmodule::ModuleSpec {
+            name: self.new_module_name.trim().to_string(),
+            namespace: self.new_module_namespace.trim().to_string(),
+            min_sdk: self.new_module_min_sdk,
+        };
+        crate::newmodule::validate(&spec)?;
+        let directory = project.join(crate::newmodule::module_dir(&spec.name));
+        if directory.exists() {
+            return Err(format!("{} already exists.", directory.display()));
+        }
+        for file in crate::newmodule::plan(&spec) {
+            let path = directory.join(&file.relative_path);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
+            }
+            fs::write(&path, &file.content)
+                .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+        }
+        for settings in ["settings.gradle.kts", "settings.gradle"] {
+            let path = project.join(settings);
+            if let Ok(text) = fs::read_to_string(&path) {
+                let updated = crate::newmodule::add_include(&text, &spec.name);
+                if updated != text {
+                    fs::write(&path, updated)
+                        .map_err(|e| format!("Could not update {settings}: {e}"))?;
+                }
+                break;
+            }
+        }
+        self.new_module_open = false;
+        self.tree = scan_tree(&project);
+        Ok(())
     }
 
     /// Create the typed relative path inside the project and open it, with the

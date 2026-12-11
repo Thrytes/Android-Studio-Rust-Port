@@ -129,14 +129,20 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     completion_popup(ui, studio);
     code_actions_dialog(ui, studio);
     rename_dialog(ui, studio);
+    change_signature_dialog(ui, studio);
+    move_class_dialog(ui, studio);
+    extract_method_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
     bookmarks_dialog(ui, studio);
+    implementation_picker(ui, studio);
+    definition_preview_dialog(ui, studio);
     goto_line_dialog(ui, studio);
     local_history_dialog(ui, studio);
     recent_locations_dialog(ui, studio);
     new_file_dialog(ui, studio);
     delete_file_dialog(ui, studio);
+    new_module_dialog(ui, studio);
     surround_dialog(ui, studio);
     diff_dialog(ui, studio);
     class_search_dialog(ui, studio);
@@ -217,6 +223,12 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F6)) {
         studio.open_rename();
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F6)) {
+        studio.open_change_signature();
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F6)) {
+        studio.open_move_class();
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P)) {
         if let Err(message) = studio.lsp_signature_at_caret() {
@@ -392,6 +404,16 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::Key::B,
         )
     }) {
+        studio.goto_implementation_at_caret();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::B,
+        )
+    }) {
         studio.open_blame();
     }
     // Copy the caret's file:line:column reference.
@@ -423,6 +445,14 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if ctx.input_mut(|i| {
         i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::M,
+        )
+    }) {
+        studio.open_extract_method();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
             egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
             egui::Key::M,
         )
@@ -438,6 +468,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.command_palette_open = true;
         studio.command_palette_focus = true;
         studio.command_palette_query.clear();
+        studio.refresh_search_index();
     }
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -471,6 +502,15 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         if let Err(message) = studio.lsp_hover_at_caret() {
             studio.banner = Some(Banner::Error(message));
         }
+    }
+    // Quick Definition.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::I,
+        )
+    }) {
+        studio.quick_definition_at_caret();
     }
     // Find Usages.
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::F7)) {
@@ -576,8 +616,21 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.nav_forward();
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
+    // Android Studio bindings: Ctrl+W extends the selection (Ctrl+F4 closes
+    // the tab), Ctrl+Shift+W shrinks it.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F4)) {
         studio.request_close_tab(studio.active_tab);
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
+        studio.extend_selection();
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::W,
+        )
+    }) {
+        studio.shrink_selection();
     }
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -588,6 +641,14 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         if let Err(message) = studio.reopen_closed_tab() {
             studio.banner = Some(Banner::Error(message));
         }
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::Backspace,
+        )
+    }) {
+        studio.go_to_last_edit();
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num1)) {
         studio.toggle_project();
@@ -721,6 +782,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.recent_locations_open = false;
         studio.new_file_open = false;
         studio.delete_file_open = false;
+        studio.new_module_open = false;
         studio.surround_open = false;
         studio.diff_view = None;
         studio.class_search_open = false;
@@ -816,6 +878,10 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     if ui.button("Go to File…").clicked() {
                         studio.open_goto_file();
+                        ui.close();
+                    }
+                    if ui.button("New Module…").clicked() {
+                        studio.open_new_module();
                         ui.close();
                     }
                     if ui.button("Recent Files…").clicked() {
@@ -3445,6 +3511,8 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                 .on_hover_text("Match case");
                 ui.checkbox(&mut studio.find.regex, RichText::new(".*").size(11.0))
                     .on_hover_text("Regex");
+                ui.checkbox(&mut studio.find.whole_words, RichText::new("W").size(11.0))
+                    .on_hover_text("Whole words");
                 studio.refresh_find();
                 let label = studio.find_label();
                 if !label.is_empty() {
@@ -3713,7 +3781,7 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                     };
 
                 let mut ctrl_click: Option<usize> = None;
-                let (editor_id, buffer_path, buffer_name, cursor_now, _caret_range) = {
+                let (editor_id, buffer_path, buffer_name, cursor_now, _caret_range, typed) = {
                     let doc = studio.doc_mut().unwrap();
                     let buffer_name = doc.file_name();
                     let buffer_path = doc.path.clone();
@@ -3791,16 +3859,20 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                             secondary,
                         })
                         .unwrap_or(before);
-                    doc.record_typed_change(before, after);
+                    let typed = doc.record_typed_change(before, after);
                     if let Some((primary, secondary)) = caret_range {
                         doc.set_caret(primary, secondary);
                     }
-                    (editor_id, buffer_path, buffer_name, cursor_now, caret_range)
+                    (editor_id, buffer_path, buffer_name, cursor_now, caret_range, typed)
                 };
                 let _ = buffer_name;
                 // Typing this frame may have changed the buffer; the server
                 // only hears about real changes.
                 studio.lsp_did_change(&buffer_path);
+                if typed {
+                    // Typing is what Go to Last Edit returns to.
+                    studio.note_edit_location();
+                }
 
                 if let Some(offset) = ctrl_click {
                     if let Err(message) = studio.goto_declaration_at(&buffer_path, offset) {
@@ -4066,6 +4138,217 @@ fn code_actions_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Extract Method (Ctrl+Alt+M): the selection becomes a call to a generated
+/// method appended after the enclosing function.
+fn extract_method_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.extract_method_open {
+        return;
+    }
+    let mut apply = false;
+    let mut close = false;
+    egui::Window::new("Extract Method")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(360.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("Method name").size(11.0).color(MUTED));
+            ui.text_edit_singleline(&mut studio.extract_method_name);
+            ui.horizontal(|ui| {
+                if ui.button("Extract").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if apply {
+        if let Err(message) = studio.apply_extract_method() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.extract_method_open = false;
+    }
+}
+
+/// Move Class (F6): move a type to another package and repair its imports.
+fn move_class_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.move_class_open {
+        return;
+    }
+    let mut preview = false;
+    let mut apply = false;
+    let mut close = false;
+    let plan = studio.move_class_plan.clone();
+    egui::Window::new("Move Class")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(480.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Type").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.move_class_type)
+                        .desired_width(200.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Target package").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.move_class_target)
+                        .desired_width(260.0)
+                        .hint_text("com.example.core"),
+                );
+            });
+            if let Some(plan) = &plan {
+                ui.label(
+                    RichText::new(format!("{} -> {}", plan.source, plan.target))
+                        .size(10.5)
+                        .color(MUTED),
+                );
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        for edit in &plan.edits {
+                            ui.label(
+                                RichText::new(format!("{}:{}", edit.path, edit.line))
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                            ui.label(
+                                RichText::new(format!("- {}", edit.before))
+                                    .monospace()
+                                    .size(10.5),
+                            );
+                            ui.label(
+                                RichText::new(format!("+ {}", edit.after))
+                                    .monospace()
+                                    .size(10.5),
+                            );
+                        }
+                    });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Preview").clicked() {
+                    preview = true;
+                }
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if preview {
+        studio.preview_move_class();
+    }
+    if apply {
+        if let Err(message) = studio.apply_move_class() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.move_class_open = false;
+    }
+}
+
+/// Change Signature (Ctrl+F6): add or remove a parameter, preview the call
+/// sites, then rewrite the declaration and every call in one apply.
+fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.change_signature_open {
+        return;
+    }
+    let mut preview = false;
+    let mut apply = false;
+    let mut close = false;
+    let count = studio.change_signature_preview.len();
+    egui::Window::new("Change Signature")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Method").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.change_signature_method)
+                        .desired_width(220.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Parameter").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.change_signature_param)
+                        .desired_width(220.0)
+                        .hint_text("name: Type = default"),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Index").size(11.0).color(MUTED));
+                ui.add(egui::Slider::new(
+                    &mut studio.change_signature_index,
+                    0..=32,
+                ));
+                ui.label(
+                    RichText::new("empty parameter removes the index")
+                        .size(10.0)
+                        .color(MUTED),
+                );
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Preview").clicked() {
+                    preview = true;
+                }
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+            if count > 0 {
+                ui.label(
+                    RichText::new(format!("{count} call site(s)"))
+                        .size(10.5)
+                        .color(MUTED),
+                );
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        for site in &studio.change_signature_preview {
+                            ui.label(
+                                RichText::new(format!("{}:{}", site.path, site.line))
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                            ui.label(
+                                RichText::new(format!("- {}", site.before))
+                                    .monospace()
+                                    .size(10.5),
+                            );
+                            ui.label(
+                                RichText::new(format!("+ {}", site.after))
+                                    .monospace()
+                                    .size(10.5),
+                            );
+                        }
+                    });
+            }
+        });
+    if preview {
+        studio.preview_change_signature();
+    }
+    if apply {
+        if let Err(message) = studio.apply_change_signature() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.change_signature_open = false;
+    }
+}
+
 /// Rename Symbol (Shift+F6): type the new name, then apply the server's
 /// workspace edit across every affected file.
 fn rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -4249,6 +4532,84 @@ fn symbol_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.open_symbol_result(index);
     } else if !open {
         studio.symbols_open = false;
+    }
+}
+
+/// Go to Implementation chooser (Ctrl+Alt+B) when more than one override
+/// exists. A single result jumps straight there instead.
+fn implementation_picker(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.impl_open {
+        return;
+    }
+    let sites: Vec<(String, String, String, usize)> = studio
+        .impl_sites()
+        .iter()
+        .map(|site| {
+            (
+                site.type_name.clone(),
+                site.method.clone(),
+                site.path.clone(),
+                site.line,
+            )
+        })
+        .collect();
+    let mut chosen = None;
+    egui::Window::new("Choose Implementation")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            for (index, (type_name, method, path, line)) in sites.iter().enumerate() {
+                let label = format!("{type_name}  ·  {method}");
+                if ui.selectable_label(false, label).clicked() {
+                    chosen = Some(index);
+                }
+                ui.label(
+                    RichText::new(format!("{path}:{line}"))
+                        .size(10.0)
+                        .color(MUTED),
+                );
+            }
+        });
+    if let Some(index) = chosen {
+        studio.open_impl_site(index);
+    }
+}
+
+/// Quick Definition popup (Ctrl+Shift+I): the declaration without leaving the
+/// call site.
+fn definition_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.definition_preview_open {
+        return;
+    }
+    let Some(preview) = studio.definition_preview.clone() else {
+        studio.definition_preview_open = false;
+        return;
+    };
+    let mut close = false;
+    egui::Window::new("Quick Definition")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(format!("{}:{}", preview.path, preview.line))
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    ui.label(RichText::new(&preview.text).monospace().size(11.0));
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.definition_preview_open = false;
     }
 }
 
@@ -4526,6 +4887,62 @@ fn new_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     } else if close {
         studio.new_file_open = false;
+    }
+}
+
+/// New Module (RS-005): an Android library module, written and included.
+fn new_module_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.new_module_open {
+        return;
+    }
+    let mut create = false;
+    let mut close = false;
+    egui::Window::new("New Module")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("Android library module").size(10.5).color(MUTED));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Module name").size(11.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.new_module_name)
+                        .desired_width(260.0)
+                        .hint_text("core_ui"),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Namespace").size(11.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.new_module_namespace)
+                        .desired_width(260.0)
+                        .hint_text("com.example.core_ui"),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Minimum SDK").size(11.0));
+                ui.add(egui::Slider::new(&mut studio.new_module_min_sdk, 1..=99));
+            });
+            if let Some(error) = studio.new_module_error.clone() {
+                ui.label(RichText::new(error).size(11.0).color(ERROR));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Create").clicked() {
+                    create = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if create {
+        if let Err(message) = studio.create_module() {
+            studio.new_module_error = Some(message);
+        }
+    }
+    if close {
+        studio.new_module_open = false;
     }
 }
 
@@ -4868,6 +5285,32 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 &mut studio.save_actions.ensure_final_newline,
                 RichText::new("Ensure final newline on save").size(11.5),
             );
+            ui.add_space(8.0);
+            ui.label(RichText::new("Keymap").size(12.0).strong().color(BRIGHT));
+            let keymap = crate::keymap::default_keymap();
+            for binding in &keymap.bindings {
+                ui.label(
+                    RichText::new(format!(
+                        "{:<28} {}",
+                        binding.action,
+                        crate::keymap::format_chord(&binding.chord)
+                    ))
+                    .monospace()
+                    .size(10.0)
+                    .color(TEXT),
+                );
+            }
+            for (chord, actions) in keymap.conflicts() {
+                ui.label(
+                    RichText::new(format!(
+                        "Conflict {}: {}",
+                        crate::keymap::format_chord(&chord),
+                        actions.join(", ")
+                    ))
+                    .size(10.0)
+                    .color(ERROR),
+                );
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("Apply").clicked() {
@@ -6370,6 +6813,8 @@ fn command_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .collect();
     let mut open = true;
     let mut chosen: Option<String> = None;
+    let mut chosen_file: Option<String> = None;
+    let mut chosen_symbol: Option<(String, usize)> = None;
     egui::Window::new("Find Action")
         .open(&mut open)
         .collapsible(false)
@@ -6404,6 +6849,52 @@ fn command_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             chosen = Some(action.id.clone());
                         }
                     }
+                    // Files and symbols share the same box (Search Everywhere).
+                    let files: Vec<String> = studio
+                        .tree
+                        .iter()
+                        .filter(|node| !node.is_dir)
+                        .map(|node| node.name.clone())
+                        .collect();
+                    let symbols = studio.search_symbols();
+                    let hits = crate::search_everywhere::search(
+                        &studio.command_palette_query,
+                        &files,
+                        &symbols,
+                        &[],
+                    );
+                    for (kind, group) in crate::search_everywhere::group(&hits) {
+                        let title = match kind {
+                            crate::search_everywhere::HitKind::File => "Files",
+                            crate::search_everywhere::HitKind::Symbol => "Symbols",
+                            crate::search_everywhere::HitKind::Action => "Actions",
+                        };
+                        ui.label(RichText::new(title).strong().size(10.0).color(MUTED));
+                        for hit in group {
+                            if ui
+                                .selectable_label(false, &hit.label)
+                                .on_hover_text(&hit.detail)
+                                .clicked()
+                            {
+                                match kind {
+                                    crate::search_everywhere::HitKind::File => {
+                                        chosen_file = Some(hit.label.clone())
+                                    }
+                                    crate::search_everywhere::HitKind::Action => {}
+                                    crate::search_everywhere::HitKind::Symbol => {
+                                        if let Some((path, line)) =
+                                            hit.detail.rsplit_once(':')
+                                        {
+                                            chosen_symbol = Some((
+                                                path.to_string(),
+                                                line.parse().unwrap_or(1),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 });
             if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 if let Some(first) = matches.first() {
@@ -6414,6 +6905,21 @@ fn command_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if let Some(id) = chosen {
         studio.command_palette_open = false;
         run_palette_action(studio, &id);
+    }
+    if let Some(name) = chosen_file {
+        studio.command_palette_open = false;
+        if let Some(path) = studio
+            .tree
+            .iter()
+            .find(|node| !node.is_dir && node.name == name)
+            .map(|node| node.path.clone())
+        {
+            studio.open_goto_file_path(&path);
+        }
+    }
+    if let Some((path, line)) = chosen_symbol {
+        studio.command_palette_open = false;
+        studio.open_at_line(&PathBuf::from(path), line);
     }
     if !open {
         studio.command_palette_open = false;
@@ -6464,6 +6970,9 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         }
         "new-file" => studio.open_new_file(),
         "delete-file" => studio.open_delete_file(),
+        "change-signature" => studio.open_change_signature(),
+        "move-class" => studio.open_move_class(),
+        "extract-method" => studio.open_extract_method(),
         _ => {}
     }
 }

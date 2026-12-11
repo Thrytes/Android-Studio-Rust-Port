@@ -53,6 +53,9 @@ pub fn actions() -> Vec<Action> {
         action("apk-analyzer", "APK Analyzer", "Build", None),
         action("delete-file", "Delete File", "File", None),
         action("new-file", "New File", "File", Some("Alt+Insert")),
+        action("change-signature", "Change Signature", "Refactor", Some("Ctrl+F6")),
+        action("move-class", "Move Class", "Refactor", Some("F6")),
+        action("extract-method", "Extract Method", "Refactor", Some("Ctrl+Alt+M")),
     ]
 }
 
