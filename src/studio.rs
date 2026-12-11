@@ -1681,6 +1681,14 @@ pub struct Studio {
     pub add_dependency_coordinate: String,
     pub add_dependency_configuration: String,
     pub add_dependency_edit: Option<crate::adddependency::Edit>,
+    /// Task Output window: the failed task's log, isolated.
+    pub task_output_open: bool,
+    /// Built Artifact locator.
+    pub artifact_open: bool,
+    pub artifacts: Vec<crate::builtartifact::Artifact>,
+    /// Resource Browser window.
+    pub resource_browser_open: bool,
+    pub browser_resources: Vec<crate::resourcebrowser::Resource>,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -2018,6 +2026,11 @@ impl Studio {
             add_dependency_coordinate: String::new(),
             add_dependency_configuration: "implementation".to_string(),
             add_dependency_edit: None,
+            task_output_open: false,
+            artifact_open: false,
+            artifacts: Vec::new(),
+            resource_browser_open: false,
+            browser_resources: Vec::new(),
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -2897,6 +2910,36 @@ impl Studio {
         self.completion_index = 0;
         self.completion_open = true;
         Ok(())
+    }
+
+    /// Ctrl+Space: Gradle DSL completion in build scripts, LSP elsewhere.
+    pub fn complete_at_caret(&mut self) -> Result<(), String> {
+        let Some(doc) = self.doc() else {
+            return Ok(());
+        };
+        let path = doc.path.display().to_string();
+        if crate::gradledsl::is_build_script(&path) {
+            let text = doc.text.clone();
+            let offset = doc.caret;
+            let suggestions = crate::gradledsl::complete(&text, offset);
+            if suggestions.is_empty() {
+                self.banner = Some(Banner::Info("No suggestions here.".to_string()));
+                return Ok(());
+            }
+            self.completions = suggestions
+                .into_iter()
+                .map(|suggestion| crate::lsp::CompletionItem {
+                    label: suggestion.label,
+                    detail: Some(suggestion.detail),
+                    insert_text: suggestion.insert,
+                    text_edit: None,
+                })
+                .collect();
+            self.completion_index = 0;
+            self.completion_open = true;
+            return Ok(());
+        }
+        self.lsp_complete_at_caret()
     }
 
     /// Move the completion selection, wrapping at both ends.
@@ -6015,6 +6058,56 @@ impl Studio {
             "Dependency added. Re-sync the project to confirm.".to_string(),
         ));
         Ok(())
+    }
+
+    /// Locate the APKs for the active variant from AGP output metadata.
+    pub fn open_artifact(&mut self) {
+        let mut artifacts = Vec::new();
+        if let Some(module_dir) = self.module_dir() {
+            let root = module_dir.join("outputs").join("apk");
+            walk_android_files(&root, &mut |file| {
+                if file.file_name().and_then(|name| name.to_str()) != Some("output-metadata.json")
+                {
+                    return;
+                }
+                let Ok(text) = fs::read_to_string(file) else {
+                    return;
+                };
+                let outputs_dir = file
+                    .parent()
+                    .map(|parent| parent.display().to_string())
+                    .unwrap_or_default();
+                for mut artifact in crate::builtartifact::parse_metadata(&text) {
+                    artifact.path = crate::builtartifact::resolve_path(&outputs_dir, &artifact);
+                    artifacts.push(artifact);
+                }
+            });
+        }
+        if artifacts.is_empty() {
+            self.banner = Some(Banner::Info(
+                "No built APK found. Build the variant first.".to_string(),
+            ));
+            return;
+        }
+        self.artifacts = artifacts;
+        self.artifact_open = true;
+    }
+
+    /// Open the resource browser over the project's res directories.
+    pub fn open_resource_browser(&mut self) {
+        let mut resources = Vec::new();
+        for (path, text) in self.project_source_files() {
+            let normalized = path.replace('\\', "/");
+            if normalized.ends_with(".xml") && normalized.contains("/res/") {
+                resources.extend(crate::resourcebrowser::parse(&path, &text));
+            }
+        }
+        if resources.is_empty() {
+            self.banner = Some(Banner::Info("No Android resources found.".to_string()));
+            return;
+        }
+        self.browser_resources = resources;
+        self.resource_browser_open = true;
     }
 
     /// Open Move Class for the type at the caret (F6).

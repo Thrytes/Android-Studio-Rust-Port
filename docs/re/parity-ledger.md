@@ -95,7 +95,7 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-087 | M | Version catalog navigation | implemented |
 | RS-088 | M | Composite build import | implemented |
 | RS-089 | M | Generated source roots | implemented |
-| RS-090 | M | Build script editor support | todo |
+| RS-090 | M | Build script editor support | implemented |
 | RS-091 | M | Add a library dependency | implemented |
 | RS-092 | S | Gradle JDK selector | implemented |
 | RS-093 | S | Offline Gradle mode | implemented |
@@ -103,10 +103,10 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-095 | S | Rebuild project | implemented |
 | RS-096 | S | Cancel an active build | implemented |
 | RS-097 | S | Click a build error | implemented |
-| RS-098 | S | Expand a task's output | todo |
-| RS-099 | S | Copy build output | todo |
-| RS-100 | S | Locate built artifact | todo |
-| RS-101 | B | Android resource browser | todo |
+| RS-098 | S | Expand a task's output | implemented |
+| RS-099 | S | Copy build output | implemented |
+| RS-100 | S | Locate built artifact | implemented |
+| RS-101 | B | Android resource browser | implemented |
 | RS-102 | B | Resource reference resolution | todo |
 | RS-103 | B | Resource rename | todo |
 | RS-104 | B | Merged manifest inspection | todo |

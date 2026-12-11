@@ -145,6 +145,9 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     composite_builds_dialog(ui, studio);
     agp_upgrade_dialog(ui, studio);
     add_dependency_dialog(ui, studio);
+    task_output_dialog(ui, studio);
+    artifact_dialog(ui, studio);
+    resource_browser_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
     bookmarks_dialog(ui, studio);
@@ -224,7 +227,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space)) {
-        if let Err(message) = studio.lsp_complete_at_caret() {
+        if let Err(message) = studio.complete_at_caret() {
             studio.banner = Some(Banner::Error(message));
         }
     }
@@ -1826,6 +1829,14 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     let total = run.log.len();
                     let skip = total.saturating_sub(2_000);
                     let lines: Vec<String> = run.log.iter().skip(skip).cloned().collect();
+                    if ui
+                        .small_button("Copy diagnostics")
+                        .on_hover_text("Copy error/warning lines with their paths")
+                        .clicked()
+                    {
+                        let text = crate::buildoutput::copy_text(&run.log.text());
+                        ui.ctx().copy_text(text);
+                    }
                     let project = studio.project.clone();
                     let mut jump: Option<(PathBuf, usize)> = None;
                     for line in lines {
@@ -4374,6 +4385,175 @@ fn gradle_jdk_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         });
     if close {
         studio.gradle_jdk_open = false;
+    }
+}
+
+/// Built Artifact: the APKs for the active variant, with Reveal.
+fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.artifact_open {
+        return;
+    }
+    let artifacts = studio.artifacts.clone();
+    let mut reveal: Option<String> = None;
+    let mut close = false;
+    egui::Window::new("Built Artifacts")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            for artifact in &artifacts {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(crate::builtartifact::display(artifact))
+                            .monospace()
+                            .size(10.5),
+                    );
+                    if ui.small_button("Reveal").clicked() {
+                        reveal = Some(artifact.path.clone());
+                    }
+                });
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if let Some(path) = reveal {
+        let (program, args) = crate::pathactions::explorer_command(std::path::Path::new(&path));
+        let _ = std::process::Command::new(program).args(args).spawn();
+    }
+    if close {
+        studio.artifact_open = false;
+    }
+}
+
+/// Resource Browser: resources grouped by type, name and qualifier.
+fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.resource_browser_open {
+        return;
+    }
+    let groups: Vec<(String, Vec<(String, String, String, usize)>)> =
+        crate::resourcebrowser::group(&studio.browser_resources)
+            .into_iter()
+            .map(|(kind, items)| {
+                (
+                    kind,
+                    items
+                        .into_iter()
+                        .map(|resource| {
+                            (
+                                resource.name.clone(),
+                                resource.qualifier.clone(),
+                                resource.path.clone(),
+                                resource.line,
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+    let mut open: Option<(String, usize)> = None;
+    let mut close = false;
+    egui::Window::new("Resources")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("resource-browser")
+                .max_height(420.0)
+                .show(ui, |ui| {
+                    for (kind, items) in &groups {
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!("{kind} ({})", items.len()))
+                                .strong()
+                                .size(11.0),
+                        )
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for (name, qualifier, path, line) in items {
+                                let label = if qualifier.is_empty() {
+                                    name.clone()
+                                } else {
+                                    format!("{name}  [{qualifier}]")
+                                };
+                                if ui
+                                    .selectable_label(false, label)
+                                    .on_hover_text(format!("{path}:{line}"))
+                                    .clicked()
+                                {
+                                    open = Some((path.clone(), *line));
+                                }
+                            }
+                        });
+                    }
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if let Some((path, line)) = open {
+        studio.open_at_line(std::path::Path::new(&path), line);
+    }
+    if close {
+        studio.resource_browser_open = false;
+    }
+}
+
+/// Task Output: the failed task's log, isolated from the rest of the build.
+fn task_output_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.task_output_open {
+        return;
+    }
+    let lines: Vec<String> = studio
+        .run
+        .as_ref()
+        .map(|run| run.log.iter().cloned().collect())
+        .unwrap_or_default();
+    let sections = crate::taskoutput::parse(&lines);
+    let mut close = false;
+    egui::Window::new("Task Output")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(720.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if sections.is_empty() {
+                ui.label(
+                    RichText::new("No build output yet. Run a build first.")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            }
+            egui::ScrollArea::vertical()
+                .max_height(420.0)
+                .id_salt("task-output-sections")
+                .show(ui, |ui| {
+                    for section in &sections {
+                        let title = if section.task.is_empty() {
+                            "(build output)".to_string()
+                        } else {
+                            section.task.clone()
+                        };
+                        let color = if section.failed { ERROR } else { MUTED };
+                        egui::CollapsingHeader::new(
+                            RichText::new(title).size(11.0).color(color),
+                        )
+                        .default_open(section.failed)
+                        .show(ui, |ui| {
+                            for line in &section.lines {
+                                ui.label(RichText::new(line).monospace().size(10.5));
+                            }
+                        });
+                    }
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.task_output_open = false;
     }
 }
 
@@ -7692,6 +7872,9 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
             }
         }
         "stop-build" => studio.cancel_run(),
+        "task-output" => studio.task_output_open = true,
+        "locate-artifact" => studio.open_artifact(),
+        "resource-browser" => studio.open_resource_browser(),
         _ => {}
     }
 }

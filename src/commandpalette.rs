@@ -72,6 +72,9 @@ pub fn actions() -> Vec<Action> {
         action("add-dependency", "Add Library Dependency", "Build", None),
         action("rebuild", "Rebuild Project", "Build", Some("Ctrl+Shift+F9")),
         action("stop-build", "Stop Build", "Build", Some("Ctrl+F2")),
+        action("task-output", "Task Output", "Build", None),
+        action("locate-artifact", "Locate Built Artifact", "Build", None),
+        action("resource-browser", "Resource Browser", "View", None),
     ]
 }
 
