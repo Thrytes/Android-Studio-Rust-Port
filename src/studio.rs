@@ -1650,6 +1650,21 @@ pub struct Studio {
     /// Build Analyzer window.
     pub build_analyzer_open: bool,
     pub build_analyzer_tasks: Vec<crate::buildanalyzer::TaskTiming>,
+    /// Source Roots window: handwritten vs generated directories.
+    pub source_roots_open: bool,
+    pub source_roots: Vec<crate::sourceroots::SourceRoot>,
+    /// Composite Builds window.
+    pub composite_builds_open: bool,
+    /// AGP Upgrade Assistant window.
+    pub agp_upgrade_open: bool,
+    pub agp_current: Option<(String, usize, crate::agpupgrade::AgpVersion)>,
+    pub agp_plan: Vec<crate::agpupgrade::Edit>,
+    pub agp_note: String,
+    /// Add Library Dependency dialog.
+    pub add_dependency_open: bool,
+    pub add_dependency_coordinate: String,
+    pub add_dependency_configuration: String,
+    pub add_dependency_edit: Option<crate::adddependency::Edit>,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -1975,6 +1990,17 @@ impl Studio {
             gradle_jdk_wrapper: None,
             build_analyzer_open: false,
             build_analyzer_tasks: Vec::new(),
+            source_roots_open: false,
+            source_roots: Vec::new(),
+            composite_builds_open: false,
+            agp_upgrade_open: false,
+            agp_current: None,
+            agp_plan: Vec::new(),
+            agp_note: String::new(),
+            add_dependency_open: false,
+            add_dependency_coordinate: String::new(),
+            add_dependency_configuration: "implementation".to_string(),
+            add_dependency_edit: None,
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -2387,6 +2413,31 @@ impl Studio {
     /// Resolve a local `@string/name` (XML) or `R.string.name` (Java/Kotlin) at
     /// the caret and open the winning declaration with its name selected.
     pub fn goto_declaration_at(&mut self, path: &Path, offset: usize) -> Result<(), String> {
+        // Version catalog references (libs.foo.bar) jump into the catalog.
+        let catalog_jump = {
+            let Some(doc) = self.tabs.iter().find(|d| d.path == path) else {
+                return Ok(());
+            };
+            let ext = doc.extension().to_ascii_lowercase();
+            if ext == "kts" || ext == "gradle" {
+                let text = doc.text.clone();
+                self.project
+                    .as_ref()
+                    .map(|project| project.join("gradle").join("libs.versions.toml"))
+                    .and_then(|catalog_path| {
+                        let catalog_text = fs::read_to_string(&catalog_path).ok()?;
+                        let entries = crate::versioncatalog::parse(&catalog_text);
+                        crate::versioncatalog::go_to(&text, offset, &entries)
+                            .map(|(_, line)| (catalog_path, line))
+                    })
+            } else {
+                None
+            }
+        };
+        if let Some((catalog_path, line)) = catalog_jump {
+            self.open_at_line(&catalog_path, line);
+            return Ok(());
+        }
         let Some(doc) = self.tabs.iter().find(|d| d.path == path) else {
             return Ok(());
         };
@@ -4811,8 +4862,11 @@ impl Studio {
     }
 
     /// Project files as (absolute path, text), skipping oversized files.
+    /// Composite builds contribute their Kotlin/Java sources too, so
+    /// navigation and rename cross the build boundary.
     fn project_source_files(&self) -> Vec<(String, String)> {
-        self.tree
+        let mut files: Vec<(String, String)> = self
+            .tree
             .iter()
             .filter(|node| !node.is_dir)
             .take(2000)
@@ -4824,7 +4878,53 @@ impl Studio {
                 let text = fs::read_to_string(&node.path).ok()?;
                 Some((node.path.display().to_string(), text))
             })
-            .collect()
+            .collect();
+        for build in self.composite_builds() {
+            let root = match &self.project {
+                Some(project) => crate::compositebuild::normalize_path(
+                    &project.display().to_string(),
+                    &build.path,
+                ),
+                None => build.path.clone(),
+            };
+            let root = PathBuf::from(root);
+            if !root.is_dir() {
+                continue;
+            }
+            walk_android_files(&root, &mut |file| {
+                if files.len() >= 2000 {
+                    return;
+                }
+                let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if extension != "kt" && extension != "java" {
+                    return;
+                }
+                let Ok(metadata) = fs::metadata(file) else {
+                    return;
+                };
+                if metadata.len() > 512 * 1024 {
+                    return;
+                }
+                let Ok(text) = fs::read_to_string(file) else {
+                    return;
+                };
+                files.push((file.display().to_string(), text));
+            });
+        }
+        files
+    }
+
+    /// Included builds declared in settings.gradle(.kts).
+    pub fn composite_builds(&self) -> Vec<crate::compositebuild::IncludedBuild> {
+        let Some(project) = &self.project else {
+            return Vec::new();
+        };
+        for name in ["settings.gradle.kts", "settings.gradle"] {
+            if let Ok(text) = fs::read_to_string(project.join(name)) {
+                return crate::compositebuild::parse_settings(&text);
+            }
+        }
+        Vec::new()
     }
 
     /// Identifier under, or immediately before, a char offset.
@@ -5704,6 +5804,170 @@ impl Studio {
             return Err("No Gradle task timings found in that file.".to_string());
         }
         self.build_analyzer_tasks = tasks;
+        Ok(())
+    }
+
+    /// Classify the project's source directories as handwritten or generated.
+    pub fn open_source_roots(&mut self) {
+        let paths: Vec<String> = self
+            .tree
+            .iter()
+            .filter(|node| node.is_dir)
+            .map(|node| node.path.display().to_string())
+            .collect();
+        self.source_roots = crate::sourceroots::parse(&paths);
+        self.source_roots_open = true;
+    }
+
+    /// Replace whole lines matched by trimmed `before` with `after`.
+    fn apply_line_edits(text: &str, edits: &[(usize, String, String)]) -> (String, usize) {
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let mut count = 0;
+        for (line, before, after) in edits {
+            let index = line.saturating_sub(1);
+            if let Some(current) = lines.get(index) {
+                if current.trim() == before.trim() {
+                    lines[index] = after.clone();
+                    count += 1;
+                }
+            }
+        }
+        let mut out = lines.join("\n");
+        if text.ends_with('\n') {
+            out.push('\n');
+        }
+        (out, count)
+    }
+
+    /// Apply line edits to a file: in its buffer when open, on disk otherwise.
+    fn apply_edits_to_file(
+        &mut self,
+        path: &str,
+        edits: &[(usize, String, String)],
+    ) -> Result<usize, String> {
+        let path_buf = PathBuf::from(path);
+        let text = match self.tabs.iter().find(|doc| doc.path == path_buf) {
+            Some(doc) => doc.text.clone(),
+            None => fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
+        };
+        let (new_text, count) = Self::apply_line_edits(&text, edits);
+        if new_text == text {
+            return Ok(0);
+        }
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path_buf) {
+            let old = doc.text.clone();
+            let before = doc.caret_state();
+            doc.text = new_text;
+            let (caret, anchor) = (doc.caret, doc.anchor);
+            doc.set_caret(caret, anchor);
+            let after = doc.caret_state();
+            doc.record_command(&old, before, after);
+        } else {
+            write_atomically(&path_buf, new_text.as_bytes())
+                .map_err(|e| format!("{path}: {e}"))?;
+        }
+        Ok(count)
+    }
+
+    /// Open the AGP Upgrade Assistant with the current version and plan.
+    pub fn open_agp_upgrade(&mut self) {
+        let files = self.project_source_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        self.agp_current = crate::agpupgrade::current(&borrowed);
+        let latest = crate::agpupgrade::latest_known();
+        self.agp_plan = crate::agpupgrade::upgrade_plan(&borrowed, &latest);
+        self.agp_note = match &self.agp_current {
+            Some((_, _, version)) => {
+                crate::agpupgrade::compatibility_note(version, &latest)
+            }
+            None => "No Android Gradle Plugin version found in this project.".to_string(),
+        };
+        self.agp_upgrade_open = true;
+    }
+
+    /// Apply the AGP upgrade plan.
+    pub fn apply_agp_upgrade(&mut self) -> Result<(), String> {
+        if self.agp_plan.is_empty() {
+            return Err("Nothing to upgrade.".to_string());
+        }
+        let mut groups: Vec<(String, Vec<(usize, String, String)>)> = Vec::new();
+        for edit in &self.agp_plan {
+            let entry = (edit.line, edit.before.clone(), edit.after.clone());
+            match groups.iter_mut().find(|(path, _)| path == &edit.path) {
+                Some((_, edits)) => edits.push(entry),
+                None => groups.push((edit.path.clone(), vec![entry])),
+            }
+        }
+        let mut changed = 0;
+        for (path, edits) in groups {
+            changed += self.apply_edits_to_file(&path, &edits)?;
+        }
+        self.agp_upgrade_open = false;
+        self.banner = Some(Banner::Info(format!(
+            "Upgraded the Android Gradle Plugin in {changed} place(s). Re-sync the project."
+        )));
+        Ok(())
+    }
+
+    /// Open the Add Library Dependency dialog.
+    pub fn open_add_dependency(&mut self) {
+        self.add_dependency_coordinate.clear();
+        self.add_dependency_configuration = "implementation".to_string();
+        self.add_dependency_edit = None;
+        self.add_dependency_open = true;
+    }
+
+    /// Compute the build-file edit for the typed coordinate.
+    pub fn preview_add_dependency(&mut self) -> Result<(), String> {
+        let coordinate = self.add_dependency_coordinate.trim().to_string();
+        let Some(dependency) = crate::adddependency::parse_coordinate(&coordinate) else {
+            return Err("Use group:artifact:version.".to_string());
+        };
+        let module = self
+            .configs
+            .get(self.selected_config)
+            .map(|config| config.module.clone())
+            .unwrap_or_default();
+        if module.is_empty() {
+            return Err("Select a module first.".to_string());
+        }
+        let files = self.project_source_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        match crate::adddependency::plan(
+            &borrowed,
+            &module,
+            &dependency,
+            &self.add_dependency_configuration,
+        ) {
+            Some(edit) => {
+                self.add_dependency_edit = Some(edit);
+                Ok(())
+            }
+            None => Err(format!(
+                "{} is already a dependency of {module}, or no build file was found.",
+                crate::adddependency::display(&dependency)
+            )),
+        }
+    }
+
+    /// Write the previewed dependency line into the build file.
+    pub fn apply_add_dependency(&mut self) -> Result<(), String> {
+        let Some(edit) = self.add_dependency_edit.clone() else {
+            return Err("Preview the dependency first.".to_string());
+        };
+        let edits = vec![(edit.line, edit.before, edit.after)];
+        let path = edit.path;
+        self.apply_edits_to_file(&path, &edits)?;
+        self.add_dependency_open = false;
+        self.banner = Some(Banner::Info(
+            "Dependency added. Re-sync the project to confirm.".to_string(),
+        ));
         Ok(())
     }
 

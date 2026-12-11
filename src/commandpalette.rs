@@ -66,6 +66,10 @@ pub fn actions() -> Vec<Action> {
         action("toggle-offline", "Toggle Gradle Offline Mode", "Build", None),
         action("gradle-jdk", "Gradle JDK", "Build", None),
         action("build-analyzer", "Build Analyzer", "Build", None),
+        action("source-roots", "Source Roots", "View", None),
+        action("composite-builds", "Composite Builds", "View", None),
+        action("agp-upgrade", "AGP Upgrade Assistant", "Build", None),
+        action("add-dependency", "Add Library Dependency", "Build", None),
     ]
 }
 

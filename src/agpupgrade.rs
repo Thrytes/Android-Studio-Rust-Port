@@ -1,0 +1,573 @@
+//! AGP Upgrade Assistant (parity item RS-086).
+//!
+//! Finds the Android Gradle Plugin version a project declares and plans the
+//! line edits that move it to a newer release.
+//!
+//! AGP shows up in several shapes: a Maven coordinate in `build.gradle`, a
+//! plugin id with a `version` in `build.gradle.kts`, or a catalog alias in
+//! `libs.versions.toml`. One parser recognises all of them, and the planner
+//! rewrites only the version token so the surrounding declaration stays
+//! byte-for-byte intact.
+//!
+//! Versions compare numerically on major/minor/patch; a pre-release
+//! (`8.2.0-alpha01`) sorts before the release with the same numbers.
+
+use std::cmp::Ordering;
+
+/// One AGP version. `raw` keeps the text as written so an edit can echo the
+/// user's spelling (`8.2` stays `8.2`, not `8.2.0`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgpVersion {
+    pub raw: String,
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+}
+
+/// One line replacement, addressed by file and 1-based line number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    pub path: String,
+    pub line: usize,
+    pub before: String,
+    pub after: String,
+}
+
+/// Parse a version or a declaration that contains one.
+///
+/// Accepts plain versions (`8.2`, `8.2.0`, `8.2.0-alpha01`) and extracts the
+/// version from Maven coordinates, plugin declarations and catalog aliases.
+pub fn parse_version(text: &str) -> Option<AgpVersion> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+
+    // A declaration line first: the AGP-specific span ignores a second version
+    // on the same line (a Kotlin plugin, say) that would otherwise win.
+    if let Some((_, _, version)) = agp_span(text) {
+        return Some(version);
+    }
+
+    // Plain version text, quoted or not.
+    if let Some(version) = parse_token(text) {
+        return Some(version);
+    }
+
+    // Unknown shape: take the last version-looking token.
+    last_version_token(text)
+}
+
+/// Compare two versions by precedence.
+///
+/// Numbers decide first; for equal numbers a pre-release sorts before the
+/// release, so `8.2.0-alpha01 < 8.2.0`.
+pub fn compare(a: &AgpVersion, b: &AgpVersion) -> Ordering {
+    a.major
+        .cmp(&b.major)
+        .then(a.minor.cmp(&b.minor))
+        .then(a.patch.cmp(&b.patch))
+        .then_with(|| match (prerelease(a), prerelease(b)) {
+            (None, None) => Ordering::Equal,
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(a_pre), Some(b_pre)) => compare_prerelease(a_pre, b_pre),
+        })
+}
+
+/// True when `current` is older than `latest`.
+pub fn is_outdated(current: &AgpVersion, latest: &AgpVersion) -> bool {
+    compare(current, latest) == Ordering::Less
+}
+
+/// First file/line that declares the AGP version, in the order given.
+///
+/// The tuple is `(path, 1-based line, version)`. Commented-out declarations
+/// are skipped: they do not configure the build.
+pub fn current(files: &[(String, &str)]) -> Option<(String, usize, AgpVersion)> {
+    for (path, text) in files {
+        for (index, line) in text.lines().enumerate() {
+            if is_comment(line) {
+                continue;
+            }
+            if let Some((_, _, version)) = agp_span(line) {
+                return Some((path.clone(), index + 1, version));
+            }
+        }
+    }
+    None
+}
+
+/// Plan the edits that move every outdated AGP declaration to `latest`.
+///
+/// Each edit replaces a whole line (`before` -> `after`); only the version
+/// token changes, and current declarations produce no edit at all.
+pub fn upgrade_plan(files: &[(String, &str)], latest: &AgpVersion) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    for (path, text) in files {
+        for (index, line) in text.lines().enumerate() {
+            if is_comment(line) {
+                continue;
+            }
+            let spans = agp_spans(line);
+            if spans.is_empty() {
+                continue;
+            }
+            let mut after = line.to_string();
+            let mut changed = false;
+            // Right to left so replacing one span cannot shift the offsets of
+            // the spans still waiting.
+            for (start, end, version) in spans.iter().rev() {
+                if is_outdated(version, latest) {
+                    after.replace_range(*start..*end, &latest.raw);
+                    changed = true;
+                }
+            }
+            if changed {
+                edits.push(Edit {
+                    path: path.clone(),
+                    line: index + 1,
+                    before: line.to_string(),
+                    after,
+                });
+            }
+        }
+    }
+    edits
+}
+
+/// Human note for moving from one AGP version to another.
+pub fn compatibility_note(from: &AgpVersion, to: &AgpVersion) -> String {
+    match compare(from, to) {
+        Ordering::Equal => format!("AGP {} is already current.", from.raw),
+        Ordering::Less => format!(
+            "AGP {} -> {}: bump the Gradle wrapper and re-sync the project.",
+            from.raw, to.raw
+        ),
+        // A downgrade is still a wrapper change, but "bump" would be wrong.
+        Ordering::Greater => format!(
+            "AGP {} -> {}: check the Gradle wrapper and re-sync the project.",
+            from.raw, to.raw
+        ),
+    }
+}
+
+/// Newest AGP release this module knows about.
+pub fn latest_known() -> AgpVersion {
+    // Kept as a version string so the constant reads like the release name AGP
+    // publishes; the literal is controlled here, so parsing cannot fail.
+    parse_version("8.7.0").expect("8.7.0 is a valid AGP version")
+}
+
+/// The AGP coordinate whose version sits after the last colon.
+const COORDINATE: &str = "com.android.tools.build";
+
+/// Every Android plugin id starts with this.
+const PLUGIN_PREFIX: &str = "com.android.";
+
+/// Byte span and value of the first AGP version declaration on `line`.
+fn agp_span(line: &str) -> Option<(usize, usize, AgpVersion)> {
+    // build.gradle: classpath 'com.android.tools.build:gradle:8.2.0'
+    if let Some(at) = line.find(COORDINATE) {
+        let rest = &line[at + COORDINATE.len()..];
+        if let Some(offset) = rest.find(":gradle:") {
+            let after = at + COORDINATE.len() + offset + ":gradle:".len();
+            if let Some(span) = version_span_after(line, after) {
+                return Some(span);
+            }
+        }
+    }
+
+    // build.gradle / build.gradle.kts plugin blocks:
+    // id("com.android.application") version "8.2.0"
+    if let Some(at) = line.find(PLUGIN_PREFIX) {
+        let rest = &line[at..];
+        if let Some(offset) = rest.find("version") {
+            let after = at + offset + "version".len();
+            if let Some(span) = version_span_after(line, after) {
+                return Some(span);
+            }
+        }
+    }
+
+    // libs.versions.toml / gradle.properties: agp = "8.2.0"
+    if let Some(eq) = line.find('=') {
+        let key = line[..eq].trim();
+        // A section header may share the line: "[versions] agp = ...".
+        let key = key.split_whitespace().last().unwrap_or(key);
+        if is_agp_key(key) {
+            if let Some(span) = version_span_after(line, eq + 1) {
+                return Some(span);
+            }
+        }
+    }
+
+    None
+}
+
+/// All AGP version spans on a line, left to right.
+fn agp_spans(line: &str) -> Vec<(usize, usize, AgpVersion)> {
+    let mut spans = Vec::new();
+    let mut offset = 0;
+    while offset < line.len() {
+        match agp_span(&line[offset..]) {
+            Some((start, end, version)) => {
+                spans.push((offset + start, offset + end, version));
+                offset += end;
+            }
+            None => break,
+        }
+    }
+    spans
+}
+
+/// Byte span and value of the first version token at or after `from`.
+fn version_span_after(line: &str, from: usize) -> Option<(usize, usize, AgpVersion)> {
+    let bytes = line.as_bytes();
+    let mut start = from;
+
+    // Only separators and quotes may sit between a declaration keyword and
+    // its version; a letter means the version is not here.
+    while start < bytes.len() {
+        let byte = bytes[start];
+        if byte.is_ascii_digit() {
+            break;
+        }
+        if byte.is_ascii_whitespace()
+            || matches!(
+                byte,
+                b'"' | b'\'' | b'=' | b':' | b'(' | b')' | b'[' | b']' | b','
+            )
+        {
+            start += 1;
+        } else {
+            return None;
+        }
+    }
+    if start >= bytes.len() {
+        return None;
+    }
+    // A digit glued to an identifier (`v8`, `abi34`) is not a version start.
+    if start > 0
+        && (bytes[start - 1].is_ascii_alphanumeric()
+            || matches!(bytes[start - 1], b'.' | b'-' | b'+'))
+    {
+        return None;
+    }
+
+    let mut end = start;
+    while end < bytes.len() {
+        let byte = bytes[end];
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+') {
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    // Stray trailing punctuation (`8.2.0.`, `8.2.0-`) is not part of the version.
+    while end > start && matches!(bytes[end - 1], b'.' | b'-' | b'+') {
+        end -= 1;
+    }
+
+    let version = parse_token(&line[start..end])?;
+    Some((start, end, version))
+}
+
+/// True when the text before an `=` names the AGP version.
+fn is_agp_key(key: &str) -> bool {
+    let key = key.trim_matches(|ch: char| ch == '"' || ch == '\'');
+    let normalized: String = key
+        .chars()
+        .filter(|ch| !matches!(ch, '-' | '_' | '.' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect();
+    normalized == "agp"
+        || normalized == "agpversion"
+        || normalized.ends_with("agpversion")
+        || normalized.contains("androidgradleplugin")
+}
+
+/// Parse one version token, keeping its original spelling in `raw`.
+fn parse_token(token: &str) -> Option<AgpVersion> {
+    let token = token.trim_matches(|ch: char| {
+        !(ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '+')
+    });
+    if token.is_empty() {
+        return None;
+    }
+    let raw = token.to_string();
+
+    // Build metadata never affects ordering, so it is dropped before parsing.
+    let core_and_pre = token.split('+').next().unwrap_or(token);
+    let core = match core_and_pre.split_once('-') {
+        Some((core, pre)) => {
+            // A bare '-' or a suffix with characters Gradle never emits is not
+            // a version; rejecting it keeps stray text from parsing.
+            if pre.is_empty()
+                || !pre
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-')
+            {
+                return None;
+            }
+            core
+        }
+        None => core_and_pre,
+    };
+
+    let mut parts = core.split('.');
+    // At least major.minor: a lone number is far more likely to be a build
+    // setting (`compileSdk 34`) than an AGP version when extracting from text.
+    let major = parse_number(parts.next()?)?;
+    let minor = parse_number(parts.next()?)?;
+    let patch = match parts.next() {
+        Some(part) => parse_number(part)?,
+        None => 0,
+    };
+    // AGP versions have three numbers at most; a fourth means this token is
+    // something else (a date, a dotted identifier).
+    if parts.next().is_some() {
+        return None;
+    }
+
+    Some(AgpVersion {
+        raw,
+        major,
+        minor,
+        patch,
+    })
+}
+
+/// Parse an unsigned dotted component. Only ASCII digits are accepted, so
+/// signed forms like `+1` stay invalid.
+fn parse_number(text: &str) -> Option<u32> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// Last version-looking token in arbitrary text.
+fn last_version_token(text: &str) -> Option<AgpVersion> {
+    let mut found = None;
+    let mut start = None;
+    for (index, ch) in text.char_indices() {
+        if is_token_char(ch) {
+            start.get_or_insert(index);
+        } else if let Some(from) = start.take() {
+            if let Some(version) = parse_token(&text[from..index]) {
+                found = Some(version);
+            }
+        }
+    }
+    if let Some(from) = start {
+        if let Some(version) = parse_token(&text[from..]) {
+            found = Some(version);
+        }
+    }
+    found
+}
+
+/// Characters that can occur inside a version token.
+fn is_token_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '+'
+}
+
+/// Pre-release suffix of a version, without build metadata.
+fn prerelease(version: &AgpVersion) -> Option<&str> {
+    let without_metadata = version.raw.split('+').next().unwrap_or(&version.raw);
+    without_metadata
+        .split_once('-')
+        .map(|(_, pre)| pre)
+        .filter(|pre| !pre.is_empty())
+}
+
+/// Semver precedence for two pre-release suffixes.
+fn compare_prerelease(a: &str, b: &str) -> Ordering {
+    let mut a_parts = a.split('.');
+    let mut b_parts = b.split('.');
+    loop {
+        match (a_parts.next(), b_parts.next()) {
+            (None, None) => return Ordering::Equal,
+            // A shorter identifier list sorts first when it is a prefix.
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(a), Some(b)) => {
+                let ordering = match (numeric_identifier(a), numeric_identifier(b)) {
+                    // Numeric identifiers compare as numbers and sort before
+                    // alphanumeric ones, which compare lexically.
+                    (Some(a), Some(b)) => a.cmp(&b),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => a.cmp(b),
+                };
+                if ordering != Ordering::Equal {
+                    return ordering;
+                }
+            }
+        }
+    }
+}
+
+/// Numeric pre-release identifiers are compared as numbers, not as text.
+fn numeric_identifier(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// A line whose code is commented out does not configure the build.
+fn is_comment(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("//") || trimmed.starts_with('#')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version(text: &str) -> AgpVersion {
+        parse_version(text).unwrap()
+    }
+
+    fn file<'a>(path: &str, text: &'a str) -> (String, &'a str) {
+        (path.to_string(), text)
+    }
+
+    #[test]
+    fn parses_plain_versions_and_keeps_raw() {
+        let parsed = version("8.2.0");
+        assert_eq!((parsed.major, parsed.minor, parsed.patch), (8, 2, 0));
+        assert_eq!(parsed.raw, "8.2.0");
+
+        let parsed = version("8.2");
+        assert_eq!((parsed.major, parsed.minor, parsed.patch), (8, 2, 0));
+        assert_eq!(parsed.raw, "8.2");
+
+        let parsed = version("8.2.0-alpha01");
+        assert_eq!((parsed.major, parsed.minor, parsed.patch), (8, 2, 0));
+        assert_eq!(parsed.raw, "8.2.0-alpha01");
+    }
+
+    #[test]
+    fn parses_full_maven_coordinate() {
+        let parsed = version("com.android.tools.build:gradle:8.2.0");
+        assert_eq!(parsed.raw, "8.2.0");
+        assert_eq!((parsed.major, parsed.minor, parsed.patch), (8, 2, 0));
+    }
+
+    #[test]
+    fn parses_kts_and_groovy_plugin_declarations() {
+        for line in [
+            "com.android.application version \"8.2.0\"",
+            "id(\"com.android.application\") version \"8.2.0\"",
+        ] {
+            assert_eq!(version(line).raw, "8.2.0", "{line}");
+        }
+        for line in [
+            "id 'com.android.application' version '8.2.0'",
+            "classpath 'com.android.tools.build:gradle:8.2.0'",
+        ] {
+            assert_eq!(version(line).raw, "8.2.0", "{line}");
+        }
+    }
+
+    #[test]
+    fn parses_catalog_alias() {
+        assert_eq!(version("agp = \"8.2.0\"").raw, "8.2.0");
+    }
+
+    #[test]
+    fn compares_numeric_components_then_prerelease() {
+        assert_eq!(compare(&version("8.2"), &version("8.2.0")), Ordering::Equal);
+        assert_eq!(
+            compare(&version("8.2.0"), &version("8.10.0")),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare(&version("9.0.0"), &version("8.9.9")),
+            Ordering::Greater
+        );
+        // A pre-release is older than the release with the same numbers.
+        assert_eq!(
+            compare(&version("8.2.0-alpha01"), &version("8.2.0")),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare(&version("8.2.0"), &version("8.2.0-alpha01")),
+            Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn detects_outdated_versions() {
+        assert!(is_outdated(&version("8.2.0"), &version("8.7.0")));
+        assert!(!is_outdated(&version("8.7.0"), &version("8.7.0")));
+        assert!(!is_outdated(&version("8.8.0"), &version("8.7.0")));
+    }
+
+    #[test]
+    fn current_finds_the_first_declaring_line() {
+        let files = [
+            file(
+                "build.gradle.kts",
+                "plugins {\n    id(\"com.android.application\") version \"8.2.0\"\n}\n",
+            ),
+            file("libs.versions.toml", "[versions]\nagp = \"8.4.0\"\n"),
+        ];
+        let (path, line, parsed) = current(&files).unwrap();
+        assert_eq!(path, "build.gradle.kts");
+        assert_eq!(line, 2);
+        assert_eq!(parsed.raw, "8.2.0");
+    }
+
+    #[test]
+    fn current_is_none_without_agp() {
+        let files = [file("settings.gradle", "rootProject.name = 'demo'\n")];
+        assert!(current(&files).is_none());
+    }
+
+    #[test]
+    fn plan_rewrites_only_outdated_declarations() {
+        let files = [
+            file(
+                "build.gradle",
+                "buildscript {\n    dependencies {\n        classpath 'com.android.tools.build:gradle:8.2.0'\n    }\n}\n",
+            ),
+            file("libs.versions.toml", "[versions]\nagp = \"8.7.0\"\n"),
+        ];
+        let edits = upgrade_plan(&files, &version("8.7.0"));
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].path, "build.gradle");
+        assert_eq!(edits[0].line, 3);
+        assert_eq!(
+            edits[0].before,
+            "        classpath 'com.android.tools.build:gradle:8.2.0'"
+        );
+        assert_eq!(
+            edits[0].after,
+            "        classpath 'com.android.tools.build:gradle:8.7.0'"
+        );
+    }
+
+    #[test]
+    fn plan_is_empty_without_agp() {
+        let files = [file("settings.gradle", "rootProject.name = 'demo'\n")];
+        assert!(upgrade_plan(&files, &latest_known()).is_empty());
+    }
+
+    #[test]
+    fn compatibility_note_explains_the_transition() {
+        let from = version("8.2.0");
+        let to = version("8.4.0");
+        assert_eq!(
+            compatibility_note(&from, &to),
+            "AGP 8.2.0 -> 8.4.0: bump the Gradle wrapper and re-sync the project."
+        );
+        assert_eq!(
+            compatibility_note(&from, &from),
+            "AGP 8.2.0 is already current."
+        );
+    }
+}

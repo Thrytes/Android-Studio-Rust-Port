@@ -141,6 +141,10 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     auto_import_dialog(ui, studio);
     gradle_jdk_dialog(ui, studio);
     build_analyzer_dialog(ui, studio);
+    source_roots_dialog(ui, studio);
+    composite_builds_dialog(ui, studio);
+    agp_upgrade_dialog(ui, studio);
+    add_dependency_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
     bookmarks_dialog(ui, studio);
@@ -4425,6 +4429,224 @@ fn build_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// AGP Upgrade Assistant: current plugin version and the planned edits.
+fn agp_upgrade_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.agp_upgrade_open {
+        return;
+    }
+    let mut apply = false;
+    let mut close = false;
+    egui::Window::new("AGP Upgrade Assistant")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(620.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if let Some((path, line, version)) = &studio.agp_current {
+                ui.label(
+                    RichText::new(format!(
+                        "Current: Android Gradle Plugin {} ({}:{})",
+                        version.raw, path, line
+                    ))
+                    .size(11.0)
+                    .strong(),
+                );
+            }
+            ui.label(RichText::new(&studio.agp_note).size(10.5).color(MUTED));
+            if !studio.agp_plan.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(280.0)
+                    .show(ui, |ui| {
+                        for edit in &studio.agp_plan {
+                            ui.label(
+                                RichText::new(format!("{}:{}", edit.path, edit.line))
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                            ui.label(
+                                RichText::new(format!("- {}", edit.before))
+                                    .monospace()
+                                    .size(10.5),
+                            );
+                            ui.label(
+                                RichText::new(format!("+ {}", edit.after))
+                                    .monospace()
+                                    .size(10.5),
+                            );
+                        }
+                    });
+            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!studio.agp_plan.is_empty(), egui::Button::new("Upgrade"))
+                    .clicked()
+                {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if apply {
+        if let Err(message) = studio.apply_agp_upgrade() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.agp_upgrade_open = false;
+    }
+}
+
+/// Add Library Dependency: coordinate + configuration, previewed before write.
+fn add_dependency_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.add_dependency_open {
+        return;
+    }
+    let mut preview = false;
+    let mut apply = false;
+    let mut close = false;
+    egui::Window::new("Add Library Dependency")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Coordinate").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.add_dependency_coordinate)
+                        .desired_width(300.0)
+                        .hint_text("androidx.core:core-ktx:1.12.0"),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Configuration").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.add_dependency_configuration)
+                        .desired_width(220.0)
+                        .hint_text("implementation"),
+                );
+            });
+            if let Some(edit) = &studio.add_dependency_edit {
+                ui.separator();
+                ui.label(
+                    RichText::new(format!("{}:{}", edit.path, edit.line))
+                        .size(10.0)
+                        .color(MUTED),
+                );
+                ui.label(
+                    RichText::new(format!("+ {}", edit.after))
+                        .monospace()
+                        .size(10.5),
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Preview").clicked() {
+                    preview = true;
+                }
+                if ui
+                    .add_enabled(
+                        studio.add_dependency_edit.is_some(),
+                        egui::Button::new("Add"),
+                    )
+                    .clicked()
+                {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if preview {
+        if let Err(message) = studio.preview_add_dependency() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if apply {
+        if let Err(message) = studio.apply_add_dependency() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.add_dependency_open = false;
+    }
+}
+
+/// Composite Builds: included builds from the settings script.
+fn composite_builds_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.composite_builds_open {
+        return;
+    }
+    let builds = studio.composite_builds();
+    let mut close = false;
+    egui::Window::new("Composite Builds")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if builds.is_empty() {
+                ui.label(
+                    RichText::new("No included builds in settings.gradle(.kts).")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            } else {
+                for line in crate::compositebuild::import_summary(&builds).lines() {
+                    ui.label(RichText::new(line).monospace().size(10.5));
+                }
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.composite_builds_open = false;
+    }
+}
+
+/// Source Roots: handwritten and generated directories of the project.
+fn source_roots_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.source_roots_open {
+        return;
+    }
+    let mut close = false;
+    egui::Window::new("Source Roots")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new(crate::sourceroots::summary(&studio.source_roots)).size(11.0));
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for root in &studio.source_roots {
+                        let tag = if root.generated { "generated" } else { "handwritten" };
+                        let variant = match &root.variant {
+                            Some(variant) => format!(", {variant}"),
+                            None => String::new(),
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "[{tag}] {}  {}{variant}",
+                                root.kind, root.path
+                            ))
+                            .monospace()
+                            .size(10.5),
+                        );
+                    }
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.source_roots_open = false;
+    }
+}
+
 /// Generate Getters and Setters: pick fields, then insert accessors.
 fn getters_setters_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.getters_setters_open {
@@ -7441,6 +7663,10 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "toggle-offline" => studio.toggle_gradle_offline(),
         "gradle-jdk" => studio.open_gradle_jdk(),
         "build-analyzer" => studio.open_build_analyzer(),
+        "source-roots" => studio.open_source_roots(),
+        "composite-builds" => studio.composite_builds_open = true,
+        "agp-upgrade" => studio.open_agp_upgrade(),
+        "add-dependency" => studio.open_add_dependency(),
         _ => {}
     }
 }

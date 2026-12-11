@@ -91,12 +91,12 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-083 | B | Gradle task execution | todo |
 | RS-084 | B | Dependency graph inspection | todo |
 | RS-085 | B | Build Analyzer | implemented |
-| RS-086 | B | AGP Upgrade Assistant | todo |
-| RS-087 | M | Version catalog navigation | todo |
-| RS-088 | M | Composite build import | todo |
-| RS-089 | M | Generated source roots | todo |
+| RS-086 | B | AGP Upgrade Assistant | implemented |
+| RS-087 | M | Version catalog navigation | implemented |
+| RS-088 | M | Composite build import | implemented |
+| RS-089 | M | Generated source roots | implemented |
 | RS-090 | M | Build script editor support | todo |
-| RS-091 | M | Add a library dependency | todo |
+| RS-091 | M | Add a library dependency | implemented |
 | RS-092 | S | Gradle JDK selector | implemented |
 | RS-093 | S | Offline Gradle mode | implemented |
 | RS-094 | S | Resync action | todo |
