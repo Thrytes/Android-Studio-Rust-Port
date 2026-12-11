@@ -29,8 +29,17 @@ fn spawn_wrapper(
     project: &Path,
     gradlew: &Path,
     task: &str,
+    offline: bool,
+    rerun: bool,
 ) -> std::io::Result<std::process::Child> {
-    let args = vec!["--console=plain".to_string(), task.to_string()];
+    let mut args = vec!["--console=plain".to_string()];
+    if offline {
+        args.push("--offline".to_string());
+    }
+    if rerun {
+        args.push("--rerun-tasks".to_string());
+    }
+    args.push(task.to_string());
 
     #[cfg(windows)]
     let mut cmd = {
@@ -59,6 +68,17 @@ fn spawn_wrapper(
 /// Build the variant selected by `task`. Returns `Err` when the build did not
 /// succeed, so the caller never proceeds to deployment.
 pub fn run(project: &Path, task: &str) -> Result<(), BuildFailure> {
+    run_with_options(project, task, false, false)
+}
+
+/// Build with explicit Gradle options: `offline` adds `--offline`, `rerun`
+/// adds `--rerun-tasks` (Rebuild).
+pub fn run_with_options(
+    project: &Path,
+    task: &str,
+    offline: bool,
+    rerun: bool,
+) -> Result<(), BuildFailure> {
     let gradlew = project.join("gradlew.bat");
     if !gradlew.is_file() {
         return Err(BuildFailure {
@@ -75,7 +95,7 @@ pub fn run(project: &Path, task: &str) -> Result<(), BuildFailure> {
     println!("    wrapper: {}", gradlew.display());
     println!();
 
-    let mut child = spawn_wrapper(project, &gradlew, task).map_err(|e| BuildFailure {
+    let mut child = spawn_wrapper(project, &gradlew, task, offline, rerun).map_err(|e| BuildFailure {
         reason: format!("could not start the Gradle wrapper: {e}"),
         tail: Vec::new(),
     })?;

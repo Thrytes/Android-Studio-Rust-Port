@@ -691,6 +691,7 @@ pub enum RunPhase {
     Running,
     Succeeded,
     Failed,
+    Cancelled,
 }
 
 pub struct Run {
@@ -711,6 +712,7 @@ impl Run {
         task: &str,
         module_dir: Option<&Path>,
         device: Option<&str>,
+        extra: &[String],
     ) -> std::io::Result<Self> {
         let mut command = Command::new(cli);
         command
@@ -727,6 +729,7 @@ impl Run {
         if let Some(serial) = device {
             command.arg("--device").arg(serial);
         }
+        command.args(extra);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -792,6 +795,17 @@ impl Run {
 
     pub fn is_running(&self) -> bool {
         self.phase == RunPhase::Running
+    }
+
+    /// Stop the running build. The CLI is a child process, so killing it is
+    /// the only way to interrupt Gradle from here.
+    pub fn cancel(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.phase = RunPhase::Cancelled;
+        self.log.push("[rstudio] run cancelled".to_string());
     }
 
     pub fn poll(&mut self) {
@@ -1643,6 +1657,8 @@ pub struct Studio {
     pub auto_import_candidates: Vec<crate::autoimport::Candidate>,
     /// Request `--offline` for Gradle invocations.
     pub gradle_offline: bool,
+    /// The next run should rerun every Gradle task (Rebuild).
+    pub force_rebuild: bool,
     /// Gradle JDK selector window.
     pub gradle_jdk_open: bool,
     pub gradle_jdk_choice: Option<crate::gradlejdk::JdkChoice>,
@@ -1985,6 +2001,7 @@ impl Studio {
             auto_import_symbol: String::new(),
             auto_import_candidates: Vec::new(),
             gradle_offline: false,
+            force_rebuild: false,
             gradle_jdk_open: false,
             gradle_jdk_choice: None,
             gradle_jdk_wrapper: None,
@@ -3766,12 +3783,21 @@ impl Studio {
         }
 
         let module_dir = self.module_dir();
+        let mut extra = Vec::new();
+        if self.gradle_offline {
+            extra.push("--offline".to_string());
+        }
+        if self.force_rebuild {
+            extra.push("--rerun".to_string());
+            self.force_rebuild = false;
+        }
         match Run::start(
             &self.cli,
             &project,
             &task,
             module_dir.as_deref(),
             self.selected_device.as_deref(),
+            &extra,
         ) {
             Ok(run) => {
                 self.banner = None;
@@ -3784,6 +3810,25 @@ impl Studio {
                 let message = format!("Could not start the build: {e}");
                 self.banner = Some(Banner::Error(message.clone()));
                 Err(message)
+            }
+        }
+    }
+
+    /// Rebuild the active variant: the same run with `--rerun-tasks`.
+    pub fn rebuild_active(&mut self) -> Result<(), String> {
+        self.force_rebuild = true;
+        let result = self.run_active();
+        if result.is_err() {
+            self.force_rebuild = false;
+        }
+        result
+    }
+
+    /// Stop the active build (Ctrl+F2).
+    pub fn cancel_run(&mut self) {
+        if let Some(run) = self.run.as_mut() {
+            if run.is_running() {
+                run.cancel();
             }
         }
     }
@@ -4035,6 +4080,7 @@ impl Studio {
                 RunPhase::Running => format!("Running {}", run.task),
                 RunPhase::Succeeded => "Build succeeded and launched".to_string(),
                 RunPhase::Failed => "Run failed".to_string(),
+                RunPhase::Cancelled => "Run cancelled".to_string(),
                 RunPhase::Idle => "Ready".to_string(),
             },
         }

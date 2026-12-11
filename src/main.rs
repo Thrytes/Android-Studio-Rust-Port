@@ -36,6 +36,8 @@ struct Args {
     module_dir: Option<PathBuf>,
     device: Option<String>,
     adb: Option<PathBuf>,
+    offline: bool,
+    rerun: bool,
 }
 
 fn parse_args(raw: Vec<String>) -> Result<Args, String> {
@@ -44,11 +46,15 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
     let mut module_dir = None;
     let mut device = None;
     let mut adb = None;
+    let mut offline = false;
+    let mut rerun = false;
 
     let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "run" => {}
+            "--offline" => offline = true,
+            "--rerun" => rerun = true,
             "--project" | "-p" => {
                 project = Some(PathBuf::from(
                     iter.next().ok_or("--project needs a directory")?,
@@ -72,6 +78,8 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
         module_dir,
         device,
         adb,
+        offline,
+        rerun,
     })
 }
 
@@ -124,7 +132,7 @@ fn main() {
         }
     };
 
-    if let Err(failure) = build::run(&project, &args.task) {
+    if let Err(failure) = build::run_with_options(&project, &args.task, args.offline, args.rerun) {
         eprintln!();
         eprintln!("rstudio: {}", failure.reason);
         if !failure.tail.is_empty() {

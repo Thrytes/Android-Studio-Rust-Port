@@ -705,6 +705,24 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F9)) {
+        if let Err(message) = studio.run_active() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::F9,
+        )
+    }) {
+        if let Err(message) = studio.rebuild_active() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F2)) {
+        studio.cancel_run();
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F11)) {
         studio.toggle_bookmark();
     }
@@ -1651,6 +1669,7 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                     }
                                 }
                                 RunPhase::Idle => ("Ready".to_string(), MUTED),
+                                RunPhase::Cancelled => ("Run cancelled".to_string(), MUTED),
                             },
                         };
                         ui.label(RichText::new(status).size(11.0).color(color));
@@ -7667,6 +7686,12 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "composite-builds" => studio.composite_builds_open = true,
         "agp-upgrade" => studio.open_agp_upgrade(),
         "add-dependency" => studio.open_add_dependency(),
+        "rebuild" => {
+            if let Err(message) = studio.rebuild_active() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        "stop-build" => studio.cancel_run(),
         _ => {}
     }
 }

@@ -70,6 +70,8 @@ pub fn actions() -> Vec<Action> {
         action("composite-builds", "Composite Builds", "View", None),
         action("agp-upgrade", "AGP Upgrade Assistant", "Build", None),
         action("add-dependency", "Add Library Dependency", "Build", None),
+        action("rebuild", "Rebuild Project", "Build", Some("Ctrl+Shift+F9")),
+        action("stop-build", "Stop Build", "Build", Some("Ctrl+F2")),
     ]
 }
 

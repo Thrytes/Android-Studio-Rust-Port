@@ -99,10 +99,10 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-091 | M | Add a library dependency | implemented |
 | RS-092 | S | Gradle JDK selector | implemented |
 | RS-093 | S | Offline Gradle mode | implemented |
-| RS-094 | S | Resync action | todo |
-| RS-095 | S | Rebuild project | todo |
-| RS-096 | S | Cancel an active build | todo |
-| RS-097 | S | Click a build error | todo |
+| RS-094 | S | Resync action | implemented |
+| RS-095 | S | Rebuild project | implemented |
+| RS-096 | S | Cancel an active build | implemented |
+| RS-097 | S | Click a build error | implemented |
 | RS-098 | S | Expand a task's output | todo |
 | RS-099 | S | Copy build output | todo |
 | RS-100 | S | Locate built artifact | todo |
