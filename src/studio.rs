@@ -1728,6 +1728,12 @@ pub struct Studio {
     /// Extract String Resource dialog.
     pub extract_string_open: bool,
     pub extract_string_key: String,
+    /// Guidelines and Barriers dialog.
+    pub guidelines_open: bool,
+    pub guidelines: Vec<crate::guidelines::Guideline>,
+    pub guideline_id: String,
+    pub guideline_orientation: String,
+    pub guideline_position: String,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -2101,6 +2107,11 @@ impl Studio {
             res_create_qualifiers: String::new(),
             extract_string_open: false,
             extract_string_key: String::new(),
+            guidelines_open: false,
+            guidelines: Vec::new(),
+            guideline_id: String::new(),
+            guideline_orientation: String::new(),
+            guideline_position: String::new(),
             templates_open: false,
             templates_query: String::new(),
             terminal: None,
@@ -6705,6 +6716,56 @@ impl Studio {
         }
         self.replace_active_text(&path, &old, &new_text);
         self.banner = Some(Banner::Info("Marked non-translatable.".to_string()));
+        Ok(())
+    }
+
+    /// Open the guidelines dialog for the active layout.
+    pub fn open_guidelines(&mut self) {
+        self.guidelines = self
+            .doc()
+            .map(|doc| crate::guidelines::parse(&doc.text))
+            .unwrap_or_default();
+        self.guideline_id = "guideline".to_string();
+        self.guideline_orientation = "vertical".to_string();
+        self.guideline_position = "50%".to_string();
+        self.guidelines_open = true;
+    }
+
+    /// Insert a Guideline element into the active layout XML.
+    pub fn add_guideline(&mut self) -> Result<(), String> {
+        let guideline = crate::guidelines::Guideline {
+            id: self.guideline_id.trim().to_string(),
+            orientation: self.guideline_orientation.trim().to_string(),
+            position: self.guideline_position.trim().to_string(),
+        };
+        if guideline.id.is_empty()
+            || guideline.orientation.is_empty()
+            || guideline.position.is_empty()
+        {
+            return Err("Id, orientation and position are required.".to_string());
+        }
+        let element = crate::guidelines::xml(&guideline);
+        let (old, path) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            (doc.text.clone(), doc.path.clone())
+        };
+        let mut lines: Vec<String> = old.lines().map(str::to_string).collect();
+        // Insert as the last child of the root element: before its closing tag.
+        let Some(close_index) = lines
+            .iter()
+            .rposition(|line| line.trim_start().starts_with("</"))
+        else {
+            return Err("No root element found.".to_string());
+        };
+        lines.insert(close_index, format!("    {element}"));
+        let mut new_text = lines.join("\n");
+        if old.ends_with('\n') {
+            new_text.push('\n');
+        }
+        self.replace_active_text(&path, &old, &new_text);
+        self.guidelines = crate::guidelines::parse(&new_text);
         Ok(())
     }
 

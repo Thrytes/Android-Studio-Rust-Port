@@ -85,6 +85,7 @@ pub fn actions() -> Vec<Action> {
         action("new-qualified-resource", "New Qualified Resource", "Generate", None),
         action("extract-string", "Extract String Resource", "Refactor", None),
         action("mark-nontranslatable", "Mark Non-Translatable", "Refactor", None),
+        action("guidelines", "Guidelines and Barriers", "Layout", None),
     ]
 }
 

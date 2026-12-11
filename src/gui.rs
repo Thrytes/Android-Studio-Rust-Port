@@ -155,6 +155,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     launcher_icon_dialog(ui, studio);
     res_create_dialog(ui, studio);
     extract_string_dialog(ui, studio);
+    guidelines_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
     bookmarks_dialog(ui, studio);
@@ -4655,6 +4656,60 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Guidelines and Barriers: helpers in the active layout.
+fn guidelines_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.guidelines_open {
+        return;
+    }
+    let mut add = false;
+    let mut close = false;
+    egui::Window::new("Guidelines and Barriers")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(500.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if studio.guidelines.is_empty() {
+                ui.label(
+                    RichText::new("No guidelines in this layout.")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            } else {
+                for guideline in &studio.guidelines {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}  {}  {}",
+                            guideline.id, guideline.orientation, guideline.position
+                        ))
+                        .monospace()
+                        .size(10.5),
+                    );
+                }
+            }
+            ui.separator();
+            field_row(ui, "Id", &mut studio.guideline_id, "guideline");
+            field_row(ui, "Orientation", &mut studio.guideline_orientation, "vertical");
+            field_row(ui, "Position", &mut studio.guideline_position, "50%");
+            ui.horizontal(|ui| {
+                if ui.button("Add").clicked() {
+                    add = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if add {
+        if let Err(message) = studio.add_guideline() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if close {
+        studio.guidelines_open = false;
+    }
+}
+
 /// Extract String Resource: name the selection and declare it in strings.xml.
 fn extract_string_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.extract_string_open {
@@ -8328,6 +8383,7 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
                 studio.banner = Some(Banner::Error(message));
             }
         }
+        "guidelines" => studio.open_guidelines(),
         _ => {}
     }
 }
