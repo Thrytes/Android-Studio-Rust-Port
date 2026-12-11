@@ -955,6 +955,7 @@ pub enum BuildTab {
     Git,
     RunningDevices,
     Preview,
+    TestResults,
     Logcat,
 }
 
@@ -1659,10 +1660,17 @@ pub struct Studio {
     pub git_commits: Vec<crate::gitlog::Commit>,
     branch_rx: Option<Receiver<Result<Vec<crate::branchlist::Branch>, String>>>,
     log_rx: Option<Receiver<Result<Vec<crate::gitlog::Commit>, String>>>,
+    /// CODEOWNERS rules for the open project.
+    codeowners: Vec<crate::codeowners::Rule>,
     /// APK Analyzer window.
     pub apk_path: Option<PathBuf>,
     pub apk_entries: Vec<crate::apkentries::ApkEntry>,
     pub apk_analyzer_open: bool,
+    /// Test Results panel, loaded from JUnit XML reports.
+    pub test_suites: Vec<crate::testreport::TestSuite>,
+    pub test_results_error: Option<String>,
+    /// Build start used to reject stale reports; 0 auto-detects from mtimes.
+    pub test_build_started: u64,
     /// Gradle dependency list window.
     pub dependency_lines: Vec<String>,
     pub dependencies_open: bool,
@@ -1902,9 +1910,13 @@ impl Studio {
             git_commits: Vec::new(),
             branch_rx: None,
             log_rx: None,
+            codeowners: Vec::new(),
             apk_path: None,
             apk_entries: Vec::new(),
             apk_analyzer_open: false,
+            test_suites: Vec::new(),
+            test_results_error: None,
+            test_build_started: 0,
             dependency_lines: Vec::new(),
             dependencies_open: false,
             dependencies_rx: None,
@@ -2884,6 +2896,12 @@ impl Studio {
         self.recent_projects.truncate(10);
         remember_recent_projects(&self.recent_projects);
         self.tree = scan_tree(dir);
+        // CODEOWNERS drives the owners shown next to changed files.
+        self.codeowners = ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"]
+            .iter()
+            .find_map(|relative| fs::read_to_string(dir.join(relative)).ok())
+            .map(|text| crate::codeowners::parse(&text))
+            .unwrap_or_default();
         // Discovery is explicit per project; never carry another project's
         // configurations into this one.
         self.configs.clear();
@@ -4361,6 +4379,40 @@ impl Studio {
         self.request_file(path);
     }
 
+    /// Did-you-mean file suggestions when Go to File has no hits.
+    pub fn file_suggestions(&self, query: &str) -> Vec<(String, usize)> {
+        let names: Vec<String> = self
+            .tree
+            .iter()
+            .filter(|node| !node.is_dir)
+            .map(|node| node.name.clone())
+            .collect();
+        crate::levenshtein::suggested(query, &names, 3)
+            .into_iter()
+            .take(5)
+            .map(|(name, distance)| (name.to_string(), distance))
+            .collect()
+    }
+
+    /// Open a file by base name (stack traces carry only that), at a line.
+    pub fn open_file_by_name(&mut self, name: &str, line: usize) -> Result<(), String> {
+        let needle = name.replace('\\', "/");
+        let needle = needle.rsplit('/').next().unwrap_or(name);
+        let found = self
+            .tree
+            .iter()
+            .filter(|node| !node.is_dir && node.name == needle)
+            .map(|node| node.path.clone())
+            .min_by_key(|path| path.components().count());
+        match found {
+            Some(path) => {
+                self.open_at_line(&path, line);
+                Ok(())
+            }
+            None => Err(format!("{needle} is not in this project.")),
+        }
+    }
+
     /// Open a Go to File hit, honouring a `:line[:column]` suffix in the query.
     pub fn open_goto_query(&mut self, path: &Path) {
         let query = crate::gotoquery::parse(&self.goto_file_query);
@@ -4743,6 +4795,15 @@ impl Studio {
                             })
                             .collect()
                     }
+                    Some(doc) if doc.extension() == "md" => crate::mdoutline::headings(&doc.text)
+                        .into_iter()
+                        .map(|heading| crate::structure::Item {
+                            label: heading.text,
+                            kind: crate::structure::ItemKind::Element,
+                            line: heading.line,
+                            depth: heading.level.saturating_sub(1),
+                        })
+                        .collect(),
                     Some(doc) => crate::structure::parse(&doc.text, &doc.extension()),
                     None => Vec::new(),
                 },
@@ -4974,6 +5035,21 @@ impl Studio {
         Ok(())
     }
 
+    /// Send a named Android key (e.g. "HOME") to the selected device.
+    pub fn device_key_named(&mut self, name: &str) -> Result<(), String> {
+        let code = crate::keycodes::code(name)
+            .ok_or_else(|| format!("Unknown Android key {name}"))?;
+        self.device_key(&code.to_string())
+    }
+
+    /// CODEOWNERS owners for a project-relative path.
+    pub fn codeowners_for(&self, relative: &str) -> Vec<String> {
+        crate::codeowners::owners_for(&self.codeowners, &relative.replace('\\', "/"))
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
     /// Capture a PNG screenshot of the selected device into the project's
     /// `screenshots/` folder and return its path.
     pub fn device_screenshot(&mut self) -> Result<PathBuf, String> {
@@ -5047,6 +5123,31 @@ impl Studio {
         &mut self,
         conversion: crate::textconvert::Conversion,
     ) -> Result<(), String> {
+        let transform = |text: &str| crate::textconvert::convert(text, conversion);
+        self.transform_selection(transform)
+    }
+
+    /// Canonicalise the selection as JSON (sorted keys, stable layout).
+    pub fn canonical_json_selection(&mut self) -> Result<(), String> {
+        self.transform_selection(|text| crate::jsoncanon::canonical(text))
+    }
+
+    /// Minify the selection as XML.
+    pub fn minify_xml_selection(&mut self) -> Result<(), String> {
+        self.transform_selection(|text| Ok(crate::xmlmin::minify(text)))
+    }
+
+    /// Reformat the selection as SQL.
+    pub fn format_sql_selection(&mut self) -> Result<(), String> {
+        self.transform_selection(|text| Ok(crate::sqlformat::format(text)))
+    }
+
+    /// Apply `transform` to the selection (or the whole document) as one undo
+    /// step, moving the caret to the end of the replaced text.
+    fn transform_selection(
+        &mut self,
+        transform: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<(), String> {
         let Some(doc) = self.doc_mut() else {
             return Ok(());
         };
@@ -5059,7 +5160,7 @@ impl Studio {
             (start, end)
         };
         let selected: String = old.chars().skip(from).take(to - from).collect();
-        let converted = crate::textconvert::convert(&selected, conversion)?;
+        let converted = transform(&selected)?;
         if converted == selected {
             return Ok(());
         }
@@ -5979,6 +6080,73 @@ impl Studio {
         }
     }
 
+    /// Load JUnit XML reports from a Gradle test-results tree. Reports older
+    /// than the build start are ignored, so a stale file can never turn a
+    /// failed build green. A `build_started` of 0 auto-detects the newest
+    /// report cluster instead.
+    pub fn load_test_results(
+        &mut self,
+        directory: &Path,
+        build_started: u64,
+    ) -> Result<(), String> {
+        self.test_suites.clear();
+        self.test_results_error = None;
+        if !directory.is_dir() {
+            let message = format!("No test reports at {}", directory.display());
+            self.test_results_error = Some(message.clone());
+            return Err(message);
+        }
+        let mut reports = Vec::new();
+        collect_xml_reports(directory, 0, &mut reports);
+        let build_started = if build_started == 0 {
+            let newest = reports
+                .iter()
+                .filter_map(|path| {
+                    let modified = fs::metadata(path).ok()?.modified().ok()?;
+                    modified
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|duration| duration.as_secs())
+                })
+                .max()
+                .unwrap_or(0);
+            // Reports from one run are written within seconds of each other.
+            newest.saturating_sub(5)
+        } else {
+            build_started
+        };
+        for path in reports {
+            if !crate::testreport::is_fresh(&path, build_started) {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(&path) {
+                self.test_suites.extend(crate::testreport::parse_junit(&text));
+            }
+        }
+        if self.test_suites.is_empty() {
+            let message = "No fresh test reports found. Run the tests first.".to_string();
+            self.test_results_error = Some(message.clone());
+            return Err(message);
+        }
+        Ok(())
+    }
+
+    /// Where Gradle writes this module's unit-test XML reports.
+    pub fn test_results_directory(&self) -> PathBuf {
+        let module = self
+            .configs
+            .get(self.selected_config)
+            .map(|config| config.module.clone())
+            .unwrap_or_default();
+        let module_dir = module.trim_start_matches(':').replace(':', "\\");
+        self.project
+            .clone()
+            .unwrap_or_default()
+            .join(module_dir)
+            .join("build")
+            .join("test-results")
+    }
+
     pub fn gradle_tasks_loading(&self) -> bool {
         self.gradle_tasks_rx.is_some()
     }
@@ -6201,13 +6369,22 @@ impl Studio {
 
     /// Pair over Wi-Fi. The code goes to adb's stdin and is never logged.
     pub fn pair_wireless(&mut self) -> Result<(), String> {
-        let port: u16 = self
-            .wireless_pair_port
-            .trim()
+        // Accept a pasted "host:port" in the host field.
+        let (mut host, mut port_text) = (
+            self.wireless_host.trim().to_string(),
+            self.wireless_pair_port.trim().to_string(),
+        );
+        if port_text.is_empty() {
+            if let Some((parsed_host, parsed_port)) = crate::ipaddr::parse_host_port(&host) {
+                host = parsed_host;
+                port_text = parsed_port.to_string();
+            }
+        }
+        let port: u16 = port_text
             .parse()
             .map_err(|_| "Pairing port must be a number.".to_string())?;
         let input = crate::wireless::PairingInput {
-            host: self.wireless_host.trim().to_string(),
+            host,
             port,
             code: self.wireless_code.trim().to_string(),
         };
@@ -6221,12 +6398,19 @@ impl Studio {
 
     /// Connect to the paired device on the connection port.
     pub fn connect_wireless(&mut self) -> Result<(), String> {
-        let port: u16 = self
-            .wireless_connect_port
-            .trim()
+        let (mut host, mut port_text) = (
+            self.wireless_host.trim().to_string(),
+            self.wireless_connect_port.trim().to_string(),
+        );
+        if port_text.is_empty() {
+            if let Some((parsed_host, parsed_port)) = crate::ipaddr::parse_host_port(&host) {
+                host = parsed_host;
+                port_text = parsed_port.to_string();
+            }
+        }
+        let port: u16 = port_text
             .parse()
             .map_err(|_| "Connection port must be a number.".to_string())?;
-        let host = self.wireless_host.trim().to_string();
         crate::wireless::validate_connect(&host, port)?;
         let adb = self.wireless_adb()?;
         let output = crate::adb::connect(&adb, &format!("{host}:{port}"))?;
@@ -6814,6 +6998,24 @@ pub fn todo_items_in(path: &Path, text: &str) -> Vec<TodoItem> {
 /// Quote one value for a POSIX shell command line (adb shell runs one).
 fn shell_quote(value: &str) -> String {
     crate::shquote::posix(value)
+}
+
+/// Collect `.xml` files under a test-results tree, depth- and count-capped.
+fn collect_xml_reports(directory: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 8 || out.len() >= 200 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_xml_reports(&path, depth + 1, out);
+        } else if path.extension().and_then(|extension| extension.to_str()) == Some("xml") {
+            out.push(path);
+        }
+    }
 }
 
 /// Run `command` in `directory` on a worker thread, then map its combined
@@ -7668,6 +7870,38 @@ val url = \"https://example.com/XXX\"
             .map(|item| item.label.clone())
             .collect();
         assert_eq!(labels, vec!["versions.agp", "libraries.core"]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_results_ignore_stale_reports() {
+        let root = scratch("testreports");
+        let dir = root.join("build/test-results/testDebugUnitTest");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("TEST-fresh.xml"),
+            r#"<testsuite name="s"><testcase classname="a.NoteTest" name="passes" time="0.01"/></testsuite>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("TEST-stale.xml"),
+            r#"<testsuite name="s"><testcase classname="a.NoteTest" name="old" time="0.01"><failure>boom</failure></testcase></testsuite>"#,
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        // A build that started in the future means every report is stale.
+        assert!(studio.load_test_results(&dir, started).is_err());
+        assert!(studio.test_suites.is_empty());
+
+        studio.load_test_results(&dir, 0).unwrap();
+        assert_eq!(studio.test_suites.len(), 2);
 
         let _ = fs::remove_dir_all(&root);
     }

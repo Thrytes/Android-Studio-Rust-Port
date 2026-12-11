@@ -1485,6 +1485,16 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                         if ui
                             .selectable_label(
+                                studio.build_tab == BuildTab::TestResults,
+                                RichText::new("Tests").size(11.5),
+                            )
+                            .on_hover_text("JUnit test reports")
+                            .clicked()
+                        {
+                            studio.build_tab = BuildTab::TestResults;
+                        }
+                        if ui
+                            .selectable_label(
                                 studio.build_tab == BuildTab::Logcat,
                                 RichText::new("Logcat").size(11.5),
                             )
@@ -1609,6 +1619,10 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             }
             if studio.build_tab == BuildTab::Preview {
                 layout_preview_view(ui, studio);
+                return;
+            }
+            if studio.build_tab == BuildTab::TestResults {
+                test_results_view(ui, studio);
                 return;
             }
             if studio.build_tab == BuildTab::Logcat {
@@ -2246,6 +2260,11 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     if ui.small_button("Diff").clicked() {
                         diff_request = Some(file.path.clone());
                     }
+                    // Owner hints come from CODEOWNERS, when the repo has one.
+                    let owners = studio.codeowners_for(&file.path);
+                    if !owners.is_empty() {
+                        ui.label(RichText::new(owners.join(", ")).size(9.5).color(MUTED));
+                    }
                 });
             }
         });
@@ -2313,28 +2332,28 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
             .on_hover_text("KEYCODE_HOME")
             .clicked()
         {
-            action = Some("3");
+            action = Some("HOME");
         }
         if ui
             .small_button("Back")
             .on_hover_text("KEYCODE_BACK")
             .clicked()
         {
-            action = Some("4");
+            action = Some("BACK");
         }
         if ui
             .small_button("Recents")
             .on_hover_text("KEYCODE_APP_SWITCH")
             .clicked()
         {
-            action = Some("187");
+            action = Some("APP_SWITCH");
         }
         ui.separator();
         if ui.small_button("Vol -").clicked() {
-            action = Some("25");
+            action = Some("VOLUME_DOWN");
         }
         if ui.small_button("Vol +").clicked() {
-            action = Some("24");
+            action = Some("VOLUME_UP");
         }
         ui.separator();
         if ui
@@ -2358,7 +2377,7 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     });
     if let Some(code) = action {
-        if let Err(message) = studio.device_key(code) {
+        if let Err(message) = studio.device_key_named(code) {
             studio.banner = Some(Banner::Error(message));
         }
     }
@@ -2638,6 +2657,20 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let root = crate::layout_preview::parse_layout(&text);
     // A phone-ish canvas in dp; the preview scales to the panel.
     let (screen_width, screen_height) = (360u32, 800u32);
+    let density_dpi = 420u32; // Pixel_10a
+    ui.label(
+        RichText::new(format!(
+            "{}x{} dp · {} dpi ({}), {}x{} px",
+            screen_width,
+            screen_height,
+            density_dpi,
+            crate::density::bucket(density_dpi),
+            crate::density::dp_to_px(screen_width as f32, density_dpi) as u32,
+            crate::density::dp_to_px(screen_height as f32, density_dpi) as u32,
+        ))
+        .size(9.5)
+        .color(MUTED),
+    );
     let placed = crate::layout_preview::layout(&root, screen_width, screen_height);
     let available = ui.available_size();
     let scale = (available.x / screen_width as f32)
@@ -4747,22 +4780,32 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 );
                             }
                             crate::markdown::BlockKind::Paragraph => {
-                                ui.label(RichText::new(&block.text).size(11.5).color(TEXT));
+                                ui.label(
+                                    RichText::new(crate::htmlentities::decode(&block.text))
+                                        .size(11.5)
+                                        .color(TEXT),
+                                );
                                 ui.add_space(4.0);
                             }
                             crate::markdown::BlockKind::Bullet => {
                                 ui.label(
-                                    RichText::new(format!("• {}", block.text))
-                                        .size(11.5)
-                                        .color(TEXT),
+                                    RichText::new(format!(
+                                        "• {}",
+                                        crate::htmlentities::decode(&block.text)
+                                    ))
+                                    .size(11.5)
+                                    .color(TEXT),
                                 );
                             }
                             crate::markdown::BlockKind::Quote => {
                                 ui.label(
-                                    RichText::new(format!("▏ {}", block.text))
-                                        .size(11.5)
-                                        .italics()
-                                        .color(MUTED),
+                                    RichText::new(format!(
+                                        "▏ {}",
+                                        crate::htmlentities::decode(&block.text)
+                                    ))
+                                    .size(11.5)
+                                    .italics()
+                                    .color(MUTED),
                                 );
                             }
                             crate::markdown::BlockKind::Code => {
@@ -5524,9 +5567,22 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .iter()
                 .enumerate()
                 .map(|(index, image)| {
+                    // "android-37.0" -> API 37, shown with its Android name.
+                    let api: u32 = image
+                        .api
+                        .rsplit('-')
+                        .next()
+                        .and_then(|text| text.split('.').next())
+                        .and_then(|text| text.parse().ok())
+                        .unwrap_or(0);
+                    let version = if api == 0 {
+                        image.api.clone()
+                    } else {
+                        format!("{} (API {api})", crate::apilevels::version_name(api))
+                    };
                     (
                         index,
-                        format!("{} {} {}", image.api, image.variant, image.abi),
+                        format!("{version} {} {}", image.variant, image.abi),
                     )
                 })
                 .collect();
@@ -5622,6 +5678,7 @@ fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut chosen = None;
     let mut line_action = None;
+    let mut document_action: Option<u8> = None;
     egui::Window::new("Convert")
         .open(&mut open)
         .collapsible(false)
@@ -5655,6 +5712,17 @@ fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     line_action = Some(operation);
                 }
             }
+            ui.separator();
+            ui.label(RichText::new("Documents").size(10.0).color(MUTED));
+            for (id, label) in [
+                (0u8, "Canonical JSON"),
+                (1, "Minify XML"),
+                (2, "Format SQL"),
+            ] {
+                if ui.selectable_label(false, label).clicked() {
+                    document_action = Some(id);
+                }
+            }
         });
     if let Some(conversion) = chosen {
         match studio.convert_selection(conversion) {
@@ -5665,6 +5733,17 @@ fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if let Some(operation) = line_action {
         studio.apply_line_operation(operation);
         studio.convert_open = false;
+    }
+    if let Some(id) = document_action {
+        let result = match id {
+            0 => studio.canonical_json_selection(),
+            1 => studio.minify_xml_selection(),
+            _ => studio.format_sql_selection(),
+        };
+        match result {
+            Ok(()) => studio.convert_open = false,
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
     }
     if !open {
         studio.convert_open = false;
@@ -6386,6 +6465,91 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "new-file" => studio.open_new_file(),
         "delete-file" => studio.open_delete_file(),
         _ => {}
+    }
+}
+
+/// Test Results: JUnit XML suites, cases, durations and failure details.
+fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    let mut load = false;
+    ui.horizontal(|ui| {
+        if ui.small_button("Load reports").clicked() {
+            load = true;
+        }
+        let (passed, failed, skipped) = crate::testreport::totals(&studio.test_suites);
+        ui.label(
+            RichText::new(format!("{passed} passed, {failed} failed, {skipped} skipped"))
+                .size(10.5)
+                .color(MUTED),
+        );
+    });
+    if load {
+        let directory = studio.test_results_directory();
+        let started = studio.test_build_started;
+        if let Err(message) = studio.load_test_results(&directory, started) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if let Some(error) = studio.test_results_error.clone() {
+        ui.label(RichText::new(error).size(11.0).color(ERROR));
+    }
+    let suites = studio.test_suites.clone();
+    let mut jump: Option<(String, usize)> = None;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for suite in &suites {
+                ui.label(RichText::new(&suite.name).strong().size(11.5).color(BRIGHT));
+                for case in &suite.cases {
+                    let (marker, color) = match case.status {
+                        crate::testreport::TestStatus::Passed => ("PASS", RUN_GREEN),
+                        crate::testreport::TestStatus::Failed => ("FAIL", ERROR),
+                        crate::testreport::TestStatus::Skipped => ("SKIP", WARNING),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(marker).monospace().size(10.0).color(color));
+                        ui.label(
+                            RichText::new(crate::testreport::identity(case))
+                                .size(11.0)
+                                .color(TEXT),
+                        );
+                        ui.label(
+                            RichText::new(crate::durationfmt::human(
+                                (case.duration_ms / 1000) as u32,
+                            ))
+                            .size(10.0)
+                            .color(MUTED),
+                        );
+                    });
+                    if let Some(failure) = &case.failure {
+                        // The first real source frame becomes a link.
+                        let frames = crate::stacktrace::parse(failure);
+                        if let Some(frame) = crate::stacktrace::first_source_frame(&frames) {
+                            if let (Some(file), Some(line)) = (frame.file.clone(), frame.line) {
+                                if ui
+                                    .add(
+                                        egui::Label::new(
+                                            RichText::new(format!("{file}:{line}"))
+                                                .size(10.5)
+                                                .color(ACCENT)
+                                                .underline(),
+                                        )
+                                        .sense(egui::Sense::click()),
+                                    )
+                                    .clicked()
+                                {
+                                    jump = Some((file, line));
+                                }
+                            }
+                        }
+                        ui.label(RichText::new(failure).monospace().size(10.0).color(ERROR));
+                    }
+                }
+            }
+        });
+    if let Some((file, line)) = jump {
+        if let Err(message) = studio.open_file_by_name(&file, line) {
+            studio.banner = Some(Banner::Error(message));
+        }
     }
 }
 
@@ -7286,6 +7450,14 @@ fn goto_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .show(ui, |ui| {
                     if candidates.is_empty() {
                         ui.label(RichText::new("No matching files").size(11.0).color(MUTED));
+                        for (name, distance) in studio.file_suggestions(&studio.goto_file_query)
+                        {
+                            ui.label(
+                                RichText::new(format!("Did you mean {name}? ({distance})"))
+                                    .size(10.5)
+                                    .color(MUTED),
+                            );
+                        }
                     }
                     for (path, relative) in &candidates {
                         if ui

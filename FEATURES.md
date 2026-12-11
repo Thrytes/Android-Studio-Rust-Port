@@ -40,6 +40,8 @@ covered by automated tests), **partial** (working slice with a documented gap),
 | JSON path query dialog | done | `jsonpointer.rs` |
 | Color picker with WCAG contrast | done | `colorconv.rs` |
 | Shell argument quoting | done | `shquote.rs` |
+| Shell/Windows command splitting, range sets, HTML entities, version ranges | done | `shellsplit.rs`, `winargs.rs`, `rangeset.rs`, `htmlentities.rs`, `versionrange.rs` |
+| IP/UUID/base64url helpers, Levenshtein suggestions, word diff | done | `ipaddr.rs`, `uuidfmt.rs`, `base64url.rs`, `levenshtein.rs`, `diffwords.rs` |
 | Human sizes, plural counts, durations | done | `byteunit.rs`, `pluralize.rs`, `durationfmt.rs` |
 | Semver + Maven coordinates for dependency views | done | `semver.rs`, `artifactcoords.rs` |
 | Gradle dependency tree view | done | `dependencytree.rs` |
