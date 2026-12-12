@@ -50,6 +50,23 @@ pub fn detect(bytes: &[u8]) -> Encoding {
     guess_utf16(bytes).unwrap_or(Encoding::Utf8)
 }
 
+/// Detect a byte-order mark, returning which encoding it announces and how
+/// many bytes it occupies.
+///
+/// Only the three BOMs this module understands are reported; a truncated BOM
+/// is not a BOM.
+pub fn has_bom(bytes: &[u8]) -> Option<(Encoding, usize)> {
+    if bytes.starts_with(UTF8_BOM) {
+        Some((Encoding::Utf8Bom, UTF8_BOM.len()))
+    } else if bytes.starts_with(UTF16_LE_BOM) {
+        Some((Encoding::Utf16Le, UTF16_LE_BOM.len()))
+    } else if bytes.starts_with(UTF16_BE_BOM) {
+        Some((Encoding::Utf16Be, UTF16_BE_BOM.len()))
+    } else {
+        None
+    }
+}
+
 /// Guess BOM-less UTF-16 from where the zero bytes fall.
 ///
 /// ASCII-heavy UTF-16 puts the zero high byte at odd offsets for little-endian
@@ -92,6 +109,25 @@ pub fn decode(bytes: &[u8]) -> Decoded {
         Encoding::Utf16Be => decode_utf16(body, false),
     };
     Decoded { encoding, text }
+}
+
+/// Decode `bytes` as `as_encoding`, ignoring what detection would have said.
+///
+/// This backs the "encoding switch" dialog: the user asserts what the file
+/// really is, so the chosen decoder is used verbatim. A BOM belonging to that
+/// encoding is stripped first; decoding stays lossy and never panics.
+pub fn reinterpret(bytes: &[u8], as_encoding: Encoding) -> String {
+    let body = match as_encoding {
+        Encoding::Utf8 => bytes,
+        Encoding::Utf8Bom => strip_bom(bytes, UTF8_BOM),
+        Encoding::Utf16Le => strip_bom(bytes, UTF16_LE_BOM),
+        Encoding::Utf16Be => strip_bom(bytes, UTF16_BE_BOM),
+    };
+    match as_encoding {
+        Encoding::Utf8 | Encoding::Utf8Bom => String::from_utf8_lossy(body).into_owned(),
+        Encoding::Utf16Le => decode_utf16(body, true),
+        Encoding::Utf16Be => decode_utf16(body, false),
+    }
 }
 
 /// Drop a BOM that detection already proved is there.
@@ -168,6 +204,33 @@ pub fn label(encoding: Encoding) -> &'static str {
     }
 }
 
+/// The encodings offered by the encoding switch dialog, in display order.
+const LABEL_CHOICES: &[(&str, Encoding)] = &[
+    ("UTF-8", Encoding::Utf8),
+    ("UTF-8 with BOM", Encoding::Utf8Bom),
+    ("UTF-16 LE", Encoding::Utf16Le),
+    ("UTF-16 BE", Encoding::Utf16Be),
+];
+
+/// The encodings the encoding switch dialog offers, with their labels.
+pub fn label_choices() -> &'static [(&'static str, Encoding)] {
+    LABEL_CHOICES
+}
+
+/// Resolve a dialog label back to its encoding, ignoring ASCII case.
+pub fn by_label(label: &str) -> Option<Encoding> {
+    let label = label.trim();
+    LABEL_CHOICES
+        .iter()
+        .find(|(choice, _)| choice.eq_ignore_ascii_case(label))
+        .map(|(_, encoding)| *encoding)
+}
+
+/// Display label for `encoding`; the same text the dialog shows.
+pub fn describe(encoding: Encoding) -> &'static str {
+    label(encoding)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,5 +303,100 @@ mod tests {
         assert_eq!(encode("", Encoding::Utf8Bom), UTF8_BOM);
         assert_eq!(encode("", Encoding::Utf16Le), UTF16_LE_BOM);
         assert_eq!(encode("", Encoding::Utf16Be), UTF16_BE_BOM);
+    }
+
+    #[test]
+    fn label_choices_round_trip_through_by_label() {
+        assert_eq!(label_choices().len(), 4);
+        assert_eq!(label_choices()[0].1, Encoding::Utf8);
+        for &(choice_label, encoding) in label_choices() {
+            assert_eq!(by_label(choice_label), Some(encoding));
+            // Lookup is case-insensitive so the dialog can accept typed input.
+            assert_eq!(by_label(&choice_label.to_lowercase()), Some(encoding));
+            assert_eq!(describe(encoding), choice_label);
+            assert_eq!(describe(encoding), label(encoding));
+        }
+        assert_eq!(by_label("latin-1"), None);
+        assert_eq!(by_label(""), None);
+    }
+
+    #[test]
+    fn detects_boms_with_their_lengths() {
+        assert_eq!(
+            has_bom(&[0xEF, 0xBB, 0xBF, b'h', b'i']),
+            Some((Encoding::Utf8Bom, 3))
+        );
+        assert_eq!(
+            has_bom(&[0xFF, 0xFE, b'h', 0]),
+            Some((Encoding::Utf16Le, 2))
+        );
+        assert_eq!(
+            has_bom(&[0xFE, 0xFF, 0, b'h']),
+            Some((Encoding::Utf16Be, 2))
+        );
+        assert_eq!(has_bom(b"plain ascii"), None);
+        assert_eq!(has_bom(&[]), None);
+        // Truncated BOM prefixes are not BOMs.
+        assert_eq!(has_bom(&[0xEF, 0xBB]), None);
+        assert_eq!(has_bom(&[0xFF]), None);
+    }
+
+    #[test]
+    fn reinterpret_decodes_as_the_chosen_encoding() {
+        let text = "Hello, 世界 👋";
+        let le = encode(text, Encoding::Utf16Le);
+        let be = encode(text, Encoding::Utf16Be);
+        let utf8_bom = encode(text, Encoding::Utf8Bom);
+
+        // The matching choice strips the BOM and reproduces the text exactly.
+        assert_eq!(reinterpret(&le, Encoding::Utf16Le), text);
+        assert_eq!(reinterpret(&be, Encoding::Utf16Be), text);
+        assert_eq!(reinterpret(&utf8_bom, Encoding::Utf8Bom), text);
+
+        // The same bytes read with a different decoder give different text,
+        // but still decode without panicking.
+        assert_ne!(reinterpret(&le, Encoding::Utf8), text);
+        assert_ne!(reinterpret(&le, Encoding::Utf16Be), text);
+        assert_ne!(reinterpret(&be, Encoding::Utf16Le), text);
+
+        // An empty file decodes to empty text under every choice.
+        for encoding in [
+            Encoding::Utf8,
+            Encoding::Utf8Bom,
+            Encoding::Utf16Le,
+            Encoding::Utf16Be,
+        ] {
+            assert_eq!(reinterpret(&[], encoding), "");
+        }
+    }
+
+    #[test]
+    fn invalid_and_truncated_input_never_panics() {
+        let inputs: &[&[u8]] = &[
+            &[],
+            &[0xEF],
+            &[0xEF, 0xBB],
+            &[0xFF],
+            &[0xFE],
+            &[0xFF, 0xFE, 0x00],
+            &[0xFE, 0xFF, 0xD8],
+            &[0x80, 0x81, 0x82],
+            &[0xFF, 0xFE, 0x00, 0xD8],
+            &[0xFE, 0xFF, 0xDC, 0x00],
+            &[0xFF, 0xFE, 0x41, 0x00, 0x42],
+        ];
+        for &bytes in inputs {
+            let _ = detect(bytes);
+            let _ = decode(bytes);
+            let _ = has_bom(bytes);
+            for encoding in [
+                Encoding::Utf8,
+                Encoding::Utf8Bom,
+                Encoding::Utf16Le,
+                Encoding::Utf16Be,
+            ] {
+                let _ = reinterpret(bytes, encoding);
+            }
+        }
     }
 }

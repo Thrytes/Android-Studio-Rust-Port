@@ -102,6 +102,39 @@ pointer injection into the embedded view, QR physical scan (needs Android
 11+; the test phone is Android 9), split editor panes, project-wide replace,
 HTTP client execution.
 
+## Day 25 update (2026-12-12) - BUGS.md triaged, FEATURES.md backlog implemented
+
+Suite at handoff: **959 library tests** plus all integration suites green
+(cli 8, gui 34, lsp 8, subprocess 2, terminal 1; real-SDK tests stay ignored).
+Run everything with `cargo test -j 1` - parallel linking of the many test
+binaries has OOMed rustc on the dev machine.
+
+BUGS.md: all 15 entries re-checked. Fixed 1, 2, 6, 11, 15; the others were
+already handled by the code (the report came from a stale scan).
+
+New modules (each std-only and registered in `lib.rs`): `recovery` (crash
+snapshots), `keymap` (rebindable shortcuts), `sqlitefile` (read-only SQLite
+parser), `profilerdata` (dumpsys parsers), `foldregions`, `commandpalette`,
+`logcatfilter`, `netstats`, `stacktrace`, `manifesteditor`, `depsanalyzer`,
+`applinks`.
+
+Wired into the UI: code folding, project-wide replace with preview, rename
+file (F2), build output filter + spinner, keymap editor dialog, smart indent,
+bookmark gutter markers, editor settings (format on save, line numbers,
+current-line highlight), Rust highlighting, template selector (Empty / Basic /
+Compose Activity), encoding switch dialog, terminal command palette, logcat
+tag/PID filter and level colours, global Find Action, Database Inspector,
+Profiler (CPU / Memory / Frames / Network), and the Debug tool window with
+expression evaluation and watches.
+
+Honest gaps left: split editor, test-runner integration, screenshot
+comparison, layout inspector, resource/theme managers, Database Inspector
+SQL/ER/row editing, profiler time-series graphs/energy/method traces, a
+persistent JDWP connection for live evaluate/watch traffic, and the AI-assist
+items (need a configured model API). The `manifesteditor`, `applinks`,
+`stacktrace` and `depsanalyzer` modules are tested but their tool windows are
+not wired yet. Details: `docs/re/day-25-bug-triage-and-feature-batch.md`.
+
 ## Git workflow
 
 ```powershell

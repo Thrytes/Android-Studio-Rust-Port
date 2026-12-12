@@ -144,8 +144,8 @@ pub fn create_directory(project: &Path, relative: &str) -> Result<PathBuf, Strin
     Ok(path)
 }
 
-/// Delete one file below `project`. Directories are always refused.
-pub fn delete_file(project: &Path, path: &Path) -> Result<(), String> {
+/// Validate `path` for deletion and return its normalized in-project spelling.
+fn delete_target(project: &Path, path: &Path) -> Result<PathBuf, String> {
     let candidate = if starts_at_root(path) {
         path.to_path_buf()
     } else {
@@ -170,8 +170,100 @@ pub fn delete_file(project: &Path, path: &Path) -> Result<(), String> {
             candidate.display()
         ));
     }
+    Ok(candidate)
+}
+
+/// Delete one file below `project`. Directories are always refused.
+pub fn delete_file(project: &Path, path: &Path) -> Result<(), String> {
+    let candidate = delete_target(project, path)?;
     fs::remove_file(&candidate)
         .map_err(|error| format!("Could not delete {}: {error}", candidate.display()))
+}
+
+/// Rename one file below `project` to the new relative path `to`.
+///
+/// The source must resolve inside the project and be a file; the target is
+/// validated like any new path, so it can never overwrite an existing entry.
+pub fn rename_file(project: &Path, from: &Path, to: &str) -> Result<PathBuf, String> {
+    let source = existing_file_target(project, from)?;
+    let target = validate_new_path(project, to)?;
+    ensure_parent_inside(project, &target)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+    }
+    fs::rename(&source, &target).map_err(|error| {
+        format!(
+            "Could not rename {} to {}: {error}",
+            source.display(),
+            target.display()
+        )
+    })?;
+    Ok(target)
+}
+
+/// The existing in-project file `path` names, with every escape check applied.
+fn existing_file_target(project: &Path, path: &Path) -> Result<PathBuf, String> {
+    let candidate = if starts_at_root(path) {
+        path.to_path_buf()
+    } else {
+        project.join(path)
+    };
+    let relative = relative_to(project, &candidate)
+        .ok_or_else(|| format!("{} is outside {}.", path.display(), project.display()))?;
+    if relative.as_os_str().is_empty() {
+        return Err("Refusing to touch the project directory.".to_string());
+    }
+    let candidate = project.join(relative);
+    ensure_parent_inside(project, &candidate)?;
+    let metadata = fs::symlink_metadata(&candidate)
+        .map_err(|error| format!("Could not read {}: {error}", candidate.display()))?;
+    if metadata.is_dir() {
+        return Err(format!(
+            "{} is a directory; only files can be renamed.",
+            candidate.display()
+        ));
+    }
+    Ok(candidate)
+}
+
+/// A file removed from the project, kept so the deletion can be undone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedFile {
+    pub path: PathBuf,
+    pub content: Vec<u8>,
+}
+
+/// Delete one file like [`delete_file`], but keep its contents so the caller
+/// can restore it. The backup is read before the delete; a failed delete
+/// returns an error and leaves the file on disk.
+pub fn delete_file_with_backup(project: &Path, path: &Path) -> Result<DeletedFile, String> {
+    let candidate = delete_target(project, path)?;
+    let content = fs::read(&candidate)
+        .map_err(|error| format!("Could not read {}: {error}", candidate.display()))?;
+    fs::remove_file(&candidate)
+        .map_err(|error| format!("Could not delete {}: {error}", candidate.display()))?;
+    Ok(DeletedFile {
+        path: candidate,
+        content,
+    })
+}
+
+/// Restore a file removed by [`delete_file_with_backup`].
+///
+/// The parent must still resolve inside `project`, and an existing entry is
+/// never overwritten: a file recreated meanwhile is the user's, not ours.
+pub fn restore_deleted_file(project: &Path, deleted: &DeletedFile) -> Result<(), String> {
+    ensure_parent_inside(project, &deleted.path)?;
+    if fs::symlink_metadata(&deleted.path).is_ok() {
+        return Err(format!("{} already exists.", deleted.path.display()));
+    }
+    if let Some(parent) = deleted.path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+    }
+    fs::write(&deleted.path, &deleted.content)
+        .map_err(|error| format!("Could not restore {}: {error}", deleted.path.display()))
 }
 
 #[cfg(test)]
@@ -296,5 +388,60 @@ mod tests {
         let missing = project.path().join("missing.txt");
 
         assert!(delete_file(project.path(), &missing).is_err());
+    }
+
+    #[test]
+    fn delete_with_backup_can_be_restored() {
+        let project = TempProject::new("delete-restore");
+        let path = create_file(project.path(), "src/notes.txt", "keep me").unwrap();
+
+        let deleted = delete_file_with_backup(project.path(), &path).unwrap();
+        assert!(!path.exists());
+        assert_eq!(deleted.content, b"keep me");
+
+        restore_deleted_file(project.path(), &deleted).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "keep me");
+    }
+
+    #[test]
+    fn restore_never_overwrites_an_existing_file() {
+        let project = TempProject::new("restore-existing");
+        let path = create_file(project.path(), "same.txt", "original").unwrap();
+        let deleted = delete_file_with_backup(project.path(), &path).unwrap();
+        fs::write(&path, "newer").unwrap();
+
+        assert!(restore_deleted_file(project.path(), &deleted).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "newer");
+    }
+
+    #[test]
+    fn delete_with_backup_rejects_a_directory() {
+        let project = TempProject::new("backup-directory");
+        let directory = create_directory(project.path(), "folder").unwrap();
+
+        assert!(delete_file_with_backup(project.path(), &directory).is_err());
+        assert!(directory.is_dir());
+    }
+
+    #[test]
+    fn renames_a_file_inside_the_project() {
+        let project = TempProject::new("rename");
+        let path = create_file(project.path(), "old/Name.kt", "content").unwrap();
+
+        let target = rename_file(project.path(), &path, "new/Name2.kt").unwrap();
+        assert!(!path.exists());
+        assert_eq!(target, project.path().join("new").join("Name2.kt"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "content");
+    }
+
+    #[test]
+    fn rename_rejects_an_existing_target_and_escapes() {
+        let project = TempProject::new("rename-guard");
+        let path = create_file(project.path(), "a.txt", "a").unwrap();
+        let _other = create_file(project.path(), "b.txt", "b").unwrap();
+
+        assert!(rename_file(project.path(), &path, "b.txt").is_err());
+        assert!(rename_file(project.path(), &path, "../escape.txt").is_err());
+        assert!(path.exists(), "a refused rename must leave the source in place");
     }
 }

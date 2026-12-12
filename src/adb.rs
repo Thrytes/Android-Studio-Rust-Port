@@ -94,6 +94,54 @@ pub fn pull(adb: &Path, serial: &str, remote: &str, local: &Path) -> Result<(), 
     Ok(())
 }
 
+/// Database files under an app's private `databases/` directory, through
+/// `run-as` (debuggable apps only).
+pub fn list_app_databases(adb: &Path, serial: &str, package: &str) -> Result<Vec<String>, String> {
+    if package.trim().is_empty() || package.chars().any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))) {
+        return Err(format!("invalid package name: {package}"));
+    }
+    let output = shell(adb, serial, &format!("run-as {package} ls databases"))?;
+    let mut names: Vec<String> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.ends_with("-wal") && !line.ends_with("-shm") && !line.ends_with("-journal"))
+        .map(str::to_string)
+        .collect();
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+/// Read one file from an app's private storage through `run-as` and return its
+/// raw bytes. Binary output is read as bytes, never as text.
+pub fn read_app_file(
+    adb: &Path,
+    serial: &str,
+    package: &str,
+    device_path: &str,
+) -> Result<Vec<u8>, String> {
+    if package.trim().is_empty()
+        || package
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_')))
+    {
+        return Err(format!("invalid package name: {package}"));
+    }
+    let output = run(
+        adb,
+        &["-s", serial, "exec-out", "run-as", package, "cat", device_path],
+    )?;
+    if !output.status.success() {
+        return Err(format!("adb run-as failed: {}", text(&output).trim()));
+    }
+    if output.stdout.is_empty() {
+        return Err(format!(
+            "{device_path} is empty or unreadable - is {package} debuggable?"
+        ));
+    }
+    Ok(output.stdout)
+}
+
 /// Pair with a device over Wi-Fi. The code goes to stdin, never argv, so it
 /// cannot leak through a process listing or log.
 pub fn pair(adb: &Path, host: &str, port: u16, code: &str) -> Result<String, String> {

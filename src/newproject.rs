@@ -1,8 +1,10 @@
 //! The New Project wizard and its project generator.
 //!
-//! One template is fully supported: an empty activity with a layout, a
-//! manifest, an application module and a Gradle wrapper. Every file is written
-//! from scratch; nothing is copied from the user's existing projects.
+//! A small catalog of templates is supported: an Empty Activity, a Basic
+//! Activity with a counter button, and a Jetpack Compose Activity. Every file
+//! is written from scratch; nothing is copied from the user's existing
+//! projects. The Gradle and manifest structure is shared by every template;
+//! only the generated starter source changes.
 //!
 //! Wrapper provenance: `gradle-wrapper.jar`, `gradlew.bat` and the wrapper
 //! properties are embedded from `fixtures/modules-app`, the fixture this
@@ -19,6 +21,45 @@ pub const COMPILE_SDK: u32 = 36;
 pub const DEFAULT_MIN_SDK: u32 = 24;
 pub const MIN_SDKS: &[u32] = &[21, 24, 26, 30, 33, 36];
 
+/// One entry of the New Project template catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Template {
+    pub kind: TemplateKind,
+    pub name: &'static str,
+    pub description: &'static str,
+}
+
+/// The starter source a template generates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TemplateKind {
+    EmptyActivity,
+    BasicActivity,
+    ComposeActivity,
+}
+
+static TEMPLATES: [Template; 3] = [
+    Template {
+        kind: TemplateKind::EmptyActivity,
+        name: "Empty Activity",
+        description: "One activity with a centered text view.",
+    },
+    Template {
+        kind: TemplateKind::BasicActivity,
+        name: "Basic Activity",
+        description: "An activity with a button that updates a counter.",
+    },
+    Template {
+        kind: TemplateKind::ComposeActivity,
+        name: "Compose Activity",
+        description: "A Jetpack Compose activity with a greeting.",
+    },
+];
+
+/// The templates the generator supports, in catalog order.
+pub fn templates() -> &'static [Template] {
+    &TEMPLATES
+}
+
 const GRADLE_WRAPPER_JAR: &[u8] =
     include_bytes!("../fixtures/modules-app/gradle/wrapper/gradle-wrapper.jar");
 const GRADLEW_BAT: &str = include_str!("../fixtures/modules-app/gradlew.bat");
@@ -29,17 +70,21 @@ const WRAPPER_PROPERTIES: &str =
 pub enum Language {
     #[default]
     Java,
+    Kotlin,
 }
 
 impl Language {
     pub fn label(self) -> &'static str {
         match self {
             Language::Java => "Java",
+            Language::Kotlin => "Kotlin",
         }
     }
 }
 
-/// Only choices the generator can honor are offered.
+/// Only choices the wizard can honor are offered. Kotlin exists for the
+/// Compose Activity through [`generate_with_template`]; the single-template
+/// wizard flow still generates Java.
 pub fn languages() -> &'static [Language] {
     &[Language::Java]
 }
@@ -317,12 +362,33 @@ fn activity_layout() -> &'static str {
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    android:layout_width=\"match_parent\"\n    android:layout_height=\"match_parent\"\n    android:gravity=\"center\"\n    android:orientation=\"vertical\">\n\n    <TextView\n        android:id=\"@+id/greeting\"\n        android:layout_width=\"wrap_content\"\n        android:layout_height=\"wrap_content\"\n        android:text=\"@string/greeting\"\n        android:textSize=\"20sp\" />\n\n</LinearLayout>\n"
 }
 
-fn strings_xml(app_name: &str) -> String {
+fn counter_activity(package: &str) -> String {
     format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <string name=\"app_name\">{}</string>\n    <string name=\"greeting\">Hello from {}!</string>\n</resources>\n",
-        xml_escape(app_name),
-        xml_escape(app_name)
+        "package {package};\n\nimport android.app.Activity;\nimport android.os.Bundle;\nimport android.view.View;\nimport android.widget.Button;\nimport android.widget.TextView;\n\npublic class MainActivity extends Activity {{\n    private int count = 0;\n\n    @Override\n    protected void onCreate(Bundle savedInstanceState) {{\n        super.onCreate(savedInstanceState);\n        setContentView(R.layout.activity_main);\n\n        TextView counter = findViewById(R.id.counter);\n        Button increment = findViewById(R.id.increment);\n        increment.setOnClickListener(new View.OnClickListener() {{\n            @Override\n            public void onClick(View view) {{\n                count++;\n                counter.setText(String.valueOf(count));\n            }}\n        }});\n    }}\n}}\n"
     )
+}
+
+fn counter_layout() -> &'static str {
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    android:layout_width=\"match_parent\"\n    android:layout_height=\"match_parent\"\n    android:gravity=\"center\"\n    android:orientation=\"vertical\">\n\n    <TextView\n        android:id=\"@+id/counter\"\n        android:layout_width=\"wrap_content\"\n        android:layout_height=\"wrap_content\"\n        android:text=\"@string/count\"\n        android:textSize=\"20sp\" />\n\n    <Button\n        android:id=\"@+id/increment\"\n        android:layout_width=\"wrap_content\"\n        android:layout_height=\"wrap_content\"\n        android:text=\"@string/increment\" />\n\n</LinearLayout>\n"
+}
+
+fn compose_main_activity(package: &str, app_name: &str) -> String {
+    format!(
+        "package {package}\n\nimport android.os.Bundle\nimport androidx.activity.ComponentActivity\nimport androidx.activity.compose.setContent\nimport androidx.compose.material3.Text\nimport androidx.compose.runtime.Composable\n\nclass MainActivity : ComponentActivity() {{\n    override fun onCreate(savedInstanceState: Bundle?) {{\n        super.onCreate(savedInstanceState)\n        setContent {{\n            Greeting()\n        }}\n    }}\n}}\n\n@Composable\nfun Greeting() {{\n    Text(text = {})\n}}\n",
+        kotlin_string(&format!("Hello from {app_name}!"))
+    )
+}
+
+fn strings_xml(app_name: &str, kind: TemplateKind) -> String {
+    let app_name = xml_escape(app_name);
+    match kind {
+        TemplateKind::EmptyActivity | TemplateKind::ComposeActivity => format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <string name=\"app_name\">{app_name}</string>\n    <string name=\"greeting\">Hello from {app_name}!</string>\n</resources>\n"
+        ),
+        TemplateKind::BasicActivity => format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <string name=\"app_name\">{app_name}</string>\n    <string name=\"count\">0</string>\n    <string name=\"increment\">Count</string>\n</resources>\n"
+        ),
+    }
 }
 
 /// The stock wrapper assigns variables without quoting (`set NAME=%value%`).
@@ -354,9 +420,15 @@ fn safe_gradlew_bat() -> String {
     out
 }
 
-/// Generate the project. Nothing outside the destination is written, and a
-/// failure removes everything this call created.
+/// Generate the project with the Empty Activity template. Nothing outside the
+/// destination is written, and a failure removes everything this call created.
 pub fn generate(spec: &ProjectSpec) -> Result<(), String> {
+    generate_with_template(spec, TemplateKind::EmptyActivity)
+}
+
+/// Generate the project with the selected template. Nothing outside the
+/// destination is written, and a failure removes everything this call created.
+pub fn generate_with_template(spec: &ProjectSpec, kind: TemplateKind) -> Result<(), String> {
     let destination = spec.destination();
     let parent = destination
         .parent()
@@ -387,21 +459,19 @@ pub fn generate(spec: &ProjectSpec) -> Result<(), String> {
     ));
     let _ = fs::remove_dir_all(&staging);
 
-    let result = write_project(spec, &staging).and_then(|_| publish(&staging, &destination));
+    let result = write_project(spec, &staging, kind).and_then(|_| publish(&staging, &destination));
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
     }
     result
 }
 
-fn write_project(spec: &ProjectSpec, root: &Path) -> Result<(), String> {
+fn write_project(spec: &ProjectSpec, root: &Path, kind: TemplateKind) -> Result<(), String> {
     let app = root.join("app");
-    let java = app
-        .join("src/main/java")
-        .join(spec.package_path())
-        .join("MainActivity.java");
+    let sources = app.join("src/main/java").join(spec.package_path());
+    let layout = app.join("src/main/res/layout/activity_main.xml");
 
-    let files: Vec<(PathBuf, Vec<u8>)> = vec![
+    let mut files: Vec<(PathBuf, Vec<u8>)> = vec![
         (root.join("settings.gradle.kts"), settings_gradle(spec).into_bytes()),
         (root.join("build.gradle.kts"), root_build_gradle().into_bytes()),
         (
@@ -426,16 +496,45 @@ fn write_project(spec: &ProjectSpec, root: &Path) -> Result<(), String> {
             app.join("src/main/AndroidManifest.xml"),
             manifest(&spec.app_name).into_bytes(),
         ),
-        (java, main_activity(&spec.package).into_bytes()),
-        (
-            app.join("src/main/res/layout/activity_main.xml"),
-            activity_layout().as_bytes().to_vec(),
-        ),
-        (
-            app.join("src/main/res/values/strings.xml"),
-            strings_xml(&spec.app_name).into_bytes(),
-        ),
     ];
+
+    match kind {
+        TemplateKind::EmptyActivity => {
+            files.push((
+                sources.join("MainActivity.java"),
+                main_activity(&spec.package).into_bytes(),
+            ));
+            files.push((layout, activity_layout().as_bytes().to_vec()));
+        }
+        TemplateKind::BasicActivity => {
+            files.push((
+                sources.join("MainActivity.java"),
+                counter_activity(&spec.package).into_bytes(),
+            ));
+            files.push((layout, counter_layout().as_bytes().to_vec()));
+        }
+        TemplateKind::ComposeActivity => match spec.language {
+            Language::Kotlin => {
+                files.push((
+                    sources.join("MainActivity.kt"),
+                    compose_main_activity(&spec.package, &spec.app_name).into_bytes(),
+                ));
+            }
+            // Compose is Kotlin-only: Java gets the Empty Activity equivalent.
+            Language::Java => {
+                files.push((
+                    sources.join("MainActivity.java"),
+                    main_activity(&spec.package).into_bytes(),
+                ));
+                files.push((layout, activity_layout().as_bytes().to_vec()));
+            }
+        },
+    }
+
+    files.push((
+        app.join("src/main/res/values/strings.xml"),
+        strings_xml(&spec.app_name, kind).into_bytes(),
+    ));
 
     for (path, bytes) in files {
         if let Some(dir) = path.parent() {
@@ -673,6 +772,205 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "staging was left behind: {leftovers:?}");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn template_catalog_lists_the_three_templates_in_order() {
+        let catalog = templates();
+        assert_eq!(
+            catalog.iter().map(|template| template.kind).collect::<Vec<_>>(),
+            vec![
+                TemplateKind::EmptyActivity,
+                TemplateKind::BasicActivity,
+                TemplateKind::ComposeActivity
+            ]
+        );
+        assert_eq!(catalog[0].name, "Empty Activity");
+        assert_eq!(
+            catalog[0].description,
+            "One activity with a centered text view."
+        );
+        assert_eq!(catalog[1].name, "Basic Activity");
+        assert_eq!(
+            catalog[1].description,
+            "An activity with a button that updates a counter."
+        );
+        assert_eq!(catalog[2].name, "Compose Activity");
+        assert_eq!(
+            catalog[2].description,
+            "A Jetpack Compose activity with a greeting."
+        );
+    }
+
+    #[test]
+    fn empty_activity_template_is_the_existing_generator() {
+        let root = scratch("empty-template");
+        let project_spec = spec(&root, "Empty One");
+        generate_with_template(&project_spec, TemplateKind::EmptyActivity).unwrap();
+        let project = project_spec.destination();
+        assert_eq!(
+            fs::read_to_string(
+                project.join("app/src/main/java/com/example/greeting/MainActivity.java")
+            )
+            .unwrap(),
+            main_activity("com.example.greeting")
+        );
+        assert_eq!(
+            fs::read_to_string(project.join("app/src/main/res/layout/activity_main.xml")).unwrap(),
+            activity_layout()
+        );
+
+        // The legacy entry point still produces the very same project.
+        let legacy_spec = spec(&root, "Legacy One");
+        generate(&legacy_spec).unwrap();
+        let legacy = legacy_spec.destination();
+        assert_eq!(
+            fs::read_to_string(
+                legacy.join("app/src/main/java/com/example/greeting/MainActivity.java")
+            )
+            .unwrap(),
+            main_activity("com.example.greeting")
+        );
+        assert_eq!(
+            fs::read_to_string(legacy.join("app/src/main/res/layout/activity_main.xml")).unwrap(),
+            activity_layout()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn basic_activity_generates_a_counter_button() {
+        let root = scratch("basic-template");
+        let project_spec = spec(&root, "Counter App");
+        generate_with_template(&project_spec, TemplateKind::BasicActivity).unwrap();
+        let project = project_spec.destination();
+
+        let activity = fs::read_to_string(
+            project.join("app/src/main/java/com/example/greeting/MainActivity.java"),
+        )
+        .unwrap();
+        assert!(activity.contains("package com.example.greeting;"), "{activity}");
+        assert!(activity.contains("findViewById(R.id.counter)"), "{activity}");
+        assert!(activity.contains("findViewById(R.id.increment)"), "{activity}");
+        assert!(activity.contains("setOnClickListener"), "{activity}");
+        assert!(activity.contains("count++"), "{activity}");
+
+        let layout =
+            fs::read_to_string(project.join("app/src/main/res/layout/activity_main.xml")).unwrap();
+        assert!(layout.contains("@+id/counter"), "{layout}");
+        assert!(layout.contains("@+id/increment"), "{layout}");
+        assert!(layout.contains("@string/increment"), "{layout}");
+
+        let strings =
+            fs::read_to_string(project.join("app/src/main/res/values/strings.xml")).unwrap();
+        assert!(
+            strings.contains("<string name=\"count\">0</string>"),
+            "{strings}"
+        );
+        assert!(
+            strings.contains("<string name=\"increment\">Count</string>"),
+            "{strings}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compose_activity_in_kotlin_generates_compose_source() {
+        let root = scratch("compose-kotlin");
+        let mut project_spec = spec(&root, "Compose App");
+        project_spec.language = Language::Kotlin;
+        generate_with_template(&project_spec, TemplateKind::ComposeActivity).unwrap();
+        let project = project_spec.destination();
+
+        let activity = fs::read_to_string(
+            project.join("app/src/main/java/com/example/greeting/MainActivity.kt"),
+        )
+        .unwrap();
+        assert!(activity.contains("package com.example.greeting"), "{activity}");
+        assert!(activity.contains("class MainActivity : ComponentActivity()"), "{activity}");
+        assert!(activity.contains("setContent {"), "{activity}");
+        assert!(
+            activity.contains("import androidx.compose.runtime.Composable"),
+            "{activity}"
+        );
+        assert!(activity.contains("@Composable"), "{activity}");
+        assert!(activity.contains("fun Greeting()"), "{activity}");
+        assert!(activity.contains("Hello from Compose App!"), "{activity}");
+        assert!(
+            !project
+                .join("app/src/main/java/com/example/greeting/MainActivity.java")
+                .exists(),
+            "the Kotlin template must not also write a Java activity"
+        );
+        assert!(
+            !project
+                .join("app/src/main/res/layout/activity_main.xml")
+                .exists(),
+            "a Compose activity has no XML layout"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compose_activity_in_java_falls_back_to_the_empty_activity() {
+        let root = scratch("compose-java");
+        let project_spec = spec(&root, "Compose Java");
+        generate_with_template(&project_spec, TemplateKind::ComposeActivity).unwrap();
+        let project = project_spec.destination();
+
+        assert_eq!(
+            fs::read_to_string(
+                project.join("app/src/main/java/com/example/greeting/MainActivity.java")
+            )
+            .unwrap(),
+            main_activity("com.example.greeting")
+        );
+        assert_eq!(
+            fs::read_to_string(project.join("app/src/main/res/layout/activity_main.xml")).unwrap(),
+            activity_layout()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_template_keeps_the_gradle_and_manifest_structure() {
+        let root = scratch("template-structure");
+        let mut expected: Option<Vec<(String, String)>> = None;
+        for (index, template) in templates().iter().enumerate() {
+            let location = root.join(format!("run-{index}"));
+            fs::create_dir_all(&location).unwrap();
+            let project_spec = spec(&location, "Structure");
+            generate_with_template(&project_spec, template.kind).unwrap();
+            let project = project_spec.destination();
+            let files: Vec<(String, String)> = [
+                "settings.gradle.kts",
+                "build.gradle.kts",
+                "gradle.properties",
+                "app/build.gradle.kts",
+                "app/src/main/AndroidManifest.xml",
+            ]
+            .iter()
+            .map(|path| {
+                (
+                    path.to_string(),
+                    fs::read_to_string(project.join(path)).unwrap(),
+                )
+            })
+            .collect();
+            match &expected {
+                None => expected = Some(files),
+                Some(first) => assert_eq!(
+                    &files, first,
+                    "{} must not change the shared Gradle/manifest structure",
+                    template.name
+                ),
+            }
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

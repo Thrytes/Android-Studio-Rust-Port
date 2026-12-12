@@ -20,6 +20,8 @@ const BG: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2B);
 const PANEL: Color32 = Color32::from_rgb(0x3C, 0x3F, 0x41);
 const HEADER: Color32 = Color32::from_rgb(0x35, 0x38, 0x3A);
 const BORDER: Color32 = Color32::from_rgb(0x32, 0x32, 0x32);
+/// Subtle tint behind the caret's line, lighter than the editor background.
+const CURRENT_LINE: Color32 = Color32::from_rgb(0x33, 0x36, 0x38);
 const TEXT: Color32 = Color32::from_rgb(0xBB, 0xBB, 0xBB);
 const BRIGHT: Color32 = Color32::from_rgb(0xE8, 0xE8, 0xE8);
 const MUTED: Color32 = Color32::from_rgb(0x8A, 0x8F, 0x94);
@@ -105,6 +107,8 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
         welcome_screen(ui, studio);
         pending_dialog(ui, studio);
         new_project_dialog(ui, studio);
+        find_action_shortcut(ui, studio);
+        find_action_dialog(ui, studio);
         return;
     }
     toolbar(ui, studio);
@@ -117,6 +121,9 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
         left_dock(ui, studio);
     }
     editor_area(ui, studio);
+    // After the terminal: its Ctrl+Shift+A has priority while it is focused,
+    // because terminal_view consumes the key earlier in the frame.
+    find_action_shortcut(ui, studio);
     edit_configurations_dialog(ui, studio);
     declaration_candidates_dialog(ui, studio);
     hover_popup(ui, studio);
@@ -132,18 +139,24 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     recent_locations_dialog(ui, studio);
     new_file_dialog(ui, studio);
     delete_file_dialog(ui, studio);
+    rename_file_dialog(ui, studio);
+    recovery_dialog(ui, studio);
     surround_dialog(ui, studio);
     diff_dialog(ui, studio);
     class_search_dialog(ui, studio);
     markdown_preview_dialog(ui, studio);
     settings_dialog(ui, studio);
+    keymap_dialog(ui, studio);
     clipboard_dialog(ui, studio);
     gradle_tasks_dialog(ui, studio);
     apk_analyzer_dialog(ui, studio);
     device_manager_dialog(ui, studio);
+    database_inspector_dialog(ui, studio);
+    profiler_dialog(ui, studio);
     wireless_pairing_dialog(ui, studio);
     avd_wizard_dialog(ui, studio);
     convert_dialog(ui, studio);
+    encoding_dialog(ui, studio);
     live_templates_dialog(ui, studio);
     blame_dialog(ui, studio);
     emoji_dialog(ui, studio);
@@ -156,6 +169,37 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     recent_files_dialog(ui, studio);
     find_in_files_dialog(ui, studio);
     new_project_dialog(ui, studio);
+    find_action_dialog(ui, studio);
+}
+
+/// Parse a keymap shortcut like "Ctrl+Shift+Z" into egui parts.
+fn parse_shortcut(text: &str) -> Option<(egui::Modifiers, egui::Key)> {
+    let mut modifiers = egui::Modifiers::NONE;
+    let mut key = None;
+    for part in text.split('+') {
+        let part = part.trim();
+        match part.to_lowercase().as_str() {
+            "ctrl" | "cmd" | "command" | "meta" => {
+                modifiers = modifiers.plus(egui::Modifiers::COMMAND)
+            }
+            "shift" => modifiers = modifiers.plus(egui::Modifiers::SHIFT),
+            "alt" | "option" => modifiers = modifiers.plus(egui::Modifiers::ALT),
+            "/" => key = Some(egui::Key::Slash),
+            other => key = Some(egui::Key::from_name(&other.to_uppercase())?),
+        }
+    }
+    Some((modifiers, key?))
+}
+
+/// Whether the rebindable `action` was pressed this frame (consuming the key).
+fn keymap_pressed(ctx: &egui::Context, studio: &Studio, action: &str) -> bool {
+    let Some(binding) = studio.keymap.binding(action) else {
+        return false;
+    };
+    let Some((modifiers, key)) = parse_shortcut(binding) else {
+        return false;
+    };
+    ctx.input_mut(|i| i.consume_key(modifiers, key))
 }
 
 fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -223,15 +267,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.open_symbol_search();
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
+    if keymap_pressed(&ctx, studio, "Save") {
         save(studio);
     }
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
-            egui::Key::N,
-        )
-    }) {
+    if keymap_pressed(&ctx, studio, "Go to File") {
         studio.open_goto_file();
     }
     if ctx.input_mut(|i| {
@@ -242,10 +281,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.open_find_in_files();
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+    if keymap_pressed(&ctx, studio, "Find") {
         studio.open_find();
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::R)) {
+    if keymap_pressed(&ctx, studio, "Replace") {
         studio.open_replace();
     }
     if ctx.input_mut(|i| {
@@ -267,12 +306,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.apply_line_operation(crate::studio::LineOperation::Sort);
     }
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
-            egui::Key::S,
-        )
-    }) {
+    if keymap_pressed(&ctx, studio, "Settings") {
         studio.open_settings();
     }
     if ctx.input_mut(|i| {
@@ -307,12 +341,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.open_surround();
     }
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
-            egui::Key::O,
-        )
-    }) {
+    if keymap_pressed(&ctx, studio, "Optimize Imports") {
         studio.optimize_imports_active();
     }
     // APK Analyzer: pick a package and list its entries.
@@ -428,10 +457,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.clipboard_open = true;
     }
     // File operations.
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Insert)) {
+    if keymap_pressed(&ctx, studio, "New File") {
         studio.open_new_file();
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Delete)) {
+    if keymap_pressed(&ctx, studio, "Delete File") {
         studio.open_delete_file();
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F12)) {
@@ -452,6 +481,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+    // Rename File (F2), distinct from Rename Symbol (Shift+F6).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2)) {
+        studio.open_rename_file();
+    }
     // Find Usages.
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::F7)) {
         if let Err(message) = studio.lsp_find_usages_at_caret() {
@@ -459,17 +492,12 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     }
     // Reformat Code.
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
-            egui::Key::L,
-        )
-    }) {
+    if keymap_pressed(&ctx, studio, "Format") {
         if let Err(message) = studio.lsp_format_active() {
             studio.banner = Some(Banner::Error(message));
         }
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
+    if keymap_pressed(&ctx, studio, "Go to Line") {
         studio.open_goto_line();
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
@@ -495,7 +523,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.delete_line();
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Slash)) {
+    if keymap_pressed(&ctx, studio, "Toggle Comment") {
         studio.toggle_comment();
     }
 
@@ -521,6 +549,24 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.undo();
             clear_widget_undo(ui, studio);
         }
+    }
+    // File-level undo is separate from text undo: this restores the last file
+    // deleted from disk, even after its tab is gone.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::Z,
+        )
+    }) {
+        if let Err(message) = studio.undo_file_delete() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    // Smart indent: plain Enter keeps the line's indentation and adds a level
+    // after an opening bracket. Shift+Enter still inserts a bare newline.
+    if editor_focused && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+    {
+        studio.smart_newline();
     }
     let move_up = ctx.input_mut(|i| {
         i.consume_key(
@@ -556,15 +602,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.nav_forward();
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
+    if keymap_pressed(&ctx, studio, "Close Tab") {
         studio.request_close_tab(studio.active_tab);
     }
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
-            egui::Key::T,
-        )
-    }) {
+    if keymap_pressed(&ctx, studio, "Reopen Tab") {
         if let Err(message) = studio.reopen_closed_tab() {
             studio.banner = Some(Banner::Error(message));
         }
@@ -581,7 +622,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F3)) {
         studio.find_step(true);
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)) {
+    if keymap_pressed(&ctx, studio, "Build") {
         if let Err(message) = studio.run_active() {
             studio.banner = Some(Banner::Error(message));
         }
@@ -695,6 +736,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.apk_analyzer_open = false;
         studio.wireless_open = false;
         studio.avd_wizard_open = false;
+        studio.encoding_open = false;
+        studio.encoding_error = None;
+        studio.terminal_palette = None;
+        studio.find_action_open = false;
     }
 }
 
@@ -777,6 +822,14 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     if ui.button("Recent Files…").clicked() {
                         studio.open_recent_files();
+                        ui.close();
+                    }
+                    if ui.button("Database Inspector…").clicked() {
+                        studio.open_database_inspector();
+                        ui.close();
+                    }
+                    if ui.button("Profiler…").clicked() {
+                        studio.open_profiler();
                         ui.close();
                     }
                     if studio.project.is_some() && ui.button("Close Project").clicked() {
@@ -1450,6 +1503,16 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                         {
                             studio.build_tab = BuildTab::Logcat;
                         }
+                        if ui
+                            .selectable_label(
+                                studio.build_tab == BuildTab::Debug,
+                                RichText::new("Debug").size(11.5),
+                            )
+                            .on_hover_text("Debugger: call stack, variables and stepping")
+                            .clicked()
+                        {
+                            studio.build_tab = BuildTab::Debug;
+                        }
                         ui.separator();
                         let (status, color) = match studio.run.as_ref() {
                             None => ("Ready".to_string(), MUTED),
@@ -1486,6 +1549,9 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                             },
                         };
                         ui.label(RichText::new(status).size(11.0).color(color));
+                        if studio.is_running() {
+                            ui.spinner();
+                        }
 
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
@@ -1500,6 +1566,11 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                 ui.checkbox(
                                     &mut studio.autoscroll,
                                     RichText::new("Follow").size(10.5),
+                                );
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut studio.build_filter)
+                                        .hint_text("Filter output")
+                                        .desired_width(150.0),
                                 );
                                 if ui
                                     .small_button("Gradle")
@@ -1552,6 +1623,10 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             }
             if studio.build_tab == BuildTab::Logcat {
                 logcat_view(ui, studio);
+                return;
+            }
+            if studio.build_tab == BuildTab::Debug {
+                debug_view(ui, studio);
                 return;
             }
 
@@ -1627,7 +1702,16 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     };
                     let total = run.log.len();
                     let skip = total.saturating_sub(2_000);
-                    let lines: Vec<String> = run.log.iter().skip(skip).cloned().collect();
+                    let needle = studio.build_filter.trim().to_lowercase();
+                    let lines: Vec<String> = run
+                        .log
+                        .iter()
+                        .skip(skip)
+                        .filter(|line| {
+                            needle.is_empty() || line.to_lowercase().contains(&needle)
+                        })
+                        .cloned()
+                        .collect();
                     let project = studio.project.clone();
                     let mut jump: Option<(PathBuf, usize)> = None;
                     for line in lines {
@@ -1679,14 +1763,23 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
     remember_build_height(ui, studio, &shown);
 }
 
-fn logcat_color(level: Option<crate::adb::LogLevel>) -> Color32 {
-    match level {
-        Some(crate::adb::LogLevel::Verbose) | None => MUTED,
-        Some(crate::adb::LogLevel::Debug) => Color32::from_rgb(0x7C, 0xA7, 0xE0),
-        Some(crate::adb::LogLevel::Info) => Color32::from_rgb(0x8F, 0xC9, 0x7E),
-        Some(crate::adb::LogLevel::Warn) => Color32::from_rgb(0xE0, 0x9A, 0x4A),
-        Some(crate::adb::LogLevel::Error) => ERROR,
-        Some(crate::adb::LogLevel::Fatal) => Color32::from_rgb(0xF2, 0x5B, 0x5B),
+/// Colour for one logcat line, by its parsed threadtime level.
+///
+/// Uses the same parser as the logcat filter model, so a line is coloured by
+/// exactly the level the filters see. Continuation lines (stack traces) have
+/// no level and stay muted.
+fn logcat_color(line: &str) -> Color32 {
+    use crate::logcatfilter::LogLevel;
+    if line.starts_with("--- process restarted") {
+        return WARNING;
+    }
+    match crate::logcatfilter::parse_threadtime(line).map(|record| record.level) {
+        Some(LogLevel::Verbose) | None => MUTED,
+        Some(LogLevel::Debug) => Color32::from_rgb(0x7C, 0xA7, 0xE0),
+        Some(LogLevel::Info) => Color32::from_rgb(0x8F, 0xC9, 0x7E),
+        Some(LogLevel::Warn) => Color32::from_rgb(0xE0, 0x9A, 0x4A),
+        Some(LogLevel::Error) => ERROR,
+        Some(LogLevel::Fatal) => Color32::from_rgb(0xF2, 0x5B, 0x5B),
     }
 }
 
@@ -1731,6 +1824,16 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 .hint_text("Filter")
                 .desired_width(170.0),
         );
+        ui.add(
+            egui::TextEdit::singleline(&mut studio.logcat_tag)
+                .hint_text("Tag")
+                .desired_width(80.0),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut studio.logcat_pid)
+                .hint_text("PID")
+                .desired_width(50.0),
+        );
         let level_combo = egui::ComboBox::from_id_salt("logcat-level")
             .selected_text(RichText::new(studio.logcat_level.label()).size(11.0))
             .width(78.0)
@@ -1744,8 +1847,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
         });
         ui.checkbox(&mut studio.autoscroll, RichText::new("Follow").size(10.5));
         if ui.small_button("Clear").clicked() {
-            studio.logcat_log.clear();
-            studio.logcat_error = None;
+            studio.clear_logcat();
         }
     });
 
@@ -1778,18 +1880,329 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 if !studio.logcat_visible(line) {
                     continue;
                 }
-                let level = crate::adb::LogLevel::of_line(line);
                 ui.add(
                     egui::Label::new(
                         RichText::new(line)
                             .monospace()
                             .size(11.0)
-                            .color(logcat_color(level)),
+                            .color(logcat_color(line)),
                     )
                     .wrap_mode(egui::TextWrapMode::Extend),
                 );
             }
         });
+}
+
+/// Debugger: session toolbar, call stack and variables of the selected frame.
+fn debug_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    use crate::debugger::SessionState;
+
+    let state = studio.debug.state;
+    let paused = studio.debug.is_paused();
+    let connected = matches!(
+        state,
+        SessionState::Attaching
+            | SessionState::WaitingForVm
+            | SessionState::Running
+            | SessionState::Paused
+            | SessionState::Suspended
+    );
+
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(paused, egui::Button::new(RichText::new("Step Over").size(11.0)))
+            .on_hover_text("Step over the current line")
+            .clicked()
+        {
+            studio.debug_step_over();
+        }
+        if ui
+            .add_enabled(paused, egui::Button::new(RichText::new("Step Into").size(11.0)))
+            .on_hover_text("Step into the next call")
+            .clicked()
+        {
+            studio.debug_step_into();
+        }
+        if ui
+            .add_enabled(paused, egui::Button::new(RichText::new("Step Out").size(11.0)))
+            .on_hover_text("Step out of the current method")
+            .clicked()
+        {
+            studio.debug_step_out();
+        }
+        if ui
+            .add_enabled(paused, egui::Button::new(RichText::new("Resume").size(11.0)))
+            .on_hover_text("Resume the paused thread")
+            .clicked()
+        {
+            studio.debug_resume();
+        }
+        if ui
+            .add_enabled(connected, egui::Button::new(RichText::new("Stop").size(11.0)))
+            .on_hover_text("End the debug session")
+            .clicked()
+        {
+            studio.debug_stop();
+        }
+        ui.separator();
+        let (label, color) = debug_state_label(state);
+        ui.label(RichText::new(label).size(11.0).strong().color(color));
+    });
+
+    if let Some(error) = studio.debug_error.clone() {
+        ui.label(RichText::new(error).size(11.0).color(ERROR));
+    }
+
+    ui.horizontal(|ui| {
+        let thread = studio
+            .debug
+            .paused_thread
+            .map(|id| format!("thread {id}"))
+            .unwrap_or_else(|| "no paused thread".to_string());
+        ui.label(RichText::new(thread).size(10.5).color(MUTED));
+        ui.separator();
+        ui.label(
+            RichText::new(format!(
+                "{} breakpoint(s)",
+                studio.debug.breakpoints.len()
+            ))
+            .size(10.5)
+            .color(MUTED),
+        );
+    });
+    ui.separator();
+
+    if !connected {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "No debugger attached. Launch the app, then press Debug in the toolbar.",
+            )
+            .size(11.0)
+            .color(MUTED),
+        );
+        return;
+    }
+
+    let frames = studio.debug.frames.clone();
+    let selected_frame = studio.debug.selected_frame;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Call Stack").size(11.0).strong().color(BRIGHT));
+        ui.label(
+            RichText::new(format!("{} frame(s)", frames.len()))
+                .size(10.5)
+                .color(MUTED),
+        );
+    });
+    let mut select = None;
+    egui::ScrollArea::vertical()
+        .id_salt("debug-frames")
+        .max_height(120.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if frames.is_empty() {
+                ui.label(
+                    RichText::new("No stack frames. Pause on a breakpoint.")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            }
+            for (index, frame) in frames.iter().enumerate() {
+                let label = match frame.line {
+                    Some(line) => format!("{} {}  ·  line {line}", frame.class, frame.method),
+                    None => format!("{} {}", frame.class, frame.method),
+                };
+                if ui
+                    .selectable_label(
+                        selected_frame == index,
+                        RichText::new(label).monospace().size(11.0),
+                    )
+                    .clicked()
+                {
+                    select = Some(index);
+                }
+            }
+        });
+    if let Some(index) = select {
+        studio.select_debug_frame(index);
+    }
+
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Variables").size(11.0).strong().color(BRIGHT));
+        if ui
+            .small_button("Refresh")
+            .on_hover_text("Request the locals of the selected frame")
+            .clicked()
+        {
+            studio.debug_refresh_locals();
+        }
+    });
+    let variables = studio.debug.variables.clone();
+    egui::ScrollArea::vertical()
+        .id_salt("debug-variables")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if variables.is_empty() {
+                ui.label(RichText::new("No variables loaded.").size(11.0).color(MUTED));
+            }
+            for variable in &variables {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&variable.name)
+                            .monospace()
+                            .size(11.0)
+                            .color(ACCENT),
+                    );
+                    ui.label(RichText::new("=").monospace().size(11.0).color(MUTED));
+                    ui.label(
+                        RichText::new(&variable.value)
+                            .monospace()
+                            .size(11.0)
+                            .color(TEXT),
+                    );
+                });
+            }
+        });
+
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Evaluate").size(11.0).strong().color(BRIGHT));
+        let width = (ui.available_width() - 90.0).max(80.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut studio.debug_expression)
+                .hint_text("expression")
+                .desired_width(width),
+        );
+        if ui.small_button("Evaluate").clicked() {
+            studio.debug_evaluate();
+        }
+    });
+    if let Some(result) = studio.debug.evaluation.clone() {
+        ui.label(
+            RichText::new(format!("= {result}"))
+                .monospace()
+                .size(11.0)
+                .color(RUN_GREEN),
+        );
+    }
+
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Watches").size(11.0).strong().color(BRIGHT));
+        if ui
+            .small_button("Add")
+            .on_hover_text("Add the expression above as a watch")
+            .clicked()
+        {
+            studio.debug_add_watch();
+        }
+        if ui
+            .small_button("Re-evaluate")
+            .on_hover_text("Evaluate every watch against the selected frame")
+            .clicked()
+        {
+            studio.debug_evaluate_watches();
+        }
+    });
+    let watches = studio.watches.clone();
+    let watch_results = studio.watch_results.clone();
+    let mut remove_watch = None;
+    if watches.is_empty() {
+        ui.label(RichText::new("No watches.").size(11.0).color(MUTED));
+    }
+    for (index, watch) in watches.iter().enumerate() {
+        ui.horizontal(|ui| {
+            if ui
+                .small_button("x")
+                .on_hover_text("Remove this watch")
+                .clicked()
+            {
+                remove_watch = Some(index);
+            }
+            ui.label(RichText::new(watch).monospace().size(11.0).color(ACCENT));
+            match watch_results.get(index).and_then(|result| result.as_ref()) {
+                Some(result) => {
+                    ui.label(RichText::new("=").monospace().size(11.0).color(MUTED));
+                    ui.label(RichText::new(result).monospace().size(11.0).color(TEXT));
+                }
+                None => {
+                    ui.label(RichText::new("not evaluated").size(10.5).color(MUTED));
+                }
+            }
+        });
+    }
+    if let Some(index) = remove_watch {
+        studio.debug_remove_watch(index);
+    }
+
+    ui.separator();
+    ui.label(RichText::new("Memory").size(11.0).strong().color(BRIGHT));
+    let memory = studio.debug_memory_info();
+    egui::Grid::new("debug-memory")
+        .num_columns(2)
+        .spacing([16.0, 2.0])
+        .show(ui, |ui| {
+            ui.label(RichText::new("Process").size(10.5).color(MUTED));
+            ui.label(
+                RichText::new(
+                    memory
+                        .process_id
+                        .map(|pid| pid.to_string())
+                        .unwrap_or_else(|| "not attached".to_string()),
+                )
+                .monospace()
+                .size(10.5),
+            );
+            ui.end_row();
+            ui.label(RichText::new("Thread").size(10.5).color(MUTED));
+            ui.label(
+                RichText::new(
+                    memory
+                        .thread_id
+                        .map(|id| id.to_string())
+                        .unwrap_or_else(|| "-".to_string()),
+                )
+                .monospace()
+                .size(10.5),
+            );
+            ui.end_row();
+            ui.label(RichText::new("Frames").size(10.5).color(MUTED));
+            ui.label(
+                RichText::new(if memory.frame_count == 0 {
+                    "0".to_string()
+                } else {
+                    format!("{} (selected #{})", memory.frame_count, memory.selected_frame)
+                })
+                .monospace()
+                .size(10.5),
+            );
+            ui.end_row();
+            ui.label(RichText::new("Variables").size(10.5).color(MUTED));
+            ui.label(
+                RichText::new(memory.variable_count.to_string())
+                    .monospace()
+                    .size(10.5),
+            );
+            ui.end_row();
+        });
+}
+
+/// Short label and colour for one debugger session state.
+fn debug_state_label(state: crate::debugger::SessionState) -> (&'static str, Color32) {
+    use crate::debugger::SessionState;
+    match state {
+        SessionState::Disconnected => ("Disconnected", MUTED),
+        SessionState::Attaching => ("Attaching…", WARNING),
+        SessionState::WaitingForVm => ("Waiting for VM…", WARNING),
+        SessionState::Running => ("Running", RUN_GREEN),
+        SessionState::Paused => ("Paused", ACCENT),
+        SessionState::Suspended => ("Suspended", ACCENT),
+        SessionState::Stopping => ("Stopping…", WARNING),
+        SessionState::Stopped => ("Stopped", MUTED),
+        SessionState::Failed => ("Failed", ERROR),
+    }
 }
 
 /// Compile errors located in the build log, deduplicated by file and line.
@@ -2001,9 +2414,23 @@ fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
             }
         });
     ui.horizontal(|ui| {
+        let input_id = ui.make_persistent_id("terminal-input");
+        // The command palette shortcut works while the command line has focus.
+        let focused = ui.memory(|m| m.has_focus(input_id)) || studio.terminal_focus;
+        if focused
+            && ui.input_mut(|i| {
+                i.consume_key(
+                    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+                    egui::Key::A,
+                )
+            })
+        {
+            toggle_terminal_palette(studio);
+        }
+        let palette_open = studio.terminal_palette.is_some();
         let response = ui.add(
             egui::TextEdit::singleline(&mut studio.terminal_input)
-                .id(ui.make_persistent_id("terminal-input"))
+                .id(input_id)
                 .desired_width(ui.available_width() - 64.0)
                 .hint_text("Command"),
         );
@@ -2011,7 +2438,8 @@ fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
             response.request_focus();
             studio.terminal_focus = false;
         }
-        if response.has_focus() {
+        // The palette owns Up/Down/Enter while it is open.
+        if response.has_focus() && !palette_open {
             if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
                 let recalled = studio.terminal_history.previous().map(str::to_string);
                 if let Some(entry) = recalled {
@@ -2023,13 +2451,277 @@ fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 studio.terminal_input = recalled.unwrap_or_default();
             }
         }
-        let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let enter = response.has_focus()
+            && !palette_open
+            && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui.button("Run").clicked() || enter {
             if let Err(message) = studio.send_terminal_line() {
                 studio.banner = Some(Banner::Error(message));
             }
         }
     });
+    if studio.terminal_palette.is_some() {
+        terminal_palette_popup(ui, studio);
+    }
+}
+
+/// Ctrl+Shift+A over the terminal: open the history palette, or close it.
+fn toggle_terminal_palette(studio: &mut Studio) {
+    if studio.terminal_palette.is_some() {
+        studio.terminal_palette = None;
+        studio.terminal_focus = true;
+        return;
+    }
+    // The terminal owns the shortcut while focused; never stack both popups.
+    studio.find_action_open = false;
+    let history = studio.terminal_history.entries().to_vec();
+    let mut palette = crate::commandpalette::CommandPalette::new();
+    palette.set_commands(
+        history
+            .iter()
+            .map(|command| crate::commandpalette::Command {
+                id: command.clone(),
+                label: command.clone(),
+            })
+            .collect(),
+    );
+    // Seed recency newest-first, matching the history order.
+    for command in history.iter().rev() {
+        palette.record_use(command);
+    }
+    studio.terminal_palette = Some(palette);
+    studio.terminal_palette_query.clear();
+}
+
+/// The command palette popup: fuzzy list of past terminal commands.
+fn terminal_palette_popup(ui: &mut egui::Ui, studio: &mut Studio) {
+    let Some(mut palette) = studio.terminal_palette.take() else {
+        return;
+    };
+    let mut close = false;
+    let mut accepted: Option<String> = None;
+    egui::Window::new("Terminal Commands")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(10)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.set_width(420.0);
+            // Consume navigation before the text field sees the events.
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+                palette.step(1);
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+                palette.step(-1);
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                accepted = palette.selected().map(|command| command.id.clone());
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                close = true;
+            }
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut studio.terminal_palette_query)
+                    .hint_text("Search command history")
+                    .desired_width(f32::INFINITY),
+            );
+            response.request_focus();
+            palette.set_query(&studio.terminal_palette_query);
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .max_height(220.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let visible: Vec<crate::commandpalette::Command> =
+                        palette.visible().into_iter().cloned().collect();
+                    if visible.is_empty() {
+                        ui.label(
+                            RichText::new("No matching commands").size(11.0).color(MUTED),
+                        );
+                    }
+                    let selected = palette.selected().map(|command| command.id.clone());
+                    for command in visible {
+                        let is_selected = selected.as_deref() == Some(command.id.as_str());
+                        let highlights =
+                            crate::commandpalette::CommandPalette::highlight_indices(
+                                &command.label,
+                                &studio.terminal_palette_query,
+                            );
+                        let galley = command_galley(ui, &command.label, &highlights);
+                        if ui.selectable_label(is_selected, galley).clicked() {
+                            accepted = Some(command.id.clone());
+                        }
+                    }
+                });
+        });
+    if let Some(id) = accepted {
+        palette.record_use(&id);
+        studio.terminal_input = id;
+        close = true;
+    }
+    if close {
+        studio.terminal_palette = None;
+        studio.terminal_focus = true;
+    } else {
+        studio.terminal_palette = Some(palette);
+    }
+}
+
+/// Lay out a command label, accenting the characters the fuzzy query matched.
+fn command_galley(
+    ui: &egui::Ui,
+    label: &str,
+    highlights: &[usize],
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    for (index, ch) in label.chars().enumerate() {
+        let highlighted = highlights.contains(&index);
+        job.append(
+            &ch.to_string(),
+            0.0,
+            egui::TextFormat {
+                font_id: FontId::proportional(12.0),
+                color: if highlighted { ACCENT } else { TEXT },
+                underline: if highlighted {
+                    Stroke::new(1.0, ACCENT)
+                } else {
+                    Stroke::NONE
+                },
+                ..Default::default()
+            },
+        );
+    }
+    ui.ctx().fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+/// Ctrl+Shift+A: toggle Find Action.
+///
+/// Runs late in the frame on purpose: the terminal's command line consumes the
+/// same shortcut earlier while it has focus, which keeps the terminal palette
+/// the winner there.
+fn find_action_shortcut(ui: &mut egui::Ui, studio: &mut Studio) {
+    let pressed = ui.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::A,
+        )
+    });
+    if !pressed {
+        return;
+    }
+    // The terminal palette is part of the terminal workflow: close it first.
+    if studio.terminal_palette.is_some() {
+        studio.terminal_palette = None;
+        studio.terminal_focus = true;
+        return;
+    }
+    if studio.find_action_open {
+        studio.find_action_open = false;
+        return;
+    }
+    studio.find_action_open = true;
+    studio.find_action_query.clear();
+    // Reuse the palette so recency from earlier opens survives.
+    studio.find_action_palette.set_commands(studio.find_action_commands());
+    studio.find_action_palette.set_query("");
+}
+
+/// Find Action popup: every executable IDE action, fuzzy-searchable.
+fn find_action_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.find_action_open {
+        return;
+    }
+    let mut palette = std::mem::take(&mut studio.find_action_palette);
+    let mut close = false;
+    let mut accepted: Option<String> = None;
+    egui::Window::new("Find Action")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(10)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.set_width(460.0);
+            // Consume navigation before the text field sees the events.
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+                palette.step(1);
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+                palette.step(-1);
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                accepted = palette.selected().map(|command| command.id.clone());
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                close = true;
+            }
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut studio.find_action_query)
+                    .hint_text("Search actions")
+                    .desired_width(f32::INFINITY),
+            );
+            response.request_focus();
+            palette.set_commands(studio.find_action_commands());
+            // Only re-filter on change: set_query resets the selection.
+            if palette.query() != studio.find_action_query {
+                palette.set_query(&studio.find_action_query);
+            }
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let visible: Vec<crate::commandpalette::Command> =
+                        palette.visible().into_iter().cloned().collect();
+                    if visible.is_empty() {
+                        ui.label(
+                            RichText::new("No matching actions").size(11.0).color(MUTED),
+                        );
+                    }
+                    let selected = palette.selected().map(|command| command.id.clone());
+                    for command in visible {
+                        let is_selected = selected.as_deref() == Some(command.id.as_str());
+                        let highlights =
+                            crate::commandpalette::CommandPalette::highlight_indices(
+                                &command.label,
+                                &studio.find_action_query,
+                            );
+                        let galley = command_galley(ui, &command.label, &highlights);
+                        if ui.selectable_label(is_selected, galley).clicked() {
+                            accepted = Some(command.id.clone());
+                        }
+                    }
+                });
+        });
+    if let Some(id) = accepted {
+        palette.record_use(&id);
+        studio.find_action_open = false;
+        match studio.run_find_action(&id) {
+            crate::studio::FindActionOutcome::PickProject => {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    studio.request_project(&dir);
+                }
+            }
+            crate::studio::FindActionOutcome::Done
+            | crate::studio::FindActionOutcome::Unknown => {}
+        }
+    } else if close {
+        studio.find_action_open = false;
+    }
+    studio.find_action_palette = palette;
 }
 
 /// Device File Explorer: browse the selected device and pull files open.
@@ -2376,6 +3068,7 @@ fn remember_build_height(ui: &egui::Ui, studio: &mut Studio, shown: &egui::Inner
 }
 
 fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
+    let mut encoding_clicked = false;
     egui::Panel::bottom("status")
         .exact_size(24.0)
         .frame(
@@ -2456,11 +3149,17 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     if let Some(doc) = studio.doc() {
                         let facts = crate::filefacts::detect(&doc.text);
-                        ui.label(
-                            RichText::new(crate::encoding::label(doc.encoding))
-                                .size(10.5)
-                                .color(MUTED),
+                        let encoding = ui.add(
+                            egui::Label::new(
+                                RichText::new(crate::encoding::label(doc.encoding))
+                                    .size(10.5)
+                                    .color(MUTED),
+                            )
+                            .sense(egui::Sense::click()),
                         );
+                        if encoding.on_hover_text("Change file encoding").clicked() {
+                            encoding_clicked = true;
+                        }
                         ui.label(
                             RichText::new(format!("{}: {}", facts.indent, facts.indent_size))
                                 .size(10.5)
@@ -2479,6 +3178,10 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
             });
         });
+    if encoding_clicked {
+        studio.encoding_open = true;
+        studio.encoding_error = None;
+    }
 }
 
 fn editor_area(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -3224,8 +3927,25 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
             .unwrap_or(1);
         lines.to_string().len().max(2)
     };
-    let gutter_width = 14.0 + digits as f32 * 7.5 + 12.0;
     let active_path = studio.doc().map(|doc| doc.path.clone()).unwrap_or_default();
+    let extension = studio.doc().map(|d| d.extension()).unwrap_or_default();
+    // Foldable regions for the active file. Folds are display-only: the
+    // buffer text is never rewritten while a region is collapsed.
+    let fold_regions: Vec<crate::foldregions::FoldRegion> = studio
+        .doc()
+        .map(|doc| crate::foldregions::regions(&doc.text, &extension))
+        .unwrap_or_default();
+    let fold_view: Option<crate::studio::FoldedDisplay> = studio
+        .doc()
+        .filter(|doc| !doc.folded.is_empty())
+        .map(|doc| crate::studio::folded_display(&doc.text, &doc.folded, &fold_regions));
+    let folding = fold_view.as_ref().map(|view| view.is_folded()).unwrap_or(false);
+    let gutter_width = if studio.editor_settings.show_line_numbers {
+        14.0 + digits as f32 * 7.5 + 12.0 + if fold_regions.is_empty() { 0.0 } else { 10.0 }
+    } else {
+        // With numbers hidden only the breakpoint/colour markers remain.
+        24.0
+    };
 
     // Diagnostic ranges as char offsets, for underlines under the text. LSP
     // columns are UTF-16 units, so they go through offset_at like everything
@@ -3262,6 +3982,12 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
         .map(|doc| studio.breakpoints_for(&doc.path))
         .unwrap_or_default();
 
+    // Numbered bookmarks for the active file, drawn in the same gutter.
+    let bookmark_lines: Vec<(u8, usize)> = studio
+        .doc()
+        .map(|doc| studio.bookmarks_for(&doc.path))
+        .unwrap_or_default();
+
     egui::ScrollArea::both()
         .auto_shrink([false, false])
         // One scroll state per tab, so switching tabs returns to the same place.
@@ -3282,8 +4008,20 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                         count.max(1)
                     })
                     .unwrap_or(1);
+                // Rows shown by the gutter and the editor: one per DISPLAY
+                // line, so a folded region takes a single placeholder row.
+                // Each entry is the ORIGINAL 1-based line it stands for.
+                let visible_lines: Vec<usize> = if folding {
+                    fold_view
+                        .as_ref()
+                        .map(|view| view.line_map.clone())
+                        .unwrap_or_default()
+                } else {
+                    (1..=line_count).collect()
+                };
+                let display_count = visible_lines.len().max(1);
                 ui.allocate_ui_with_layout(
-                    egui::vec2(gutter_width, row_height * line_count as f32),
+                    egui::vec2(gutter_width, row_height * display_count as f32),
                     egui::Layout::top_down(egui::Align::RIGHT),
                     |ui| {
                         let diagnostic_lines: std::collections::HashMap<
@@ -3323,7 +4061,19 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                 })
                                 .unwrap_or_default();
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        for line in 1..=line_count {
+                        for (row, &line) in visible_lines.iter().enumerate() {
+                            // A placeholder stands for a folded block; it
+                            // shares the opening line's number and shows no
+                            // per-line markers.
+                            let placeholder = folding
+                                && fold_view
+                                    .as_ref()
+                                    .map(|view| {
+                                        view.placeholders
+                                            .iter()
+                                            .any(|&(index, _, _)| index == row)
+                                    })
+                                    .unwrap_or(false);
                             let color = diagnostic_lines
                                 .get(&(line - 1))
                                 .map(|severity| match severity {
@@ -3335,10 +4085,20 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .unwrap_or(GUTTER);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                if let Some(swatch) = color_swatches.get(&(line - 1)) {
-                                    ui.label(RichText::new("  ").background_color(*swatch));
+                                if !placeholder {
+                                    if let Some(swatch) = color_swatches.get(&(line - 1)) {
+                                        ui.label(RichText::new("  ").background_color(*swatch));
+                                    }
                                 }
-                                let has_breakpoint = breakpoints.contains(&line);
+                                let has_breakpoint = !placeholder && breakpoints.contains(&line);
+                                let bookmark = if placeholder {
+                                    None
+                                } else {
+                                    bookmark_lines
+                                        .iter()
+                                        .find(|(_, bookmark_line)| *bookmark_line == line)
+                                        .map(|(slot, _)| *slot)
+                                };
                                 let (dot, response) = ui.allocate_exact_size(
                                     egui::vec2(10.0, row_height),
                                     egui::Sense::click(),
@@ -3346,15 +4106,70 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                 if has_breakpoint {
                                     ui.painter().circle_filled(dot.center(), 4.0, ERROR);
                                 }
-                                if response.clicked() {
+                                if let Some(slot) = bookmark {
+                                    // A thin accent bar marks a numbered bookmark;
+                                    // the slot number is in the hover text.
+                                    ui.painter().rect_filled(
+                                        egui::Rect::from_min_size(
+                                            dot.left_top(),
+                                            egui::vec2(2.0, dot.height()),
+                                        ),
+                                        0.0,
+                                        ACCENT,
+                                    );
+                                    response
+                                        .clone()
+                                        .on_hover_text(format!("Bookmark {slot}"));
+                                }
+                                if response.clicked() && !placeholder {
                                     studio.toggle_breakpoint_at_line(line);
                                 }
-                                ui.label(
-                                    RichText::new(line.to_string())
-                                        .monospace()
-                                        .size(editor_font)
-                                        .color(color),
+                                // Fold marker at the region's opening line:
+                                // "-" expanded, "+" collapsed (ASCII: the
+                                // bundled fonts have no triangle glyphs).
+                                // Clicking toggles.
+                                let region = if placeholder {
+                                    None
+                                } else {
+                                    fold_regions.iter().find(|r| r.start_line == line)
+                                };
+                                let (marker, marker_response) = ui.allocate_exact_size(
+                                    egui::vec2(10.0, row_height),
+                                    egui::Sense::click(),
                                 );
+                                if let Some(region) = region {
+                                    let collapsed = fold_view
+                                        .as_ref()
+                                        .map(|view| {
+                                            view.folds
+                                                .iter()
+                                                .any(|&(start, _)| start == region.start_line)
+                                        })
+                                        .unwrap_or(false);
+                                    ui.painter().text(
+                                        marker.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        if collapsed { "+" } else { "-" },
+                                        FontId::proportional(10.0),
+                                        MUTED,
+                                    );
+                                    let hover = if collapsed {
+                                        "Expand region"
+                                    } else {
+                                        "Collapse region"
+                                    };
+                                    if marker_response.on_hover_text(hover).clicked() {
+                                        studio.toggle_fold(region.start_line, region.end_line);
+                                    }
+                                }
+                                if studio.editor_settings.show_line_numbers {
+                                    ui.label(
+                                        RichText::new(line.to_string())
+                                            .monospace()
+                                            .size(editor_font)
+                                            .color(if bookmark.is_some() { ACCENT } else { color }),
+                                    );
+                                }
                             });
                         }
                     },
@@ -3362,7 +4177,23 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
 
                 ui.add_space(6.0);
 
-                let extension = studio.doc().map(|d| d.extension()).unwrap_or_default();
+                // Current-line tint, painted before the text so it stays
+                // behind it. Row height is fixed, so the caret's line maps to
+                // a rect directly; with soft wrap a logical line can span
+                // several rows, so the tint is only drawn unwrapped.
+                if studio.editor_settings.highlight_current_line && !soft_wrap && !folding {
+                    let line = studio.cursor.0.max(1);
+                    let width = ui.available_width().min(ui.clip_rect().width());
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(
+                            ui.cursor().left(),
+                            ui.cursor().top() + (line - 1) as f32 * row_height,
+                        ),
+                        egui::vec2(width, row_height),
+                    );
+                    ui.painter().rect_filled(rect, 0.0, CURRENT_LINE);
+                }
+
                 let mut layouter =
                     |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _wrap: f32| {
                         let job = crate::highlight::layout(buffer.as_str(), &extension, font.clone());
@@ -3371,22 +4202,51 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
 
                 let mut ctrl_click: Option<usize> = None;
                 let (editor_id, buffer_path, buffer_name, cursor_now, _caret_range) = {
-                    let doc = studio.doc_mut().unwrap();
+                    let Some(doc) = studio.doc_mut() else {
+                        ui.add_sized(
+                            ui.available_size(),
+                            egui::Label::new("Open a file to begin editing"),
+                        );
+                        return;
+                    };
                     let buffer_name = doc.file_name();
                     let buffer_path = doc.path.clone();
                     let editor_id = egui::Id::unique(("code-editor", &buffer_path));
-                    let output = egui::TextEdit::multiline(&mut doc.text)
-                        .id(editor_id)
-                        .code_editor()
-                        .frame(egui::Frame::NONE)
-                        .desired_width(if soft_wrap {
-                            ui.available_width()
-                        } else {
-                            f32::INFINITY
-                        })
-                        .desired_rows(line_count)
-                        .layouter(&mut layouter)
-                        .show(ui);
+                    // While folded the widget shows the folded display text
+                    // and is read-only. It gets its own id so the editable
+                    // widget keeps its caret state until the folds expand.
+                    let mut display_text = fold_view
+                        .as_ref()
+                        .map(|view| view.text.clone())
+                        .unwrap_or_default();
+                    let output = if folding {
+                        egui::TextEdit::multiline(&mut display_text)
+                            .id(egui::Id::unique(("code-editor-folded", &buffer_path)))
+                            .code_editor()
+                            .frame(egui::Frame::NONE)
+                            .desired_width(if soft_wrap {
+                                ui.available_width()
+                            } else {
+                                f32::INFINITY
+                            })
+                            .desired_rows(display_count)
+                            .layouter(&mut layouter)
+                            .interactive(false)
+                            .show(ui)
+                    } else {
+                        egui::TextEdit::multiline(&mut doc.text)
+                            .id(editor_id)
+                            .code_editor()
+                            .frame(egui::Frame::NONE)
+                            .desired_width(if soft_wrap {
+                                ui.available_width()
+                            } else {
+                                f32::INFINITY
+                            })
+                            .desired_rows(display_count)
+                            .layouter(&mut layouter)
+                            .show(ui)
+                    };
 
                     output.response.response.widget_info(|| {
                         egui::WidgetInfo::labeled(
@@ -3396,35 +4256,45 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                         )
                     });
 
-                    for (start, end, severity) in &squiggles {
-                        paint_underline(
-                            ui,
-                            &output.galley,
-                            output.galley_pos,
-                            *start,
-                            *end,
-                            *severity,
-                        );
-                    }
-                    for mark in &bracket_marks {
-                        paint_underline(
-                            ui,
-                            &output.galley,
-                            output.galley_pos,
-                            *mark,
-                            *mark + 1,
-                            crate::lsp::Severity::Info,
-                        );
+                    if !folding {
+                        for (start, end, severity) in &squiggles {
+                            paint_underline(
+                                ui,
+                                &output.galley,
+                                output.galley_pos,
+                                *start,
+                                *end,
+                                *severity,
+                            );
+                        }
+                        for mark in &bracket_marks {
+                            paint_underline(
+                                ui,
+                                &output.galley,
+                                output.galley_pos,
+                                *mark,
+                                *mark + 1,
+                                crate::lsp::Severity::Info,
+                            );
+                        }
                     }
 
                     let max = doc.text.chars().count();
-                    let caret_range = output.cursor_range.map(|range| {
-                        (
-                            range.primary.index.0.min(max),
-                            range.secondary.index.0.min(max),
-                        )
-                    });
-                    if output.response.clicked()
+                    // Offsets from the folded widget are display offsets, so
+                    // they are only trusted against the real buffer when
+                    // nothing is folded.
+                    let caret_range = if folding {
+                        None
+                    } else {
+                        output.cursor_range.map(|range| {
+                            (
+                                range.primary.index.0.min(max),
+                                range.secondary.index.0.min(max),
+                            )
+                        })
+                    };
+                    if !folding
+                        && output.response.clicked()
                         && ui.input(|i| i.modifiers.command)
                     {
                         if let Some((primary, _)) = caret_range {
@@ -3438,19 +4308,21 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                         (line, column)
                     });
 
-                    // The widget already wrote its edit into `text`; diff it
-                    // against the last recorded revision so this tab's history
-                    // gets exactly one entry (or a coalesced typing run).
-                    let before = doc.caret_state();
-                    let after = caret_range
-                        .map(|(primary, secondary)| Caret {
-                            primary,
-                            secondary,
-                        })
-                        .unwrap_or(before);
-                    doc.record_typed_change(before, after);
-                    if let Some((primary, secondary)) = caret_range {
-                        doc.set_caret(primary, secondary);
+                    if !folding {
+                        // The widget already wrote its edit into `text`; diff it
+                        // against the last recorded revision so this tab's history
+                        // gets exactly one entry (or a coalesced typing run).
+                        let before = doc.caret_state();
+                        let after = caret_range
+                            .map(|(primary, secondary)| Caret {
+                                primary,
+                                secondary,
+                            })
+                            .unwrap_or(before);
+                        doc.record_typed_change(before, after);
+                        if let Some((primary, secondary)) = caret_range {
+                            doc.set_caret(primary, secondary);
+                        }
                     }
                     (editor_id, buffer_path, buffer_name, cursor_now, caret_range)
                 };
@@ -3469,60 +4341,62 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                     studio.cursor = position;
                 }
 
-                // Precedence: an explicit find hit or build-error link wins,
-                // then the caret/selection remembered for this tab (tab switch,
-                // Back/Forward or undo), then the widget's own state.
-                let text = studio.doc().map(|d| d.text.clone()).unwrap_or_default();
-                let goto_offset = studio
-                    .goto
-                    .as_ref()
-                    .filter(|(path, _)| path == &buffer_path)
-                    .map(|(_, line)| offset_of(&text, *line, 1));
-                let find_offset = studio
-                    .caret
-                    .as_ref()
-                    .filter(|(path, _)| path == &buffer_path)
-                    .map(|(_, offset)| *offset);
-                let restore = studio
-                    .restore_editor
-                    .as_ref()
-                    .filter(|(path, _, _)| path == &buffer_path)
-                    .map(|(_, primary, secondary)| (*primary, *secondary));
-                let target = find_offset
-                    .map(|offset| (offset, offset))
-                    .or_else(|| goto_offset.map(|offset| (offset, offset)))
-                    .or(restore);
-                if let Some((primary, secondary)) = target {
-                    let max = text.chars().count();
-                    let primary = primary.min(max);
-                    let secondary = secondary.min(max);
-                    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), editor_id)
-                        .unwrap_or_default();
-                    state.cursor.set_char_range(Some(egui::text::CCursorRange {
-                        primary: egui::text::CCursor::new(primary),
-                        secondary: egui::text::CCursor::new(secondary),
-                        h_pos: None,
-                    }));
-                    state.store(ui.ctx(), editor_id);
-                    if let Some(doc) = studio.doc_mut() {
-                        doc.set_caret(primary, secondary);
+                if !folding {
+                    // Precedence: an explicit find hit or build-error link wins,
+                    // then the caret/selection remembered for this tab (tab switch,
+                    // Back/Forward or undo), then the widget's own state.
+                    let text = studio.doc().map(|d| d.text.clone()).unwrap_or_default();
+                    let goto_offset = studio
+                        .goto
+                        .as_ref()
+                        .filter(|(path, _)| path == &buffer_path)
+                        .map(|(_, line)| offset_of(&text, *line, 1));
+                    let find_offset = studio
+                        .caret
+                        .as_ref()
+                        .filter(|(path, _)| path == &buffer_path)
+                        .map(|(_, offset)| *offset);
+                    let restore = studio
+                        .restore_editor
+                        .as_ref()
+                        .filter(|(path, _, _)| path == &buffer_path)
+                        .map(|(_, primary, secondary)| (*primary, *secondary));
+                    let target = find_offset
+                        .map(|offset| (offset, offset))
+                        .or_else(|| goto_offset.map(|offset| (offset, offset)))
+                        .or(restore);
+                    if let Some((primary, secondary)) = target {
+                        let max = text.chars().count();
+                        let primary = primary.min(max);
+                        let secondary = secondary.min(max);
+                        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), editor_id)
+                            .unwrap_or_default();
+                        state.cursor.set_char_range(Some(egui::text::CCursorRange {
+                            primary: egui::text::CCursor::new(primary),
+                            secondary: egui::text::CCursor::new(secondary),
+                            h_pos: None,
+                        }));
+                        state.store(ui.ctx(), editor_id);
+                        if let Some(doc) = studio.doc_mut() {
+                            doc.set_caret(primary, secondary);
+                        }
+                        ui.memory_mut(|m| m.request_focus(editor_id));
+                        studio.cursor = line_col_at(&text, primary);
                     }
-                    ui.memory_mut(|m| m.request_focus(editor_id));
-                    studio.cursor = line_col_at(&text, primary);
-                }
-                if studio.caret.as_ref().map(|(p, _)| p == &buffer_path).unwrap_or(false) {
-                    studio.caret = None;
-                }
-                if studio.goto.as_ref().map(|(p, _)| p == &buffer_path).unwrap_or(false) {
-                    studio.goto = None;
-                }
-                if studio
-                    .restore_editor
-                    .as_ref()
-                    .map(|(p, _, _)| p == &buffer_path)
-                    .unwrap_or(false)
-                {
-                    studio.restore_editor = None;
+                    if studio.caret.as_ref().map(|(p, _)| p == &buffer_path).unwrap_or(false) {
+                        studio.caret = None;
+                    }
+                    if studio.goto.as_ref().map(|(p, _)| p == &buffer_path).unwrap_or(false) {
+                        studio.goto = None;
+                    }
+                    if studio
+                        .restore_editor
+                        .as_ref()
+                        .map(|(p, _, _)| p == &buffer_path)
+                        .unwrap_or(false)
+                    {
+                        studio.restore_editor = None;
+                    }
                 }
             });
         });
@@ -4201,7 +5075,9 @@ fn delete_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.label(
-                RichText::new(format!("Delete {name}? This cannot be undone."))
+                RichText::new(format!(
+                    "Delete {name}? You can undo this with Ctrl+Alt+Z until the app closes."
+                ))
                     .size(11.5)
                     .color(TEXT),
             );
@@ -4220,6 +5096,456 @@ fn delete_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     } else if close {
         studio.delete_file_open = false;
+    }
+}
+
+/// Rename File (F2): the new path is project-relative and validated by
+/// `fileops`, so it can never escape or overwrite the project.
+fn rename_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.rename_file_open {
+        return;
+    }
+    let mut rename = false;
+    let mut close = false;
+    egui::Window::new("Rename File")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(420.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("New path relative to the project root")
+                    .size(10.5)
+                    .color(MUTED),
+            );
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut studio.rename_file_query)
+                    .id(ui.make_persistent_id("rename-file-field"))
+                    .desired_width(f32::INFINITY),
+            );
+            if studio.rename_file_focus {
+                response.request_focus();
+                studio.rename_file_focus = false;
+            }
+            let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if ui.button("Rename").clicked() || enter {
+                    rename = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if rename {
+        let query = studio.rename_file_query.clone();
+        if let Err(message) = studio.rename_active_file(&query) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.rename_file_open = false;
+    }
+}
+
+/// Offers unsaved buffers recovered after an unclean exit.
+fn recovery_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.recovery_open {
+        return;
+    }
+    let mut restore = false;
+    let mut discard = false;
+    let mut later = false;
+    egui::Window::new("Recover Files")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(420.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Rust Studio closed unexpectedly. These files had unsaved changes:")
+                    .size(11.5)
+                    .color(TEXT),
+            );
+            ui.add_space(4.0);
+            for buffer in &studio.recovery_pending {
+                ui.monospace(
+                    RichText::new(buffer.path.display().to_string())
+                        .size(10.5)
+                        .color(MUTED),
+                );
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button("Restore").clicked() {
+                    restore = true;
+                }
+                if ui.button("Discard").clicked() {
+                    discard = true;
+                }
+                if ui.button("Later").clicked() {
+                    later = true;
+                }
+            });
+        });
+    if restore {
+        studio.restore_recovered();
+    } else if discard {
+        studio.discard_recovered();
+    } else if later {
+        // Hidden, not forgotten: Find Action can bring it back.
+        studio.recovery_open = false;
+    }
+}
+
+/// Database Inspector: browse SQLite tables read from a debuggable app.
+fn database_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.database_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Database Inspector")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(760.0)
+        .default_height(480.0)
+        .open(&mut open)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Package").size(11.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.database_package)
+                        .hint_text("com.example.app")
+                        .desired_width(180.0),
+                );
+                ui.label(RichText::new("DB").size(11.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.database_file)
+                        .hint_text("app.db")
+                        .desired_width(120.0),
+                );
+                if ui
+                    .add_enabled(!studio.database_loading, egui::Button::new("Load"))
+                    .clicked()
+                {
+                    studio.load_app_database();
+                }
+                if studio.database_loading {
+                    ui.spinner();
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "Reads /data/data/<package>/databases/<file> through run-as; the app must be debuggable.",
+                )
+                .size(10.0)
+                .color(MUTED),
+            );
+            if let Some(error) = &studio.database_error {
+                ui.label(RichText::new(error).size(10.5).color(ERROR));
+            }
+            ui.separator();
+            if studio.database_tables.is_empty() {
+                ui.label(RichText::new("No tables loaded").size(11.0).color(MUTED));
+                return;
+            }
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(190.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("db-tables")
+                        .max_height(360.0)
+                        .show(ui, |ui| {
+                            for (index, table) in studio.database_tables.iter().enumerate() {
+                                let label = format!("{} ({})", table.name, table.rows.len());
+                                if ui
+                                    .selectable_label(index == studio.database_selected, label)
+                                    .clicked()
+                                {
+                                    studio.database_selected = index;
+                                }
+                            }
+                        });
+                });
+                ui.separator();
+                let Some(table) = studio.database_tables.get(studio.database_selected) else {
+                    return;
+                };
+                egui::ScrollArea::both()
+                    .id_salt("db-rows")
+                    .max_height(360.0)
+                    .show(ui, |ui| {
+                        egui::Grid::new("db-grid").striped(true).show(ui, |ui| {
+                            for column in &table.columns {
+                                ui.label(RichText::new(&column.name).strong().size(10.5));
+                            }
+                            ui.end_row();
+                            for row in table.rows.iter().take(500) {
+                                for value in row {
+                                    ui.label(
+                                        RichText::new(sql_value_display(value))
+                                            .monospace()
+                                            .size(10.0),
+                                    );
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+            });
+        });
+    if !open {
+        studio.database_open = false;
+    }
+}
+
+fn sql_value_display(value: &crate::sqlitefile::Value) -> String {
+    match value {
+        crate::sqlitefile::Value::Null => "NULL".to_string(),
+        crate::sqlitefile::Value::Integer(number) => number.to_string(),
+        crate::sqlitefile::Value::Real(number) => number.to_string(),
+        crate::sqlitefile::Value::Text(text) => text.clone(),
+        crate::sqlitefile::Value::Blob(bytes) => format!("<{} bytes>", bytes.len()),
+    }
+}
+
+/// Profiler: live CPU / memory / frame data from the selected device.
+fn profiler_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.profiler_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Profiler")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .default_height(420.0)
+        .open(&mut open)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Package").size(11.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.profiler_package)
+                        .hint_text("com.example.app")
+                        .desired_width(180.0),
+                );
+                if ui.button("Refresh").clicked() {
+                    studio.refresh_profiler();
+                }
+                if let Some(at) = studio.profiler_updated {
+                    ui.label(
+                        RichText::new(format!("updated {}s ago", at.elapsed().as_secs()))
+                            .size(10.0)
+                            .color(MUTED),
+                    );
+                }
+            });
+            if let Some(error) = &studio.profiler_error {
+                ui.label(RichText::new(error).size(10.5).color(ERROR));
+            }
+            ui.horizontal(|ui| {
+                ui.selectable_value(
+                    &mut studio.profiler_tab,
+                    crate::studio::ProfilerTab::Cpu,
+                    "CPU",
+                );
+                ui.selectable_value(
+                    &mut studio.profiler_tab,
+                    crate::studio::ProfilerTab::Memory,
+                    "Memory",
+                );
+                ui.selectable_value(
+                    &mut studio.profiler_tab,
+                    crate::studio::ProfilerTab::Frames,
+                    "Frames",
+                );
+                ui.selectable_value(
+                    &mut studio.profiler_tab,
+                    crate::studio::ProfilerTab::Network,
+                    "Network",
+                );
+            });
+            ui.separator();
+            match studio.profiler_tab {
+                crate::studio::ProfilerTab::Cpu => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("profiler-cpu")
+                        .show(ui, |ui| {
+                            for process in studio.profiler_sample.cpu.iter().take(25) {
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::ProgressBar::new(
+                                            (process.percent / 100.0).clamp(0.0, 1.0),
+                                        )
+                                        .desired_width(180.0)
+                                        .text(format!("{:.1}%", process.percent)),
+                                    );
+                                    ui.label(
+                                        RichText::new(&process.name).monospace().size(10.5),
+                                    );
+                                });
+                            }
+                        });
+                }
+                crate::studio::ProfilerTab::Memory => {
+                    let Some(memory) = &studio.profiler_sample.memory else {
+                        ui.label(
+                            RichText::new(
+                                "No memory data - enter the app package and refresh.",
+                            )
+                            .size(11.0)
+                            .color(MUTED),
+                        );
+                        return;
+                    };
+                    let rows = [
+                        ("Java Heap", memory.java_heap_kb),
+                        ("Native Heap", memory.native_heap_kb),
+                        ("Code", memory.code_kb),
+                        ("Stack", memory.stack_kb),
+                        ("Graphics", memory.graphics_kb),
+                        ("Private Other", memory.private_other_kb),
+                        ("System", memory.system_kb),
+                        ("Total PSS", memory.total_pss_kb),
+                    ];
+                    egui::Grid::new("profiler-memory")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for (label, value) in rows {
+                                ui.label(RichText::new(label).size(11.0));
+                                match value {
+                                    Some(kb) => ui.label(
+                                        RichText::new(format!("{:.1} MB", kb as f64 / 1024.0))
+                                            .monospace()
+                                            .size(11.0),
+                                    ),
+                                    None => ui.label(
+                                        RichText::new("-").size(11.0).color(MUTED),
+                                    ),
+                                };
+                                ui.end_row();
+                            }
+                        });
+                }
+                crate::studio::ProfilerTab::Frames => {
+                    let frames = &studio.profiler_sample.frames;
+                    if frames.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "No frame data - enter the app package and refresh.",
+                            )
+                            .size(11.0)
+                            .color(MUTED),
+                        );
+                    } else {
+                        let janky = frames.iter().filter(|frame| frame.janky).count();
+                        ui.label(
+                            RichText::new(format!(
+                                "{} frames, {} janky",
+                                frames.len(),
+                                janky
+                            ))
+                            .size(11.0)
+                            .color(if janky > 0 { WARNING } else { RUN_GREEN }),
+                        );
+                        egui::ScrollArea::vertical()
+                            .id_salt("profiler-frames")
+                            .show(ui, |ui| {
+                                for frame in frames.iter().rev().take(200) {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "#{}  {:.2} ms",
+                                            frame.index, frame.duration_ms
+                                        ))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(if frame.janky { WARNING } else { TEXT }),
+                                    );
+                                }
+                            });
+                    }
+                }
+                crate::studio::ProfilerTab::Network => {
+                    let interfaces = &studio.profiler_sample.interfaces;
+                    let traffic = &studio.profiler_sample.network;
+                    if interfaces.is_empty() && traffic.is_empty() {
+                        ui.label(
+                            RichText::new("No network data - select a device and refresh.")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    } else {
+                        ui.label(RichText::new("Interfaces").size(11.0).color(MUTED));
+                        egui::Grid::new("profiler-network-interfaces")
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for header in ["Interface", "Received", "Sent"] {
+                                    ui.label(RichText::new(header).size(10.5).color(MUTED));
+                                }
+                                ui.end_row();
+                                for interface in interfaces {
+                                    ui.label(
+                                        RichText::new(&interface.name).monospace().size(10.5),
+                                    );
+                                    ui.label(
+                                        RichText::new(crate::netstats::human_bytes(
+                                            interface.rx_bytes,
+                                        ))
+                                        .monospace()
+                                        .size(10.5),
+                                    );
+                                    ui.label(
+                                        RichText::new(crate::netstats::human_bytes(
+                                            interface.tx_bytes,
+                                        ))
+                                        .monospace()
+                                        .size(10.5),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                        ui.separator();
+                        ui.label(RichText::new("Top UID traffic").size(11.0).color(MUTED));
+                        let top = crate::studio::top_uid_traffic(traffic, 12);
+                        if top.is_empty() {
+                            ui.label(
+                                RichText::new("No per-uid counters reported.")
+                                    .size(10.5)
+                                    .color(MUTED),
+                            );
+                        }
+                        for entry in top {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("uid {}", entry.uid))
+                                        .monospace()
+                                        .size(10.5),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "RX {}",
+                                        crate::netstats::human_bytes(entry.rx_bytes)
+                                    ))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(ACCENT),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "TX {}",
+                                        crate::netstats::human_bytes(entry.tx_bytes)
+                                    ))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(RUN_GREEN),
+                                );
+                            });
+                        }
+                    }
+                }
+            }
+        });
+    if !open {
+        studio.profiler_open = false;
     }
 }
 
@@ -4508,6 +5834,18 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 RichText::new("Soft wrap").size(11.5),
             );
             ui.checkbox(
+                &mut studio.editor_settings.show_line_numbers,
+                RichText::new("Show line numbers").size(11.5),
+            );
+            ui.checkbox(
+                &mut studio.editor_settings.highlight_current_line,
+                RichText::new("Highlight current line").size(11.5),
+            );
+            ui.checkbox(
+                &mut studio.editor_settings.format_on_save,
+                RichText::new("Format on save").size(11.5),
+            );
+            ui.checkbox(
                 &mut studio.save_actions.trim_trailing_whitespace,
                 RichText::new("Trim trailing whitespace on save").size(11.5),
             );
@@ -4520,6 +5858,9 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 if ui.button("Apply").clicked() {
                     studio.apply_editor_settings();
                 }
+                if ui.button("Keymap…").clicked() {
+                    studio.open_keymap();
+                }
                 if ui.button("Close").clicked() {
                     studio.apply_editor_settings();
                     studio.settings_open = false;
@@ -4529,6 +5870,108 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !open {
         studio.apply_editor_settings();
         studio.settings_open = false;
+    }
+}
+
+/// Keymap editor: rebind shortcuts, reset, export/import as JSON.
+fn keymap_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.keymap_open {
+        return;
+    }
+    let mut open = true;
+    let mut reset_all = false;
+    let mut export = false;
+    let mut import = false;
+    egui::Window::new("Keymap")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for action in studio.keymap.action_ids() {
+                        ui.horizontal(|ui| {
+                            ui.add_sized(
+                                [190.0, 20.0],
+                                egui::Label::new(RichText::new(&action).size(11.5)),
+                            );
+                            let mut text = studio
+                                .keymap
+                                .binding(&action)
+                                .unwrap_or_default()
+                                .to_string();
+                            let response = ui.add_sized(
+                                [150.0, 20.0],
+                                egui::TextEdit::singleline(&mut text)
+                                    .id(egui::Id::unique(("keymap", &action))),
+                            );
+                            if response.changed() {
+                                studio.keymap_error = None;
+                                if let Err(message) = studio.keymap.set(&action, &text) {
+                                    studio.keymap_error = Some(message);
+                                }
+                            }
+                            let customized = studio.keymap.is_customized(&action);
+                            if ui
+                                .add_enabled(customized, egui::Button::new("Reset"))
+                                .clicked()
+                            {
+                                studio.keymap.reset(&action);
+                            }
+                        });
+                    }
+                });
+            if let Some(error) = &studio.keymap_error {
+                ui.label(RichText::new(error).size(10.5).color(ERROR));
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Reset All").clicked() {
+                    reset_all = true;
+                }
+                if ui
+                    .button("Export")
+                    .on_hover_text("Copy the keymap JSON to the clipboard")
+                    .clicked()
+                {
+                    export = true;
+                }
+                if ui.button("Import").clicked() {
+                    import = true;
+                }
+            });
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.keymap_import)
+                    .id(ui.make_persistent_id("keymap-import"))
+                    .desired_rows(3)
+                    .hint_text("Paste keymap JSON here, then press Import"),
+            );
+        });
+    if reset_all {
+        studio.keymap.reset_all();
+    }
+    if export {
+        ui.ctx().copy_text(studio.keymap.export_json());
+        studio.keymap_error = None;
+    }
+    if import {
+        let text = studio.keymap_import.clone();
+        match studio.keymap.import_json(&text) {
+            Ok(count) => {
+                studio.keymap_error = None;
+                studio.keymap_import.clear();
+                studio.banner = Some(Banner::Info(format!("Imported {count} shortcut(s).")));
+            }
+            Err(message) => studio.keymap_error = Some(message),
+        }
+    }
+    if !open {
+        studio.apply_keymap();
+        studio.keymap_open = false;
     }
 }
 
@@ -5295,6 +6738,63 @@ fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Status bar -> encoding switch. Reinterprets the file on disk; never saves.
+fn encoding_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.encoding_open {
+        return;
+    }
+    let Some(doc) = studio.doc() else {
+        studio.encoding_open = false;
+        return;
+    };
+    let current = doc.encoding;
+    let file_name = doc.file_name();
+    let error = studio.encoding_error.clone();
+    let mut open = true;
+    let mut chosen = None;
+    egui::Window::new("File Encoding")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(300.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(format!("Reinterpret {file_name} with:"))
+                    .size(11.5)
+                    .color(TEXT),
+            );
+            ui.add_space(4.0);
+            for &(label, encoding) in crate::encoding::label_choices() {
+                if ui.selectable_label(encoding == current, label).clicked() {
+                    chosen = Some(encoding);
+                }
+            }
+            if let Some(error) = &error {
+                ui.add_space(6.0);
+                ui.label(RichText::new(error).size(11.0).color(ERROR));
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("The buffer stays unsaved; Save writes the new encoding.")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+        });
+    if let Some(encoding) = chosen {
+        match studio.switch_encoding(encoding) {
+            Ok(()) => {
+                studio.encoding_error = None;
+                studio.encoding_open = false;
+            }
+            Err(message) => studio.encoding_error = Some(message),
+        }
+    }
+    if !open {
+        studio.encoding_open = false;
+    }
+}
+
 /// Insert Live Template (Ctrl+J): filter the template table and insert.
 fn live_templates_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.templates_open {
@@ -5887,31 +7387,71 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .color(MUTED),
                     );
                     ui.add_space(12.0);
-                    egui::Frame::NONE
-                        .fill(Color32::from_rgb(0x4A, 0x6F, 0xB5))
-                        .stroke(Stroke::new(1.0, ACCENT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(12))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(TEMPLATE_NAME)
-                                    .size(13.0)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            );
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new(
-                                    "Creates one activity with a centered text view you can edit.",
-                                )
-                                .size(10.5)
-                                .color(Color32::from_rgb(0xD7, 0xE3, 0xF7)),
-                            );
-                        });
-                    ui.add_space(8.0);
+                    for template in crate::newproject::templates() {
+                        let selected = studio.new_project_template == template.kind;
+                        let fill = if selected {
+                            Color32::from_rgb(0x4A, 0x6F, 0xB5)
+                        } else {
+                            HEADER
+                        };
+                        let stroke = if selected {
+                            Stroke::new(1.0, ACCENT)
+                        } else {
+                            Stroke::new(1.0, BORDER)
+                        };
+                        let card = egui::Frame::NONE
+                            .fill(fill)
+                            .stroke(stroke)
+                            .corner_radius(CornerRadius::same(4))
+                            .inner_margin(Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(
+                                    RichText::new(template.name)
+                                        .size(12.5)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(template.description)
+                                        .size(10.5)
+                                        .color(if selected {
+                                            Color32::from_rgb(0xD7, 0xE3, 0xF7)
+                                        } else {
+                                            MUTED
+                                        }),
+                                );
+                                if template.kind
+                                    == crate::newproject::TemplateKind::EmptyActivity
+                                {
+                                    ui.label(
+                                        RichText::new(TEMPLATE_NAME)
+                                            .size(9.5)
+                                            .color(if selected {
+                                                Color32::from_rgb(0xD7, 0xE3, 0xF7)
+                                            } else {
+                                                MUTED
+                                            }),
+                                    );
+                                }
+                            });
+                        let response = ui
+                            .interact(
+                                card.response.rect,
+                                egui::Id::unique(("new-project-template", template.name)),
+                                egui::Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if response.clicked() {
+                            studio.new_project_template = template.kind;
+                        }
+                        ui.add_space(6.0);
+                    }
+                    ui.add_space(4.0);
                     ui.label(
                         RichText::new(
-                            "Other templates are not available yet. This list only shows templates that generate a working project.",
+                            "Every template generates a working project with the shared Gradle and manifest structure.",
                         )
                         .size(10.5)
                         .color(MUTED),
@@ -5936,8 +7476,13 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                 }
                 WizardStep::Configure => {
+                    let template_name = crate::newproject::templates()
+                        .iter()
+                        .find(|template| template.kind == studio.new_project_template)
+                        .map(|template| template.name)
+                        .unwrap_or(TEMPLATE_NAME);
                     ui.label(
-                        RichText::new(TEMPLATE_NAME)
+                        RichText::new(template_name)
                             .size(15.0)
                             .strong()
                             .color(BRIGHT),
@@ -6467,6 +8012,53 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
 
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Replace").size(11.0).color(MUTED));
+                let response = ui.add_sized(
+                    [(ui.available_width() - 170.0).max(120.0), 20.0],
+                    egui::TextEdit::singleline(&mut studio.find_in_files.replace_with)
+                        .id(ui.make_persistent_id("find-in-files-replace"))
+                        .hint_text("Replacement"),
+                );
+                if response.changed() {
+                    studio.find_in_files.replace_preview.clear();
+                }
+                let can_preview = !studio.find_in_files.query.is_empty()
+                    && !studio.find_in_files.searching
+                    && !studio.find_in_files.results.is_empty();
+                if ui
+                    .add_enabled(
+                        can_preview,
+                        egui::Button::new(RichText::new("Preview").size(11.0)),
+                    )
+                    .on_hover_text("Show what Replace All would change")
+                    .clicked()
+                {
+                    studio.preview_replace_in_files();
+                }
+                if ui
+                    .add_enabled(
+                        !studio.find_in_files.replace_preview.is_empty(),
+                        egui::Button::new(RichText::new("Replace All").size(11.0)),
+                    )
+                    .on_hover_text("Write the previewed replacement to every file")
+                    .clicked()
+                {
+                    match studio.apply_replace_in_files() {
+                        Ok(count) => {
+                            studio.banner = Some(Banner::Info(format!(
+                                "Replaced {count} occurrence(s) across the project."
+                            )))
+                        }
+                        Err(message) => {
+                            studio.banner = Some(Banner::Error(format!(
+                                "Replace finished with errors: {message}"
+                            )))
+                        }
+                    }
+                }
+            });
+
             let total = studio.find_in_files.total_matches();
             let summary = if studio.find_in_files.query.is_empty() {
                 "Type to search all project files".to_string()
@@ -6497,6 +8089,60 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .size(11.0)
                     .color(if studio.find_in_files.searching { MUTED } else { TEXT }),
             );
+
+            if !studio.find_in_files.replace_preview.is_empty() {
+                let files = studio.find_in_files.replace_preview.len();
+                let total: usize = studio
+                    .find_in_files
+                    .replace_preview
+                    .iter()
+                    .map(|entry| entry.occurrences)
+                    .sum();
+                ui.label(
+                    RichText::new(format!(
+                        "Preview: {total} replacement(s) in {files} file(s)"
+                    ))
+                    .size(11.0)
+                    .color(ACCENT),
+                );
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .id_salt("replace-preview")
+                    .show(ui, |ui| {
+                        for entry in &studio.find_in_files.replace_preview {
+                            ui.label(
+                                RichText::new(&entry.relative)
+                                    .size(11.0)
+                                    .strong()
+                                    .color(BRIGHT),
+                            );
+                            for line in entry.lines.iter().take(10) {
+                                ui.label(
+                                    RichText::new(format!("- {}", line.old))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(ERROR),
+                                );
+                                ui.label(
+                                    RichText::new(format!("+ {}", line.new))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(RUN_GREEN),
+                                );
+                            }
+                            if entry.lines.len() > 10 {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "… {} more changed line(s)",
+                                        entry.lines.len() - 10
+                                    ))
+                                    .size(10.5)
+                                    .color(MUTED),
+                                );
+                            }
+                        }
+                    });
+            }
             ui.separator();
 
             let mut flat = 0;
@@ -6679,7 +8325,10 @@ impl eframe::App for StudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.studio.poll();
         self.studio.sync_tool_windows();
-        if self.studio.is_running() || self.studio.sync.is_running() {
+        if self.studio.is_running()
+            || self.studio.sync.is_running()
+            || self.studio.logcat_running()
+        {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
         draw(ui, &mut self.studio);

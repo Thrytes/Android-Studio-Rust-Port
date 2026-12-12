@@ -54,6 +54,10 @@ pub struct FindInFilesState {
     pub case_sensitive: bool,
     /// Include/exclude masks, e.g. `*.kt,*.java !build/**`.
     pub masks: String,
+    /// Replacement text used by Replace All in Files.
+    pub replace_with: String,
+    /// Per-file preview built before a project-wide replace is applied.
+    pub replace_preview: Vec<ReplacePreview>,
     pub results: Vec<FileMatches>,
     /// Flat index across all files, in display order.
     pub selected: usize,
@@ -70,6 +74,8 @@ impl Default for FindInFilesState {
             query: String::new(),
             case_sensitive: false,
             masks: String::new(),
+            replace_with: String::new(),
+            replace_preview: Vec::new(),
             results: Vec::new(),
             selected: 0,
             focus: false,
@@ -123,6 +129,89 @@ impl FindInFilesState {
 
 fn path_key(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/").to_lowercase()
+}
+
+/// One changed line in a replace preview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplaceLine {
+    /// 1-based line number.
+    pub line: usize,
+    pub old: String,
+    pub new: String,
+}
+
+/// What a project-wide replace would do to one file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplacePreview {
+    pub path: PathBuf,
+    pub relative: String,
+    pub occurrences: usize,
+    /// Paired changed lines. Empty when the replacement inserts newlines and
+    /// lines no longer correspond one to one.
+    pub lines: Vec<ReplaceLine>,
+}
+
+/// Replace every occurrence of `query` in `text`, in character space.
+///
+/// Returns the new text and how many occurrences were replaced. Case
+/// sensitivity matches the search that produced the hits.
+pub fn replace_all(
+    text: &str,
+    query: &str,
+    replacement: &str,
+    case_sensitive: bool,
+) -> (String, usize) {
+    if query.is_empty() {
+        return (text.to_string(), 0);
+    }
+    let hits = find_all(text, query, case_sensitive);
+    if hits.is_empty() {
+        return (text.to_string(), 0);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let query_len = query.chars().count();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for hit in &hits {
+        out.extend(chars[last..*hit].iter());
+        out.push_str(replacement);
+        last = hit + query_len;
+    }
+    out.extend(chars[last..].iter());
+    (out, hits.len())
+}
+
+/// Build the preview for one file, or `None` when nothing would change.
+pub fn preview_replace(
+    path: &Path,
+    relative: String,
+    text: &str,
+    query: &str,
+    replacement: &str,
+    case_sensitive: bool,
+) -> Option<ReplacePreview> {
+    let (new_text, occurrences) = replace_all(text, query, replacement, case_sensitive);
+    if occurrences == 0 {
+        return None;
+    }
+    let mut lines = Vec::new();
+    if !replacement.contains('\n') {
+        for (index, (old, new)) in text.lines().zip(new_text.lines()).enumerate() {
+            if old != new {
+                lines.push(ReplaceLine {
+                    line: index + 1,
+                    old: old.to_string(),
+                    new: new.to_string(),
+                });
+            }
+        }
+    }
+    Some(ReplacePreview {
+        path: path.to_path_buf(),
+        relative,
+        occurrences,
+        lines,
+    })
 }
 
 fn is_generated_path(path: &Path, root: &Path) -> bool {
@@ -453,5 +542,66 @@ mod tests {
         state.step(-2);
         assert_eq!(state.selected_hit().unwrap().0, root.join("b.txt"));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replace_all_respects_case_and_counts_every_hit() {
+        let (text, count) = replace_all("Needle needle NEEDLE", "needle", "pin", false);
+        assert_eq!(count, 3);
+        assert_eq!(text, "pin pin pin");
+
+        let (text, count) = replace_all("Needle needle", "needle", "pin", true);
+        assert_eq!(count, 1);
+        assert_eq!(text, "Needle pin");
+    }
+
+    #[test]
+    fn replace_all_is_character_safe() {
+        let (text, count) = replace_all("héllo 🌍 needle", "needle", "pin", true);
+        assert_eq!(count, 1);
+        assert_eq!(text, "héllo 🌍 pin");
+    }
+
+    #[test]
+    fn preview_pairs_changed_lines() {
+        let preview = preview_replace(
+            Path::new("C:/p/a.kt"),
+            "a.kt".to_string(),
+            "one\nneedle two\nthree\nneedle four\n",
+            "needle",
+            "pin",
+            true,
+        )
+        .unwrap();
+        assert_eq!(preview.occurrences, 2);
+        assert_eq!(preview.lines.len(), 2);
+        assert_eq!(preview.lines[0].line, 2);
+        assert_eq!(preview.lines[0].old, "needle two");
+        assert_eq!(preview.lines[0].new, "pin two");
+    }
+
+    #[test]
+    fn preview_is_none_without_matches_and_empty_for_multiline_replacements() {
+        assert!(preview_replace(
+            Path::new("C:/p/a.kt"),
+            "a.kt".to_string(),
+            "nothing here",
+            "needle",
+            "pin",
+            true,
+        )
+        .is_none());
+
+        let preview = preview_replace(
+            Path::new("C:/p/a.kt"),
+            "a.kt".to_string(),
+            "a needle b",
+            "needle",
+            "x\ny",
+            true,
+        )
+        .unwrap();
+        assert_eq!(preview.occurrences, 1);
+        assert!(preview.lines.is_empty(), "line pairing is not defined across a split");
     }
 }

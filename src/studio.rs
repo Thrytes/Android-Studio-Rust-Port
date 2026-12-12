@@ -375,6 +375,9 @@ pub struct Document {
     /// Caret and anchor as character offsets into `text`, remembered per tab.
     pub caret: usize,
     pub anchor: usize,
+    /// Folded regions as `(start_line, end_line)`, 1-based and inclusive.
+    /// Display state only: `text` is never rewritten while a fold is active.
+    pub folded: Vec<(usize, usize)>,
 }
 
 impl Document {
@@ -391,6 +394,7 @@ impl Document {
             history: EditHistory::new(),
             caret: 0,
             anchor: 0,
+            folded: Vec::new(),
         })
     }
 
@@ -549,6 +553,123 @@ impl Document {
     }
 }
 
+// ------------------------------------------------------------------- folding
+
+/// Normalise fold ranges so they never overlap: sorted by start line,
+/// outermost range first, with ranges contained in or overlapping an earlier
+/// kept range dropped. Degenerate (`start >= end`) ranges are removed too.
+pub fn normalise_folds(folds: &mut Vec<(usize, usize)>) {
+    folds.retain(|&(start, end)| start < end);
+    folds.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    folds.dedup();
+    let mut kept_end = 0usize;
+    folds.retain(|&(start, end)| {
+        if start <= kept_end {
+            return false;
+        }
+        kept_end = end;
+        true
+    });
+}
+
+/// What the editor shows when some regions are folded: the display text, the
+/// mapping back to original line numbers, and the folds that were applied.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FoldedDisplay {
+    /// Text to render: each folded range's hidden lines are replaced by one
+    /// placeholder line reading `… N lines folded …`.
+    pub text: String,
+    /// `line_map[i]` is the 1-based original line shown at 0-based display
+    /// line `i`. A placeholder maps to the fold's opening line.
+    pub line_map: Vec<usize>,
+    /// The folds that were actually applied, normalised and non-overlapping.
+    pub folds: Vec<(usize, usize)>,
+    /// Placeholder rows: `(0-based display line, fold start, fold end)`.
+    pub placeholders: Vec<(usize, usize, usize)>,
+}
+
+impl FoldedDisplay {
+    pub fn is_folded(&self) -> bool {
+        !self.folds.is_empty()
+    }
+
+    /// Original 1-based line for a 0-based display line.
+    pub fn original_line(&self, display_line: usize) -> Option<usize> {
+        self.line_map.get(display_line).copied()
+    }
+
+    /// Fold `(start, end)` whose placeholder sits on `display_line`, if any.
+    pub fn placeholder_at(&self, display_line: usize) -> Option<(usize, usize)> {
+        self.placeholders
+            .iter()
+            .find(|&&(index, _, _)| index == display_line)
+            .map(|&(_, start, end)| (start, end))
+    }
+}
+
+/// Build the folded display text and the display-line to original-line map.
+///
+/// `folded` is the per-document fold state and `regions` the fold regions
+/// currently detected in `text`. A fold is applied only while it still matches
+/// a detected region exactly, so an edit that changes the structure silently
+/// discards stale folds instead of hiding unrelated lines. Overlapping folds
+/// are normalised first (see [`normalise_folds`]).
+///
+/// Lines are split on `\n` only, so CRLF text round-trips unchanged when
+/// nothing is folded, and the trailing empty line after a final newline is
+/// kept - matching the editor's line numbering.
+pub fn folded_display(
+    text: &str,
+    folded: &[(usize, usize)],
+    regions: &[crate::foldregions::FoldRegion],
+) -> FoldedDisplay {
+    let mut folds: Vec<(usize, usize)> = folded
+        .iter()
+        .copied()
+        .filter(|&(start, end)| {
+            regions
+                .iter()
+                .any(|region| region.start_line == start && region.end_line == end)
+        })
+        .collect();
+    normalise_folds(&mut folds);
+
+    let lines: Vec<&str> = text.split('\n').collect();
+    let line_count = lines.len().max(1);
+    // A fold that reaches past the text (stale state) would hide nothing and
+    // must not count as active.
+    folds.retain(|&(start, end)| start >= 1 && start < end && end <= line_count);
+
+    let mut out: Vec<String> = Vec::new();
+    let mut line_map: Vec<usize> = Vec::new();
+    let mut placeholders: Vec<(usize, usize, usize)> = Vec::new();
+    let mut next_fold = 0usize;
+    let mut hidden_until = 0usize;
+    for (index, raw) in lines.iter().enumerate() {
+        let line = index + 1;
+        if line <= hidden_until {
+            continue;
+        }
+        out.push((*raw).to_string());
+        line_map.push(line);
+        if next_fold < folds.len() && folds[next_fold].0 == line {
+            let (start, end) = folds[next_fold];
+            next_fold += 1;
+            out.push(format!("… {} lines folded …", end - start));
+            line_map.push(start);
+            placeholders.push((out.len() - 1, start, end));
+            hidden_until = end;
+        }
+    }
+
+    FoldedDisplay {
+        text: out.join("\n"),
+        line_map,
+        folds,
+        placeholders,
+    }
+}
+
 // -------------------------------------------------------------- run configs
 
 /// A selectable Run configuration, produced by a project sync. There are no
@@ -680,6 +801,30 @@ impl LogBuffer {
     pub fn text(&self) -> String {
         self.lines.iter().cloned().collect::<Vec<_>>().join("\n")
     }
+}
+
+/// Whether a logcat search query matches a line.
+///
+/// The query is whitespace-separated tokens and every token must match:
+/// - `key:value` looks for `key=value` or `key: value` in the record's
+///   `message`, case-insensitively (so `uid:1073` finds `uid=1073`);
+/// - anything else is a plain case-insensitive substring of the whole line,
+///   which keeps tag names and arbitrary text searchable.
+///
+/// A token whose value starts with `/` stays plain text, so URLs such as
+/// `http://example` keep working.
+pub fn logcat_text_matches(query: &str, line: &str, message: &str) -> bool {
+    let line_lower = line.to_lowercase();
+    let message_lower = message.to_lowercase();
+    query.split_whitespace().all(|token| match token.split_once(':') {
+        Some((key, value)) if !key.is_empty() && !value.is_empty() && !value.starts_with('/') => {
+            let key = key.to_lowercase();
+            let value = value.to_lowercase();
+            message_lower.contains(&format!("{key}={value}"))
+                || message_lower.contains(&format!("{key}: {value}"))
+        }
+        _ => line_lower.contains(&token.to_lowercase()),
+    })
 }
 
 // --------------------------------------------------------------------- runs
@@ -953,6 +1098,59 @@ pub enum BuildTab {
     RunningDevices,
     Preview,
     Logcat,
+    Debug,
+}
+
+/// Which panel the Profiler window shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProfilerTab {
+    #[default]
+    Cpu,
+    Memory,
+    Frames,
+    Network,
+}
+
+/// One refresh of the Profiler window, collected off the UI thread.
+#[derive(Clone, Debug, Default)]
+pub struct ProfilerSample {
+    pub cpu: Vec<crate::profilerdata::ProcessCpu>,
+    pub memory: Option<crate::profilerdata::MemorySample>,
+    pub frames: Vec<crate::profilerdata::Frame>,
+    /// Per-interface counters from `/proc/net/dev`.
+    pub interfaces: Vec<crate::netstats::InterfaceStats>,
+    /// Per-uid totals from `dumpsys netstats detail`.
+    pub network: Vec<crate::netstats::UidTraffic>,
+}
+
+/// What the Find Action palette needs from the window after running an entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindActionOutcome {
+    /// The action ran; nothing else to do.
+    Done,
+    /// Open Project needs a folder from the native picker first.
+    PickProject,
+    /// No action with that id.
+    Unknown,
+}
+
+/// Uid traffic sorted by total bytes, busiest first, capped at `limit`.
+///
+/// Ties keep uid order so repeated refreshes do not shuffle equal rows.
+pub fn top_uid_traffic(
+    traffic: &[crate::netstats::UidTraffic],
+    limit: usize,
+) -> Vec<crate::netstats::UidTraffic> {
+    let mut sorted: Vec<crate::netstats::UidTraffic> = traffic.to_vec();
+    sorted.sort_by(|left, right| {
+        right
+            .rx_bytes
+            .saturating_add(right.tx_bytes)
+            .cmp(&left.rx_bytes.saturating_add(left.tx_bytes))
+            .then_with(|| left.uid.cmp(&right.uid))
+    });
+    sorted.truncate(limit);
+    sorted
 }
 
 /// A text transformation from the editor's line commands.
@@ -1197,6 +1395,24 @@ fn load_editor_settings() -> crate::editorsettings::EditorSettings {
     if let Some(wrap) = editor.and_then(|e| e.get("soft_wrap")).and_then(|v| v.as_bool()) {
         settings.soft_wrap = wrap;
     }
+    if let Some(value) = editor
+        .and_then(|e| e.get("format_on_save"))
+        .and_then(|v| v.as_bool())
+    {
+        settings.format_on_save = value;
+    }
+    if let Some(value) = editor
+        .and_then(|e| e.get("show_line_numbers"))
+        .and_then(|v| v.as_bool())
+    {
+        settings.show_line_numbers = value;
+    }
+    if let Some(value) = editor
+        .and_then(|e| e.get("highlight_current_line"))
+        .and_then(|v| v.as_bool())
+    {
+        settings.highlight_current_line = value;
+    }
     settings.clamped()
 }
 
@@ -1209,7 +1425,28 @@ fn save_editor_settings(settings: &crate::editorsettings::EditorSettings) {
         "font_size": settings.font_size,
         "tab_size": settings.tab_size,
         "soft_wrap": settings.soft_wrap,
+        "format_on_save": settings.format_on_save,
+        "show_line_numbers": settings.show_line_numbers,
+        "highlight_current_line": settings.highlight_current_line,
     });
+    write_settings(&value);
+}
+
+/// Keymap from the workspace settings; invalid or partial JSON keeps defaults.
+fn load_keymap() -> crate::keymap::Keymap {
+    let mut keymap = crate::keymap::Keymap::new();
+    if let Some(text) = settings_json().get("keymap").and_then(|v| v.as_str()) {
+        let _ = keymap.import_json(text);
+    }
+    keymap
+}
+
+fn save_keymap(keymap: &crate::keymap::Keymap) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    value["keymap"] = serde_json::json!(keymap.export_json());
     write_settings(&value);
 }
 
@@ -1420,6 +1657,8 @@ pub struct Studio {
     pub save_conflict: Option<SaveConflict>,
     /// Open New Project wizard, if any.
     pub new_project: Option<crate::newproject::NewProjectWizard>,
+    /// Template chosen on the wizard's first page.
+    pub new_project_template: crate::newproject::TemplateKind,
     /// Startup demo helpers: show the Android view and jump to a reference
     /// once sync completes.
     pub demo_android_view: bool,
@@ -1442,6 +1681,8 @@ pub struct Studio {
     pub autoscroll: bool,
     /// Build tool window tab.
     pub build_tab: BuildTab,
+    /// Text filter applied to the Build output view.
+    pub build_filter: String,
     /// Devices reported by ADB for the device selector and Logcat.
     pub devices: Vec<crate::adb::Device>,
     pub devices_loaded: bool,
@@ -1453,7 +1694,12 @@ pub struct Studio {
     pub logcat_log: LogBuffer,
     pub logcat_filter: String,
     pub logcat_level: crate::adb::LogLevel,
+    /// Tag substring and exact PID filters, applied beside the text filter.
+    pub logcat_tag: String,
+    pub logcat_pid: String,
     pub logcat_error: Option<String>,
+    /// Last parsed pid of each tag stream, so a process restart is visible.
+    logcat_pids: HashMap<String, u32>,
     /// Find in file.
     pub find: FindState,
     /// Project-wide search dialog and its in-flight worker.
@@ -1542,12 +1788,22 @@ pub struct Studio {
     pub local_history: Vec<HistoryEntry>,
     pub local_history_open: bool,
     local_history_root: Option<PathBuf>,
+    /// Crash-recovery snapshots waiting to be restored or discarded.
+    pub recovery_pending: Vec<crate::recovery::RecoveredBuffer>,
+    /// Whether the recovery window is showing; Find Action reopens it after
+    /// the user chooses "Later".
+    pub recovery_open: bool,
+    recovery_root: Option<PathBuf>,
+    last_autosave: std::time::Instant,
     /// Go to Line dialog (Ctrl+G).
     pub goto_line_open: bool,
     pub goto_line_query: String,
     pub goto_line_focus: bool,
     /// Convert-selection dialog.
     pub convert_open: bool,
+    /// Encoding switch dialog opened from the status bar.
+    pub encoding_open: bool,
+    pub encoding_error: Option<String>,
     /// Emoji picker.
     pub emojis_open: bool,
     pub emoji_query: String,
@@ -1563,6 +1819,13 @@ pub struct Studio {
     pub terminal_focus: bool,
     /// Up/Down recall of commands typed in the Terminal tab.
     pub terminal_history: crate::terminalhistory::TerminalHistory,
+    /// Ctrl+Shift+A command palette over the terminal history, while open.
+    pub terminal_palette: Option<crate::commandpalette::CommandPalette>,
+    pub terminal_palette_query: String,
+    /// Find Action (Ctrl+Shift+A) palette, its query and open state.
+    pub find_action_open: bool,
+    pub find_action_query: String,
+    pub find_action_palette: crate::commandpalette::CommandPalette,
     /// Recently visited file/line pairs (Ctrl+Shift+E).
     pub recent_locations: crate::recent_locations::RecentLocations,
     pub recent_locations_open: bool,
@@ -1575,6 +1838,12 @@ pub struct Studio {
     pub new_file_query: String,
     pub new_file_focus: bool,
     pub delete_file_open: bool,
+    /// Rename File dialog (F2).
+    pub rename_file_open: bool,
+    pub rename_file_query: String,
+    pub rename_file_focus: bool,
+    /// Files deleted this session, newest last, restored by Undo Delete.
+    file_undo: Vec<crate::fileops::DeletedFile>,
     /// Surround With dialog (Ctrl+Alt+T).
     pub surround_open: bool,
     pub surround_index: usize,
@@ -1608,6 +1877,34 @@ pub struct Studio {
     pub layout_attr_orientation: String,
     /// Java debugger state (breakpoints, threads, frames, variables).
     pub debug: crate::debugger::DebugSession,
+    /// Friendly message for a debugger action that could not run, e.g.
+    /// stepping before a JDWP connection is attached.
+    pub debug_error: Option<String>,
+    /// Expression typed in the Debug tab's evaluator / watch input.
+    pub debug_expression: String,
+    /// Watches panel: expressions and their last decoded results.
+    pub watches: Vec<String>,
+    pub watch_results: Vec<Option<String>>,
+    /// Debuggee process id from the last attach, for the Memory info box.
+    pub debug_pid: Option<u32>,
+    /// Database Inspector: tables parsed from one app database.
+    pub database_open: bool,
+    pub database_package: String,
+    pub database_file: String,
+    pub database_tables: Vec<crate::sqlitefile::Table>,
+    pub database_selected: usize,
+    pub database_error: Option<String>,
+    pub database_loading: bool,
+    database_rx: Option<Receiver<Result<Vec<crate::sqlitefile::Table>, String>>>,
+    /// Profiler window (CPU / Memory / Frames).
+    pub profiler_open: bool,
+    pub profiler_package: String,
+    pub profiler_tab: ProfilerTab,
+    pub profiler_sample: ProfilerSample,
+    pub profiler_error: Option<String>,
+    pub profiler_updated: Option<std::time::Instant>,
+    profiler_rx: Option<Receiver<Result<ProfilerSample, String>>>,
+    profiler_last: std::time::Instant,
     /// On-disk stamps of open tabs, to notice outside edits.
     disk_stamps: HashMap<PathBuf, crate::filewatch::FileStamp>,
     /// Markdown preview window.
@@ -1615,6 +1912,11 @@ pub struct Studio {
     /// Editor settings (Settings dialog) and the clipboard ring.
     pub editor_settings: crate::editorsettings::EditorSettings,
     pub settings_open: bool,
+    /// Rebindable keyboard shortcuts (Keymap dialog).
+    pub keymap: crate::keymap::Keymap,
+    pub keymap_open: bool,
+    pub keymap_error: Option<String>,
+    pub keymap_import: String,
     pub clip_history: crate::cliphistory::ClipHistory,
     pub clipboard_open: bool,
     /// Device File Explorer tab.
@@ -1689,6 +1991,19 @@ pub struct Studio {
     avd_home: PathBuf,
 }
 
+/// Snapshot of the debuggee facts shown in the Debug tab's Memory box.
+///
+/// JDWP exposes no heap or register view here; these are the counters the
+/// session actually knows, and `process_id` stays `None` until an attach.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DebugMemoryInfo {
+    pub process_id: Option<u32>,
+    pub thread_id: Option<u64>,
+    pub frame_count: usize,
+    pub variable_count: usize,
+    pub selected_frame: usize,
+}
+
 impl Studio {
     pub fn new(cli: PathBuf) -> Self {
         let (project_width, build_height) = load_ui_sizes();
@@ -1709,6 +2024,7 @@ impl Studio {
             pending: None,
             save_conflict: None,
             new_project: None,
+            new_project_template: crate::newproject::TemplateKind::EmptyActivity,
             demo_android_view: false,
             demo_goto: None,
             demo_variant: None,
@@ -1725,6 +2041,7 @@ impl Studio {
             show_structure: false,
             autoscroll: true,
             build_tab: BuildTab::Build,
+            build_filter: String::new(),
             devices: Vec::new(),
             devices_loaded: false,
             device_error: None,
@@ -1734,7 +2051,10 @@ impl Studio {
             logcat_log: LogBuffer::new(),
             logcat_filter: String::new(),
             logcat_level: crate::adb::LogLevel::default(),
+            logcat_tag: String::new(),
+            logcat_pid: String::new(),
             logcat_error: None,
+            logcat_pids: HashMap::new(),
             find: FindState::default(),
             find_in_files: crate::findinfiles::FindInFilesState::default(),
             find_in_files_generation: 0,
@@ -1794,10 +2114,16 @@ impl Studio {
             local_history: Vec::new(),
             local_history_open: false,
             local_history_root: default_history_root(),
+            recovery_pending: Vec::new(),
+            recovery_open: false,
+            recovery_root: default_recovery_root(),
+            last_autosave: std::time::Instant::now(),
             goto_line_open: false,
             goto_line_query: String::new(),
             goto_line_focus: false,
             convert_open: false,
+            encoding_open: false,
+            encoding_error: None,
             emojis_open: false,
             emoji_query: String::new(),
             line_filter_open: false,
@@ -1808,6 +2134,11 @@ impl Studio {
             terminal_input: String::new(),
             terminal_focus: false,
             terminal_history: crate::terminalhistory::TerminalHistory::new(50),
+            terminal_palette: None,
+            terminal_palette_query: String::new(),
+            find_action_open: false,
+            find_action_query: String::new(),
+            find_action_palette: crate::commandpalette::CommandPalette::new(),
             recent_locations: crate::recent_locations::RecentLocations::new(50),
             recent_locations_open: false,
             closed_tabs: crate::reopen::ClosedTabs::new(20),
@@ -1816,6 +2147,10 @@ impl Studio {
             new_file_query: String::new(),
             new_file_focus: false,
             delete_file_open: false,
+            rename_file_open: false,
+            rename_file_query: String::new(),
+            rename_file_focus: false,
+            file_undo: Vec::new(),
             surround_open: false,
             surround_index: 0,
             diff_view: None,
@@ -1839,10 +2174,35 @@ impl Studio {
             layout_attr_padding: String::new(),
             layout_attr_orientation: String::new(),
             debug: crate::debugger::DebugSession::new(),
+            debug_error: None,
+            debug_expression: String::new(),
+            watches: Vec::new(),
+            watch_results: Vec::new(),
+            debug_pid: None,
+            database_open: false,
+            database_package: String::new(),
+            database_file: String::new(),
+            database_tables: Vec::new(),
+            database_selected: 0,
+            database_error: None,
+            database_loading: false,
+            database_rx: None,
+            profiler_open: false,
+            profiler_package: String::new(),
+            profiler_tab: ProfilerTab::Cpu,
+            profiler_sample: ProfilerSample::default(),
+            profiler_error: None,
+            profiler_updated: None,
+            profiler_rx: None,
+            profiler_last: std::time::Instant::now(),
             disk_stamps: HashMap::new(),
             markdown_preview_open: false,
             editor_settings: load_editor_settings(),
             settings_open: false,
+            keymap: load_keymap(),
+            keymap_open: false,
+            keymap_error: None,
+            keymap_import: String::new(),
             clip_history: crate::cliphistory::ClipHistory::new(30),
             clipboard_open: false,
             device_path: "/sdcard".to_string(),
@@ -2086,6 +2446,33 @@ impl Studio {
 
     pub fn doc_mut(&mut self) -> Option<&mut Document> {
         self.tabs.get_mut(self.active_tab)
+    }
+
+    /// Fold or expand `start_line..=end_line` in the active tab. Folds are
+    /// normalised so they never overlap; toggling a range already covered by
+    /// an outer fold leaves the outer fold in place.
+    pub fn toggle_fold(&mut self, start_line: usize, end_line: usize) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        if let Some(index) = doc
+            .folded
+            .iter()
+            .position(|&(start, end)| start == start_line && end == end_line)
+        {
+            doc.folded.remove(index);
+            return;
+        }
+        doc.folded.push((start_line, end_line));
+        normalise_folds(&mut doc.folded);
+    }
+
+    /// Expand every fold in the active tab. Called before saving so a
+    /// placeholder line can never reach the disk.
+    pub fn expand_all_folds(&mut self) {
+        if let Some(doc) = self.doc_mut() {
+            doc.folded.clear();
+        }
     }
 
     // ------------------------------------------------- android / resources
@@ -2754,6 +3141,7 @@ impl Studio {
 
     pub fn start_new_project(&mut self) {
         self.new_project = Some(crate::newproject::NewProjectWizard::new());
+        self.new_project_template = crate::newproject::TemplateKind::EmptyActivity;
         self.banner = None;
     }
 
@@ -2771,15 +3159,23 @@ impl Studio {
             return Err("The New Project wizard is not open.".into());
         };
         let spec = wizard.spec()?;
-        crate::newproject::generate(&spec)?;
+        let kind = self.new_project_template;
+        crate::newproject::generate_with_template(&spec, kind)?;
         self.new_project = None;
         self.load_project(&spec.destination());
 
+        let activity_name = match (kind, spec.language) {
+            (
+                crate::newproject::TemplateKind::ComposeActivity,
+                crate::newproject::Language::Kotlin,
+            ) => "MainActivity.kt",
+            _ => "MainActivity.java",
+        };
         let activity = spec
             .destination()
             .join("app/src/main/java")
             .join(spec.package_path())
-            .join("MainActivity.java");
+            .join(activity_name);
         self.open_tab(&activity);
         self.banner = Some(Banner::Info(format!(
             "Created {} in {}",
@@ -2850,10 +3246,14 @@ impl Studio {
         self.line_filter_open = false;
         self.terminal = None;
         self.terminal_input.clear();
+        self.find_action_open = false;
         self.recent_locations.clear();
         self.recent_locations_open = false;
         self.new_file_open = false;
         self.delete_file_open = false;
+        self.rename_file_open = false;
+        self.file_undo.clear();
+        self.recovery_pending.clear();
         self.surround_open = false;
         self.diff_view = None;
         self.symbol_index.clear();
@@ -2866,6 +3266,16 @@ impl Studio {
         self.device_files.clear();
         self.device_files_loaded = false;
         self.device_files_error = None;
+        self.database_open = false;
+        self.database_tables.clear();
+        self.database_loading = false;
+        self.database_error = None;
+        self.database_rx = None;
+        self.profiler_open = false;
+        self.profiler_sample = ProfilerSample::default();
+        self.profiler_error = None;
+        self.profiler_updated = None;
+        self.profiler_rx = None;
         self.gradle_tasks.clear();
         self.gradle_tasks_open = false;
         self.gradle_tasks_rx = None;
@@ -2881,6 +3291,11 @@ impl Studio {
         self.layout_attr_padding.clear();
         self.layout_attr_orientation.clear();
         self.debug = crate::debugger::DebugSession::new();
+        self.debug_error = None;
+        self.debug_expression.clear();
+        self.watches.clear();
+        self.watch_results.clear();
+        self.debug_pid = None;
         self.tabs.clear();
         self.active_tab = 0;
         self.android_cache = None;
@@ -2910,6 +3325,12 @@ impl Studio {
             if let Some(active) = saved_last_file(dir) {
                 self.open_tab(&active);
             }
+        }
+        // Snapshots from an unclean exit are offered, never applied silently.
+        if let Some(root) = self.recovery_root.as_ref() {
+            let recovery_dir = root.join(crate::recovery::project_key(dir));
+            self.recovery_pending = crate::recovery::load_all(&recovery_dir);
+            self.recovery_open = !self.recovery_pending.is_empty();
         }
     }
 
@@ -3159,6 +3580,15 @@ impl Studio {
         if !self.tabs[index].dirty() {
             return Ok(());
         }
+        // Format on save is best-effort: a missing language server or an
+        // invalid document must never block writing the file.
+        if self.editor_settings.format_on_save {
+            if let Err(message) = self.lsp_format_active() {
+                self.banner = Some(Banner::Error(format!(
+                    "Format on save failed: {message}"
+                )));
+            }
+        }
         // Local History keeps the version that is about to be replaced.
         let previous = self.tabs[index].saved_text.clone();
         self.snapshot_history(&path, &previous);
@@ -3181,10 +3611,18 @@ impl Studio {
                 self.tabs[index].record_command(&old, before, after);
             }
         }
+        // A folded editor is display-only, but expand the folds anyway before
+        // writing so a placeholder line can never be saved to disk.
+        self.expand_all_folds();
         match self.tabs[index].save() {
             Ok(()) => {
                 self.invalidate_android_view();
                 self.refresh_disk_stamp(&path);
+                // The buffer is on disk now; a stale snapshot would offer to
+                // restore an older text after the next crash.
+                if let Some(recovery_dir) = self.project_recovery_dir() {
+                    crate::recovery::discard(&recovery_dir, &path);
+                }
                 Ok(())
             }
             Err(SaveError::Conflict) => {
@@ -3196,6 +3634,43 @@ impl Studio {
             }
             Err(SaveError::Io(e)) => Err(format!("Save failed: {e}")),
         }
+    }
+
+    /// Re-read the active file from disk and reinterpret its bytes with
+    /// `encoding`. The buffer is left dirty: the new text is a normal undoable
+    /// change and nothing is written until the user saves.
+    pub fn switch_encoding(
+        &mut self,
+        encoding: crate::encoding::Encoding,
+    ) -> Result<(), String> {
+        let Some(doc) = self.tabs.get_mut(self.active_tab) else {
+            return Err("No file is open.".to_string());
+        };
+        if doc.dirty() {
+            return Err(
+                "Save or discard your changes before switching the encoding.".to_string(),
+            );
+        }
+        let bytes = match fs::read(&doc.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(format!("{} no longer exists on disk.", doc.path.display()));
+            }
+            Err(error) => {
+                return Err(format!("Could not read {}: {error}", doc.path.display()));
+            }
+        };
+        let text = crate::encoding::reinterpret(&bytes, encoding);
+        let before = doc.caret_state();
+        let old = doc.text.clone();
+        doc.text = text;
+        let max = doc.text.chars().count();
+        doc.caret = doc.caret.min(max);
+        doc.anchor = doc.anchor.min(max);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        doc.encoding = encoding;
+        Ok(())
     }
 
     fn raise_save_conflict(&mut self, path: &Path) {
@@ -3310,10 +3785,24 @@ impl Studio {
     }
 
     pub fn poll(&mut self) {
+        // Snapshot unsaved buffers on a timer; cheap enough to check per frame.
+        if self.last_autosave.elapsed() >= std::time::Duration::from_secs(30) {
+            self.last_autosave = std::time::Instant::now();
+            self.autosave_recovery();
+        }
         if let Some(run) = self.run.as_mut() {
             run.poll();
         }
         self.poll_find_in_files();
+        self.poll_database();
+        self.poll_profiler();
+        // The Profiler refreshes itself while its window is open.
+        if self.profiler_open
+            && self.profiler_last.elapsed() >= std::time::Duration::from_secs(2)
+        {
+            self.profiler_last = std::time::Instant::now();
+            self.refresh_profiler();
+        }
         if let Some(terminal) = self.terminal.as_mut() {
             terminal.poll(200);
         }
@@ -3597,6 +4086,9 @@ impl Studio {
         if self.logcat.is_some() {
             return;
         }
+        // A new stream starts a new tag/pid history; never compare against the
+        // previous session's last pids.
+        self.logcat_pids.clear();
         self.refresh_devices();
         let Some(serial) = self.selected_device.clone() else {
             self.logcat_error = Some(match &self.device_error {
@@ -3622,6 +4114,230 @@ impl Studio {
         if let Some(mut stream) = self.logcat.take() {
             stream.stop();
         }
+        self.logcat_pids.clear();
+    }
+
+    /// Clear the logcat transcript, its error and the restart-detection state.
+    pub fn clear_logcat(&mut self) {
+        self.logcat_log.clear();
+        self.logcat_error = None;
+        self.logcat_pids.clear();
+    }
+
+    // ---------------------------------------------------- database inspector
+
+    pub fn open_database_inspector(&mut self) {
+        self.database_open = true;
+        self.database_error = None;
+    }
+
+    /// Pull the database named by the dialog fields and parse it, off the UI
+    /// thread. Reads through `run-as`, so the app must be debuggable.
+    pub fn load_app_database(&mut self) {
+        let package = self.database_package.trim().to_string();
+        let file = self.database_file.trim().to_string();
+        if package.is_empty() || file.is_empty() {
+            self.database_error = Some("Enter a package and a database file name.".to_string());
+            return;
+        }
+        let Some(serial) = self.selected_device.clone() else {
+            self.database_error = Some("No device selected.".to_string());
+            return;
+        };
+        let device_path = format!("/data/data/{package}/databases/{file}");
+        self.database_loading = true;
+        self.database_error = None;
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let result = crate::adb::locate(None)
+                .and_then(|adb| crate::adb::read_app_file(&adb, &serial, &package, &device_path))
+                .and_then(|bytes| {
+                    crate::sqlitefile::parse(&bytes).map(|database| database.tables)
+                });
+            let _ = tx.send(result);
+        });
+        self.database_rx = Some(rx);
+    }
+
+    /// Install a finished database read, or its error.
+    pub fn poll_database(&mut self) {
+        let Some(rx) = self.database_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(tables)) => {
+                self.database_tables = tables;
+                self.database_selected = 0;
+                self.database_loading = false;
+                self.database_rx = None;
+            }
+            Ok(Err(message)) => {
+                self.database_error = Some(message);
+                self.database_loading = false;
+                self.database_rx = None;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.database_error = Some("The database worker stopped.".to_string());
+                self.database_loading = false;
+                self.database_rx = None;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- find action
+
+    /// Find Action palette entries that can run right now, in menu order.
+    ///
+    /// Labels are what the user searches; ids are stable so recency survives
+    /// rebuilding the list. The recovery entry only exists while there are
+    /// recovered buffers to review.
+    pub fn find_action_commands(&self) -> Vec<crate::commandpalette::Command> {
+        let command = |id: &str, label: &str| crate::commandpalette::Command {
+            id: id.to_string(),
+            label: label.to_string(),
+        };
+        let mut commands = vec![
+            command("open-project", "Open Project"),
+            command("new-file", "New File"),
+            command("rename-file", "Rename File"),
+            command("settings", "Settings"),
+            command("keymap", "Keymap"),
+            command("database-inspector", "Database Inspector"),
+            command("profiler", "Profiler"),
+            command("find-in-files", "Find in Files"),
+            command("optimize-imports", "Optimize Imports"),
+            command("toggle-comment", "Toggle Comment"),
+            command("format", "Format Code"),
+            command("expand-all-folds", "Expand All Folds"),
+        ];
+        if !self.recovery_pending.is_empty() {
+            commands.push(command("recovery", "Recovery Dialog"));
+        }
+        commands
+    }
+
+    /// Run the Find Action entry with `id` through the matching Studio method.
+    ///
+    /// Open Project is the one entry that needs the window: it returns
+    /// [`FindActionOutcome::PickProject`] so the caller can show the folder
+    /// picker and then call [`Studio::request_project`].
+    pub fn run_find_action(&mut self, id: &str) -> FindActionOutcome {
+        match id {
+            "open-project" => return FindActionOutcome::PickProject,
+            "new-file" => self.open_new_file(),
+            "rename-file" => self.open_rename_file(),
+            "settings" => self.open_settings(),
+            "keymap" => self.open_keymap(),
+            "database-inspector" => self.open_database_inspector(),
+            "profiler" => self.open_profiler(),
+            "find-in-files" => self.open_find_in_files(),
+            "optimize-imports" => self.optimize_imports_active(),
+            "toggle-comment" => self.toggle_comment(),
+            "format" => {
+                if let Err(message) = self.lsp_format_active() {
+                    self.banner = Some(Banner::Error(message));
+                }
+            }
+            "expand-all-folds" => self.expand_all_folds(),
+            "recovery" => self.recovery_open = true,
+            _ => return FindActionOutcome::Unknown,
+        }
+        FindActionOutcome::Done
+    }
+
+    // -------------------------------------------------------------- profiler
+
+    pub fn open_profiler(&mut self) {
+        self.profiler_open = true;
+        self.profiler_error = None;
+        self.refresh_profiler();
+    }
+
+    /// Collect CPU, memory and frame data for the selected device, off the UI
+    /// thread. One refresh at a time; the window polls while it is open.
+    pub fn refresh_profiler(&mut self) {
+        if self.profiler_rx.is_some() {
+            return;
+        }
+        let Some(serial) = self.selected_device.clone() else {
+            self.profiler_error = Some("No device selected.".to_string());
+            return;
+        };
+        let package = self.profiler_package.trim().to_string();
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let result = (|| -> Result<ProfilerSample, String> {
+                let adb = crate::adb::locate(None)?;
+                let cpu_text = crate::adb::shell(&adb, &serial, "dumpsys cpuinfo")?;
+                let cpu = crate::profilerdata::parse_cpuinfo(&cpu_text);
+                let memory = if package.is_empty() {
+                    None
+                } else {
+                    crate::adb::shell(&adb, &serial, &format!("dumpsys meminfo {package}"))
+                        .ok()
+                        .and_then(|text| crate::profilerdata::parse_meminfo(&text))
+                };
+                let frames = if package.is_empty() {
+                    Vec::new()
+                } else {
+                    crate::adb::shell(
+                        &adb,
+                        &serial,
+                        &format!("dumpsys gfxinfo {package} framestats"),
+                    )
+                    .map(|text| crate::profilerdata::parse_framestats(&text))
+                    .unwrap_or_default()
+                };
+                // Network is device-wide rather than per package, so it is
+                // collected even when no package is entered.
+                let interfaces = crate::adb::shell(&adb, &serial, "cat /proc/net/dev")
+                    .map(|text| crate::netstats::parse_proc_net_dev(&text))
+                    .unwrap_or_default();
+                let network = crate::adb::shell(&adb, &serial, "dumpsys netstats detail")
+                    .map(|text| crate::netstats::parse_netstats(&text))
+                    .unwrap_or_default();
+                Ok(ProfilerSample {
+                    cpu,
+                    memory,
+                    frames,
+                    interfaces,
+                    network,
+                })
+            })();
+            let _ = tx.send(result);
+        });
+        self.profiler_rx = Some(rx);
+    }
+
+    /// Install a finished profiler refresh, or its error.
+    pub fn poll_profiler(&mut self) {
+        let Some(rx) = self.profiler_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(sample)) => {
+                self.profiler_sample = sample;
+                self.profiler_error = None;
+                self.profiler_updated = Some(std::time::Instant::now());
+                self.profiler_rx = None;
+            }
+            Ok(Err(message)) => {
+                self.profiler_error = Some(message);
+                self.profiler_rx = None;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.profiler_error = Some("The profiler worker stopped.".to_string());
+                self.profiler_rx = None;
+            }
+        }
+    }
+
+    /// True while a logcat stream is attached, so the window keeps repainting
+    /// and new lines appear without waiting for the next input event.
+    pub fn logcat_running(&self) -> bool {
+        self.logcat.is_some()
     }
 
     /// Drain the logcat channel without blocking the frame.
@@ -3634,7 +4350,7 @@ impl Studio {
         let serial = self.logcat_serial.clone().unwrap_or_default();
         let drained = lines.is_empty();
         for line in lines {
-            self.logcat_log.push(line);
+            self.push_logcat_line(line);
         }
         // Keep the stream until its queued tail has been read.
         if exited && drained {
@@ -3643,15 +4359,50 @@ impl Studio {
         }
     }
 
-    /// Whether a logcat line passes the priority and text filters.
+    /// Whether a logcat line passes the priority, text, tag and PID filters.
     pub fn logcat_visible(&self, line: &str) -> bool {
         if let Some(level) = crate::adb::LogLevel::of_line(line) {
             if level < self.logcat_level {
                 return false;
             }
         }
-        let needle = self.logcat_filter.trim().to_lowercase();
-        needle.is_empty() || line.to_lowercase().contains(&needle)
+        let parsed = crate::logcatfilter::parse_threadtime(line);
+        let message = parsed
+            .as_ref()
+            .map(|record| record.message.as_str())
+            .unwrap_or(line);
+        if !logcat_text_matches(&self.logcat_filter, line, message) {
+            return false;
+        }
+        let tag = self.logcat_tag.trim().to_lowercase();
+        let pid = self.logcat_pid.trim();
+        if tag.is_empty() && pid.is_empty() {
+            return true;
+        }
+        match parsed {
+            Some(parsed) => {
+                (tag.is_empty() || parsed.tag.to_lowercase().contains(&tag))
+                    && (pid.is_empty() || parsed.pid.to_string() == pid)
+            }
+            // A stack-trace continuation has no tag or PID to test; the text
+            // filter above already decided whether it is relevant.
+            None => true,
+        }
+    }
+
+    /// Append one logcat line, inserting a separator first when the parsed pid
+    /// of its tag stream changed - that is a process restart, not new output.
+    fn push_logcat_line(&mut self, line: String) {
+        if let Some(parsed) = crate::logcatfilter::parse_threadtime(&line) {
+            if let Some(&pid) = self.logcat_pids.get(&parsed.tag) {
+                if pid != parsed.pid {
+                    self.logcat_log
+                        .push(format!("--- process restarted (pid {}) ---", parsed.pid));
+                }
+            }
+            self.logcat_pids.insert(parsed.tag, parsed.pid);
+        }
+        self.logcat_log.push(line);
     }
 
     /// Close Project with the same Save / Discard / Cancel prompt as AS.
@@ -3675,6 +4426,7 @@ impl Studio {
         self.run = None;
         self.banner = None;
         self.pending = None;
+        self.find_action_open = false;
         self.configs.clear();
         self.selected_config = 0;
         self.use_custom = false;
@@ -4040,6 +4792,7 @@ impl Studio {
         let Some(root) = self.project.clone() else {
             return;
         };
+        self.find_in_files.replace_preview.clear();
         self.find_in_files_generation += 1;
         let generation = self.find_in_files_generation;
         self.find_in_files_rx = None;
@@ -4120,6 +4873,101 @@ impl Studio {
 
     pub fn step_find_in_files(&mut self, delta: isize) {
         self.find_in_files.step(delta);
+    }
+
+    /// Build the per-file preview for Replace All in Files from the current
+    /// results. Open buffers are used, so unsaved edits are included.
+    pub fn preview_replace_in_files(&mut self) {
+        let query = self.find_in_files.query.clone();
+        let replacement = self.find_in_files.replace_with.clone();
+        let case_sensitive = self.find_in_files.case_sensitive;
+        self.find_in_files.replace_preview.clear();
+        if query.is_empty() {
+            return;
+        }
+        let mut preview = Vec::new();
+        for file in &self.find_in_files.results {
+            let text = self
+                .tabs
+                .iter()
+                .find(|doc| doc.path == file.path)
+                .map(|doc| doc.text.clone())
+                .or_else(|| fs::read_to_string(&file.path).ok());
+            let Some(text) = text else {
+                continue;
+            };
+            if let Some(entry) = crate::findinfiles::preview_replace(
+                &file.path,
+                file.relative.clone(),
+                &text,
+                &query,
+                &replacement,
+                case_sensitive,
+            ) {
+                preview.push(entry);
+            }
+        }
+        self.find_in_files.replace_preview = preview;
+    }
+
+    /// Apply the previewed replacement to every file, saving open buffers
+    /// through the normal save path (encoding-aware, undoable). Re-runs the
+    /// search afterwards because the results are stale. Returns the number of
+    /// occurrences written.
+    pub fn apply_replace_in_files(&mut self) -> Result<usize, String> {
+        let entries = std::mem::take(&mut self.find_in_files.replace_preview);
+        let query = self.find_in_files.query.clone();
+        let replacement = self.find_in_files.replace_with.clone();
+        let case_sensitive = self.find_in_files.case_sensitive;
+        let mut total = 0;
+        let mut errors: Vec<String> = Vec::new();
+        for entry in entries {
+            if let Some(index) = self.tabs.iter().position(|doc| doc.path == entry.path) {
+                let old = self.tabs[index].text.clone();
+                let (new_text, count) = crate::findinfiles::replace_all(
+                    &old,
+                    &query,
+                    &replacement,
+                    case_sensitive,
+                );
+                if count == 0 {
+                    continue;
+                }
+                let before = self.tabs[index].caret_state();
+                self.tabs[index].text = new_text;
+                let (caret, anchor) = (self.tabs[index].caret, self.tabs[index].anchor);
+                self.tabs[index].set_caret(caret, anchor);
+                let after = self.tabs[index].caret_state();
+                self.tabs[index].record_command(&old, before, after);
+                match self.tabs[index].save() {
+                    Ok(()) => {
+                        total += count;
+                        self.refresh_disk_stamp(&entry.path);
+                    }
+                    Err(error) => errors.push(format!("{}: {error}", entry.relative)),
+                }
+            } else {
+                let Ok(old) = fs::read_to_string(&entry.path) else {
+                    errors.push(format!("{}: unreadable", entry.relative));
+                    continue;
+                };
+                let (new_text, count) =
+                    crate::findinfiles::replace_all(&old, &query, &replacement, case_sensitive);
+                if count == 0 {
+                    continue;
+                }
+                match fs::write(&entry.path, new_text) {
+                    Ok(()) => total += count,
+                    Err(error) => errors.push(format!("{}: {error}", entry.relative)),
+                }
+            }
+        }
+        self.start_find_in_files();
+        if errors.is_empty() {
+            Ok(total)
+        } else {
+            Err(errors.join("; "))
+        }
     }
 
     pub fn open_find_in_files_selected(&mut self) -> Result<(), String> {
@@ -4453,7 +5301,67 @@ impl Studio {
         self.goto = None;
     }
 
-    /// `Ctrl+/`: comment or uncomment the caret's line.
+    /// Insert a newline at the caret carrying the current line's indentation,
+    /// plus one level after an opening bracket. Between matching brackets the
+    /// closing one moves to its own line. Returns true when handled.
+    pub fn smart_newline(&mut self) -> bool {
+        let Some(index) = self.doc().map(|_| self.active_tab) else {
+            return false;
+        };
+        let indent_unit = " ".repeat(self.editor_settings.tab_size.max(1));
+        let doc = &mut self.tabs[index];
+        let old = doc.text.clone();
+        // Character offsets throughout: the caret is a char offset, and a
+        // byte slice would panic on multi-byte text.
+        let chars: Vec<char> = doc.text.chars().collect();
+        let caret = doc.caret.min(chars.len());
+        let line_start = chars[..caret]
+            .iter()
+            .rposition(|c| *c == '\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let line: String = chars[line_start..caret].iter().collect();
+        let indent: String = line
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        let opens = line
+            .trim_end()
+            .ends_with(['{', '(', '[']);
+        let closes_next = chars
+            .get(caret)
+            .is_some_and(|c| matches!(c, '}' | ')' | ']'));
+        let mut inserted = String::from("\n");
+        inserted.push_str(&indent);
+        if opens {
+            inserted.push_str(&indent_unit);
+        }
+        if opens && closes_next {
+            inserted.push('\n');
+            inserted.push_str(&indent);
+        }
+        let caret_after = if opens && closes_next {
+            // Between the brackets: stay on the indented middle line.
+            caret + 1 + indent.chars().count() + indent_unit.chars().count()
+        } else {
+            caret + inserted.chars().count()
+        };
+        let byte = doc
+            .text
+            .char_indices()
+            .nth(caret)
+            .map(|(byte, _)| byte)
+            .unwrap_or(doc.text.len());
+        let before = doc.caret_state();
+        doc.text.insert_str(byte, &inserted);
+        doc.set_caret(caret_after, caret_after);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        let path = doc.path.clone();
+        self.cursor = line_col_at(&self.tabs[index].text, caret_after);
+        self.restore_editor = Some((path, caret_after, caret_after));
+        true
+    }
     pub fn toggle_comment(&mut self) {
         let (line, column) = self.cursor;
         let Some(before) = self.doc().map(Document::caret_state) else {
@@ -5084,6 +5992,51 @@ impl Studio {
         }
     }
 
+    /// Open the Rename File dialog with the current project-relative path.
+    pub fn open_rename_file(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        self.rename_file_query = doc
+            .path
+            .strip_prefix(&project)
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| doc.file_name());
+        self.rename_file_open = true;
+        self.rename_file_focus = true;
+    }
+
+    /// Rename the active file inside the project and keep its tab, history and
+    /// caret under the new path.
+    pub fn rename_active_file(&mut self, new_relative: &str) -> Result<(), String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let Some(doc) = self.doc() else {
+            return Ok(());
+        };
+        if doc.dirty() {
+            return Err("Save the file before renaming it.".to_string());
+        }
+        let old = doc.path.clone();
+        let target = crate::fileops::rename_file(&project, &old, new_relative)?;
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == old) {
+            doc.path = target.clone();
+        }
+        self.disk_stamps.remove(&old);
+        if let Some(stamp) = crate::filewatch::FileStamp::read(&target) {
+            self.disk_stamps.insert(target.clone(), stamp);
+        }
+        self.tree = scan_tree(&project);
+        self.rename_file_open = false;
+        self.remember_tabs();
+        self.request_file(&target);
+        Ok(())
+    }
+
     /// Delete the active file after confirmation, then close its tab.
     pub fn delete_active_file(&mut self) -> Result<(), String> {
         let Some(project) = self.project.clone() else {
@@ -5096,7 +6049,8 @@ impl Studio {
             return Err("Save or revert the file before deleting it.".to_string());
         }
         let path = doc.path.clone();
-        crate::fileops::delete_file(&project, &path)?;
+        let deleted = crate::fileops::delete_file_with_backup(&project, &path)?;
+        self.file_undo.push(deleted);
         self.delete_file_open = false;
         self.tabs.retain(|doc| doc.path != path);
         if self.active_tab >= self.tabs.len() {
@@ -5104,6 +6058,82 @@ impl Studio {
         }
         self.tree = scan_tree(&project);
         Ok(())
+    }
+
+    /// Numbered-bookmark slots on `path`, as (slot, line) pairs.
+    pub fn bookmarks_for(&self, path: &Path) -> Vec<(u8, usize)> {
+        self.numbered_bookmarks
+            .entries()
+            .into_iter()
+            .filter(|(_, entry_path, _)| entry_path == path)
+            .map(|(slot, _, line)| (slot, line))
+            .collect()
+    }
+
+    /// Restore the newest deleted file and reopen it (Ctrl+Alt+Z). Returns
+    /// false when there is nothing to restore.
+    pub fn undo_file_delete(&mut self) -> Result<bool, String> {
+        let Some(deleted) = self.file_undo.last().cloned() else {
+            return Ok(false);
+        };
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        crate::fileops::restore_deleted_file(&project, &deleted)?;
+        self.file_undo.pop();
+        self.tree = scan_tree(&project);
+        self.request_file(&deleted.path);
+        Ok(true)
+    }
+
+    // ------------------------------------------------------- crash recovery
+
+    fn project_recovery_dir(&self) -> Option<PathBuf> {
+        let project = self.project.as_ref()?;
+        let root = self.recovery_root.as_ref()?;
+        Some(root.join(crate::recovery::project_key(project)))
+    }
+
+    /// Snapshot every dirty buffer, and drop snapshots of clean ones, so a
+    /// crash cannot lose unsaved edits. Runs on a timer from [`Self::poll`].
+    pub fn autosave_recovery(&mut self) {
+        let Some(dir) = self.project_recovery_dir() else {
+            return;
+        };
+        for doc in &self.tabs {
+            if doc.dirty() {
+                let _ = crate::recovery::save(&dir, &doc.path, &doc.text);
+            } else {
+                crate::recovery::discard(&dir, &doc.path);
+            }
+        }
+    }
+
+    /// Apply the snapshots offered after a crash: each file reopens with the
+    /// recovered text, left dirty so it is saved deliberately.
+    pub fn restore_recovered(&mut self) {
+        let pending = std::mem::take(&mut self.recovery_pending);
+        self.recovery_open = false;
+        for buffer in pending {
+            // A snapshot whose file is gone stays on disk: there is no tab to
+            // save it back to, and silently dropping it would lose the text.
+            if !buffer.path.is_file() {
+                continue;
+            }
+            self.request_file(&buffer.path);
+            if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == buffer.path) {
+                doc.text = buffer.text;
+            }
+        }
+    }
+
+    /// Throw the recovered snapshots away and stop offering them.
+    pub fn discard_recovered(&mut self) {
+        self.recovery_pending.clear();
+        self.recovery_open = false;
+        if let Some(dir) = self.project_recovery_dir() {
+            crate::recovery::clear(&dir);
+        }
     }
 
     // --------------------------------------------------------------- surround
@@ -5506,6 +6536,18 @@ impl Studio {
         save_editor_settings(&self.editor_settings);
     }
 
+    /// Open the Keymap dialog.
+    pub fn open_keymap(&mut self) {
+        self.keymap_open = true;
+        self.keymap_error = None;
+        self.keymap_import.clear();
+    }
+
+    /// Persist the current bindings to the workspace settings.
+    pub fn apply_keymap(&mut self) {
+        save_keymap(&self.keymap);
+    }
+
     /// Keep the selection in the clipboard ring when the editor copies/cuts.
     pub fn remember_selection_in_clipboard(&mut self) {
         let Some(doc) = self.doc() else {
@@ -5740,7 +6782,11 @@ impl Studio {
                 return;
             }
         }
-        let sdk = self.sdk_location.clone().unwrap();
+        let Some(sdk) = self.sdk_location.clone() else {
+            self.device_manager_error =
+                Some("Android SDK location not configured".to_string());
+            return;
+        };
         if let Some(adb) = sdk.adb.clone() {
             match crate::adb::devices_long(&adb) {
                 Ok(output) => {
@@ -6213,6 +7259,7 @@ impl Studio {
                 config.application_id
             )
         })?;
+        self.debug_pid = Some(pid);
         let port = 27183u16;
         crate::adb::forward(&adb, &serial, port, &format!("jdwp:{pid}"))?;
         let result = (|| -> Result<String, String> {
@@ -6233,6 +7280,259 @@ impl Studio {
         })();
         let _ = crate::adb::forward_remove(&adb, &serial, port);
         result
+    }
+
+    /// ART reports 8-byte ids over JDWP; the attach flow does not negotiate
+    /// `IDSizes` yet, so the command builders use this default.
+    const DEBUG_ID_SIZE: usize = 8;
+
+    /// True while the debug session holds a JDWP conversation worth talking to.
+    fn debug_connected(&self) -> bool {
+        matches!(
+            self.debug.state,
+            crate::debugger::SessionState::Attaching
+                | crate::debugger::SessionState::WaitingForVm
+                | crate::debugger::SessionState::Running
+                | crate::debugger::SessionState::Paused
+                | crate::debugger::SessionState::Suspended
+        )
+    }
+
+    /// Set a friendly error when no debugger is attached.
+    ///
+    /// Returns `true` when the action must stop: the debug actions never
+    /// panic just because the user pressed them too early.
+    fn debug_blocked(&mut self, action: &str) -> bool {
+        if self.debug_connected() {
+            return false;
+        }
+        self.debug_error = Some(format!(
+            "{action} needs a running debugger: launch the app and press Debug first."
+        ));
+        true
+    }
+
+    /// Run one single-step action and report why it could not be sent.
+    fn debug_step(
+        &mut self,
+        action: &str,
+        step: fn(&crate::debugger::DebugSession, usize) -> Option<crate::debugger::JdwpCommand>,
+    ) {
+        if self.debug_blocked(action) {
+            return;
+        }
+        if step(&self.debug, Self::DEBUG_ID_SIZE).is_some() {
+            self.debug_error = None;
+        } else {
+            self.debug_error = Some(format!("{action} needs a paused thread."));
+        }
+    }
+
+    /// Step one line over the current call.
+    pub fn debug_step_over(&mut self) {
+        self.debug_step("Step Over", crate::debugger::DebugSession::step_over);
+    }
+
+    /// Step one line into the next call.
+    pub fn debug_step_into(&mut self) {
+        self.debug_step("Step Into", crate::debugger::DebugSession::step_into);
+    }
+
+    /// Step out of the current method.
+    pub fn debug_step_out(&mut self) {
+        self.debug_step("Step Out", crate::debugger::DebugSession::step_out);
+    }
+
+    /// Resume the paused thread.
+    pub fn debug_resume(&mut self) {
+        if self.debug_blocked("Resume") {
+            return;
+        }
+        if self.debug.resume(Self::DEBUG_ID_SIZE).is_some() {
+            self.debug_error = None;
+        } else {
+            self.debug_error = Some("Resume needs a paused thread.".to_string());
+        }
+    }
+
+    /// End the debug session and clear its event requests.
+    pub fn debug_stop(&mut self) {
+        if self.debug_blocked("Stop") {
+            return;
+        }
+        self.debug.stop();
+        self.debug_error = None;
+    }
+
+    /// Select a call-stack frame, clamped to the frames that exist.
+    ///
+    /// Returns `false` when the stack is empty, because there is nothing to
+    /// select and the command would be meaningless.
+    pub fn select_debug_frame(&mut self, index: usize) -> bool {
+        if self.debug.frames.is_empty() {
+            self.debug_error = Some("No stack frames: pause on a breakpoint first.".to_string());
+            return false;
+        }
+        let index = index.min(self.debug.frames.len() - 1);
+        let selected = self.debug.select_frame(index);
+        if selected {
+            self.debug_error = None;
+        }
+        selected
+    }
+
+    /// Request the selected frame's locals from the debugger.
+    pub fn debug_refresh_locals(&mut self) {
+        if self.debug_blocked("Refresh Locals") {
+            return;
+        }
+        match self.debug.request_locals(&[], Self::DEBUG_ID_SIZE) {
+            // The request is built; its reply fills the view through
+            // DebugSession::store_locals once the event loop is wired.
+            Some(_) => self.debug_error = None,
+            None => {
+                self.debug_error =
+                    Some("Select a paused frame to refresh its variables.".to_string())
+            }
+        }
+    }
+
+    /// Evaluate the expression input against the selected frame.
+    ///
+    /// The command is built here; its reply is fed back through
+    /// `DebugSession::store_evaluation`. Without a connection or a paused
+    /// thread this reports a friendly error instead of panicking.
+    pub fn debug_evaluate(&mut self) {
+        let expression = self.debug_expression.trim().to_string();
+        if expression.is_empty() {
+            self.debug_error = Some("Type an expression to evaluate.".to_string());
+            return;
+        }
+        if self.debug_blocked("Evaluate") {
+            return;
+        }
+        let Some(thread) = self.debug.paused_thread else {
+            self.debug_error = Some("Evaluate needs a paused thread.".to_string());
+            return;
+        };
+        match self
+            .debug
+            .evaluate(self.debug.selected_frame, thread, &expression, Self::DEBUG_ID_SIZE)
+        {
+            Some(_) => self.debug_error = None,
+            None => {
+                self.debug_error =
+                    Some("Select a paused frame to evaluate an expression.".to_string())
+            }
+        }
+    }
+
+    /// Add the expression input to the watches list.
+    ///
+    /// Returns `false` for an empty or duplicate expression, with the reason
+    /// in `debug_error`.
+    pub fn debug_add_watch(&mut self) -> bool {
+        let expression = self.debug_expression.trim().to_string();
+        if expression.is_empty() {
+            self.debug_error = Some("Type an expression to add as a watch.".to_string());
+            return false;
+        }
+        if self.watches.iter().any(|watch| watch == &expression) {
+            self.debug_error = Some(format!("Watch already exists: {expression}"));
+            return false;
+        }
+        self.watches.push(expression);
+        self.watch_results.push(None);
+        self.debug_error = None;
+        true
+    }
+
+    /// Remove one watch and its stored result. Out-of-range indexes are a
+    /// no-op so a stale UI row cannot panic the app.
+    pub fn debug_remove_watch(&mut self, index: usize) -> bool {
+        if index >= self.watches.len() {
+            return false;
+        }
+        self.watches.remove(index);
+        self.watch_results.remove(index);
+        true
+    }
+
+    /// Re-evaluate every watch against the selected frame.
+    ///
+    /// Returns the JDWP commands to send; each reply is stored through
+    /// [`Self::store_watch_result`]. Without a paused frame this reports a
+    /// friendly error and returns no commands.
+    pub fn debug_evaluate_watches(&mut self) -> Vec<crate::debugger::JdwpCommand> {
+        self.watch_results = vec![None; self.watches.len()];
+        if self.watches.is_empty() {
+            self.debug_error = Some("Add a watch first.".to_string());
+            return Vec::new();
+        }
+        if self.debug_blocked("Evaluate Watches") {
+            return Vec::new();
+        }
+        let Some(thread) = self.debug.paused_thread else {
+            self.debug_error = Some("Evaluate Watches needs a paused thread.".to_string());
+            return Vec::new();
+        };
+        let mut commands = Vec::new();
+        for watch in &self.watches {
+            if let Some(command) =
+                self.debug
+                    .evaluate(self.debug.selected_frame, thread, watch, Self::DEBUG_ID_SIZE)
+            {
+                commands.push(command);
+            }
+        }
+        if commands.is_empty() {
+            self.debug_error =
+                Some("Select a paused frame to evaluate watches.".to_string());
+        } else {
+            self.debug_error = None;
+        }
+        commands
+    }
+
+    /// Store the decoded `StackFrame.Evaluate` reply of one watch.
+    pub fn store_watch_result(
+        &mut self,
+        index: usize,
+        payload: &[u8],
+        id_size: usize,
+    ) -> Result<(), String> {
+        if index >= self.watches.len() {
+            return Err(format!("watch index {index} is out of range"));
+        }
+        let value = crate::debugger::parse_evaluation(payload, id_size)?;
+        self.watch_results[index] = Some(value);
+        Ok(())
+    }
+
+    /// Record a JDWP error string for one watch.
+    pub fn store_watch_error(&mut self, index: usize, error: String) -> bool {
+        match self.watch_results.get_mut(index) {
+            Some(result) => {
+                *result = Some(error);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Facts for the Debug tab's Memory box.
+    ///
+    /// The JDWP client does not query `VirtualMachine.Capabilities`, so no
+    /// capability string is shown; the process id is only known after an
+    /// attach and the rest comes from the suspended stack.
+    pub fn debug_memory_info(&self) -> DebugMemoryInfo {
+        DebugMemoryInfo {
+            process_id: self.debug_pid,
+            thread_id: self.debug.paused_thread,
+            frame_count: self.debug.frames.len(),
+            variable_count: self.debug.variables.len(),
+            selected_frame: self.debug.selected_frame,
+        }
     }
 }
 
@@ -6286,6 +7586,13 @@ fn default_scratch_dir() -> PathBuf {
 fn default_history_root() -> Option<PathBuf> {
     let base = std::env::var("APPDATA").ok()?;
     Some(PathBuf::from(base).join("RustStudio").join("local-history"))
+}
+
+/// Crash-recovery snapshots live beside the workspace settings, split per
+/// project so opening another project never offers the wrong files.
+fn default_recovery_root() -> Option<PathBuf> {
+    let base = std::env::var("APPDATA").ok()?;
+    Some(PathBuf::from(base).join("RustStudio").join("recovery"))
 }
 
 /// Stable per-file directory name: readable prefix plus a path hash.
@@ -6661,6 +7968,8 @@ mod tests {
         studio.restore_session = false;
         // Tests never write Local History into the real %APPDATA%.
         studio.local_history_root = None;
+        // ...nor crash-recovery snapshots.
+        studio.recovery_root = None;
         studio.load_project(root);
         studio
     }
@@ -7231,6 +8540,82 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn switch_encoding_refuses_a_dirty_buffer() {
+        let root = scratch("switch-encoding-dirty");
+        let file = root.join("a.txt");
+        fs::write(&file, "hello").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        studio.doc_mut().unwrap().text.push('!');
+
+        let error = studio
+            .switch_encoding(crate::encoding::Encoding::Utf16Le)
+            .unwrap_err();
+        assert!(error.to_lowercase().contains("save"), "{error}");
+        assert_eq!(
+            studio.doc().unwrap().encoding,
+            crate::encoding::Encoding::Utf8,
+            "a refused switch must not touch the encoding"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "hello");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn switch_encoding_refuses_a_missing_file() {
+        let root = scratch("switch-encoding-missing");
+        let file = root.join("gone.txt");
+        fs::write(&file, "hello").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        fs::remove_file(&file).unwrap();
+
+        let error = studio
+            .switch_encoding(crate::encoding::Encoding::Utf8Bom)
+            .unwrap_err();
+        assert!(error.contains("no longer exists"), "{error}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn switch_encoding_reinterprets_the_disk_bytes_as_one_undo_step() {
+        let root = scratch("switch-encoding");
+        let file = root.join("utf16.txt");
+        let text = "héllo\n";
+        let bytes = crate::encoding::encode(text, crate::encoding::Encoding::Utf16Le);
+        fs::write(&file, &bytes).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        assert_eq!(studio.doc().unwrap().text, text);
+        assert!(!studio.doc().unwrap().dirty());
+
+        // The bytes are UTF-16 LE, but the user asserts they are UTF-8.
+        studio
+            .switch_encoding(crate::encoding::Encoding::Utf8)
+            .unwrap();
+        let doc = studio.doc().unwrap();
+        assert_eq!(doc.encoding, crate::encoding::Encoding::Utf8);
+        assert_eq!(doc.text, crate::encoding::reinterpret(&bytes, crate::encoding::Encoding::Utf8));
+        assert_ne!(doc.text, text);
+        assert!(doc.dirty(), "the reinterpreted buffer must stay dirty");
+        assert_eq!(doc.history.depth(), 1, "one undo step");
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            bytes,
+            "switching encoding must not save"
+        );
+
+        // Undo restores the text the buffer had before the switch.
+        assert!(studio.doc_mut().unwrap().undo().is_some());
+        assert_eq!(studio.doc().unwrap().text, text);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn layout_attribute_edit_changes_only_the_selected_element() {
         let root = scratch("layoutedit");
         let file = root.join("activity_main.xml");
@@ -7463,6 +8848,42 @@ val url = \"https://example.com/XXX\"
         studio.logcat_filter = "CRASH".to_string();
         assert!(!studio.logcat_visible(info));
         assert!(studio.logcat_visible(error));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn logcat_tag_and_pid_filters_narrow_the_stream() {
+        let root = scratch("logcat-tag-pid");
+        let mut studio = studio_for(&root);
+        let activity = "12-11 14:23:45.678  1234  5678 I ActivityManager: Start proc";
+        let other_pid = "12-11 14:23:46.678  4321  5678 E ActivityManager: crash";
+        let other_tag = "12-11 14:23:47.678  1234  5678 W Choreographer: skipped";
+        let stack = "\tat android.app.ActivityThread.performLaunchActivity(ActivityThread.java:3449)";
+
+        // Tag is a case-insensitive substring of the parsed tag.
+        studio.logcat_tag = "activity".to_string();
+        assert!(studio.logcat_visible(activity));
+        assert!(!studio.logcat_visible(other_tag));
+        // Continuation lines have no tag or PID to test: the text filter decides.
+        assert!(studio.logcat_visible(stack));
+
+        // PID must match exactly, and combines with the tag by AND.
+        studio.logcat_tag.clear();
+        studio.logcat_pid = "1234".to_string();
+        assert!(studio.logcat_visible(activity));
+        assert!(!studio.logcat_visible(other_pid));
+        studio.logcat_tag = "manager".to_string();
+        assert!(studio.logcat_visible(activity));
+        assert!(!studio.logcat_visible(other_pid), "tag and PID combine with AND");
+
+        // The text filter still applies on top; unmatched stack traces hide.
+        studio.logcat_tag.clear();
+        studio.logcat_pid.clear();
+        studio.logcat_filter = "skipped".to_string();
+        assert!(studio.logcat_visible(other_tag));
+        assert!(!studio.logcat_visible(stack));
+        assert!(!studio.logcat_visible(activity));
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -8362,5 +9783,766 @@ val url = \"https://example.com/XXX\"
         assert!(!studio.doc().unwrap().dirty());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_deleted_file_can_be_restored() {
+        let root = scratch("delete-undo");
+        let file = root.join("notes.txt");
+        fs::write(&file, "keep me").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+
+        studio.delete_active_file().unwrap();
+        assert!(!file.exists());
+
+        assert!(studio.undo_file_delete().unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "keep me");
+
+        // Nothing left to restore.
+        assert!(!studio.undo_file_delete().unwrap());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unsaved_edits_are_snapshotted_and_offered_after_a_restart() {
+        let root = scratch("recovery");
+        let recovery_root = scratch("recovery-store");
+        let file = root.join("Main.kt");
+        fs::write(&file, "fun main() {}").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.recovery_root = Some(recovery_root.clone());
+        studio.open_tab(&file);
+        studio.doc_mut().unwrap().text = "fun main() { changed }".to_string();
+        studio.autosave_recovery();
+
+        // A new session on the same project finds the snapshot...
+        let mut restarted = studio_for(&root);
+        restarted.recovery_root = Some(recovery_root.clone());
+        restarted.load_project(&root);
+        assert_eq!(restarted.recovery_pending.len(), 1);
+        assert_eq!(restarted.recovery_pending[0].path, file);
+        assert!(restarted.recovery_open, "pending snapshots open the dialog");
+
+        // ...and restoring applies it as an unsaved buffer.
+        restarted.restore_recovered();
+        assert!(restarted.recovery_pending.is_empty());
+        assert!(!restarted.recovery_open);
+        assert_eq!(restarted.doc().unwrap().text, "fun main() { changed }");
+        assert!(restarted.doc().unwrap().dirty());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&recovery_root);
+    }
+
+    #[test]
+    fn discarding_recovered_files_clears_the_snapshots() {
+        let root = scratch("recovery-discard");
+        let recovery_root = scratch("recovery-discard-store");
+        let file = root.join("Main.kt");
+        fs::write(&file, "original").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.recovery_root = Some(recovery_root.clone());
+        studio.open_tab(&file);
+        studio.doc_mut().unwrap().text = "unsaved".to_string();
+        studio.autosave_recovery();
+
+        let mut restarted = studio_for(&root);
+        restarted.recovery_root = Some(recovery_root.clone());
+        restarted.load_project(&root);
+        assert_eq!(restarted.recovery_pending.len(), 1);
+
+        restarted.discard_recovered();
+        assert!(restarted.recovery_pending.is_empty());
+        let store = recovery_root.join(crate::recovery::project_key(&root));
+        assert!(crate::recovery::load_all(&store).is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&recovery_root);
+    }
+
+    #[test]
+    fn project_wide_replace_rewrites_files_on_disk() {
+        let root = scratch("replace-project");
+        fs::write(root.join("a.txt"), "needle one\n").unwrap();
+        fs::write(root.join("b.txt"), "two needle\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.find_in_files.query = "needle".into();
+        studio.find_in_files.replace_with = "pin".into();
+        studio.open_find_in_files();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while studio.find_in_files.searching && std::time::Instant::now() < deadline {
+            studio.poll_find_in_files();
+        }
+        assert!(!studio.find_in_files.searching, "search did not finish");
+
+        studio.preview_replace_in_files();
+        assert_eq!(studio.find_in_files.replace_preview.len(), 2);
+
+        let total = studio.apply_replace_in_files().unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "pin one\n");
+        assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "two pin\n");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn smart_newline_carries_indentation_and_opens_a_block() {
+        let root = scratch("smart-newline");
+        let file = root.join("Main.kt");
+        fs::write(&file, "    if (x) {").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        {
+            let doc = studio.doc_mut().unwrap();
+            let end = doc.text.chars().count();
+            doc.set_caret(end, end);
+        }
+
+        assert!(studio.smart_newline());
+        assert_eq!(studio.doc().unwrap().text, "    if (x) {\n        ");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn smart_newline_between_braces_moves_the_closing_brace_down() {
+        let root = scratch("smart-newline-braces");
+        let file = root.join("Main.kt");
+        fs::write(&file, "fun f() {}").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        {
+            let doc = studio.doc_mut().unwrap();
+            // Caret right before the closing brace.
+            doc.set_caret(9, 9);
+        }
+
+        assert!(studio.smart_newline());
+        assert_eq!(studio.doc().unwrap().text, "fun f() {\n    \n}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // ------------------------------------------------------------- folding
+
+    fn fold_region(start_line: usize, end_line: usize) -> crate::foldregions::FoldRegion {
+        crate::foldregions::FoldRegion {
+            start_line,
+            end_line,
+        }
+    }
+
+    #[test]
+    fn normalising_folds_keeps_the_outermost_range() {
+        // Nested: the outer range survives, the inner one is dropped.
+        let mut folds = vec![(2, 5), (1, 6)];
+        normalise_folds(&mut folds);
+        assert_eq!(folds, vec![(1, 6)]);
+
+        // Partial overlap: the first range wins, the overlapping one is out.
+        let mut folds = vec![(3, 6), (1, 4)];
+        normalise_folds(&mut folds);
+        assert_eq!(folds, vec![(1, 4)]);
+
+        // Adjacent ranges do not overlap and both survive.
+        let mut folds = vec![(4, 6), (1, 3)];
+        normalise_folds(&mut folds);
+        assert_eq!(folds, vec![(1, 3), (4, 6)]);
+
+        // Degenerate and duplicate ranges are removed.
+        let mut folds = vec![(2, 2), (1, 3), (1, 3)];
+        normalise_folds(&mut folds);
+        assert_eq!(folds, vec![(1, 3)]);
+    }
+
+    #[test]
+    fn toggling_a_fold_adds_and_removes_it() {
+        let root = scratch("fold-toggle");
+        let file = root.join("A.java");
+        fs::write(&file, "class A {\n    void f() {\n    }\n}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+
+        studio.toggle_fold(1, 4);
+        assert_eq!(studio.doc().unwrap().folded, vec![(1, 4)]);
+
+        // A nested fold must not overlap the outer one.
+        studio.toggle_fold(2, 3);
+        assert_eq!(studio.doc().unwrap().folded, vec![(1, 4)]);
+
+        // Toggling the same range again expands it.
+        studio.toggle_fold(1, 4);
+        assert!(studio.doc().unwrap().folded.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folded_display_hides_lines_and_maps_display_to_original() {
+        let text = "one\ntwo\nthree\nfour\nfive";
+        let regions = vec![fold_region(2, 4)];
+        let view = folded_display(text, &[(2, 4)], &regions);
+        assert!(view.is_folded());
+        assert_eq!(view.text, "one\ntwo\n… 2 lines folded …\nfive");
+        assert_eq!(view.line_map, vec![1, 2, 2, 5]);
+        assert_eq!(view.original_line(3), Some(5));
+        assert_eq!(view.placeholder_at(2), Some((2, 4)));
+
+        // A fold with no matching region is stale: nothing is hidden.
+        let stale = folded_display(text, &[(2, 4)], &[]);
+        assert!(!stale.is_folded());
+        assert_eq!(stale.text, text);
+        assert_eq!(stale.line_map, vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn folded_display_keeps_crlf_and_normalises_overlaps() {
+        let text = "a\r\nb\r\nc\r\nd";
+        let regions = vec![fold_region(2, 3), fold_region(1, 4)];
+        // Two overlapping folds normalise to the outer one.
+        let view = folded_display(text, &[(2, 3), (1, 4)], &regions);
+        assert_eq!(view.text, "a\r\n… 3 lines folded …");
+        assert_eq!(view.line_map, vec![1, 1]);
+
+        // Nothing folded: the text round-trips exactly, CRLF included.
+        let plain = folded_display(text, &[], &regions);
+        assert_eq!(plain.text, text);
+        assert_eq!(plain.line_map, vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn expand_all_folds_clears_every_fold() {
+        let root = scratch("fold-expand");
+        let file = root.join("A.java");
+        fs::write(&file, "class A {\n}\n\nclass B {\n}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        studio.toggle_fold(1, 2);
+        studio.toggle_fold(4, 5);
+        assert_eq!(studio.doc().unwrap().folded.len(), 2);
+
+        studio.expand_all_folds();
+        assert!(studio.doc().unwrap().folded.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn saving_expands_folds_before_writing() {
+        let root = scratch("fold-save");
+        let file = root.join("A.java");
+        fs::write(&file, "class A {\n    int x;\n}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        studio.toggle_fold(1, 3);
+        assert_eq!(studio.doc().unwrap().folded, vec![(1, 3)]);
+
+        studio.doc_mut().unwrap().text = "class A {\n    int y;\n}\n".into();
+        studio.save_active().unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "class A {\n    int y;\n}\n"
+        );
+        assert!(studio.doc().unwrap().folded.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // ------------------------------------------------------------ debugger UI
+
+    /// A `ThreadReference.Frames` reply for `(frame id, class id, method id)`.
+    fn frames_reply(frames: &[(u32, u32, u32)]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&(frames.len() as u32).to_be_bytes());
+        for &(frame_id, class_id, method_id) in frames {
+            payload.extend_from_slice(&frame_id.to_be_bytes());
+            payload.push(1); // class type tag
+            payload.extend_from_slice(&class_id.to_be_bytes());
+            payload.extend_from_slice(&method_id.to_be_bytes());
+            payload.extend_from_slice(&0u64.to_be_bytes()); // bytecode index
+        }
+        payload
+    }
+
+    /// Drive the session into a paused state with two frames, headless.
+    fn studio_paused_on_breakpoint(name: &str) -> (Studio, PathBuf) {
+        let root = scratch(name);
+        let mut studio = studio_for(&root);
+        studio
+            .debug
+            .set_state(crate::debugger::SessionState::Running);
+        let commands = studio.debug.on_event(
+            &crate::debugger_client::DebugEvent::BreakpointHit {
+                thread: 0x1122_3344,
+                location: crate::debugger_client::Location {
+                    type_tag: 1,
+                    class_id: 10,
+                    method_id: 20,
+                    index: 30,
+                },
+            },
+            4,
+        );
+        assert!(!commands.is_empty(), "a breakpoint hit requests frames");
+        assert_eq!(
+            studio
+                .debug
+                .load_frames(&frames_reply(&[(7, 10, 20), (8, 11, 21)]), 4),
+            2
+        );
+        (studio, root)
+    }
+
+    #[test]
+    fn debug_actions_without_a_connection_report_an_error_instead_of_panicking() {
+        let root = scratch("debug-no-connection");
+        let mut studio = studio_for(&root);
+
+        studio.debug_step_over();
+        assert!(studio.debug_error.is_some());
+        studio.debug_step_into();
+        assert!(studio.debug_error.is_some());
+        studio.debug_step_out();
+        assert!(studio.debug_error.is_some());
+        studio.debug_resume();
+        assert!(studio.debug_error.is_some());
+        studio.debug_refresh_locals();
+        assert!(studio.debug_error.is_some());
+        studio.debug_stop();
+        assert!(studio.debug_error.is_some());
+        // Without a connection the stop button must not fake a stopped session.
+        assert_eq!(
+            studio.debug.state,
+            crate::debugger::SessionState::Disconnected
+        );
+        assert!(!studio.select_debug_frame(0));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debug_frame_selection_clamps_to_the_stack() {
+        let (mut studio, root) = studio_paused_on_breakpoint("debug-clamp");
+
+        assert!(studio.select_debug_frame(1));
+        assert_eq!(studio.debug.selected_frame, 1);
+        assert_eq!(studio.debug.frames[1].id, 8);
+
+        // Out of range lands on the last frame instead of panicking.
+        assert!(studio.select_debug_frame(99));
+        assert_eq!(studio.debug.selected_frame, 1);
+        assert!(studio.debug_error.is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debug_step_and_resume_work_on_a_paused_session() {
+        let (mut studio, root) = studio_paused_on_breakpoint("debug-step");
+
+        studio.debug_step_over();
+        assert!(studio.debug_error.is_none());
+        studio.debug_step_into();
+        assert!(studio.debug_error.is_none());
+        studio.debug_step_out();
+        assert!(studio.debug_error.is_none());
+        studio.debug_refresh_locals();
+        assert!(studio.debug_error.is_none());
+
+        studio.debug_resume();
+        assert!(studio.debug_error.is_none());
+        assert_eq!(studio.debug.state, crate::debugger::SessionState::Running);
+        assert_eq!(studio.debug.paused_thread, None);
+
+        // Stepping again has no paused thread to target.
+        studio.debug_step_over();
+        assert!(studio.debug_error.is_some());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debug_stop_ends_a_paused_session() {
+        let (mut studio, root) = studio_paused_on_breakpoint("debug-stop");
+
+        studio.debug_stop();
+
+        assert!(studio.debug_error.is_none());
+        assert_eq!(studio.debug.state, crate::debugger::SessionState::Stopped);
+        assert!(studio.debug.frames.is_empty());
+        assert_eq!(studio.debug.paused_thread, None);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debug_watches_add_and_remove() {
+        let root = scratch("debug-watches");
+        let mut studio = studio_for(&root);
+
+        studio.debug_expression = "  count + 1  ".to_string();
+        assert!(studio.debug_add_watch());
+        assert_eq!(studio.watches, vec!["count + 1"]);
+        assert_eq!(studio.watch_results, vec![None]);
+
+        // The same expression is not added twice.
+        assert!(!studio.debug_add_watch());
+        assert_eq!(studio.watches.len(), 1);
+        assert!(studio.debug_error.is_some());
+
+        studio.debug_expression = "name".to_string();
+        assert!(studio.debug_add_watch());
+        assert_eq!(studio.watches, vec!["count + 1", "name"]);
+
+        assert!(studio.debug_remove_watch(0));
+        assert_eq!(studio.watches, vec!["name"]);
+        assert_eq!(studio.watch_results.len(), 1);
+        assert!(!studio.debug_remove_watch(9));
+
+        studio.debug_expression.clear();
+        assert!(!studio.debug_add_watch());
+        assert!(studio.debug_error.is_some());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debug_evaluate_without_a_paused_session_reports_a_friendly_error() {
+        let root = scratch("debug-eval-no-session");
+        let mut studio = studio_for(&root);
+
+        studio.debug_expression = "1 + 1".to_string();
+        studio.debug_evaluate();
+        assert!(studio.debug_error.as_deref().unwrap_or("").contains("debugger"));
+        assert!(studio.debug.evaluation.is_none());
+
+        // A running session is connected but still has no paused thread.
+        studio
+            .debug
+            .set_state(crate::debugger::SessionState::Running);
+        studio.debug_evaluate();
+        assert!(studio
+            .debug_error
+            .as_deref()
+            .unwrap_or("")
+            .contains("paused thread"));
+
+        studio.debug_expression = "x".to_string();
+        assert!(studio.debug_add_watch());
+        assert!(studio.debug_evaluate_watches().is_empty());
+        assert!(studio.debug_error.is_some());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debug_watches_evaluate_on_a_paused_frame() {
+        let (mut studio, root) = studio_paused_on_breakpoint("debug-watches-eval");
+        studio.debug_expression = "count".to_string();
+        assert!(studio.debug_add_watch());
+        studio.debug_expression = "name".to_string();
+        assert!(studio.debug_add_watch());
+
+        let commands = studio.debug_evaluate_watches();
+        assert_eq!(commands.len(), 2);
+        assert!(commands
+            .iter()
+            .all(|command| (command.command_set, command.command) == (16, 1)));
+        assert!(studio.debug_error.is_none());
+
+        assert!(studio
+            .store_watch_result(0, &[b'I', 0, 0, 0, 7], 4)
+            .is_ok());
+        assert_eq!(studio.watch_results[0].as_deref(), Some("7"));
+        assert!(!studio.store_watch_error(9, "JDWP error code 21".to_string()));
+        assert!(studio.store_watch_error(1, "JDWP error code 21".to_string()));
+        assert_eq!(studio.watch_results[1].as_deref(), Some("JDWP error code 21"));
+
+        // Selecting another frame re-targets the next evaluation.
+        assert!(studio.select_debug_frame(1));
+        let commands = studio.debug_evaluate_watches();
+        assert_eq!(commands.len(), 2);
+        // Old results are cleared until the new replies arrive.
+        assert_eq!(studio.watch_results, vec![None, None]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debug_memory_info_reports_real_session_counts() {
+        let (mut studio, root) = studio_paused_on_breakpoint("debug-memory-info");
+
+        let info = studio.debug_memory_info();
+        assert_eq!(info.process_id, None);
+        assert_eq!(info.thread_id, Some(0x1122_3344));
+        assert_eq!(info.frame_count, 2);
+        assert_eq!(info.variable_count, 0);
+        assert_eq!(info.selected_frame, 0);
+
+        studio.debug_pid = Some(4242);
+        studio.debug.variables.push(crate::debugger::LocalVariable {
+            name: "x".to_string(),
+            value: "1".to_string(),
+        });
+        let info = studio.debug_memory_info();
+        assert_eq!(info.process_id, Some(4242));
+        assert_eq!(info.variable_count, 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // ------------------------------------------------------------ find action
+
+    #[test]
+    fn find_action_lists_every_wired_action() {
+        let root = scratch("find-action-list");
+        let studio = studio_for(&root);
+        let ids: Vec<String> = studio
+            .find_action_commands()
+            .into_iter()
+            .map(|command| command.id)
+            .collect();
+        for expected in [
+            "open-project",
+            "new-file",
+            "rename-file",
+            "settings",
+            "keymap",
+            "database-inspector",
+            "profiler",
+            "find-in-files",
+            "optimize-imports",
+            "toggle-comment",
+            "format",
+            "expand-all-folds",
+        ] {
+            assert!(
+                ids.iter().any(|id| id == expected),
+                "missing {expected}: {ids:?}"
+            );
+        }
+        assert!(
+            !ids.iter().any(|id| id == "recovery"),
+            "no pending buffers, no recovery entry: {ids:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_action_runs_the_real_studio_methods() {
+        let root = scratch("find-action-run");
+        let file = root.join("Main.kt");
+        fs::write(&file, "fun main() {}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+
+        assert_eq!(studio.run_find_action("settings"), FindActionOutcome::Done);
+        assert!(studio.settings_open);
+        assert_eq!(studio.run_find_action("keymap"), FindActionOutcome::Done);
+        assert!(studio.keymap_open);
+        assert_eq!(
+            studio.run_find_action("database-inspector"),
+            FindActionOutcome::Done
+        );
+        assert!(studio.database_open);
+        assert_eq!(studio.run_find_action("profiler"), FindActionOutcome::Done);
+        assert!(studio.profiler_open);
+        assert_eq!(studio.run_find_action("new-file"), FindActionOutcome::Done);
+        assert!(studio.new_file_open);
+        assert_eq!(studio.run_find_action("rename-file"), FindActionOutcome::Done);
+        assert!(studio.rename_file_open);
+        assert_eq!(
+            studio.run_find_action("find-in-files"),
+            FindActionOutcome::Done
+        );
+        assert!(studio.find_in_files.open);
+        assert_eq!(
+            studio.run_find_action("toggle-comment"),
+            FindActionOutcome::Done
+        );
+        assert!(
+            studio.doc().unwrap().text.contains("//"),
+            "toggle-comment did not touch the open buffer"
+        );
+        // The one entry that needs the window: it asks for a folder first.
+        assert_eq!(
+            studio.run_find_action("open-project"),
+            FindActionOutcome::PickProject
+        );
+        assert_eq!(
+            studio.run_find_action("no-such-action"),
+            FindActionOutcome::Unknown
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_action_offers_recovery_only_while_buffers_are_pending() {
+        let root = scratch("find-action-recovery");
+        let file = root.join("a.txt");
+        fs::write(&file, "alpha").unwrap();
+        let mut studio = studio_for(&root);
+        studio
+            .recovery_pending
+            .push(crate::recovery::RecoveredBuffer {
+                path: file,
+                text: "unsaved".to_string(),
+            });
+        let ids: Vec<String> = studio
+            .find_action_commands()
+            .into_iter()
+            .map(|command| command.id)
+            .collect();
+        assert!(ids.iter().any(|id| id == "recovery"), "{ids:?}");
+
+        studio.recovery_open = false;
+        assert_eq!(studio.run_find_action("recovery"), FindActionOutcome::Done);
+        assert!(studio.recovery_open);
+
+        studio.discard_recovered();
+        assert!(studio.recovery_pending.is_empty());
+        assert!(!studio.recovery_open);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // ---------------------------------------------------------------- logcat
+
+    #[test]
+    fn logcat_search_understands_key_value_tokens() {
+        let line = "12-11 14:23:45.678  1234  5678 I TrafficStats: uid=1073 rxBytes=18342";
+        let message = "uid=1073 rxBytes=18342";
+        // key:value finds key=value and key: value, case-insensitively.
+        assert!(logcat_text_matches("uid:1073", line, message));
+        assert!(logcat_text_matches("UID:1073", line, message));
+        assert!(logcat_text_matches(
+            "note: hello",
+            "I Tag: note: hello",
+            "note: hello"
+        ));
+        // Plain text stays a case-insensitive substring of the whole line.
+        assert!(logcat_text_matches("trafficstats", line, message));
+        assert!(logcat_text_matches("18342", line, message));
+        // Every token must match.
+        assert!(!logcat_text_matches("uid:1073 missing", line, message));
+        // A URL stays plain text instead of becoming key:value.
+        assert!(logcat_text_matches(
+            "http://example",
+            "GET http://example 200",
+            "GET http://example 200"
+        ));
+    }
+
+    #[test]
+    fn logcat_search_filters_through_studio_state() {
+        let root = scratch("logcat-search");
+        let mut studio = studio_for(&root);
+        studio.logcat_filter = "uid:1073".to_string();
+        assert!(studio
+            .logcat_visible("12-11 14:23:45.678  1234  5678 I TrafficStats: uid=1073 rxBytes=1"));
+        assert!(!studio
+            .logcat_visible("12-11 14:23:45.678  1234  5678 I TrafficStats: uid=1000 rxBytes=1"));
+        // Continuation lines have no message, so the raw line is searched.
+        assert!(studio.logcat_visible("\tat uid=1073 (Foo.java:1)"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn logcat_pid_changes_insert_a_restart_separator_per_tag() {
+        let root = scratch("logcat-restart");
+        let mut studio = studio_for(&root);
+        let line = |pid: u32, tag: &str, message: &str| {
+            format!("12-11 14:23:45.678  {pid}  99 I {tag}: {message}")
+        };
+
+        studio.push_logcat_line(line(100, "App", "start"));
+        studio.push_logcat_line(line(100, "App", "still"));
+        studio.push_logcat_line(line(200, "Other", "unrelated"));
+        // Same tag, new pid: one separator before the new line.
+        studio.push_logcat_line(line(300, "App", "restarted"));
+        let lines: Vec<String> = studio.logcat_log.iter().cloned().collect();
+        assert_eq!(
+            lines,
+            vec![
+                line(100, "App", "start"),
+                line(100, "App", "still"),
+                line(200, "Other", "unrelated"),
+                "--- process restarted (pid 300) ---".to_string(),
+                line(300, "App", "restarted"),
+            ]
+        );
+        // A continuation line never changes the pid map.
+        studio.push_logcat_line("\tat Foo.bar(Foo.java:1)".to_string());
+        assert_eq!(studio.logcat_pids.get("App"), Some(&300));
+
+        studio.clear_logcat();
+        assert!(studio.logcat_log.is_empty());
+        assert!(studio.logcat_pids.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // -------------------------------------------------------------- profiler
+
+    #[test]
+    fn top_uid_traffic_orders_by_total_and_caps() {
+        let traffic = vec![
+            crate::netstats::UidTraffic {
+                uid: 1,
+                rx_bytes: 10,
+                tx_bytes: 10,
+            },
+            crate::netstats::UidTraffic {
+                uid: 2,
+                rx_bytes: 1000,
+                tx_bytes: 0,
+            },
+            crate::netstats::UidTraffic {
+                uid: 3,
+                rx_bytes: 0,
+                tx_bytes: 500,
+            },
+            crate::netstats::UidTraffic {
+                uid: 4,
+                rx_bytes: 5,
+                tx_bytes: 5,
+            },
+        ];
+        let top = top_uid_traffic(&traffic, 2);
+        assert_eq!(
+            top.iter().map(|entry| entry.uid).collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert_eq!(top_uid_traffic(&traffic, 10).len(), 4);
+        // Equal totals keep uid order.
+        let tied = vec![
+            crate::netstats::UidTraffic {
+                uid: 9,
+                rx_bytes: 1,
+                tx_bytes: 1,
+            },
+            crate::netstats::UidTraffic {
+                uid: 7,
+                rx_bytes: 2,
+                tx_bytes: 0,
+            },
+        ];
+        assert_eq!(
+            top_uid_traffic(&tied, 2)
+                .iter()
+                .map(|entry| entry.uid)
+                .collect::<Vec<_>>(),
+            vec![7, 9]
+        );
+    }
+
+    #[test]
+    fn profiler_sample_carries_network_data_and_a_network_tab() {
+        let sample = ProfilerSample::default();
+        assert!(sample.interfaces.is_empty());
+        assert!(sample.network.is_empty());
+        assert_ne!(ProfilerTab::Network, ProfilerTab::Cpu);
     }
 }
