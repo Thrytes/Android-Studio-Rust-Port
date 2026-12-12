@@ -266,7 +266,7 @@ not a layer";
     fn counts_overlapping_neighbours() {
         let layers = vec![
             layer("a", 0.0, 0.0, 10.0, 10.0, 0, 0.0),
-            layer("b", 5.0, 5.0, 10.0, 10.0, 0, 0.0),
+            layer("b", 5.0, 5.0, 5.0, 10.0, 0, 0.0),
             layer("c", 6.0, 6.0, 2.0, 2.0, 0, 0.0),
             layer("edge", 10.0, 0.0, 10.0, 10.0, 0, 0.0),
         ];
