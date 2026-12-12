@@ -151,6 +151,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     preview_run_dialog(ui, studio);
     ui_check_dialog(ui, studio);
     recomposition_dialog(ui, studio);
+    device_tools_dialog(ui, studio);
     compose_animations_dialog(ui, studio);
     live_edit_dialog(ui, studio);
     artifact_dialog(ui, studio);
@@ -4911,6 +4912,248 @@ fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Device Tools: remote devices, snapshots, location routes, foldable
+/// postures and system-image filtering in one window.
+fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.device_tools_open {
+        return;
+    }
+    let mut close = false;
+    let mut reserve = false;
+    let mut release: Option<usize> = None;
+    let mut load_snapshots = false;
+    let mut load_route = false;
+    let mut next_posture = false;
+    let mut load_images = false;
+    let mut copy: Option<String> = None;
+    egui::Window::new("Device Tools")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(720.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("device-tools")
+                .max_height(520.0)
+                .show(ui, |ui| {
+                    egui::CollapsingHeader::new(
+                        RichText::new("Remote devices").strong().size(11.0),
+                    )
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        field_row(ui, "Provider", &mut studio.remote_provider, "firebase");
+                        field_row(ui, "Model", &mut studio.remote_model, "Pixel 7");
+                        field_row(ui, "Ticket", &mut studio.remote_ticket, "account ticket");
+                        if ui.button("Reserve").clicked() {
+                            reserve = true;
+                        }
+                        for (index, device) in studio.remote_devices.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(crate::remotedevice::display(device))
+                                        .monospace()
+                                        .size(10.5),
+                                );
+                                if ui.small_button("Release").clicked() {
+                                    release = Some(index);
+                                }
+                            });
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Snapshots").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        field_row(ui, "AVD", &mut studio.snapshot_avd, "Pixel_10a");
+                        field_row(ui, "Snapshot", &mut studio.snapshot_name, "quickboot");
+                        ui.label(
+                            RichText::new("Paste `adb -s <serial> emu avd snapshot list` output:")
+                                .size(10.0)
+                                .color(MUTED),
+                        );
+                        ui.add(
+                            egui::TextEdit::multiline(&mut studio.snapshot_output)
+                                .desired_rows(4)
+                                .code_editor()
+                                .desired_width(f32::INFINITY),
+                        );
+                        if ui.button("Parse").clicked() {
+                            load_snapshots = true;
+                        }
+                        for snapshot in &studio.snapshots {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(crate::emulatorsnapshot::display(snapshot))
+                                        .monospace()
+                                        .size(10.5),
+                                );
+                                if ui.small_button("Save cmd").clicked() {
+                                    copy = Some(crate::emulatorsnapshot::save_command(
+                                        "emulator-5554",
+                                        &snapshot.name,
+                                    ));
+                                }
+                                if ui.small_button("Restore cmd").clicked() {
+                                    copy = Some(crate::emulatorsnapshot::restore_command(
+                                        "emulator-5554",
+                                        &snapshot.name,
+                                    ));
+                                }
+                            });
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Location route").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Paste a GPX or KML track:")
+                                .size(10.0)
+                                .color(MUTED),
+                        );
+                        ui.add(
+                            egui::TextEdit::multiline(&mut studio.location_route_text)
+                                .desired_rows(5)
+                                .code_editor()
+                                .desired_width(f32::INFINITY),
+                        );
+                        if ui.button("Replay plan").clicked() {
+                            load_route = true;
+                        }
+                        if !studio.location_route_points.is_empty() {
+                            let distance = crate::locationroute::total_distance(
+                                &studio.location_route_points,
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} points, {distance:.0} m",
+                                    studio.location_route_points.len()
+                                ))
+                                .size(10.5)
+                                .color(MUTED),
+                            );
+                            let commands = crate::locationroute::replay_commands(
+                                "emulator-5554",
+                                &studio.location_route_points,
+                                500,
+                            );
+                            if ui.small_button("Copy commands").clicked() {
+                                copy = Some(commands.join("\n"));
+                            }
+                            for command in commands.iter().take(6) {
+                                ui.label(
+                                    RichText::new(command).monospace().size(10.0),
+                                );
+                            }
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Foldable posture").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&studio.posture_name).size(11.0));
+                            if ui.button("Next posture").clicked() {
+                                next_posture = true;
+                            }
+                        });
+                        if let Some(posture) =
+                            crate::foldableposture::by_name(&studio.posture_name)
+                        {
+                            ui.label(
+                                RichText::new(crate::foldableposture::config_description(
+                                    &posture,
+                                ))
+                                .size(10.5)
+                                .color(MUTED),
+                            );
+                            let command = crate::foldableposture::apply_command(
+                                "emulator-5554",
+                                &posture,
+                            );
+                            ui.label(RichText::new(&command).monospace().size(10.0));
+                            if ui.small_button("Copy command").clicked() {
+                                copy = Some(command);
+                            }
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("System images").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Paste `sdkmanager --list` output:")
+                                .size(10.0)
+                                .color(MUTED),
+                        );
+                        ui.add(
+                            egui::TextEdit::multiline(&mut studio.image_listing)
+                                .desired_rows(4)
+                                .code_editor()
+                                .desired_width(f32::INFINITY),
+                        );
+                        if ui.button("Parse").clicked() {
+                            load_images = true;
+                        }
+                        let host = crate::imagefilter::host_abi();
+                        let filtered =
+                            crate::imagefilter::filter(&studio.system_images, None, host);
+                        for image in filtered.iter().take(20) {
+                            ui.label(
+                                RichText::new(crate::imagefilter::label(image))
+                                    .monospace()
+                                    .size(10.5),
+                            );
+                        }
+                        if let Some(best) =
+                            crate::imagefilter::default_choice(&studio.system_images)
+                        {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Recommended: {}",
+                                    crate::imagefilter::label(best)
+                                ))
+                                .size(10.5)
+                                .color(MUTED),
+                            );
+                        }
+                    });
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if reserve {
+        if let Err(message) = studio.reserve_remote_device() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if let Some(index) = release {
+        let command = studio.release_remote_device(index);
+        if !command.is_empty() {
+            copy = Some(command);
+        }
+    }
+    if load_snapshots {
+        studio.load_snapshots();
+    }
+    if load_route {
+        studio.load_location_route();
+    }
+    if next_posture {
+        studio.next_posture();
+    }
+    if load_images {
+        studio.load_system_images();
+    }
+    if let Some(text) = copy.filter(|text| !text.is_empty()) {
+        ui.ctx().copy_text(text);
+    }
+    if close {
+        studio.device_tools_open = false;
+    }
+}
+
 /// Recomposition: which composables recomposed and which skipped, from the
 /// last run's log.
 fn recomposition_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -8994,6 +9237,7 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "live-edit" => studio.live_edit_open = true,
         "ui-check" => studio.run_ui_check(),
         "recomposition" => studio.open_recomposition(),
+        "device-tools" => studio.open_device_tools(),
         "locate-artifact" => studio.open_artifact(),
         "resource-browser" => studio.open_resource_browser(),
         "rename-resource" => studio.open_res_rename(),

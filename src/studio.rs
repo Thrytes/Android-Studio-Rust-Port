@@ -1719,6 +1719,22 @@ pub struct Studio {
     /// Run Preview deployment plan.
     pub preview_run_open: bool,
     pub preview_run_plan: Option<crate::runpreview::PreviewRun>,
+    /// Device Tools window: remote devices, snapshots, routes, postures,
+    /// system images.
+    pub device_tools_open: bool,
+    pub remote_provider: String,
+    pub remote_model: String,
+    pub remote_ticket: String,
+    pub remote_devices: Vec<crate::remotedevice::RemoteDevice>,
+    pub snapshot_avd: String,
+    pub snapshot_output: String,
+    pub snapshots: Vec<crate::emulatorsnapshot::Snapshot>,
+    pub snapshot_name: String,
+    pub location_route_text: String,
+    pub location_route_points: Vec<crate::locationroute::GeoPoint>,
+    pub posture_name: String,
+    pub image_listing: String,
+    pub system_images: Vec<crate::imagefilter::SystemImage>,
     /// Built Artifact locator.
     pub artifact_open: bool,
     pub artifacts: Vec<crate::builtartifact::Artifact>,
@@ -2141,6 +2157,20 @@ impl Studio {
             recomposition_summary: String::new(),
             preview_run_open: false,
             preview_run_plan: None,
+            device_tools_open: false,
+            remote_provider: "firebase".to_string(),
+            remote_model: "Pixel 7".to_string(),
+            remote_ticket: String::new(),
+            remote_devices: Vec::new(),
+            snapshot_avd: "Pixel_10a".to_string(),
+            snapshot_output: String::new(),
+            snapshots: Vec::new(),
+            snapshot_name: "quickboot".to_string(),
+            location_route_text: String::new(),
+            location_route_points: Vec::new(),
+            posture_name: "Closed".to_string(),
+            image_listing: String::new(),
+            system_images: Vec::new(),
             artifact_open: false,
             artifacts: Vec::new(),
             resource_browser_open: false,
@@ -7238,6 +7268,76 @@ impl Studio {
             crate::previewsystemui::describe(&insets),
             format!("content: {} x {} dp", content.0, content.1),
         ]
+    }
+
+    /// Open the Device Tools window.
+    pub fn open_device_tools(&mut self) {
+        self.device_tools_open = true;
+    }
+
+    /// Reserve a remote device from the dialog fields.
+    pub fn reserve_remote_device(&mut self) -> Result<(), String> {
+        let device = crate::remotedevice::reserve(
+            &self.remote_provider,
+            &self.remote_model,
+            &self.remote_ticket,
+        )?;
+        self.banner = Some(Banner::Info(crate::remotedevice::connect_hint(&device)));
+        if !self
+            .remote_devices
+            .iter()
+            .any(|existing| existing.id == device.id)
+        {
+            self.remote_devices.push(device);
+        }
+        Ok(())
+    }
+
+    /// Release one reserved remote device, returning its release command.
+    pub fn release_remote_device(&mut self, index: usize) -> String {
+        match self.remote_devices.get(index) {
+            Some(device) => {
+                let command = crate::remotedevice::release_command(device);
+                self.remote_devices.remove(index);
+                command
+            }
+            None => String::new(),
+        }
+    }
+
+    /// Parse pasted `adb emu avd snapshot list` output.
+    pub fn load_snapshots(&mut self) {
+        self.snapshots =
+            crate::emulatorsnapshot::parse_snapshots(&self.snapshot_output, &self.snapshot_avd);
+        if self.snapshots.is_empty() {
+            self.banner = Some(Banner::Info("No snapshots parsed.".to_string()));
+        }
+    }
+
+    /// Parse the pasted GPX/KML route.
+    pub fn load_location_route(&mut self) {
+        let text = self.location_route_text.clone();
+        let mut points = crate::locationroute::parse_gpx(&text);
+        if points.is_empty() {
+            points = crate::locationroute::parse_kml(&text);
+        }
+        if points.is_empty() {
+            self.banner = Some(Banner::Error(
+                "No track points found in the pasted route.".to_string(),
+            ));
+            return;
+        }
+        self.location_route_points = points;
+    }
+
+    /// Cycle the selected foldable posture.
+    pub fn next_posture(&mut self) {
+        self.posture_name = crate::foldableposture::cycle(&self.posture_name);
+    }
+
+    /// Parse the pasted sdkmanager system-image listing.
+    pub fn load_system_images(&mut self) {
+        self.system_images = crate::imagefilter::parse_sdkmanager(&self.image_listing);
     }
 
     /// Open Move Class for the type at the caret (F6).

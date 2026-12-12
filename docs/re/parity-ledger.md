@@ -171,19 +171,19 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-163 | B | Emulator lifecycle management | todo |
 | RS-164 | B | Wireless device pairing | todo |
 | RS-165 | B | Interactive device mirroring | todo |
-| RS-166 | B | Remote device streaming | todo |
-| RS-167 | M | Emulator snapshot management | todo |
-| RS-168 | M | Emulator location routes | todo |
-| RS-169 | M | Foldable emulator postures | todo |
+| RS-166 | B | Remote device streaming | implemented |
+| RS-167 | M | Emulator snapshot management | implemented |
+| RS-168 | M | Emulator location routes | implemented |
+| RS-169 | M | Foldable emulator postures | implemented |
 | RS-170 | M | Device file explorer | todo |
 | RS-171 | S | Refresh connected devices | todo |
 | RS-172 | S | Explain unauthorized status | todo |
-| RS-173 | S | Select an AVD system image | todo |
-| RS-174 | S | Cold boot an AVD | todo |
+| RS-173 | S | Select an AVD system image | implemented |
+| RS-174 | S | Cold boot an AVD | implemented |
 | RS-175 | S | Wipe AVD user data | todo |
 | RS-176 | S | Rename an AVD | todo |
 | RS-177 | S | Rotate emulator screen | todo |
-| RS-178 | S | Capture a device screenshot | todo |
+| RS-178 | S | Capture a device screenshot | implemented |
 | RS-179 | S | Record a device session | todo |
 | RS-180 | S | Simulate low battery | todo |
 | RS-181 | B | Variant-correct deployment | todo |

@@ -1,0 +1,331 @@
+//! Emulator location routes.
+//!
+//! Replays a stored GPX/KML track into a running emulator by sending
+//! `adb emu geo fix` commands. Parsing is deliberately small and
+//! dependency-free: tracks only need the point coordinates, not the full XML
+//! document model.
+
+/// A WGS84 coordinate in degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GeoPoint {
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Mean Earth radius in metres, used by [`haversine`].
+const EARTH_RADIUS_M: f64 = 6371000.0;
+
+/// Split an XML tag body into `name="value"` pairs.
+///
+/// Attribute order is preserved but callers look attributes up by name, so
+/// `lat` may come before or after `lon`. Both quote styles are accepted.
+fn attributes(tag: &str) -> Vec<(&str, &str)> {
+    let bytes = tag.as_bytes();
+    let mut attrs = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        // Skip whitespace, tag name leftovers and self-closing slashes.
+        while i < bytes.len()
+            && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/' || bytes[i] == b'<')
+        {
+            i += 1;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'>'
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let name = &tag[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let quote = bytes[i];
+                i += 1;
+                let value_start = i;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += 1;
+                }
+                if !name.is_empty() {
+                    attrs.push((name, &tag[value_start..i]));
+                }
+                i += 1; // closing quote
+            }
+        } else if name.is_empty() {
+            // Unexpected byte (for example a stray `=`): move on so the scan
+            // cannot spin forever on malformed input.
+            i += 1;
+        }
+    }
+    attrs
+}
+
+fn attr_value<'a>(attrs: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| *value)
+}
+
+fn parse_coord(value: &str) -> Option<f64> {
+    value.trim().parse::<f64>().ok()
+}
+
+/// Extract every `<trkpt lat="..." lon="...">` from a GPX document.
+pub fn parse_gpx(text: &str) -> Vec<GeoPoint> {
+    let mut points = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("<trkpt") {
+        let after = &rest[start + "<trkpt".len()..];
+        // The opening tag ends at the first `>`; attribute values never
+        // contain one in a valid GPX track point.
+        let Some(end) = after.find('>') else {
+            break;
+        };
+        let attrs = attributes(&after[..end]);
+        let lat = attr_value(&attrs, "lat").and_then(parse_coord);
+        let lon = attr_value(&attrs, "lon").and_then(parse_coord);
+        if let (Some(lat), Some(lon)) = (lat, lon) {
+            points.push(GeoPoint { lat, lon });
+        }
+        rest = &after[end + 1..];
+    }
+    points
+}
+
+/// Extract every tuple from `<coordinates>` bodies in a KML document.
+///
+/// KML stores `lon,lat[,alt]`, so the first value is longitude and the second
+/// is latitude; altitude is ignored because the emulator only fixes 2D.
+pub fn parse_kml(text: &str) -> Vec<GeoPoint> {
+    let mut points = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("<coordinates") {
+        let after = &rest[start..];
+        let Some(open_end) = after.find('>') else {
+            break;
+        };
+        let body_start = open_end + 1;
+        let Some(close) = after[body_start..].find("</coordinates>") else {
+            break;
+        };
+        let body = &after[body_start..body_start + close];
+        for tuple in body.split_whitespace() {
+            let mut parts = tuple.split(',');
+            let lon = parts.next().and_then(parse_coord);
+            let lat = parts.next().and_then(parse_coord);
+            if let (Some(lon), Some(lat)) = (lon, lat) {
+                points.push(GeoPoint { lat, lon });
+            }
+        }
+        rest = &after[body_start + close + "</coordinates>".len()..];
+    }
+    points
+}
+
+/// Great-circle distance between two points in metres.
+pub fn haversine(a: &GeoPoint, b: &GeoPoint) -> f64 {
+    let lat1 = a.lat.to_radians();
+    let lat2 = b.lat.to_radians();
+    let dlat = (b.lat - a.lat).to_radians();
+    let dlon = (b.lon - a.lon).to_radians();
+    let h = (dlat / 2.0).sin().powi(2)
+        + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
+    // Clamp before asin: rounding can push h a hair above 1 for antipodes.
+    2.0 * EARTH_RADIUS_M * h.min(1.0).sqrt().asin()
+}
+
+/// Sum of the great-circle legs along a track.
+pub fn total_distance(points: &[GeoPoint]) -> f64 {
+    points
+        .windows(2)
+        .map(|pair| haversine(&pair[0], &pair[1]))
+        .sum()
+}
+
+/// Insert `steps` evenly spaced points between each pair of track points.
+///
+/// `steps == 0` returns the track unchanged, which is what the replay uses
+/// when the stored file already has enough points.
+pub fn interpolate(points: &[GeoPoint], steps: usize) -> Vec<GeoPoint> {
+    if steps == 0 || points.len() < 2 {
+        return points.to_vec();
+    }
+    let mut out = Vec::with_capacity(points.len() + (points.len() - 1) * steps);
+    out.push(points[0]);
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        for step in 1..=steps {
+            let t = step as f64 / (steps + 1) as f64;
+            out.push(GeoPoint {
+                lat: a.lat + (b.lat - a.lat) * t,
+                lon: a.lon + (b.lon - a.lon) * t,
+            });
+        }
+        out.push(b);
+    }
+    out
+}
+
+/// Replay time in seconds at a constant speed.
+///
+/// A non-positive speed has no meaningful duration, so it reports zero
+/// instead of infinity.
+pub fn duration(points: &[GeoPoint], speed_mps: f64) -> f64 {
+    if speed_mps <= 0.0 {
+        return 0.0;
+    }
+    total_distance(points) / speed_mps
+}
+
+/// Build the `adb emu geo fix` command for one point.
+///
+/// The emulator console takes longitude first and latitude second, the
+/// opposite of how coordinates are usually written, so the order here is
+/// deliberate.
+pub fn geo_fix_command(serial: &str, point: &GeoPoint) -> String {
+    format!(
+        "adb -s {} emu geo fix {:.6} {:.6}",
+        serial, point.lon, point.lat
+    )
+}
+
+/// Expand a track into fix commands, each followed by a wait comment.
+///
+/// The comment is a human-readable pause marker; a caller driving the
+/// commands can sleep for `delay_ms` whenever it sees one.
+pub fn replay_commands(serial: &str, points: &[GeoPoint], delay_ms: u64) -> Vec<String> {
+    let mut commands = Vec::with_capacity(points.len() * 2);
+    for point in points {
+        commands.push(geo_fix_command(serial, point));
+        commands.push(format!("# wait {}ms", delay_ms));
+    }
+    commands
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point(lat: f64, lon: f64) -> GeoPoint {
+        GeoPoint { lat, lon }
+    }
+
+    #[test]
+    fn gpx_two_points() {
+        let gpx = r#"<?xml version="1.0"?>
+            <gpx><trk><trkseg>
+                <trkpt lat="-37.8000" lon="144.9000"><ele>10</ele></trkpt>
+                <trkpt lat="-37.8100" lon="144.9100"></trkpt>
+            </trkseg></trk></gpx>"#;
+        assert_eq!(
+            parse_gpx(gpx),
+            vec![point(-37.8, 144.9), point(-37.81, 144.91)]
+        );
+    }
+
+    #[test]
+    fn gpx_attribute_order_and_quotes() {
+        let gpx = "<trkpt lon='144.5' lat='-37.5'></trkpt>";
+        assert_eq!(parse_gpx(gpx), vec![point(-37.5, 144.5)]);
+    }
+
+    #[test]
+    fn kml_coordinates() {
+        let kml = r#"<kml><Placemark><LineString><coordinates>
+               144.90,-37.80,0 144.91,-37.81,12.5
+            </coordinates></LineString></Placemark></kml>"#;
+        assert_eq!(
+            parse_kml(kml),
+            vec![point(-37.8, 144.9), point(-37.81, 144.91)]
+        );
+    }
+
+    #[test]
+    fn haversine_one_degree() {
+        // One degree of latitude is a fixed fraction of the meridian.
+        let d = haversine(&point(0.0, 0.0), &point(1.0, 0.0));
+        assert!((d - 111_194.93).abs() < 1.0, "distance was {d}");
+    }
+
+    #[test]
+    fn total_distance_sums_legs() {
+        let points = [point(0.0, 0.0), point(1.0, 0.0), point(2.0, 0.0)];
+        let one_degree = haversine(&point(0.0, 0.0), &point(1.0, 0.0));
+        let total = total_distance(&points);
+        assert!((total - 2.0 * one_degree).abs() < 1.0, "total was {total}");
+    }
+
+    #[test]
+    fn interpolate_counts() {
+        let points = [point(0.0, 0.0), point(1.0, 1.0), point(2.0, 2.0)];
+        // 3 original points plus 2 inserted between each of the 2 pairs.
+        assert_eq!(interpolate(&points, 2).len(), 7);
+        assert_eq!(interpolate(&points, 1).len(), 5);
+    }
+
+    #[test]
+    fn interpolate_steps_zero_keeps_points() {
+        let points = [point(0.0, 0.0), point(1.0, 1.0)];
+        assert_eq!(interpolate(&points, 0), points.to_vec());
+    }
+
+    #[test]
+    fn interpolate_midpoint() {
+        let points = [point(0.0, 0.0), point(2.0, 4.0)];
+        let mid = interpolate(&points, 1);
+        assert_eq!(mid, vec![point(0.0, 0.0), point(1.0, 2.0), point(2.0, 4.0)]);
+    }
+
+    #[test]
+    fn duration_at_speed() {
+        let points = [point(0.0, 0.0), point(1.0, 0.0)];
+        let expected = haversine(&points[0], &points[1]) / 10.0;
+        assert!((duration(&points, 10.0) - expected).abs() < 1e-9);
+        assert_eq!(duration(&points, 0.0), 0.0);
+        assert_eq!(duration(&points, -5.0), 0.0);
+    }
+
+    #[test]
+    fn geo_fix_puts_lon_first() {
+        let command = geo_fix_command("emulator-5554", &point(-37.5, 144.25));
+        assert_eq!(
+            command,
+            "adb -s emulator-5554 emu geo fix 144.250000 -37.500000"
+        );
+    }
+
+    #[test]
+    fn replay_has_wait_after_each_command() {
+        let points = [point(1.0, 2.0), point(3.0, 4.0)];
+        let commands = replay_commands("emulator-5554", &points, 500);
+        assert_eq!(
+            commands,
+            vec![
+                "adb -s emulator-5554 emu geo fix 2.000000 1.000000",
+                "# wait 500ms",
+                "adb -s emulator-5554 emu geo fix 4.000000 3.000000",
+                "# wait 500ms",
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_inputs() {
+        assert!(parse_gpx("").is_empty());
+        assert!(parse_kml("").is_empty());
+        assert_eq!(total_distance(&[]), 0.0);
+        assert!(interpolate(&[], 3).is_empty());
+        assert_eq!(duration(&[], 5.0), 0.0);
+        assert!(replay_commands("serial", &[], 100).is_empty());
+    }
+}

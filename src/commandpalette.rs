@@ -79,6 +79,7 @@ pub fn actions() -> Vec<Action> {
         action("live-edit", "Live Edit", "Run", None),
         action("ui-check", "Compose UI Check", "View", None),
         action("recomposition", "Recomposition", "View", None),
+        action("device-tools", "Device Tools", "Tools", None),
         action("locate-artifact", "Locate Built Artifact", "Build", None),
         action("resource-browser", "Resource Browser", "View", None),
         action("rename-resource", "Rename Resource", "Refactor", None),
