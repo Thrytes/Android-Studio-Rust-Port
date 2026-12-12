@@ -195,7 +195,7 @@ mod tests {
                     src/A.kt:0 [Zero] a => b\n\
                     src/A.kt:1 [No arrow] a\n\
                     src/A.kt:x [Bad line] a => b\n\
-                    src/A.kt:2 [No title] a => b\n\
+                    src/A.kt:2 [] a => b\n\
                     src/A.kt:3 [Good] a => b";
         let fixes = parse(text);
         assert_eq!(fixes, vec![fix("Good", "src/A.kt", 3, "a", "b")]);
