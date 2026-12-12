@@ -187,34 +187,34 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-179 | S | Record a device session | implemented |
 | RS-180 | S | Simulate low battery | implemented |
 | RS-181 | B | Variant-correct deployment | todo |
-| RS-182 | B | Apply Changes | todo |
-| RS-183 | B | Multiple-device execution | todo |
+| RS-182 | B | Apply Changes | partial |
+| RS-183 | B | Multiple-device execution | partial |
 | RS-184 | B | Logcat tool window | implemented |
 | RS-185 | M | Named run configurations | implemented |
-| RS-186 | M | Before-launch tasks | todo |
-| RS-187 | M | Split APK installation | todo |
+| RS-186 | M | Before-launch tasks | partial |
+| RS-187 | M | Split APK installation | partial |
 | RS-188 | M | Logcat query language | implemented |
 | RS-189 | M | Crash-to-source navigation | implemented |
 | RS-190 | S | Choose deployment device | implemented |
-| RS-191 | S | Launch a specified activity | todo |
-| RS-192 | S | Run a deep link | todo |
-| RS-193 | S | Deploy without launching | todo |
+| RS-191 | S | Launch a specified activity | partial |
+| RS-192 | S | Run a deep link | partial |
+| RS-193 | S | Deploy without launching | partial |
 | RS-194 | S | Stop the running app | todo |
 | RS-195 | S | Rerun last configuration | todo |
-| RS-196 | S | Pause log display | todo |
+| RS-196 | S | Pause log display | partial |
 | RS-197 | S | Scroll Logcat to end | todo |
-| RS-198 | S | Clear Logcat view | todo |
-| RS-199 | S | Filter to current package | todo |
+| RS-198 | S | Clear Logcat view | partial |
+| RS-199 | S | Filter to current package | partial |
 | RS-200 | S | Open another Logcat tab | todo |
 | RS-201 | B | Java/Kotlin debug attach | todo |
 | RS-202 | B | Source breakpoint binding | todo |
-| RS-203 | B | Expression evaluation | todo |
-| RS-204 | B | Exception breakpoints | todo |
-| RS-205 | B | Watchpoints | todo |
-| RS-206 | M | Conditional breakpoint | todo |
+| RS-203 | B | Expression evaluation | partial |
+| RS-204 | B | Exception breakpoints | partial |
+| RS-205 | B | Watchpoints | partial |
+| RS-206 | M | Conditional breakpoint | partial |
 | RS-207 | M | Non-suspending logpoint | todo |
 | RS-208 | M | Kotlin coroutine debugging | todo |
-| RS-209 | M | Smart Step Into | todo |
+| RS-209 | M | Smart Step Into | partial |
 | RS-210 | M | Evaluate watches | todo |
 | RS-211 | S | Step over | todo |
 | RS-212 | S | Step into | todo |

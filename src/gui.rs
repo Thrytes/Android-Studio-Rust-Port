@@ -5079,6 +5079,209 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     });
                     egui::CollapsingHeader::new(
+                        RichText::new("Launch activity").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        field_row(
+                            ui,
+                            "Activity",
+                            &mut studio.launch_activity_name,
+                            ".MainActivity",
+                        );
+                        let package = studio
+                            .active_variant()
+                            .map(|variant| variant.application_id.clone())
+                            .unwrap_or_default();
+                        match crate::launchactivity::validate_activity(
+                            &studio.launch_activity_name,
+                        ) {
+                            Ok(()) if !package.is_empty() => {
+                                let component = crate::launchactivity::component(
+                                    &package,
+                                    &studio.launch_activity_name,
+                                );
+                                let serial = studio
+                                    .selected_device
+                                    .clone()
+                                    .unwrap_or_else(|| "emulator-5554".to_string());
+                                let command =
+                                    crate::launchactivity::am_start(&serial, &component, &[]);
+                                ui.label(RichText::new(&command).monospace().size(10.0));
+                                if ui.small_button("Copy am start").clicked() {
+                                    copy = Some(command);
+                                }
+                            }
+                            Ok(()) => {
+                                ui.label(
+                                    RichText::new("Sync the project to know the package.")
+                                        .size(10.0)
+                                        .color(MUTED),
+                                );
+                            }
+                            Err(message) => {
+                                ui.label(RichText::new(message).size(10.0).color(ERROR));
+                            }
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Deep link").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        field_row(ui, "URI", &mut studio.deep_link_uri, "myapp://host/path");
+                        let uri = studio.deep_link_uri.clone();
+                        match crate::deeplink::validate(&uri) {
+                            Ok(()) => {
+                                let serial = studio
+                                    .selected_device
+                                    .clone()
+                                    .unwrap_or_else(|| "emulator-5554".to_string());
+                                let command = crate::deeplink::am_command(&serial, &uri, None);
+                                ui.label(RichText::new(&command).monospace().size(10.0));
+                                if ui.small_button("Copy am start").clicked() {
+                                    copy = Some(command);
+                                }
+                            }
+                            Err(message) => {
+                                ui.label(RichText::new(message).size(10.0).color(MUTED));
+                            }
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Deploy only").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        let package = studio
+                            .active_variant()
+                            .map(|variant| variant.application_id.clone())
+                            .unwrap_or_default();
+                        if package.is_empty() {
+                            ui.label(
+                                RichText::new("Sync the project to know the package.")
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                        } else {
+                            let serial = studio
+                                .selected_device
+                                .clone()
+                                .unwrap_or_else(|| "emulator-5554".to_string());
+                            let variant = studio
+                                .active_variant()
+                                .map(|variant| variant.name.clone())
+                                .unwrap_or_default();
+                            let apk = format!(
+                                "<module>/build/outputs/apk/{variant}/<module>-{variant}.apk"
+                            );
+                            let plan = crate::deployonly::plan(&serial, &apk, &package);
+                            for step in &plan {
+                                ui.label(RichText::new(step).monospace().size(10.0));
+                            }
+                            ui.label(
+                                RichText::new(crate::deployonly::summary(&plan))
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                            if ui.small_button("Copy plan").clicked() {
+                                copy = Some(plan.join("\n"));
+                            }
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Split install").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        field_row(ui, "ABI", &mut studio.split_abi, "arm64-v8a");
+                        field_row(ui, "Density", &mut studio.split_density, "xxhdpi");
+                        field_row(ui, "Language", &mut studio.split_language, "en");
+                        ui.label(
+                            RichText::new("Paste output-metadata.json:")
+                                .size(10.0)
+                                .color(MUTED),
+                        );
+                        ui.add(
+                            egui::TextEdit::multiline(&mut studio.split_metadata)
+                                .desired_rows(3)
+                                .code_editor()
+                                .desired_width(f32::INFINITY),
+                        );
+                        let splits = crate::splitinstall::parse_metadata(&studio.split_metadata);
+                        if !splits.is_empty() {
+                            let selected = crate::splitinstall::select(
+                                &splits,
+                                &studio.split_abi,
+                                &studio.split_density,
+                                &studio.split_language,
+                            );
+                            let apks: Vec<String> =
+                                selected.iter().map(|split| split.path.clone()).collect();
+                            let serial = studio
+                                .selected_device
+                                .clone()
+                                .unwrap_or_else(|| "emulator-5554".to_string());
+                            let command = format!(
+                                "adb {}",
+                                crate::splitinstall::install_args(&serial, &apks).join(" ")
+                            );
+                            ui.label(RichText::new(&command).monospace().size(10.0));
+                            ui.label(
+                                RichText::new(crate::splitinstall::summary(&selected))
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                            if ui.small_button("Copy install-multiple").clicked() {
+                                copy = Some(command);
+                            }
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Multiple devices").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        let serials: Vec<String> = studio
+                            .devices
+                            .iter()
+                            .map(|device| device.serial.clone())
+                            .collect();
+                        if serials.is_empty() {
+                            ui.label(
+                                RichText::new("No connected devices.")
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} device(s), same APK for each:",
+                                    serials.len()
+                                ))
+                                .size(10.5)
+                                .color(MUTED),
+                            );
+                            for command in
+                                crate::multidevice::install_commands(&serials, "<apk>")
+                            {
+                                ui.label(RichText::new(command).monospace().size(10.0));
+                            }
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Before-launch tasks").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        let tasks = crate::prelaunch::default_tasks();
+                        ui.label(
+                            RichText::new(crate::prelaunch::summary(&tasks)).size(10.5),
+                        );
+                        for task in &tasks {
+                            ui.label(RichText::new(&task.name).monospace().size(10.0));
+                        }
+                        ui.label(
+                            RichText::new("A failed task blocks deployment.")
+                                .size(9.5)
+                                .color(MUTED),
+                        );
+                    });
+                    egui::CollapsingHeader::new(
                         RichText::new("Screen rotation").strong().size(11.0),
                     )
                     .show(ui, |ui| {
