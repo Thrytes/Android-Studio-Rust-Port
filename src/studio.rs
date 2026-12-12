@@ -1702,6 +1702,8 @@ pub struct Studio {
     pub compose_states: Vec<crate::composeinteract::StateSnapshot>,
     pub compose_states_initial: Vec<crate::composeinteract::StateSnapshot>,
     pub compose_samples: Vec<String>,
+    /// Group filter for the preview list.
+    pub compose_group: String,
     pub compose_animations_open: bool,
     pub compose_animations: Vec<crate::composeanim::Animation>,
     /// Live Edit patch preview.
@@ -1710,6 +1712,10 @@ pub struct Studio {
     pub ui_check_open: bool,
     pub ui_check_issues: Vec<crate::uicheck::Issue>,
     pub ui_check_summary: String,
+    /// Recomposition inspection from the last run log.
+    pub recomposition_open: bool,
+    pub recompositions: Vec<crate::recomposition::Recomposition>,
+    pub recomposition_summary: String,
     /// Run Preview deployment plan.
     pub preview_run_open: bool,
     pub preview_run_plan: Option<crate::runpreview::PreviewRun>,
@@ -1835,6 +1841,8 @@ pub struct Studio {
     pub preview_device: String,
     pub preview_orientation: crate::previewrotate::Orientation,
     pub preview_theme: String,
+    /// Night-mode override for theme resolution.
+    pub preview_night: bool,
     /// Java debugger state (breakpoints, threads, frames, variables).
     pub debug: crate::debugger::DebugSession,
     /// Binary file shown as a hex dump instead of an editor tab.
@@ -2121,12 +2129,16 @@ impl Studio {
             compose_states: Vec::new(),
             compose_states_initial: Vec::new(),
             compose_samples: Vec::new(),
+            compose_group: String::new(),
             compose_animations_open: false,
             compose_animations: Vec::new(),
             live_edit_open: false,
             ui_check_open: false,
             ui_check_issues: Vec::new(),
             ui_check_summary: String::new(),
+            recomposition_open: false,
+            recompositions: Vec::new(),
+            recomposition_summary: String::new(),
             preview_run_open: false,
             preview_run_plan: None,
             artifact_open: false,
@@ -2220,6 +2232,7 @@ impl Studio {
             preview_device: "Pixel 7".to_string(),
             preview_orientation: crate::previewrotate::Orientation::Portrait,
             preview_theme: String::new(),
+            preview_night: false,
             debug: crate::debugger::DebugSession::new(),
             hex_view: None,
             disk_stamps: HashMap::new(),
@@ -6794,6 +6807,11 @@ impl Studio {
         let mut themes = Vec::new();
         for (path, text) in self.project_source_files() {
             let normalized = path.replace('\\', "/");
+            // Night mode swaps in the values-night overlays: a different
+            // themed result from the same layout.
+            if normalized.contains("values-night") != self.preview_night {
+                continue;
+            }
             if normalized.ends_with(".xml")
                 && normalized.contains("/res/values")
                 && text.contains("<style")
@@ -6809,6 +6827,9 @@ impl Studio {
         let mut colors = Vec::new();
         for (path, text) in self.project_source_files() {
             let normalized = path.replace('\\', "/");
+            if normalized.contains("values-night") != self.preview_night {
+                continue;
+            }
             if !normalized.ends_with(".xml") || !normalized.contains("/res/values") {
                 continue;
             }
@@ -7174,6 +7195,24 @@ impl Studio {
         self.ui_check_summary = crate::uicheck::summary(&issues);
         self.ui_check_issues = issues;
         self.ui_check_open = true;
+    }
+
+    /// Attribute recompositions and skips from the last run log.
+    pub fn open_recomposition(&mut self) {
+        let text = self
+            .run
+            .as_ref()
+            .map(|run| run.log.text())
+            .unwrap_or_default();
+        self.recompositions = crate::recomposition::parse(&text);
+        self.recomposition_summary = crate::recomposition::summary(&self.recompositions);
+        if self.recompositions.is_empty() {
+            self.banner = Some(Banner::Info(
+                "No recomposition lines in the last run.".to_string(),
+            ));
+            return;
+        }
+        self.recomposition_open = true;
     }
 
     /// Open Move Class for the type at the caret (F6).

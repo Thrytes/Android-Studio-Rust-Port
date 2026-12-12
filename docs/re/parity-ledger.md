@@ -155,11 +155,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-147 | M | Preview parameter providers | implemented |
 | RS-148 | M | Run Preview on device | partial |
 | RS-149 | M | Compose preview screenshot tests | partial |
-| RS-150 | M | Compose inspection of recomposition | todo |
-| RS-151 | S | Discover preview functions | todo |
-| RS-152 | S | Preview display name | todo |
-| RS-153 | S | Preview groups | todo |
-| RS-154 | S | Preview dark mode | todo |
+| RS-150 | M | Compose inspection of recomposition | implemented |
+| RS-151 | S | Discover preview functions | implemented |
+| RS-152 | S | Preview display name | implemented |
+| RS-153 | S | Preview groups | implemented |
+| RS-154 | S | Preview dark mode | implemented |
 | RS-155 | S | Preview locale | todo |
 | RS-156 | S | Preview font scale | todo |
 | RS-157 | S | Preview dimensions | todo |

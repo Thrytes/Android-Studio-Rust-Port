@@ -150,6 +150,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     compose_preview_dialog(ui, studio);
     preview_run_dialog(ui, studio);
     ui_check_dialog(ui, studio);
+    recomposition_dialog(ui, studio);
     compose_animations_dialog(ui, studio);
     live_edit_dialog(ui, studio);
     artifact_dialog(ui, studio);
@@ -4910,6 +4911,54 @@ fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Recomposition: which composables recomposed and which skipped, from the
+/// last run's log.
+fn recomposition_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.recomposition_open {
+        return;
+    }
+    let mut close = false;
+    egui::Window::new("Recomposition")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new(&studio.recomposition_summary).size(11.0));
+            egui::ScrollArea::vertical()
+                .id_salt("recomposition")
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("recomposition-grid")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("Composable").strong().size(10.5));
+                            ui.label(RichText::new("Recomposed").strong().size(10.5));
+                            ui.label(RichText::new("Skipped").strong().size(10.5));
+                            ui.label(RichText::new("Skip ratio").strong().size(10.5));
+                            ui.end_row();
+                            for item in crate::recomposition::hottest(&studio.recompositions, 100)
+                            {
+                                ui.label(RichText::new(&item.name).monospace().size(10.5));
+                                ui.label(item.recompositions.to_string());
+                                ui.label(item.skips.to_string());
+                                ui.label(format!(
+                                    "{:.0}%",
+                                    crate::recomposition::ratio(item) * 100.0
+                                ));
+                                ui.end_row();
+                            }
+                        });
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.recomposition_open = false;
+    }
+}
+
 /// UI Check: accessibility and layout issues in the active layout.
 fn ui_check_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.ui_check_open {
@@ -5045,9 +5094,27 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .max_height(220.0)
                 .show(ui, |ui| {
                     for (index, target) in studio.compose_targets.iter().enumerate() {
+                        let group =
+                            crate::previewgroups::group_of(&target.annotation.params);
+                        let matches = studio.compose_group.is_empty()
+                            || match (&group, studio.compose_group.as_str()) {
+                                (Some(name), selected) => name == selected,
+                                (None, selected) => selected == "Ungrouped",
+                            };
+                        if !matches {
+                            continue;
+                        }
                         let selected = studio.compose_selected == Some(index);
                         if ui
-                            .selectable_label(selected, crate::composepreview::render_plan(target))
+                            .selectable_label(
+                                selected,
+                                crate::previewlabel::card_label(
+                                    &target.function,
+                                    &target.annotation.name,
+                                    &target.annotation.params,
+                                ),
+                            )
+                            .on_hover_text(crate::composepreview::render_plan(target))
                             .clicked()
                         {
                             select = Some(index);
@@ -8357,6 +8424,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.selectable_value(&mut studio.preview_theme, name.clone(), name);
                 }
             });
+        ui.checkbox(&mut studio.preview_night, "Night");
     });
 
     let root = crate::layout_preview::parse_layout(&text);
@@ -8921,6 +8989,7 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "compose-animations" => studio.open_compose_animations(),
         "live-edit" => studio.live_edit_open = true,
         "ui-check" => studio.run_ui_check(),
+        "recomposition" => studio.open_recomposition(),
         "locate-artifact" => studio.open_artifact(),
         "resource-browser" => studio.open_resource_browser(),
         "rename-resource" => studio.open_res_rename(),
