@@ -148,6 +148,8 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     task_output_dialog(ui, studio);
     render_failures_dialog(ui, studio);
     compose_preview_dialog(ui, studio);
+    preview_run_dialog(ui, studio);
+    ui_check_dialog(ui, studio);
     compose_animations_dialog(ui, studio);
     live_edit_dialog(ui, studio);
     artifact_dialog(ui, studio);
@@ -4908,6 +4910,111 @@ fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// UI Check: accessibility and layout issues in the active layout.
+fn ui_check_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.ui_check_open {
+        return;
+    }
+    let mut close = false;
+    let mut open_line: Option<usize> = None;
+    egui::Window::new("UI Check")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new(&studio.ui_check_summary).size(11.0));
+            egui::ScrollArea::vertical()
+                .id_salt("ui-check")
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for (severity, issues) in
+                        crate::uicheck::by_severity(&studio.ui_check_issues)
+                    {
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!("{severity} ({})", issues.len()))
+                                .strong()
+                                .size(11.0),
+                        )
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for issue in issues {
+                                let color = match severity.as_str() {
+                                    "error" => ERROR,
+                                    "warning" => WARNING,
+                                    _ => MUTED,
+                                };
+                                if ui
+                                    .selectable_label(
+                                        false,
+                                        RichText::new(format!(
+                                            "{}:{}  {}",
+                                            issue.element, issue.line, issue.message
+                                        ))
+                                        .color(color),
+                                    )
+                                    .on_hover_text(&issue.rule)
+                                    .clicked()
+                                {
+                                    open_line = Some(issue.line);
+                                }
+                            }
+                        });
+                    }
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if let Some(line) = open_line {
+        if let Some(path) = studio.doc().map(|doc| doc.path.clone()) {
+            studio.open_at_line(&path, line);
+        }
+    }
+    if close {
+        studio.ui_check_open = false;
+    }
+}
+
+/// Run Preview: the deployment steps for one composable preview.
+fn preview_run_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.preview_run_open {
+        return;
+    }
+    let plan = studio.preview_run_plan.clone();
+    let mut close = false;
+    let mut copy: Option<String> = None;
+    egui::Window::new("Run Preview")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if let Some(plan) = &plan {
+                ui.label(RichText::new(&plan.task).monospace().strong().size(11.0));
+                for (index, step) in plan.steps.iter().enumerate() {
+                    ui.label(
+                        RichText::new(format!("{}. {step}", index + 1))
+                            .monospace()
+                            .size(10.5),
+                    );
+                }
+                if ui.button("Copy steps").clicked() {
+                    copy = Some(plan.steps.join("\n"));
+                }
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if let Some(text) = copy {
+        ui.ctx().copy_text(text);
+    }
+    if close {
+        studio.preview_run_open = false;
+    }
+}
+
 /// Compose Preview: preview targets, their configuration and remembered
 /// state that can be toggled like taps in the interactive preview.
 fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -4916,6 +5023,7 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut select: Option<usize> = None;
     let mut open_source: Option<usize> = None;
+    let mut plan_run: Option<usize> = None;
     let mut reset = false;
     let mut toggle: Option<usize> = None;
     let mut close = false;
@@ -4960,6 +5068,9 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         if ui.small_button("Open source").clicked() {
                             open_source = Some(index);
                         }
+                        if ui.small_button("Run plan").clicked() {
+                            plan_run = Some(index);
+                        }
                     });
                 }
                 for (state_index, state) in studio.compose_states.iter().enumerate() {
@@ -4970,6 +5081,16 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     {
                         toggle = Some(state_index);
                     }
+                }
+                if !studio.compose_samples.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Samples: {}",
+                            studio.compose_samples.join(", ")
+                        ))
+                        .size(10.0)
+                        .color(MUTED),
+                    );
                 }
                 if ui.small_button("Reset state").clicked() {
                     reset = true;
@@ -4990,6 +5111,9 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if let Some(index) = open_source {
         studio.open_compose_target(index);
+    }
+    if let Some(index) = plan_run {
+        studio.plan_preview_run(index);
     }
     if close {
         studio.compose_preview_open = false;
@@ -8796,6 +8920,7 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "compose-preview" => studio.open_compose_preview(),
         "compose-animations" => studio.open_compose_animations(),
         "live-edit" => studio.live_edit_open = true,
+        "ui-check" => studio.run_ui_check(),
         "locate-artifact" => studio.open_artifact(),
         "resource-browser" => studio.open_resource_browser(),
         "rename-resource" => studio.open_res_rename(),

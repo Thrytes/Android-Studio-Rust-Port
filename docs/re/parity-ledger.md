@@ -150,11 +150,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-142 | B | Interactive Compose Preview | partial |
 | RS-143 | B | Compose animation inspection | partial |
 | RS-144 | B | Live Edit on a device | partial |
-| RS-145 | B | Compose UI Check | todo |
-| RS-146 | M | Multipreview annotations | todo |
-| RS-147 | M | Preview parameter providers | todo |
-| RS-148 | M | Run Preview on device | todo |
-| RS-149 | M | Compose preview screenshot tests | todo |
+| RS-145 | B | Compose UI Check | implemented |
+| RS-146 | M | Multipreview annotations | implemented |
+| RS-147 | M | Preview parameter providers | implemented |
+| RS-148 | M | Run Preview on device | partial |
+| RS-149 | M | Compose preview screenshot tests | partial |
 | RS-150 | M | Compose inspection of recomposition | todo |
 | RS-151 | S | Discover preview functions | todo |
 | RS-152 | S | Preview display name | todo |

@@ -77,6 +77,7 @@ pub fn actions() -> Vec<Action> {
         action("compose-preview", "Compose Preview", "View", None),
         action("compose-animations", "Compose Animations", "View", None),
         action("live-edit", "Live Edit", "Run", None),
+        action("ui-check", "Compose UI Check", "View", None),
         action("locate-artifact", "Locate Built Artifact", "Build", None),
         action("resource-browser", "Resource Browser", "View", None),
         action("rename-resource", "Rename Resource", "Refactor", None),

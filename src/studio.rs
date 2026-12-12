@@ -1701,10 +1701,18 @@ pub struct Studio {
     pub compose_selected: Option<usize>,
     pub compose_states: Vec<crate::composeinteract::StateSnapshot>,
     pub compose_states_initial: Vec<crate::composeinteract::StateSnapshot>,
+    pub compose_samples: Vec<String>,
     pub compose_animations_open: bool,
     pub compose_animations: Vec<crate::composeanim::Animation>,
     /// Live Edit patch preview.
     pub live_edit_open: bool,
+    /// UI Check results for the active layout.
+    pub ui_check_open: bool,
+    pub ui_check_issues: Vec<crate::uicheck::Issue>,
+    pub ui_check_summary: String,
+    /// Run Preview deployment plan.
+    pub preview_run_open: bool,
+    pub preview_run_plan: Option<crate::runpreview::PreviewRun>,
     /// Built Artifact locator.
     pub artifact_open: bool,
     pub artifacts: Vec<crate::builtartifact::Artifact>,
@@ -2112,9 +2120,15 @@ impl Studio {
             compose_selected: None,
             compose_states: Vec::new(),
             compose_states_initial: Vec::new(),
+            compose_samples: Vec::new(),
             compose_animations_open: false,
             compose_animations: Vec::new(),
             live_edit_open: false,
+            ui_check_open: false,
+            ui_check_issues: Vec::new(),
+            ui_check_summary: String::new(),
+            preview_run_open: false,
+            preview_run_plan: None,
             artifact_open: false,
             artifacts: Vec::new(),
             resource_browser_open: false,
@@ -6999,44 +7013,84 @@ impl Studio {
         Err("This failure has no jump target.".to_string())
     }
 
-    /// Collect @Preview targets from the project's Kotlin files.
+    /// Collect @Preview targets from the project's Kotlin files. Multipreview
+    /// annotations expand to one target per configuration.
     pub fn open_compose_preview(&mut self) {
         let mut targets = Vec::new();
         for (path, text) in self.project_source_files() {
             if !path.ends_with(".kt") {
                 continue;
             }
-            targets.extend(crate::composepreview::targets(&path, &text));
+            let customs = crate::multipreview::custom_annotations(&text);
+            for target in crate::composepreview::targets(&path, &text) {
+                let configs = crate::multipreview::expand(
+                    &target.annotation.name,
+                    &target.annotation.params,
+                    &customs,
+                );
+                if configs.len() <= 1 {
+                    targets.push(target);
+                } else {
+                    for config in configs {
+                        targets.push(crate::composepreview::PreviewTarget {
+                            function: target.function.clone(),
+                            path: target.path.clone(),
+                            line: target.line,
+                            annotation: crate::composepreview::PreviewAnnotation {
+                                name: config.name.clone(),
+                                params: config.params.clone(),
+                            },
+                        });
+                    }
+                }
+            }
         }
         self.compose_targets = targets;
         self.compose_selected = None;
         self.compose_states.clear();
         self.compose_states_initial.clear();
+        self.compose_samples.clear();
         self.compose_preview_open = true;
     }
 
-    /// Select a preview target and load its remembered state.
-    pub fn select_compose_target(&mut self, index: usize) {
-        let Some(target) = self.compose_targets.get(index) else {
-            return;
-        };
-        let path = target.path.clone();
-        // Read from the opened buffer when possible: it is the live text.
-        let text = self
-            .tabs
+    /// The live text of a file: an opened buffer wins over the disk copy.
+    fn compose_target_text(&self, path: &str) -> String {
+        self.tabs
             .iter()
             .find(|doc| doc.path.display().to_string() == path)
             .map(|doc| doc.text.clone())
             .or_else(|| {
                 self.project_source_files()
                     .into_iter()
-                    .find(|(candidate, _)| *candidate == path)
+                    .find(|(candidate, _)| candidate == path)
                     .map(|(_, text)| text)
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// Select a preview target and load its remembered state and samples.
+    pub fn select_compose_target(&mut self, index: usize) {
+        let Some(target) = self.compose_targets.get(index) else {
+            return;
+        };
+        let path = target.path.clone();
+        let line = target.line;
+        let text = self.compose_target_text(&path);
         let states = crate::composeinteract::remembered_states(&text);
         self.compose_states_initial = crate::composeinteract::reset(&states);
         self.compose_states = states;
+        // @PreviewParameter lives next to the function, not in @Preview.
+        let around = text
+            .lines()
+            .skip(line.saturating_sub(1))
+            .take(12)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let providers = crate::previewparams::parse(&text);
+        self.compose_samples = match crate::previewparams::preview_parameter(&around) {
+            Some((name, limit)) => crate::previewparams::samples(&providers, &name, limit),
+            None => Vec::new(),
+        };
         self.compose_selected = Some(index);
     }
 
@@ -7081,6 +7135,45 @@ impl Studio {
         let new = doc.text.clone();
         let old = fs::read_to_string(&doc.path).unwrap_or_default();
         crate::liveedit::diff(&path, &old, &new)
+    }
+
+    /// Build the Run Preview deployment plan for one target. Executing it needs
+    /// a device, so the plan is shown instead of spawned.
+    pub fn plan_preview_run(&mut self, index: usize) {
+        let Some(target) = self.compose_targets.get(index) else {
+            return;
+        };
+        let function = target.function.clone();
+        let Some(variant) = self.active_variant().cloned() else {
+            self.banner = Some(Banner::Error("Sync the project first.".to_string()));
+            return;
+        };
+        let application_id = variant.application_id.clone();
+        let activity = crate::runpreview::activity_name(&application_id);
+        let serial = self
+            .selected_device
+            .clone()
+            .unwrap_or_else(|| "emulator-5554".to_string());
+        self.preview_run_plan = Some(crate::runpreview::plan(
+            &variant.module_path,
+            &variant.name,
+            &application_id,
+            &activity,
+            &function,
+            &serial,
+        ));
+        self.preview_run_open = true;
+    }
+
+    /// Check the active layout for accessibility and layout issues.
+    pub fn run_ui_check(&mut self) {
+        let issues = self
+            .doc()
+            .map(|doc| crate::uicheck::check(&doc.text))
+            .unwrap_or_default();
+        self.ui_check_summary = crate::uicheck::summary(&issues);
+        self.ui_check_issues = issues;
+        self.ui_check_open = true;
     }
 
     /// Open Move Class for the type at the caret (F6).
