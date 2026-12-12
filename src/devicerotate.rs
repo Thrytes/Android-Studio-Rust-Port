@@ -1,0 +1,225 @@
+//! Guest screen rotation for the emulator device controls (RS-177).
+//!
+//! Rotating an emulator is not just a window resize: Android owns the
+//! orientation, so the device controls flip the two settings that pin it, and
+//! restore hands control back to the accelerometer. The bounds helpers mirror
+//! what `dumpsys display` reports so a rotated screenshot can be interpreted
+//! with the same numbers the guest used.
+//!
+//! Everything is std only and free of crate references, so the file can be
+//! compiled and tested on its own as a crate root.
+
+/// The four orientations Android accepts in the `user_rotation` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rotation {
+    /// Natural orientation, 0 degrees.
+    Portrait,
+    /// Rotated 90 degrees clockwise.
+    Landscape,
+    /// Rotated 180 degrees.
+    ReversePortrait,
+    /// Rotated 270 degrees clockwise.
+    ReverseLandscape,
+}
+
+/// The next orientation in enum order, wrapping after the last one.
+///
+/// The device controls advance one step per click, so the order is fixed:
+/// portrait, landscape, reverse portrait, reverse landscape.
+pub fn next(rotation: Rotation) -> Rotation {
+    match rotation {
+        Rotation::Portrait => Rotation::Landscape,
+        Rotation::Landscape => Rotation::ReversePortrait,
+        Rotation::ReversePortrait => Rotation::ReverseLandscape,
+        Rotation::ReverseLandscape => Rotation::Portrait,
+    }
+}
+
+/// The numeric value Android stores in `user_rotation`.
+pub fn user_rotation(rotation: Rotation) -> u32 {
+    match rotation {
+        Rotation::Portrait => 0,
+        Rotation::Landscape => 1,
+        Rotation::ReversePortrait => 2,
+        Rotation::ReverseLandscape => 3,
+    }
+}
+
+/// Human-readable name for menu items and status text.
+pub fn label(rotation: Rotation) -> &'static str {
+    match rotation {
+        Rotation::Portrait => "Portrait",
+        Rotation::Landscape => "Landscape",
+        Rotation::ReversePortrait => "Reverse portrait",
+        Rotation::ReverseLandscape => "Reverse landscape",
+    }
+}
+
+/// adb command that pins the guest to `rotation`.
+///
+/// `accelerometer_rotation 0` disables the sensor first; without it the
+/// `user_rotation` write is ignored as soon as the device is moved.
+pub fn command(serial: &str, rotation: Rotation) -> String {
+    let pin = format!("adb -s {serial} shell settings put system accelerometer_rotation 0");
+    let set = format!(
+        "adb -s {serial} shell settings put system user_rotation {}",
+        user_rotation(rotation)
+    );
+    // Both writes must run in one invocation: splitting them would let the
+    // device settle on a sensor-derived angle between the two commands.
+    format!("{pin} && {set}")
+}
+
+/// adb command that gives orientation control back to the accelerometer.
+pub fn restore_command(serial: &str) -> String {
+    format!("adb -s {serial} shell settings put system accelerometer_rotation 1")
+}
+
+/// First `init=<w>x<h>` or `cur=<w>x<h>` size in `dumpsys display` output.
+///
+/// Older releases print only `init=`, newer ones also print `cur=`, and the
+/// two can differ while an app forces a size. Whichever appears first in the
+/// text wins, so the caller sees the display's own ordering.
+pub fn parse_bounds(dumpsys: &str) -> Option<(u32, u32)> {
+    // Walk the text left to right: a malformed marker is skipped rather than
+    // hiding a valid size printed later.
+    let mut rest = dumpsys;
+    loop {
+        let init = rest.find("init=").map(|at| (at, "init=".len()));
+        let cur = rest.find("cur=").map(|at| (at, "cur=".len()));
+        let (at, len) = match (init, cur) {
+            (Some(init), Some(cur)) => {
+                if init.0 <= cur.0 {
+                    init
+                } else {
+                    cur
+                }
+            }
+            (Some(init), None) => init,
+            (None, Some(cur)) => cur,
+            (None, None) => return None,
+        };
+        let after = &rest[at + len..];
+        if let Some(bounds) = parse_size(after) {
+            return Some(bounds);
+        }
+        rest = after;
+    }
+}
+
+/// Read a leading `<w>x<h>` pair, ignoring anything after it (dpi, fps, ...).
+fn parse_size(text: &str) -> Option<(u32, u32)> {
+    let (width, rest) = leading_number(text)?;
+    let rest = rest.strip_prefix('x')?;
+    let (height, _) = leading_number(rest)?;
+    Some((width, height))
+}
+
+/// Split a leading run of ASCII digits into its value and the remainder.
+fn leading_number(text: &str) -> Option<(u32, &str)> {
+    let digits = text
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digits == 0 {
+        return None;
+    }
+    let value = text[..digits].parse().ok()?;
+    Some((value, &text[digits..]))
+}
+
+/// Bounds as they appear once the guest is rotated.
+///
+/// Landscape orientations swap width and height; the reverse ones only flip
+/// the direction, so the aspect stays the same.
+pub fn rotated_bounds(bounds: (u32, u32), rotation: Rotation) -> (u32, u32) {
+    match rotation {
+        Rotation::Portrait | Rotation::ReversePortrait => bounds,
+        Rotation::Landscape | Rotation::ReverseLandscape => (bounds.1, bounds.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_cycles_all_four() {
+        assert_eq!(next(Rotation::Portrait), Rotation::Landscape);
+        assert_eq!(next(Rotation::Landscape), Rotation::ReversePortrait);
+        assert_eq!(next(Rotation::ReversePortrait), Rotation::ReverseLandscape);
+        assert_eq!(next(Rotation::ReverseLandscape), Rotation::Portrait);
+    }
+
+    #[test]
+    fn user_rotation_matches_android_values() {
+        assert_eq!(user_rotation(Rotation::Portrait), 0);
+        assert_eq!(user_rotation(Rotation::Landscape), 1);
+        assert_eq!(user_rotation(Rotation::ReversePortrait), 2);
+        assert_eq!(user_rotation(Rotation::ReverseLandscape), 3);
+    }
+
+    #[test]
+    fn labels_are_human_readable() {
+        assert_eq!(label(Rotation::Portrait), "Portrait");
+        assert_eq!(label(Rotation::Landscape), "Landscape");
+        assert_eq!(label(Rotation::ReversePortrait), "Reverse portrait");
+        assert_eq!(label(Rotation::ReverseLandscape), "Reverse landscape");
+    }
+
+    #[test]
+    fn command_pins_sensor_and_rotation() {
+        let command = command("emulator-5554", Rotation::Landscape);
+        assert!(command.contains("adb -s emulator-5554"));
+        assert!(command.contains("settings put system accelerometer_rotation 0"));
+        assert!(command.contains("settings put system user_rotation 1"));
+        assert!(command.contains(" && "));
+    }
+
+    #[test]
+    fn restore_command_reenables_sensor() {
+        assert_eq!(
+            restore_command("emulator-5554"),
+            "adb -s emulator-5554 shell settings put system accelerometer_rotation 1"
+        );
+    }
+
+    #[test]
+    fn parses_init_bounds() {
+        let text = "DisplayDeviceInfo{\"Built-in screen\": ... init=1080x1920 420dpi}";
+        assert_eq!(parse_bounds(text), Some((1080, 1920)));
+    }
+
+    #[test]
+    fn parses_cur_bounds() {
+        let text = "mCurrentDisplayRect=Rect(0, 0 - 1080, 1920) cur=1080x1920 app=1080x1794";
+        assert_eq!(parse_bounds(text), Some((1080, 1920)));
+    }
+
+    #[test]
+    fn parses_first_bounds_in_text() {
+        assert_eq!(parse_bounds("cur=720x1280 init=1080x1920"), Some((720, 1280)));
+        assert_eq!(parse_bounds("init=1080x1920 cur=720x1280"), Some((1080, 1920)));
+    }
+
+    #[test]
+    fn parses_none_without_size() {
+        assert_eq!(parse_bounds(""), None);
+        assert_eq!(parse_bounds("no display information here"), None);
+        assert_eq!(parse_bounds("init=broken cur=also-broken"), None);
+    }
+
+    #[test]
+    fn rotated_bounds_swap_only_landscape() {
+        assert_eq!(rotated_bounds((1080, 1920), Rotation::Portrait), (1080, 1920));
+        assert_eq!(rotated_bounds((1080, 1920), Rotation::Landscape), (1920, 1080));
+        assert_eq!(
+            rotated_bounds((1080, 1920), Rotation::ReversePortrait),
+            (1080, 1920)
+        );
+        assert_eq!(
+            rotated_bounds((1080, 1920), Rotation::ReverseLandscape),
+            (1920, 1080)
+        );
+    }
+}

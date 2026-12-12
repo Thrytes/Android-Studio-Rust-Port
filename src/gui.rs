@@ -4925,6 +4925,7 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut load_route = false;
     let mut next_posture = false;
     let mut load_images = false;
+    let mut rotate = false;
     let mut copy: Option<String> = None;
     egui::Window::new("Device Tools")
         .collapsible(false)
@@ -5078,6 +5079,151 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     });
                     egui::CollapsingHeader::new(
+                        RichText::new("Screen rotation").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&studio.rotation_name).size(11.0));
+                            if ui.button("Rotate").clicked() {
+                                rotate = true;
+                            }
+                        });
+                        let rotation = match studio.rotation_name.as_str() {
+                            "Portrait" => crate::devicerotate::Rotation::Portrait,
+                            "Landscape" => crate::devicerotate::Rotation::Landscape,
+                            "ReversePortrait" => crate::devicerotate::Rotation::ReversePortrait,
+                            _ => crate::devicerotate::Rotation::ReverseLandscape,
+                        };
+                        let serial = studio
+                            .selected_device
+                            .clone()
+                            .unwrap_or_else(|| "emulator-5554".to_string());
+                        let command = crate::devicerotate::command(&serial, rotation);
+                        ui.label(RichText::new(&command).monospace().size(10.0));
+                        if ui.small_button("Copy rotate").clicked() {
+                            copy = Some(command);
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Battery").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut studio.battery_level, 0..=100).text("level"),
+                        );
+                        ui.label(
+                            RichText::new(crate::batterycontrol::level_bar(
+                                studio.battery_level,
+                                12,
+                            ))
+                            .monospace()
+                            .size(10.5),
+                        );
+                        if crate::batterycontrol::is_low(studio.battery_level) {
+                            ui.label(RichText::new("Low battery").size(10.0).color(ERROR));
+                        }
+                        let serial = studio
+                            .selected_device
+                            .clone()
+                            .unwrap_or_else(|| "emulator-5554".to_string());
+                        let plan =
+                            crate::batterycontrol::low_battery_plan(&serial, studio.battery_level);
+                        for command in &plan {
+                            ui.label(RichText::new(command).monospace().size(10.0));
+                        }
+                        if ui.small_button("Copy plan").clicked() {
+                            copy = Some(plan.join("\n"));
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("Session recording").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        field_row(ui, "Bitrate", &mut studio.record_bitrate, "4M");
+                        ui.add(
+                            egui::Slider::new(&mut studio.record_time_limit, 0..=180)
+                                .text("time limit s"),
+                        );
+                        let serial = studio
+                            .selected_device
+                            .clone()
+                            .unwrap_or_else(|| "emulator-5554".to_string());
+                        let remote = crate::sessionrecord::default_remote();
+                        let bitrate = if studio.record_bitrate.trim().is_empty() {
+                            None
+                        } else {
+                            Some(studio.record_bitrate.trim())
+                        };
+                        let time_limit = if studio.record_time_limit == 0 {
+                            None
+                        } else {
+                            Some(studio.record_time_limit)
+                        };
+                        let args =
+                            crate::sessionrecord::start_args(&serial, remote, bitrate, time_limit);
+                        let start = format!("adb {}", args.join(" "));
+                        ui.label(RichText::new(&start).monospace().size(10.0));
+                        if ui.small_button("Copy start").clicked() {
+                            copy = Some(start);
+                        }
+                        let stop = crate::sessionrecord::stop_command(&serial);
+                        ui.label(RichText::new(&stop).monospace().size(10.0));
+                        if ui.small_button("Copy stop").clicked() {
+                            copy = Some(stop);
+                        }
+                    });
+                    egui::CollapsingHeader::new(
+                        RichText::new("AVD maintenance").strong().size(11.0),
+                    )
+                    .show(ui, |ui| {
+                        field_row(ui, "AVD", &mut studio.avd_name, "Pixel_10a");
+                        field_row(ui, "New name", &mut studio.avd_new_name, "Pixel_10a_copy");
+                        let home = "%USERPROFILE%\\.android\\avd";
+                        match crate::avdrename::rename_plan(
+                            home,
+                            &studio.avd_name,
+                            &studio.avd_new_name,
+                        ) {
+                            Ok(moves) => {
+                                for (from, to) in &moves {
+                                    ui.label(
+                                        RichText::new(format!("{from} -> {to}"))
+                                            .monospace()
+                                            .size(10.0),
+                                    );
+                                }
+                                if ui.small_button("Copy rename plan").clicked() {
+                                    copy = Some(
+                                        moves
+                                            .iter()
+                                            .map(|(from, to)| {
+                                                format!(
+                                                    "Move-Item -LiteralPath '{from}' -Destination '{to}'"
+                                                )
+                                            })
+                                            .collect::<Vec<_>>()
+                                            .join("\n"),
+                                    );
+                                }
+                            }
+                            Err(message) => {
+                                ui.label(RichText::new(message).size(10.0).color(ERROR));
+                            }
+                        }
+                        if ui.small_button("Wipe plan").clicked() {
+                            copy = Some(format!(
+                                "{}\n{}",
+                                crate::avdwipe::confirm_prompt(&studio.avd_name),
+                                crate::avdwipe::emulator_args(&studio.avd_name).join(" ")
+                            ));
+                        }
+                        ui.label(
+                            RichText::new(crate::avdrename::retain_data_note())
+                                .size(9.5)
+                                .color(MUTED),
+                        );
+                    });
+                    egui::CollapsingHeader::new(
                         RichText::new("System images").strong().size(11.0),
                     )
                     .show(ui, |ui| {
@@ -5145,6 +5291,9 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if load_images {
         studio.load_system_images();
+    }
+    if rotate {
+        studio.next_rotation();
     }
     if let Some(text) = copy.filter(|text| !text.is_empty()) {
         ui.ctx().copy_text(text);

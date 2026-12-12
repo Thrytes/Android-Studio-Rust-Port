@@ -180,22 +180,22 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-172 | S | Explain unauthorized status | todo |
 | RS-173 | S | Select an AVD system image | implemented |
 | RS-174 | S | Cold boot an AVD | implemented |
-| RS-175 | S | Wipe AVD user data | todo |
-| RS-176 | S | Rename an AVD | todo |
-| RS-177 | S | Rotate emulator screen | todo |
+| RS-175 | S | Wipe AVD user data | implemented |
+| RS-176 | S | Rename an AVD | implemented |
+| RS-177 | S | Rotate emulator screen | implemented |
 | RS-178 | S | Capture a device screenshot | implemented |
-| RS-179 | S | Record a device session | todo |
-| RS-180 | S | Simulate low battery | todo |
+| RS-179 | S | Record a device session | implemented |
+| RS-180 | S | Simulate low battery | implemented |
 | RS-181 | B | Variant-correct deployment | todo |
 | RS-182 | B | Apply Changes | todo |
 | RS-183 | B | Multiple-device execution | todo |
-| RS-184 | B | Logcat tool window | todo |
-| RS-185 | M | Named run configurations | todo |
+| RS-184 | B | Logcat tool window | implemented |
+| RS-185 | M | Named run configurations | implemented |
 | RS-186 | M | Before-launch tasks | todo |
 | RS-187 | M | Split APK installation | todo |
-| RS-188 | M | Logcat query language | todo |
-| RS-189 | M | Crash-to-source navigation | todo |
-| RS-190 | S | Choose deployment device | todo |
+| RS-188 | M | Logcat query language | implemented |
+| RS-189 | M | Crash-to-source navigation | implemented |
+| RS-190 | S | Choose deployment device | implemented |
 | RS-191 | S | Launch a specified activity | todo |
 | RS-192 | S | Run a deep link | todo |
 | RS-193 | S | Deploy without launching | todo |

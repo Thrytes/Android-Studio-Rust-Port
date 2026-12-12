@@ -1735,6 +1735,13 @@ pub struct Studio {
     pub posture_name: String,
     pub image_listing: String,
     pub system_images: Vec<crate::imagefilter::SystemImage>,
+    /// Battery simulation and session recording controls.
+    pub battery_level: u32,
+    pub record_bitrate: String,
+    pub record_time_limit: u32,
+    pub rotation_name: String,
+    pub avd_name: String,
+    pub avd_new_name: String,
     /// Built Artifact locator.
     pub artifact_open: bool,
     pub artifacts: Vec<crate::builtartifact::Artifact>,
@@ -2171,6 +2178,12 @@ impl Studio {
             posture_name: "Closed".to_string(),
             image_listing: String::new(),
             system_images: Vec::new(),
+            battery_level: 100,
+            record_bitrate: "4M".to_string(),
+            record_time_limit: 0,
+            rotation_name: "Portrait".to_string(),
+            avd_name: "Pixel_10a".to_string(),
+            avd_new_name: "Pixel_10a_copy".to_string(),
             artifact_open: false,
             artifacts: Vec::new(),
             resource_browser_open: false,
@@ -7338,6 +7351,17 @@ impl Studio {
     /// Parse the pasted sdkmanager system-image listing.
     pub fn load_system_images(&mut self) {
         self.system_images = crate::imagefilter::parse_sdkmanager(&self.image_listing);
+    }
+
+    /// Cycle the emulator orientation control.
+    pub fn next_rotation(&mut self) {
+        let rotation = match self.rotation_name.as_str() {
+            "Portrait" => crate::devicerotate::Rotation::Landscape,
+            "Landscape" => crate::devicerotate::Rotation::ReversePortrait,
+            "ReversePortrait" => crate::devicerotate::Rotation::ReverseLandscape,
+            _ => crate::devicerotate::Rotation::Portrait,
+        };
+        self.rotation_name = crate::devicerotate::label(rotation).to_string();
     }
 
     /// Open Move Class for the type at the caret (F6).
