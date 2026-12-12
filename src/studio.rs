@@ -7215,6 +7215,31 @@ impl Studio {
         self.recomposition_open = true;
     }
 
+    /// Configuration lines of one preview target, as the renderer would see it.
+    pub fn compose_config(&self, index: usize) -> Vec<String> {
+        let Some(target) = self.compose_targets.get(index) else {
+            return Vec::new();
+        };
+        let params = &target.annotation.params;
+        let (width, height) = crate::previewdims::of(params, (360, 640));
+        let orientation = if width > height { "landscape" } else { "portrait" };
+        let insets = crate::previewsystemui::insets(params, orientation);
+        let locale = crate::previewlocale::locale_of(params);
+        let content = crate::previewsystemui::content_bounds((width, height), &insets);
+        vec![
+            format!("size: {}", crate::previewdims::label((width, height))),
+            format!(
+                "locale: {} ({})",
+                crate::previewlocale::label(locale.as_deref()),
+                crate::previewlocale::text_direction(locale.as_deref().unwrap_or("en"))
+            ),
+            format!("font scale: {}", crate::fontscale::of(params)),
+            crate::previewbackground::label(params),
+            crate::previewsystemui::describe(&insets),
+            format!("content: {} x {} dp", content.0, content.1),
+        ]
+    }
+
     /// Open Move Class for the type at the caret (F6).
     pub fn open_move_class(&mut self) {
         self.move_class_type = self.word_at_caret().unwrap_or_default();

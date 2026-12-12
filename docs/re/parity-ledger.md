@@ -160,11 +160,11 @@ Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implement
 | RS-152 | S | Preview display name | implemented |
 | RS-153 | S | Preview groups | implemented |
 | RS-154 | S | Preview dark mode | implemented |
-| RS-155 | S | Preview locale | todo |
-| RS-156 | S | Preview font scale | todo |
-| RS-157 | S | Preview dimensions | todo |
-| RS-158 | S | Preview background | todo |
-| RS-159 | S | Preview system UI | todo |
+| RS-155 | S | Preview locale | implemented |
+| RS-156 | S | Preview font scale | implemented |
+| RS-157 | S | Preview dimensions | implemented |
+| RS-158 | S | Preview background | implemented |
+| RS-159 | S | Preview system UI | implemented |
 | RS-160 | S | Refresh after compilation errors | todo |
 | RS-161 | B | SDK package manager | todo |
 | RS-162 | B | AVD creation wizard | todo |

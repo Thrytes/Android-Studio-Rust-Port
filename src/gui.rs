@@ -5139,6 +5139,10 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             plan_run = Some(index);
                         }
                     });
+                    // How the renderer would see this configuration.
+                    for line in studio.compose_config(index) {
+                        ui.label(RichText::new(line).size(9.5).color(MUTED));
+                    }
                 }
                 for (state_index, state) in studio.compose_states.iter().enumerate() {
                     if ui
