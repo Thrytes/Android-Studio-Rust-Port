@@ -1,145 +1,273 @@
-//! Starter content for the editor's New File dialog.
+//! Custom file templates.
 //!
-//! Android Studio does not create an empty buffer: a Kotlin file starts with its
-//! package and class, a Java file with its package and public class, and an XML
-//! file with the declaration every Android XML resource needs. Keeping these
-//! rules here instead of in the dialog makes them testable without a window and
-//! gives every extension one predictable answer.
+//! A template is plain text with `${NAME}` placeholders and an optional
+//! `# name = Activity` header. This module parses that text, validates and
+//! renders it, and works out where the generated Kotlin file belongs.
 
-use std::path::{Component, Path};
+/// Default template name used when the text has no `# name = ...` header.
+const DEFAULT_NAME: &str = "Template";
 
-/// Starter text for a new file at `path` inside `project`.
+/// A parsed file template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Template {
+    /// Template name, from the header or `DEFAULT_NAME`.
+    pub name: String,
+    /// Body text with the header line removed.
+    pub text: String,
+    /// `${...}` placeholders in first-seen order, without duplicates.
+    pub fields: Vec<String>,
+}
+
+/// Parse a template.
 ///
-/// Unknown extensions get an empty string: the caller can still create the file
-/// and let the editor treat it as plain text.
-pub fn template_for(path: &std::path::Path, project: &std::path::Path) -> String {
-    match path.extension().and_then(|extension| extension.to_str()) {
-        Some("kt") => kotlin(path, project),
-        Some("java") => java(path, project),
-        Some("xml") => "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n".to_string(),
-        _ => String::new(),
+/// The first line may be a `# name = Activity` header; everything after it is
+/// the body. Without a header the whole text is the body and the name falls
+/// back to `DEFAULT_NAME`.
+pub fn parse(text: &str) -> Template {
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    let header = first.trim().strip_prefix("# name =").map(|name| name.trim());
+    let (name, body) = match header {
+        Some(name) if !name.is_empty() => (name.to_string(), rest),
+        // Not a header: keep the original text so the first line stays in the body.
+        _ => (DEFAULT_NAME.to_string(), text),
+    };
+    let fields = collect_fields(body);
+    Template {
+        name,
+        text: body.to_string(),
+        fields,
     }
 }
 
-/// Kotlin files get a package only when the path sits below a source root.
-fn kotlin(path: &Path, project: &Path) -> String {
-    let mut text = package_header(path, project, "");
-    text.push_str("class ");
-    text.push_str(&class_name(path));
-    text.push_str(" {\n}\n");
-    text
-}
-
-/// Java files mirror Kotlin, with a semicolon after the package and a public class.
-fn java(path: &Path, project: &Path) -> String {
-    let mut text = package_header(path, project, ";");
-    text.push_str("public class ");
-    text.push_str(&class_name(path));
-    text.push_str(" {\n}\n");
-    text
-}
-
-/// `package ...` plus the blank line the templates use, or nothing when the
-/// file is outside a `java`/`kotlin` source root.
-fn package_header(path: &Path, project: &Path, terminator: &str) -> String {
-    match package(path, project) {
-        Some(package) => format!("package {package}{terminator}\n\n"),
-        None => String::new(),
-    }
-}
-
-/// Package directories after the last `java` or `kotlin` source root.
+/// Render a template with the supplied field values.
 ///
-/// The path is made relative to the project first so a `java` directory in the
-/// project's own location cannot leak into the package name.
-fn package(path: &Path, project: &Path) -> Option<String> {
-    let relative = path.strip_prefix(project).unwrap_or(path);
-    let parent = relative.parent()?;
-    let parts: Vec<String> = parent
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
+/// Returns an error naming the first field that has no value.
+pub fn render(template: &Template, values: &[(String, String)]) -> Result<String, String> {
+    for field in &template.fields {
+        if !values.iter().any(|(key, _)| key == field) {
+            return Err(format!("missing value for field: {}", field));
+        }
+    }
+    Ok(replace_placeholders(&template.text, values))
+}
 
-    let source_root = parts.iter().rposition(|part| is_source_root(part))?;
-    let package = parts[source_root + 1..].join(".");
-    if package.is_empty() {
-        None
-    } else {
-        Some(package)
+/// Ensure the text declares `package <package>`.
+///
+/// An existing package declaration is left untouched; otherwise the
+/// declaration is prepended with a blank line separator.
+pub fn with_package(text: &str, package: &str) -> String {
+    if has_package_declaration(text) {
+        return text.to_string();
+    }
+    format!("package {}\n\n{}", package, text)
+}
+
+/// Path of the generated Kotlin file: `<root>/<package path>/<Name>.kt`.
+pub fn file_path(package: &str, name: &str, source_root: &str) -> String {
+    let root = source_root.trim_end_matches(|c| c == '/' || c == '\\');
+    let package_path = package.replace('.', "/");
+    match (root.is_empty(), package_path.is_empty()) {
+        (true, true) => format!("{}.kt", name),
+        (true, false) => format!("{}/{}.kt", package_path, name),
+        (false, true) => format!("{}/{}.kt", root, name),
+        (false, false) => format!("{}/{}/{}.kt", root, package_path, name),
     }
 }
 
-/// Source roots are directory names, and Windows paths are case-insensitive.
-fn is_source_root(component: &str) -> bool {
-    if cfg!(windows) {
-        component.eq_ignore_ascii_case("java") || component.eq_ignore_ascii_case("kotlin")
-    } else {
-        component == "java" || component == "kotlin"
+/// Check that a template name is a PascalCase identifier (for example `Activity`).
+pub fn validate_name(name: &str) -> Result<(), String> {
+    let first = match name.chars().next() {
+        Some(first) => first,
+        None => return Err("template name is empty; expected PascalCase identifier".to_string()),
+    };
+    if !first.is_uppercase() {
+        return Err(format!(
+            "invalid template name '{}': must start with an uppercase letter",
+            name
+        ));
     }
+    if let Some(bad) = name.chars().find(|c| !c.is_alphanumeric()) {
+        return Err(format!(
+            "invalid template name '{}': character '{}' is not allowed",
+            name, bad
+        ));
+    }
+    Ok(())
 }
 
-/// File stem reduced to identifier characters, with a stable fallback for
-/// names such as `---.kt` that would otherwise produce an empty class name.
-fn class_name(path: &Path) -> String {
-    let stem = path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy())
-        .unwrap_or_default();
-    let name: String = stem.chars().filter(|c| c.is_alphanumeric()).collect();
-    if name.is_empty() {
-        "Untitled".to_string()
-    } else {
-        name
+/// Short human-readable description, e.g. `Activity: 2 field(s)`.
+pub fn summary(template: &Template) -> String {
+    format!("{}: {} field(s)", template.name, template.fields.len())
+}
+
+/// Collect `${...}` placeholders in first-seen order, skipping empty ones.
+fn collect_fields(text: &str) -> Vec<String> {
+    let mut fields: Vec<String> = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'$' && bytes[i + 1] == b'{' {
+            if let Some(len) = text[i + 2..].find('}') {
+                let field = &text[i + 2..i + 2 + len];
+                // `${}` is not a field, and duplicates keep their first position.
+                if !field.is_empty() && !fields.iter().any(|known| known == field) {
+                    fields.push(field.to_string());
+                }
+                i += 2 + len + 1;
+                continue;
+            }
+        }
+        i += 1;
     }
+    fields
+}
+
+/// Replace placeholders in a single pass.
+///
+/// A single pass matters: a value that itself contains `${...}` must be
+/// inserted literally, not expanded again.
+fn replace_placeholders(text: &str, values: &[(String, String)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find('}') {
+            Some(end) => {
+                let field = &after[..end];
+                match values.iter().find(|(key, _)| key == field) {
+                    Some((_, value)) => out.push_str(value),
+                    // Keep placeholders that parse() did not treat as fields (e.g. `${}`).
+                    None => out.push_str(&rest[start..start + 2 + end + 1]),
+                }
+                rest = &after[end + 1..];
+            }
+            None => {
+                // Unclosed `${`: the remainder is literal text.
+                out.push_str(&rest[start..]);
+                return out;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether the text already contains a real `package ...` line.
+fn has_package_declaration(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        if line.starts_with("//") {
+            return false;
+        }
+        match line.strip_prefix("package ") {
+            Some(rest) => rest
+                .chars()
+                .next()
+                .map_or(false, |c| c.is_alphanumeric() || c == '_'),
+            None => false,
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn project() -> &'static Path {
-        Path::new(r"C:\work\demo")
+    #[test]
+    fn parse_with_name_header() {
+        let template = parse("# name = Activity\npackage ${PACKAGE}\n\nclass ${NAME}");
+        assert_eq!(template.name, "Activity");
+        assert_eq!(template.text, "package ${PACKAGE}\n\nclass ${NAME}");
+        assert_eq!(template.fields, vec!["PACKAGE", "NAME"]);
     }
 
     #[test]
-    fn kotlin_under_java_source_root() {
-        let path = project().join(r"app\src\main\java\com\example\MainActivity.kt");
+    fn parse_without_header_uses_default_name() {
+        let template = parse("class ${NAME}\n");
+        assert_eq!(template.name, "Template");
+        assert_eq!(template.text, "class ${NAME}\n");
+        assert_eq!(template.fields, vec!["NAME"]);
+    }
+
+    #[test]
+    fn fields_keep_first_seen_order_without_duplicates() {
+        let template = parse("${ONE} ${TWO} ${ONE} ${THREE} ${TWO}");
+        assert_eq!(template.fields, vec!["ONE", "TWO", "THREE"]);
+    }
+
+    #[test]
+    fn render_replaces_every_placeholder() {
+        let template = parse("# name = Activity\nclass ${NAME} {}\n// ${NAME} again");
+        let values = vec![("NAME".to_string(), "MainActivity".to_string())];
         assert_eq!(
-            template_for(&path, project()),
-            "package com.example\n\nclass MainActivity {\n}\n"
+            render(&template, &values).unwrap(),
+            "class MainActivity {}\n// MainActivity again"
         );
     }
 
     #[test]
-    fn java_under_kotlin_source_root() {
-        let path = project().join(r"app\src\main\kotlin\org\sample\Widget.java");
+    fn render_missing_field_is_err_naming_it() {
+        let template = parse("${FIRST} ${SECOND}");
+        let err = render(
+            &template,
+            &[("SECOND".to_string(), "second".to_string())],
+        )
+        .unwrap_err();
+        assert!(err.contains("FIRST"), "error was: {}", err);
+    }
+
+    #[test]
+    fn with_package_inserts_declaration() {
         assert_eq!(
-            template_for(&path, project()),
-            "package org.sample;\n\npublic class Widget {\n}\n"
+            with_package("class Activity", "com.example.app"),
+            "package com.example.app\n\nclass Activity"
         );
     }
 
     #[test]
-    fn xml_gets_the_declaration() {
-        let path = project().join(r"app\src\main\res\layout\activity_main.xml");
+    fn with_package_keeps_existing_declaration() {
+        let text = "package com.other\n\nclass Activity";
+        assert_eq!(with_package(text, "com.example.app"), text);
+    }
+
+    #[test]
+    fn file_path_joins_package_and_name() {
         assert_eq!(
-            template_for(&path, project()),
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+            file_path("com.example.app", "MainActivity", "src/main/kotlin"),
+            "src/main/kotlin/com/example/app/MainActivity.kt"
         );
+        assert_eq!(file_path("", "MainActivity", "src/"), "src/MainActivity.kt");
     }
 
     #[test]
-    fn unknown_extension_is_empty() {
-        let path = project().join("README.md");
-        assert_eq!(template_for(&path, project()), "");
+    fn validate_name_accepts_pascal_case() {
+        assert!(validate_name("Activity").is_ok());
+        assert!(validate_name("MainActivity2").is_ok());
     }
 
     #[test]
-    fn no_source_root_means_no_package() {
-        let path = project().join(r"app\src\main\res\values\Thing.kt");
-        assert_eq!(template_for(&path, project()), "class Thing {\n}\n");
+    fn validate_name_rejects_bad_identifiers() {
+        for bad in ["", "activity", "Main Activity", "Main_Activity", "1Activity"] {
+            assert!(
+                validate_name(bad).is_err(),
+                "expected {:?} to be rejected",
+                bad
+            );
+        }
+    }
+
+    #[test]
+    fn summary_counts_fields() {
+        let template = parse("# name = Activity\n${A} ${B} ${A}");
+        assert_eq!(summary(&template), "Activity: 2 field(s)");
+    }
+
+    #[test]
+    fn template_with_no_fields_renders_unchanged() {
+        let template = parse("# name = Plain\nclass Plain");
+        assert!(template.fields.is_empty());
+        assert_eq!(render(&template, &[]).unwrap(), "class Plain");
+        assert_eq!(summary(&template), "Plain: 0 field(s)");
     }
 }
