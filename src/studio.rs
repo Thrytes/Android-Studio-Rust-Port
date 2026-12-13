@@ -1895,6 +1895,10 @@ pub struct Studio {
     pub markdown_preview_open: bool,
     /// Editor settings (Settings dialog) and the clipboard ring.
     pub editor_settings: crate::editorsettings::EditorSettings,
+    /// Editable keymap shown in the Settings dialog.
+    pub keymap: crate::keymap::Keymap,
+    pub keymap_edit_action: String,
+    pub keymap_edit_chord: String,
     pub settings_open: bool,
     pub clip_history: crate::cliphistory::ClipHistory,
     pub clipboard_open: bool,
@@ -2322,6 +2326,9 @@ impl Studio {
             disk_stamps: HashMap::new(),
             markdown_preview_open: false,
             editor_settings: load_editor_settings(),
+            keymap: crate::keymap::default_keymap(),
+            keymap_edit_action: String::new(),
+            keymap_edit_chord: String::new(),
             settings_open: false,
             clip_history: crate::cliphistory::ClipHistory::new(30),
             clipboard_open: false,
@@ -9509,6 +9516,41 @@ impl Studio {
         save_editor_settings(&self.editor_settings);
     }
 
+    /// Rebind the edited action to the edited chord.
+    ///
+    /// Returns `false` when the chord is invalid or no action is selected;
+    /// the bindings are then unchanged. A rebind that collides with another
+    /// action is accepted and surfaced by [`Self::keymap_conflicts`], exactly
+    /// like Android Studio lets the user see and fix the collision.
+    pub fn keymap_rebind(&mut self) -> bool {
+        if self.keymap_edit_action.is_empty()
+            || crate::keymap::parse_chord(&self.keymap_edit_chord).is_none()
+        {
+            return false;
+        }
+        self.keymap.bindings = crate::keymap::set(
+            &self.keymap.bindings,
+            &self.keymap_edit_action,
+            &self.keymap_edit_chord,
+        );
+        true
+    }
+
+    /// Restore one action's built-in chord.
+    pub fn keymap_reset(&mut self, action: &str) {
+        self.keymap.bindings = crate::keymap::reset(&self.keymap.bindings, action);
+    }
+
+    /// Replace every binding with the built-in keymap.
+    pub fn keymap_reset_all(&mut self) {
+        self.keymap = crate::keymap::default_keymap();
+    }
+
+    /// Chords bound to more than one action in the active keymap.
+    pub fn keymap_conflicts(&self) -> Vec<(String, Vec<String>)> {
+        crate::keymap::conflicts(&self.keymap.bindings)
+    }
+
     /// Keep the selection in the clipboard ring when the editor copies/cuts.
     pub fn remember_selection_in_clipboard(&mut self) {
         let Some(doc) = self.doc() else {
@@ -12096,6 +12138,45 @@ val url = \"https://example.com/XXX\"
         studio.resolve_close_others(false);
         assert_eq!(studio.tabs.len(), 1);
         assert_eq!(studio.tabs[0].path, a);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keymap_rebinding_reports_conflicts_and_resets() {
+        let root = scratch("keymap-rebind");
+        let mut studio = studio_for(&root);
+
+        // Give `save` the chord `find` already uses: accepted, then reported.
+        studio.keymap_edit_action = "save".to_string();
+        studio.keymap_edit_chord = "Ctrl+F".to_string();
+        assert!(studio.keymap_rebind());
+        let conflicts = studio.keymap_conflicts();
+        assert!(
+            conflicts.iter().any(|(chord, actions)| chord == "Ctrl+F"
+                && actions.contains(&"save".to_string())
+                && actions.contains(&"find".to_string())),
+            "conflict not detected: {conflicts:?}"
+        );
+
+        // An unknown modifier is rejected and changes nothing.
+        studio.keymap_edit_chord = "Meta+S".to_string();
+        assert!(!studio.keymap_rebind());
+        assert!(studio
+            .keymap
+            .bindings
+            .iter()
+            .any(|binding| binding.action == "save"
+                && crate::keymap::format_chord(&binding.chord) == "Ctrl+F"));
+
+        // Reset restores the built-in chord and clears the conflict.
+        studio.keymap_reset("save");
+        assert!(studio.keymap_conflicts().is_empty());
+        assert!(studio.keymap.bindings.iter().any(|binding| binding.action == "save"
+            && crate::keymap::format_chord(&binding.chord) == "Ctrl+S"));
+
+        studio.keymap_reset_all();
+        assert_eq!(studio.keymap.bindings, crate::keymap::default_keymap().bindings);
 
         let _ = fs::remove_dir_all(&root);
     }

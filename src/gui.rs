@@ -7880,28 +7880,63 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             );
             ui.add_space(8.0);
             ui.label(RichText::new("Keymap").size(12.0).strong().color(BRIGHT));
-            let keymap = crate::keymap::default_keymap();
-            for binding in &keymap.bindings {
+            let bindings: Vec<(String, String)> = studio
+                .keymap
+                .bindings
+                .iter()
+                .map(|binding| {
+                    (
+                        binding.action.clone(),
+                        crate::keymap::format_chord(&binding.chord),
+                    )
+                })
+                .collect();
+            for (action, chord) in &bindings {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{:<28} {}", action, chord))
+                            .monospace()
+                            .size(10.0)
+                            .color(TEXT),
+                    );
+                    if ui.small_button("Rebind").clicked() {
+                        studio.keymap_edit_action = action.clone();
+                        studio.keymap_edit_chord = chord.clone();
+                    }
+                    if ui.small_button("Reset").clicked() {
+                        studio.keymap_reset(action);
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Chord").size(10.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.keymap_edit_chord)
+                        .desired_width(120.0)
+                        .hint_text("Ctrl+Shift+F"),
+                );
+                let selected = !studio.keymap_edit_action.is_empty();
+                if ui.add_enabled(selected, egui::Button::new("Set")).clicked()
+                    && !studio.keymap_rebind()
+                {
+                    studio.banner = Some(Banner::Error("Invalid chord.".to_string()));
+                }
+                if ui.button("Reset all").clicked() {
+                    studio.keymap_reset_all();
+                }
+            });
+            if !studio.keymap_edit_action.is_empty() {
                 ui.label(
-                    RichText::new(format!(
-                        "{:<28} {}",
-                        binding.action,
-                        crate::keymap::format_chord(&binding.chord)
-                    ))
-                    .monospace()
-                    .size(10.0)
-                    .color(TEXT),
+                    RichText::new(format!("Editing: {}", studio.keymap_edit_action))
+                        .size(10.0)
+                        .color(MUTED),
                 );
             }
-            for (chord, actions) in keymap.conflicts() {
+            for (chord, actions) in studio.keymap_conflicts() {
                 ui.label(
-                    RichText::new(format!(
-                        "Conflict {}: {}",
-                        crate::keymap::format_chord(&chord),
-                        actions.join(", ")
-                    ))
-                    .size(10.0)
-                    .color(ERROR),
+                    RichText::new(format!("Conflict {}: {}", chord, actions.join(", ")))
+                        .size(10.0)
+                        .color(ERROR),
                 );
             }
             ui.add_space(8.0);
