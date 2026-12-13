@@ -1706,6 +1706,12 @@ pub struct Studio {
     pub compose_samples: Vec<String>,
     /// Group filter for the preview list.
     pub compose_group: String,
+    /// Theme background resolved for the selected preview's theme.
+    pub compose_theme_background: Option<String>,
+    /// `key=value` strings resolved for the selected preview's locale.
+    pub compose_strings: Vec<String>,
+    /// Text layout estimate at the selected preview's font scale.
+    pub compose_layout: String,
     pub compose_animations_open: bool,
     pub compose_animations: Vec<crate::composeanim::Animation>,
     /// Live Edit patch preview.
@@ -2177,6 +2183,9 @@ impl Studio {
             compose_states_initial: Vec::new(),
             compose_samples: Vec::new(),
             compose_group: String::new(),
+            compose_theme_background: None,
+            compose_strings: Vec::new(),
+            compose_layout: String::new(),
             compose_animations_open: false,
             compose_animations: Vec::new(),
             live_edit_open: false,
@@ -7262,6 +7271,8 @@ impl Studio {
         };
         let path = target.path.clone();
         let line = target.line;
+        let params = target.annotation.params.clone();
+        let mode = crate::composepreview::ui_mode(&target.annotation);
         let text = self.compose_target_text(&path);
         let states = crate::composeinteract::remembered_states(&text);
         self.compose_states_initial = crate::composeinteract::reset(&states);
@@ -7279,6 +7290,70 @@ impl Studio {
             None => Vec::new(),
         };
         self.compose_selected = Some(index);
+
+        // The preview's uiMode drives the values-night overlays, so a night
+        // target resolves the dark theme instead of the light one.
+        self.preview_night = mode == "night";
+
+        let theme = params
+            .iter()
+            .find(|(key, _)| key.trim() == "theme")
+            .map(|(_, value)| value.trim().trim_matches('"').to_string())
+            .filter(|value| !value.is_empty());
+        self.compose_theme_background = theme.and_then(|theme| {
+            let themes = self.project_themes();
+            let colors = self.project_colors();
+            crate::previewtheme::resolve_color(&themes, &theme, "android:colorBackground", &colors)
+                .or_else(|| {
+                    crate::previewtheme::resolve_color(&themes, &theme, "colorBackground", &colors)
+                })
+        });
+
+        // Resolve the string resources the preview references for its locale.
+        let locale = crate::previewlocale::locale_of(&params);
+        let table = self.preview_string_table();
+        self.compose_strings = crate::previewlocale::string_references(&text)
+            .into_iter()
+            .map(|key| {
+                let value =
+                    crate::previewlocale::resolve(&key, locale.as_deref().unwrap_or(""), &table);
+                format!("{key}={value}")
+            })
+            .collect();
+
+        // Show how the first text sample wraps at the requested font scale.
+        self.compose_layout = match crate::fontscale::sample_text(&text) {
+            Some(sample) => {
+                let (width, height) = crate::previewdims::of(&params, (360, 640));
+                let orientation = if width > height {
+                    "landscape"
+                } else {
+                    "portrait"
+                };
+                let insets = crate::previewsystemui::insets(&params, orientation);
+                let content = crate::previewsystemui::content_bounds((width, height), &insets);
+                let scale = crate::fontscale::of(&params);
+                let lines =
+                    crate::fontscale::line_count(&sample, content.0 as f32, 14.0, scale);
+                let base = crate::fontscale::line_count(&sample, content.0 as f32, 14.0, 1.0);
+                format!("\"{sample}\": {lines} lines at {scale}x, {base} at 1x")
+            }
+            None => String::new(),
+        };
+    }
+
+    /// Locale-aware string table from the project's values resources.
+    fn preview_string_table(&self) -> Vec<(String, String, String)> {
+        let mut table = Vec::new();
+        for (path, text) in self.project_source_files() {
+            let normalized = path.replace('\\', "/");
+            if !normalized.ends_with("strings.xml") || !normalized.contains("/res/values") {
+                continue;
+            }
+            let folder = normalized.rsplit('/').nth(1).unwrap_or("values");
+            table.extend(crate::previewlocale::strings_from_values(folder, &text));
+        }
+        table
     }
 
     /// Toggle one remembered state, like clicking the interactive preview.
@@ -7370,8 +7445,21 @@ impl Studio {
             .as_ref()
             .map(|run| run.log.text())
             .unwrap_or_default();
-        self.recompositions = crate::recomposition::parse(&text);
-        self.recomposition_summary = crate::recomposition::summary(&self.recompositions);
+        let counters = crate::recomposition::parse(&text);
+        // The live tree comes from the open composable source; counters are
+        // attributed to it so the dialog shows the same order the tree does.
+        let source = self.doc().map(|doc| doc.text.clone()).unwrap_or_default();
+        let tree = crate::recomposition::source_tree(&source);
+        let attribution = crate::recomposition::attribute(&counters, &tree);
+        self.recompositions = crate::recomposition::ordered(&attribution)
+            .into_iter()
+            .cloned()
+            .collect();
+        self.recomposition_summary = format!(
+            "{} - {}",
+            crate::recomposition::summary(&self.recompositions),
+            crate::recomposition::coverage(&attribution)
+        );
         if self.recompositions.is_empty() {
             self.banner = Some(Banner::Info(
                 "No recomposition lines in the last run.".to_string(),
@@ -7392,7 +7480,12 @@ impl Studio {
         let insets = crate::previewsystemui::insets(params, orientation);
         let locale = crate::previewlocale::locale_of(params);
         let content = crate::previewsystemui::content_bounds((width, height), &insets);
-        vec![
+        let mode = crate::composepreview::ui_mode(&target.annotation);
+        let background = self.compose_theme_background.clone().unwrap_or_else(|| match mode.as_str() {
+            "night" => "dark surface (#121212)".to_string(),
+            _ => "light surface (#FFFFFF)".to_string(),
+        });
+        let mut lines = vec![
             format!("size: {}", crate::previewdims::label((width, height))),
             format!(
                 "locale: {} ({})",
@@ -7400,10 +7493,19 @@ impl Studio {
                 crate::previewlocale::text_direction(locale.as_deref().unwrap_or("en"))
             ),
             format!("font scale: {}", crate::fontscale::of(params)),
+            format!("ui mode: {mode}"),
+            format!("background: {background}"),
             crate::previewbackground::label(params),
             crate::previewsystemui::describe(&insets),
             format!("content: {} x {} dp", content.0, content.1),
-        ]
+        ];
+        if !self.compose_strings.is_empty() {
+            lines.push(format!("strings: {}", self.compose_strings.join(", ")));
+        }
+        if !self.compose_layout.is_empty() {
+            lines.push(format!("text: {}", self.compose_layout));
+        }
+        lines
     }
 
     /// Open the Device Tools window.

@@ -111,6 +111,153 @@ pub fn unskippable(items: &[Recomposition]) -> Vec<&Recomposition> {
     found
 }
 
+/// One node of the live composable tree, in pre-order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeNode {
+    /// Composable name as written at the call site (`Column`, `MainScreen`).
+    pub name: String,
+    /// Brace nesting of the call: top-level composables are 0.
+    pub depth: usize,
+}
+
+/// Counters attributed to the live tree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attribution {
+    /// Counters per tree index, in tree order.
+    pub attributed: Vec<(usize, Recomposition)>,
+    /// Counters whose composable is not a tree node, sorted by name.
+    pub unattributed: Vec<Recomposition>,
+    /// Tree nodes that never reported a counter, in tree order.
+    pub missing: Vec<String>,
+}
+
+/// Scan Kotlin source for composable call sites, in source order.
+///
+/// A call site is an identifier starting with an uppercase letter followed by
+/// `(`: `Column(`, `Text(`, `MainScreen(`. The depth is the brace nesting at
+/// the call, so a call inside a `Column { }` body is one level deeper than the
+/// `Column` itself. This is a source-level approximation of the tree the
+/// runtime would report: it does not resolve imports, extensions or calls
+/// hidden behind lower-case helpers, and a capitalized call inside a string or
+/// comment is still counted.
+pub fn source_tree(source: &str) -> Vec<TreeNode> {
+    let bytes = source.as_bytes();
+    let mut nodes = Vec::new();
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'{' => {
+                depth += 1;
+                index += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                index += 1;
+            }
+            byte if byte.is_ascii_uppercase() => {
+                let start = index;
+                let mut end = index;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+                // `mutableStateOf(` contains `StateOf(`: only a run that
+                // starts an identifier is a call.
+                let inside_identifier = start > 0
+                    && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
+                let mut after = end;
+                while after < bytes.len() && (bytes[after] as char).is_whitespace() {
+                    after += 1;
+                }
+                // `@Preview(` is an annotation, not a composable call.
+                let annotation = start > 0 && bytes[start - 1] == b'@';
+                // `Column(` passes arguments; `Column {` takes a content
+                // lambda. Both are composable call sites.
+                let call = after < bytes.len() && (bytes[after] == b'(' || bytes[after] == b'{');
+                if !inside_identifier && !annotation && call {
+                    nodes.push(TreeNode {
+                        name: source[start..end].to_string(),
+                        depth,
+                    });
+                }
+                index = end;
+            }
+            _ => index += 1,
+        }
+    }
+    nodes
+}
+
+/// Attribute counters to tree nodes.
+///
+/// A counter matches a node by exact name, or by the node name followed by a
+/// parenthesized instance suffix (`Item(1)` matches `Item`). Each node is used
+/// once, in tree order. Counters that match nothing are kept in
+/// [`Attribution::unattributed`]; nodes without counters are listed in
+/// [`Attribution::missing`] so a stale or partial log is visible.
+pub fn attribute(items: &[Recomposition], tree: &[TreeNode]) -> Attribution {
+    let mut used = vec![false; tree.len()];
+    let mut attribution = Attribution::default();
+    for item in items {
+        let found = tree.iter().enumerate().position(|(index, node)| {
+            !used[index] && matches_node(&item.name, &node.name)
+        });
+        match found {
+            Some(index) => {
+                used[index] = true;
+                attribution.attributed.push((index, item.clone()));
+            }
+            None => attribution.unattributed.push(item.clone()),
+        }
+    }
+    attribution.attributed.sort_by_key(|(index, _)| *index);
+    attribution
+        .unattributed
+        .sort_by(|a, b| a.name.cmp(&b.name));
+    attribution.missing = tree
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !used[*index])
+        .map(|(_, node)| node.name.clone())
+        .collect();
+    attribution
+}
+
+/// Whether a log name belongs to a tree node.
+fn matches_node(item: &str, node: &str) -> bool {
+    item == node
+        || item
+            .strip_prefix(node)
+            .map(|rest| rest.starts_with('('))
+            .unwrap_or(false)
+}
+
+/// Counters in tree order, followed by the unattributed ones.
+///
+/// This is the order the live tree shows: parents before children, and any
+/// counter the tree does not know about at the end instead of hidden.
+pub fn ordered(attribution: &Attribution) -> Vec<&Recomposition> {
+    attribution
+        .attributed
+        .iter()
+        .map(|(_, item)| item)
+        .chain(attribution.unattributed.iter())
+        .collect()
+}
+
+/// One-line tree coverage: `3/5 tree nodes attributed, 1 counter outside`.
+pub fn coverage(attribution: &Attribution) -> String {
+    let total = attribution.attributed.len() + attribution.missing.len();
+    let matched = attribution.attributed.len();
+    format!(
+        "{matched}/{total} tree nodes attributed, {} counter{} outside",
+        attribution.unattributed.len(),
+        if attribution.unattributed.len() == 1 { "" } else { "s" }
+    )
+}
+
 /// Parse one line into a name and its counters, or `None` when it is not a
 /// recomposition report.
 fn parse_line(line: &str) -> Option<(String, u32, u32)> {
@@ -276,5 +423,76 @@ mod tests {
     fn unrelated_lines_are_ignored() {
         let text = "I/ActivityManager: Start proc\n\nRecomposer started\nplain text";
         assert!(parse(text).is_empty());
+    }
+
+    #[test]
+    fn source_tree_reads_depth_first_calls() {
+        let source = "@Preview\n@Composable\nfun Screen() {\n    Column {\n        Text(\"hi\")\n        Row {\n            Icon(1)\n        }\n    }\n}";
+        let tree = source_tree(source);
+        let names: Vec<(&str, usize)> = tree
+            .iter()
+            .map(|node| (node.name.as_str(), node.depth))
+            .collect();
+        // `Preview` is an annotation and is skipped; `Screen` sits before any brace.
+        assert_eq!(
+            names,
+            vec![("Screen", 0), ("Column", 1), ("Text", 2), ("Row", 2), ("Icon", 3)]
+        );
+    }
+
+    #[test]
+    fn source_tree_ignores_lowercase_calls_and_annotations() {
+        let tree = source_tree("val x = remember { mutableStateOf(0) }\n@Composable fun A() {}");
+        assert_eq!(
+            tree,
+            vec![TreeNode { name: "A".to_string(), depth: 0 }]
+        );
+    }
+
+    #[test]
+    fn attribute_matches_nodes_and_instance_suffixes() {
+        let tree = source_tree("fun App() {\n  Column {\n    Item(1)\n  }\n}");
+        let items = vec![item("Column", 2, 0), item("Item(1)", 1, 1), item("Ghost", 1, 0)];
+        let attribution = attribute(&items, &tree);
+        let names: Vec<&str> = attribution
+            .attributed
+            .iter()
+            .map(|(_, entry)| entry.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["Column", "Item(1)"]);
+        assert_eq!(attribution.unattributed, vec![item("Ghost", 1, 0)]);
+        assert_eq!(attribution.missing, vec!["App"]);
+    }
+
+    #[test]
+    fn attribute_uses_each_node_once() {
+        let tree = vec![
+            TreeNode { name: "Row".to_string(), depth: 0 },
+            TreeNode { name: "Row".to_string(), depth: 1 },
+        ];
+        let attribution = attribute(&[item("Row", 2, 0)], &tree);
+        assert_eq!(attribution.attributed.len(), 1);
+        assert_eq!(attribution.attributed[0].0, 0);
+        assert_eq!(attribution.missing, vec!["Row"]);
+    }
+
+    #[test]
+    fn ordered_puts_tree_entries_first() {
+        let tree = source_tree("fun A() {\n  B()\n}");
+        let attribution = attribute(&[item("Zed", 1, 0), item("B", 1, 0), item("A", 1, 0)], &tree);
+        let names: Vec<&str> = ordered(&attribution)
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["A", "B", "Zed"]);
+    }
+
+    #[test]
+    fn coverage_counts_tree_and_outside() {
+        let tree = source_tree("fun A() {\n  B()\n}");
+        let attribution = attribute(&[item("A", 1, 0), item("X", 1, 0), item("Y", 1, 0)], &tree);
+        assert_eq!(coverage(&attribution), "1/2 tree nodes attributed, 2 counters outside");
+        let empty = attribute(&[], &tree);
+        assert_eq!(coverage(&empty), "0/2 tree nodes attributed, 0 counters outside");
     }
 }

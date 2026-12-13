@@ -126,12 +126,27 @@ pub fn targets(path: &str, text: &str) -> Vec<PreviewTarget> {
 
         if composable {
             if let Some(function) = function {
+                // `@PreviewLightDark` draws the same function twice, once per
+                // surface. Expanding it here means the list shows both files
+                // and the night entry resolves values-night resources.
+                let mut dark = annotation.clone();
+                let light_dark = annotation.name.contains("LightDark");
                 found.push(PreviewTarget {
-                    function,
+                    function: function.clone(),
                     path: path.to_string(),
                     line: index + 1,
                     annotation,
                 });
+                if light_dark {
+                    dark.params
+                        .push(("uiMode".to_string(), "\"night\"".to_string()));
+                    found.push(PreviewTarget {
+                        function,
+                        path: path.to_string(),
+                        line: index + 1,
+                        annotation: dark,
+                    });
+                }
             }
         }
         index = end + 1;
@@ -537,11 +552,15 @@ fun Themed() {
 }
 ";
         let found = targets("Theme.kt", text);
-        assert_eq!(found.len(), 2);
+        // @Preview, then the light and night halves of @PreviewLightDark.
+        assert_eq!(found.len(), 3);
         assert_eq!(found[0].function, "Themed");
         assert_eq!(found[0].annotation.name, "@Preview");
         assert_eq!(found[1].function, "Themed");
         assert_eq!(found[1].annotation.name, "@PreviewLightDark");
+        assert_eq!(ui_mode(&found[1].annotation), "normal");
+        assert_eq!(found[2].annotation.name, "@PreviewLightDark");
+        assert_eq!(ui_mode(&found[2].annotation), "night");
     }
 
     #[test]

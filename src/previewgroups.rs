@@ -106,6 +106,30 @@ fn group_name(group: Option<&str>) -> &str {
     }
 }
 
+/// Entries of the preview panel's group selector.
+///
+/// The first entry is the empty selection ("show everything"), followed by
+/// every bucket in display order. Binding the selector to this list keeps the
+/// control and the filter in sync: a group that disappears from the sources
+/// also disappears from the selector.
+pub fn selector(previews: &[(String, Option<String>)]) -> Vec<String> {
+    let mut names = vec![String::new()];
+    names.extend(groups(previews).into_iter().map(|group| group.name));
+    names
+}
+
+/// Display label for one selector entry.
+///
+/// The empty entry means "no filter", which reads better as "All groups" than
+/// as a blank control.
+pub fn selector_label(name: &str) -> &str {
+    if name.is_empty() {
+        "All groups"
+    } else {
+        name
+    }
+}
+
 /// Remove one pair of surrounding double quotes, if present.
 fn strip_quotes(value: &str) -> &str {
     value
@@ -216,5 +240,30 @@ mod tests {
     fn next_group_from_unknown_is_first() {
         let all = vec!["A".to_string(), "B".to_string()];
         assert_eq!(next_group("Gone", &all), "A");
+    }
+
+    #[test]
+    fn selector_starts_with_all_then_groups() {
+        let previews = vec![
+            pair("button", Some("Buttons")),
+            pair("loose", None),
+            pair("card", Some("Cards")),
+        ];
+        assert_eq!(
+            selector(&previews),
+            vec![
+                String::new(),
+                "Buttons".to_string(),
+                "Cards".to_string(),
+                "Ungrouped".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn selector_labels_the_empty_entry() {
+        assert_eq!(selector_label(""), "All groups");
+        assert_eq!(selector_label("Buttons"), "Buttons");
+        assert_eq!(selector_label("Ungrouped"), "Ungrouped");
     }
 }

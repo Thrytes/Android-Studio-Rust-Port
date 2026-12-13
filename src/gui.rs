@@ -5749,6 +5749,44 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .color(MUTED),
                 );
             }
+            // Group selector: filters the list, and the same selection drives
+            // the render plan, so a group can be inspected on its own.
+            let grouped: Vec<(String, Option<String>)> = studio
+                .compose_targets
+                .iter()
+                .map(|target| {
+                    (
+                        crate::previewlabel::card_label(
+                            &target.function,
+                            &target.annotation.name,
+                            &target.annotation.params,
+                        ),
+                        crate::previewgroups::group_of(&target.annotation.params),
+                    )
+                })
+                .collect();
+            let group_names = crate::previewgroups::selector(&grouped);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Group").size(10.5).color(MUTED));
+                egui::ComboBox::from_id_salt("compose-group")
+                    .selected_text(crate::previewgroups::selector_label(&studio.compose_group))
+                    .show_ui(ui, |ui| {
+                        for name in &group_names {
+                            if ui
+                                .selectable_label(
+                                    *name == studio.compose_group,
+                                    crate::previewgroups::selector_label(name),
+                                )
+                                .clicked()
+                            {
+                                studio.compose_group = name.clone();
+                            }
+                        }
+                    });
+                if !studio.compose_group.is_empty() && ui.small_button("Clear").clicked() {
+                    studio.compose_group.clear();
+                }
+            });
             egui::ScrollArea::vertical()
                 .id_salt("compose-targets")
                 .max_height(220.0)

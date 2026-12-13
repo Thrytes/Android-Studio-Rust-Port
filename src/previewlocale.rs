@@ -134,6 +134,84 @@ pub fn label(locale: Option<&str>) -> String {
     }
 }
 
+/// Parse a `values*` `strings.xml` into `(locale, key, text)` rows.
+///
+/// `folder` is the resource folder name (`values`, `values-fr-rCA`). Plain
+/// `values` and non-locale qualifiers resolve as the default resources;
+/// locale folders are normalized. Only one-line
+/// `<string name="key">text</string>` elements are read; a string with child
+/// markup keeps the markup as text, which is what the preview would show.
+pub fn strings_from_values(folder: &str, text: &str) -> Vec<(String, String, String)> {
+    let qualifier = folder.strip_prefix("values-").unwrap_or("");
+    let normalized = normalize(qualifier);
+    // `values-night`, `values-v21` and friends are not locales: their strings
+    // belong to the default table for locale resolution.
+    let locale = if is_locale(&normalized) {
+        normalized
+    } else {
+        String::new()
+    };
+
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("<string ") else {
+            continue;
+        };
+        let Some(name) = xml_attribute(rest, "name") else {
+            continue;
+        };
+        let (Some(open), Some(close)) = (rest.find('>'), rest.rfind("</string>")) else {
+            continue;
+        };
+        if open < close {
+            rows.push((
+                locale.clone(),
+                name,
+                rest[open + 1..close].trim().to_string(),
+            ));
+        }
+    }
+    rows
+}
+
+/// String resource references in source, deduplicated.
+///
+/// Both Kotlin `R.string.name` and XML `@string/name` spellings are read, in
+/// source order. The preview panel only needs the set, but keeping the order
+/// stable makes the resolved list read like the source.
+pub fn string_references(source: &str) -> Vec<String> {
+    let mut found: Vec<(usize, String)> = Vec::new();
+    for marker in ["R.string.", "@string/"] {
+        for (start, _) in source.match_indices(marker) {
+            let rest = &source[start + marker.len()..];
+            let name: String = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect();
+            if !name.is_empty() {
+                found.push((start, name));
+            }
+        }
+    }
+    found.sort_by_key(|(position, _)| *position);
+    let mut references: Vec<String> = Vec::new();
+    for (_, name) in found {
+        if !references.contains(&name) {
+            references.push(name);
+        }
+    }
+    references
+}
+
+/// Read one XML attribute value (`name="x"`), unquoted.
+fn xml_attribute(text: &str, key: &str) -> Option<String> {
+    let needle = format!("{key}=\"");
+    let start = text.find(&needle)? + needle.len();
+    let end = text[start..].find('"')? + start;
+    Some(text[start..end].to_string())
+}
+
 /// Writing direction for a locale: `rtl` or `ltr`.
 ///
 /// Only the language matters, so `ar-EG` is right-to-left just like `ar`.
@@ -249,5 +327,60 @@ mod tests {
         assert_eq!(text_direction("ur-PK"), "rtl");
         assert_eq!(text_direction("en-US"), "ltr");
         assert_eq!(text_direction("fr"), "ltr");
+    }
+
+    #[test]
+    fn strings_from_values_reads_default_and_locale_rows() {
+        let xml = r#"
+            <string name="hello">Hello</string>
+            <string name="bye" translatable="false">Bye</string>
+            <plurals name="items"><item quantity="one">1 item</item></plurals>
+        "#;
+        assert_eq!(
+            strings_from_values("values", xml),
+            vec![
+                (String::new(), "hello".to_string(), "Hello".to_string()),
+                (String::new(), "bye".to_string(), "Bye".to_string()),
+            ]
+        );
+        assert_eq!(
+            strings_from_values("values-fr-rCA", "<string name=\"hello\">Allo</string>"),
+            vec![("fr-CA".to_string(), "hello".to_string(), "Allo".to_string())]
+        );
+    }
+
+    #[test]
+    fn strings_from_values_treats_non_locale_qualifiers_as_default() {
+        let rows = strings_from_values("values-night", "<string name=\"bg\">#000</string>");
+        assert_eq!(rows, vec![(String::new(), "bg".to_string(), "#000".to_string())]);
+    }
+
+    #[test]
+    fn strings_from_values_keeps_markup_as_text() {
+        let rows = strings_from_values(
+            "values",
+            "<string name=\"rich\">Hi <b>there</b></string>",
+        );
+        assert_eq!(rows[0].2, "Hi <b>there</b>");
+    }
+
+    #[test]
+    fn string_references_reads_both_spellings() {
+        let source = "Text(stringResource(R.string.hello))\nText(stringResource(id = R.string.hello))\nandroid:text=\"@string/bye\"\n// R.string.commented";
+        assert_eq!(
+            string_references(source),
+            vec!["hello".to_string(), "bye".to_string(), "commented".to_string()]
+        );
+    }
+
+    #[test]
+    fn resolved_table_respects_the_preview_locale() {
+        let mut table = strings_from_values("values", "<string name=\"hello\">Hello</string>");
+        table.extend(strings_from_values(
+            "values-fr",
+            "<string name=\"hello\">Bonjour</string>",
+        ));
+        assert_eq!(resolve("hello", "fr-CA", &table), "Bonjour");
+        assert_eq!(resolve("hello", "de", &table), "Hello");
     }
 }

@@ -146,6 +146,55 @@ pub fn grows_at_scale(text: &str, width_px: f32, font_px: f32, scale: f32) -> bo
     line_count(text, width_px, font_px, scale) > line_count(text, width_px, font_px, 1.0)
 }
 
+/// One estimated text block: the wrapped lines and their total height.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    /// Wrapped lines at the requested scale.
+    pub lines: Vec<String>,
+    /// Estimated height: line count times the scaled line height.
+    pub height_px: f32,
+}
+
+/// Lay out `text` at `scale` and estimate the block height.
+///
+/// `line_height` is a multiple of the font size (Android's default text style
+/// is around 1.2). The width estimate is the same average-character model as
+/// [`wrapped_lines`], so the result is comparable between scales but is not a
+/// substitute for measuring real glyphs.
+pub fn block(
+    text: &str,
+    width_px: f32,
+    font_px: f32,
+    scale: f32,
+    line_height: f32,
+) -> Block {
+    let lines = wrapped_lines(text, width_px, font_px, scale);
+    let height_px = lines.len() as f32 * scaled_sp(font_px, scale) * line_height;
+    Block { lines, height_px }
+}
+
+/// First double-quoted literal in source, as a measuring sample.
+///
+/// Preview sources usually carry their sample text in a string literal. The
+/// literal is returned as written (escape sequences are not evaluated) and
+/// shortened so a long paragraph does not flood the preview panel. Empty
+/// literals are skipped, and `None` means the source has no text to measure.
+pub fn sample_text(source: &str) -> Option<String> {
+    let mut rest = source;
+    while let Some(start) = rest.find('"') {
+        rest = &rest[start + 1..];
+        let Some(end) = rest.find('"') else {
+            return None;
+        };
+        let text = rest[..end].trim();
+        if !text.is_empty() {
+            return Some(text.chars().take(40).collect());
+        }
+        rest = &rest[end + 1..];
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +294,38 @@ mod tests {
         assert!(!grows_at_scale(text, 200.0, 16.0, 1.0));
         // Half scale fits the whole sentence on one line.
         assert!(!grows_at_scale(text, 200.0, 16.0, 0.5));
+    }
+
+    #[test]
+    fn block_reports_lines_and_height() {
+        let layout = block("hello world", 50.0, 16.0, 1.0, 1.2);
+        assert_eq!(layout.lines, vec!["hello".to_string(), "world".to_string()]);
+        // Two lines at 16px with a 1.2 line height.
+        assert!((layout.height_px - 38.4).abs() < 0.01);
+        assert!(block("", 100.0, 16.0, 1.0, 1.2).lines.is_empty());
+    }
+
+    #[test]
+    fn block_height_grows_with_scale() {
+        let text = "one two three four five six";
+        let normal = block(text, 100.0, 16.0, 1.0, 1.2);
+        let large = block(text, 100.0, 16.0, 2.0, 1.2);
+        assert!(large.lines.len() >= normal.lines.len());
+        assert!(large.height_px > normal.height_px);
+    }
+
+    #[test]
+    fn sample_text_reads_first_non_empty_literal() {
+        let source = "var a = \"\"\nText(\"Hello preview\")\nText(\"Second\")";
+        assert_eq!(sample_text(source), Some("Hello preview".to_string()));
+        assert_eq!(sample_text("no text here"), None);
+        assert_eq!(sample_text("unterminated \"quote"), None);
+    }
+
+    #[test]
+    fn sample_text_is_shortened() {
+        let long = "x".repeat(100);
+        let source = format!("\"{long}\"");
+        assert_eq!(sample_text(&source).unwrap().chars().count(), 40);
     }
 }
