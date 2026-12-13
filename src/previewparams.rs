@@ -165,6 +165,98 @@ pub fn samples(providers: &[ParameterProvider], name: &str, limit: u32) -> Vec<S
         .collect()
 }
 
+/// Evaluate a constructor expression into a normalized sample value.
+///
+/// `Foo(1)` stays `Foo(1)`, `Foo( "a" ,2 )` becomes `Foo("a", 2)`, and `Bar()`
+/// becomes `Bar()`. Anything that is not a single constructor call (a literal,
+/// a bare name, an arithmetic expression) yields `None`, so callers can fall
+/// back to the raw expression.
+pub fn evaluate_constructor(expression: &str) -> Option<String> {
+    let expression = expression.trim();
+
+    // Constructor name: an identifier, optionally qualified with dots.
+    let mut name_end = 0;
+    let mut first = true;
+    for (index, ch) in expression.char_indices() {
+        if !(ch.is_alphanumeric() || ch == '_' || ch == '.') {
+            break;
+        }
+        if first && !(ch.is_alphabetic() || ch == '_') {
+            return None;
+        }
+        first = false;
+        name_end = index + ch.len_utf8();
+    }
+    if name_end == 0 {
+        return None;
+    }
+    let name = &expression[..name_end];
+    if name.ends_with('.') {
+        return None;
+    }
+
+    let after = expression[name_end..].trim_start();
+    let body = after.strip_prefix('(')?;
+
+    // Find the matching `)`, ignoring parentheses inside quoted strings.
+    let mut depth = 1usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut close = None;
+    for (index, ch) in body.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let close = close?;
+    // A single call only: trailing operators or another call mean this is not
+    // a plain constructor expression.
+    if !body[close + 1..].trim().is_empty() {
+        return None;
+    }
+
+    let mut args = Vec::new();
+    for part in split_top_level(&body[..close]) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        args.push(collapse_whitespace(part));
+    }
+    Some(format!("{}({})", name, args.join(", ")))
+}
+
+/// Sample values for provider `name` with constructors evaluated.
+///
+/// Each expression goes through [`evaluate_constructor`]; expressions that are
+/// not constructor calls (e.g. `42` or `"a"`) stay as written.
+pub fn execute(providers: &[ParameterProvider], name: &str, limit: u32) -> Vec<String> {
+    samples(providers, name, limit)
+        .into_iter()
+        .map(|value| evaluate_constructor(&value).unwrap_or(value))
+        .collect()
+}
+
 /// One preview render: `preview` drawn with one parameter `sample`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderJob {
@@ -206,12 +298,92 @@ pub fn jobs(preview: &str, annotation: &str, providers: &[ParameterProvider]) ->
         .collect()
 }
 
+/// Expand `annotation` into render jobs whose samples are evaluated.
+///
+/// Same job shape as [`jobs`], but every non-empty sample is normalized with
+/// [`evaluate_constructor`]; non-constructor expressions stay as written.
+pub fn jobs_executed(
+    preview: &str,
+    annotation: &str,
+    providers: &[ParameterProvider],
+) -> Vec<RenderJob> {
+    jobs(preview, annotation, providers)
+        .into_iter()
+        .map(|job| {
+            let RenderJob {
+                preview,
+                sample,
+                index,
+            } = job;
+            RenderJob {
+                preview,
+                sample: evaluate_constructor(&sample).unwrap_or(sample),
+                index,
+            }
+        })
+        .collect()
+}
+
 /// One-line job count, e.g. `3 render jobs for MainScreen`.
 pub fn summary(jobs: &[RenderJob]) -> String {
     match jobs.first() {
         Some(job) => format!("{} render jobs for {}", jobs.len(), job.preview),
         None => "0 render jobs".to_string(),
     }
+}
+
+/// One-line evaluated job count, e.g. `3 job(s) with 3 evaluated sample(s)`.
+///
+/// A job without a sample (preview without a provider) counts as a job but not
+/// as an evaluated sample.
+pub fn summary_executed(jobs: &[RenderJob]) -> String {
+    let evaluated = jobs.iter().filter(|job| !job.sample.is_empty()).count();
+    format!(
+        "{} job(s) with {} evaluated sample(s)",
+        jobs.len(),
+        evaluated
+    )
+}
+
+/// Collapse whitespace runs outside quoted strings to one space.
+fn collapse_whitespace(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut pending_space = false;
+
+    for ch in text.chars() {
+        if let Some(q) = quote {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                if pending_space && !out.is_empty() {
+                    out.push(' ');
+                }
+                pending_space = false;
+                quote = Some(ch);
+                out.push(ch);
+            }
+            c if c.is_whitespace() => pending_space = true,
+            _ => {
+                if pending_space && !out.is_empty() {
+                    out.push(' ');
+                }
+                pending_space = false;
+                out.push(ch);
+            }
+        }
+    }
+    out
 }
 
 /// Whether this line declares a Kotlin class (comments excluded).
@@ -582,5 +754,129 @@ class FooProvider : PreviewParameterProvider<Foo> {
             },
         ];
         assert_eq!(summary(&jobs), "3 render jobs for MainScreen");
+    }
+
+    #[test]
+    fn evaluates_constructor_arguments() {
+        assert_eq!(evaluate_constructor("Foo(1)"), Some("Foo(1)".to_string()));
+        assert_eq!(
+            evaluate_constructor("Foo(\"a\", 2)"),
+            Some("Foo(\"a\", 2)".to_string())
+        );
+        assert_eq!(evaluate_constructor("Bar()"), Some("Bar()".to_string()));
+    }
+
+    #[test]
+    fn normalizes_constructor_whitespace() {
+        assert_eq!(
+            evaluate_constructor("  Foo( 1 ,2 )  "),
+            Some("Foo(1, 2)".to_string())
+        );
+        assert_eq!(
+            evaluate_constructor("Foo(1  +  2)"),
+            Some("Foo(1 + 2)".to_string())
+        );
+        // Whitespace inside a string literal is content, not formatting.
+        assert_eq!(
+            evaluate_constructor("Foo(\"a  b\")"),
+            Some("Foo(\"a  b\")".to_string())
+        );
+    }
+
+    #[test]
+    fn keeps_quoted_commas_inside_one_argument() {
+        assert_eq!(
+            evaluate_constructor("Foo(\"a,b\", 2)"),
+            Some("Foo(\"a,b\", 2)".to_string())
+        );
+    }
+
+    #[test]
+    fn rejects_non_constructors() {
+        assert_eq!(evaluate_constructor("42"), None);
+        assert_eq!(evaluate_constructor("\"a\""), None);
+        assert_eq!(evaluate_constructor("Foo"), None);
+        assert_eq!(evaluate_constructor("Foo(1) + Bar(2)"), None);
+        assert_eq!(evaluate_constructor(""), None);
+    }
+
+    #[test]
+    fn execute_evaluates_provider_values() {
+        let providers = vec![ParameterProvider {
+            name: "FooProvider".to_string(),
+            values: vec![
+                "Foo( 1 )".to_string(),
+                "42".to_string(),
+                "Foo(2)".to_string(),
+            ],
+        }];
+        assert_eq!(
+            execute(&providers, "FooProvider", u32::MAX),
+            vec!["Foo(1)", "42", "Foo(2)"]
+        );
+        assert_eq!(execute(&providers, "FooProvider", 1), vec!["Foo(1)"]);
+    }
+
+    #[test]
+    fn execute_unknown_provider_is_empty() {
+        assert!(execute(&[], "MissingProvider", u32::MAX).is_empty());
+    }
+
+    #[test]
+    fn jobs_executed_evaluates_samples() {
+        let providers = vec![ParameterProvider {
+            name: "FooProvider".to_string(),
+            values: vec!["Foo( 1 )".to_string(), "Foo(2)".to_string()],
+        }];
+        let jobs = jobs_executed(
+            "MainScreen",
+            "@PreviewParameter(FooProvider::class)",
+            &providers,
+        );
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].sample, "Foo(1)");
+        assert_eq!(jobs[1].sample, "Foo(2)");
+        assert_eq!(jobs[1].index, 1);
+    }
+
+    #[test]
+    fn jobs_executed_without_provider_renders_once() {
+        let jobs = jobs_executed("MainScreen", "@Preview", &[]);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].sample, "");
+        assert_eq!(jobs[0].index, 0);
+    }
+
+    #[test]
+    fn summary_executed_counts_samples() {
+        let jobs = vec![
+            RenderJob {
+                preview: "MainScreen".to_string(),
+                sample: "Foo(1)".to_string(),
+                index: 0,
+            },
+            RenderJob {
+                preview: "MainScreen".to_string(),
+                sample: "Foo(2)".to_string(),
+                index: 1,
+            },
+            RenderJob {
+                preview: "MainScreen".to_string(),
+                sample: "Foo(3)".to_string(),
+                index: 2,
+            },
+        ];
+        assert_eq!(summary_executed(&jobs), "3 job(s) with 3 evaluated sample(s)");
+    }
+
+    #[test]
+    fn summary_executed_skips_empty_samples() {
+        let jobs = vec![RenderJob {
+            preview: "MainScreen".to_string(),
+            sample: String::new(),
+            index: 0,
+        }];
+        assert_eq!(summary_executed(&jobs), "1 job(s) with 0 evaluated sample(s)");
+        assert_eq!(summary_executed(&[]), "0 job(s) with 0 evaluated sample(s)");
     }
 }

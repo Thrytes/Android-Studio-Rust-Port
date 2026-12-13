@@ -106,6 +106,111 @@ pub fn validate(run: &PreviewRun) -> Result<(), String> {
     Ok(())
 }
 
+/// One executable step of a preview deployment.
+///
+/// Each variant owns the exact command line it runs: the Gradle task for the
+/// build, and adb invocations for install, launch and verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    Build(String),
+    Install(String),
+    Launch(String),
+    Verify(String),
+}
+
+/// The real, ordered steps that deploy one preview: build, install, launch, verify.
+///
+/// Unlike [`plan`], which returns display strings, this plan keeps the step kind
+/// so callers can execute each command and report which one failed. `apk` is the
+/// artifact produced by the build step; `activity` is the preview host activity
+/// (see [`activity_name`]) and `function` is the composable to render.
+pub fn executable_plan(
+    module_path: &str,
+    variant: &str,
+    application_id: &str,
+    activity: &str,
+    function: &str,
+    serial: &str,
+    apk: &str,
+) -> Vec<Step> {
+    let launch = am_args(application_id, activity, function).join(" ");
+    vec![
+        Step::Build(assemble_task(module_path, variant)),
+        Step::Install(format!("adb -s {serial} install -r {apk}")),
+        Step::Launch(format!("adb -s {serial} {launch}")),
+        Step::Verify(format!("adb -s {serial} shell pidof {application_id}")),
+    ]
+}
+
+/// The command line for one step: a Gradle task for [`Step::Build`], an adb
+/// command for the rest.
+pub fn step_command(step: &Step) -> String {
+    match step {
+        Step::Build(command)
+        | Step::Install(command)
+        | Step::Launch(command)
+        | Step::Verify(command) => command.clone(),
+    }
+}
+
+/// Overall state of a run: `"succeeded"`, `"running"`, or `"failed at step N"`.
+///
+/// `results` holds `(step index, succeeded)` pairs for the steps already run;
+/// `total` is the planned step count. A failure wins over progress, and step
+/// numbers are reported 1-based for the user. The function returns
+/// `&'static str`, so the dynamic failure text is interned by leaking it once
+/// per call, the same trade-off `apilevels::version_name` makes.
+pub fn outcome(results: &[(usize, bool)], total: usize) -> &'static str {
+    if let Some((index, _)) = results.iter().find(|(_, succeeded)| !succeeded) {
+        return Box::leak(format!("failed at step {}", index + 1).into_boxed_str());
+    }
+    if results.len() < total {
+        return "running";
+    }
+    "succeeded"
+}
+
+/// Human-readable run report: one line per planned step plus the overall outcome.
+///
+/// Steps without a result are marked `pending`; when a step ran more than once
+/// the latest result wins.
+pub fn summary(plan: &[Step], results: &[(usize, bool)]) -> String {
+    let mut lines: Vec<String> = plan
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            let status = match results
+                .iter()
+                .rev()
+                .find(|(step_index, _)| *step_index == index)
+            {
+                Some((_, true)) => "ok",
+                Some((_, false)) => "failed",
+                None => "pending",
+            };
+            format!(
+                "{}. {} [{}]: {}",
+                index + 1,
+                step_label(step),
+                status,
+                step_command(step)
+            )
+        })
+        .collect();
+    lines.push(format!("outcome: {}", outcome(results, plan.len())));
+    lines.join("\n")
+}
+
+/// Short kind name for a step, used in the run summary.
+fn step_label(step: &Step) -> &'static str {
+    match step {
+        Step::Build(_) => "build",
+        Step::Install(_) => "install",
+        Step::Launch(_) => "launch",
+        Step::Verify(_) => "verify",
+    }
+}
+
 /// The expected APK location for a module and variant.
 ///
 /// The module name is the last path segment, matching Gradle's convention that
@@ -252,6 +357,148 @@ mod tests {
             steps: Vec::new(),
         };
         assert!(validate(&empty).is_err());
+    }
+
+    #[test]
+    fn executable_plan_is_ordered_build_install_launch_verify() {
+        let plan = executable_plan(
+            ":app",
+            "debug",
+            "com.example.app",
+            ".MainActivity",
+            "MainScreen",
+            "emulator-5554",
+            "app/build/outputs/apk/debug/app-debug.apk",
+        );
+        assert_eq!(plan.len(), 4);
+        assert!(matches!(plan[0], Step::Build(_)));
+        assert!(matches!(plan[1], Step::Install(_)));
+        assert!(matches!(plan[2], Step::Launch(_)));
+        assert!(matches!(plan[3], Step::Verify(_)));
+        assert_eq!(
+            plan.iter().map(step_command).collect::<Vec<_>>(),
+            vec![
+                ":app:assembleDebug".to_string(),
+                "adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk"
+                    .to_string(),
+                "adb -s emulator-5554 shell am start -n com.example.app/.MainActivity \
+                 --es composable MainScreen"
+                    .to_string(),
+                "adb -s emulator-5554 shell pidof com.example.app".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn executable_plan_matches_the_display_plan_commands() {
+        let run = plan(
+            ":app",
+            "debug",
+            "com.example.app",
+            ".MainActivity",
+            "MainScreen",
+            "emulator-5554",
+        );
+        let steps = executable_plan(
+            ":app",
+            "debug",
+            "com.example.app",
+            ".MainActivity",
+            "MainScreen",
+            "emulator-5554",
+            "app/build/outputs/apk/debug/app-debug.apk",
+        );
+        assert_eq!(step_command(&steps[0]), run.steps[0]);
+        assert!(run.steps[1].starts_with(&step_command(&steps[1])));
+        assert!(run.steps[2].ends_with("--es composable MainScreen"));
+        assert_eq!(
+            step_command(&steps[2]),
+            format!("adb -s emulator-5554 {}", run.steps[2])
+        );
+    }
+
+    #[test]
+    fn step_command_reads_every_step_variant() {
+        assert_eq!(
+            step_command(&Step::Build(":app:assembleDebug".into())),
+            ":app:assembleDebug"
+        );
+        assert_eq!(
+            step_command(&Step::Install("adb install -r app.apk".into())),
+            "adb install -r app.apk"
+        );
+        assert_eq!(
+            step_command(&Step::Launch("adb shell am start".into())),
+            "adb shell am start"
+        );
+        assert_eq!(
+            step_command(&Step::Verify("adb shell pidof app".into())),
+            "adb shell pidof app"
+        );
+    }
+
+    #[test]
+    fn outcome_is_running_until_every_step_has_a_result() {
+        assert_eq!(outcome(&[], 4), "running");
+        assert_eq!(outcome(&[(0, true)], 4), "running");
+        assert_eq!(outcome(&[(0, true), (1, true)], 4), "running");
+    }
+
+    #[test]
+    fn outcome_succeeds_when_all_steps_pass() {
+        assert_eq!(
+            outcome(&[(0, true), (1, true), (2, true), (3, true)], 4),
+            "succeeded"
+        );
+    }
+
+    #[test]
+    fn outcome_reports_failure_at_one_based_step() {
+        assert_eq!(outcome(&[(0, true), (1, false)], 4), "failed at step 2");
+        assert_eq!(
+            outcome(&[(0, true), (1, true), (2, true), (3, false)], 4),
+            "failed at step 4"
+        );
+        // A failure is terminal even when later steps have no result yet.
+        assert_eq!(outcome(&[(0, false)], 4), "failed at step 1");
+    }
+
+    #[test]
+    fn summary_lists_each_step_with_status_and_outcome() {
+        let plan = executable_plan(
+            ":app",
+            "debug",
+            "com.example.app",
+            ".MainActivity",
+            "MainScreen",
+            "serial-1",
+            "app-debug.apk",
+        );
+        let text = summary(&plan, &[(0, true), (1, true), (2, false)]);
+        assert!(text.contains("1. build [ok]: :app:assembleDebug"), "{text}");
+        assert!(
+            text.contains("2. install [ok]: adb -s serial-1 install -r app-debug.apk"),
+            "{text}"
+        );
+        assert!(text.contains("3. launch [failed]:"), "{text}");
+        assert!(text.contains("4. verify [pending]:"), "{text}");
+        assert!(text.ends_with("outcome: failed at step 3"), "{text}");
+    }
+
+    #[test]
+    fn summary_marks_every_step_pending_before_the_run_starts() {
+        let plan = executable_plan(
+            ":app",
+            "debug",
+            "com.example.app",
+            ".MainActivity",
+            "MainScreen",
+            "serial-1",
+            "app-debug.apk",
+        );
+        let text = summary(&plan, &[]);
+        assert_eq!(text.matches("[pending]").count(), 4, "{text}");
+        assert!(text.ends_with("outcome: running"), "{text}");
     }
 
     #[test]

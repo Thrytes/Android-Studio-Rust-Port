@@ -5,9 +5,9 @@
 //! half: it diffs the old and new text of one file into line-based [`Patch`]es,
 //! applies them locally, and rejects edits that touch declarations or imports.
 //!
-//! There is no device transport yet. Nothing here talks to adb, an emulator or
-//! a running process; patches are only computed and applied in memory. A future
-//! transport can forward the same [`Patch`] values to a device.
+//! Device application is planned as adb commands ([`apply_plan`]) and checked
+//! against device output ([`verify`]), but nothing here spawns a process or
+//! contacts a device; a real transport executes the returned commands.
 //!
 //! All offsets are character offsets, matching editor coordinates and keeping
 //! ranges valid for non-ASCII source.
@@ -20,6 +20,15 @@ pub struct Patch {
     pub start: usize,
     pub end: usize,
     pub replacement: String,
+}
+
+/// A running app that Live Edit can attach to: one device (`serial`), the
+/// process it redefines, and whether that process was started debuggable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceTarget {
+    pub serial: String,
+    pub process: String,
+    pub debuggable: bool,
 }
 
 /// Diff `old` against `new` line by line.
@@ -155,6 +164,127 @@ pub fn summary(patches: &[Patch]) -> String {
         text.push_str(&format!("; first rejected: {reason}"));
     }
     text
+}
+
+/// Whether Live Edit can attach to `target`.
+///
+/// A live edit needs a debuggable process on a named device; otherwise the
+/// caller must fall back to a normal build and install.
+pub fn can_live_edit(target: &DeviceTarget) -> Result<(), String> {
+    if !target.debuggable {
+        return Err(format!(
+            "process {} on {} is not debuggable",
+            target.process, target.serial
+        ));
+    }
+    if target.process.trim().is_empty() {
+        return Err("no process to attach to".to_string());
+    }
+    if target.serial.trim().is_empty() {
+        return Err("no device serial".to_string());
+    }
+    Ok(())
+}
+
+/// Turn supported `patches` into the adb commands that apply them to `target`.
+///
+/// The plan pushes the live-edit dex, asks the running process to redefine its
+/// classes over JVMTI, and restarts the activity so the new code is shown.
+/// Unsupported patches reject the whole plan: the error lists every rejected
+/// patch with its path and reason. An empty patch list produces no commands.
+pub fn apply_plan(patches: &[Patch], target: &DeviceTarget) -> Result<Vec<String>, String> {
+    can_live_edit(target)?;
+
+    let rejected: Vec<&Patch> = patches.iter().filter(|patch| !is_supported(patch)).collect();
+    if !rejected.is_empty() {
+        let reasons: Vec<String> = rejected
+            .iter()
+            .map(|patch| {
+                let reason = unsupported_reason(patch)
+                    .unwrap_or_else(|| "unsupported edit".to_string());
+                format!("{}: {reason}", patch.path)
+            })
+            .collect();
+        return Err(format!(
+            "{} patch(es) rejected: {}",
+            rejected.len(),
+            reasons.join("; ")
+        ));
+    }
+
+    if patches.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    Ok(vec![
+        format!(
+            "adb -s {} push liveedit.dex /data/local/tmp/liveedit.dex",
+            target.serial
+        ),
+        format!(
+            "adb -s {} shell jvmti redefine {}",
+            target.serial, target.process
+        ),
+        format!(
+            "adb -s {} shell am start -n {}/.MainActivity",
+            target.serial, target.process
+        ),
+    ])
+}
+
+/// Which of `applied` commands the device `log` reports as succeeded.
+///
+/// Each command is matched case-insensitively against a log line. The line and
+/// the output lines after it, up to the next command echo, must be free of
+/// failure markers (`error`, `failed`, `exception`, `denied`, `not found`,
+/// `offline`, `unauthorized`). Commands missing from the log are not returned;
+/// the result keeps the order of `applied`.
+pub fn verify(applied: &[String], log: &str) -> Vec<String> {
+    let lines: Vec<String> = log.lines().map(|line| line.to_lowercase()).collect();
+    let needles: Vec<String> = applied.iter().map(|command| command.to_lowercase()).collect();
+
+    applied
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            let needle = &needles[*index];
+            lines.iter().enumerate().any(|(start, line)| {
+                line.contains(needle.as_str()) && reports_success(&lines, start, &needles)
+            })
+        })
+        .map(|(_, command)| command.clone())
+        .collect()
+}
+
+/// Failure words a device/adb log uses when a command did not take effect.
+const FAILURE_MARKERS: [&str; 8] = [
+    "error",
+    "failed",
+    "failure",
+    "exception",
+    "denied",
+    "not found",
+    "offline",
+    "unauthorized",
+];
+
+/// Whether the output starting at `start` has no failure marker before the
+/// next command echo.
+fn reports_success(lines: &[String], start: usize, needles: &[String]) -> bool {
+    let mut index = start;
+    while index < lines.len() {
+        if index > start && needles.iter().any(|needle| lines[index].contains(needle)) {
+            break;
+        }
+        if FAILURE_MARKERS
+            .iter()
+            .any(|marker| lines[index].contains(marker))
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 /// Whether two patches claim any of the same text. A zero-length insertion
@@ -361,5 +491,110 @@ mod tests {
             replacement: "x".to_string(),
         };
         assert_eq!(apply("abc", &[patch]), "abc");
+    }
+
+    fn target() -> DeviceTarget {
+        DeviceTarget {
+            serial: "emulator-5554".to_string(),
+            process: "com.example.app".to_string(),
+            debuggable: true,
+        }
+    }
+
+    fn body_patch() -> Patch {
+        Patch {
+            path: "Greeting.kt".to_string(),
+            start: 10,
+            end: 20,
+            replacement: "    Text(\"Hello\")\n".to_string(),
+        }
+    }
+
+    #[test]
+    fn can_live_edit_needs_a_debuggable_process() {
+        let mut device = target();
+        assert_eq!(can_live_edit(&device), Ok(()));
+
+        device.debuggable = false;
+        assert!(can_live_edit(&device).unwrap_err().contains("debuggable"));
+
+        device.debuggable = true;
+        device.process.clear();
+        assert!(can_live_edit(&device).is_err());
+
+        device.process = "com.example.app".to_string();
+        device.serial.clear();
+        assert!(can_live_edit(&device).is_err());
+    }
+
+    #[test]
+    fn apply_plan_emits_push_redefine_and_restart() {
+        let commands = apply_plan(&[body_patch()], &target()).unwrap();
+        assert_eq!(commands.len(), 3);
+        assert!(commands.iter().all(|command| command.contains("emulator-5554")));
+        assert!(commands[0].contains("push liveedit.dex"));
+        assert!(commands[1].contains("jvmti redefine com.example.app"));
+        assert!(commands[2].contains("am start -n com.example.app/.MainActivity"));
+    }
+
+    #[test]
+    fn apply_plan_without_patches_is_empty() {
+        assert!(apply_plan(&[], &target()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn apply_plan_rejects_unsupported_patches_with_paths_and_reasons() {
+        let patches = vec![
+            body_patch(),
+            Patch {
+                path: "Imports.kt".to_string(),
+                start: 0,
+                end: 0,
+                replacement: "import foo.Bar\n".to_string(),
+            },
+            Patch {
+                path: "Fun.kt".to_string(),
+                start: 0,
+                end: 0,
+                replacement: "fun greet() {\n".to_string(),
+            },
+        ];
+        let error = apply_plan(&patches, &target()).unwrap_err();
+        assert!(error.starts_with("2 patch(es) rejected"));
+        assert!(error.contains("Imports.kt: changes an import"));
+        assert!(error.contains("Fun.kt: changes a function declaration"));
+    }
+
+    #[test]
+    fn apply_plan_requires_a_debuggable_target() {
+        let mut device = target();
+        device.debuggable = false;
+        assert!(apply_plan(&[body_patch()], &device).is_err());
+    }
+
+    #[test]
+    fn verify_keeps_commands_without_failure_output() {
+        let applied = apply_plan(&[body_patch()], &target()).unwrap();
+        let log = format!(
+            "{push}\n1 file pushed.\n{redefine}\nerror: process is not debuggable\n{restart}\nStarting: Intent\n",
+            push = applied[0],
+            redefine = applied[1],
+            restart = applied[2]
+        );
+        assert_eq!(verify(&applied, &log), vec![applied[0].clone(), applied[2].clone()]);
+    }
+
+    #[test]
+    fn verify_ignores_commands_missing_from_log() {
+        let applied = apply_plan(&[body_patch()], &target()).unwrap();
+        assert!(verify(&applied, "nothing ran").is_empty());
+        assert!(verify(&[], "anything").is_empty());
+    }
+
+    #[test]
+    fn verify_reports_offline_device_as_failed() {
+        let applied = vec!["adb -s emulator-5554 push liveedit.dex".to_string()];
+        let log = "adb -s emulator-5554 push liveedit.dex\nerror: device offline\n";
+        assert!(verify(&applied, log).is_empty());
     }
 }

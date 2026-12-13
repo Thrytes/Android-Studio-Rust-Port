@@ -177,6 +177,670 @@ pub fn is_clean(issues: &[Issue]) -> bool {
     issues.iter().all(|issue| issue.severity != "error")
 }
 
+// ---------------------------------------------------------------------------
+// Compose semantics tree
+// ---------------------------------------------------------------------------
+
+/// Compose composables that carry semantics for the tree checker.
+const COMPOSE_TAGS: [&str; 5] = ["Text", "Button", "Image", "Icon", "TextField"];
+
+/// One accessibility-relevant node of a Compose screen.
+///
+/// The tree is read from source text by [`parse_compose_tree`], so it is a
+/// best-effort semantics tree, not a rendered one: `tag` is the composable
+/// name, `modifiers` keeps the interesting `Modifier` entries and the two
+/// option fields hold literal labels only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticsNode {
+    pub tag: String,
+    pub modifiers: Vec<String>,
+    pub text: Option<String>,
+    pub content_description: Option<String>,
+}
+
+/// Read Compose source text and return one node per `Text`, `Button`, `Image`,
+/// `Icon` or `TextField` call, in document order.
+///
+/// String literals, character literals and comments are skipped, calls are
+/// delimited by balanced brackets and nested composables (a `Text` inside a
+/// `Button` lambda) become their own nodes. Each node keeps literal text,
+/// literal content descriptions and the `contentDescription(...)`,
+/// `clickable` and `size(...)` entries of its modifier chain.
+pub fn parse_compose_tree(text: &str) -> Vec<SemanticsNode> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut nodes = Vec::new();
+    let mut index = 0;
+
+    while index < chars.len() {
+        match chars[index] {
+            '"' => {
+                index = skip_string(&chars, index);
+                continue;
+            }
+            '\'' => {
+                index = skip_char_literal(&chars, index);
+                continue;
+            }
+            '/' if chars.get(index + 1) == Some(&'/') => {
+                while index < chars.len() && chars[index] != '\n' {
+                    index += 1;
+                }
+                continue;
+            }
+            '/' if chars.get(index + 1) == Some(&'*') => {
+                index += 2;
+                while index < chars.len()
+                    && !(chars[index] == '*' && chars.get(index + 1) == Some(&'/'))
+                {
+                    index += 1;
+                }
+                index = (index + 2).min(chars.len());
+                continue;
+            }
+            _ => {}
+        }
+
+        if !is_ident_start(chars[index]) {
+            index += 1;
+            continue;
+        }
+
+        let start = index;
+        while index < chars.len() && is_ident_char(chars[index]) {
+            index += 1;
+        }
+        let name: String = chars[start..index].iter().collect();
+        if !COMPOSE_TAGS.contains(&name.as_str()) {
+            continue;
+        }
+
+        let mut open = index;
+        while open < chars.len() && chars[open].is_whitespace() {
+            open += 1;
+        }
+        if chars.get(open) != Some(&'(') {
+            continue;
+        }
+        let Some(close) = matching_delimiter(&chars, open) else {
+            continue;
+        };
+        let args: String = chars[open + 1..close].iter().collect();
+
+        // A trailing `{ ... }` lambda is part of the call body; Button text
+        // usually lives there.
+        let mut body = String::new();
+        let mut after = close + 1;
+        while after < chars.len() && chars[after].is_whitespace() {
+            after += 1;
+        }
+        if chars.get(after) == Some(&'{') {
+            if let Some(end) = matching_delimiter(&chars, after) {
+                body = chars[after + 1..end].iter().collect();
+            }
+        }
+
+        nodes.push(build_node(&name, &args, &body));
+        // Continue inside the argument list so nested composables are found.
+        index = open + 1;
+    }
+
+    nodes
+}
+
+/// Check a parsed Compose tree for accessibility and touch-target problems.
+///
+/// Rules: `Image`/`Icon` need a content description, a clickable node needs
+/// text or a description, and a clickable node whose `size(...)` modifier is
+/// under 48dp gets a touch-target warning. Findings carry line 0 because a
+/// source-derived tree has no source position.
+pub fn check_tree(nodes: &[SemanticsNode]) -> Vec<Issue> {
+    let mut issues = Vec::new();
+
+    for node in nodes {
+        if matches!(node.tag.as_str(), "Image" | "Icon") && !has_description(node) {
+            issues.push(tree_issue(
+                "error",
+                "missing-content-description",
+                format!("{} has no content description", node.tag),
+                node,
+            ));
+        }
+
+        let clickable = is_clickable_node(node);
+        if clickable && !has_label(node) {
+            issues.push(tree_issue(
+                "error",
+                "clickable-without-label",
+                format!("clickable {} has no text or content description", node.tag),
+                node,
+            ));
+        }
+
+        if clickable {
+            if let Some(modifier) = small_touch_size(&node.modifiers) {
+                issues.push(tree_issue(
+                    "warning",
+                    "touch-target",
+                    format!("clickable {} has {modifier} under 48dp", node.tag),
+                    node,
+                ));
+            }
+        }
+    }
+
+    issues
+}
+
+/// Short count line for a parsed tree, e.g. `3 nodes: 1 error, 0 warnings, 0 info`.
+pub fn summary_tree(nodes: &[SemanticsNode]) -> String {
+    let issues = check_tree(nodes);
+    format!(
+        "{}: {}",
+        plural(nodes.len(), "node", "nodes"),
+        summary(&issues)
+    )
+}
+
+/// Turn one composable call into a node.
+fn build_node(tag: &str, args: &str, body: &str) -> SemanticsNode {
+    let parts = split_top_level(args, ',');
+    let text = match tag {
+        "Text" => positional_literal(&parts).or_else(|| named_literal(&parts, "text")),
+        "TextField" => named_literal(&parts, "value").or_else(|| positional_literal(&parts)),
+        "Button" => named_literal(&parts, "text")
+            .or_else(|| nested_text(body))
+            .or_else(|| nested_text(args)),
+        _ => None,
+    };
+    SemanticsNode {
+        tag: tag.to_string(),
+        modifiers: modifier_items(args),
+        text,
+        content_description: description_in(args).or_else(|| description_in(body)),
+    }
+}
+
+/// Keep the modifier entries the tree checker cares about, in source order.
+fn modifier_items(expr: &str) -> Vec<String> {
+    let chars: Vec<char> = expr.chars().collect();
+    let mut items = Vec::new();
+    let mut index = 0;
+
+    while index < chars.len() {
+        match chars[index] {
+            '"' => {
+                index = skip_string(&chars, index);
+                continue;
+            }
+            '\'' => {
+                index = skip_char_literal(&chars, index);
+                continue;
+            }
+            _ => {}
+        }
+        if !is_ident_start(chars[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < chars.len() && is_ident_char(chars[index]) {
+            index += 1;
+        }
+        let name: String = chars[start..index].iter().collect();
+
+        if name == "clickable" {
+            items.push(name);
+            continue;
+        }
+
+        let mut open = index;
+        while open < chars.len() && chars[open].is_whitespace() {
+            open += 1;
+        }
+        if !matches!(name.as_str(), "contentDescription" | "size") || chars.get(open) != Some(&'(') {
+            continue;
+        }
+        if let Some(close) = matching_delimiter(&chars, open) {
+            let inner: String = chars[open + 1..close].iter().collect();
+            items.push(format!("{name}({})", inner.trim()));
+            index = close + 1;
+        }
+    }
+
+    items
+}
+
+/// First `size(...)` modifier with a side under the 48dp touch minimum.
+fn small_touch_size(modifiers: &[String]) -> Option<String> {
+    for modifier in modifiers {
+        let Some(inner) = modifier
+            .strip_prefix("size(")
+            .and_then(|rest| rest.strip_suffix(')'))
+        else {
+            continue;
+        };
+        let mut smallest: Option<f32> = None;
+        for part in split_top_level(inner, ',') {
+            let value = part
+                .rsplit_once('=')
+                .map(|(_, value)| value)
+                .unwrap_or(&part);
+            if let Some(dp) = compose_dp(value) {
+                smallest = Some(match smallest {
+                    Some(current) => current.min(dp),
+                    None => dp,
+                });
+            }
+        }
+        if smallest.map(|dp| dp < MIN_TOUCH_TARGET_DP).unwrap_or(false) {
+            return Some(modifier.clone());
+        }
+    }
+    None
+}
+
+/// Numeric part of a Compose `40.dp` dimension.
+fn compose_dp(value: &str) -> Option<f32> {
+    let value = value.trim();
+    let value = value.strip_suffix("dp")?.trim();
+    let value = value.strip_suffix('.').unwrap_or(value);
+    value.trim().parse().ok()
+}
+
+/// Whether the node reacts to taps: a Button always does, other nodes need a
+/// `clickable` modifier.
+fn is_clickable_node(node: &SemanticsNode) -> bool {
+    node.tag == "Button"
+        || node
+            .modifiers
+            .iter()
+            .any(|modifier| modifier == "clickable" || modifier.starts_with("clickable("))
+}
+
+/// Whether the node has a non-blank content description.
+fn has_description(node: &SemanticsNode) -> bool {
+    node.content_description
+        .as_deref()
+        .map(|description| !description.trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// Whether the node has a non-blank text or content description.
+fn has_label(node: &SemanticsNode) -> bool {
+    has_description(node)
+        || node
+            .text
+            .as_deref()
+            .map(|text| !text.trim().is_empty())
+            .unwrap_or(false)
+}
+
+/// Build one issue for a tree node. The tree carries no source line, so line 0
+/// marks a finding that has no editor position.
+fn tree_issue(severity: &str, rule: &str, message: String, node: &SemanticsNode) -> Issue {
+    Issue {
+        severity: severity.to_string(),
+        rule: rule.to_string(),
+        message,
+        element: node.tag.clone(),
+        line: 0,
+    }
+}
+
+/// Split `text` at `separator` outside strings, comments and nested brackets.
+fn split_top_level(text: &str, separator: char) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut index = 0;
+
+    while index < chars.len() {
+        match chars[index] {
+            '"' => {
+                let end = skip_string(&chars, index);
+                current.extend(&chars[index..end]);
+                index = end;
+                continue;
+            }
+            '\'' => {
+                let end = skip_char_literal(&chars, index);
+                current.extend(&chars[index..end]);
+                index = end;
+                continue;
+            }
+            '/' if chars.get(index + 1) == Some(&'/') => {
+                while index < chars.len() && chars[index] != '\n' {
+                    index += 1;
+                }
+                continue;
+            }
+            ch @ ('(' | '{' | '[') => {
+                depth += 1;
+                current.push(ch);
+            }
+            ch @ (')' | '}' | ']') => {
+                depth = depth.saturating_sub(1);
+                current.push(ch);
+            }
+            ch if ch == separator && depth == 0 => {
+                parts.push(current.trim().to_string());
+                current.clear();
+            }
+            ch => current.push(ch),
+        }
+        index += 1;
+    }
+
+    if !current.trim().is_empty() {
+        parts.push(current.trim().to_string());
+    }
+    parts.retain(|part| !part.is_empty());
+    parts
+}
+
+/// `name = value` split of one argument, when the left side is an identifier.
+fn named_arg(part: &str) -> Option<(&str, &str)> {
+    let (name, value) = part.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty() || !name.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+        return None;
+    }
+    Some((name, value))
+}
+
+/// Literal value of the named argument `key`, if it is a string literal.
+fn named_literal(parts: &[String], key: &str) -> Option<String> {
+    parts.iter().find_map(|part| {
+        let (name, value) = named_arg(part)?;
+        if name == key {
+            as_string_literal(value)
+        } else {
+            None
+        }
+    })
+}
+
+/// First positional string literal in `parts`.
+fn positional_literal(parts: &[String]) -> Option<String> {
+    parts
+        .iter()
+        .filter(|part| named_arg(part).is_none())
+        .find_map(|part| as_string_literal(part))
+}
+
+/// Text of the first nested `Text(...)` call in a lambda body.
+fn nested_text(region: &str) -> Option<String> {
+    let chars: Vec<char> = region.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '"' => {
+                index = skip_string(&chars, index);
+                continue;
+            }
+            '\'' => {
+                index = skip_char_literal(&chars, index);
+                continue;
+            }
+            _ => {}
+        }
+        if !is_ident_start(chars[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < chars.len() && is_ident_char(chars[index]) {
+            index += 1;
+        }
+        let name: String = chars[start..index].iter().collect();
+        if name != "Text" {
+            continue;
+        }
+        let mut open = index;
+        while open < chars.len() && chars[open].is_whitespace() {
+            open += 1;
+        }
+        if chars.get(open) != Some(&'(') {
+            continue;
+        }
+        if let Some(close) = matching_delimiter(&chars, open) {
+            let args: String = chars[open + 1..close].iter().collect();
+            let parts = split_top_level(&args, ',');
+            if let Some(text) =
+                positional_literal(&parts).or_else(|| named_literal(&parts, "text"))
+            {
+                return Some(text);
+            }
+            index = close + 1;
+        }
+    }
+    None
+}
+
+/// Literal content description found in `text`, either as
+/// `contentDescription = "..."` or as a `contentDescription("...")` modifier.
+fn description_in(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '"' => {
+                index = skip_string(&chars, index);
+                continue;
+            }
+            '\'' => {
+                index = skip_char_literal(&chars, index);
+                continue;
+            }
+            _ => {}
+        }
+        if !is_ident_start(chars[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < chars.len() && is_ident_char(chars[index]) {
+            index += 1;
+        }
+        let name: String = chars[start..index].iter().collect();
+        if name != "contentDescription" {
+            continue;
+        }
+        let mut cursor = index;
+        while cursor < chars.len() && chars[cursor].is_whitespace() {
+            cursor += 1;
+        }
+        let found = match chars.get(cursor) {
+            Some('=') => {
+                let rest: String = chars[cursor + 1..].iter().collect();
+                as_string_literal(&first_expression(&rest))
+            }
+            Some('(') => matching_delimiter(&chars, cursor).and_then(|close| {
+                let inner: String = chars[cursor + 1..close].iter().collect();
+                let parts = split_top_level(&inner, ',');
+                parts.first().and_then(|part| as_string_literal(part))
+            }),
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// First expression after `=`, stopping at a top-level comma or closer.
+fn first_expression(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '"' => {
+                let end = skip_string(&chars, index);
+                out.extend(&chars[index..end]);
+                index = end;
+                continue;
+            }
+            ch @ ('(' | '{' | '[') => {
+                depth += 1;
+                out.push(ch);
+            }
+            ch @ (')' | '}' | ']') => {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+                out.push(ch);
+            }
+            ',' if depth == 0 => break,
+            ch => out.push(ch),
+        }
+        index += 1;
+    }
+    out.trim().to_string()
+}
+
+/// The literal string when `expr` is exactly one string literal.
+fn as_string_literal(expr: &str) -> Option<String> {
+    let trimmed = expr.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.first() != Some(&'"') {
+        return None;
+    }
+    let end = skip_string(&chars, 0);
+    if end == 0 || end > chars.len() || chars[end - 1] != '"' {
+        return None;
+    }
+    if chars[end..].iter().any(|ch| !ch.is_whitespace()) {
+        return None;
+    }
+    if chars.len() >= 6 && chars[1] == '"' && chars[2] == '"' && chars[end - 3] == '"' {
+        return Some(chars[3..end - 3].iter().collect());
+    }
+    let raw: String = chars[1..end - 1].iter().collect();
+    Some(unescape(&raw))
+}
+
+/// Resolve the common Kotlin string escapes.
+fn unescape(raw: &str) -> String {
+    let mut out = String::new();
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('$') => out.push('$'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Index just past a string literal starting at `start`, handling escapes and
+/// triple-quoted strings.
+fn skip_string(chars: &[char], start: usize) -> usize {
+    if chars[start..].starts_with(&['"', '"', '"']) {
+        let mut index = start + 3;
+        while index < chars.len() {
+            if chars[index..].starts_with(&['"', '"', '"']) {
+                return index + 3;
+            }
+            index += 1;
+        }
+        return chars.len();
+    }
+    let mut index = start + 1;
+    while index < chars.len() {
+        match chars[index] {
+            '\\' => index += 2,
+            '"' => return index + 1,
+            _ => index += 1,
+        }
+    }
+    chars.len()
+}
+
+/// Index just past a Kotlin character literal starting at `start`.
+fn skip_char_literal(chars: &[char], start: usize) -> usize {
+    let mut index = start + 1;
+    while index < chars.len() {
+        match chars[index] {
+            '\\' => index += 2,
+            '\'' => return index + 1,
+            '\n' => return index,
+            _ => index += 1,
+        }
+    }
+    chars.len()
+}
+
+/// Index of the bracket matching the opener at `open`, skipping strings,
+/// character literals and comments.
+fn matching_delimiter(chars: &[char], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut index = open;
+    while index < chars.len() {
+        match chars[index] {
+            '"' => {
+                index = skip_string(chars, index);
+                continue;
+            }
+            '\'' => {
+                index = skip_char_literal(chars, index);
+                continue;
+            }
+            '/' if chars.get(index + 1) == Some(&'/') => {
+                while index < chars.len() && chars[index] != '\n' {
+                    index += 1;
+                }
+                continue;
+            }
+            '/' if chars.get(index + 1) == Some(&'*') => {
+                index += 2;
+                while index < chars.len()
+                    && !(chars[index] == '*' && chars.get(index + 1) == Some(&'/'))
+                {
+                    index += 1;
+                }
+                index += 2;
+                continue;
+            }
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+fn is_ident_start(ch: char) -> bool {
+    ch.is_alphabetic() || ch == '_'
+}
+
+fn is_ident_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 /// One start tag in document order, with its 1-based source line.
 #[derive(Debug)]
 struct StartTag {
@@ -660,5 +1324,180 @@ mod tests {
         let issues = check(after_comment);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].line, 2);
+    }
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::*;
+
+    #[test]
+    fn parses_text_call_with_modifiers() {
+        let source = r#"
+            Text(
+                "Hello",
+                modifier = Modifier
+                    .contentDescription("Greeting")
+                    .clickable
+                    .size(40.dp)
+            )
+        "#;
+        let nodes = parse_compose_tree(source);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].tag, "Text");
+        assert_eq!(nodes[0].text.as_deref(), Some("Hello"));
+        assert_eq!(nodes[0].content_description.as_deref(), Some("Greeting"));
+        assert_eq!(
+            nodes[0].modifiers,
+            vec![
+                "contentDescription(\"Greeting\")".to_string(),
+                "clickable".to_string(),
+                "size(40.dp)".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_button_text_from_trailing_lambda() {
+        let source = r#"
+            Button(onClick = { save() }, modifier = Modifier.size(48.dp)) {
+                Text("Save")
+            }
+        "#;
+        let nodes = parse_compose_tree(source);
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].tag, "Button");
+        assert_eq!(nodes[0].text.as_deref(), Some("Save"));
+        assert_eq!(nodes[0].modifiers, vec!["size(48.dp)".to_string()]);
+        assert_eq!(nodes[1].tag, "Text");
+        assert_eq!(nodes[1].text.as_deref(), Some("Save"));
+    }
+
+    #[test]
+    fn parses_image_and_icon_descriptions() {
+        let source = r#"
+            Image(painter = painterResource(R.drawable.photo), contentDescription = "Photo")
+            Icon(Icons.Default.Close, contentDescription = "Close")
+            Icon(Icons.Default.Home, contentDescription = null)
+        "#;
+        let nodes = parse_compose_tree(source);
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(nodes[0].content_description.as_deref(), Some("Photo"));
+        assert_eq!(nodes[1].content_description.as_deref(), Some("Close"));
+        assert_eq!(nodes[2].content_description, None);
+    }
+
+    #[test]
+    fn parses_text_field_value() {
+        let nodes = parse_compose_tree(r#"TextField(value = "Ada", onValueChange = { })"#);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].tag, "TextField");
+        assert_eq!(nodes[0].text.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn parses_qualified_composable_calls() {
+        let nodes = parse_compose_tree(r#"androidx.compose.material3.Text("Qualified")"#);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].tag, "Text");
+        assert_eq!(nodes[0].text.as_deref(), Some("Qualified"));
+    }
+
+    #[test]
+    fn ignores_calls_inside_strings_and_comments() {
+        let source = r#"
+            // Text("not a node")
+            /* Icon(Icons.Default.Home) */
+            val label = "Button(\"fake\")"
+            Text("Real")
+        "#;
+        let nodes = parse_compose_tree(source);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].text.as_deref(), Some("Real"));
+    }
+
+    #[test]
+    fn flags_image_and_icon_without_description() {
+        let nodes = parse_compose_tree(
+            r#"
+            Image(painter = p)
+            Icon(Icons.Default.Home)
+            Icon(Icons.Default.Add, contentDescription = "Add")
+        "#,
+        );
+        let issues = check_tree(&nodes);
+        assert_eq!(issues.len(), 2);
+        assert!(issues
+            .iter()
+            .all(|issue| issue.rule == "missing-content-description"));
+        assert!(issues.iter().all(|issue| issue.severity == "error"));
+        assert_eq!(issues[0].element, "Image");
+        assert_eq!(issues[1].element, "Icon");
+        assert!(issues.iter().all(|issue| issue.line == 0));
+    }
+
+    #[test]
+    fn flags_clickable_without_label() {
+        let nodes = parse_compose_tree(r#"Button(onClick = { })"#);
+        assert_eq!(nodes.len(), 1);
+        let issues = check_tree(&nodes);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].rule, "clickable-without-label");
+        assert_eq!(issues[0].severity, "error");
+
+        let described = parse_compose_tree(
+            r#"Button(onClick = { }, modifier = Modifier.contentDescription("Save"))"#,
+        );
+        assert!(check_tree(&described).is_empty());
+    }
+
+    #[test]
+    fn flags_small_touch_target() {
+        let nodes = parse_compose_tree(
+            r#"
+            Button(onClick = { }, modifier = Modifier.size(40.dp)) { Text("Save") }
+            Button(onClick = { }, modifier = Modifier.size(48.dp)) { Text("Save") }
+            Button(onClick = { }, modifier = Modifier.size(width = 40.dp, height = 56.dp)) { Text("Wide") }
+        "#,
+        );
+        let issues = check_tree(&nodes);
+        let touch: Vec<&Issue> = issues
+            .iter()
+            .filter(|issue| issue.rule == "touch-target")
+            .collect();
+        assert_eq!(touch.len(), 2);
+        assert_eq!(touch[0].severity, "warning");
+        assert!(touch[0].message.contains("size(40.dp)"));
+        assert!(touch[1].message.contains("width = 40.dp"));
+    }
+
+    #[test]
+    fn clean_tree_has_no_issues() {
+        let nodes = parse_compose_tree(
+            r#"
+            Text("Title")
+            Image(painter = p, contentDescription = "Photo")
+            Icon(Icons.Default.Add, contentDescription = "Add")
+            Button(onClick = { }, modifier = Modifier.size(48.dp)) { Text("Save") }
+        "#,
+        );
+        assert!(check_tree(&nodes).is_empty());
+        assert_eq!(
+            summary_tree(&nodes),
+            "5 nodes: 0 errors, 0 warnings, 0 info"
+        );
+    }
+
+    #[test]
+    fn summary_tree_counts_nodes_and_issues() {
+        let nodes = parse_compose_tree(
+            r#"
+            Text("Title")
+            Image(painter = p)
+            Button(onClick = { })
+        "#,
+        );
+        assert_eq!(summary_tree(&nodes), "3 nodes: 2 errors, 0 warnings, 0 info");
+        assert_eq!(summary_tree(&[]), "0 nodes: 0 errors, 0 warnings, 0 info");
     }
 }

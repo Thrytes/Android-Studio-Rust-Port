@@ -188,6 +188,49 @@ pub fn expand_all(text: &str) -> Vec<PreviewConfig> {
     expanded
 }
 
+/// Collect custom multipreview annotations from every file of a project.
+///
+/// `files` holds `(path, source text)` pairs. Definitions are deduplicated by
+/// name with the first file winning, so a name imported from another file
+/// resolves exactly once regardless of how often it is declared.
+pub fn collect_customs(files: &[(String, String)]) -> Vec<(String, Vec<(String, String)>)> {
+    let mut customs: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for (_, text) in files {
+        for (name, params) in custom_annotations(text) {
+            if !customs.iter().any(|(existing, _)| *existing == name) {
+                customs.push((name, params));
+            }
+        }
+    }
+    customs
+}
+
+/// Expand one annotation against the definitions of the whole project.
+///
+/// Same semantics as [`expand`], but custom annotations declared in any file
+/// are visible, which is what an import of a multipreview annotation means.
+pub fn expand_across(
+    files: &[(String, String)],
+    annotation: &str,
+    params: &[(String, String)],
+) -> Vec<PreviewConfig> {
+    expand(annotation, params, &collect_customs(files))
+}
+
+/// Whether `annotation` is neither predefined nor defined in any file.
+///
+/// Only the name is checked: parameters at the use site do not affect
+/// resolution. The leading `@` is optional.
+pub fn unresolved(files: &[(String, String)], annotation: &str) -> bool {
+    let base = annotation.trim().trim_start_matches('@');
+    predefined(base).is_none() && !collect_customs(files).iter().any(|(name, _)| name == base)
+}
+
+/// One-line count of expanded configurations.
+pub fn summary(configs: &[PreviewConfig]) -> String {
+    format!("{} preview configuration(s)", configs.len())
+}
+
 /// One-line label for a preview header.
 ///
 /// `@PreviewScreenSizes#1 [widthDp=360, heightDp=640]`: the index comes from a
@@ -692,5 +735,83 @@ annotation class ThemePreviews
             params: Vec::new(),
         };
         assert_eq!(label(&plain), "@Preview#1 []");
+    }
+
+    fn file(path: &str, text: &str) -> (String, String) {
+        (path.to_string(), text.to_string())
+    }
+
+    #[test]
+    fn collect_customs_reads_every_file_and_keeps_first() {
+        let files = vec![
+            file(
+                "Theme.kt",
+                "annotation class ThemePreviews {\n    @Preview(uiMode = \"night\")\n}\n",
+            ),
+            file(
+                "Other.kt",
+                "annotation class ThemePreviews {\n    @Preview(uiMode = \"normal\")\n}\n",
+            ),
+            file(
+                "Sizes.kt",
+                "annotation class SizePreviews {\n    @Preview(widthDp = 360)\n}\n",
+            ),
+        ];
+        let customs = collect_customs(&files);
+        assert_eq!(customs.len(), 2);
+        assert_eq!(customs[0].0, "ThemePreviews");
+        assert_eq!(customs[0].1, params(&[("uiMode", "\"night\"")]));
+        assert_eq!(customs[1].0, "SizePreviews");
+    }
+
+    #[test]
+    fn expand_across_uses_definition_from_another_file() {
+        let files = vec![
+            file("Use.kt", "@ThemePreviews(fontScale = 2.0)\n"),
+            file(
+                "Theme.kt",
+                "annotation class ThemePreviews {\n    @Preview(uiMode = \"night\")\n}\n",
+            ),
+        ];
+        let configs = expand_across(
+            &files,
+            "ThemePreviews",
+            &params(&[("fontScale", "2.0")]),
+        );
+        assert_eq!(configs.len(), 1);
+        assert_eq!(configs[0].name, "ThemePreviews");
+        assert_eq!(
+            configs[0].params,
+            params(&[("uiMode", "\"night\""), ("fontScale", "2.0")])
+        );
+    }
+
+    #[test]
+    fn expand_across_still_expands_predefined() {
+        let files = vec![file("Empty.kt", "")];
+        let configs = expand_across(&files, "PreviewLightDark", &[]);
+        assert_eq!(configs, predefined("PreviewLightDark").unwrap());
+    }
+
+    #[test]
+    fn unresolved_checks_predefined_and_all_files() {
+        let files = vec![
+            file("Use.kt", ""),
+            file(
+                "Theme.kt",
+                "annotation class ThemePreviews {\n    @Preview(uiMode = \"night\")\n}\n",
+            ),
+        ];
+        assert!(!unresolved(&files, "PreviewLightDark"));
+        assert!(!unresolved(&files, "@ThemePreviews"));
+        assert!(unresolved(&files, "ThemeNope"));
+    }
+
+    #[test]
+    fn summary_counts_configurations() {
+        let configs = predefined("PreviewScreenSizes").unwrap();
+        assert_eq!(configs.len(), 2);
+        assert_eq!(summary(&configs), "2 preview configuration(s)");
+        assert_eq!(summary(&[]), "0 preview configuration(s)");
     }
 }
