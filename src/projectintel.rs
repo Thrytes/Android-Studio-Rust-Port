@@ -87,18 +87,34 @@ fn file_stem(path: &str) -> &str {
     }
 }
 
-/// Whether the line range just above an entry carries `@Composable`.
+/// Whether the lines directly above an entry carry `@Composable`.
+///
+/// Walks upward only through annotation lines: a blank line or ordinary code
+/// ends the search, so a function declared after an earlier composable is not
+/// itself treated as one.
 fn composable_above(files: &[(String, &str)], path: &str, line: usize) -> bool {
     let Some((_, text)) = files.iter().find(|(p, _)| p == path) else {
         return false;
     };
     let lines: Vec<&str> = text.lines().collect();
-    let end = line.saturating_sub(1);
-    let start = end.saturating_sub(3);
-    lines
-        .get(start..end)
-        .map(|above| above.iter().any(|l| l.contains("@Composable")))
-        .unwrap_or(false)
+    let mut index = line.saturating_sub(1);
+    let mut remaining = 3;
+    while index > 0 && remaining > 0 {
+        index -= 1;
+        let above = lines.get(index).copied().unwrap_or_default().trim();
+        if above.is_empty() {
+            break;
+        }
+        if above.starts_with('@') {
+            if above.starts_with("@Composable") {
+                return true;
+            }
+            remaining -= 1;
+            continue;
+        }
+        break;
+    }
+    false
 }
 
 /// Classify one indexed declaration.
@@ -275,6 +291,10 @@ mod tests {
             (
                 "app/src/main/java/dev/rstudio/data/AppDatabase.kt".to_string(),
                 "class AppDatabase\n",
+            ),
+            (
+                "app/src/main/java/dev/rstudio/HomeViewModel.kt".to_string(),
+                "class HomeViewModel\n",
             ),
         ]
     }
