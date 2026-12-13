@@ -157,6 +157,74 @@ fn code(text: &str, font: FontId, keywords: &[&str]) -> LayoutJob {
     job
 }
 
+/// Coloured job for `text` built from tokens maintained by
+/// [`tokens_for_lines`]/[`incremental`].
+///
+/// Falls back to [`layout`] when the tokens do not reconstruct `text`, so a
+/// one-frame-stale cache can never garble the editor.
+pub fn layout_tokens(
+    tokens: &[String],
+    text: &str,
+    extension: &str,
+    font: FontId,
+) -> LayoutJob {
+    if tokens_text(tokens) != text {
+        return layout(text, extension, font);
+    }
+    match extension {
+        "xml" => xml_tokens(tokens, font),
+        "java" | "kt" | "kts" | "gradle" => code_tokens(tokens, font, JAVA_KEYWORDS),
+        "rs" => code_tokens(tokens, font, RUST_KEYWORDS),
+        _ => {
+            let mut job = LayoutJob::default();
+            job.append(text, 0.0, format(&font, BASE));
+            job
+        }
+    }
+}
+
+/// Colour a token stream from the incremental lexer.
+fn code_tokens(tokens: &[String], font: FontId, keywords: &[&str]) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    for token in tokens {
+        let (kind, text) = token.split_once(':').unwrap_or(("raw", token));
+        let color = match kind {
+            "cmt" => COMMENT,
+            "raw" | "str" => STRING,
+            "ann" => ANNOTATION,
+            "num" => NUMBER,
+            "id" if keywords.contains(&text) => KEYWORD,
+            _ => BASE,
+        };
+        push(&mut job, &font, text, color);
+    }
+    job
+}
+
+/// Colour an XML token stream: tags inside `<...>`, attribute names outside.
+fn xml_tokens(tokens: &[String], font: FontId) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let mut inside_tag = false;
+    for token in tokens {
+        let (kind, text) = token.split_once(':').unwrap_or(("raw", token));
+        match kind {
+            "cmt" => push(&mut job, &font, text, COMMENT),
+            "str" => push(&mut job, &font, text, STRING),
+            "punct" if text == "<" => {
+                inside_tag = true;
+                push(&mut job, &font, text, TAG);
+            }
+            "punct" if text == ">" => {
+                inside_tag = false;
+                push(&mut job, &font, text, TAG);
+            }
+            "id" | "num" => push(&mut job, &font, text, if inside_tag { TAG } else { ATTR }),
+            _ => push(&mut job, &font, text, BASE),
+        }
+    }
+    job
+}
+
 fn xml(text: &str, font: FontId) -> LayoutJob {
     let mut job = LayoutJob::default();
     let chars: Vec<char> = text.chars().collect();
@@ -907,6 +975,34 @@ mod tests {
         let tokens = tokens_for_lines(text, 1, 1);
         assert_eq!(tokens_text(&tokens), "let s = r#\"a \" b\"#;\n");
         assert!(tokens.iter().any(|t| t.starts_with("raw:")));
+    }
+
+    #[test]
+    fn layout_tokens_colours_cached_keywords_and_strings() {
+        let text = "public class A { String s = \"hi\"; }";
+        let tokens = all_tokens(text);
+        let job = layout_tokens(&tokens, text, "java", FontId::monospace(13.0));
+        let colors = colors(&job);
+        assert!(colors.contains(&KEYWORD));
+        assert!(colors.contains(&STRING));
+    }
+
+    #[test]
+    fn layout_tokens_falls_back_when_the_cache_is_stale() {
+        let tokens = all_tokens("let a = 1;");
+        let job = layout_tokens(&tokens, "let b = 2;", "rs", FontId::monospace(13.0));
+        // The job always covers exactly the text it was asked to lay out.
+        assert_eq!(job.text, "let b = 2;");
+    }
+
+    #[test]
+    fn layout_tokens_colours_xml_tags_and_attributes() {
+        let text = "<string name=\"greeting\">Hello</string>";
+        let tokens = all_tokens(text);
+        let job = layout_tokens(&tokens, text, "xml", FontId::monospace(13.0));
+        let colors = colors(&job);
+        assert!(colors.contains(&TAG));
+        assert!(colors.contains(&STRING));
     }
 
     #[test]

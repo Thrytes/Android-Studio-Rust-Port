@@ -1620,6 +1620,11 @@ pub struct Studio {
     /// Caret and anchor to hand back to the editor after a tab switch, a
     /// Back/Forward move or an undo. Character offsets into that file.
     pub restore_editor: Option<(PathBuf, usize, usize)>,
+    /// Incremental syntax-highlight tokens for the active buffer, shared with
+    /// the editor layouter without copying the token list every frame.
+    pub highlight_tokens: std::sync::Arc<Vec<String>>,
+    highlight_text: String,
+    highlight_path: Option<PathBuf>,
     /// A file/line to reveal in the editor after the next frame (set by
     /// clicking a build error).
     pub goto: Option<(PathBuf, usize)>,
@@ -2152,6 +2157,9 @@ impl Studio {
             history_index: None,
             cursor: (1, 1),
             restore_editor: None,
+            highlight_tokens: std::sync::Arc::new(Vec::new()),
+            highlight_text: String::new(),
+            highlight_path: None,
             goto: None,
             project_width,
             build_height,
@@ -2722,6 +2730,35 @@ impl Studio {
 
     pub fn doc_mut(&mut self) -> Option<&mut Document> {
         self.tabs.get_mut(self.active_tab)
+    }
+
+    /// Re-tokenise the active buffer for syntax highlighting.
+    ///
+    /// Switching tabs tokenises once; later edits reuse every token outside
+    /// the changed lines through [`crate::highlight::incremental`]. The token
+    /// list is shared with the editor layouter by `Arc`, so a frame costs one
+    /// pointer clone instead of copying the whole document's tokens.
+    pub fn refresh_highlight(&mut self) {
+        let Some(doc) = self.doc() else {
+            self.highlight_tokens = std::sync::Arc::new(Vec::new());
+            self.highlight_text.clear();
+            self.highlight_path = None;
+            return;
+        };
+        let path = doc.path.clone();
+        let text = doc.text.clone();
+        if self.highlight_path.as_ref() != Some(&path) {
+            let line_count = text.split('\n').count();
+            self.highlight_tokens = std::sync::Arc::new(crate::highlight::tokens_for_lines(
+                &text, 1, line_count,
+            ));
+        } else if self.highlight_text != text {
+            let tokens =
+                crate::highlight::incremental(&self.highlight_tokens, &text, &self.highlight_text);
+            self.highlight_tokens = std::sync::Arc::new(tokens);
+        }
+        self.highlight_text = text;
+        self.highlight_path = Some(path);
     }
 
     // ------------------------------------------------- android / resources
@@ -11712,6 +11749,35 @@ mod tests {
         assert!(studio.live_template.is_some());
         studio.finish_live_template();
         assert!(studio.live_template.is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refresh_highlight_tracks_edits_and_reuses_the_cache() {
+        let root = scratch("highlight-incremental");
+        let file = root.join("Big.kt");
+        let text: String = (0..300).map(|i| format!("val v{i} = {i} // note\n")).collect();
+        fs::write(&file, &text).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        studio.refresh_highlight();
+        let first = studio.highlight_tokens.clone();
+        assert!(!first.is_empty());
+
+        // No text change: the cached Arc is kept, nothing is re-tokenised.
+        studio.refresh_highlight();
+        assert!(std::sync::Arc::ptr_eq(&first, &studio.highlight_tokens));
+
+        // One edited line: the result still equals a full tokenisation.
+        let edited = text.replacen("val v3 = 3", "val v3 = 300", 1);
+        studio.doc_mut().unwrap().text = edited.clone();
+        studio.refresh_highlight();
+        assert_eq!(
+            *studio.highlight_tokens,
+            crate::highlight::tokens_for_lines(&edited, 1, edited.split('\n').count())
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

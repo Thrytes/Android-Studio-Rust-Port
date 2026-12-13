@@ -3931,10 +3931,19 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
 
                 ui.add_space(6.0);
 
+                // Tokenise incrementally: only the lines changed since the
+                // last frame are re-scanned, and the editor reuses the rest.
+                studio.refresh_highlight();
                 let extension = studio.doc().map(|d| d.extension()).unwrap_or_default();
+                let highlight_tokens = studio.highlight_tokens.clone();
                 let mut layouter =
-                    |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _wrap: f32| {
-                        let job = crate::highlight::layout(buffer.as_str(), &extension, font.clone());
+                    move |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _wrap: f32| {
+                        let job = crate::highlight::layout_tokens(
+                            &highlight_tokens,
+                            buffer.as_str(),
+                            &extension,
+                            font.clone(),
+                        );
                         ui.ctx().fonts_mut(|f| f.layout_job(job))
                     };
 
