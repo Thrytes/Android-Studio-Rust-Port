@@ -175,6 +175,7 @@ pub mod processext;
 pub mod properties;
 pub mod proguardparse;
 pub mod project_index;
+pub mod projectintel;
 pub mod protobuf;
 pub mod recent_locations;
 pub mod recomposition;

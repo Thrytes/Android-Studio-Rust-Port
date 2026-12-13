@@ -216,6 +216,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     goto_file_dialog(ui, studio);
     file_structure_dialog(ui, studio);
     type_hierarchy_dialog(ui, studio);
+    project_intelligence_dialog(ui, studio);
     recent_files_dialog(ui, studio);
     find_in_files_dialog(ui, studio);
     new_project_dialog(ui, studio);
@@ -629,6 +630,15 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     // Type Hierarchy for the type at the caret (Ctrl+H).
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::H)) {
         studio.open_type_hierarchy();
+    }
+    // Project Intelligence (Ctrl+Alt+P).
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::P,
+        )
+    }) {
+        studio.open_project_intelligence();
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::D)) {
         studio.duplicate_line();
@@ -10668,6 +10678,138 @@ fn type_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.open_type_hierarchy_node(index);
     } else if !open {
         studio.type_hierarchy_open = false;
+    }
+}
+
+/// Grouped, searchable project map with collapsible sections.
+fn project_intelligence_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    use crate::projectintel::Group;
+
+    if !studio.project_intel_open {
+        return;
+    }
+    let mut open = true;
+    let mut chosen: Option<usize> = None;
+    let mut toggled: Option<Group> = None;
+
+    egui::Window::new("Project Intelligence")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.project_intel_query)
+                    .id(ui.make_persistent_id("project-intel-field"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Search modules, types, screens, resources, tests"),
+            );
+            ui.label(RichText::new("Ctrl+Alt+P").size(10.0).color(MUTED));
+            ui.separator();
+
+            // One row list for headers and items, so the scroll area can draw
+            // only the visible rows of a large project.
+            let groups = studio.project_intel_groups();
+            let mut rows: Vec<(Option<Group>, usize)> = Vec::new();
+            for (group, items) in &groups {
+                rows.push((Some(*group), items.len()));
+                if !studio.project_intel_collapsed.contains(group) {
+                    for index in items {
+                        rows.push((None, *index));
+                    }
+                }
+            }
+            let flat: Vec<usize> = rows
+                .iter()
+                .filter_map(|(header, value)| header.is_none().then_some(*value))
+                .collect();
+            let total = flat.len();
+            if total == 0 {
+                studio.project_intel_selected = 0;
+            } else {
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                    studio.project_intel_selected = (studio.project_intel_selected + 1) % total;
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                    studio.project_intel_selected =
+                        (studio.project_intel_selected + total - 1) % total;
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    chosen = flat.get(studio.project_intel_selected).copied();
+                }
+            }
+            let selected = flat.get(studio.project_intel_selected).copied();
+
+            let row_height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+            egui::ScrollArea::vertical()
+                .max_height(380.0)
+                .auto_shrink([false, false])
+                .show_rows(ui, row_height, rows.len(), |ui, range| {
+                    for (header, value) in &rows[range] {
+                        match header {
+                            Some(group) => {
+                                let collapsed = studio.project_intel_collapsed.contains(group);
+                                let arrow = if collapsed { "▶" } else { "▼" };
+                                let label = format!("{arrow} {} ({value})", group.label());
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(label).size(11.0).strong(),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                                {
+                                    toggled = Some(*group);
+                                }
+                            }
+                            None => {
+                                let item = &studio.project_intel_items[*value];
+                                let file = item
+                                    .path
+                                    .rsplit(['\\', '/'])
+                                    .next()
+                                    .unwrap_or_default();
+                                let label = if item.navigable() {
+                                    format!("{}   {file}:{}", item.name, item.line)
+                                } else {
+                                    item.name.clone()
+                                };
+                                if ui
+                                    .selectable_label(
+                                        selected == Some(*value),
+                                        RichText::new(label).size(11.0),
+                                    )
+                                    .clicked()
+                                {
+                                    chosen = Some(*value);
+                                }
+                            }
+                        }
+                    }
+                });
+            ui.separator();
+            ui.label(
+                RichText::new(crate::projectintel::summary(&studio.project_intel_items))
+                    .size(9.5)
+                    .color(MUTED),
+            );
+        });
+
+    if let Some(group) = toggled {
+        studio.toggle_project_intel_group(group);
+    } else if let Some(index) = chosen {
+        studio.open_project_intel_item(index);
+    } else if !open {
+        studio.project_intel_open = false;
     }
 }
 

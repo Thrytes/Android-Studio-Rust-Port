@@ -1631,6 +1631,12 @@ pub struct Studio {
     pub type_hierarchy_name: String,
     pub type_hierarchy_nodes: Vec<crate::typehierarchy::Node>,
     pub type_hierarchy_decls: Vec<crate::typehierarchy::TypeDecl>,
+    /// Project Intelligence popup (Ctrl+Alt+P): grouped project map.
+    pub project_intel_open: bool,
+    pub project_intel_query: String,
+    pub project_intel_items: Vec<crate::projectintel::Item>,
+    pub project_intel_collapsed: HashSet<crate::projectintel::Group>,
+    pub project_intel_selected: usize,
     /// Recent Files popup (Ctrl+E), most recent first, per project.
     pub recent_files: Vec<PathBuf>,
     pub recent_files_open: bool,
@@ -2178,6 +2184,11 @@ impl Studio {
             type_hierarchy_name: String::new(),
             type_hierarchy_nodes: Vec::new(),
             type_hierarchy_decls: Vec::new(),
+            project_intel_open: false,
+            project_intel_query: String::new(),
+            project_intel_items: Vec::new(),
+            project_intel_collapsed: HashSet::new(),
+            project_intel_selected: 0,
             recent_files: Vec::new(),
             recent_files_open: false,
             recent_files_query: String::new(),
@@ -6218,6 +6229,71 @@ impl Studio {
         let path = PathBuf::from(&decl.path);
         let line = decl.line;
         self.open_at_line(&path, line);
+    }
+
+    // --------------------------------------------------- project intelligence
+
+    /// Open Project Intelligence (Ctrl+Alt+P): index the active variant.
+    ///
+    /// Modules come from the synced model when available; the source scan
+    /// still names Gradle modules so the popup is useful before a sync.
+    pub fn open_project_intelligence(&mut self) {
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let mut modules: Vec<String> = Vec::new();
+        if let SyncState::Ready { model, .. } = &self.sync {
+            for variant in &model.variants {
+                modules.push(variant.module_name.clone());
+            }
+            modules.extend(model.library_modules.iter().cloned());
+        }
+        self.project_intel_items = crate::projectintel::build(&borrowed, &modules);
+        self.project_intel_query.clear();
+        self.project_intel_selected = 0;
+        self.project_intel_open = true;
+    }
+
+    /// Matching rows grouped in display order.
+    pub fn project_intel_groups(&self) -> Vec<(crate::projectintel::Group, Vec<usize>)> {
+        crate::projectintel::grouped_indices(&self.project_intel_items, &self.project_intel_query)
+    }
+
+    /// Flat display order of the matching rows, for keyboard navigation.
+    ///
+    /// Collapsed groups are skipped so the selection always names a row the
+    /// popup is actually drawing.
+    pub fn project_intel_flat(&self) -> Vec<usize> {
+        self.project_intel_groups()
+            .into_iter()
+            .filter(|(group, _)| !self.project_intel_collapsed.contains(group))
+            .flat_map(|(_, rows)| rows)
+            .collect()
+    }
+
+    /// Expand or collapse one group.
+    pub fn toggle_project_intel_group(&mut self, group: crate::projectintel::Group) {
+        if !self.project_intel_collapsed.remove(&group) {
+            self.project_intel_collapsed.insert(group);
+        }
+    }
+
+    /// Activate a row: jump to its source, or report a module with no location.
+    pub fn open_project_intel_item(&mut self, index: usize) {
+        let Some(item) = self.project_intel_items.get(index).cloned() else {
+            return;
+        };
+        if item.navigable() {
+            self.open_at_line(&PathBuf::from(item.path), item.line);
+        } else {
+            self.banner = Some(Banner::Info(format!(
+                "{} · {}",
+                item.group.label(),
+                item.name
+            )));
+        }
     }
 
     /// Enclosing type, its file text, all parsed type declarations and the
@@ -12061,6 +12137,53 @@ mod tests {
             studio.impl_sites
         );
         assert_eq!(studio.doc().unwrap().path, fast);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn project_intelligence_groups_and_filters() {
+        let root = scratch("project-intel");
+        let app = root.join("app/src/main/java/dev/rstudio");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(root.join("app/build.gradle.kts"), "android {}\n").unwrap();
+        fs::write(
+            app.join("MainActivity.kt"),
+            "class MainActivity {\n    @Composable\n    fun Home() {}\n}\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("app/src/main/res/layout")).unwrap();
+        fs::write(
+            root.join("app/src/main/res/layout/activity_main.xml"),
+            "<LinearLayout />\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_project_intelligence();
+        assert!(studio.project_intel_open);
+
+        let groups: Vec<crate::projectintel::Group> = studio
+            .project_intel_groups()
+            .iter()
+            .map(|(group, _)| *group)
+            .collect();
+        use crate::projectintel::Group;
+        for expected in [Group::Module, Group::Activity, Group::Compose, Group::Resource] {
+            assert!(groups.contains(&expected), "missing {expected:?} in {groups:?}");
+        }
+
+        studio.project_intel_query = "activity_main".to_string();
+        let flat = studio.project_intel_flat();
+        assert_eq!(flat.len(), 1);
+        assert_eq!(studio.project_intel_items[flat[0]].group, Group::Resource);
+
+        // Collapsing a group hides its rows from the flat order.
+        studio.project_intel_query.clear();
+        let before = studio.project_intel_flat().len();
+        studio.toggle_project_intel_group(Group::Activity);
+        let after = studio.project_intel_flat().len();
+        assert!(after < before);
 
         let _ = fs::remove_dir_all(&root);
     }
