@@ -3788,6 +3788,25 @@ impl Studio {
         }
     }
 
+    /// Move the caret to the bracket matching the one under it.
+    ///
+    /// Tries the character under the caret first, then the one just before it,
+    /// so the shortcut works right after typing a closing bracket. Does
+    /// nothing when there is no balanced partner.
+    pub fn jump_to_matching_bracket(&mut self) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let target = crate::bracketmatch::matching_bracket(&doc.text, doc.caret).or_else(|| {
+            doc.caret.checked_sub(1).and_then(|before| {
+                crate::bracketmatch::matching_bracket(&doc.text, before)
+            })
+        });
+        if let Some(target) = target {
+            doc.set_caret(target, target);
+        }
+    }
+
     pub fn request_file(&mut self, path: &Path) {
         if self.tabs.iter().any(|d| d.path == path) {
             if let Some(index) = self.tabs.iter().position(|d| d.path == path) {
@@ -11538,6 +11557,28 @@ mod tests {
             Some((root.join("app").display().to_string(), 1))
         );
         assert_eq!(crumbs[2].target, Some((file.display().to_string(), 1)));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn jump_to_matching_bracket_moves_the_caret() {
+        let root = scratch("bracket-jump");
+        let file = root.join("a.kt");
+        fs::write(&file, "fun f() { val x = (1 + 2) }\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let open = studio.doc().unwrap().text.rfind('(').unwrap();
+        let close = open + 6;
+
+        studio.doc_mut().unwrap().set_caret(open, open);
+        studio.jump_to_matching_bracket();
+        assert_eq!(studio.doc().unwrap().caret, close);
+
+        // Just after a closing bracket, the search looks one character back.
+        studio.doc_mut().unwrap().set_caret(close, close);
+        studio.jump_to_matching_bracket();
+        assert_eq!(studio.doc().unwrap().caret, open);
 
         let _ = fs::remove_dir_all(&root);
     }

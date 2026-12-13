@@ -781,6 +781,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         ctx.set_zoom_factor(crate::zoomfit::UI_ZOOM_RESET);
     }
+    // Ctrl+M jumps to the matching bracket.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::M)) {
+        studio.jump_to_matching_bracket();
+    }
     const DIGITS: [egui::Key; 10] = [
         egui::Key::Num0,
         egui::Key::Num1,
