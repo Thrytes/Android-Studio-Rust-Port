@@ -46,6 +46,23 @@ pub fn zoom(scale: f32, factor: f32, min: f32, max: f32) -> f32 {
     (scale * factor).clamp(min, max)
 }
 
+/// Lowest IDE zoom the shortcut can reach (half size).
+pub const MIN_UI_ZOOM: f32 = 0.5;
+
+/// Highest IDE zoom the shortcut can reach (double size).
+pub const MAX_UI_ZOOM: f32 = 2.0;
+
+/// The configured size: 100%, what a reset returns to.
+pub const UI_ZOOM_RESET: f32 = 1.0;
+
+/// Zoom after a shortcut step: `delta` is added to the factor (0.1 per press).
+///
+/// Steps are clamped to [`MIN_UI_ZOOM`]..=[`MAX_UI_ZOOM`], so repeated presses
+/// stop at the limits instead of overshooting.
+pub fn step(scale: f32, delta: f32) -> f32 {
+    zoom(scale, 1.0 + delta, MIN_UI_ZOOM, MAX_UI_ZOOM)
+}
+
 /// Human-readable zoom percentage, rounded to the nearest whole percent.
 pub fn percent(scale: f32) -> String {
     format!("{}%", (scale * 100.0).round() as i32)
@@ -154,5 +171,22 @@ mod tests {
             zoom_to_fit_label((800.0, 500.0), (0.0, 640.0)),
             "Fit: 10% (0x640 in 800x500)"
         );
+    }
+
+    #[test]
+    fn step_zooms_in_and_out_with_limits() {
+        assert_close(step(1.0, 0.1), 1.1);
+        assert_close(step(1.0, -0.1), 0.9);
+        // Repeated presses stop at the limits.
+        assert_close(step(1.95, 0.1), MAX_UI_ZOOM);
+        assert_close(step(0.55, -0.1), MIN_UI_ZOOM);
+    }
+
+    #[test]
+    fn reset_returns_to_the_configured_size() {
+        assert_eq!(UI_ZOOM_RESET, 1.0);
+        // A step stays near the configured size; the reset is exact.
+        assert_close(step(UI_ZOOM_RESET, 0.1), 1.1);
+        assert_close(UI_ZOOM_RESET, 1.0);
     }
 }

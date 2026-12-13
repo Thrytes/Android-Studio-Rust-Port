@@ -762,15 +762,24 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F11)) {
         studio.open_bookmarks();
     }
-    // Editor zoom, like the IDE's view scaling.
+    // Editor zoom, like the IDE's view scaling. Ctrl+Alt+0 returns to the
+    // configured size after zooming.
     if ctx.input_mut(|i| {
         i.consume_key(egui::Modifiers::COMMAND, egui::Key::Plus)
             || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Equals)
     }) {
-        ctx.set_zoom_factor((ctx.zoom_factor() + 0.1).min(2.0));
+        ctx.set_zoom_factor(crate::zoomfit::step(ctx.zoom_factor(), 0.1));
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Minus)) {
-        ctx.set_zoom_factor((ctx.zoom_factor() - 0.1).max(0.5));
+        ctx.set_zoom_factor(crate::zoomfit::step(ctx.zoom_factor(), -0.1));
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::Num0,
+        )
+    }) {
+        ctx.set_zoom_factor(crate::zoomfit::UI_ZOOM_RESET);
     }
     const DIGITS: [egui::Key; 10] = [
         egui::Key::Num0,
