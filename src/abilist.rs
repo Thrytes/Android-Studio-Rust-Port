@@ -12,16 +12,34 @@
 /// fallback for devices that predate it. Values are comma separated, trimmed,
 /// deduplicated and kept in the reported order because that order is the
 /// device's preference order.
+/// Split one getprop line: `key=value` or the real-device `[key]: [value]`.
+///
+/// A phone's `getprop` prints brackets while fixtures and emulator wrappers
+/// print `key=value`; both must feed the same parser.
+fn property(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    if let Some(rest) = line.strip_prefix('[') {
+        let close = rest.find("]: [")?;
+        let key = &rest[..close];
+        let value = &rest[close + 4..];
+        let value = value.strip_suffix(']').unwrap_or(value);
+        return Some((key, value));
+    }
+    line.split_once('=').map(|(key, value)| (key.trim(), value))
+}
+
 pub fn parse(text: &str) -> Vec<String> {
     let mut merged = None;
     let mut wide = None;
 
     for line in text.lines() {
-        let line = line.trim();
-        if let Some(value) = line.strip_prefix("ro.product.cpu.abilist=") {
-            merged = Some(value);
-        } else if let Some(value) = line.strip_prefix("ro.product.cpu.abilist64=") {
-            wide = Some(value);
+        let Some((key, value)) = property(line) else {
+            continue;
+        };
+        match key {
+            "ro.product.cpu.abilist" => merged = Some(value),
+            "ro.product.cpu.abilist64" => wide = Some(value),
+            _ => {}
         }
     }
 
@@ -188,5 +206,17 @@ mod tests {
     fn empty_text_yields_no_abis() {
         assert!(parse("").is_empty());
         assert_eq!(legacy(""), None);
+    }
+}
+
+#[cfg(test)]
+mod device_output_tests {
+    use super::*;
+
+    /// A real phone prints `[key]: [value]`, not `key=value`.
+    #[test]
+    fn parses_real_device_bracket_output() {
+        let text = "[ro.product.cpu.abilist]: [armeabi-v7a,armeabi]\n[ro.product.cpu.abilist64]: []\n";
+        assert_eq!(parse(text), vec!["armeabi-v7a", "armeabi"]);
     }
 }

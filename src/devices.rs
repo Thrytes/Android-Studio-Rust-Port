@@ -105,10 +105,25 @@ pub fn parse_getprop(output: &str) -> (String, Option<u32>) {
     let mut api_level = None;
 
     for line in output.lines() {
+        // Both `key=value` fixtures and real `[key]: [value]` output.
         let line = line.trim();
-        if let Some(value) = line.strip_prefix("ro.build.version.release=") {
+        let (key, value) = if let Some(rest) = line.strip_prefix('[') {
+            match rest.find("]: [") {
+                Some(close) => (
+                    &rest[..close],
+                    rest[close + 4..].strip_suffix(']').unwrap_or(&rest[close + 4..]),
+                ),
+                None => continue,
+            }
+        } else {
+            match line.split_once('=') {
+                Some((key, value)) => (key.trim(), value),
+                None => continue,
+            }
+        };
+        if key == "ro.build.version.release" {
             release = value.trim().to_string();
-        } else if let Some(value) = line.strip_prefix("ro.build.version.sdk=") {
+        } else if key == "ro.build.version.sdk" {
             api_level = value.trim().parse::<u32>().ok();
         }
     }
@@ -259,5 +274,17 @@ mod tests {
             Some("OFFLINE")
         );
         assert_eq!(choose(&devices, Some("GONE")), None);
+    }
+}
+
+#[cfg(test)]
+mod device_output_tests {
+    use super::*;
+
+    /// A real phone prints `[key]: [value]`, not `key=value`.
+    #[test]
+    fn parses_real_device_bracket_output() {
+        let text = "[ro.build.version.release]: [9]\n[ro.build.version.sdk]: [28]\n";
+        assert_eq!(parse_getprop(text), ("9".to_string(), Some(28)));
     }
 }

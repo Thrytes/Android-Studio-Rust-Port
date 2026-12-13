@@ -212,6 +212,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     command_palette_dialog(ui, studio);
     pending_dialog(ui, studio);
     save_conflict_dialog(ui, studio);
+    close_others_dialog(ui, studio);
     goto_file_dialog(ui, studio);
     file_structure_dialog(ui, studio);
     recent_files_dialog(ui, studio);
@@ -10189,6 +10190,56 @@ fn pending_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
 /// A save found a newer file on disk. Nothing is written until one of these
 /// buttons is chosen; closing or cancelling leaves the buffer dirty.
+/// Close Others prompt (RS-013): unsaved siblings get Save all, Discard or
+/// Cancel instead of a flat refusal.
+fn close_others_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    let Some(keep) = studio.close_others_pending() else {
+        return;
+    };
+    let keep_name = studio
+        .tabs
+        .get(keep)
+        .map(|doc| doc.file_name())
+        .unwrap_or_default();
+    let dirty = studio
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(index, doc)| *index != keep && doc.dirty())
+        .count();
+    let mut choice: Option<bool> = None;
+    let mut cancel = false;
+    egui::Window::new("Close Other Tabs")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(380.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{dirty} other tab(s) have unsaved changes. Keep only {keep_name}?"
+                ))
+                .size(11.0),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Save All").clicked() {
+                    choice = Some(true);
+                }
+                if ui.button("Discard").clicked() {
+                    choice = Some(false);
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if let Some(save) = choice {
+        studio.resolve_close_others(save);
+    } else if cancel {
+        studio.close_others_prompt = None;
+    }
+}
+
 fn save_conflict_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let Some(conflict) = studio.save_conflict.clone() else {
         return;

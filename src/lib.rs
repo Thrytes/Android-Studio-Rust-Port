@@ -853,3 +853,6 @@ pub mod nativesymbols;
 pub mod pluginlifecycle;
 pub mod powerprof;
 pub mod qualityinsights;
+pub mod editorprefs;
+pub mod repoaudit;
+pub mod workspacesession;

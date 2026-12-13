@@ -4,6 +4,9 @@
 //! actions to chords. Parsing normalizes modifier spelling and single-letter
 //! keys so equivalent shortcuts compare equal, and [`Keymap::conflicts`]
 //! surfaces chords that ended up bound to more than one action.
+//!
+//! Free functions such as [`set`] and [`reset`] edit a binding list without a
+//! [`Keymap`], and [`activate`] switches between named profiles.
 
 /// One key combination, normalized by [`parse_chord`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,6 +194,111 @@ pub fn default_keymap() -> Keymap {
     keymap
 }
 
+/// Built-in chord text for `action`, if it is one of the default actions.
+fn default_chord_text(action: &str) -> Option<&'static str> {
+    DEFAULT_BINDINGS
+        .iter()
+        .find(|(name, _)| *name == action)
+        .map(|(_, text)| *text)
+}
+
+/// Sort bindings by action, then by rendered chord, so the result does not
+/// depend on the order edits were applied.
+fn sort_bindings(bindings: &mut [Binding]) {
+    bindings.sort_by(|a, b| {
+        a.action
+            .cmp(&b.action)
+            .then_with(|| format_chord(&a.chord).cmp(&format_chord(&b.chord)))
+    });
+}
+
+/// Rebind `action` to `chord`, removing any earlier chord for that action.
+///
+/// `chord` is parsed like [`parse_chord`]; when it is invalid the bindings
+/// are returned unchanged. The result is sorted by action so callers can
+/// compare or persist it deterministically.
+pub fn set(bindings: &[Binding], action: &str, chord: &str) -> Vec<Binding> {
+    let Some(chord) = parse_chord(chord) else {
+        return bindings.to_vec();
+    };
+    let mut updated: Vec<Binding> = bindings
+        .iter()
+        .filter(|binding| binding.action != action)
+        .cloned()
+        .collect();
+    updated.push(Binding {
+        action: action.to_string(),
+        chord,
+    });
+    sort_bindings(&mut updated);
+    updated
+}
+
+/// Restore `action` to its built-in chord.
+///
+/// Actions without a default are returned unchanged; otherwise this is
+/// [`set`] with the chord from [`default_keymap`].
+pub fn reset(bindings: &[Binding], action: &str) -> Vec<Binding> {
+    match default_chord_text(action) {
+        Some(text) => set(bindings, action, text),
+        None => bindings.to_vec(),
+    }
+}
+
+/// Chords bound to more than one action, as rendered chord text.
+///
+/// Equivalent to [`Keymap::conflicts`] for a bare binding list: groups are
+/// sorted by chord text and actions within a chord keep binding order.
+pub fn conflicts(bindings: &[Binding]) -> Vec<(String, Vec<String>)> {
+    let keymap = Keymap {
+        name: String::new(),
+        bindings: bindings.to_vec(),
+    };
+    keymap
+        .conflicts()
+        .into_iter()
+        .map(|(chord, actions)| (format_chord(&chord), actions))
+        .collect()
+}
+
+/// Bindings of the profile named `name`, or `None` when no profile matches.
+///
+/// Profile names are compared exactly; the first match wins.
+pub fn activate(profiles: &[(String, Vec<Binding>)], name: &str) -> Option<Vec<Binding>> {
+    profiles
+        .iter()
+        .find(|(profile, _)| profile == name)
+        .map(|(_, bindings)| bindings.clone())
+}
+
+/// Build canonical chord text from held `modifiers` and a `key`.
+///
+/// Modifiers are matched case-insensitively, deduplicated, and emitted in
+/// the fixed order `Ctrl`, `Alt`, `Shift`, `Meta`; unknown names are
+/// ignored. The key is normalized like [`parse_chord`] does, so
+/// `chord_from_keys(&["shift".into(), "ctrl".into()], "s")` is `Ctrl+Shift+S`.
+pub fn chord_from_keys(modifiers: &[String], key: &str) -> String {
+    let mut text = String::new();
+    for (name, aliases) in [
+        ("Ctrl", &["ctrl", "control"][..]),
+        ("Alt", &["alt"][..]),
+        ("Shift", &["shift"][..]),
+        ("Meta", &["meta"][..]),
+    ] {
+        let held = modifiers.iter().any(|modifier| {
+            aliases
+                .iter()
+                .any(|alias| modifier.eq_ignore_ascii_case(alias))
+        });
+        if held {
+            text.push_str(name);
+            text.push('+');
+        }
+    }
+    text.push_str(&normalize_key(key.trim()));
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +430,105 @@ mod tests {
         assert_eq!(
             keymap.action_for(&parse_chord("Alt+F12").unwrap()),
             Some("terminal")
+        );
+    }
+
+    #[test]
+    fn set_rebinds_and_sorts() {
+        let bindings = set(&default_keymap().bindings, "save", "Ctrl+Shift+S");
+
+        let save: Vec<&Binding> = bindings.iter().filter(|b| b.action == "save").collect();
+        assert_eq!(save.len(), 1);
+        assert_eq!(format_chord(&save[0].chord), "Ctrl+Shift+S");
+        assert!(!bindings.iter().any(|b| format_chord(&b.chord) == "Ctrl+S"));
+
+        assert!(bindings
+            .windows(2)
+            .all(|pair| pair[0].action <= pair[1].action));
+    }
+
+    #[test]
+    fn set_adds_an_unknown_action() {
+        let bindings = set(&default_keymap().bindings, "toggle-comment", "Ctrl+/");
+        assert!(bindings.iter().any(|b| b.action == "toggle-comment"));
+    }
+
+    #[test]
+    fn set_ignores_an_invalid_chord() {
+        let bindings = default_keymap().bindings;
+        assert_eq!(set(&bindings, "save", "Meta+S"), bindings);
+    }
+
+    #[test]
+    fn reset_restores_the_default_chord() {
+        let bindings = set(&default_keymap().bindings, "save", "Ctrl+Shift+S");
+        let restored = reset(&bindings, "save");
+
+        let save = restored.iter().find(|b| b.action == "save").unwrap();
+        assert_eq!(format_chord(&save.chord), "Ctrl+S");
+        assert!(!restored
+            .iter()
+            .any(|b| format_chord(&b.chord) == "Ctrl+Shift+S"));
+    }
+
+    #[test]
+    fn reset_leaves_unknown_actions_alone() {
+        let bindings = default_keymap().bindings;
+        assert_eq!(reset(&bindings, "not-an-action"), bindings);
+    }
+
+    #[test]
+    fn free_conflicts_groups_duplicate_chords() {
+        let bindings = vec![
+            Binding {
+                action: "save".to_string(),
+                chord: parse_chord("Ctrl+S").unwrap(),
+            },
+            Binding {
+                action: "search".to_string(),
+                chord: parse_chord("Ctrl+S").unwrap(),
+            },
+            Binding {
+                action: "run".to_string(),
+                chord: parse_chord("F10").unwrap(),
+            },
+        ];
+        assert_eq!(
+            conflicts(&bindings),
+            vec![(
+                "Ctrl+S".to_string(),
+                vec!["save".to_string(), "search".to_string()]
+            )]
+        );
+    }
+
+    #[test]
+    fn activate_picks_the_named_profile() {
+        let default = default_keymap().bindings;
+        let custom = set(&default, "save", "Ctrl+Shift+S");
+        let profiles = vec![
+            ("Default".to_string(), default.clone()),
+            ("Custom".to_string(), custom.clone()),
+        ];
+
+        assert_eq!(activate(&profiles, "Custom"), Some(custom));
+        assert_eq!(activate(&profiles, "Missing"), None);
+    }
+
+    #[test]
+    fn chord_from_keys_uses_canonical_order() {
+        let modifiers = [
+            "Shift".to_string(),
+            "ctrl".to_string(),
+            "Alt".to_string(),
+        ];
+        assert_eq!(chord_from_keys(&modifiers, "s"), "Ctrl+Alt+Shift+S");
+        assert_eq!(chord_from_keys(&["Meta".to_string()], "K"), "Meta+K");
+        assert_eq!(chord_from_keys(&[], "F11"), "F11");
+        // Duplicates collapse and unknown names are ignored.
+        assert_eq!(
+            chord_from_keys(&["control".into(), "Ctrl".into(), "Hyper".into()], "x"),
+            "Ctrl+X"
         );
     }
 }

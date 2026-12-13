@@ -31,23 +31,35 @@ fn empty() -> DeviceSpec {
 ///
 /// Missing or malformed properties keep the "not captured" defaults (`0` or
 /// empty), so a partial dump still produces a usable spec.
+/// Split one getprop line: `key=value` or the real-device `[key]: [value]`.
+fn property(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    if let Some(rest) = line.strip_prefix('[') {
+        let close = rest.find("]: [")?;
+        let key = &rest[..close];
+        let value = &rest[close + 4..];
+        let value = value.strip_suffix(']').unwrap_or(value);
+        return Some((key, value));
+    }
+    line.split_once('=').map(|(key, value)| (key.trim(), value))
+}
+
 pub fn parse(text: &str) -> DeviceSpec {
     let mut spec = empty();
     let mut locale = None;
     let mut product_locale = None;
 
     for line in text.lines() {
-        let line = line.trim();
-        if let Some(value) = line.strip_prefix("ro.build.version.sdk=") {
-            spec.sdk = value.trim().parse().unwrap_or(0);
-        } else if let Some(value) = line.strip_prefix("ro.product.cpu.abilist=") {
-            spec.abis = split_list(value);
-        } else if let Some(value) = line.strip_prefix("ro.sf.lcd_density=") {
-            spec.density = value.trim().parse().unwrap_or(0);
-        } else if let Some(value) = line.strip_prefix("persist.sys.locale=") {
-            locale = Some(value);
-        } else if let Some(value) = line.strip_prefix("ro.product.locale=") {
-            product_locale = Some(value);
+        let Some((key, value)) = property(line) else {
+            continue;
+        };
+        match key {
+            "ro.build.version.sdk" => spec.sdk = value.trim().parse().unwrap_or(0),
+            "ro.product.cpu.abilist" => spec.abis = split_list(value),
+            "ro.sf.lcd_density" => spec.density = value.trim().parse().unwrap_or(0),
+            "persist.sys.locale" => locale = Some(value),
+            "ro.product.locale" => product_locale = Some(value),
+            _ => {}
         }
     }
 
@@ -317,5 +329,20 @@ mod tests {
         assert!(spec.abis.is_empty());
         assert_eq!(spec.density, 0);
         assert!(spec.locales.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod device_output_tests {
+    use super::*;
+
+    /// A real phone prints `[key]: [value]`, not `key=value`.
+    #[test]
+    fn parses_real_device_bracket_output() {
+        let text = "[ro.build.version.sdk]: [28]\n[ro.sf.lcd_density]: [320]\n[persist.sys.locale]: [en-IN]\n";
+        let spec = parse(text);
+        assert_eq!(spec.sdk, 28);
+        assert_eq!(spec.density, 320);
+        assert_eq!(spec.locales, vec!["en-IN"]);
     }
 }

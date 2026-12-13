@@ -1467,6 +1467,8 @@ pub struct Studio {
     /// Set when a save found a newer version on disk; the dialog must be
     /// answered before anything is written or built.
     pub save_conflict: Option<SaveConflict>,
+    /// Tab index kept by the Close Others prompt, when it is open.
+    pub close_others_prompt: Option<usize>,
     /// Open New Project wizard, if any.
     pub new_project: Option<crate::newproject::NewProjectWizard>,
     /// Startup demo helpers: show the Android view and jump to a reference
@@ -2005,6 +2007,7 @@ impl Studio {
             banner: None,
             pending: None,
             save_conflict: None,
+            close_others_prompt: None,
             new_project: None,
             demo_android_view: false,
             demo_goto: None,
@@ -7741,15 +7744,61 @@ impl Studio {
             .enumerate()
             .any(|(index, doc)| index != keep && doc.dirty())
         {
-            return Err(
-                "Save or discard changes in the other files before closing them.".to_string(),
-            );
+            // Offer the choice instead of refusing: the dialog decides.
+            self.close_others_prompt = Some(keep);
+            return Ok(());
         }
+        self.close_tabs_except(keep);
+        Ok(())
+    }
+
+    /// The tab index the Close Others prompt is keeping, if any.
+    pub fn close_others_pending(&self) -> Option<usize> {
+        self.close_others_prompt
+    }
+
+    /// Resolve the Close Others prompt: save every dirty sibling, discard
+    /// them, or cancel. A save conflict keeps the prompt open.
+    pub fn resolve_close_others(&mut self, save: bool) {
+        let Some(keep) = self.close_others_prompt.take() else {
+            return;
+        };
+        if keep >= self.tabs.len() {
+            return;
+        }
+        if save {
+            for index in 0..self.tabs.len() {
+                if index == keep || !self.tabs[index].dirty() {
+                    continue;
+                }
+                let path = self.tabs[index].path.clone();
+                match self.tabs[index].save() {
+                    Ok(()) => {}
+                    Err(SaveError::Conflict) => {
+                        // Keep the prompt so the user can resolve the file.
+                        self.close_others_prompt = Some(keep);
+                        self.raise_save_conflict(&path);
+                        return;
+                    }
+                    Err(SaveError::Io(e)) => {
+                        self.banner = Some(Banner::Error(format!(
+                            "Save failed for {}: {e}",
+                            display_name(&path)
+                        )));
+                        self.close_others_prompt = Some(keep);
+                        return;
+                    }
+                }
+            }
+        }
+        self.close_tabs_except(keep);
+    }
+
+    fn close_tabs_except(&mut self, keep: usize) {
         let keep_path = self.tabs[keep].path.clone();
         self.tabs.retain(|doc| doc.path == keep_path);
         self.active_tab = 0;
         self.remember_tabs();
-        Ok(())
     }
 
     pub fn close_all_tabs(&mut self) -> Result<(), String> {
@@ -11800,8 +11849,13 @@ val url = \"https://example.com/XXX\"
 
         studio.request_file(&b);
         studio.tabs[1].text.push('!');
-        assert!(studio.close_other_tabs(0).is_err());
-        assert_eq!(studio.tabs.len(), 2, "dirty tabs must survive Close Others");
+        // Dirty siblings now open a prompt instead of refusing outright.
+        assert_eq!(studio.close_other_tabs(0), Ok(()));
+        assert_eq!(studio.close_others_pending(), Some(0));
+        assert_eq!(studio.tabs.len(), 2, "dirty tabs must survive until resolved");
+        studio.resolve_close_others(false);
+        assert_eq!(studio.tabs.len(), 1);
+        assert_eq!(studio.tabs[0].path, a);
 
         let _ = fs::remove_dir_all(&root);
     }
