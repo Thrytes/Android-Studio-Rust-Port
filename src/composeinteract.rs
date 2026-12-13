@@ -8,12 +8,18 @@
 //! operations a preview renderer will call.
 //!
 //! No renderer exists here and none is implied: nothing compiles Kotlin,
-//! evaluates expressions or recomposes a UI. Parsing is deliberately shallow -
-//! it recognises a variable bound to `remember`/`rememberSaveable` whose body
-//! is a `mutableStateOf(...)` call. Values that are not simple literals are
-//! kept as trimmed source text. A remembered value with no variable name (a
-//! bare `rememberSaveable { mutableStateOf(true) }`) is skipped because there
-//! is no name to toggle, find or reset it by.
+//! evaluates expressions or draws a UI. Parsing is deliberately shallow - it
+//! recognises a variable bound to `remember`/`rememberSaveable` whose body is a
+//! `mutableStateOf(...)` call. Values that are not simple literals are kept as
+//! trimmed source text. A remembered value with no variable name (a bare
+//! `rememberSaveable { mutableStateOf(true) }`) is skipped because there is no
+//! name to toggle, find or reset it by.
+//!
+//! [`Composition`] carries those states through interactions: [`apply`]
+//! delivers one gesture to a named state, [`recompose`] re-reads the source
+//! while keeping values the user changed, and [`reset_composition`] restores a
+//! baseline. It is still a state model, not the Compose runtime: nothing here
+//! runs a composable, measures it or schedules frames.
 
 /// The call whose argument is the remembered initial value.
 const MUTABLE_STATE: &str = "mutableStateOf";
@@ -23,6 +29,18 @@ const MUTABLE_STATE: &str = "mutableStateOf";
 pub struct StateSnapshot {
     pub name: String,
     pub value: String,
+}
+
+/// A running composition: the remembered states as they currently are, plus
+/// how many recompositions have been delivered to it.
+///
+/// Interactions mutate the values in `states`; every delivered interaction
+/// bumps `recompositions` so a preview can show that the composition actually
+/// ran again instead of merely storing a new value.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Composition {
+    pub states: Vec<StateSnapshot>,
+    pub recompositions: u32,
 }
 
 /// Every remembered state declared in `text`, in source order.
@@ -93,12 +111,113 @@ pub fn toggle(snapshot: &StateSnapshot) -> StateSnapshot {
     }
 }
 
+/// Deliver one interaction to the state called `name`.
+///
+/// `action` is `"toggle"` (booleans flip, integers count up) or `"increment"`
+/// (integers count up). An unknown name or action changes nothing: no state was
+/// read, so no recomposition is counted. A delivered interaction returns a new
+/// composition with one more recomposition, leaving the input untouched.
+pub fn apply(composition: &Composition, name: &str, action: &str) -> Composition {
+    let mut next = composition.clone();
+    let Some(state) = next.states.iter_mut().find(|state| state.name == name) else {
+        return next;
+    };
+
+    let delivered = match action {
+        "toggle" => {
+            let updated = toggle(state);
+            *state = updated;
+            true
+        }
+        "increment" => {
+            let updated = increment(state);
+            *state = updated;
+            true
+        }
+        _ => false,
+    };
+
+    if delivered {
+        next.recompositions = next.recompositions.saturating_add(1);
+    }
+    next
+}
+
+/// Re-read the remembered states from `text`, as after an edit.
+///
+/// The source text is authoritative for which states exist and in what order:
+/// a declaration that disappeared is dropped and a new one starts at its
+/// initial value. A state that already exists keeps its current value, because
+/// the user may have changed it and the preview must not discard that on every
+/// keystroke. One recomposition is counted for the re-read.
+pub fn recompose(composition: &Composition, text: &str) -> Composition {
+    let states = remembered_states(text)
+        .into_iter()
+        .map(|fresh| {
+            composition
+                .states
+                .iter()
+                .find(|current| current.name == fresh.name)
+                .cloned()
+                .unwrap_or(fresh)
+        })
+        .collect();
+
+    Composition {
+        states,
+        recompositions: composition.recompositions.saturating_add(1),
+    }
+}
+
+/// Restore a composition to `initial`, the baseline captured before the user
+/// interacted.
+///
+/// The existing recomposition count is kept and one more is counted for the
+/// reset, so the preview can tell a reset apart from a fresh composition.
+///
+/// This is a separate name because [`reset`] already restores a bare state
+/// list, and Rust has no function overloading. [`Composition::reset`] offers
+/// the same operation with the composition as the receiver.
+pub fn reset_composition(composition: &Composition, initial: &[StateSnapshot]) -> Composition {
+    Composition {
+        states: initial.to_vec(),
+        recompositions: composition.recompositions.saturating_add(1),
+    }
+}
+
+impl Composition {
+    /// Restore this composition to `initial`; see [`reset_composition`].
+    pub fn reset(&self, initial: &[StateSnapshot]) -> Composition {
+        reset_composition(self, initial)
+    }
+
+    /// One line describing this composition; see [`summary`].
+    pub fn summary(&self) -> String {
+        summary(self)
+    }
+}
+
 /// A fresh copy of the initial states, in their original order.
 ///
 /// The copy matters: the result is handed back to the preview and mutated as
 /// the user interacts, while `initial` stays the pristine reset baseline.
 pub fn reset(initial: &[StateSnapshot]) -> Vec<StateSnapshot> {
     initial.to_vec()
+}
+
+/// Increment an integer state, leaving booleans and text alone.
+fn increment(snapshot: &StateSnapshot) -> StateSnapshot {
+    let value = match snapshot.value.parse::<i128>() {
+        Ok(number) => match number.checked_add(1) {
+            Some(next) => next.to_string(),
+            None => snapshot.value.clone(),
+        },
+        Err(_) => snapshot.value.clone(),
+    };
+    StateSnapshot {
+        name: snapshot.name.clone(),
+        value,
+    }
 }
 
 /// Human-readable value changes between two snapshots, one line per name.
@@ -131,16 +250,55 @@ pub fn find<'a>(states: &'a [StateSnapshot], name: &str) -> Option<&'a StateSnap
     states.iter().find(|state| state.name == name)
 }
 
-/// One line describing the remembered states, in declaration order.
+/// Inputs accepted by [`summary`].
 ///
-/// Source order (rather than sorted) matches the state panel and makes a
-/// before/after reset easy to read.
-pub fn summary(states: &[StateSnapshot]) -> String {
-    if states.is_empty() {
-        return "0 remembered states".to_string();
+/// Rust has no function overloading and this module already exposed
+/// `summary(&[StateSnapshot])`, so the composition form shares the name
+/// through this trait.
+pub trait SummarySource {
+    /// Render the one-line summary.
+    fn render_summary(&self) -> String;
+}
+
+impl SummarySource for [StateSnapshot] {
+    fn render_summary(&self) -> String {
+        if self.is_empty() {
+            return "0 remembered states".to_string();
+        }
+        let names: Vec<&str> = self.iter().map(|state| state.name.as_str()).collect();
+        format!("{} remembered states: {}", self.len(), names.join(", "))
     }
-    let names: Vec<&str> = states.iter().map(|state| state.name.as_str()).collect();
-    format!("{} remembered states: {}", states.len(), names.join(", "))
+}
+
+impl SummarySource for Vec<StateSnapshot> {
+    fn render_summary(&self) -> String {
+        self.as_slice().render_summary()
+    }
+}
+
+impl<const N: usize> SummarySource for [StateSnapshot; N] {
+    fn render_summary(&self) -> String {
+        self.as_slice().render_summary()
+    }
+}
+
+impl SummarySource for Composition {
+    fn render_summary(&self) -> String {
+        format!(
+            "{} state(s), {} recomposition(s)",
+            self.states.len(),
+            self.recompositions
+        )
+    }
+}
+
+/// One line describing the remembered states or a running composition.
+///
+/// `summary(&states)` keeps declaration order, matching the state panel;
+/// `summary(&composition)` reports the live state count and recompositions,
+/// as in `3 state(s), 2 recomposition(s)`.
+pub fn summary<T: SummarySource + ?Sized>(input: &T) -> String {
+    input.render_summary()
 }
 
 /// Consume a call's arguments starting just after its `(`, returning the raw
@@ -442,5 +600,123 @@ mod tests {
 
         assert_eq!(summary(&states), "3 remembered states: count, text, enabled");
         assert_eq!(summary(&[]), "0 remembered states");
+    }
+
+    fn composition(states: Vec<StateSnapshot>, recompositions: u32) -> Composition {
+        Composition {
+            states,
+            recompositions,
+        }
+    }
+
+    #[test]
+    fn apply_toggles_named_state_and_counts_recomposition() {
+        let running = composition(vec![snapshot("enabled", "true"), snapshot("count", "0")], 0);
+
+        let toggled = apply(&running, "enabled", "toggle");
+        assert_eq!(
+            toggled.states,
+            vec![snapshot("enabled", "false"), snapshot("count", "0")]
+        );
+        assert_eq!(toggled.recompositions, 1);
+
+        let counted = apply(&toggled, "count", "toggle");
+        assert_eq!(counted.states[1], snapshot("count", "1"));
+        assert_eq!(counted.recompositions, 2);
+
+        assert_eq!(running.recompositions, 0, "apply must not mutate its input");
+    }
+
+    #[test]
+    fn apply_increments_integer_state() {
+        let running = composition(vec![snapshot("count", "41"), snapshot("text", "hi")], 7);
+
+        let next = apply(&running, "count", "increment");
+        assert_eq!(next.states[0], snapshot("count", "42"));
+        assert_eq!(next.states[1], snapshot("text", "hi"));
+        assert_eq!(next.recompositions, 8);
+
+        let text = apply(&next, "text", "increment");
+        assert_eq!(text.states[1], snapshot("text", "hi"));
+        assert_eq!(text.recompositions, 9, "a delivered action recomposes");
+    }
+
+    #[test]
+    fn apply_ignores_missing_state_and_unknown_action() {
+        let running = composition(vec![snapshot("count", "0")], 3);
+
+        let missing = apply(&running, "missing", "toggle");
+        assert_eq!(missing, running, "no state was read, so no recomposition");
+
+        let unknown = apply(&running, "count", "explode");
+        assert_eq!(unknown, running, "unknown actions change nothing");
+    }
+
+    #[test]
+    fn recompose_keeps_modified_values_and_adopts_new_states() {
+        let running = composition(vec![snapshot("count", "4"), snapshot("text", "typed")], 2);
+        let text = r#"
+            var count by remember { mutableStateOf(0) }
+            val enabled = rememberSaveable { mutableStateOf(true) }
+            val text = remember { mutableStateOf("initial") }
+        "#;
+
+        let next = recompose(&running, text);
+        assert_eq!(
+            next.states,
+            vec![
+                snapshot("count", "4"),
+                snapshot("enabled", "true"),
+                snapshot("text", "typed"),
+            ]
+        );
+        assert_eq!(next.recompositions, 3);
+        assert_eq!(
+            running.recompositions, 2,
+            "recompose must not mutate its input"
+        );
+    }
+
+    #[test]
+    fn recompose_drops_states_no_longer_declared() {
+        let running = composition(vec![snapshot("gone", "9"), snapshot("kept", "2")], 0);
+
+        let next = recompose(&running, "val kept = remember { mutableStateOf(0) }");
+        assert_eq!(next.states, vec![snapshot("kept", "2")]);
+        assert_eq!(next.recompositions, 1);
+    }
+
+    #[test]
+    fn reset_composition_restores_baseline_and_counts() {
+        let running = composition(vec![snapshot("count", "9")], 3);
+        let initial = vec![snapshot("count", "0"), snapshot("text", "hi")];
+
+        let restored = reset_composition(&running, &initial);
+        assert_eq!(restored.states, initial);
+        assert_eq!(restored.recompositions, 4);
+        assert_eq!(running.states, vec![snapshot("count", "9")]);
+
+        let via_method = running.reset(&[snapshot("count", "0")]);
+        assert_eq!(via_method.states, vec![snapshot("count", "0")]);
+        assert_eq!(via_method.recompositions, 4);
+    }
+
+    #[test]
+    fn composition_summary_reports_state_and_recomposition_counts() {
+        let running = composition(
+            vec![
+                snapshot("count", "1"),
+                snapshot("text", "hi"),
+                snapshot("enabled", "false"),
+            ],
+            2,
+        );
+
+        assert_eq!(summary(&running), "3 state(s), 2 recomposition(s)");
+        assert_eq!(running.summary(), "3 state(s), 2 recomposition(s)");
+        assert_eq!(
+            summary(&composition(Vec::new(), 0)),
+            "0 state(s), 0 recomposition(s)"
+        );
     }
 }

@@ -263,6 +263,157 @@ fn is_name_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b':'
 }
 
+/// Canonical attributes a widget preview can resolve.
+const PREVIEW_ATTRIBUTES: [&str; 4] = ["textColor", "textSize", "background", "padding"];
+
+/// Framework default for one widget attribute.
+///
+/// `widget` accepts a simple name (`TextView`) or a qualified one
+/// (`android.widget.TextView`). `attribute` may carry its `android:` prefix.
+/// Only attributes that exist on the widget are listed; everything else is
+/// `None`.
+pub fn widget_default(widget: &str, attribute: &str) -> Option<&'static str> {
+    let widget = widget.rsplit('.').next().unwrap_or(widget);
+    match (widget, bare_attribute(attribute)) {
+        ("TextView", "textColor") => Some("#FF000000"),
+        ("TextView", "textSize") => Some("14sp"),
+        ("TextView", "background") => Some("#00000000"),
+        ("TextView", "padding") => Some("0dp"),
+
+        ("Button", "textColor") => Some("#FFFFFFFF"),
+        ("Button", "textSize") => Some("14sp"),
+        ("Button", "background") => Some("#FF2196F3"),
+        ("Button", "padding") => Some("8dp"),
+
+        ("EditText", "textColor") => Some("#FF000000"),
+        ("EditText", "textSize") => Some("14sp"),
+        ("EditText", "background") => Some("#00000000"),
+        ("EditText", "padding") => Some("4dp"),
+
+        ("ImageView", "background") => Some("#00000000"),
+        ("ImageView", "padding") => Some("0dp"),
+
+        _ => None,
+    }
+}
+
+/// Resolve one widget attribute end to end.
+///
+/// Order: the theme chain (nearest definition wins), then the framework
+/// default for the widget, then `("unknown", "unknown")`. The source is
+/// `"theme"`, `"default"` or `"unknown"`.
+pub fn resolve_full(
+    themes: &[Theme],
+    name: &str,
+    widget: &str,
+    attribute: &str,
+    colors: &[(String, String)],
+) -> (String, String) {
+    if let Some(value) = theme_value(themes, name, attribute, colors) {
+        return (value, "theme".to_string());
+    }
+    if let Some(value) = widget_default(widget, attribute) {
+        return (value.to_string(), "default".to_string());
+    }
+    ("unknown".to_string(), "unknown".to_string())
+}
+
+/// Effective window background for a theme.
+///
+/// Tries `windowBackground` first, then `colorBackground`, with or without
+/// the `android:` prefix. References are resolved against `colors`; an
+/// unresolvable reference falls through to the next key.
+pub fn background_color(
+    themes: &[Theme],
+    name: &str,
+    colors: &[(String, String)],
+) -> Option<String> {
+    for key in ["windowBackground", "colorBackground"] {
+        for candidate in [key.to_string(), format!("android:{key}")] {
+            if let Some(value) = theme_value(themes, name, &candidate, colors) {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+/// One-line summary of the preview attributes a theme chain covers.
+///
+/// The four canonical widget attributes (`textColor`, `textSize`,
+/// `background`, `padding`) are counted once each: resolved when the chain
+/// defines a non-empty value, defaulted otherwise.
+pub fn summary(themes: &[Theme], name: &str) -> String {
+    let chain = chain(themes, name);
+    let resolved = PREVIEW_ATTRIBUTES
+        .iter()
+        .filter(|attribute| {
+            chain.iter().any(|theme| {
+                theme
+                    .items
+                    .iter()
+                    .any(|(key, value)| bare_attribute(key) == **attribute && !value.trim().is_empty())
+            })
+        })
+        .count();
+    format!(
+        "{name}: {resolved} attribute(s) resolved, {} defaulted",
+        PREVIEW_ATTRIBUTES.len() - resolved
+    )
+}
+
+/// Attribute name without its `android:` namespace.
+fn bare_attribute(attribute: &str) -> &str {
+    let attribute = attribute.trim();
+    attribute.strip_prefix("android:").unwrap_or(attribute)
+}
+
+/// First usable value for `key` along the chain, references resolved.
+fn theme_value(
+    themes: &[Theme],
+    name: &str,
+    key: &str,
+    colors: &[(String, String)],
+) -> Option<String> {
+    let key = key.trim();
+    let bare = bare_attribute(key);
+    let mut candidates = vec![key.to_string()];
+    if bare == key {
+        candidates.push(format!("android:{key}"));
+    } else {
+        candidates.push(bare.to_string());
+    }
+    candidates
+        .iter()
+        .find_map(|candidate| resolve_value(themes, name, candidate, colors))
+}
+
+/// Resolve one theme item: `@color/name` through `colors`, literals as-is.
+///
+/// Other references (`@dimen/...`, `?attr/...`) cannot be resolved without
+/// their resource tables and return `None`; empty values do too.
+fn resolve_value(
+    themes: &[Theme],
+    name: &str,
+    key: &str,
+    colors: &[(String, String)],
+) -> Option<String> {
+    let value = item(themes, name, key)?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Some(color_name) = value.strip_prefix("@color/") {
+        colors
+            .iter()
+            .find(|(color, _)| color == color_name)
+            .map(|(_, hex)| hex.clone())
+    } else if value.starts_with('@') || value.starts_with('?') {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,6 +587,103 @@ mod tests {
         assert_eq!(
             themes[0].items,
             vec![("kept".to_string(), "#FFFFFF".to_string())]
+        );
+    }
+
+    #[test]
+    fn widget_defaults_cover_known_widgets() {
+        assert_eq!(widget_default("TextView", "textSize"), Some("14sp"));
+        assert_eq!(
+            widget_default("android.widget.Button", "android:textColor"),
+            Some("#FFFFFFFF")
+        );
+        assert_eq!(widget_default("ImageView", "padding"), Some("0dp"));
+        assert_eq!(widget_default("ImageView", "textColor"), None);
+        assert_eq!(widget_default("TextView", "hint"), None);
+        assert_eq!(widget_default("ProgressBar", "background"), None);
+    }
+
+    #[test]
+    fn full_resolution_prefers_theme_then_default() {
+        let themes = parse_themes(
+            r#"
+            <style name="Theme.App">
+                <item name="android:textColor">@color/ink</item>
+                <item name="background">#FF102030</item>
+            </style>
+            "#,
+        );
+        let colors = vec![("ink".to_string(), "#FF000000".to_string())];
+
+        assert_eq!(
+            resolve_full(&themes, "Theme.App", "TextView", "textColor", &colors),
+            ("#FF000000".to_string(), "theme".to_string())
+        );
+        // No theme item: the widget default is the source.
+        assert_eq!(
+            resolve_full(&themes, "Theme.App", "TextView", "textSize", &colors),
+            ("14sp".to_string(), "default".to_string())
+        );
+        // Neither theme nor widget knows the attribute.
+        assert_eq!(
+            resolve_full(&themes, "Theme.App", "Unknown", "textSize", &colors),
+            ("unknown".to_string(), "unknown".to_string())
+        );
+    }
+
+    #[test]
+    fn full_resolution_skips_unresolved_theme_reference() {
+        let themes =
+            parse_themes(r#"<style name="T"><item name="textColor">@color/missing</item></style>"#);
+        assert_eq!(
+            resolve_full(&themes, "T", "TextView", "textColor", &[]),
+            ("#FF000000".to_string(), "default".to_string())
+        );
+    }
+
+    #[test]
+    fn background_prefers_window_then_color() {
+        let themes = parse_themes(
+            r#"
+            <style name="T">
+                <item name="colorBackground">@color/paper</item>
+            </style>
+            <style name="T.Dark" parent="T">
+                <item name="android:windowBackground">#FF000000</item>
+            </style>
+            "#,
+        );
+        let colors = vec![("paper".to_string(), "#FFFFFFFF".to_string())];
+
+        assert_eq!(
+            background_color(&themes, "T", &colors),
+            Some("#FFFFFFFF".to_string())
+        );
+        assert_eq!(
+            background_color(&themes, "T.Dark", &colors),
+            Some("#FF000000".to_string())
+        );
+        assert_eq!(background_color(&themes, "Missing", &colors), None);
+    }
+
+    #[test]
+    fn summary_counts_resolved_and_defaulted() {
+        let themes = parse_themes(
+            r#"
+            <style name="Theme.App">
+                <item name="textColor">#FF000000</item>
+                <item name="textSize">16sp</item>
+                <item name="android:background">@color/bg</item>
+            </style>
+            "#,
+        );
+        assert_eq!(
+            summary(&themes, "Theme.App"),
+            "Theme.App: 3 attribute(s) resolved, 1 defaulted"
+        );
+        assert_eq!(
+            summary(&themes, "Ghost"),
+            "Ghost: 0 attribute(s) resolved, 4 defaulted"
         );
     }
 }

@@ -6,6 +6,10 @@
 //! runs Compose's real animation clock. `timeline` is a text approximation, and
 //! `parse` is a heuristic scan of source text rather than a compiler front end:
 //! it recognises the shapes we care about and ignores everything else.
+//!
+//! `runtime_frames` and `frame_at_eased` sample the model as a runtime
+//! approximation with the named easing applied; they still do not observe a
+//! running Compose animation.
 
 /// One point on an animation curve.
 pub struct Keyframe {
@@ -100,6 +104,110 @@ pub fn scrub(animation: &Animation, steps: u32) -> Vec<(u64, f32)> {
             (ms, value_at(animation, ms))
         })
         .collect()
+}
+
+/// Easing named by an `animationSpec`, as one of `linear`, `easeIn`,
+/// `easeOut` or `easeInOut`.
+///
+/// Compose keeps easing as an object in the source text, so this reads the
+/// text rather than the animation model. Both the standard Compose names
+/// (`FastOutSlowInEasing`, ...) and the explicit `easeIn`/`easeOut`/
+/// `easeInOut` spellings are recognised. Unknown, custom
+/// (`CubicBezierEasing`) or missing easings fall back to `linear`.
+pub fn easing_of(text: &str) -> String {
+    let Some(index) = word_index(text, "easing") else {
+        return "linear".to_string();
+    };
+    let rest = text[index + "easing".len()..].trim_start();
+    let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
+    let rest = rest.trim_start_matches(|ch| ch == '"' || ch == '\'');
+    let name: String = rest
+        .chars()
+        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+        .collect();
+    match name.to_ascii_lowercase().as_str() {
+        "easeineasing" | "easein" => "easeIn",
+        "easeouteasing" | "easeout" => "easeOut",
+        "easeinouteasing" | "easeinout" | "fastoutslowineasing" => "easeInOut",
+        "fastoutlinearineasing" => "easeOut",
+        "linearoutslowineasing" => "easeIn",
+        _ => "linear",
+    }
+    .to_string()
+}
+
+/// Value at `ms` after reshaping normalised progress with `easing`.
+///
+/// The eased progress is mapped back onto the keyframe curve, so easing
+/// changes when values are reached without changing the curve itself.
+pub fn frame_at_eased(animation: &Animation, ms: u64, easing: &str) -> f32 {
+    if animation.duration_ms == 0 {
+        return value_at(animation, ms);
+    }
+    let progress = (ms as f64 / animation.duration_ms as f64).clamp(0.0, 1.0) as f32;
+    let eased = eased_progress(progress, easing);
+    let time = (eased as f64 * animation.duration_ms as f64).round() as u64;
+    value_at(animation, time)
+}
+
+/// `count` runtime frames evenly spaced across the duration, endpoints
+/// included when `count > 1`.
+///
+/// `Animation` keeps no source spec, so frames follow the stored curve
+/// linearly; combine `easing_of` with `frame_at_eased` for an eased runtime
+/// view. `count == 1` samples the start and `count == 0` is empty.
+pub fn runtime_frames(animation: &Animation, count: u32) -> Vec<(u64, f32)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let divisor = (count - 1).max(1) as u128;
+    (0..count)
+        .map(|index| {
+            // u128 keeps `duration * index` from overflowing for huge durations.
+            let ms = if count == 1 {
+                0
+            } else {
+                (animation.duration_ms as u128 * index as u128 / divisor) as u64
+            };
+            (ms, value_at(animation, ms))
+        })
+        .collect()
+}
+
+/// Differences above 0.01 between `frames` and the linear keyframe curve.
+///
+/// Each entry names the frame time, the supplied runtime value and the
+/// linearly interpolated value, so a scrubber can show where the eased
+/// runtime departs from the plain source model.
+pub fn compare_simulated(animation: &Animation, frames: &[(u64, f32)]) -> Vec<String> {
+    let mut differences = Vec::new();
+    for &(ms, runtime) in frames {
+        let linear = value_at(animation, ms);
+        let delta = runtime - linear;
+        if delta.abs() > 0.01 {
+            differences.push(format!(
+                "{ms}ms: runtime {runtime:.3} vs linear {linear:.3} (diff {delta:+.3})"
+            ));
+        }
+    }
+    differences
+}
+
+/// Progress curve for one of the easing names produced by `easing_of`.
+fn eased_progress(t: f32, easing: &str) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    match easing.to_ascii_lowercase().as_str() {
+        "easein" => t * t,
+        "easeout" => 1.0 - (1.0 - t) * (1.0 - t),
+        "easeinout" => {
+            if t < 0.5 {
+                2.0 * t * t
+            } else {
+                1.0 - 2.0 * (1.0 - t) * (1.0 - t)
+            }
+        }
+        _ => t,
+    }
 }
 
 /// A one-line text bar of `width` cells, one per sample across the duration.
@@ -461,5 +569,91 @@ mod tests {
     fn parse_ignores_text_without_animations() {
         assert!(parse("").is_empty());
         assert!(parse("val x = 1\nfun f() = 2").is_empty());
+    }
+
+    #[test]
+    fn easing_of_reads_spec_text() {
+        assert_eq!(easing_of(""), "linear");
+        assert_eq!(easing_of("animationSpec = tween(300)"), "linear");
+        assert_eq!(
+            easing_of("animationSpec = tween(300, easing = LinearEasing)"),
+            "linear"
+        );
+        assert_eq!(
+            easing_of("animationSpec = tween(300, easing = FastOutSlowInEasing)"),
+            "easeInOut"
+        );
+        assert_eq!(
+            easing_of("animationSpec = tween(300, easing = FastOutLinearInEasing)"),
+            "easeOut"
+        );
+        assert_eq!(
+            easing_of("animationSpec = tween(300, easing = LinearOutSlowInEasing)"),
+            "easeIn"
+        );
+        assert_eq!(easing_of("easing = EaseInEasing"), "easeIn");
+        assert_eq!(easing_of("easing = \"easeOut\""), "easeOut");
+        assert_eq!(easing_of("easing = EaseInOut"), "easeInOut");
+        assert_eq!(
+            easing_of("easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)"),
+            "linear"
+        );
+    }
+
+    #[test]
+    fn parse_tween_with_easing_is_still_a_tween() {
+        let text = TWEEN.replace("tween(300)", "tween(300, easing = FastOutSlowInEasing)");
+        let animations = parse(&text);
+        assert_eq!(animations.len(), 1);
+        assert_eq!(animations[0].duration_ms, 300);
+        assert_eq!(easing_of(&text), "easeInOut");
+    }
+
+    #[test]
+    fn frame_at_eased_reshapes_progress() {
+        let animation = sample_animation();
+        assert_eq!(frame_at_eased(&animation, 50, "linear"), 0.5);
+        assert_eq!(frame_at_eased(&animation, 50, "easeIn"), 0.25);
+        assert_eq!(frame_at_eased(&animation, 50, "easeOut"), 0.75);
+        assert_eq!(frame_at_eased(&animation, 50, "easeInOut"), 0.5);
+        // Clamped at both ends.
+        assert_eq!(frame_at_eased(&animation, 0, "easeOut"), 0.0);
+        assert_eq!(frame_at_eased(&animation, 200, "easeIn"), 1.0);
+        // Unknown names behave like linear.
+        assert_eq!(frame_at_eased(&animation, 50, "bounce"), 0.5);
+    }
+
+    #[test]
+    fn runtime_frames_sample_count_and_endpoints() {
+        let animation = sample_animation();
+        let frames = runtime_frames(&animation, 5);
+        assert_eq!(frames.len(), 5);
+        assert_eq!(frames[0], (0, 0.0));
+        assert_eq!(frames[2], (50, 0.5));
+        assert_eq!(frames[4], (100, 1.0));
+        assert_eq!(runtime_frames(&animation, 1), vec![(0, 0.0)]);
+        assert!(runtime_frames(&animation, 0).is_empty());
+    }
+
+    #[test]
+    fn compare_simulated_flags_only_meaningful_differences() {
+        let animation = sample_animation();
+        let frames = vec![(0, 0.0), (50, 0.52), (100, 1.0)];
+        let differences = compare_simulated(&animation, &frames);
+        assert_eq!(differences.len(), 1);
+        assert!(differences[0].starts_with("50ms:"));
+        // Small deviations stay quiet.
+        assert!(compare_simulated(&animation, &[(50, 0.505)]).is_empty());
+    }
+
+    #[test]
+    fn eased_runtime_frames_differ_from_linear() {
+        let animation = sample_animation();
+        let frames: Vec<(u64, f32)> = runtime_frames(&animation, 5)
+            .into_iter()
+            .map(|(ms, _)| (ms, frame_at_eased(&animation, ms, "easeIn")))
+            .collect();
+        let differences = compare_simulated(&animation, &frames);
+        assert_eq!(differences.len(), 3);
     }
 }

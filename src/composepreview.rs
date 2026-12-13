@@ -8,6 +8,11 @@
 //! There is no renderer here yet. Nothing inflates the composable, measures it
 //! or draws pixels; [`render_plan`] describes what a future render job would
 //! have to do and is the only output a preview surface can consume today.
+//!
+//! [`pipeline`] makes the missing host stages explicit instead of pretending a
+//! preview can be drawn: compiling the composable needs an external Kotlin
+//! compiler and drawing it needs the Compose runtime, so [`can_render`] stays
+//! `false` until those stages exist.
 
 /// One parsed `@Preview` annotation.
 ///
@@ -151,6 +156,90 @@ pub fn render_plan(target: &PreviewTarget) -> String {
         target.line,
         annotation_text(&target.annotation)
     )
+}
+
+/// State of one stage of the host preview pipeline.
+///
+/// `BlockedExternal` means the stage itself is not implemented here and needs
+/// a tool outside this project; `Missing` means an input the stage needs could
+/// not be found in the project files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepState {
+    /// The stage can run with the information available.
+    Ready,
+    /// The stage cannot run until an external tool exists.
+    BlockedExternal(String),
+    /// The stage lacks an input it expected to find.
+    Missing(String),
+}
+
+/// The host pipeline for one preview target, in execution order.
+///
+/// `project_files` is `(path, source text)` for every file the caller wants to
+/// search. Annotation parsing always succeeds because the target already
+/// carries a parsed annotation. Composable resolution succeeds only when the
+/// target function is declared in one of the files. Compilation and rendering
+/// are honestly reported as blocked: this project has no Kotlin compiler and
+/// no Compose runtime on the host.
+pub fn pipeline(
+    target: &PreviewTarget,
+    project_files: &[(String, String)],
+) -> Vec<(String, StepState)> {
+    let resolved = project_files
+        .iter()
+        .any(|(_, text)| declares_function(text, &target.function));
+
+    vec![
+        ("parse annotations".to_string(), StepState::Ready),
+        (
+            "resolve composables".to_string(),
+            if resolved {
+                StepState::Ready
+            } else {
+                StepState::Missing(format!("composable {}", target.function))
+            },
+        ),
+        (
+            "compile to class".to_string(),
+            StepState::BlockedExternal("kotlin compiler".to_string()),
+        ),
+        (
+            "render".to_string(),
+            StepState::BlockedExternal("compose runtime".to_string()),
+        ),
+    ]
+}
+
+/// Whether every pipeline stage for `target` is ready.
+///
+/// Always `false` today: the compile and render stages are blocked. This is
+/// the guard a preview surface must check before claiming it can draw.
+pub fn can_render(target: &PreviewTarget, project_files: &[(String, String)]) -> bool {
+    pipeline(target, project_files)
+        .iter()
+        .all(|(_, state)| matches!(state, StepState::Ready))
+}
+
+/// One line describing a preview target: function, surface, mode and source.
+///
+/// The format is stable: `MainScreen (360x640, normal) from app/src/Main.kt:12`.
+pub fn summary(target: &PreviewTarget) -> String {
+    let (width, height) = device_spec(&target.annotation);
+    format!(
+        "{} ({}x{}, {}) from {}:{}",
+        target.function,
+        width,
+        height,
+        ui_mode(&target.annotation),
+        target.path,
+        target.line
+    )
+}
+
+/// Whether `text` declares a function named `function`.
+fn declares_function(text: &str, function: &str) -> bool {
+    text.lines()
+        .any(|line| function_name(line).as_deref() == Some(function))
 }
 
 /// The preview surface size in dp.
@@ -510,6 +599,99 @@ fun NotComposable() {
         assert_eq!(
             plan,
             "render MainScreen (360x640) from app/src/Main.kt:12 [@Preview(showBackground = true)]"
+        );
+    }
+
+    fn sample_target() -> PreviewTarget {
+        PreviewTarget {
+            function: "MainScreen".to_string(),
+            path: "app/src/Main.kt".to_string(),
+            line: 12,
+            annotation: parse_annotation("@Preview(showBackground = true)").unwrap(),
+        }
+    }
+
+    fn project_with_main_screen() -> Vec<(String, String)> {
+        vec![(
+            "app/src/Main.kt".to_string(),
+            "@Composable\nfun MainScreen() {\n}\n".to_string(),
+        )]
+    }
+
+    #[test]
+    fn pipeline_reports_all_four_steps_in_order() {
+        let steps = pipeline(&sample_target(), &project_with_main_screen());
+        assert_eq!(steps.len(), 4);
+        assert_eq!(
+            steps[0],
+            ("parse annotations".to_string(), StepState::Ready)
+        );
+        assert_eq!(
+            steps[1],
+            ("resolve composables".to_string(), StepState::Ready)
+        );
+        assert_eq!(
+            steps[2],
+            (
+                "compile to class".to_string(),
+                StepState::BlockedExternal("kotlin compiler".to_string())
+            )
+        );
+        assert_eq!(
+            steps[3],
+            (
+                "render".to_string(),
+                StepState::BlockedExternal("compose runtime".to_string())
+            )
+        );
+    }
+
+    #[test]
+    fn pipeline_marks_unresolved_composable_missing() {
+        let steps = pipeline(&sample_target(), &[]);
+        assert_eq!(
+            steps[0],
+            ("parse annotations".to_string(), StepState::Ready)
+        );
+        assert!(
+            matches!(&steps[1].1, StepState::Missing(name) if name.contains("MainScreen")),
+            "unexpected resolve state: {:?}",
+            steps[1].1
+        );
+        assert!(matches!(&steps[2].1, StepState::BlockedExternal(_)));
+        assert!(matches!(&steps[3].1, StepState::BlockedExternal(_)));
+    }
+
+    #[test]
+    fn pipeline_does_not_resolve_a_different_function() {
+        let files = vec![(
+            "Other.kt".to_string(),
+            "@Composable\nfun DetailScreen() {}\n".to_string(),
+        )];
+        let steps = pipeline(&sample_target(), &files);
+        assert!(matches!(&steps[1].1, StepState::Missing(_)));
+    }
+
+    #[test]
+    fn can_render_is_false_while_compile_and_render_are_blocked() {
+        assert!(!can_render(&sample_target(), &project_with_main_screen()));
+        assert!(!can_render(&sample_target(), &[]));
+    }
+
+    #[test]
+    fn summary_names_function_surface_mode_and_source() {
+        let annotation =
+            parse_annotation(r#"@Preview(uiMode = "night", widthDp = 320, heightDp = 480)"#)
+                .unwrap();
+        let target = PreviewTarget {
+            function: "MainScreen".to_string(),
+            path: "app/src/Main.kt".to_string(),
+            line: 12,
+            annotation,
+        };
+        assert_eq!(
+            summary(&target),
+            "MainScreen (320x480, night) from app/src/Main.kt:12"
         );
     }
 }
