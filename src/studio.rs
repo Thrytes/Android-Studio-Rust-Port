@@ -1343,8 +1343,87 @@ fn forget_open_files(project: &Path) {
     write_settings(&value);
 }
 
-fn saved_last_file(project: &Path) -> Option<PathBuf> {
-    let map = load_settings();
+/// Tool-window layout restored together with a project's tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SavedLayout {
+    /// Project or Android view of the project tree.
+    pub project_view: ProjectView,
+    /// Whether the Build tool window was open.
+    pub show_build: bool,
+}
+
+impl ProjectView {
+    /// Stable name used in the workspace settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            ProjectView::Project => "project",
+            ProjectView::Android => "android",
+        }
+    }
+
+    /// Parse a saved name; unknown names fall back to the filesystem view.
+    pub fn from_name(name: &str) -> ProjectView {
+        match name {
+            "android" => ProjectView::Android,
+            _ => ProjectView::Project,
+        }
+    }
+}
+
+/// JSON entry for one project's layout.
+fn layout_entry(project_view: ProjectView, show_build: bool) -> serde_json::Value {
+    serde_json::json!({
+        "project_view": project_view.name(),
+        "show_build": show_build,
+    })
+}
+
+/// Read one project's layout entry, tolerating older or partial files.
+fn layout_from(value: &serde_json::Value) -> Option<SavedLayout> {
+    let entry = value.as_object()?;
+    let project_view = entry
+        .get("project_view")
+        .and_then(|v| v.as_str())
+        .map(ProjectView::from_name)
+        .unwrap_or_default();
+    let show_build = entry
+        .get("show_build")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    Some(SavedLayout {
+        project_view,
+        show_build,
+    })
+}
+
+/// Persist this project's tool-window layout for the next launch.
+fn remember_project_layout(project: &Path, layout: SavedLayout) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    let mut layouts: HashMap<String, serde_json::Value> = HashMap::new();
+    if let Some(map) = value.get("layout").and_then(|v| v.as_object()).cloned() {
+        for (key, entry) in map {
+            layouts.insert(key, entry);
+        }
+    }
+    layouts.insert(
+        project.display().to_string(),
+        layout_entry(layout.project_view, layout.show_build),
+    );
+    value["layout"] = serde_json::json!(layouts);
+    write_settings(&value);
+}
+
+/// Layout saved for this project in an earlier session.
+fn saved_layout(project: &Path) -> Option<SavedLayout> {
+    let text = fs::read_to_string(settings_path()?).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    layout_from(value.get("layout")?.get(project.display().to_string())?)
+}
+
+fn saved_last_file(project: &Path) -> Option<PathBuf> {    let map = load_settings();
     let entry = map.get(&project.display().to_string())?;
     let path = PathBuf::from(entry);
     if path.is_file() {
@@ -3701,6 +3780,11 @@ impl Studio {
             if let Some(active) = saved_last_file(dir) {
                 self.open_tab(&active);
             }
+            // Tool-window layout comes last so opening tabs cannot override it.
+            if let Some(layout) = saved_layout(dir) {
+                self.project_view = layout.project_view;
+                self.show_build = layout.show_build;
+            }
         }
     }
 
@@ -3819,6 +3903,7 @@ impl Studio {
     }
 
     fn remember_tabs(&self) {
+        self.remember_layout();
         let Some(project) = self.project.clone() else {
             return;
         };
@@ -3828,6 +3913,22 @@ impl Studio {
         } else {
             // All tabs closed; do not restore them on the next launch.
             forget_open_files(&project);
+        }
+    }
+
+    /// Persist the tool-window layout with the project's tabs.
+    fn remember_layout(&self) {
+        if !self.restore_session {
+            return;
+        }
+        if let Some(project) = self.project.clone() {
+            remember_project_layout(
+                &project,
+                SavedLayout {
+                    project_view: self.project_view,
+                    show_build: self.show_build,
+                },
+            );
         }
     }
 
@@ -4627,6 +4728,8 @@ impl Studio {
 
     /// Close the current project and return to the Welcome screen.
     pub fn close_project(&mut self) {
+        // Save the layout of the project being left before clearing it.
+        self.remember_layout();
         self.project = None;
         self.tree.clear();
         self.tabs.clear();
@@ -12179,6 +12282,35 @@ val url = \"https://example.com/XXX\"
         assert_eq!(studio.keymap.bindings, crate::keymap::default_keymap().bindings);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn saved_layout_round_trips_and_defaults() {
+        let android = layout_entry(ProjectView::Android, true);
+        assert_eq!(
+            layout_from(&android),
+            Some(SavedLayout {
+                project_view: ProjectView::Android,
+                show_build: true,
+            })
+        );
+
+        // An unknown future view name falls back to the filesystem tree.
+        let unknown = serde_json::json!({ "project_view": "future", "show_build": false });
+        assert_eq!(
+            layout_from(&unknown),
+            Some(SavedLayout {
+                project_view: ProjectView::Project,
+                show_build: false,
+            })
+        );
+        // A partial entry keeps defaults instead of failing.
+        assert_eq!(layout_from(&serde_json::json!({})), Some(SavedLayout::default()));
+        assert_eq!(layout_from(&serde_json::json!("text")), None);
+
+        for view in [ProjectView::Project, ProjectView::Android] {
+            assert_eq!(ProjectView::from_name(view.name()), view);
+        }
     }
 
     #[test]
