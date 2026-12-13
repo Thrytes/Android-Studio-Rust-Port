@@ -860,3 +860,5 @@ pub mod breadcrumbs;
 pub mod javafmt;
 pub mod usagescope;
 pub mod drawablepreview;
+pub mod marginside;
+pub mod viewid;

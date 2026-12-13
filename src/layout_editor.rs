@@ -171,6 +171,55 @@ fn nearest_by_start(old: &ElementRef, next: &[ElementRef]) -> Option<usize> {
     best.map(|(_, _, index)| index)
 }
 
+/// One selection shared between the component tree and the XML editor.
+///
+/// `selection_index` is the tree row and `xml_offset` is the start offset of
+/// the same element in the document, so focusing either view can focus the
+/// other without re-parsing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sync {
+    pub selection_index: usize,
+    pub xml_offset: usize,
+}
+
+/// XML start offset for a tree row, or `None` when the row is out of range.
+pub fn tree_to_xml(elements: &[ElementRef], selected: usize) -> Option<usize> {
+    elements.get(selected).map(|element| element.start)
+}
+
+/// Tree row containing `offset`, or `None` when no element spans it.
+///
+/// Ranges are half-open `[start, end)` and nested elements overlap, so the
+/// innermost element wins: the one with the greatest start, then the smallest
+/// span. A caret inside a child therefore focuses the child row, not its
+/// ancestor, and an offset in the whitespace between siblings belongs to the
+/// surrounding layout.
+pub fn xml_to_tree(elements: &[ElementRef], offset: usize) -> Option<usize> {
+    let mut best: Option<(usize, usize, usize)> = None; // (start, span, index)
+    for (index, element) in elements.iter().enumerate() {
+        if element.start > offset || offset >= element.end {
+            continue;
+        }
+        let candidate = (element.start, element.end - element.start, index);
+        let better = match best {
+            None => true,
+            Some((start, span, _)) => {
+                candidate.0 > start || (candidate.0 == start && candidate.1 < span)
+            }
+        };
+        if better {
+            best = Some(candidate);
+        }
+    }
+    best.map(|(_, _, index)| index)
+}
+
+/// True when selecting `index` in the tree and reading its XML offset back
+/// lands on the same row.
+pub fn round_trip(elements: &[ElementRef], index: usize) -> bool {
+    tree_to_xml(elements, index).and_then(|offset| xml_to_tree(elements, offset)) == Some(index)
+}
+
 /// One element's rectangle on the design canvas, in dp.
 ///
 /// `element` is the element's start offset, so a placement stays tied to the
@@ -631,5 +680,66 @@ mod tests {
         let placed = drag(&placement(start, 4.0, 4.0, 40.0, 20.0), 6.0, -10.0);
         let xml = persist_xml(LAYOUT, start, &placed).unwrap();
         assert_eq!(load(&xml, start), Some(placed));
+    }
+
+    // --- bidirectional tree <-> XML sync -----------------------------------
+
+    /// Nested rows: the layouts wrap the button and the text view.
+    fn nested_elements() -> Vec<ElementRef> {
+        vec![
+            element("LinearLayout", Some("root"), 0, 200),
+            element("LinearLayout", Some("inner"), 20, 120),
+            element("Button", Some("ok"), 40, 70),
+            element("TextView", None, 140, 170),
+        ]
+    }
+
+    #[test]
+    fn sync_pairs_a_tree_row_with_its_xml_offset() {
+        let sync = Sync {
+            selection_index: 2,
+            xml_offset: 40,
+        };
+        assert_eq!(sync.selection_index, 2);
+        assert_eq!(sync.xml_offset, 40);
+        // Copyable, so both views can keep their own value.
+        let other = sync;
+        assert_eq!(other, sync);
+    }
+
+    #[test]
+    fn tree_to_xml_returns_the_row_start() {
+        let elements = nested_elements();
+        assert_eq!(tree_to_xml(&elements, 0), Some(0));
+        assert_eq!(tree_to_xml(&elements, 2), Some(40));
+        assert_eq!(tree_to_xml(&elements, elements.len()), None);
+    }
+
+    #[test]
+    fn xml_to_tree_finds_the_innermost_row() {
+        let elements = nested_elements();
+        assert_eq!(xml_to_tree(&elements, 0), Some(0)); // inside the root only
+        assert_eq!(xml_to_tree(&elements, 30), Some(1)); // inside the inner layout
+        assert_eq!(xml_to_tree(&elements, 45), Some(2)); // inside the button
+        assert_eq!(xml_to_tree(&elements, 150), Some(3)); // inside the text view
+    }
+
+    #[test]
+    fn xml_to_tree_respects_half_open_ranges() {
+        let elements = nested_elements();
+        // The button ends at 70; 70 belongs to the surrounding layout again.
+        assert_eq!(xml_to_tree(&elements, 70), Some(1));
+        assert_eq!(xml_to_tree(&elements, 199), Some(0));
+        assert_eq!(xml_to_tree(&elements, 200), None); // end of the root
+        assert_eq!(xml_to_tree(&elements, 500), None);
+    }
+
+    #[test]
+    fn round_trip_holds_for_every_nested_row() {
+        let elements = nested_elements();
+        for index in 0..elements.len() {
+            assert!(round_trip(&elements, index), "row {index} did not round-trip");
+        }
+        assert!(!round_trip(&elements, elements.len()));
     }
 }

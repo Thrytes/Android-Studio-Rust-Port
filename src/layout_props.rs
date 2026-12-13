@@ -11,6 +11,26 @@ pub struct Property {
     pub label: &'static str,
 }
 
+/// Type of an attribute value in the properties panel.
+///
+/// The panel uses it to pick the right editor widget, to validate what the
+/// user typed and to narrow resource references down to the ones that fit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValueType {
+    /// A size such as `12dp` or `@dimen/padding`.
+    Dimension,
+    /// A color such as `#336699` or `@color/brand`.
+    Color,
+    /// A resource reference such as `@+id/title`.
+    Reference,
+    /// Free-form text, possibly a `@string/...` reference.
+    Text,
+    /// One of a fixed set of values.
+    Enum(Vec<String>),
+    /// `true` or `false`.
+    Bool,
+}
+
 /// Local part of a namespaced XML name: `android.widget.TextView` -> `TextView`.
 ///
 /// Android tags carry their namespace either with a colon (`android:TextView`)
@@ -67,6 +87,42 @@ pub fn editable_for(tag: &str) -> Vec<Property> {
         _ => {}
     }
     properties
+}
+
+/// Typed attributes the inspector offers for `tag`.
+///
+/// The shared rows (id, size, padding, margin, text color and visibility) are
+/// present for every view; text views add `android:text` and `LinearLayout`
+/// adds `android:orientation`, matching [`editable_for`]. The tag is compared
+/// by its local name, case-sensitively.
+pub fn typed_for(tag: &str) -> Vec<(String, ValueType)> {
+    let mut typed = vec![
+        ("android:id".to_string(), ValueType::Reference),
+        ("android:layout_width".to_string(), ValueType::Dimension),
+        ("android:layout_height".to_string(), ValueType::Dimension),
+        ("android:padding".to_string(), ValueType::Dimension),
+        ("android:layout_margin".to_string(), ValueType::Dimension),
+        ("android:textColor".to_string(), ValueType::Color),
+        (
+            "android:visibility".to_string(),
+            ValueType::Enum(vec![
+                "visible".to_string(),
+                "invisible".to_string(),
+                "gone".to_string(),
+            ]),
+        ),
+    ];
+    match local_name(tag) {
+        "TextView" | "Button" | "EditText" => {
+            typed.push(("android:text".to_string(), ValueType::Text))
+        }
+        "LinearLayout" => typed.push((
+            "android:orientation".to_string(),
+            ValueType::Enum(vec!["vertical".to_string(), "horizontal".to_string()]),
+        )),
+        _ => {}
+    }
+    typed
 }
 
 /// Human-readable form of an attribute value.
@@ -142,6 +198,136 @@ pub fn validate(name: &str, value: &str) -> Result<(), String> {
         }
         // `text` and anything unknown: no restriction.
         _ => Ok(()),
+    }
+}
+
+/// Check `value` against the declared [`ValueType`] of an attribute.
+///
+/// Dimensions accept the same shapes as [`validate`] (digits with an optional
+/// `dp`/`dip`/`px`/`sp` suffix), the `wrap_content`/`match_parent` keywords for
+/// sizes and `@dimen/...` references. Colors accept `#RGB`, `#ARGB`,
+/// `#RRGGBB`, `#AARRGGBB` and `@color/...` references. Enum values must be one
+/// of the listed options, booleans are exactly `true` or `false`, text is free
+/// form and references must look like `@type/name` (ids keep the
+/// bare-identifier form [`validate`] allows).
+pub fn validate_typed(name: &str, value: &str, ty: &ValueType) -> Result<(), String> {
+    match ty {
+        ValueType::Text => Ok(()),
+        ValueType::Bool => {
+            if matches!(value, "true" | "false") {
+                Ok(())
+            } else {
+                Err(format!("boolean must be true or false, got {value:?}"))
+            }
+        }
+        ValueType::Enum(options) => {
+            if options.iter().any(|option| option == value) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "value must be one of {}, got {value:?}",
+                    options.join(", ")
+                ))
+            }
+        }
+        ValueType::Dimension => {
+            if matches!(local_name(name), "layout_width" | "layout_height")
+                && matches!(value, "wrap_content" | "match_parent" | "fill_parent")
+            {
+                return Ok(());
+            }
+            if is_valid_padding(value) || is_resource_reference(value, "dimen") {
+                Ok(())
+            } else {
+                Err(format!(
+                    "dimension must be a non-negative number with an optional dp, dip, px or sp suffix or a @dimen/ reference, got {value:?}"
+                ))
+            }
+        }
+        ValueType::Color => {
+            if is_valid_color(value) || is_resource_reference(value, "color") {
+                Ok(())
+            } else {
+                Err(format!(
+                    "color must be #RGB, #ARGB, #RRGGBB, #AARRGGBB or a @color/ reference, got {value:?}"
+                ))
+            }
+        }
+        ValueType::Reference => {
+            if local_name(name) == "id" {
+                validate(name, value)
+            } else if is_any_reference(value) {
+                Ok(())
+            } else {
+                Err(format!("reference must look like @type/name, got {value:?}"))
+            }
+        }
+    }
+}
+
+/// Resource references from `available` that fit `ty`, keeping their order.
+///
+/// Colors are offered `@color/...` entries and dimensions `@dimen/...`;
+/// references accept any `@...` entry and text accepts `@string/...`. Enum and
+/// boolean attributes have no resource choices.
+pub fn resource_choices(ty: &ValueType, available: &[String]) -> Vec<String> {
+    let prefix = match ty {
+        ValueType::Color => "@color/",
+        ValueType::Dimension => "@dimen/",
+        ValueType::Reference => "@",
+        ValueType::Text => "@string/",
+        ValueType::Enum(_) | ValueType::Bool => return Vec::new(),
+    };
+    available
+        .iter()
+        .filter(|value| value.starts_with(prefix))
+        .cloned()
+        .collect()
+}
+
+/// The edit to undo, counted from the newest entry.
+///
+/// `history` records applied source changes in order as `(before, after)`
+/// pairs; `index` is `0` for the most recent change, `1` for the one before it
+/// and so on. Returns the pair to revert, or `None` once `index` is past the
+/// oldest entry.
+pub fn undo_edit(history: &[(String, String)], index: usize) -> Option<(String, String)> {
+    // Count from the end without `len() - index`, which would underflow for
+    // an out-of-range index.
+    let position = history.len().checked_sub(index)?.checked_sub(1)?;
+    history.get(position).cloned()
+}
+
+/// Whether `value` is `#` followed by 3, 4, 6 or 8 hex digits.
+fn is_valid_color(value: &str) -> bool {
+    let Some(digits) = value.strip_prefix('#') else {
+        return false;
+    };
+    matches!(digits.len(), 3 | 4 | 6 | 8) && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Whether `value` references a resource of `kind`: `@color/x` or
+/// `@android:color/x`.
+fn is_resource_reference(value: &str, kind: &str) -> bool {
+    let Some(rest) = value.strip_prefix('@') else {
+        return false;
+    };
+    let rest = rest.strip_prefix("android:").unwrap_or(rest);
+    match rest.strip_prefix(kind) {
+        Some(name) => name.starts_with('/') && name.len() > 1,
+        None => false,
+    }
+}
+
+/// Whether `value` looks like any `@type/name` resource reference.
+fn is_any_reference(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix('@') else {
+        return false;
+    };
+    let rest = rest.strip_prefix('+').unwrap_or(rest);
+    match rest.split_once('/') {
+        Some((kind, name)) => !kind.is_empty() && !name.is_empty(),
+        None => false,
     }
 }
 
@@ -345,5 +531,209 @@ mod tests {
             to_source("android:orientation", "Horizontal"),
             "android:orientation=\"horizontal\""
         );
+    }
+
+    fn ty_of(tag: &str, name: &str) -> Option<ValueType> {
+        typed_for(tag)
+            .into_iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, ty)| ty)
+    }
+
+    #[test]
+    fn typed_for_assigns_a_type_per_attribute() {
+        assert_eq!(ty_of("View", "android:id"), Some(ValueType::Reference));
+        assert_eq!(
+            ty_of("View", "android:layout_width"),
+            Some(ValueType::Dimension)
+        );
+        assert_eq!(
+            ty_of("View", "android:padding"),
+            Some(ValueType::Dimension)
+        );
+        assert_eq!(ty_of("View", "android:textColor"), Some(ValueType::Color));
+        assert_eq!(
+            ty_of("View", "android:visibility"),
+            Some(ValueType::Enum(vec![
+                "visible".to_string(),
+                "invisible".to_string(),
+                "gone".to_string()
+            ]))
+        );
+        assert_eq!(ty_of("TextView", "android:text"), Some(ValueType::Text));
+        assert_eq!(
+            ty_of("android.widget.LinearLayout", "android:orientation"),
+            Some(ValueType::Enum(vec![
+                "vertical".to_string(),
+                "horizontal".to_string()
+            ]))
+        );
+        // Tag-specific rows stay tag-specific.
+        assert_eq!(ty_of("View", "android:orientation"), None);
+        assert_eq!(ty_of("ImageView", "android:text"), None);
+    }
+
+    #[test]
+    fn validate_typed_dimensions() {
+        for value in ["12dp", "0", "16dip", "24px", "12sp", "@dimen/gutter"] {
+            assert_eq!(
+                validate_typed("android:padding", value, &ValueType::Dimension),
+                Ok(()),
+                "{value}"
+            );
+        }
+        for value in ["", "-1dp", "dp", "8pt", "8.5dp", "wide", "@color/red"] {
+            assert!(
+                validate_typed("android:padding", value, &ValueType::Dimension).is_err(),
+                "{value}"
+            );
+        }
+        assert_eq!(
+            validate_typed("android:layout_width", "match_parent", &ValueType::Dimension),
+            Ok(())
+        );
+        assert_eq!(
+            validate_typed("android:layout_height", "wrap_content", &ValueType::Dimension),
+            Ok(())
+        );
+        assert!(validate_typed(
+            "android:layout_width",
+            "wide",
+            &ValueType::Dimension
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn validate_typed_colors() {
+        for value in ["#fff", "#8fff", "#336699", "#80336699", "@color/brand"] {
+            assert_eq!(
+                validate_typed("android:textColor", value, &ValueType::Color),
+                Ok(()),
+                "{value}"
+            );
+        }
+        for value in [
+            "",
+            "fff",
+            "#ff",
+            "#ggg",
+            "#12345",
+            "@dimen/not-a-color",
+            "red",
+        ] {
+            assert!(
+                validate_typed("android:textColor", value, &ValueType::Color).is_err(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_typed_enums_and_bools() {
+        let orientation = ValueType::Enum(vec![
+            "vertical".to_string(),
+            "horizontal".to_string(),
+        ]);
+        assert_eq!(
+            validate_typed("android:orientation", "vertical", &orientation),
+            Ok(())
+        );
+        assert!(validate_typed("android:orientation", "diagonal", &orientation).is_err());
+        // Enum membership is exact: the panel offers the canonical values.
+        assert!(validate_typed("android:orientation", "VERTICAL", &orientation).is_err());
+
+        for value in ["true", "false"] {
+            assert_eq!(
+                validate_typed("android:checked", value, &ValueType::Bool),
+                Ok(()),
+                "{value}"
+            );
+        }
+        for value in ["", "yes", "TRUE", "1"] {
+            assert!(
+                validate_typed("android:checked", value, &ValueType::Bool).is_err(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_typed_references() {
+        for value in ["@+id/title", "@id/title", "title_2"] {
+            assert_eq!(
+                validate_typed("android:id", value, &ValueType::Reference),
+                Ok(()),
+                "{value}"
+            );
+        }
+        assert!(validate_typed("android:id", "2bad", &ValueType::Reference).is_err());
+        assert_eq!(
+            validate_typed("android:background", "@drawable/bg", &ValueType::Reference),
+            Ok(())
+        );
+        for value in ["drawable", "@drawable/", "@"] {
+            assert!(
+                validate_typed("android:background", value, &ValueType::Reference).is_err(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_typed_text_is_free_form() {
+        assert_eq!(
+            validate_typed("android:text", "anything at all", &ValueType::Text),
+            Ok(())
+        );
+        assert_eq!(validate_typed("android:text", "", &ValueType::Text), Ok(()));
+    }
+
+    #[test]
+    fn resource_choices_filter_by_type_prefix() {
+        let available = vec![
+            "@color/red".to_string(),
+            "@dimen/gutter".to_string(),
+            "@string/greeting".to_string(),
+            "@color/brand".to_string(),
+            "plain".to_string(),
+        ];
+        assert_eq!(
+            resource_choices(&ValueType::Color, &available),
+            vec!["@color/red".to_string(), "@color/brand".to_string()]
+        );
+        assert_eq!(
+            resource_choices(&ValueType::Dimension, &available),
+            vec!["@dimen/gutter".to_string()]
+        );
+        assert_eq!(
+            resource_choices(&ValueType::Text, &available),
+            vec!["@string/greeting".to_string()]
+        );
+        assert_eq!(
+            resource_choices(&ValueType::Reference, &available),
+            available[..4].to_vec()
+        );
+        assert!(resource_choices(&ValueType::Bool, &available).is_empty());
+        assert!(resource_choices(&ValueType::Enum(vec!["x".to_string()]), &available).is_empty());
+        assert!(resource_choices(&ValueType::Color, &[]).is_empty());
+    }
+
+    #[test]
+    fn undo_edit_counts_from_the_newest_entry() {
+        let history = vec![
+            ("8dp".to_string(), "12dp".to_string()),
+            ("12dp".to_string(), "16dp".to_string()),
+        ];
+        assert_eq!(
+            undo_edit(&history, 0),
+            Some(("12dp".to_string(), "16dp".to_string()))
+        );
+        assert_eq!(
+            undo_edit(&history, 1),
+            Some(("8dp".to_string(), "12dp".to_string()))
+        );
+        assert_eq!(undo_edit(&history, 2), None);
+        assert_eq!(undo_edit(&[], 0), None);
     }
 }
