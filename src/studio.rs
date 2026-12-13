@@ -1896,6 +1896,9 @@ pub struct Studio {
     pub gradle_tasks_open: bool,
     pub gradle_tasks_query: String,
     gradle_tasks_rx: Option<Receiver<Result<Vec<crate::gradletasks::GradleTask>, String>>>,
+    /// Generic Gradle task run: any task, streamed into the banner, and it
+    /// never deploys an APK.
+    gradle_run_rx: Option<Receiver<Result<String, String>>>,
     /// VCS panel.
     pub git_files: Vec<crate::gitparse::GitFile>,
     pub git_error: Option<String>,
@@ -2305,6 +2308,7 @@ impl Studio {
             gradle_tasks_open: false,
             gradle_tasks_query: String::new(),
             gradle_tasks_rx: None,
+            gradle_run_rx: None,
             git_files: Vec::new(),
             git_error: None,
             git_rx: None,
@@ -3347,6 +3351,27 @@ impl Studio {
             .map(|doc| (doc.path.display().to_string(), doc.text.clone(), doc.dirty()))
             .collect();
         let results = crate::renamesites::rename_buffers(&buffers, &symbol, new_name);
+        // Refuse BEFORE touching any buffer: a lexical rename across files the
+        // user never sees would rewrite unrelated same-named symbols and be
+        // unrecoverable. No edit happens when this returns Err.
+        let unopened: Vec<String> = self
+            .project_source_files()
+            .into_iter()
+            .filter(|(path, _)| {
+                !self
+                    .tabs
+                    .iter()
+                    .any(|doc| doc.path.display().to_string() == *path)
+            })
+            .filter(|(_, text)| crate::renamesites::rename_in_text(text, &symbol, &symbol).1 > 0)
+            .map(|(path, _)| path)
+            .collect();
+        if !unopened.is_empty() {
+            return Err(format!(
+                "{symbol} is also used in {} unopened file(s); open them or use the language server for a safe project-wide rename.",
+                unopened.len()
+            ));
+        }
         let mut changed_paths = Vec::new();
         for result in &results {
             if result.replaced == 0 {
@@ -3368,31 +3393,12 @@ impl Studio {
             doc.record_command(&old, before, after);
             changed_paths.push(doc.path.clone());
         }
-        // Unopened project files are renamed on disk, like a workspace edit.
-        let mut disk_changed = 0;
-        for (path, text) in self.project_source_files() {
-            if self
-                .tabs
-                .iter()
-                .any(|doc| doc.path.display().to_string() == path)
-            {
-                continue;
-            }
-            let (new_text, count) = crate::renamesites::rename_in_text(&text, &symbol, new_name);
-            if count == 0 {
-                continue;
-            }
-            let path = PathBuf::from(path);
-            write_atomically(&path, new_text.as_bytes())
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            disk_changed += 1;
-        }
         for path in changed_paths {
             self.lsp_did_change(&path);
         }
         let (files_changed, replacements) = crate::renamesites::summary(&results);
         self.banner = Some(Banner::Info(format!(
-            "Renamed {symbol} -> {new_name}: {replacements} in {files_changed} open buffer(s), {disk_changed} file(s) on disk."
+            "Renamed {symbol} -> {new_name}: {replacements} in {files_changed} open buffer(s); undo restores each."
         )));
         self.rename_open = false;
         Ok(())
@@ -4122,6 +4128,20 @@ impl Studio {
             Some(Err(TryRecvError::Disconnected)) => self.gradle_tasks_rx = None,
             _ => {}
         }
+        // Generic Gradle task result: report it, never deploy.
+        let gradle_run = self.gradle_run_rx.as_ref().map(|rx| rx.try_recv());
+        match gradle_run {
+            Some(Ok(Ok(message))) => {
+                self.banner = Some(Banner::Info(message));
+                self.gradle_run_rx = None;
+            }
+            Some(Ok(Err(message))) => {
+                self.banner = Some(Banner::Error(message));
+                self.gradle_run_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.gradle_run_rx = None,
+            _ => {}
+        }
         let git = self.git_rx.as_ref().map(|rx| rx.try_recv());
         match git {
             Some(Ok(Ok(files))) => {
@@ -4398,10 +4418,14 @@ impl Studio {
                         .iter()
                         .any(|d| d.serial == *selected && d.state == "device")
                     {
-                        self.selected_device = None;
+                        // Keep the explicit selection: a refresh must never
+                        // retarget deployment. device_target() refuses the
+                        // stale serial, so the user reselects on purpose.
+                        self.device_error = Some(format!(
+                            "{selected} is disconnected; select a device explicitly"
+                        ));
                     }
-                }
-                if self.selected_device.is_none() {
+                } else {
                     self.selected_device = devices
                         .iter()
                         .find(|d| d.state == "device")
@@ -5182,10 +5206,10 @@ impl Studio {
             .tree
             .iter()
             .filter(|node| !node.is_dir)
-            .take(2000)
+            .take(200_000)
             .filter_map(|node| {
                 let metadata = fs::metadata(&node.path).ok()?;
-                if metadata.len() > 512 * 1024 {
+                if metadata.len() > 4 * 1024 * 1024 {
                     return None;
                 }
                 let text = fs::read_to_string(&node.path).ok()?;
@@ -5215,7 +5239,7 @@ impl Studio {
                 let Ok(metadata) = fs::metadata(file) else {
                     return;
                 };
-                if metadata.len() > 512 * 1024 {
+                if metadata.len() > 4 * 1024 * 1024 {
                     return;
                 }
                 let Ok(text) = fs::read_to_string(file) else {
@@ -6288,25 +6312,49 @@ impl Studio {
     pub fn open_artifact(&mut self) {
         let mut artifacts = Vec::new();
         if let Some(module_dir) = self.module_dir() {
-            let root = module_dir.join("outputs").join("apk");
-            walk_android_files(&root, &mut |file| {
-                if file.file_name().and_then(|name| name.to_str()) != Some("output-metadata.json")
-                {
-                    return;
+            // AGP writes APK metadata under <module>/build, but a synced
+            // module_dir can already be either the module or its build dir.
+            // Check both shapes instead of assuming one.
+            let mut roots = vec![module_dir.join("outputs").join("apk")];
+            roots.push(module_dir.join("build").join("outputs").join("apk"));
+            for root in roots {
+                if !root.is_dir() {
+                    continue;
                 }
-                let Ok(text) = fs::read_to_string(file) else {
-                    return;
-                };
-                let outputs_dir = file
-                    .parent()
-                    .map(|parent| parent.display().to_string())
-                    .unwrap_or_default();
-                for mut artifact in crate::builtartifact::parse_metadata(&text) {
-                    artifact.path = crate::builtartifact::resolve_path(&outputs_dir, &artifact);
-                    artifacts.push(artifact);
-                }
-            });
+                walk_android_files(&root, &mut |file| {
+                    if file.file_name().and_then(|name| name.to_str())
+                        != Some("output-metadata.json")
+                    {
+                        return;
+                    }
+                    let Ok(text) = fs::read_to_string(file) else {
+                        return;
+                    };
+                    let outputs_dir = file
+                        .parent()
+                        .map(|parent| parent.display().to_string())
+                        .unwrap_or_default();
+                    for mut artifact in crate::builtartifact::parse_metadata(&text) {
+                        artifact.path =
+                            crate::builtartifact::resolve_path(&outputs_dir, &artifact);
+                        artifacts.push(artifact);
+                    }
+                });
+            }
         }
+        // The active variant's artifacts come first; the rest stay listed
+        // with their variant names instead of being hidden.
+        let active = self
+            .active_variant()
+            .map(|variant| variant.name.to_lowercase())
+            .unwrap_or_default();
+        artifacts.sort_by(|a, b| {
+            let key = |artifact: &crate::builtartifact::Artifact| {
+                (!artifact.variant.to_lowercase().contains(&active), artifact.path.clone())
+            };
+            key(a).cmp(&key(b))
+        });
+        artifacts.dedup_by(|a, b| a.path == b.path);
         if artifacts.is_empty() {
             self.banner = Some(Banner::Info(
                 "No built APK found. Build the variant first.".to_string(),
@@ -7094,10 +7142,18 @@ impl Studio {
     /// annotations expand to one target per configuration.
     pub fn open_compose_preview(&mut self) {
         let mut targets = Vec::new();
-        for (path, text) in self.project_source_files() {
+        for (path, disk_text) in self.project_source_files() {
             if !path.ends_with(".kt") {
                 continue;
             }
+            // An unsaved buffer is the source the user sees: never discover
+            // previews from a stale disk copy.
+            let text = self
+                .tabs
+                .iter()
+                .find(|doc| doc.path.display().to_string() == path)
+                .map(|doc| doc.text.clone())
+                .unwrap_or(disk_text);
             let customs = crate::multipreview::custom_annotations(&text);
             for target in crate::composepreview::targets(&path, &text) {
                 let configs = crate::multipreview::expand(
@@ -7464,26 +7520,98 @@ impl Studio {
                 declaring_path = Some(path);
             }
         }
+        let declaring = declaring_path.clone();
         if let Some(path) = declaring_path {
             let target_path = crate::moveclass::moved_path(&path, &target);
-            if target_path != path
-                && !self
-                    .tabs
-                    .iter()
-                    .any(|doc| doc.path.display().to_string() == path)
-            {
+            if target_path != path {
                 let source = PathBuf::from(&path);
                 let destination = PathBuf::from(&target_path);
+                // An open declaring file must not silently skip the disk
+                // move: persist its buffer first, move the file, then
+                // retarget the tab to the new path.
+                if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == source) {
+                    if doc.dirty() {
+                        match doc.save() {
+                            Ok(()) => {}
+                            Err(SaveError::Conflict) => {
+                                return Err(format!(
+                                    "{} changed on disk; resolve the conflict first.",
+                                    source.display()
+                                ));
+                            }
+                            Err(SaveError::Io(e)) => {
+                                return Err(format!("{}: {e}", source.display()));
+                            }
+                        }
+                    }
+                }
                 if let Some(parent) = destination.parent() {
                     fs::create_dir_all(parent)
                         .map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
                 fs::rename(&source, &destination)
                     .map_err(|e| format!("{}: {e}", source.display()))?;
+                if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == source) {
+                    doc.path = destination.clone();
+                }
                 self.banner = Some(Banner::Info(format!(
                     "Moved {type_name} to {target} ({target_path})."
                 )));
             }
+        }
+        // Callers in the old package referred to the type without an import;
+        // after the move they need one. This is the same-package repair the
+        // class move implies.
+        let source_package = plan.source.clone();
+        let mut imports_added = 0;
+        for (path, text) in self.project_source_files() {
+            if Some(&path) == declaring.as_ref() {
+                continue;
+            }
+            let Some(package) = crate::moveclass::package_of(&path, &text) else {
+                continue;
+            };
+            if package != source_package {
+                continue;
+            }
+            if crate::renamesites::rename_in_text(&text, &type_name, &type_name).1 == 0 {
+                continue;
+            }
+            if text.contains(&format!("import {target}.{type_name}")) {
+                continue;
+            }
+            let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+            let Some(package_index) = lines
+                .iter()
+                .position(|line| line.trim_start().starts_with("package "))
+            else {
+                continue;
+            };
+            lines.insert(package_index + 1, String::new());
+            lines.insert(package_index + 2, format!("import {target}.{type_name}"));
+            let mut new_text = lines.join("\n");
+            if text.ends_with('\n') {
+                new_text.push('\n');
+            }
+            let path_buf = PathBuf::from(&path);
+            if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path_buf) {
+                let old = doc.text.clone();
+                let before = doc.caret_state();
+                doc.text = new_text;
+                let (caret, anchor) = (doc.caret, doc.anchor);
+                doc.set_caret(caret, anchor);
+                let after = doc.caret_state();
+                doc.record_command(&old, before, after);
+            } else {
+                write_atomically(&path_buf, new_text.as_bytes())
+                    .map_err(|e| format!("{path}: {e}"))?;
+            }
+            imports_added += 1;
+        }
+        if imports_added > 0 {
+            self.banner = Some(Banner::Info(format!(
+                "Added {imports_added} import(s) for {type_name} in the old package."
+            )));
         }
         self.move_class_open = false;
         Ok(())
@@ -7726,7 +7854,95 @@ impl Studio {
     }
 
     /// `Ctrl+/`: comment or uncomment the caret's line.
+    /// Comment or uncomment every line of a multi-line selection as one undo
+    /// step. Returns false for single-line selections so the caret-line path
+    /// (with its cursor adjustment) keeps handling them.
+    fn toggle_comment_lines(&mut self) -> bool {
+        let Some(before) = self.doc().map(Document::caret_state) else {
+            return false;
+        };
+        let old_text = self.doc().map(|d| d.text.clone()).unwrap_or_default();
+        let Some(doc) = self.doc_mut() else {
+            return false;
+        };
+        let first = doc.caret.min(doc.anchor);
+        let last = doc.caret.max(doc.anchor);
+        let (start_line, _) = line_col_at(&doc.text, first);
+        let (mut end_line, end_col) = line_col_at(&doc.text, last);
+        if end_col == 1 && end_line > start_line {
+            end_line -= 1;
+        }
+        if end_line == start_line {
+            return false;
+        }
+        let is_xml = doc.extension() == "xml";
+        // Commenting is decided for the whole block: if every line is already
+        // commented the action uncomments, otherwise it comments all of them.
+        let mut spans = Vec::new();
+        for line in start_line..=end_line {
+            let Some((start, _, content_end)) = line_span(&doc.text, line) else {
+                continue;
+            };
+            let original = doc.text[start..content_end].to_string();
+            let indent = original.len() - original.trim_start().len();
+            let body = &original[indent..];
+            let commented = if is_xml {
+                body.starts_with("<!--") && body.ends_with("-->") && body.len() >= 7
+            } else {
+                body.starts_with("//")
+            };
+            spans.push((start, content_end, original, indent, commented));
+        }
+        if spans.is_empty() {
+            return true;
+        }
+        let all_commented = spans.iter().all(|span| span.4);
+        let mut edits: Vec<(usize, usize, String)> = Vec::new();
+        for (start, content_end, original, indent, _) in spans {
+            let body = &original[indent..];
+            let replacement = if all_commented && is_xml {
+                let inner = &body[4..body.len() - 3];
+                let inner = inner.strip_prefix(' ').unwrap_or(inner);
+                let inner = inner.strip_suffix(' ').unwrap_or(inner);
+                format!("{}{}", &original[..indent], inner)
+            } else if all_commented {
+                let rest = body.strip_prefix("//").unwrap_or(body);
+                let rest = rest.strip_prefix(' ').unwrap_or(rest);
+                format!("{}{}", &original[..indent], rest)
+            } else if is_xml {
+                format!("{}<!-- {} -->", &original[..indent], body)
+            } else {
+                format!("{}// {}", &original[..indent], body)
+            };
+            edits.push((start, content_end, replacement));
+        }
+        // Apply from the end so the earlier offsets stay valid.
+        for (start, end, replacement) in edits.iter().rev() {
+            doc.text.replace_range(*start..*end, replacement);
+        }
+        // Selection preserved in line terms: from the first line's start to
+        // the last touched line's end.
+        let anchor = offset_of(&doc.text, start_line, 1);
+        let end_line_len = doc
+            .text
+            .lines()
+            .nth(end_line.saturating_sub(1))
+            .map(|line| line.chars().count())
+            .unwrap_or(0);
+        let caret = offset_of(&doc.text, end_line, end_line_len + 1);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old_text, before, after);
+        self.cursor = line_col_at(&doc.text, caret);
+        self.caret = None;
+        self.goto = None;
+        true
+    }
+
     pub fn toggle_comment(&mut self) {
+        if self.toggle_comment_lines() {
+            return;
+        }
         let (line, column) = self.cursor;
         let Some(before) = self.doc().map(Document::caret_state) else {
             return;
@@ -7997,7 +8213,7 @@ impl Studio {
         let ignores = fs::read_to_string(project.join(".gitignore"))
             .map(|text| crate::ignore::parse(&text))
             .unwrap_or_else(|_| crate::ignore::parse(""));
-        for node in tree.iter().filter(|node| !node.is_dir).take(2000) {
+        for node in tree.iter().filter(|node| !node.is_dir).take(200_000) {
             let relative = node
                 .path
                 .strip_prefix(&project)
@@ -8013,7 +8229,7 @@ impl Studio {
             let Ok(metadata) = fs::metadata(&node.path) else {
                 continue;
             };
-            if metadata.len() > 512 * 1024 {
+            if metadata.len() > 4 * 1024 * 1024 {
                 continue;
             }
             let Ok(text) = fs::read_to_string(&node.path) else {
@@ -8087,11 +8303,25 @@ impl Studio {
 
     /// Jump to the typed line in the active file (Ctrl+G).
     pub fn apply_goto_line(&mut self) -> Result<(), String> {
-        let line: usize = self
-            .goto_line_query
-            .trim()
-            .parse()
-            .map_err(|_| "Enter a line number.".to_string())?;
+        let query = self.goto_line_query.trim().to_string();
+        // `line:column` applies both coordinates; a bare number is line only.
+        let (line, column) = match query.split_once(':') {
+            Some((line, column)) => {
+                let line: usize = line
+                    .parse()
+                    .map_err(|_| "Enter a line number.".to_string())?;
+                let column: usize = column
+                    .parse()
+                    .map_err(|_| "Enter a column number.".to_string())?;
+                (line, column)
+            }
+            None => (
+                query
+                    .parse()
+                    .map_err(|_| "Enter a line number.".to_string())?,
+                1,
+            ),
+        };
         let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
             return Ok(());
         };
@@ -8101,6 +8331,23 @@ impl Studio {
             .unwrap_or(1);
         self.goto_line_open = false;
         self.open_at_line(&path, line.clamp(1, max));
+        // Land on the exact column too, counted in chars so Unicode lines
+        // address the same position the user sees.
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+            let line = line.clamp(1, max);
+            let line_start = offset_of(&doc.text, line, 1);
+            let line_len = doc
+                .text
+                .lines()
+                .nth(line - 1)
+                .map(|text| text.chars().count())
+                .unwrap_or(0);
+            let column = column.max(1).min(line_len + 1);
+            let offset = line_start + column - 1;
+            doc.set_caret(offset, offset);
+            self.cursor = (line, column);
+            self.restore_editor = Some((path, offset, offset));
+        }
         Ok(())
     }
 
@@ -8390,7 +8637,15 @@ impl Studio {
             (start, end)
         };
         let selected: String = old.chars().skip(from).take(to - from).collect();
-        let changed = crate::caseconv::toggle_case(&selected);
+        // RS-432 acceptance: a mixed-case selection becomes uppercase; only
+        // single-case text flips. The whole-document case keeps per-char.
+        let has_upper = selected.chars().any(char::is_uppercase);
+        let has_lower = selected.chars().any(char::is_lowercase);
+        let changed = if start != end && has_upper && has_lower {
+            selected.to_uppercase()
+        } else {
+            crate::caseconv::toggle_case(&selected)
+        };
         if changed == selected {
             return;
         }
@@ -8624,14 +8879,14 @@ impl Studio {
             return;
         };
         let tree = scan_tree(&project);
-        for node in tree.iter().filter(|node| !node.is_dir).take(2000) {
+        for node in tree.iter().filter(|node| !node.is_dir).take(200_000) {
             if self.symbol_index.len() >= 5000 {
                 break;
             }
             let Ok(metadata) = fs::metadata(&node.path) else {
                 continue;
             };
-            if metadata.len() > 512 * 1024 {
+            if metadata.len() > 4 * 1024 * 1024 {
                 continue;
             }
             let Ok(text) = fs::read_to_string(&node.path) else {
@@ -9162,12 +9417,45 @@ impl Studio {
         self.gradle_tasks_query.clear();
     }
 
-    /// Run a task chosen in the Gradle tool window.
+    /// Run any Gradle task chosen in the Gradle tool window.
+    ///
+    /// Generic tasks (test, lint, bundle, clean, custom) go through the
+    /// wrapper directly: the assemble-only deployment path would reject them
+    /// and could install an APK afterwards, which a lint run must never do.
     pub fn run_gradle_task(&mut self, name: &str) -> Result<(), String> {
         self.gradle_tasks_open = false;
-        self.custom_task = name.to_string();
-        self.use_custom = true;
-        self.run_active()
+        let task = name.trim().to_string();
+        if task.is_empty() {
+            return Err("Choose a Gradle task.".to_string());
+        }
+        if self.is_running() {
+            return Err("A run is already in progress.".to_string());
+        }
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let wrapper = if cfg!(windows) {
+            project.join("gradlew.bat")
+        } else {
+            project.join("gradlew")
+        };
+        if !wrapper.is_file() {
+            return Err("No Gradle wrapper in this project.".to_string());
+        }
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd.exe");
+            command.arg("/C").arg(&wrapper);
+            command
+        } else {
+            Command::new(&wrapper)
+        };
+        command.arg("--console=plain").arg(&task);
+        if self.gradle_offline {
+            command.arg("--offline");
+        }
+        self.gradle_run_rx = Some(spawn_output(project, command, Ok));
+        self.banner = Some(Banner::Info(format!("Running {task}…")));
+        Ok(())
     }
 
     // ------------------------------------------------------------------ git
@@ -9299,6 +9587,18 @@ impl Studio {
             .get(self.selected_config)
             .map(|config| config.module.clone())
             .unwrap_or_default();
+        // The synced model knows where each module really lives (remapped
+        // build dirs included): never reconstruct the path from the Gradle
+        // name when the model has the answer.
+        if let SyncState::Ready { model, .. } = &self.sync {
+            if let Some(variant) = model
+                .variants
+                .iter()
+                .find(|variant| variant.module_path == module)
+            {
+                return variant.module_dir.join("test-results");
+            }
+        }
         let module_dir = module.trim_start_matches(':').replace(':', "\\");
         self.project
             .clone()
@@ -10826,6 +11126,96 @@ val url = \"https://example.com/XXX\"
         assert_eq!(count, 1);
         assert_eq!(studio.doc().unwrap().text, "gamma beta gamma\n");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-432: a mixed-case selection becomes uppercase and the adjacent
+    /// word is untouched.
+    #[test]
+    fn toggle_case_uppercases_a_mixed_selection() {
+        let root = scratch("toggle-case");
+        let file = root.join("a.kt");
+        fs::write(&file, "HelloWorld adjacent\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.doc_mut().unwrap().set_caret(10, 0);
+        studio.toggle_case_selection();
+        assert_eq!(studio.doc().unwrap().text, "HELLOWORLD adjacent\n");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-050: `line:column` must apply both coordinates, clamped safely.
+    #[test]
+    fn goto_line_column_lands_on_the_column() {
+        let root = scratch("goto-column");
+        let file = root.join("a.kt");
+        fs::write(&file, "fun a() {}\nval x = 1\nval y = 2\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.goto_line_query = "2:5".to_string();
+        studio.apply_goto_line().unwrap();
+        assert_eq!(studio.cursor, (2, 5));
+
+        studio.goto_line_query = "99:99".to_string();
+        studio.apply_goto_line().unwrap();
+        assert_eq!(studio.cursor.0, 3, "line clamps to the document");
+        assert_eq!(studio.cursor.1, 10, "column clamps to line end + 1");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-031: commenting a two-line selection touches every line and is one
+    /// undo step.
+    #[test]
+    fn multiline_comment_touches_every_line() {
+        let root = scratch("comment-lines");
+        let file = root.join("a.kt");
+        fs::write(&file, "val a = 1\nval b = 2\nval c = 3\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.doc_mut().unwrap().set_caret(13, 0);
+        studio.toggle_comment();
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "// val a = 1\n// val b = 2\nval c = 3\n"
+        );
+        assert!(studio.undo());
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "val a = 1\nval b = 2\nval c = 3\n"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-064: without semantic resolution a rename must refuse when the
+    /// symbol appears in unopened files instead of rewriting them blindly.
+    #[test]
+    fn rename_refuses_unopened_files() {
+        let root = scratch("rename-refuse");
+        let open = root.join("Open.kt");
+        let other = root.join("Other.kt");
+        let text = "class Apple { fun taste() = 1 }\n";
+        fs::write(&open, text).unwrap();
+        fs::write(&other, "class Banana { fun taste() = 2 }\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&open);
+        let offset = text.find("taste").unwrap();
+        studio.doc_mut().unwrap().set_caret(offset, offset);
+        studio.cursor = line_col_at(text, offset);
+        let result = studio.rename_across_project("flavor");
+        assert!(result.is_err(), "unopened files must block a lexical rename");
+        assert_eq!(
+            studio.doc().unwrap().text,
+            text,
+            "nothing is edited when the rename is refused"
+        );
+        assert_eq!(
+            fs::read_to_string(&other).unwrap(),
+            "class Banana { fun taste() = 2 }\n"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
