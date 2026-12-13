@@ -11017,6 +11017,105 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
 
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("With").size(11.0).color(MUTED));
+                ui.add_sized(
+                    [(ui.available_width() - 200.0).max(120.0), 20.0],
+                    egui::TextEdit::singleline(&mut studio.find_in_files.replace_with)
+                        .id(ui.make_persistent_id("find-in-files-replace"))
+                        .hint_text("Replacement"),
+                );
+                if ui
+                    .button("Preview")
+                    .on_hover_text("Show which lines would change")
+                    .clicked()
+                {
+                    studio.preview_replace_in_files();
+                }
+                if ui.button("Replace checked").clicked() {
+                    match studio.apply_checked_replace_in_files() {
+                        Ok((files, count)) => {
+                            studio.banner = Some(Banner::Info(format!(
+                                "Replaced {count} occurrence(s) in {files} file(s)."
+                            )))
+                        }
+                        Err(message) => studio.banner = Some(Banner::Error(message)),
+                    }
+                }
+            });
+
+            if !studio.find_in_files.replace_preview.is_empty() {
+                ui.separator();
+                let mut cursor = 0usize;
+                let mut toggles: Vec<(usize, bool)> = Vec::new();
+                egui::ScrollArea::vertical()
+                    .max_height(140.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for preview in &studio.find_in_files.replace_preview {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} ({})",
+                                    preview.relative, preview.occurrences
+                                ))
+                                .size(10.5)
+                                .color(BRIGHT)
+                                .strong(),
+                            );
+                            if preview.lines.is_empty() {
+                                let mut value = studio
+                                    .find_in_files_checked
+                                    .get(cursor)
+                                    .copied()
+                                    .unwrap_or(true);
+                                if ui
+                                    .checkbox(
+                                        &mut value,
+                                        RichText::new("replace whole file").size(10.0),
+                                    )
+                                    .changed()
+                                {
+                                    toggles.push((cursor, value));
+                                }
+                                cursor += 1;
+                            } else {
+                                for replace_line in &preview.lines {
+                                    let mut value = studio
+                                        .find_in_files_checked
+                                        .get(cursor)
+                                        .copied()
+                                        .unwrap_or(true);
+                                    ui.horizontal(|ui| {
+                                        if ui.checkbox(&mut value, "").changed() {
+                                            toggles.push((cursor, value));
+                                        }
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{}: {}",
+                                                replace_line.line,
+                                                replace_line.old.trim_end()
+                                            ))
+                                            .size(9.5)
+                                            .color(MUTED),
+                                        );
+                                    });
+                                    ui.label(
+                                        RichText::new(format!("   → {}", replace_line.new.trim_end()))
+                                            .size(9.5)
+                                            .color(RUN_GREEN),
+                                    );
+                                    cursor += 1;
+                                }
+                            }
+                        }
+                    });
+                for (index, value) in toggles {
+                    if let Some(slot) = studio.find_in_files_checked.get_mut(index) {
+                        *slot = value;
+                    }
+                }
+            }
+
             let total = studio.find_in_files.total_matches();
             let summary = if studio.find_in_files.query.is_empty() {
                 "Type to search all project files".to_string()

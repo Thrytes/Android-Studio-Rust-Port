@@ -1612,6 +1612,8 @@ pub struct Studio {
     pub find: FindState,
     /// Project-wide search dialog and its in-flight worker.
     pub find_in_files: crate::findinfiles::FindInFilesState,
+    /// Checked rows of the Replace in Files preview, in preview order.
+    pub find_in_files_checked: Vec<bool>,
     find_in_files_generation: u64,
     find_in_files_rx: Option<Receiver<crate::findinfiles::SearchOutcome>>,
     /// A character offset to reveal in the editor after the next frame.
@@ -2174,6 +2176,7 @@ impl Studio {
             logcat_error: None,
             find: FindState::default(),
             find_in_files: crate::findinfiles::FindInFilesState::default(),
+            find_in_files_checked: Vec::new(),
             find_in_files_generation: 0,
             find_in_files_rx: None,
             caret: None,
@@ -5468,6 +5471,130 @@ impl Studio {
             self.record_history(&path, start);
         }
         Ok(())
+    }
+
+    // ------------------------------------------------------- replace in files
+
+    /// Text a file replace works on: the open buffer when there is one, the
+    /// disk contents otherwise. Unsaved edits always win over stale disk text.
+    fn file_text_for_replace(&self, path: &Path) -> Option<String> {
+        if let Some(doc) = self.tabs.iter().find(|doc| doc.path == path) {
+            return Some(doc.text.clone());
+        }
+        fs::read_to_string(path).ok()
+    }
+
+    /// Build the project-wide replace preview from the current search results.
+    ///
+    /// One checkbox row is created per changed line (or per file when the
+    /// replacement spans lines), all checked.
+    pub fn preview_replace_in_files(&mut self) {
+        let query = self.find_in_files.query.clone();
+        let replacement = self.find_in_files.replace_with.clone();
+        let case_sensitive = self.find_in_files.case_sensitive;
+        self.find_in_files.replace_preview.clear();
+        for file in &self.find_in_files.results {
+            let Some(text) = self.file_text_for_replace(&file.path) else {
+                continue;
+            };
+            if let Some(preview) = crate::findinfiles::preview_replace(
+                &file.path,
+                file.relative.clone(),
+                &text,
+                &query,
+                &replacement,
+                case_sensitive,
+            ) {
+                self.find_in_files.replace_preview.push(preview);
+            }
+        }
+        let rows: usize = self
+            .find_in_files
+            .replace_preview
+            .iter()
+            .map(|preview| preview.lines.len().max(1))
+            .sum();
+        self.find_in_files_checked = vec![true; rows];
+    }
+
+    /// Apply the checked preview rows.
+    ///
+    /// Open buffers become undoable editor edits; closed files are written to
+    /// disk. Returns `(files changed, occurrences replaced)`.
+    pub fn apply_checked_replace_in_files(&mut self) -> Result<(usize, usize), String> {
+        if self.find_in_files.replace_preview.is_empty() {
+            return Err("Preview the replacement first.".to_string());
+        }
+        let query = self.find_in_files.query.clone();
+        let replacement = self.find_in_files.replace_with.clone();
+        let case_sensitive = self.find_in_files.case_sensitive;
+        let previews = self.find_in_files.replace_preview.clone();
+        let checked = std::mem::take(&mut self.find_in_files_checked);
+
+        let mut cursor = 0usize;
+        let mut files_changed = 0usize;
+        let mut occurrences = 0usize;
+        for preview in &previews {
+            let rows = preview.lines.len().max(1);
+            let checks = checked
+                .get(cursor..(cursor + rows).min(checked.len()))
+                .unwrap_or_default()
+                .to_vec();
+            cursor += rows;
+            let Some(text) = self.file_text_for_replace(&preview.path) else {
+                continue;
+            };
+            let mut file_occurrences = 0usize;
+            let new_text = if preview.lines.is_empty() {
+                if checks.first().copied().unwrap_or(true) {
+                    let (new_text, count) = crate::findinfiles::replace_all(
+                        &text,
+                        &query,
+                        &replacement,
+                        case_sensitive,
+                    );
+                    file_occurrences = count;
+                    new_text
+                } else {
+                    text.clone()
+                }
+            } else {
+                let mut lines: Vec<String> =
+                    text.split_inclusive('\n').map(str::to_string).collect();
+                for (index, replace_line) in preview.lines.iter().enumerate() {
+                    if !checks.get(index).copied().unwrap_or(true) {
+                        continue;
+                    }
+                    if let Some(line) = lines.get_mut(replace_line.line - 1) {
+                        let (new_line, count) = crate::findinfiles::replace_all(
+                            line,
+                            &query,
+                            &replacement,
+                            case_sensitive,
+                        );
+                        if count > 0 {
+                            *line = new_line;
+                            file_occurrences += count;
+                        }
+                    }
+                }
+                lines.concat()
+            };
+            if new_text == text {
+                continue;
+            }
+            files_changed += 1;
+            occurrences += file_occurrences;
+            if self.tabs.iter().any(|doc| doc.path == preview.path) {
+                self.replace_active_text(&preview.path, &text, &new_text);
+            } else {
+                fs::write(&preview.path, &new_text).map_err(|e| {
+                    format!("Could not write {}: {e}", preview.path.display())
+                })?;
+            }
+        }
+        self.find_in_files.replace_preview.clear();
+        Ok((files_changed, occurrences))
     }
 
     // ------------------------------------------------------------ go to file
@@ -12285,6 +12412,49 @@ mod tests {
 
         studio.open_impact_reference(index);
         assert!(studio.doc().unwrap().path.ends_with("Profile.kt"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replace_in_files_previews_and_applies_only_checked_rows() {
+        let root = scratch("replace-in-files");
+        let open_file = root.join("Open.kt");
+        fs::write(&open_file, "val target = 1\nval other = 2\n").unwrap();
+        let closed = root.join("Closed.kt");
+        fs::write(&closed, "// target here\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&open_file);
+
+        studio.find_in_files.query = "target".to_string();
+        studio.find_in_files.replace_with = "renamed".to_string();
+        studio.find_in_files.results = vec![
+            crate::findinfiles::FileMatches {
+                path: open_file.clone(),
+                relative: "Open.kt".to_string(),
+                matches: Vec::new(),
+            },
+            crate::findinfiles::FileMatches {
+                path: closed.clone(),
+                relative: "Closed.kt".to_string(),
+                matches: Vec::new(),
+            },
+        ];
+        studio.preview_replace_in_files();
+        assert_eq!(studio.find_in_files.replace_preview.len(), 2);
+        assert_eq!(studio.find_in_files_checked, vec![true, true]);
+
+        // Uncheck the closed file's only changed line.
+        studio.find_in_files_checked[1] = false;
+        let (files, count) = studio.apply_checked_replace_in_files().unwrap();
+        assert_eq!((files, count), (1, 1));
+        // The open file became an undoable editor edit; the unchecked file is
+        // untouched on disk.
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "val renamed = 1\nval other = 2\n"
+        );
+        assert_eq!(fs::read_to_string(&closed).unwrap(), "// target here\n");
 
         let _ = fs::remove_dir_all(&root);
     }
