@@ -6,6 +6,11 @@
 //! is rewritten on its line while a name that merely starts with the same text
 //! (`@string/older`) stays untouched. Everything is a pure function over
 //! `(path, text)` pairs, so the caller owns reading, writing and line endings.
+//!
+//! Applying is reversible: [`apply_with_undo`] returns the edited files with
+//! undo records and [`rollback`] restores them, including file renames.
+//! [`plan_unbounded`] plans over every file it is given, without the cap of
+//! the project scan that feeds the IDE.
 
 /// One place a resource is referenced.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +176,125 @@ pub fn plan(files: &[(String, &str)], kind: &str, old: &str, new: &str) -> Vec<E
         }
     }
     edits
+}
+
+/// [`plan`] over every provided file, with no scan limit of its own.
+///
+/// The IDE's project scan trims its file list (count and bytes) before the
+/// rename ever sees it. This entry point imposes no cap: it plans over exactly
+/// the files the caller hands over, so a caller that already collected the
+/// full set gets edits for all of it.
+pub fn plan_unbounded(
+    files: &[(String, String)],
+    kind: &str,
+    old: &str,
+    new: &str,
+) -> Vec<Edit> {
+    let borrowed: Vec<(String, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_str()))
+        .collect();
+    plan(&borrowed, kind, old, new)
+}
+
+/// One reversible change: a file's text before and after an edit.
+///
+/// `path` is the file's original path; `after` is the text now at the edited
+/// location. Keeping the original path lets [`rollback`] undo a file rename
+/// even though the edited file lives under a new path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Undo {
+    pub path: String,
+    pub before: String,
+    pub after: String,
+}
+
+/// Apply the rename to every file and record what changed.
+///
+/// Returns the edited files and one [`Undo`] record per edited file, in the
+/// same order. A file resource appears under its new path. Files that would
+/// not change are left out of both lists, matching [`plan`].
+pub fn apply_with_undo(
+    files: &[(String, String)],
+    kind: &str,
+    old: &str,
+    new: &str,
+) -> (Vec<(String, String)>, Vec<Undo>) {
+    let mut edited = Vec::new();
+    let mut undo = Vec::new();
+    for (path, text) in files {
+        let (renamed, _) = if is_xml_path(path) {
+            rename_in_xml(text, kind, old, new)
+        } else {
+            rename_in_code(text, kind, old, new)
+        };
+        let new_path = rename_file(path, kind, old, new).unwrap_or_else(|| path.clone());
+        if renamed != *text || new_path != *path {
+            edited.push((new_path, renamed.clone()));
+            undo.push(Undo {
+                path: path.clone(),
+                before: text.clone(),
+                after: renamed,
+            });
+        }
+    }
+    (edited, undo)
+}
+
+/// Restore the files changed by [`apply_with_undo`].
+///
+/// Each edited file is paired with its undo record: first by exact path and
+/// text, then by text alone, because a renamed file now lives under a new
+/// path. An edited file without a record keeps its current text, so a stale
+/// edit is never silently discarded.
+pub fn rollback(edited: &[(String, String)], undo: &[Undo]) -> Vec<(String, String)> {
+    let mut used = vec![false; undo.len()];
+    let mut restored = Vec::with_capacity(edited.len());
+    for (path, text) in edited {
+        let exact = undo
+            .iter()
+            .enumerate()
+            .position(|(index, record)| {
+                !used[index] && record.path == *path && record.after == *text
+            });
+        let index = exact.or_else(|| {
+            undo.iter()
+                .enumerate()
+                .position(|(index, record)| !used[index] && record.after == *text)
+        });
+        match index {
+            Some(index) => {
+                used[index] = true;
+                restored.push((undo[index].path.clone(), undo[index].before.clone()));
+            }
+            None => restored.push((path.clone(), text.clone())),
+        }
+    }
+    restored
+}
+
+/// `path has unsaved changes` for every dirty buffer the rename would touch.
+///
+/// A buffer is reported when it references `old` as `kind`, declares
+/// `name="old"`, or is the `res/<kind>/old.<ext>` file itself. Clean buffers
+/// and dirty buffers with no match stay silent; a path handed over twice is
+/// reported once.
+pub fn dirty_warnings(
+    files: &[(String, String, bool)],
+    kind: &str,
+    old: &str,
+) -> Vec<String> {
+    let mut warnings: Vec<String> = Vec::new();
+    for (path, text, dirty) in files {
+        if !*dirty || !would_rename(path, text, kind, old) {
+            continue;
+        }
+        let warning = format!("{} has unsaved changes", path);
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    warnings
 }
 
 /// Byte ranges of the name in `@[+]<type>/<name>` references, with the type.
@@ -349,6 +473,32 @@ fn is_resource_extension(extension: &str) -> bool {
         .any(|known| extension.eq_ignore_ascii_case(known))
 }
 
+/// Whether the rename would touch `path`/`text` at all.
+///
+/// Mirrors what [`plan`] rewrites without needing the new name: a reference
+/// of `kind`, a `name="old"` declaration in XML, or the file resource itself.
+fn would_rename(path: &str, text: &str, kind: &str, old: &str) -> bool {
+    if is_xml_path(path) {
+        if xml_ref_ranges(text, old)
+            .iter()
+            .any(|(_, _, prefix)| *prefix == kind)
+            || !name_attribute_ranges(text, old).is_empty()
+        {
+            return true;
+        }
+    } else if code_ref_ranges(text, old)
+        .iter()
+        .any(|(_, _, prefix)| *prefix == kind)
+    {
+        return true;
+    }
+    matches!(
+        resource_file(path),
+        Some((file_kind, stem, extension))
+            if file_kind == kind && stem == old && is_resource_extension(extension)
+    )
+}
+
 /// Whether `path` names an Android manifest.
 fn is_manifest(path: &str) -> bool {
     path.rsplit(|c| c == '/' || c == '\\')
@@ -376,6 +526,14 @@ mod tests {
         entries
             .iter()
             .map(|&(path, text)| (path.to_string(), text))
+            .collect()
+    }
+
+    /// Build the owned `(path, text)` slice that apply expects.
+    fn owned(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+        entries
+            .iter()
+            .map(|&(path, text)| (path.to_string(), text.to_string()))
             .collect()
     }
 
@@ -525,5 +683,167 @@ mod tests {
         let (text, count) = rename_in_xml("<TextView />", "string", "old", "new");
         assert_eq!(text, "<TextView />");
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn apply_with_undo_returns_edited_files_and_undo() {
+        let entries = owned(&[
+            (
+                "res/layout/main.xml",
+                "<TextView android:text=\"@string/old\" />",
+            ),
+            ("src/Main.kt", "val x = R.string.old"),
+            ("src/Other.kt", "val y = 1"),
+        ]);
+        let (edited, undo) = apply_with_undo(&entries, "string", "old", "new");
+        assert_eq!(
+            edited,
+            owned(&[
+                (
+                    "res/layout/main.xml",
+                    "<TextView android:text=\"@string/new\" />",
+                ),
+                ("src/Main.kt", "val x = R.string.new"),
+            ])
+        );
+        assert_eq!(undo.len(), 2);
+        assert_eq!(undo[0].path, "res/layout/main.xml");
+        assert_eq!(undo[0].before, "<TextView android:text=\"@string/old\" />");
+        assert_eq!(undo[0].after, "<TextView android:text=\"@string/new\" />");
+        assert_eq!(undo[1].path, "src/Main.kt");
+        assert_eq!(
+            rollback(&edited, &undo),
+            owned(&[
+                (
+                    "res/layout/main.xml",
+                    "<TextView android:text=\"@string/old\" />",
+                ),
+                ("src/Main.kt", "val x = R.string.old"),
+            ])
+        );
+    }
+
+    #[test]
+    fn apply_with_undo_and_rollback_include_file_renames() {
+        let entries = owned(&[
+            (
+                "res/drawable/old.xml",
+                "<bitmap android:src=\"@drawable/old\" />",
+            ),
+            ("res/drawable/old.png", ""),
+        ]);
+        let (edited, undo) = apply_with_undo(&entries, "drawable", "old", "new");
+        assert_eq!(
+            edited,
+            owned(&[
+                (
+                    "res/drawable/new.xml",
+                    "<bitmap android:src=\"@drawable/new\" />",
+                ),
+                ("res/drawable/new.png", ""),
+            ])
+        );
+        assert_eq!(undo.len(), 2);
+        assert_eq!(undo[0].path, "res/drawable/old.xml");
+        // The renamed files come back under their original paths and text.
+        assert_eq!(rollback(&edited, &undo), entries);
+    }
+
+    #[test]
+    fn rollback_keeps_files_without_an_undo_record() {
+        let edited = owned(&[("a.xml", "@string/new"), ("b.xml", "untouched")]);
+        let undo = vec![Undo {
+            path: "a.xml".to_string(),
+            before: "@string/old".to_string(),
+            after: "@string/new".to_string(),
+        }];
+        assert_eq!(
+            rollback(&edited, &undo),
+            owned(&[("a.xml", "@string/old"), ("b.xml", "untouched")])
+        );
+    }
+
+    #[test]
+    fn apply_with_undo_leaves_unmatched_files_out() {
+        let entries = owned(&[("a.xml", "<TextView />"), ("b.kt", "val x = 1")]);
+        let (edited, undo) = apply_with_undo(&entries, "string", "old", "new");
+        assert!(edited.is_empty());
+        assert!(undo.is_empty());
+        assert!(rollback(&edited, &undo).is_empty());
+    }
+
+    #[test]
+    fn dirty_warnings_only_flag_dirty_touched_buffers() {
+        let files = vec![
+            ("a.xml".to_string(), "@string/old".to_string(), true),
+            ("b.xml".to_string(), "@string/old".to_string(), false),
+            ("c.xml".to_string(), "<TextView />".to_string(), true),
+            ("d.xml".to_string(), "@drawable/old".to_string(), true),
+            ("e.kt".to_string(), "val x = R.string.old".to_string(), true),
+            ("res/drawable/old.png".to_string(), String::new(), true),
+        ];
+        assert_eq!(
+            dirty_warnings(&files, "string", "old"),
+            vec![
+                "a.xml has unsaved changes".to_string(),
+                "e.kt has unsaved changes".to_string(),
+            ]
+        );
+        assert_eq!(
+            dirty_warnings(&files, "drawable", "old"),
+            vec![
+                "d.xml has unsaved changes".to_string(),
+                "res/drawable/old.png has unsaved changes".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn dirty_warning_covers_the_resource_declaration() {
+        let files = vec![(
+            "res/values/strings.xml".to_string(),
+            "<string name=\"old\">Hi</string>".to_string(),
+            true,
+        )];
+        assert_eq!(
+            dirty_warnings(&files, "string", "old"),
+            vec!["res/values/strings.xml has unsaved changes".to_string()]
+        );
+    }
+
+    #[test]
+    fn dirty_warning_reported_once_per_path() {
+        let files = vec![
+            ("a.xml".to_string(), "@string/old".to_string(), true),
+            ("a.xml".to_string(), "@string/old".to_string(), true),
+        ];
+        assert_eq!(dirty_warnings(&files, "string", "old").len(), 1);
+    }
+
+    #[test]
+    fn plan_unbounded_has_no_scan_limit() {
+        let entries: Vec<(String, String)> = (0..2001)
+            .map(|index| {
+                (
+                    format!("src/File{index}.kt"),
+                    "val x = R.string.old".to_string(),
+                )
+            })
+            .collect();
+        let edits = plan_unbounded(&entries, "string", "old", "new");
+        assert_eq!(edits.len(), 2001);
+        assert_eq!(edits[0].line, 1);
+        assert_eq!(edits.last().unwrap().path, "src/File2000.kt");
+        assert_eq!(edits.last().unwrap().after, "val x = R.string.new");
+    }
+
+    #[test]
+    fn plan_unbounded_still_renames_the_file_resource() {
+        let entries = owned(&[("res/drawable/old.png", "")]);
+        let edits = plan_unbounded(&entries, "drawable", "old", "new");
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].line, 0);
+        assert_eq!(edits[0].before, "res/drawable/old.png");
+        assert_eq!(edits[0].after, "res/drawable/new.png");
     }
 }

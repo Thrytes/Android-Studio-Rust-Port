@@ -119,6 +119,79 @@ pub fn plan(foreground: &str, background: &str, color: &str, round: bool) -> Vec
     files
 }
 
+/// Legacy launcher buckets, lowest density first.
+///
+/// These are the `mipmap-*` qualifiers pre-adaptive launchers read; the
+/// names match [`densities`].
+pub fn density_suffixes() -> &'static [&'static str] {
+    &["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]
+}
+
+/// A legacy (pre-Android 8.0) launcher icon as a layer list.
+///
+/// The background layer references the color resource and the foreground
+/// layer the drawable, so adaptive and legacy launchers share one set of
+/// assets. The `android` namespace is declared on the root element because
+/// `android:drawable` cannot resolve without it.
+pub fn legacy_xml(foreground: &str, background: &str) -> String {
+    let mut out = String::new();
+    out.push_str("<layer-list xmlns:android=\"http://schemas.android.com/apk/res/android\">");
+    out.push_str(&format!(
+        "<item android:drawable=\"@color/{}\"/>",
+        background
+    ));
+    out.push_str(&format!(
+        "<item android:drawable=\"@drawable/{}\"/>",
+        foreground
+    ));
+    out.push_str("</layer-list>");
+    out
+}
+
+/// Legacy layer-list icons for every density bucket.
+///
+/// Emits `mipmap-<density>/ic_launcher.xml` for each entry in
+/// [`density_suffixes`], plus the `ic_launcher_round.xml` variant when
+/// `round` is set. The XML is identical in every bucket; only the resource
+/// directory differs, which is how the platform picks a raster fallback.
+pub fn legacy_icons(foreground: &str, background: &str, round: bool) -> Vec<IconFile> {
+    let suffixes = density_suffixes();
+    let mut files = Vec::with_capacity(suffixes.len() * if round { 2 } else { 1 });
+    let content = legacy_xml(foreground, background);
+    for suffix in suffixes {
+        files.push(IconFile {
+            path: format!("res/mipmap-{suffix}/ic_launcher.xml"),
+            content: content.clone(),
+        });
+        if round {
+            files.push(IconFile {
+                path: format!("res/mipmap-{suffix}/ic_launcher_round.xml"),
+                content: content.clone(),
+            });
+        }
+    }
+    files
+}
+
+/// [`plan`] plus the legacy density icons, deduplicated by path.
+///
+/// The adaptive descriptor is emitted first; a legacy file only survives if
+/// no earlier file already claimed its path.
+pub fn plan_with_legacy(
+    foreground: &str,
+    background: &str,
+    color: &str,
+    round: bool,
+) -> Vec<IconFile> {
+    let mut files = plan(foreground, background, color, round);
+    for file in legacy_icons(foreground, background, round) {
+        if !files.iter().any(|existing| existing.path == file.path) {
+            files.push(file);
+        }
+    }
+    files
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +305,78 @@ mod tests {
                 assert!(!file.path.starts_with('/'), "{}", file.path);
                 assert!(!file.path.contains('\\'), "{}", file.path);
             }
+        }
+    }
+
+    #[test]
+    fn density_suffixes_match_densities() {
+        let names: Vec<&str> = densities().iter().map(|&(name, _)| name).collect();
+        assert_eq!(density_suffixes(), names.as_slice());
+    }
+
+    #[test]
+    fn legacy_xml_stacks_background_then_foreground() {
+        let xml = legacy_xml("ic_launcher_foreground", "ic_launcher_background");
+        assert!(xml.starts_with("<layer-list"));
+        assert!(xml.ends_with("</layer-list>"));
+        assert!(xml.contains("<item android:drawable=\"@color/ic_launcher_background\"/>"));
+        assert!(xml.contains("<item android:drawable=\"@drawable/ic_launcher_foreground\"/>"));
+        let color = xml.find("@color/").unwrap();
+        let drawable = xml.find("@drawable/").unwrap();
+        assert!(color < drawable, "background layer must come first");
+    }
+
+    #[test]
+    fn legacy_icons_cover_every_density() {
+        let files = legacy_icons("fg", "bg", false);
+        assert_eq!(files.len(), density_suffixes().len());
+        for (file, suffix) in files.iter().zip(density_suffixes()) {
+            assert_eq!(file.path, format!("res/mipmap-{suffix}/ic_launcher.xml"));
+            assert_eq!(file.content, legacy_xml("fg", "bg"));
+            assert!(file.path.starts_with("res/"));
+            assert!(!file.path.contains('\\'));
+        }
+    }
+
+    #[test]
+    fn legacy_icons_add_round_variant() {
+        let files = legacy_icons("fg", "bg", true);
+        assert_eq!(files.len(), density_suffixes().len() * 2);
+        for suffix in density_suffixes() {
+            assert!(files
+                .iter()
+                .any(|file| file.path == format!("res/mipmap-{suffix}/ic_launcher.xml")));
+            assert!(files
+                .iter()
+                .any(|file| file.path == format!("res/mipmap-{suffix}/ic_launcher_round.xml")));
+        }
+        assert!(files
+            .iter()
+            .all(|file| file.content == legacy_xml("fg", "bg")));
+    }
+
+    #[test]
+    fn plan_with_legacy_is_the_union_deduped() {
+        for round in [false, true] {
+            let base = plan("fg", "bg", "#123456", round);
+            let legacy = legacy_icons("fg", "bg", round);
+            let combined = plan_with_legacy("fg", "bg", "#123456", round);
+
+            assert_eq!(combined.len(), base.len() + legacy.len());
+            assert_eq!(&combined[..base.len()], base.as_slice());
+            for file in base.iter().chain(legacy.iter()) {
+                assert!(
+                    combined.iter().any(|entry| entry.path == file.path),
+                    "missing {}",
+                    file.path
+                );
+            }
+
+            let mut paths: Vec<&str> = combined.iter().map(|file| file.path.as_str()).collect();
+            paths.sort_unstable();
+            let total = paths.len();
+            paths.dedup();
+            assert_eq!(paths.len(), total, "duplicate paths in the plan");
         }
     }
 }

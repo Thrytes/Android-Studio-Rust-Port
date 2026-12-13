@@ -133,21 +133,125 @@ pub fn parse(xml: &str) -> Manifest {
     manifest
 }
 
-/// One-line identity, SDK range and component counts.
-pub fn summary(manifest: &Manifest) -> String {
-    let version_code = match manifest.version_code {
-        Some(code) => format!(" ({code})"),
-        None => String::new(),
-    };
-    format!(
-        "{} {}{} - SDK {} - {} permissions - {} activities",
-        manifest.package,
-        manifest.version_name,
-        version_code,
-        sdk_range(manifest.min_sdk, manifest.target_sdk),
-        manifest.permissions.len(),
-        manifest.activities.len()
-    )
+/// Every permission in the merge inputs, paired with the first manifest that
+/// declares it.
+///
+/// `manifests` is ordered: the first entry declaring a permission owns its
+/// origin, so the application manifest is normally listed first. The result is
+/// deduplicated and sorted by permission name.
+pub fn permissions_with_origin(manifests: &[(String, &str)]) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::new();
+
+    for (path, xml) in manifests {
+        for permission in parse(xml).permissions {
+            if !found.iter().any(|(known, _)| known == &permission) {
+                found.push((permission, path.clone()));
+            }
+        }
+    }
+
+    found.sort_by(|left, right| left.0.cmp(&right.0));
+    found
+}
+
+/// Permissions the application manifest does not declare, paired with the
+/// first library manifest that declares them.
+///
+/// `app_path` is compared after normalising `/` and `\` separators, so merged
+/// inputs from Windows and Linux tooling can be mixed. A permission declared by
+/// both the app and a library is attributed to the app and is not returned.
+/// When no input matches `app_path`, every permission is reported.
+pub fn introduced_by_library(
+    manifests: &[(String, &str)],
+    app_path: &str,
+) -> Vec<(String, String)> {
+    let app_permissions: Vec<String> = manifests
+        .iter()
+        .filter(|(path, _)| same_path(path, app_path))
+        .flat_map(|(_, xml)| parse(xml).permissions)
+        .collect();
+
+    permissions_with_origin(manifests)
+        .into_iter()
+        .filter(|(permission, _)| !app_permissions.contains(permission))
+        .collect()
+}
+
+/// Inputs accepted by [`summary`].
+///
+/// Rust has no function overloading and this module already exposes
+/// `summary(&Manifest)`, so the permission-pair form shares the name through
+/// this trait.
+pub trait SummarySource {
+    /// Render the one-line summary.
+    fn render_summary(&self) -> String;
+}
+
+impl SummarySource for Manifest {
+    fn render_summary(&self) -> String {
+        let version_code = match self.version_code {
+            Some(code) => format!(" ({code})"),
+            None => String::new(),
+        };
+        format!(
+            "{} {}{} - SDK {} - {} permissions - {} activities",
+            self.package,
+            self.version_name,
+            version_code,
+            sdk_range(self.min_sdk, self.target_sdk),
+            self.permissions.len(),
+            self.activities.len()
+        )
+    }
+}
+
+impl SummarySource for [(String, String)] {
+    fn render_summary(&self) -> String {
+        let from_libraries = self
+            .iter()
+            .filter(|(_, origin)| !is_app_origin(origin))
+            .count();
+        format!("{} permission(s): {} from libraries", self.len(), from_libraries)
+    }
+}
+
+impl SummarySource for Vec<(String, String)> {
+    fn render_summary(&self) -> String {
+        self.as_slice().render_summary()
+    }
+}
+
+/// One-line summary for a parsed manifest or for permission/origin pairs.
+///
+/// `summary(&manifest)` keeps the identity, SDK and component line;
+/// `summary(&pairs)` reports library provenance instead, as in
+/// `3 permission(s): 2 from libraries`.
+pub fn summary<T: SummarySource + ?Sized>(input: &T) -> String {
+    input.render_summary()
+}
+
+/// Whether an origin path names the application manifest rather than a
+/// dependency.
+///
+/// Permission summaries only carry `(permission, origin)` pairs, so there is no
+/// explicit app path to compare against. Bare `app`/`main` labels and paths in
+/// an `app/` module or a `src/main/` source set count as the app; every other
+/// origin (Gradle cache, exploded AAR, dependency coordinates) counts as a
+/// library. An empty origin is treated as the app as well. Use
+/// [`introduced_by_library`] when an exact app path is available.
+fn is_app_origin(origin: &str) -> bool {
+    let path = origin.replace('\\', "/");
+    let path = path.trim_end_matches('/').to_ascii_lowercase();
+
+    path.is_empty()
+        || path == "app"
+        || path == "main"
+        || path == "androidmanifest.xml"
+        || path.starts_with("app/")
+        || path.contains("/app/")
+        || path.starts_with("src/main/")
+        || path.contains("/src/main/")
+        || path.ends_with("/src/main")
 }
 
 /// Copy a present attribute into a string field, leaving the old value alone
@@ -162,6 +266,14 @@ fn assign_string(target: &mut String, value: Option<&str>) {
 /// absent or out of range.
 fn assign_number(target: &mut Option<u32>, value: Option<&str>) {
     *target = value.and_then(|text| text.trim().parse::<u32>().ok());
+}
+
+/// Compare manifest paths, ignoring separator style and a trailing separator.
+fn same_path(left: &str, right: &str) -> bool {
+    fn normalized(path: &str) -> String {
+        path.replace('\\', "/").trim_end_matches('/').to_string()
+    }
+    normalized(left) == normalized(right)
 }
 
 /// Format an SDK range; an undeclared endpoint is shown as `?`.
@@ -446,5 +558,130 @@ mod tests {
         assert_eq!(manifest.package, "p");
         assert_eq!(manifest.permissions, vec!["a".to_string()]);
         assert!(manifest.activities.is_empty());
+    }
+
+    const APP_MANIFEST: &str = r#"<manifest package="com.example.app">
+        <uses-permission android:name="android.permission.INTERNET" />
+        <uses-permission android:name="android.permission.CAMERA" />
+    </manifest>"#;
+
+    const CORE_LIBRARY: &str = r#"<manifest>
+        <uses-permission android:name="android.permission.CAMERA" />
+        <uses-permission android:name="android.permission.VIBRATE" />
+    </manifest>"#;
+
+    const NET_LIBRARY: &str = r#"<manifest>
+        <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    </manifest>"#;
+
+    #[test]
+    fn permissions_with_origin_keeps_the_first_origin_and_sorts_by_permission() {
+        let manifests = vec![
+            ("libs/core.aar".to_string(), CORE_LIBRARY),
+            (
+                "app/src/main/AndroidManifest.xml".to_string(),
+                APP_MANIFEST,
+            ),
+            ("libs/net.aar".to_string(), NET_LIBRARY),
+        ];
+
+        assert_eq!(
+            permissions_with_origin(&manifests),
+            vec![
+                (
+                    "android.permission.ACCESS_NETWORK_STATE".to_string(),
+                    "libs/net.aar".to_string(),
+                ),
+                (
+                    "android.permission.CAMERA".to_string(),
+                    "libs/core.aar".to_string(),
+                ),
+                (
+                    "android.permission.INTERNET".to_string(),
+                    "app/src/main/AndroidManifest.xml".to_string(),
+                ),
+                (
+                    "android.permission.VIBRATE".to_string(),
+                    "libs/core.aar".to_string(),
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn introduced_by_library_skips_permissions_the_app_declares() {
+        let manifests = vec![
+            (
+                "app/src/main/AndroidManifest.xml".to_string(),
+                APP_MANIFEST,
+            ),
+            ("libs/core.aar".to_string(), CORE_LIBRARY),
+            ("libs/net.aar".to_string(), NET_LIBRARY),
+        ];
+
+        assert_eq!(
+            introduced_by_library(&manifests, "app/src/main/AndroidManifest.xml"),
+            vec![
+                (
+                    "android.permission.ACCESS_NETWORK_STATE".to_string(),
+                    "libs/net.aar".to_string(),
+                ),
+                (
+                    "android.permission.VIBRATE".to_string(),
+                    "libs/core.aar".to_string(),
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn introduced_by_library_matches_the_app_path_across_separators() {
+        let manifests = vec![
+            (r"app\src\main\AndroidManifest.xml".to_string(), APP_MANIFEST),
+            ("libs/core.aar".to_string(), CORE_LIBRARY),
+        ];
+
+        assert_eq!(
+            introduced_by_library(&manifests, "app/src/main/AndroidManifest.xml"),
+            vec![(
+                "android.permission.VIBRATE".to_string(),
+                "libs/core.aar".to_string(),
+            )]
+        );
+    }
+
+    #[test]
+    fn summary_counts_permissions_from_libraries() {
+        let permissions = vec![
+            (
+                "android.permission.CAMERA".to_string(),
+                "app/src/main/AndroidManifest.xml".to_string(),
+            ),
+            (
+                "android.permission.INTERNET".to_string(),
+                "libs/net.aar".to_string(),
+            ),
+            (
+                "android.permission.VIBRATE".to_string(),
+                "libs/core.aar".to_string(),
+            ),
+        ];
+
+        assert_eq!(summary(&permissions[..]), "3 permission(s): 2 from libraries");
+        assert_eq!(summary(&permissions), "3 permission(s): 2 from libraries");
+
+        let empty: &[(String, String)] = &[];
+        assert_eq!(summary(empty), "0 permission(s): 0 from libraries");
+    }
+
+    #[test]
+    fn summary_treats_app_labels_as_the_application() {
+        let permissions = vec![
+            ("a".to_string(), "app".to_string()),
+            ("b".to_string(), "main".to_string()),
+            ("c".to_string(), "androidx.core:core:1.12.0".to_string()),
+        ];
+
+        assert_eq!(summary(&permissions), "3 permission(s): 1 from libraries");
     }
 }

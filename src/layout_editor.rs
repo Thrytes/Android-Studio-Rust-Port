@@ -17,6 +17,11 @@
 //! `start` and `end` are character offsets, matching the caret positions the
 //! code editor reports. Nothing here slices text, so multi-byte documents are
 //! safe by construction.
+//!
+//! Canvas geometry lives beside the selection: a [`Placement`] is an
+//! element's rectangle in dp, moved with [`drag`], clamped with [`resize`],
+//! and written to or read back from the XML with [`persist_xml`] and [`load`].
+//! All offsets remain character offsets.
 
 /// One XML element as the three views see it: a tag, an optional id and the
 /// `[start, end)` character offsets of the whole element in the document.
@@ -166,6 +171,209 @@ fn nearest_by_start(old: &ElementRef, next: &[ElementRef]) -> Option<usize> {
     best.map(|(_, _, index)| index)
 }
 
+/// One element's rectangle on the design canvas, in dp.
+///
+/// `element` is the element's start offset, so a placement stays tied to the
+/// same identity the selection model uses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placement {
+    pub element: usize,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Move a placement by `(dx, dy)`.
+///
+/// The canvas has no negative coordinates: each axis is clamped at zero, so a
+/// drag past the origin parks the element on the edge instead of off-canvas.
+pub fn drag(placement: &Placement, dx: f32, dy: f32) -> Placement {
+    Placement {
+        element: placement.element,
+        x: (placement.x + dx).max(0.0),
+        y: (placement.y + dy).max(0.0),
+        width: placement.width,
+        height: placement.height,
+    }
+}
+
+/// Grow or shrink a placement, never below `min` on either axis.
+pub fn resize(placement: &Placement, dw: f32, dh: f32, min: f32) -> Placement {
+    Placement {
+        element: placement.element,
+        x: placement.x,
+        y: placement.y,
+        width: (placement.width + dw).max(min),
+        height: (placement.height + dh).max(min),
+    }
+}
+
+/// Write a placement into the element's start tag as dp attributes.
+///
+/// Sets `android:layout_marginStart`, `android:layout_marginTop`,
+/// `android:layout_width` and `android:layout_height`, replacing existing
+/// values or inserting the attributes before the tag closes. Everything else
+/// in the document is preserved verbatim. `None` when `element_start` is not
+/// a start tag.
+pub fn persist_xml(xml: &str, element_start: usize, placement: &Placement) -> Option<String> {
+    let attributes = [
+        ("android:layout_marginStart", placement.x),
+        ("android:layout_marginTop", placement.y),
+        ("android:layout_width", placement.width),
+        ("android:layout_height", placement.height),
+    ];
+    let mut out = xml.to_string();
+    for (name, value) in attributes {
+        out = set_attribute(&out, element_start, name, &dp(value))?;
+    }
+    Some(out)
+}
+
+/// Read a placement back from the attributes written by [`persist_xml`].
+///
+/// `None` when any of the four attributes is missing or not a dp length.
+pub fn load(xml: &str, element_start: usize) -> Option<Placement> {
+    Some(Placement {
+        element: element_start,
+        x: parse_dp(&attribute_value(xml, element_start, "android:layout_marginStart")?)?,
+        y: parse_dp(&attribute_value(xml, element_start, "android:layout_marginTop")?)?,
+        width: parse_dp(&attribute_value(xml, element_start, "android:layout_width")?)?,
+        height: parse_dp(&attribute_value(xml, element_start, "android:layout_height")?)?,
+    })
+}
+
+/// Format a dp length, trimming float noise from accumulated drags.
+fn dp(value: f32) -> String {
+    let rounded = (value * 1000.0).round() / 1000.0;
+    format!("{}dp", rounded)
+}
+
+fn parse_dp(text: &str) -> Option<f32> {
+    let text = text.trim();
+    text.strip_suffix("dp").unwrap_or(text).trim().parse().ok()
+}
+
+/// `[start, end)` of the start tag at `tag_start`, or `None` when the offset
+/// is not a start tag (declaration, comment, closing tag, out of range).
+fn start_tag_range(chars: &[char], tag_start: usize) -> Option<(usize, usize)> {
+    if chars.get(tag_start) != Some(&'<')
+        || matches!(
+            chars.get(tag_start + 1),
+            Some('?') | Some('!') | Some('/') | None
+        )
+    {
+        return None;
+    }
+    let mut quote: Option<char> = None;
+    let mut index = tag_start + 1;
+    while index < chars.len() {
+        let ch = chars[index];
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '>' => return Some((tag_start, index + 1)),
+            None => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Value range of `name` inside the start tag at `tag_start`.
+fn attribute_range(chars: &[char], tag_start: usize, name: &str) -> Option<(usize, usize)> {
+    let (_, end) = start_tag_range(chars, tag_start)?;
+    let mut index = tag_start + 1;
+    // Skip the tag name.
+    while index < end && !chars[index].is_whitespace() && !matches!(chars[index], '>' | '/') {
+        index += 1;
+    }
+    while index < end {
+        while index < end && chars[index].is_whitespace() {
+            index += 1;
+        }
+        if index >= end || matches!(chars[index], '>' | '/') {
+            break;
+        }
+        let name_start = index;
+        while index < end
+            && !chars[index].is_whitespace()
+            && !matches!(chars[index], '=' | '>' | '/')
+        {
+            index += 1;
+        }
+        let attribute_name: String = chars[name_start..index].iter().collect();
+        while index < end && chars[index].is_whitespace() {
+            index += 1;
+        }
+        if chars.get(index) != Some(&'=') {
+            if attribute_name == name {
+                return Some((index, index));
+            }
+            continue;
+        }
+        index += 1;
+        while index < end && chars[index].is_whitespace() {
+            index += 1;
+        }
+        let quote = match chars.get(index) {
+            Some(&quote) if quote == '"' || quote == '\'' => quote,
+            _ => continue,
+        };
+        index += 1;
+        let value_start = index;
+        while index < end && chars[index] != quote {
+            index += 1;
+        }
+        if attribute_name == name {
+            return Some((value_start, index));
+        }
+        if index < end {
+            index += 1;
+        }
+    }
+    None
+}
+
+fn attribute_value(xml: &str, tag_start: usize, name: &str) -> Option<String> {
+    let chars: Vec<char> = xml.chars().collect();
+    let (start, end) = attribute_range(&chars, tag_start, name)?;
+    Some(chars[start..end].iter().collect())
+}
+
+/// Set one attribute on the start tag at `tag_start`, touching only its value
+/// range (or inserting the attribute before the tag closes).
+///
+/// Values written here are dp lengths, so no XML escaping is needed.
+fn set_attribute(xml: &str, tag_start: usize, name: &str, value: &str) -> Option<String> {
+    let chars: Vec<char> = xml.chars().collect();
+    let (tag_start, tag_end) = start_tag_range(&chars, tag_start)?;
+    if let Some((value_start, value_end)) = attribute_range(&chars, tag_start, name) {
+        let mut out: String = chars[..value_start].iter().collect();
+        out.push_str(value);
+        out.extend(chars[value_end..].iter());
+        return Some(out);
+    }
+    // Insert before the tag's `>` (or `/>`), replacing the whitespace there so
+    // exactly one space separates it from the previous attribute.
+    let mut close = tag_end - 1; // at '>'
+    if close > tag_start && chars[close - 1] == '/' {
+        close -= 1;
+    }
+    while close > tag_start && chars[close - 1].is_whitespace() {
+        close -= 1;
+    }
+    let mut out: String = chars[..close].iter().collect();
+    out.push(' ');
+    out.push_str(name);
+    out.push_str("=\"");
+    out.push_str(value);
+    out.push('"');
+    out.extend(chars[close..].iter());
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,5 +506,130 @@ mod tests {
             Some("cancel")
         );
         assert!(!state.is_stale());
+    }
+
+    // --- canvas placement ---------------------------------------------------
+
+    const LAYOUT: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!-- canvas -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android">
+    <Button android:id="@+id/ok" android:text="OK" />
+</LinearLayout>
+"#;
+
+    fn placement(element: usize, x: f32, y: f32, width: f32, height: f32) -> Placement {
+        Placement {
+            element,
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Character offset of `needle`, so multi-byte fixtures stay honest.
+    fn char_offset(xml: &str, needle: &str) -> usize {
+        let byte = xml.find(needle).expect("fixture contains needle");
+        xml[..byte].chars().count()
+    }
+
+    #[test]
+    fn drag_moves_the_rectangle_and_keeps_its_size() {
+        let start = placement(3, 10.0, 20.0, 100.0, 40.0);
+        assert_eq!(
+            drag(&start, 5.5, -8.0),
+            placement(3, 15.5, 12.0, 100.0, 40.0)
+        );
+    }
+
+    #[test]
+    fn drag_never_leaves_the_canvas() {
+        let start = placement(0, 4.0, 4.0, 10.0, 10.0);
+        assert_eq!(
+            drag(&start, -20.0, -20.0),
+            placement(0, 0.0, 0.0, 10.0, 10.0)
+        );
+        // A positive drag from an already negative position still clamps.
+        let odd = placement(0, -5.0, -5.0, 10.0, 10.0);
+        assert_eq!(
+            drag(&odd, 2.0, 2.0),
+            placement(0, 0.0, 0.0, 10.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn resize_clamps_to_the_minimum() {
+        let start = placement(1, 7.0, 9.0, 50.0, 30.0);
+        let bigger = resize(&start, 10.0, 20.0, 8.0);
+        assert_eq!((bigger.width, bigger.height), (60.0, 50.0));
+        let tiny = resize(&start, -100.0, -100.0, 8.0);
+        assert_eq!((tiny.width, tiny.height), (8.0, 8.0));
+        // Position and element are untouched.
+        assert_eq!((tiny.x, tiny.y, tiny.element), (7.0, 9.0, 1));
+    }
+
+    #[test]
+    fn persist_then_load_round_trips_the_placement() {
+        let start = char_offset(LAYOUT, "<Button");
+        let placed = placement(start, 16.0, 24.5, 120.0, 48.0);
+        let updated = persist_xml(LAYOUT, start, &placed).unwrap();
+        assert!(updated.contains(r#"android:layout_marginStart="16dp""#));
+        assert!(updated.contains(r#"android:layout_marginTop="24.5dp""#));
+        assert!(updated.contains(r#"android:layout_width="120dp""#));
+        assert!(updated.contains(r#"android:layout_height="48dp""#));
+        assert_eq!(load(&updated, start), Some(placed));
+        // The rest of the document survives untouched.
+        assert!(updated.contains("<!-- canvas -->"));
+        assert!(updated.contains(r#"android:id="@+id/ok""#));
+        assert!(updated.contains(r#"android:text="OK""#));
+    }
+
+    #[test]
+    fn persist_replaces_existing_attributes_in_place() {
+        let xml = r#"<View android:layout_width="match_parent" android:layout_marginStart="4dp" />"#;
+        let placed = placement(0, 8.0, 2.0, 64.0, 32.0);
+        let updated = persist_xml(xml, 0, &placed).unwrap();
+        assert_eq!(updated.matches("android:layout_width").count(), 1);
+        assert_eq!(updated.matches("android:layout_marginStart").count(), 1);
+        assert!(updated.contains(r#"android:layout_width="64dp""#));
+        assert!(updated.contains(r#"android:layout_marginStart="8dp""#));
+        assert_eq!(load(&updated, 0), Some(placed));
+    }
+
+    #[test]
+    fn load_requires_all_four_attributes() {
+        let xml = r#"<View android:layout_marginStart="4dp" android:layout_marginTop="2dp" />"#;
+        assert_eq!(load(xml, 0), None);
+        // A non-dp width cannot become a placement either.
+        let xml = r#"<View android:layout_marginStart="4dp" android:layout_marginTop="2dp" android:layout_width="match_parent" android:layout_height="8dp" />"#;
+        assert_eq!(load(xml, 0), None);
+    }
+
+    #[test]
+    fn persist_rejects_non_start_tag_offsets() {
+        let placed = placement(0, 1.0, 1.0, 1.0, 1.0);
+        assert_eq!(persist_xml(LAYOUT, 0, &placed), None);
+        let closing = char_offset(LAYOUT, "</LinearLayout>");
+        assert_eq!(persist_xml(LAYOUT, closing, &placed), None);
+    }
+
+    #[test]
+    fn element_offsets_count_characters_not_bytes() {
+        let xml = "<!-- é --><Button />";
+        let start = char_offset(xml, "<Button");
+        assert_eq!(start, 10);
+        let placed = placement(start, 1.0, 2.0, 3.0, 4.0);
+        let updated = persist_xml(xml, start, &placed).unwrap();
+        assert!(updated.starts_with("<!-- é --><Button "));
+        assert!(updated.contains(r#"android:layout_width="3dp""#));
+        assert_eq!(load(&updated, start), Some(placed));
+    }
+
+    #[test]
+    fn dragged_position_survives_a_round_trip() {
+        let start = char_offset(LAYOUT, "<Button");
+        let placed = drag(&placement(start, 4.0, 4.0, 40.0, 20.0), 6.0, -10.0);
+        let xml = persist_xml(LAYOUT, start, &placed).unwrap();
+        assert_eq!(load(&xml, start), Some(placed));
     }
 }

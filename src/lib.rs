@@ -859,3 +859,4 @@ pub mod workspacesession;
 pub mod breadcrumbs;
 pub mod javafmt;
 pub mod usagescope;
+pub mod drawablepreview;

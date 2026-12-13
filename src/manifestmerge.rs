@@ -92,6 +92,62 @@ pub fn find<'a>(element: &'a Element, tag: &str) -> Vec<&'a Element> {
     out
 }
 
+/// Per manifest, how many elements and attributes it defines.
+///
+/// The count is taken from the manifest as parsed, before merging, so it shows
+/// how much each library contributed to the merge. Duplicate paths are summed
+/// and the result is sorted by path.
+pub fn library_origins(manifests: &[(String, &str)]) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for (path, xml) in manifests {
+        let count = parse_manifest(path, xml)
+            .map(|root| count_elements_and_attributes(&root))
+            .unwrap_or(0);
+        match out.iter_mut().find(|(existing, _)| existing == path) {
+            Some(entry) => entry.1 += count,
+            None => out.push((path.clone(), count)),
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The final merged manifest as XML.
+///
+/// This is the merge result an AGP build would inspect: `merge` resolves the
+/// tree, `to_xml` renders the winning definition of each attribute and drops
+/// `tools:` merge directives.
+pub fn final_merge_result(manifests: &[(String, &str)]) -> String {
+    to_xml(&merge(manifests))
+}
+
+/// Trace `attribute` along `path` and report every element that defines it.
+///
+/// `path` uses the same colon-qualified tags as `conflicts`
+/// (`manifest:application:activity`). A relative path is accepted too:
+/// `application:activity` finds the same elements. An empty path walks the
+/// whole tree. Each line is `qualified:attribute <- origin, origin`, winner
+/// first, with duplicate origins collapsed.
+pub fn attribute_origin_trail(merged: &Element, attribute: &str, path: &str) -> Vec<String> {
+    let components: Vec<&str> = path.split(':').filter(|part| !part.is_empty()).collect();
+    let mut out = Vec::new();
+    collect_origin_trail(merged, attribute, &components, "", &mut out);
+    out
+}
+
+/// One-line summary of a merge: manifests, merged elements and conflicts.
+///
+/// `2 manifest(s), 24 element(s), 8 conflict(s)`.
+pub fn summary_with_libraries(manifests: &[(String, &str)]) -> String {
+    let merged = merge(manifests);
+    format!(
+        "{} manifest(s), {} element(s), {} conflict(s)",
+        manifests.len(),
+        count_elements(&merged),
+        conflicts(&merged).len()
+    )
+}
+
 fn collect_find<'a>(element: &'a Element, tag: &str, out: &mut Vec<&'a Element>) {
     if element.tag == tag {
         out.push(element);
@@ -99,6 +155,72 @@ fn collect_find<'a>(element: &'a Element, tag: &str, out: &mut Vec<&'a Element>)
     for child in &element.children {
         collect_find(child, tag, out);
     }
+}
+
+fn collect_origin_trail(
+    element: &Element,
+    attribute: &str,
+    components: &[&str],
+    prefix: &str,
+    out: &mut Vec<String>,
+) {
+    let qualified = if prefix.is_empty() {
+        element.tag.clone()
+    } else {
+        format!("{prefix}:{}", element.tag)
+    };
+
+    // An empty path means "everything below here".
+    if components.is_empty() {
+        push_origin_line(element, attribute, &qualified, out);
+        for child in &element.children {
+            collect_origin_trail(child, attribute, components, &qualified, out);
+        }
+        return;
+    }
+
+    if element.tag == components[0] {
+        push_origin_line(element, attribute, &qualified, out);
+        if components.len() == 1 {
+            return;
+        }
+        for child in &element.children {
+            collect_origin_trail(child, attribute, &components[1..], &qualified, out);
+        }
+        return;
+    }
+
+    // The path may start below this element, so keep looking with the full
+    // component list instead of consuming one.
+    for child in &element.children {
+        collect_origin_trail(child, attribute, components, &qualified, out);
+    }
+}
+
+fn push_origin_line(element: &Element, attribute: &str, qualified: &str, out: &mut Vec<String>) {
+    let mut origins: Vec<&str> = Vec::new();
+    for candidate in &element.attributes {
+        if candidate.name == attribute && !origins.contains(&candidate.origin.as_str()) {
+            origins.push(&candidate.origin);
+        }
+    }
+    if !origins.is_empty() {
+        out.push(format!("{qualified}:{attribute} <- {}", origins.join(", ")));
+    }
+}
+
+fn count_elements(element: &Element) -> usize {
+    let children: usize = element.children.iter().map(count_elements).sum();
+    1 + children
+}
+
+fn count_elements_and_attributes(element: &Element) -> usize {
+    let children: usize = element
+        .children
+        .iter()
+        .map(count_elements_and_attributes)
+        .sum();
+    1 + element.attributes.len() + children
 }
 
 fn collect_origins(element: &Element, attribute: &str, out: &mut Vec<String>) {
@@ -810,5 +932,140 @@ mod tests {
         assert_eq!(attribute(&merged, "package").value, "p");
         assert_eq!(merged.children.len(), 1);
         assert_eq!(attribute(&merged.children[0], "android:label").value, "App");
+    }
+
+    #[test]
+    fn library_origins_count_elements_and_attributes_per_manifest() {
+        let manifests = [
+            entry(
+                "lib/AndroidManifest.xml",
+                r#"<manifest><application android:icon="@drawable/icon" /></manifest>"#,
+            ),
+            entry(
+                "app/AndroidManifest.xml",
+                r#"<manifest package="p"><application android:label="App"><activity android:name=".Main" /></application></manifest>"#,
+            ),
+        ];
+
+        // app: manifest + application + activity, package + android:label + android:name.
+        // lib: manifest + application, android:icon.
+        assert_eq!(
+            library_origins(&manifests),
+            vec![
+                ("app/AndroidManifest.xml".to_string(), 6),
+                ("lib/AndroidManifest.xml".to_string(), 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn library_origins_sum_duplicate_paths_and_count_empty_manifests_as_zero() {
+        let manifests = [
+            entry("app", r#"<manifest package="p" />"#),
+            entry("empty", ""),
+            entry("app", r#"<manifest><application android:label="A" /></manifest>"#),
+        ];
+
+        assert_eq!(
+            library_origins(&manifests),
+            vec![("app".to_string(), 5), ("empty".to_string(), 0)]
+        );
+    }
+
+    #[test]
+    fn final_merge_result_is_the_merged_xml_without_tools_attributes() {
+        let manifests = [
+            entry(
+                "app",
+                r#"<manifest package="p"><application android:label="App" /></manifest>"#,
+            ),
+            entry(
+                "lib",
+                r#"<manifest xmlns:tools="http://schemas.android.com/tools"><application android:label="Lib" android:icon="@drawable/i" tools:replace="android:label" tools:node="merge" /></manifest>"#,
+            ),
+        ];
+
+        let xml = final_merge_result(&manifests);
+        assert!(!xml.contains("tools:replace"));
+        assert!(!xml.contains("tools:node"));
+        assert!(xml.contains("android:label=\"Lib\""));
+        assert!(xml.contains("android:icon=\"@drawable/i\""));
+        // One definition per attribute in the final document.
+        assert_eq!(xml.matches("android:label").count(), 1);
+        assert_eq!(xml, to_xml(&merge(&manifests)));
+    }
+
+    #[test]
+    fn attribute_origin_trail_reports_every_element_on_the_path() {
+        let merged = merge(&[
+            entry(
+                "app",
+                r#"<manifest><application android:label="App"><activity android:name=".Main" android:label="Main App" /></application></manifest>"#,
+            ),
+            entry(
+                "lib",
+                r#"<manifest><application android:label="Lib"><activity android:name=".Main" android:label="Main Lib" /></application></manifest>"#,
+            ),
+        ]);
+
+        assert_eq!(
+            attribute_origin_trail(&merged, "android:label", "manifest:application"),
+            vec!["manifest:application:android:label <- app, lib".to_string()]
+        );
+        assert_eq!(
+            attribute_origin_trail(&merged, "android:label", "manifest:application:activity"),
+            vec![
+                "manifest:application:android:label <- app, lib".to_string(),
+                "manifest:application:activity:android:label <- app, lib".to_string(),
+            ]
+        );
+        // A relative path starts matching anywhere.
+        assert_eq!(
+            attribute_origin_trail(&merged, "android:label", "application:activity"),
+            vec![
+                "manifest:application:android:label <- app, lib".to_string(),
+                "manifest:application:activity:android:label <- app, lib".to_string(),
+            ]
+        );
+        assert!(attribute_origin_trail(&merged, "android:label", "manifest:service").is_empty());
+    }
+
+    #[test]
+    fn attribute_origin_trail_with_no_path_walks_the_whole_tree() {
+        let merged = merge(&[entry(
+            "app",
+            r#"<manifest><application android:label="App"><activity android:name=".Main" android:label="Main" /></application></manifest>"#,
+        )]);
+
+        assert_eq!(
+            attribute_origin_trail(&merged, "android:label", ""),
+            vec![
+                "manifest:application:android:label <- app".to_string(),
+                "manifest:application:activity:android:label <- app".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn summary_with_libraries_counts_manifests_elements_and_conflicts() {
+        let manifests = [
+            entry(
+                "app",
+                r#"<manifest><application android:label="App" /></manifest>"#,
+            ),
+            entry(
+                "lib",
+                r#"<manifest><application android:label="Lib" /></manifest>"#,
+            ),
+        ];
+
+        assert_eq!(
+            summary_with_libraries(&manifests),
+            "2 manifest(s), 2 element(s), 1 conflict(s)"
+        );
+        assert_eq!(
+            summary_with_libraries(&[]),
+            "0 manifest(s), 1 element(s), 0 conflict(s)"
+        );
     }
 }

@@ -156,17 +156,89 @@ pub fn locales(table: &[KeyRow]) -> Vec<String> {
     found.into_iter().collect()
 }
 
+/// Whether `row` has no value (or an empty one) for `locale`.
+fn is_missing(row: &KeyRow, locale: &str) -> bool {
+    !row
+        .values
+        .iter()
+        .any(|(code, value)| code.as_str() == locale && !value.is_empty())
+}
+
 /// Keys that have no value (or an empty one) for `locale`.
 pub fn missing(table: &[KeyRow], locale: &str) -> Vec<String> {
     table
         .iter()
-        .filter(|row| {
-            !row.values
-                .iter()
-                .any(|(code, value)| code.as_str() == locale && !value.is_empty())
-        })
+        .filter(|row| is_missing(row, locale))
         .map(|row| row.key.clone())
         .collect()
+}
+
+/// Keys missing `locale`, sorted by key.
+///
+/// The table is already sorted by key, but the input slice is sorted anyway
+/// so a caller-built table gives the same answer.
+pub fn missing_rows(table: &[KeyRow], locale: &str) -> Vec<String> {
+    let mut keys: Vec<String> = table
+        .iter()
+        .filter(|row| is_missing(row, locale))
+        .map(|row| row.key.clone())
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// Rows missing `locale`, in table order.
+///
+/// Unlike [`missing_rows`] this keeps the row itself, so the caller can show
+/// the key together with the locales it does have.
+pub fn filter_missing<'a>(table: &'a [KeyRow], locale: &str) -> Vec<&'a KeyRow> {
+    table
+        .iter()
+        .filter(|row| is_missing(row, locale))
+        .collect()
+}
+
+/// Missing-key count per locale: `(locale, count)`.
+///
+/// Every locale present in the table is listed, including zero counts, so the
+/// summary doubles as the locale picker. Sorted by count descending, then
+/// locale ascending.
+pub fn missing_summary(table: &[KeyRow]) -> Vec<(String, usize)> {
+    let mut summary: Vec<(String, usize)> = locales(table)
+        .into_iter()
+        .map(|locale| {
+            let count = table.iter().filter(|row| is_missing(row, &locale)).count();
+            (locale, count)
+        })
+        .collect();
+    summary.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    summary
+}
+
+/// Fill every missing `locale` cell with `value`; returns how many rows changed.
+///
+/// An absent column is added and kept sorted; an existing empty cell is
+/// overwritten. Rows that already have a non-empty value are left alone.
+pub fn fill_missing(table: &mut [KeyRow], locale: &str, value: &str) -> usize {
+    let mut filled = 0;
+    for row in table.iter_mut() {
+        if !is_missing(row, locale) {
+            continue;
+        }
+        match row
+            .values
+            .iter_mut()
+            .find(|(code, _)| code.as_str() == locale)
+        {
+            Some((_, existing)) => *existing = value.to_string(),
+            None => {
+                row.values.push((locale.to_string(), value.to_string()));
+                row.values.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+        }
+        filled += 1;
+    }
+    filled
 }
 
 /// Set one locale cell. Returns false when the key is not in the table.
@@ -418,6 +490,128 @@ mod tests {
         ]);
         assert_eq!(missing(&rows, "de"), vec!["farewell"]);
         assert!(missing(&rows, "").is_empty());
+    }
+
+    #[test]
+    fn missing_rows_sorted_keys_for_locale() {
+        let rows = table(&[
+            ("res/values/strings.xml".to_string(), DEFAULT),
+            ("res/values-de/strings.xml".to_string(), GERMAN),
+        ]);
+        assert_eq!(missing_rows(&rows, "de"), vec!["farewell"]);
+        assert!(missing_rows(&rows, "").is_empty());
+        // A locale with no column at all misses every key.
+        assert_eq!(
+            missing_rows(&rows, "fr"),
+            vec!["app_name", "farewell", "greeting"]
+        );
+
+        // Unsorted input still comes back sorted.
+        let mut shuffled = rows.clone();
+        shuffled.reverse();
+        assert_eq!(missing_rows(&shuffled, "fr"), vec!["app_name", "farewell", "greeting"]);
+    }
+
+    #[test]
+    fn empty_values_count_as_missing() {
+        let rows = table(&[(
+            "res/values-de/strings.xml".to_string(),
+            "<string name=\"a\"></string><string name=\"b\">B</string>",
+        )]);
+        assert_eq!(missing_rows(&rows, "de"), vec!["a"]);
+    }
+
+    #[test]
+    fn filter_missing_returns_rows_in_table_order() {
+        let rows = table(&[
+            ("res/values/strings.xml".to_string(), DEFAULT),
+            ("res/values-de/strings.xml".to_string(), GERMAN),
+        ]);
+        let keys: Vec<&str> = filter_missing(&rows, "de")
+            .iter()
+            .map(|row| row.key.as_str())
+            .collect();
+        assert_eq!(keys, vec!["farewell"]);
+        assert!(filter_missing(&rows, "").is_empty());
+        assert_eq!(filter_missing(&rows, "fr").len(), 3);
+    }
+
+    #[test]
+    fn missing_summary_counts_per_locale_sorted() {
+        let rows = table(&[
+            ("res/values/strings.xml".to_string(), DEFAULT),
+            ("res/values-de/strings.xml".to_string(), GERMAN),
+        ]);
+        // de misses one key, the default locale misses none.
+        assert_eq!(
+            missing_summary(&rows),
+            vec![("de".to_string(), 1), (String::new(), 0)]
+        );
+        assert!(missing_summary(&[]).is_empty());
+
+        // Equal counts fall back to the locale name, `""` first.
+        let mixed = table(&[
+            (
+                "res/values/strings.xml".to_string(),
+                "<string name=\"k\">K</string>",
+            ),
+            (
+                "res/values-fr/strings.xml".to_string(),
+                "<string name=\"other\">O</string>",
+            ),
+            (
+                "res/values-de/strings.xml".to_string(),
+                "<string name=\"third\">T</string>",
+            ),
+        ]);
+        // Three keys, one value per locale: each locale misses two.
+        assert_eq!(
+            missing_summary(&mixed),
+            vec![
+                (String::new(), 2),
+                ("de".to_string(), 2),
+                ("fr".to_string(), 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn fill_missing_adds_the_locale_column_to_every_missing_row() {
+        let mut rows = table(&[
+            ("res/values/strings.xml".to_string(), DEFAULT),
+            ("res/values-de/strings.xml".to_string(), GERMAN),
+        ]);
+        assert_eq!(fill_missing(&mut rows, "de", "TODO"), 1);
+        let farewell = rows.iter().find(|row| row.key == "farewell").unwrap();
+        assert_eq!(
+            farewell.values,
+            vec![
+                (String::new(), "Bye".to_string()),
+                ("de".to_string(), "TODO".to_string()),
+            ]
+        );
+        // Nothing left to fill for that locale.
+        assert_eq!(fill_missing(&mut rows, "de", "TODO"), 0);
+
+        // A new column is inserted in sorted position.
+        assert_eq!(fill_missing(&mut rows, "fr", "FR"), 3);
+        let app_name = rows.iter().find(|row| row.key == "app_name").unwrap();
+        let codes: Vec<&str> = app_name
+            .values
+            .iter()
+            .map(|(code, _)| code.as_str())
+            .collect();
+        assert_eq!(codes, vec!["", "de", "fr"]);
+    }
+
+    #[test]
+    fn fill_missing_replaces_empty_values() {
+        let mut rows = table(&[(
+            "res/values-de/strings.xml".to_string(),
+            "<string name=\"a\"></string>",
+        )]);
+        assert_eq!(fill_missing(&mut rows, "de", "A"), 1);
+        assert_eq!(rows[0].values, vec![("de".to_string(), "A".to_string())]);
     }
 
     #[test]

@@ -120,6 +120,37 @@ pub fn selected_copy(text: &str, selected: &[usize]) -> String {
     }
 }
 
+/// Copy only the selected 1-based lines that parse as diagnostics.
+///
+/// Unlike [`selected_copy`], plain lines are dropped instead of copied, so the
+/// result is always the normalized diagnostic shape. Selected lines keep their
+/// text order; an empty result means none of the selection was a diagnostic.
+pub fn selected_diagnostics(text: &str, selected: &[usize]) -> String {
+    let mut copied = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        if !selected.contains(&(index + 1)) {
+            continue;
+        }
+        if let Some(diagnostic) = parse_diagnostic(line) {
+            copied.push(normalized(&diagnostic));
+        }
+    }
+    copied.join("\n")
+}
+
+/// Toggle a 1-based line in a selection, returning a sorted, deduplicated set.
+pub fn toggle_selection(selected: &[usize], line: usize) -> Vec<usize> {
+    let mut next = selected.to_vec();
+    if let Some(position) = next.iter().position(|&item| item == line) {
+        next.remove(position);
+    } else {
+        next.push(line);
+    }
+    next.sort_unstable();
+    next.dedup();
+    next
+}
+
 /// Short count line, e.g. `3 errors, 1 warning in 2 files`.
 ///
 /// Files are counted by unique path because one file usually reports several
@@ -153,6 +184,45 @@ pub fn summary(diagnostics: &[Diagnostic]) -> String {
     let files = plural(paths.len(), "file", "files");
 
     format!("{} in {}", parts.join(", "), files)
+}
+
+/// Group diagnostics by file path, sorted by path.
+///
+/// Diagnostics inside a group keep their original output order.
+pub fn group_by_file(diagnostics: &[Diagnostic]) -> Vec<(String, Vec<&Diagnostic>)> {
+    let mut ordered: Vec<&Diagnostic> = diagnostics.iter().collect();
+    ordered.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut groups: Vec<(String, Vec<&Diagnostic>)> = Vec::new();
+    for diagnostic in ordered {
+        match groups.last_mut() {
+            Some((path, group)) if path == &diagnostic.path => group.push(diagnostic),
+            _ => groups.push((diagnostic.path.clone(), vec![diagnostic])),
+        }
+    }
+    groups
+}
+
+/// Count line for a selection, e.g. `3 selected: 2 diagnostic, 1 plain`.
+///
+/// Only lines present in `text` are counted; duplicates and out-of-range
+/// indexes in `selected` therefore do not inflate the total.
+pub fn summary_lines(text: &str, selected: &[usize]) -> String {
+    let mut total = 0;
+    let mut diagnostic = 0;
+    for (index, line) in text.lines().enumerate() {
+        if !selected.contains(&(index + 1)) {
+            continue;
+        }
+        total += 1;
+        if parse_diagnostic(line).is_some() {
+            diagnostic += 1;
+        }
+    }
+    let plain = total - diagnostic;
+    format!(
+        "{} selected: {} diagnostic, {} plain",
+        total, diagnostic, plain
+    )
 }
 
 /// One diagnostic in clipboard shape: `path:line:column: severity: message`.
@@ -373,5 +443,79 @@ mod tests {
         assert_eq!(parse_diagnostic("BUILD SUCCESSFUL in 3s"), None);
         assert_eq!(parse_diagnostic("error: missing location"), None);
         assert_eq!(parse_diagnostic(""), None);
+    }
+
+    #[test]
+    fn selected_diagnostics_keeps_only_selected_parsed_lines() {
+        let text = "e: file:///C:/A.kt:12:5: error: bad\n\
+                    BUILD FAILED\n\
+                    w: /h/B.kt:7: warning: unused";
+        assert_eq!(
+            selected_diagnostics(text, &[3, 1]),
+            "/C:/A.kt:12:5: error: bad\n/h/B.kt:7:1: warning: unused"
+        );
+        assert_eq!(selected_diagnostics(text, &[2]), "");
+        assert_eq!(selected_diagnostics(text, &[]), "");
+    }
+
+    #[test]
+    fn group_by_file_sorts_paths_and_keeps_order() {
+        let ds = vec![
+            Diagnostic {
+                path: "B.kt".to_string(),
+                line: 1,
+                column: 1,
+                severity: "error".to_string(),
+                message: "b1".to_string(),
+            },
+            Diagnostic {
+                path: "A.kt".to_string(),
+                line: 2,
+                column: 1,
+                severity: "warning".to_string(),
+                message: "a1".to_string(),
+            },
+            Diagnostic {
+                path: "B.kt".to_string(),
+                line: 3,
+                column: 1,
+                severity: "error".to_string(),
+                message: "b2".to_string(),
+            },
+        ];
+        let groups = group_by_file(&ds);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, "A.kt");
+        assert_eq!(groups[0].1.len(), 1);
+        assert_eq!(groups[0].1[0].message, "a1");
+        assert_eq!(groups[1].0, "B.kt");
+        assert_eq!(groups[1].1[0].message, "b1");
+        assert_eq!(groups[1].1[1].message, "b2");
+        assert!(group_by_file(&[]).is_empty());
+    }
+
+    #[test]
+    fn toggle_selection_adds_removes_and_sorts() {
+        assert_eq!(toggle_selection(&[3, 1], 2), vec![1, 2, 3]);
+        assert_eq!(toggle_selection(&[3, 1, 3], 1), vec![3]);
+        assert_eq!(toggle_selection(&[], 5), vec![5]);
+        assert_eq!(toggle_selection(&[2], 2), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn summary_lines_counts_diagnostic_and_plain() {
+        let text = "e: /C:/A.kt:1:1: error: bad\n\
+                    BUILD FAILED\n\
+                    w: /h/B.kt:7: warning: unused\n\
+                    Finished in 3s";
+        assert_eq!(
+            summary_lines(text, &[1, 2, 3]),
+            "3 selected: 2 diagnostic, 1 plain"
+        );
+        assert_eq!(summary_lines(text, &[]), "0 selected: 0 diagnostic, 0 plain");
+        assert_eq!(
+            summary_lines(text, &[1, 1, 9]),
+            "1 selected: 1 diagnostic, 0 plain"
+        );
     }
 }

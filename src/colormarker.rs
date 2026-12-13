@@ -86,6 +86,81 @@ pub fn color_at(text: &str, offset: usize) -> Option<ColorSpan> {
         .find(|span| span.start <= offset && offset < span.end)
 }
 
+/// Normalize a color literal to `#AARRGGBB`, with `alpha` as the alpha byte.
+///
+/// Accepts the same forms as [`colors`]. A literal that already carries an
+/// alpha byte is overridden: the picker's chosen transparency always wins.
+/// Returns `None` when `hex` is not exactly one color literal.
+pub fn argb(hex: &str, alpha: u8) -> Option<String> {
+    let span = whole_color(hex)?;
+    let (r, g, b, _) = span.rgba;
+    Some(format!("#{:02X}{:02X}{:02X}{:02X}", alpha, r, g, b))
+}
+
+/// Replace the first color literal on 1-based `line` with `hex`.
+///
+/// Only the literal itself changes: indentation, comments and the line ending
+/// stay as written, and other lines are untouched. `hex` must be one complete
+/// color literal (use [`argb`] to normalize a picked value first). Returns
+/// `None` for a bad line number, an invalid `hex`, or a line without a color.
+pub fn write_back(text: &str, line: usize, hex: &str) -> Option<String> {
+    whole_color(hex)?;
+    let index = line.checked_sub(1)?;
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let target = lines.get(index)?;
+    let span = colors(target).into_iter().next()?;
+    let chars: Vec<char> = target.chars().collect();
+    let mut replaced = String::with_capacity(target.len() + hex.len());
+    replaced.extend(&chars[..span.start]);
+    replaced.push_str(hex);
+    replaced.extend(&chars[span.end..]);
+    lines[index] = replaced;
+    Some(lines.join("\n"))
+}
+
+/// The color under the caret: `(start, end, literal)` at char `offset`.
+///
+/// Same half-open rule as [`color_at`]: the offset must be inside the literal,
+/// not one past it. The value is the literal as written, so it can be fed back
+/// to [`write_back`].
+pub fn token_at(text: &str, offset: usize) -> Option<(usize, usize, String)> {
+    let span = color_at(text, offset)?;
+    Some((span.start, span.end, span.text))
+}
+
+/// A one-line before/after summary, e.g. `#FF6200EE -> #FF00FF00`.
+///
+/// The first color of each side is normalized to ARGB; a side without a color
+/// is shown trimmed as-is.
+pub fn summary(before: &str, after: &str) -> String {
+    format!("{} -> {}", describe(before), describe(after))
+}
+
+/// One side of [`summary`]: the first color normalized, or the trimmed text.
+fn describe(text: &str) -> String {
+    match colors(text).into_iter().next() {
+        Some(span) => match argb(&span.text, span.rgba.3) {
+            Some(value) => value,
+            None => span.text,
+        },
+        None => text.trim().to_string(),
+    }
+}
+
+/// The single color literal that is exactly all of `text`, if any.
+fn whole_color(text: &str) -> Option<ColorSpan> {
+    let mut spans = colors(text);
+    if spans.len() != 1 {
+        return None;
+    }
+    let span = spans.remove(0);
+    if span.start == 0 && span.end == text.chars().count() {
+        Some(span)
+    } else {
+        None
+    }
+}
+
 /// Whether `c` counts as a word char for the boundary check.
 ///
 /// Mirrors the `\b` the IDE's own matcher relies on: alphanumerics plus `_`.
@@ -214,5 +289,78 @@ mod tests {
         assert_eq!(color_at(text, 12).expect("offset inside").text, "#FF0000");
         assert_eq!(color_at(text, 15), None); // span end is exclusive
         assert_eq!(color_at(text, 999), None);
+    }
+
+    #[test]
+    fn argb_normalizes_to_eight_digits() {
+        assert_eq!(argb("#6200EE", 0xFF).as_deref(), Some("#FF6200EE"));
+        assert_eq!(argb("#F80", 0x80).as_deref(), Some("#80FF8800"));
+        assert_eq!(argb("0x123456", 0xFF).as_deref(), Some("#FF123456"));
+        assert_eq!(argb("#ff6200ee", 0xFF).as_deref(), Some("#FF6200EE"));
+        // The explicit alpha wins over an alpha already in the literal.
+        assert_eq!(argb("#80123456", 0xFF).as_deref(), Some("#FF123456"));
+        assert_eq!(argb("#12345", 0xFF), None);
+        assert_eq!(argb("red", 0xFF), None);
+        // The whole string must be one literal, not just start with one.
+        assert_eq!(argb("#FF0000 trailing", 0xFF), None);
+    }
+
+    #[test]
+    fn write_back_replaces_only_the_token_on_that_line() {
+        let text = "a\nlet c = #6200EE; // old\nb";
+        assert_eq!(
+            write_back(text, 2, "#FF00FF00").as_deref(),
+            Some("a\nlet c = #FF00FF00; // old\nb")
+        );
+        // First literal wins when a line has several.
+        assert_eq!(
+            write_back("a #000 b #111", 1, "#FFFFFF").as_deref(),
+            Some("a #FFFFFF b #111")
+        );
+        // Char based, so non-ASCII before the literal survives.
+        assert_eq!(
+            write_back("é #F80", 1, "#FF00FF00").as_deref(),
+            Some("é #FF00FF00")
+        );
+        // CRLF is part of the line text and is preserved.
+        assert_eq!(
+            write_back("x = #000000\r\ny\r\n", 1, "#FF00FF00").as_deref(),
+            Some("x = #FF00FF00\r\ny\r\n")
+        );
+    }
+
+    #[test]
+    fn write_back_rejects_bad_input() {
+        assert_eq!(write_back("a\nb", 0, "#FF000000"), None);
+        assert_eq!(write_back("a\nb", 3, "#FF000000"), None);
+        assert_eq!(write_back("no color", 1, "#FF000000"), None);
+        assert_eq!(write_back("a #000", 1, "not a color"), None);
+        // An invalid replacement must not corrupt the document.
+        assert_eq!(write_back("a #000", 1, "#12"), None);
+    }
+
+    #[test]
+    fn token_at_reports_range_and_literal() {
+        let text = "let c = #FF0000;";
+        assert_eq!(token_at(text, 7), None);
+        assert_eq!(
+            token_at(text, 8),
+            Some((8, 15, "#FF0000".to_string()))
+        );
+        assert_eq!(
+            token_at(text, 14),
+            Some((8, 15, "#FF0000".to_string()))
+        );
+        assert_eq!(token_at(text, 15), None); // end is exclusive
+        // Offsets are chars, not bytes.
+        assert_eq!(token_at("é #F80", 3), Some((2, 6, "#F80".to_string())));
+    }
+
+    #[test]
+    fn summary_shows_before_and_after() {
+        assert_eq!(summary("#FF6200EE", "#FF00FF00"), "#FF6200EE -> #FF00FF00");
+        // Short forms are normalized to ARGB.
+        assert_eq!(summary("#6200EE", "#00FF00"), "#FF6200EE -> #FF00FF00");
+        assert_eq!(summary("no color here", "#000"), "no color here -> #FF000000");
     }
 }
