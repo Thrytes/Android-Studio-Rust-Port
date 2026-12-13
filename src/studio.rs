@@ -2530,11 +2530,41 @@ impl Studio {
         self.apply_sync_timed(model, std::time::Duration::ZERO);
     }
 
+    /// Whether every module of `model` lives inside the open project.
+    ///
+    /// Relative module dirs are resolved against the project root, so a model
+    /// that says `products/android-client` still belongs. With no project open
+    /// the model is accepted: headless callers apply sync without a workspace.
+    fn model_belongs_to_open_project(&self, model: &crate::sync::ProjectModel) -> bool {
+        let Some(project) = &self.project else {
+            return true;
+        };
+        let project = std::path::absolute(project).unwrap_or_else(|_| project.clone());
+        model.variants.iter().all(|variant| {
+            let dir = if variant.module_dir.is_absolute() {
+                variant.module_dir.clone()
+            } else {
+                project.join(&variant.module_dir)
+            };
+            let dir = std::path::absolute(&dir).unwrap_or(dir);
+            dir.starts_with(&project)
+        })
+    }
+
     fn apply_sync_timed(
         &mut self,
         model: crate::sync::ProjectModel,
         elapsed: std::time::Duration,
     ) {
+        // A sync result belongs to the project that started it. A worker from
+        // the previous project can deliver after a switch; its configurations
+        // must not replace the new project's.
+        if !self.model_belongs_to_open_project(&model) {
+            self.banner = Some(Banner::Info(
+                "Ignored a sync result from another project.".to_string(),
+            ));
+            return;
+        }
         // Replace, never merge: a stale configuration must not survive a sync
         // that no longer produces it.
         self.configs = model
@@ -3565,6 +3595,10 @@ impl Studio {
         self.use_custom = false;
         self.sync = SyncState::Never;
         self.sync_rx = None;
+        // Test results belong to the project that produced them.
+        self.test_suites.clear();
+        self.test_results_error = None;
+        self.test_build_started = 0;
         // The previous project's language server (and its index) is dropped;
         // a new one starts lazily when the first Kotlin file opens.
         self.lsp = None;
@@ -4598,6 +4632,9 @@ impl Studio {
         self.use_custom = false;
         self.sync = SyncState::Never;
         self.sync_rx = None;
+        self.test_suites.clear();
+        self.test_results_error = None;
+        self.test_build_started = 0;
         self.find = FindState::default();
         self.find_in_files = crate::findinfiles::FindInFilesState::default();
         self.find_in_files_generation = 0;
@@ -9664,6 +9701,8 @@ impl Studio {
         }
         // Spawn directly (not through spawn_output) so the child stays
         // killable: Cancel must verify the Gradle process actually stopped.
+        // Still hidden: the IDE must never flash a console window.
+        crate::processext::hide_window(&mut command);
         let mut child = command
             .current_dir(&project)
             .stdin(Stdio::null())
@@ -9818,12 +9857,14 @@ impl Studio {
     /// than the build start are ignored, so a stale file can never turn a
     /// failed build green. A `build_started` of 0 auto-detects the newest
     /// report cluster instead.
+    ///
+    /// The current results are only replaced when fresh reports are found: a
+    /// failed or stale load keeps what the panel already shows.
     pub fn load_test_results(
         &mut self,
         directory: &Path,
         build_started: u64,
     ) -> Result<(), String> {
-        self.test_suites.clear();
         self.test_results_error = None;
         if !directory.is_dir() {
             let message = format!("No test reports at {}", directory.display());
@@ -9849,19 +9890,21 @@ impl Studio {
         } else {
             build_started
         };
+        let mut suites = Vec::new();
         for path in reports {
             if !crate::testreport::is_fresh(&path, build_started) {
                 continue;
             }
             if let Ok(text) = fs::read_to_string(&path) {
-                self.test_suites.extend(crate::testreport::parse_junit(&text));
+                suites.extend(crate::testreport::parse_junit(&text));
             }
         }
-        if self.test_suites.is_empty() {
+        if suites.is_empty() {
             let message = "No fresh test reports found. Run the tests first.".to_string();
             self.test_results_error = Some(message.clone());
             return Err(message);
         }
+        self.test_suites = suites;
         Ok(())
     }
 
@@ -9881,7 +9924,10 @@ impl Studio {
                 .iter()
                 .find(|variant| variant.module_path == module)
             {
-                return variant.module_dir.join("test-results");
+                return variant
+                    .module_dir
+                    .join("build")
+                    .join("test-results");
             }
         }
         let module_dir = module.trim_start_matches(':').replace(':', "\\");
