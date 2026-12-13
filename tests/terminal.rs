@@ -29,3 +29,20 @@ fn terminal_roundtrips_a_command() {
         terminal.log().iter().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn terminal_interrupt_and_stop_control_the_shell() {
+    let root = std::env::temp_dir();
+    let mut terminal =
+        Terminal::start(Command::new(env!("CARGO_BIN_EXE_fake-terminal")), &root)
+            .expect("fake-terminal should start");
+
+    // Ctrl+C is accepted while the shell runs (0x03 on its stdin).
+    terminal.interrupt().expect("interrupt while running");
+
+    terminal.stop().expect("stop the shell");
+    assert!(!terminal.is_running(), "stopped shell must be reaped");
+
+    // A second interrupt has no shell to reach: an error, not a panic.
+    assert!(terminal.interrupt().is_err());
+}

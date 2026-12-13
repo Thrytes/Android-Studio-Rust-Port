@@ -2306,7 +2306,7 @@ fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
         let response = ui.add(
             egui::TextEdit::singleline(&mut studio.terminal_input)
                 .id(ui.make_persistent_id("terminal-input"))
-                .desired_width(ui.available_width() - 64.0)
+                .desired_width((ui.available_width() - 190.0).max(80.0))
                 .hint_text("Command"),
         );
         if studio.terminal_focus {
@@ -2328,6 +2328,17 @@ fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
         let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui.button("Run").clicked() || enter {
             if let Err(message) = studio.send_terminal_line() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        // Ctrl+C stops the command but keeps the shell alive.
+        if ui.small_button("Ctrl+C").clicked() {
+            if let Err(message) = studio.interrupt_terminal() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        if ui.small_button("Stop").clicked() {
+            if let Err(message) = studio.stop_terminal() {
                 studio.banner = Some(Banner::Error(message));
             }
         }

@@ -8681,6 +8681,22 @@ impl Studio {
         Ok(())
     }
 
+    /// Interrupt the running terminal command (Ctrl+C), keeping the shell.
+    pub fn interrupt_terminal(&mut self) -> Result<(), String> {
+        let Some(terminal) = self.terminal.as_mut() else {
+            return Err("terminal is not running".to_string());
+        };
+        terminal.interrupt()
+    }
+
+    /// End the terminal shell. It restarts on the next command.
+    pub fn stop_terminal(&mut self) -> Result<(), String> {
+        match self.terminal.take() {
+            Some(mut terminal) => terminal.stop(),
+            None => Ok(()),
+        }
+    }
+
     /// Convert the selection (or the whole document) in place as one undo step.
     pub fn convert_selection(
         &mut self,
