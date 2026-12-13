@@ -298,3 +298,98 @@ fn happy_path_runs_the_full_sequence() {
     assert!(calls[2].contains("resolve-activity"));
     assert!(calls[3].contains("am start"));
 }
+
+// ------------------------------------------------------------ headless CLI
+
+fn rstudio_cmd() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_rstudio"))
+}
+
+#[test]
+fn inspect_finds_source_problems_without_gradle() {
+    let project = scratch("inspect");
+    let src = project.join("app/src/main/java/dev/rstudio");
+    fs::create_dir_all(&src).unwrap();
+    // Trailing whitespace and a TODO marker both produce findings.
+    fs::write(src.join("Main.kt"), "fun main() {   \n    // TODO: polish\n}\n").unwrap();
+
+    let out = run({
+        let mut cmd = rstudio_cmd();
+        cmd.arg("inspect").arg("--project").arg(&project).arg("--json");
+        cmd
+    });
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"findings\""), "{text}");
+    assert!(text.contains("Main.kt"), "{text}");
+    assert!(text.contains("trailing") || text.contains("todo"), "{text}");
+
+    let _ = fs::remove_dir_all(&project);
+}
+
+#[test]
+fn build_and_test_refuse_dangerous_tasks_before_gradle() {
+    let project = stub_project();
+    for (command, task) in [("build", ":app:clean"), ("test", ":app:clean"), ("test", ":app:assembleDebug")] {
+        let out = run({
+            let mut cmd = rstudio_cmd();
+            cmd.arg(command)
+                .arg("--project")
+                .arg(&project)
+                .arg("--task")
+                .arg(task);
+            cmd
+        });
+        assert_eq!(out.status.code(), Some(2), "{command} {task} should be a usage error");
+    }
+    assert!(
+        !project.join("wrapper-called.txt").exists(),
+        "Gradle ran for a refused task"
+    );
+}
+
+#[test]
+fn profile_without_dump_reports_the_missing_environment() {
+    let project = stub_project();
+    let out = run({
+        let mut cmd = rstudio_cmd();
+        cmd.arg("profile").arg("--project").arg(&project).arg("--memory");
+        cmd
+    });
+    assert_eq!(out.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--file"), "{stderr}");
+}
+
+#[test]
+fn mcp_lists_tools_and_reports_unknown_methods() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = rstudio_cmd()
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start rstudio mcp");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#).unwrap();
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#).unwrap();
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list"}}"#).unwrap();
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":3,"method":"nope"}}"#).unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "one response per request: {text}");
+    assert!(lines[0].contains("\"serverInfo\""), "{}", lines[0]);
+    assert!(lines[1].contains("workspace_sync"), "{}", lines[1]);
+    assert!(lines[1].contains("inspect_problems"), "{}", lines[1]);
+    assert!(lines[2].contains("-32601"), "{}", lines[2]);
+}

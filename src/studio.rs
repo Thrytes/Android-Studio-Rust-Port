@@ -1893,6 +1893,8 @@ pub struct Studio {
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
+    /// Linked-editing session for the live template just inserted.
+    pub live_template: Option<crate::livetemplates::Session>,
     /// Interactive terminal in the Build window.
     pub terminal: Option<crate::terminal::Terminal>,
     pub terminal_input: String,
@@ -2350,6 +2352,7 @@ impl Studio {
             widget_palette_query: String::new(),
             templates_open: false,
             templates_query: String::new(),
+            live_template: None,
             terminal: None,
             terminal_input: String::new(),
             terminal_focus: false,
@@ -8907,6 +8910,9 @@ impl Studio {
     }
 
     /// Insert the chosen live template at the caret as one undo step.
+    ///
+    /// Starts linked editing: the first `$NAME$` slot is selected, Tab moves
+    /// between slots and values typed into a slot update its mirrors.
     pub fn insert_live_template(&mut self, index: usize) {
         let Some(template) = crate::livetemplates::templates().get(index) else {
             return;
@@ -8924,19 +8930,86 @@ impl Studio {
                 .take_while(|c| *c == ' ' || *c == '\t')
                 .collect()
         };
-        let (expanded, caret_in_body) = crate::livetemplates::expand(body, &indent);
+        let (expanded, caret_in_body) = crate::livetemplates::expand_with_slots(body, &indent);
         let caret = doc.caret;
         let mut new: String = old.chars().take(caret).collect();
         new.push_str(&expanded);
         new.extend(old.chars().skip(caret));
 
         let before = doc.caret_state();
-        doc.text = new;
+        doc.text = new.clone();
         let new_caret = caret + caret_in_body;
         doc.set_caret(new_caret, new_caret);
         let after = doc.caret_state();
         doc.record_command(&old, before, after);
+        let path = doc.path.clone();
         self.templates_open = false;
+
+        let session = crate::livetemplates::Session::start(&new, caret);
+        if session.is_active() {
+            if let Some(slot) = session.current() {
+                // Select the whole marker so typing replaces it.
+                self.restore_editor = Some((path, slot.end, slot.start));
+            }
+            self.live_template = Some(session);
+        }
+    }
+
+    /// Handle Tab/Shift+Tab inside a live template session.
+    ///
+    /// Propagates the value typed into the active slot to its mirrors, then
+    /// moves to the next or previous slot. Returns `false` when no session
+    /// consumed the key.
+    pub fn live_template_tab(&mut self, backward: bool) -> bool {
+        let Some(mut session) = self.live_template.take() else {
+            return false;
+        };
+        if !session.is_active() {
+            return false;
+        }
+        let Some(doc) = self.doc_mut() else {
+            return false;
+        };
+        let old = doc.text.clone();
+        if old != session.text {
+            if let Some(slot) = session.current() {
+                if let Some(value) = crate::livetemplates::inserted_text(&session.text, &old) {
+                    let applied = crate::livetemplates::apply_value(&old, &slot, &value);
+                    if applied != old {
+                        let before = doc.caret_state();
+                        doc.text = applied;
+                        let after = doc.caret_state();
+                        doc.record_command(&old, before, after);
+                    }
+                }
+            }
+            session.text = doc.text.clone();
+        }
+        let moved = if backward {
+            session.previous()
+        } else {
+            session.next()
+        };
+        if moved {
+            let path = doc.path.clone();
+            let (primary, secondary) = session
+                .current()
+                .map(|slot| (slot.end, slot.start))
+                .unwrap_or((session.caret, session.caret));
+            doc.set_caret(primary, secondary);
+            self.restore_editor = Some((path, primary, secondary));
+        }
+        if session.is_active() {
+            self.live_template = Some(session);
+        }
+        true
+    }
+
+    /// Leave linked editing without changing the text.
+    pub fn finish_live_template(&mut self) {
+        if let Some(mut session) = self.live_template.take() {
+            session.finish();
+        }
     }
 
     /// Insert a picked emoji at the caret as one undo step.
@@ -11579,6 +11652,66 @@ mod tests {
         studio.doc_mut().unwrap().set_caret(close, close);
         studio.jump_to_matching_bracket();
         assert_eq!(studio.doc().unwrap().caret, open);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn live_template_tab_fills_mirrors_and_ends() {
+        let root = scratch("live-template-tab");
+        let file = root.join("a.kt");
+        fs::write(&file, "").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        // `tryc` repeats $EXCEPTION$ as a mirror.
+        studio.insert_live_template(9);
+        assert!(studio.live_template.is_some());
+
+        let replace_first = |studio: &mut Studio, value: &str| {
+            let text = studio.doc().unwrap().text.clone();
+            let slot = crate::livetemplates::placeholders(&text)
+                .into_iter()
+                .find(|slot| !slot.mirror)
+                .unwrap();
+            let new: String = text
+                .chars()
+                .take(slot.start)
+                .chain(value.chars())
+                .chain(text.chars().skip(slot.end))
+                .collect();
+            studio.doc_mut().unwrap().text = new;
+        };
+
+        replace_first(&mut studio, "e");
+        assert!(studio.live_template_tab(false));
+        let mid = studio.doc().unwrap().text.clone();
+        assert!(mid.contains("catch (e: $TYPE$)"), "{mid}");
+        assert!(mid.contains("e.printStackTrace()"), "{mid}");
+
+        replace_first(&mut studio, "Exception");
+        assert!(studio.live_template_tab(false));
+
+        assert!(studio.live_template.is_none());
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "try {\n    \n} catch (e: Exception) {\n    e.printStackTrace()\n}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn escape_finishes_a_live_template_session() {
+        let root = scratch("live-template-escape");
+        let file = root.join("a.kt");
+        fs::write(&file, "").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.insert_live_template(1);
+        assert!(studio.live_template.is_some());
+        studio.finish_live_template();
+        assert!(studio.live_template.is_none());
 
         let _ = fs::remove_dir_all(&root);
     }

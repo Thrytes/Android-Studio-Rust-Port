@@ -137,6 +137,42 @@ pub fn expand(body: &str, indent: &str) -> (String, usize) {
     (out, caret.unwrap_or(offset))
 }
 
+/// Expand a template while keeping named slots as `$NAME$` markers.
+///
+/// Linked editing needs the markers in the text so each slot can be selected
+/// and replaced; `$END$` and `$0$` still collapse into the returned caret.
+/// [`expand`] keeps its historical behaviour of stripping the names.
+pub fn expand_with_slots(body: &str, indent: &str) -> (String, usize) {
+    let chars: Vec<char> = body.chars().collect();
+    let mut out = String::with_capacity(body.len());
+    let mut caret = None;
+    let mut offset = 0;
+    let mut line_start = false;
+    let mut index = 0;
+
+    while index < chars.len() {
+        if chars[index] == '$' {
+            if let Some((name, next)) = placeholder(&chars, index) {
+                if name == "0" || name == "END" {
+                    caret = Some(offset);
+                } else {
+                    let marker = format!("${name}$");
+                    push_text(&mut out, &mut offset, &mut line_start, indent, &marker);
+                }
+                index = next;
+                continue;
+            }
+        }
+
+        let mut buffer = [0; 4];
+        let text = chars[index].encode_utf8(&mut buffer);
+        push_text(&mut out, &mut offset, &mut line_start, indent, text);
+        index += 1;
+    }
+
+    (out, caret.unwrap_or(offset))
+}
+
 /// Read `$NAME$` at `start`, returning the name and the index after the close.
 ///
 /// A newline ends the search: a `$` on one line must not swallow the rest of a
@@ -334,17 +370,27 @@ impl Session {
         }
     }
 
-    /// The slot being edited, synthesised from the tracked name.
+    /// The slot being edited, located in the current text.
+    ///
+    /// After [`Self::set_value`] the slot is gone from the text, so this
+    /// returns `None` even though the session can still be active; call
+    /// [`Self::next`] to continue.
     pub fn current(&self) -> Option<Placeholder> {
         if !self.active {
             return None;
         }
-        self.current.as_ref().map(|name| Placeholder {
-            name: name.clone(),
-            start: self.caret,
-            end: self.caret,
-            mirror: false,
-        })
+        let name = self.current.as_ref()?;
+        let slots = placeholders(&self.text);
+        slots
+            .iter()
+            .find(|slot| !slot.mirror && &slot.name == name && slot.start >= self.caret)
+            .or_else(|| {
+                slots
+                    .iter()
+                    .filter(|slot| !slot.mirror && &slot.name == name)
+                    .min_by_key(|slot| slot.start.abs_diff(self.caret))
+            })
+            .cloned()
     }
 
     /// Move to the next slot; `false` ends the session on the last one.
@@ -412,6 +458,33 @@ impl Session {
     pub fn is_active(&self) -> bool {
         self.active
     }
+}
+
+/// The text inserted into `old` to produce `new`.
+///
+/// Uses the common prefix and suffix, so a single contiguous edit yields its
+/// replacement text. A pure deletion yields an empty string and an unchanged
+/// input yields `None`. Several disjoint edits collapse to the span between
+/// the outermost changes, which is what a linked-editing session wants: the
+/// value typed into the active slot.
+pub fn inserted_text(old: &str, new: &str) -> Option<String> {
+    let a: Vec<char> = old.chars().collect();
+    let b: Vec<char> = new.chars().collect();
+    let mut prefix = 0;
+    while prefix < a.len() && prefix < b.len() && a[prefix] == b[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < a.len() - prefix
+        && suffix < b.len() - prefix
+        && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    if prefix == a.len() && prefix == b.len() {
+        return None;
+    }
+    Some(b[prefix..b.len() - suffix].iter().collect())
 }
 
 /// Whether expanded text is code with every slot filled and balanced pairs.
@@ -511,6 +584,16 @@ mod tests {
     fn placeholders_are_stripped() {
         let (text, _) = expand("val $NAME$ = $VALUE$", "");
         assert_eq!(text, "val NAME = VALUE");
+    }
+
+    #[test]
+    fn expand_with_slots_keeps_the_markers() {
+        let (text, caret) = expand_with_slots("val $NAME$ = $VALUE$$END$", "");
+        assert_eq!(text, "val $NAME$ = $VALUE$");
+        assert_eq!(caret, text.chars().count());
+        // A named slot repeated stays repeated; the session marks the mirror.
+        let (text, _) = expand_with_slots("$A$ + $A$", "");
+        assert_eq!(text, "$A$ + $A$");
     }
 
     #[test]
@@ -731,5 +814,24 @@ mod tests {
         assert!(!session.is_active());
         assert_eq!(session.caret, 3);
         assert_eq!(session.current(), None);
+    }
+
+    #[test]
+    fn session_current_reports_the_real_slot_bounds() {
+        let session = Session::start("val $NAME$ = $VALUE$", 0);
+        let slot = session.current().unwrap();
+        assert_eq!(slot.name, "NAME");
+        assert_eq!(slot.start, 4);
+        assert_eq!(slot.end, 10);
+    }
+
+    #[test]
+    fn inserted_text_extracts_the_changed_span() {
+        assert_eq!(inserted_text("abc", "abc"), None);
+        assert_eq!(inserted_text("ac", "abc").as_deref(), Some("b"));
+        assert_eq!(inserted_text("a$X$c", "ahelloc").as_deref(), Some("hello"));
+        assert_eq!(inserted_text("abc", "ac").as_deref(), Some(""));
+        // Several disjoint edits collapse to the outermost span.
+        assert_eq!(inserted_text("a1b2c", "aXbYc").as_deref(), Some("XbY"));
     }
 }

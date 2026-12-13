@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: build and test (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --locked --workspace
+      - name: Library tests
+        run: cargo test --locked --lib
+      - name: Headless GUI tests
+        run: cargo test --locked --test gui
+      - name: End-to-end workflows
+        run: cargo test --locked --test workflow_e2e
+      - name: CLI tests
+        run: cargo test --locked --test cli
+      - name: Terminal and LSP tests
+        run: cargo test --locked --test terminal --test lsp
+      - name: Release binaries
+        run: cargo build --locked --release --bin rust-studio --bin rstudio
+
+  lint:
+    name: fmt and clippy (advisory)
+    runs-on: windows-latest
+    # The repository has pre-existing formatting and lint debt; this job
+    # reports it without blocking changes that do not touch those files.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets

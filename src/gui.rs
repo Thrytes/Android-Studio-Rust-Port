@@ -261,6 +261,17 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+    // Linked editing of a live template owns Tab, Shift+Tab and Escape.
+    if studio.live_template.is_some() {
+        let backward = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab));
+        let forward =
+            !backward && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+        if backward || forward {
+            studio.live_template_tab(backward);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            studio.finish_live_template();
+        }
+    }
     // Quick fixes / intentions.
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Enter)) {
         if let Err(message) = studio.lsp_code_actions_at_caret() {
