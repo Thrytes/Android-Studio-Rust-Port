@@ -297,6 +297,123 @@ pub fn apply_value(expanded: &str, placeholder: &Placeholder, value: &str) -> St
     out
 }
 
+/// Linked editing state for one expanded template.
+///
+/// The editor keeps a session from insertion until the last placeholder is
+/// left: Tab moves to the next slot, Shift+Tab back, and a value typed into a
+/// slot also updates every mirror (`$NAME$` in two places). [`Session::next`]
+/// ends the session on the last slot instead of wrapping, so the caret can
+/// leave the template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    /// Expanded text with the values entered so far.
+    pub text: String,
+    /// Character offset of the active slot's start.
+    pub caret: usize,
+    /// Name of the slot being edited.
+    current: Option<String>,
+    /// Whether linked editing is still on.
+    active: bool,
+}
+
+impl Session {
+    /// Start a session on freshly expanded text at `caret`.
+    ///
+    /// The caret moves to the first editable slot at or after `caret`, or
+    /// stays put when the template has none.
+    pub fn start(expanded: &str, caret: usize) -> Session {
+        let slots = placeholders(expanded);
+        let first = slots
+            .iter()
+            .find(|slot| !slot.mirror && slot.start >= caret);
+        Session {
+            text: expanded.to_string(),
+            caret: first.map(|slot| slot.start).unwrap_or(caret),
+            current: first.map(|slot| slot.name.clone()),
+            active: first.is_some(),
+        }
+    }
+
+    /// The slot being edited, synthesised from the tracked name.
+    pub fn current(&self) -> Option<Placeholder> {
+        if !self.active {
+            return None;
+        }
+        self.current.as_ref().map(|name| Placeholder {
+            name: name.clone(),
+            start: self.caret,
+            end: self.caret,
+            mirror: false,
+        })
+    }
+
+    /// Move to the next slot; `false` ends the session on the last one.
+    pub fn next(&mut self) -> bool {
+        if !self.active {
+            return false;
+        }
+        let slots = placeholders(&self.text);
+        match slots
+            .iter()
+            .find(|slot| !slot.mirror && slot.start > self.caret)
+        {
+            Some(slot) => {
+                self.caret = slot.start;
+                self.current = Some(slot.name.clone());
+                true
+            }
+            None => {
+                self.active = false;
+                self.current = None;
+                false
+            }
+        }
+    }
+
+    /// Move to the previous slot; `false` when already at the first one.
+    pub fn previous(&mut self) -> bool {
+        if !self.active {
+            return false;
+        }
+        let slots = placeholders(&self.text);
+        match slots
+            .iter()
+            .rev()
+            .find(|slot| !slot.mirror && slot.start < self.caret)
+        {
+            Some(slot) => {
+                self.caret = slot.start;
+                self.current = Some(slot.name.clone());
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Fill the active slot and its mirrors, moving the caret past the value.
+    ///
+    /// The slot is consumed: call [`Self::next`] before entering the next
+    /// value so the session knows which name to replace.
+    pub fn set_value(&mut self, value: &str) {
+        let Some(slot) = self.current() else {
+            return;
+        };
+        self.text = apply_value(&self.text, &slot, value);
+        self.caret = slot.start + value.chars().count();
+    }
+
+    /// End linked editing, leaving the entered text in place.
+    pub fn finish(&mut self) {
+        self.active = false;
+        self.current = None;
+    }
+
+    /// Whether a slot is still being edited.
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+}
+
 /// Whether expanded text is code with every slot filled and balanced pairs.
 ///
 /// A remaining `$NAME$` slot is rejected, and braces and parentheses must
@@ -568,5 +685,51 @@ mod tests {
         assert!(valid_code("val c = '{'"));
         assert!(valid_code("println(\"\\\"{\\\"\")"));
         assert!(!valid_code("val s = \"oops"));
+    }
+
+    #[test]
+    fn session_navigates_and_fills_linked_slots() {
+        let expanded = "$NAME$ = $BODY$; // $NAME$";
+        let mut session = Session::start(expanded, 0);
+        assert!(session.is_active());
+        assert_eq!(session.current().map(|slot| slot.name), Some("NAME".to_string()));
+        assert_eq!(session.caret, 0);
+
+        session.set_value("x");
+        assert_eq!(session.text, "x = $BODY$; // x");
+        assert_eq!(session.caret, 1);
+
+        assert!(session.next());
+        assert_eq!(session.current().map(|slot| slot.name), Some("BODY".to_string()));
+        session.set_value("42");
+        assert_eq!(session.text, "x = 42; // x");
+
+        // The last slot ends the session instead of wrapping.
+        assert!(!session.next());
+        assert!(!session.is_active());
+        assert_eq!(session.current(), None);
+
+        // A finished session leaves the text alone.
+        session.set_value("ignored");
+        assert_eq!(session.text, "x = 42; // x");
+    }
+
+    #[test]
+    fn session_previous_moves_back() {
+        let mut session = Session::start("$A$ $B$", 0);
+        assert!(session.next());
+        assert_eq!(session.current().map(|slot| slot.name), Some("B".to_string()));
+        assert!(session.previous());
+        assert_eq!(session.current().map(|slot| slot.name), Some("A".to_string()));
+        // At the first slot there is nothing before it.
+        assert!(!session.previous());
+    }
+
+    #[test]
+    fn session_without_placeholders_stays_inactive() {
+        let session = Session::start("plain text", 3);
+        assert!(!session.is_active());
+        assert_eq!(session.caret, 3);
+        assert_eq!(session.current(), None);
     }
 }
