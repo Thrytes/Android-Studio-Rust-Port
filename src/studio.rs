@@ -5696,6 +5696,33 @@ impl Studio {
             Some(target) => crate::implementations::find(&borrowed, target, &word),
             None => Vec::new(),
         };
+        if !sites.is_empty() {
+            // Sites carry the bare method name; add each declaration's
+            // parameters so an overload is ranked against the caret's
+            // signature instead of every same-named override being offered.
+            for site in &mut sites {
+                if let Some((_, text)) = borrowed.iter().find(|(path, _)| path == &site.path) {
+                    if let Some(line) = text.lines().nth(site.line.saturating_sub(1)) {
+                        let params = crate::implementations::signature_params(line);
+                        site.method = format!("{}({})", site.method, params.join(","));
+                    }
+                }
+            }
+            let params = self
+                .doc()
+                .and_then(|doc| doc.text.lines().nth(self.cursor.0.saturating_sub(1)))
+                .map(crate::implementations::signature_params)
+                .unwrap_or_default();
+            let target = enclosing.clone().unwrap_or_default();
+            let ranked: Vec<crate::implementations::ImplSite> =
+                crate::implementations::best_match(&sites, &target, &word, &params)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+            if !ranked.is_empty() {
+                sites = ranked;
+            }
+        }
         if sites.is_empty() {
             // The caret may be on the type itself rather than a method.
             sites = crate::implementations::implementations_of(&borrowed, &word)
@@ -11994,6 +12021,46 @@ mod tests {
             .unwrap();
         studio.open_type_hierarchy_node(index);
         assert_eq!(studio.doc().unwrap().path, file);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn go_to_implementation_picks_the_matching_overload() {
+        let root = scratch("goto-impl");
+        let api = root.join("Runner.kt");
+        fs::write(
+            &api,
+            "interface Runner {\n    fun run(count: Int)\n    fun run(label: String)\n}\n",
+        )
+        .unwrap();
+        let fast = root.join("FastRunner.kt");
+        fs::write(
+            &fast,
+            "class FastRunner : Runner {\n    override fun run(count: Int) {}\n    override fun run(label: String) {}\n}\n",
+        )
+        .unwrap();
+        let unrelated = root.join("Unrelated.kt");
+        fs::write(
+            &unrelated,
+            "class Unrelated {\n    fun run(count: Int) {}\n}\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&api);
+        studio.cursor = (2, 9); // on `run` of the Int overload
+
+        studio.goto_implementation_at_caret();
+
+        // Exactly one override matches, so it opens directly - the other
+        // overload and the unrelated same-named method are not offered.
+        assert!(
+            !studio.impl_open,
+            "ambiguous chooser should not open: {:?}",
+            studio.impl_sites
+        );
+        assert_eq!(studio.doc().unwrap().path, fast);
 
         let _ = fs::remove_dir_all(&root);
     }
