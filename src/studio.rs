@@ -1637,6 +1637,10 @@ pub struct Studio {
     pub project_intel_items: Vec<crate::projectintel::Item>,
     pub project_intel_collapsed: HashSet<crate::projectintel::Group>,
     pub project_intel_selected: usize,
+    /// Change Impact popup (Ctrl+Alt+I).
+    pub impact_open: bool,
+    pub impact: Option<crate::impact::Impact>,
+    pub impact_selected: usize,
     /// Recent Files popup (Ctrl+E), most recent first, per project.
     pub recent_files: Vec<PathBuf>,
     pub recent_files_open: bool,
@@ -2189,6 +2193,9 @@ impl Studio {
             project_intel_items: Vec::new(),
             project_intel_collapsed: HashSet::new(),
             project_intel_selected: 0,
+            impact_open: false,
+            impact: None,
+            impact_selected: 0,
             recent_files: Vec::new(),
             recent_files_open: false,
             recent_files_query: String::new(),
@@ -6294,6 +6301,59 @@ impl Studio {
                 item.name
             )));
         }
+    }
+
+    // ------------------------------------------------------- change impact
+
+    /// Open Change Impact (Ctrl+Alt+I) for the symbol at the caret.
+    ///
+    /// The word under the caret wins; inside a method body the enclosing type
+    /// is the next best scope. The active file is the origin, so its own
+    /// mentions are labelled instead of counted as external dependents.
+    pub fn open_change_impact(&mut self) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let origin = doc.path.display().to_string();
+        let text = doc.text.clone();
+        let caret = doc.caret;
+        let symbol = Self::word_at_offset(&text, caret)
+            .or_else(|| enclosing_type_at(&text, caret));
+        let Some(symbol) = symbol else {
+            self.banner = Some(Banner::Error("No symbol at caret.".to_string()));
+            return;
+        };
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, source)| (path.clone(), source.as_str()))
+            .collect();
+        self.impact = Some(crate::impact::analyze(&borrowed, &symbol, Some(&origin)));
+        self.impact_selected = 0;
+        self.impact_open = true;
+    }
+
+    /// Jump to one impacted reference.
+    pub fn open_impact_reference(&mut self, index: usize) {
+        let Some(reference) = self
+            .impact
+            .as_ref()
+            .and_then(|impact| impact.references.get(index))
+        else {
+            return;
+        };
+        let path = PathBuf::from(&reference.path);
+        let line = reference.line;
+        self.open_at_line(&path, line);
+    }
+
+    /// Jump to one probable test file.
+    pub fn open_impact_test(&mut self, index: usize) {
+        let Some(path) = self.impact.as_ref().and_then(|impact| impact.tests.get(index)) else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        self.open_at_line(&path, 1);
     }
 
     /// Enclosing type, its file text, all parsed type declarations and the
@@ -12184,6 +12244,47 @@ mod tests {
         studio.toggle_project_intel_group(Group::Activity);
         let after = studio.project_intel_flat().len();
         assert!(after < before);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn change_impact_finds_dependents_and_jumps() {
+        let root = scratch("change-impact");
+        fs::create_dir_all(root.join("app")).unwrap();
+        fs::write(root.join("app/build.gradle.kts"), "android {}\n").unwrap();
+        let model = root.join("app/src/main/java/dev/rstudio/model");
+        let ui = root.join("app/src/main/java/dev/rstudio/ui");
+        let test = root.join("app/src/test/java/dev/rstudio");
+        fs::create_dir_all(&model).unwrap();
+        fs::create_dir_all(&ui).unwrap();
+        fs::create_dir_all(&test).unwrap();
+        let user = model.join("User.kt");
+        fs::write(&user, "class User(val name: String)\n").unwrap();
+        let profile = ui.join("Profile.kt");
+        fs::write(&profile, "fun show(user: User) {}\n").unwrap();
+        let user_test = test.join("UserTest.kt");
+        fs::write(&user_test, "class UserTest { fun renders() { User(\"a\") } }\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&user);
+        studio.doc_mut().unwrap().set_caret(6, 6); // inside `User`
+
+        studio.open_change_impact();
+
+        assert!(studio.impact_open);
+        let impact = studio.impact.clone().unwrap();
+        assert_eq!(impact.symbol, "User");
+        assert_eq!(impact.modules, vec!["app".to_string()]);
+        assert!(impact.tests.iter().any(|path| path.ends_with("UserTest.kt")));
+        let index = impact
+            .references
+            .iter()
+            .position(|reference| reference.path.ends_with("Profile.kt"))
+            .unwrap();
+
+        studio.open_impact_reference(index);
+        assert!(studio.doc().unwrap().path.ends_with("Profile.kt"));
 
         let _ = fs::remove_dir_all(&root);
     }

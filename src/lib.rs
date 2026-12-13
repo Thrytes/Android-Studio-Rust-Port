@@ -103,6 +103,7 @@ pub mod inspections;
 pub mod httpfile;
 pub mod ignore;
 pub mod imagefilter;
+pub mod impact;
 pub mod instrumentation;
 pub mod inlinevar;
 pub mod introducevar;

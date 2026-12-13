@@ -217,6 +217,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     file_structure_dialog(ui, studio);
     type_hierarchy_dialog(ui, studio);
     project_intelligence_dialog(ui, studio);
+    change_impact_dialog(ui, studio);
     recent_files_dialog(ui, studio);
     find_in_files_dialog(ui, studio);
     new_project_dialog(ui, studio);
@@ -639,6 +640,15 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         )
     }) {
         studio.open_project_intelligence();
+    }
+    // Change Impact for the symbol at the caret (Ctrl+Alt+I).
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::I,
+        )
+    }) {
+        studio.open_change_impact();
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::D)) {
         studio.duplicate_line();
@@ -10810,6 +10820,118 @@ fn project_intelligence_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.open_project_intel_item(index);
     } else if !open {
         studio.project_intel_open = false;
+    }
+}
+
+/// Dependents, affected modules and probable tests for one symbol.
+fn change_impact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.impact_open {
+        return;
+    }
+    let mut open = true;
+    let mut chosen_reference: Option<usize> = None;
+    let mut chosen_test: Option<usize> = None;
+
+    egui::Window::new("Change Impact")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("Ctrl+Alt+I").size(10.0).color(MUTED));
+            let Some(impact) = studio.impact.as_ref() else {
+                ui.label(RichText::new("No impact analysis").size(11.0).color(MUTED));
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.heading(RichText::new(&impact.symbol).size(14.0));
+                let color = match impact.confidence {
+                    crate::impact::Confidence::High => {
+                        Color32::from_rgb(0x7F, 0xB8, 0x6A)
+                    }
+                    crate::impact::Confidence::Medium => {
+                        Color32::from_rgb(0xE0, 0xBF, 0x6A)
+                    }
+                    crate::impact::Confidence::Low => ERROR,
+                };
+                ui.label(
+                    RichText::new(format!("{} confidence", impact.confidence.label()))
+                        .size(10.0)
+                        .color(color),
+                );
+            });
+            ui.label(RichText::new(impact.summary()).size(10.5).color(MUTED));
+            ui.separator();
+
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (index, reference) in impact.references.iter().enumerate() {
+                        let file = reference
+                            .path
+                            .rsplit(['\\', '/'])
+                            .next()
+                            .unwrap_or(&reference.path);
+                        let label = format!(
+                            "{}:{}  [{}]  {}",
+                            file, reference.line, reference.kind, reference.text
+                        );
+                        if ui
+                            .selectable_label(false, RichText::new(label).size(10.5))
+                            .on_hover_text(&reference.path)
+                            .clicked()
+                        {
+                            chosen_reference = Some(index);
+                        }
+                    }
+                    if impact.references.is_empty() {
+                        ui.label(
+                            RichText::new("No dependents - consider broader testing.")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                });
+
+            if !impact.modules.is_empty() {
+                ui.separator();
+                ui.label(
+                    RichText::new(format!("Affected modules: {}", impact.modules.join(", ")))
+                        .size(10.5)
+                        .color(MUTED),
+                );
+            }
+            if !impact.tests.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Probable tests").size(11.0).strong());
+                for (index, path) in impact.tests.iter().enumerate() {
+                    let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
+                    if ui
+                        .selectable_label(false, RichText::new(file).size(10.5))
+                        .on_hover_text(path)
+                        .clicked()
+                    {
+                        chosen_test = Some(index);
+                    }
+                }
+            }
+        });
+
+    if let Some(index) = chosen_reference {
+        studio.open_impact_reference(index);
+    } else if let Some(index) = chosen_test {
+        studio.open_impact_test(index);
+    } else if !open {
+        studio.impact_open = false;
     }
 }
 
