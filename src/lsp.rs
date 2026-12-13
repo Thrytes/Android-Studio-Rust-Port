@@ -474,6 +474,35 @@ impl LspClient {
         Ok(parse_text_edits(&result))
     }
 
+    /// Formatting edits for a character range, leaving the rest alone.
+    ///
+    /// Used by Reformat Code when there is a selection; servers that do not
+    /// support `textDocument/rangeFormatting` answer with an error, which the
+    /// caller can fall back from.
+    pub fn range_formatting(
+        &self,
+        path: &Path,
+        text: &str,
+        start: usize,
+        end: usize,
+    ) -> Result<Vec<TextEdit>, String> {
+        let (start_line, start_character) = position_at(text, start);
+        let (end_line, end_character) = position_at(text, end);
+        let result = self.request(
+            "textDocument/rangeFormatting",
+            json!({
+                "textDocument": {"uri": path_to_uri(path)},
+                "range": {
+                    "start": {"line": start_line, "character": start_character},
+                    "end": {"line": end_line, "character": end_character}
+                },
+                "options": {"tabSize": 4, "insertSpaces": true}
+            }),
+            Duration::from_secs(10),
+        )?;
+        Ok(parse_text_edits(&result))
+    }
+
     /// Completion candidates at a 0-based LSP position.
     pub fn completion(
         &self,

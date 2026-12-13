@@ -3177,6 +3177,11 @@ impl Studio {
         if extension == "xml" {
             return self.format_xml_active();
         }
+        // Java has no language server here; the local formatter is
+        // selection-aware and preserves the surrounding source.
+        if extension == "java" {
+            return self.format_java_active();
+        }
         let edits = {
             let Some(client) = self.lsp.as_ref() else {
                 return Ok(());
@@ -3187,7 +3192,12 @@ impl Studio {
             if crate::lsp::language_id(&doc.path) != Some("kotlin") {
                 return Ok(());
             }
-            client.formatting(&doc.path)?
+            let (start, end) = (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor));
+            if start != end {
+                client.range_formatting(&doc.path, &doc.text, start, end)?
+            } else {
+                client.formatting(&doc.path)?
+            }
         };
         if edits.is_empty() {
             return Ok(());
@@ -3211,6 +3221,33 @@ impl Studio {
         doc.record_command(&old, before, after);
         let path = doc.path.clone();
         self.lsp_did_change(&path);
+        Ok(())
+    }
+
+    /// Reformat the active Java buffer, or only the selected lines.
+    ///
+    /// The selection path goes through [`crate::javafmt::format_selection`],
+    /// which keeps everything outside the selected lines byte-identical.
+    fn format_java_active(&mut self) -> Result<(), String> {
+        let Some(doc) = self.doc_mut() else {
+            return Ok(());
+        };
+        let old = doc.text.clone();
+        let (start, end) = (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor));
+        let new = if start == end {
+            crate::javafmt::format_java(&old)
+        } else {
+            crate::javafmt::format_selection(&old, start, end)
+        };
+        if new == old {
+            return Ok(());
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
         Ok(())
     }
 
@@ -11779,6 +11816,46 @@ mod tests {
             crate::highlight::tokens_for_lines(&edited, 1, edited.split('\n').count())
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn format_java_selection_leaves_other_lines_untouched() {
+        let root = scratch("java-format");
+        let file = root.join("A.java");
+        let text = "class A {\nvoid f() {\nint x = 1;\n}\nvoid g() {  }\n}\n";
+        fs::write(&file, text).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let start = text.find("void f").unwrap();
+        let end = text.find("void g").unwrap();
+        // Offsets are chars; this ASCII text makes bytes == chars.
+        studio.doc_mut().unwrap().set_caret(end, start);
+
+        studio.lsp_format_active().unwrap();
+
+        let out = studio.doc().unwrap().text.clone();
+        assert!(out.starts_with("class A {\n"), "{out}");
+        assert!(out.ends_with("void g() {  }\n}\n"), "{out}");
+        assert!(out.contains("    void f() {\n        int x = 1;\n    }\n"), "{out}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn format_java_whole_document_reindents() {
+        let root = scratch("java-format-all");
+        let file = root.join("B.java");
+        fs::write(&file, "class B {\nvoid f() {\nint y = 2;\n}\n}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        studio.lsp_format_active().unwrap();
+
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "class B {\n    void f() {\n        int y = 2;\n    }\n}\n"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
