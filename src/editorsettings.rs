@@ -27,6 +27,12 @@ pub struct EditorSettings {
     pub tab_size: usize,
     /// Whether long lines wrap at the viewport edge.
     pub soft_wrap: bool,
+    /// Run the formatter before writing a file.
+    pub format_on_save: bool,
+    /// Draw the line-number gutter in the editor.
+    pub show_line_numbers: bool,
+    /// Tint the line that holds the caret.
+    pub highlight_current_line: bool,
 }
 
 impl Default for EditorSettings {
@@ -35,6 +41,9 @@ impl Default for EditorSettings {
             font_size: DEFAULT_FONT_SIZE,
             tab_size: DEFAULT_TAB_SIZE,
             soft_wrap: false,
+            format_on_save: false,
+            show_line_numbers: true,
+            highlight_current_line: false,
         }
     }
 }
@@ -56,6 +65,9 @@ impl EditorSettings {
             font_size,
             tab_size: self.tab_size.clamp(MIN_TAB_SIZE, MAX_TAB_SIZE),
             soft_wrap: self.soft_wrap,
+            format_on_save: self.format_on_save,
+            show_line_numbers: self.show_line_numbers,
+            highlight_current_line: self.highlight_current_line,
         }
     }
 }
@@ -70,6 +82,9 @@ mod tests {
         assert_eq!(settings.font_size, 13.0);
         assert_eq!(settings.tab_size, 4);
         assert!(!settings.soft_wrap);
+        assert!(!settings.format_on_save);
+        assert!(settings.show_line_numbers);
+        assert!(!settings.highlight_current_line);
     }
 
     #[test]

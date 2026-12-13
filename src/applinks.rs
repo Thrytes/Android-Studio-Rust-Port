@@ -1,495 +1,726 @@
-//! App Links Assistant: connect a web domain to an activity.
+//! Deep link / App Link extraction from an `AndroidManifest.xml` document.
 //!
-//! The assistant has three jobs: read the `VIEW` intent filters back out of a
-//! manifest, emit the two artefacts a verified link needs (the
-//! `assetlinks.json` served by the domain and the manifest snippet that claims
-//! it), and give the developer a command for testing the link on a device.
-//! The scan below walks tags directly instead of pulling in an XML dependency,
-//! and stays tolerant of a manifest that is half-typed in the editor.
+//! The scan is deliberately forgiving, like the editor's other structure
+//! tools: comments, declarations and half-written tags are skipped so a
+//! manifest being edited still produces the links found so far.
+//!
+//! Only `<intent-filter>` children of `<activity>` and `<activity-alias>`
+//! are considered. A filter contributes links only when it declares
+//! `android.intent.action.VIEW`; each `<data>` element with an
+//! `android:scheme` attribute then becomes one [`DeepLink`]. Attributes are
+//! read per `<data>` element exactly as written - Android may merge sibling
+//! `<data>` elements at runtime, but the report keeps them separate so every
+//! link stays traceable to its source line.
 
-/// One web link an activity claims to handle.
-///
-/// `host` and `path_prefix` are copied verbatim from the `<data>` element so
-/// the assistant can show exactly what the manifest declares; `activity` is
-/// the `android:name` of the activity that owns the filter.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AppLink {
-    pub host: String,
-    pub path_prefix: String,
-    pub activity: String,
+/// One deep link declared by a `<data>` element inside a VIEW intent filter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeepLink {
+    /// `android:name` of the enclosing `<activity>` or `<activity-alias>`.
+    pub activity: Option<String>,
+    /// URI scheme, e.g. `https` or a custom `myapp`.
+    pub scheme: String,
+    /// `android:host`, if the data element declares one.
+    pub host: Option<String>,
+    /// `android:pathPrefix`, if the data element declares one.
+    pub path_prefix: Option<String>,
+    /// `android:autoVerify` on the intent filter (App Links verification).
+    pub auto_verify: bool,
 }
 
-/// The state gathered while inside one `<intent-filter>`.
-#[derive(Default)]
-struct PendingFilter {
-    has_view: bool,
-    scheme: String,
-    host: String,
-    path_prefix: String,
-}
+const VIEW_ACTION: &str = "android.intent.action.VIEW";
 
-/// Collect the web links declared by `VIEW` intent filters in `manifest`.
-///
-/// A filter counts only when it has `android.intent.action.VIEW`, an http(s)
-/// scheme and a host. Attributes may be spread across several `<data>` tags,
-/// as the manifest merger often emits them, so each field takes its first
-/// non-empty value. Identical links are deduplicated because a merged
-/// manifest can repeat the same filter in several source sets.
-pub fn parse_intent_filter(manifest: &str) -> Vec<AppLink> {
+/// Every deep link declared in the manifest, in document order.
+pub fn deep_links(manifest: &str) -> Vec<DeepLink> {
     let mut links = Vec::new();
-    let mut activity = String::new();
-    let mut pending: Option<PendingFilter> = None;
-    let mut pos = 0;
+    let mut stack: Vec<OpenElement> = Vec::new();
+    let mut filter: Option<PendingFilter> = None;
 
-    while pos < manifest.len() {
-        let Some(offset) = manifest[pos..].find('<') else {
-            break;
-        };
-        pos += offset;
-        let rest = &manifest[pos..];
-
-        // Comments and declarations may contain `>` or even tag-like text, so
-        // consume the whole construct before looking for the next element.
-        if rest.starts_with("<!--") {
-            let Some(end) = rest.find("-->") else { break };
-            pos += end + 3;
-            continue;
-        }
-        if rest.starts_with("<![CDATA[") {
-            let Some(end) = rest.find("]]>") else { break };
-            pos += end + 3;
-            continue;
-        }
-        if rest.starts_with("<?") {
-            let Some(end) = rest.find("?>") else { break };
-            pos += end + 2;
-            continue;
-        }
-        if rest.starts_with("<!") {
-            let Some(end) = tag_end(rest) else { break };
-            pos += end;
+    for tag in tags(manifest) {
+        if tag.closing {
+            // Forgiving close: drop everything up to the matching element, and
+            // flush the filter if it was what got popped.
+            let popped_filter = match stack.iter().rposition(|open| open.name == tag.name) {
+                Some(position) => stack
+                    .split_off(position)
+                    .iter()
+                    .any(|open| open.name == "intent-filter"),
+                None => false,
+            };
+            if popped_filter {
+                if let Some(pending) = filter.take() {
+                    pending.finish(&mut links);
+                }
+            }
             continue;
         }
 
-        let Some(end) = tag_end(rest) else { break };
-        let raw = &rest[..end];
-        pos += end;
+        let parent_is_filter = stack
+            .last()
+            .map_or(false, |open| open.name == "intent-filter");
 
-        if let Some(closing) = raw.strip_prefix("</") {
-            let name = closing.trim_end_matches('>').trim();
-            match name {
-                "activity" => activity.clear(),
-                "intent-filter" => {
-                    if let Some(filter) = pending.take() {
-                        push_link(filter, &activity, &mut links);
+        if tag.name == "intent-filter" {
+            let parent = stack.last();
+            let is_activity = parent.map_or(false, |open| {
+                matches!(open.name.as_str(), "activity" | "activity-alias")
+            });
+            if is_activity {
+                // Malformed nesting: do not lose the previous filter.
+                if let Some(pending) = filter.take() {
+                    pending.finish(&mut links);
+                }
+                filter = Some(PendingFilter {
+                    activity: parent
+                        .and_then(|open| attr(&open.attrs, "android:name"))
+                        .map(str::to_string),
+                    auto_verify: attr(&tag.attrs, "android:autoVerify")
+                        .map_or(false, |value| value.trim().eq_ignore_ascii_case("true")),
+                    view: false,
+                    data: Vec::new(),
+                });
+            }
+        } else if parent_is_filter {
+            if let Some(pending) = filter.as_mut() {
+                match tag.name.as_str() {
+                    "action" => {
+                        if attr(&tag.attrs, "android:name").map(str::trim) == Some(VIEW_ACTION) {
+                            pending.view = true;
+                        }
                     }
+                    "data" => pending.data.push(PendingData {
+                        scheme: attr(&tag.attrs, "android:scheme").map(str::to_string),
+                        host: attr(&tag.attrs, "android:host").map(str::to_string),
+                        path_prefix: attr(&tag.attrs, "android:pathPrefix").map(str::to_string),
+                    }),
+                    _ => {}
                 }
-                _ => {}
             }
-            continue;
         }
 
-        let body = raw.trim_start_matches('<').trim_end_matches('>');
-        let self_closing = body.trim_end().ends_with('/');
-        let body = body.trim_end().trim_end_matches('/');
-        let element = tag_name(body);
-        let attrs = attributes(body);
-
-        match element {
-            "activity" => {
-                activity = attr_value(&attrs, "android:name")
-                    .unwrap_or_default()
-                    .to_string();
-                // `<activity ... />` has no children, so it must not leak its
-                // name into filters declared later.
-                if self_closing {
-                    activity.clear();
+        if tag.self_closing {
+            // A self-closing filter has no children, so it is complete already.
+            if tag.name == "intent-filter" {
+                if let Some(pending) = filter.take() {
+                    pending.finish(&mut links);
                 }
             }
-            "intent-filter" => {
-                pending = Some(PendingFilter::default());
-                if self_closing {
-                    if let Some(filter) = pending.take() {
-                        push_link(filter, &activity, &mut links);
-                    }
-                }
-            }
-            "action" => {
-                if let Some(filter) = pending.as_mut() {
-                    if attr_value(&attrs, "android:name")
-                        == Some("android.intent.action.VIEW")
-                    {
-                        filter.has_view = true;
-                    }
-                }
-            }
-            "data" => {
-                if let Some(filter) = pending.as_mut() {
-                    assign(&mut filter.scheme, attr_value(&attrs, "android:scheme"));
-                    assign(&mut filter.host, attr_value(&attrs, "android:host"));
-                    assign(
-                        &mut filter.path_prefix,
-                        attr_value(&attrs, "android:pathPrefix"),
-                    );
-                }
-            }
-            _ => {}
+        } else {
+            stack.push(OpenElement {
+                name: tag.name,
+                attrs: tag.attrs,
+            });
         }
     }
 
-    // A manifest can be unclosed while the developer is typing it; keeping the
-    // last filter is more useful than silently dropping it.
-    if let Some(filter) = pending {
-        push_link(filter, &activity, &mut links);
+    // Tolerate a truncated document with an unclosed filter.
+    if let Some(pending) = filter.take() {
+        pending.finish(&mut links);
     }
     links
 }
 
-/// Validate a finished filter and append it when it is a web link.
-fn push_link(filter: PendingFilter, activity: &str, links: &mut Vec<AppLink>) {
-    if !filter.has_view || activity.is_empty() || filter.host.is_empty() {
-        return;
+/// Human-readable problems with one link; empty when the link is usable.
+pub fn validate(link: &DeepLink) -> Vec<String> {
+    let mut problems = Vec::new();
+    let scheme = link.scheme.trim();
+    let host = link
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|host| !host.is_empty());
+
+    if scheme.is_empty() {
+        match host {
+            Some(host) => problems.push(format!("host \"{host}\" is set but the scheme is empty")),
+            None => problems.push("scheme is empty".to_string()),
+        }
     }
-    // Only http(s) is a web link; custom schemes and mailto are not handled
-    // by the App Links Assistant.
-    if !filter.scheme.eq_ignore_ascii_case("http")
-        && !filter.scheme.eq_ignore_ascii_case("https")
+
+    match host {
+        Some(host) if host.starts_with("*.") => {
+            if scheme.is_empty() {
+                problems.push(format!(
+                    "wildcard host \"{host}\" needs an http(s) scheme to match"
+                ));
+            } else if !is_web_scheme(scheme) {
+                problems.push(format!(
+                    "wildcard host \"{host}\" only matches http(s), not \"{scheme}\""
+                ));
+            }
+        }
+        // A plain host with no scheme was already reported above.
+        Some(_) => {}
+        None => {
+            if is_web_scheme(scheme) {
+                problems.push(format!("{scheme} link has no host"));
+            }
+        }
+    }
+
+    if link
+        .path_prefix
+        .as_deref()
+        .map_or(false, |prefix| !prefix.trim().is_empty())
+        && host.is_none()
     {
-        return;
+        problems.push("pathPrefix is set but the host is missing".to_string());
     }
 
-    let link = AppLink {
-        host: filter.host,
-        path_prefix: filter.path_prefix,
-        activity: activity.to_string(),
-    };
-    if !links.contains(&link) {
-        links.push(link);
-    }
+    problems
 }
 
-/// Fill a field from the first non-empty attribute value.
-///
-/// Repeated `<data>` elements are common after merging, and one
-/// representative value is all this model can hold, so the first one wins.
-fn assign(field: &mut String, value: Option<&str>) {
-    if field.is_empty() {
-        if let Some(value) = value {
-            *field = value.to_string();
-        }
-    }
-}
+/// One-line overview, e.g. `3 deep links: 2 verified http(s), 1 custom scheme`.
+pub fn summary(links: &[DeepLink]) -> String {
+    let mut verified_web = 0;
+    let mut unverified_web = 0;
+    let mut custom = 0;
+    let mut no_scheme = 0;
 
-/// Index just past the `>` that closes the tag, ignoring `>` inside quotes.
-fn tag_end(text: &str) -> Option<usize> {
-    let mut quote: Option<char> = None;
-    for (index, ch) in text.char_indices() {
-        match quote {
-            Some(open) => {
-                if ch == open {
-                    quote = None;
-                }
+    for link in links {
+        let scheme = link.scheme.trim();
+        if scheme.is_empty() {
+            no_scheme += 1;
+        } else if is_web_scheme(scheme) {
+            if link.auto_verify {
+                verified_web += 1;
+            } else {
+                unverified_web += 1;
             }
-            None => match ch {
-                '"' | '\'' => quote = Some(ch),
-                '>' => return Some(index + 1),
-                _ => {}
-            },
+        } else {
+            custom += 1;
         }
     }
-    None
+
+    let mut parts = Vec::new();
+    if verified_web > 0 {
+        parts.push(format!("{verified_web} verified http(s)"));
+    }
+    if unverified_web > 0 {
+        parts.push(format!("{unverified_web} unverified http(s)"));
+    }
+    if custom > 0 {
+        parts.push(format!("{custom} custom scheme{}", plural(custom)));
+    }
+    if no_scheme > 0 {
+        parts.push(format!("{no_scheme} without a scheme"));
+    }
+
+    let count = links.len();
+    let noun = if count == 1 { "deep link" } else { "deep links" };
+    if parts.is_empty() {
+        format!("{count} {noun}")
+    } else {
+        format!("{count} {noun}: {}", parts.join(", "))
+    }
 }
 
-/// The element name at the start of a tag body.
-fn tag_name(body: &str) -> &str {
-    let end = body
-        .find(|ch: char| ch.is_whitespace() || ch == '/')
-        .unwrap_or(body.len());
-    &body[..end]
+fn is_web_scheme(scheme: &str) -> bool {
+    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
 }
 
-/// Split a tag body into `name="value"` pairs.
-///
-/// Attribute order and quote style do not matter, and an unquoted value is
-/// tolerated because the editor may be showing a half-typed manifest.
-fn attributes(body: &str) -> Vec<(&str, &str)> {
-    let mut attrs = Vec::new();
-    let mut rest = body;
-    while let Some(eq) = rest.find('=') {
-        let name = rest[..eq]
-            .trim_end()
-            .rsplit(|ch: char| ch.is_whitespace())
-            .next()
-            .unwrap_or("");
-        let after = rest[eq + 1..].trim_start();
-        let Some(quote) = after.chars().next() else { break };
-        if quote == '"' || quote == '\'' {
-            let inner = &after[1..];
-            if let Some(end) = inner.find(quote) {
-                attrs.push((name, &inner[..end]));
-                rest = &inner[end + 1..];
-                continue;
+fn plural(count: usize) -> &'static str {
+    if count == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+/// A filter being collected until its `</intent-filter>`.
+struct PendingFilter {
+    activity: Option<String>,
+    auto_verify: bool,
+    view: bool,
+    data: Vec<PendingData>,
+}
+
+impl PendingFilter {
+    fn finish(self, out: &mut Vec<DeepLink>) {
+        if !self.view {
+            return;
+        }
+        for data in self.data {
+            if let Some(scheme) = data.scheme {
+                out.push(DeepLink {
+                    activity: self.activity.clone(),
+                    scheme,
+                    host: data.host,
+                    path_prefix: data.path_prefix,
+                    auto_verify: self.auto_verify,
+                });
             }
         }
-        let end = after
-            .find(|ch: char| ch.is_whitespace())
-            .unwrap_or(after.len());
-        attrs.push((name, &after[..end]));
-        rest = &after[end..];
     }
-    attrs
 }
 
-/// Look up an attribute by its full namespaced name.
-fn attr_value<'a>(attrs: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
+struct PendingData {
+    scheme: Option<String>,
+    host: Option<String>,
+    path_prefix: Option<String>,
+}
+
+/// An element that is still open, with the attributes needed by its children.
+struct OpenElement {
+    name: String,
+    attrs: Vec<(String, String)>,
+}
+
+fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     attrs
         .iter()
-        .find(|(key, _)| *key == name)
-        .map(|(_, value)| *value)
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
 }
 
-/// The `assetlinks.json` document a domain must serve to verify its links.
-///
-/// The output is one line because Digital Asset Links fetches it as a single
-/// JSON document; the package and fingerprint are escaped so a stray quote
-/// cannot break it.
-pub fn assetlinks_json(package: &str, sha256: &str) -> String {
-    format!(
-        "[{{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\
-\"target\":{{\"namespace\":\"android_app\",\"package_name\":\"{}\",\
-\"sha256_cert_fingerprints\":[\"{}\"]}}}}]",
-        json_escape(package),
-        json_escape(sha256)
-    )
+// --- forgiving XML scan -------------------------------------------------
+
+struct Tag {
+    name: String,
+    attrs: Vec<(String, String)>,
+    closing: bool,
+    self_closing: bool,
 }
 
-/// Escape a string for use inside a JSON string literal.
-fn json_escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
-            ch => out.push(ch),
+/// Start tags, end tags and self-closing tags in document order. Comments,
+/// declarations, CDATA and processing instructions are skipped.
+fn tags(xml: &str) -> Vec<Tag> {
+    let chars: Vec<char> = xml.chars().collect();
+    let mut out = Vec::new();
+    let mut index = 0;
+
+    while index < chars.len() {
+        if chars[index] != '<' {
+            index += 1;
+            continue;
         }
+        if starts_with(&chars, index, "<!--") {
+            index = skip_past(&chars, index + 4, "-->");
+            continue;
+        }
+        if starts_with(&chars, index, "<![CDATA[") {
+            index = skip_past(&chars, index + 9, "]]>");
+            continue;
+        }
+        if starts_with(&chars, index, "<?") {
+            index = skip_past(&chars, index + 2, "?>");
+            continue;
+        }
+        if starts_with(&chars, index, "<!") {
+            index = skip_past(&chars, index + 2, ">");
+            continue;
+        }
+
+        let closing = chars.get(index + 1) == Some(&'/');
+        let mut at = if closing { index + 2 } else { index + 1 };
+
+        let mut name = String::new();
+        while at < chars.len() && !chars[at].is_whitespace() && !matches!(chars[at], '>' | '/') {
+            name.push(chars[at]);
+            at += 1;
+        }
+
+        let mut attrs = Vec::new();
+        let mut self_closing = false;
+        while at < chars.len() {
+            while at < chars.len() && chars[at].is_whitespace() {
+                at += 1;
+            }
+            match chars.get(at).copied() {
+                Some('>') => {
+                    at += 1;
+                    break;
+                }
+                Some('/') => {
+                    self_closing = true;
+                    at += 1;
+                }
+                Some(_) => {
+                    let mut key = String::new();
+                    while at < chars.len()
+                        && !chars[at].is_whitespace()
+                        && !matches!(chars[at], '=' | '>' | '/')
+                    {
+                        key.push(chars[at]);
+                        at += 1;
+                    }
+                    while at < chars.len() && chars[at].is_whitespace() {
+                        at += 1;
+                    }
+                    let mut value = String::new();
+                    if chars.get(at) == Some(&'=') {
+                        at += 1;
+                        while at < chars.len() && chars[at].is_whitespace() {
+                            at += 1;
+                        }
+                        match chars.get(at).copied() {
+                            Some(quote) if quote == '"' || quote == '\'' => {
+                                at += 1;
+                                while at < chars.len() && chars[at] != quote {
+                                    value.push(chars[at]);
+                                    at += 1;
+                                }
+                                if at < chars.len() {
+                                    at += 1;
+                                }
+                            }
+                            _ => {
+                                while at < chars.len()
+                                    && !chars[at].is_whitespace()
+                                    && chars[at] != '>'
+                                {
+                                    value.push(chars[at]);
+                                    at += 1;
+                                }
+                            }
+                        }
+                    }
+                    if !key.is_empty() {
+                        attrs.push((key, unescape(&value)));
+                    }
+                }
+                None => break,
+            }
+        }
+
+        if !name.is_empty() {
+            out.push(Tag {
+                name,
+                attrs,
+                closing,
+                self_closing,
+            });
+        }
+        index = at.max(index + 1);
     }
+
     out
 }
 
-/// The manifest `<intent-filter>` snippet that claims `host` and `path`.
-///
-/// It is indented for pasting inside an existing `<activity>`; https is fixed
-/// because App Links verification only works over a secure scheme.
-pub fn domain_filter(host: &str, path: &str) -> String {
-    format!(
-        r#"    <intent-filter>
-        <action android:name="android.intent.action.VIEW" />
-        <category android:name="android.intent.category.BROWSABLE" />
-        <category android:name="android.intent.category.DEFAULT" />
-        <data android:scheme="https" android:host="{host}" android:pathPrefix="{path}" />
-    </intent-filter>"#
-    )
-}
-
-/// The adb command that opens `url` on the device `serial`.
-pub fn test_command(serial: &str, url: &str) -> String {
-    format!("adb -s {serial} shell am start -a android.intent.action.VIEW -d \"{url}\"")
-}
-
-/// Whether `assetlinks` names both the app `package` and the signing
-/// certificate `fingerprint`.
-///
-/// This mirrors what the assistant reports after fetching the domain's
-/// `assetlinks.json`: both values must appear for Android to verify the link.
-pub fn verified(assetlinks: &str, package: &str, fingerprint: &str) -> bool {
-    !package.is_empty()
-        && !fingerprint.is_empty()
-        && assetlinks.contains(package)
-        && assetlinks.contains(fingerprint)
-}
-
-/// One-line overview of the parsed links, e.g.
-/// `2 app link(s) on example.com, other.com`.
-///
-/// Hosts are sorted and deduplicated so the line is stable regardless of
-/// manifest order; the count still reflects every link.
-pub fn summary(links: &[AppLink]) -> String {
-    let mut hosts: Vec<&str> = links.iter().map(|link| link.host.as_str()).collect();
-    hosts.sort_unstable();
-    hosts.dedup();
-    if hosts.is_empty() {
-        return format!("{} app link(s)", links.len());
+fn starts_with(chars: &[char], at: usize, needle: &str) -> bool {
+    let mut index = at;
+    for ch in needle.chars() {
+        if chars.get(index) != Some(&ch) {
+            return false;
+        }
+        index += 1;
     }
-    format!("{} app link(s) on {}", links.len(), hosts.join(", "))
+    true
+}
+
+fn skip_past(chars: &[char], from: usize, needle: &str) -> usize {
+    let needle: Vec<char> = needle.chars().collect();
+    let mut at = from;
+    while at + needle.len() <= chars.len() {
+        if chars[at..at + needle.len()] == needle[..] {
+            return at + needle.len();
+        }
+        at += 1;
+    }
+    chars.len()
+}
+
+/// Decode the five predefined XML entities in an attribute value.
+fn unescape(value: &str) -> String {
+    const ENTITIES: [(&str, char); 5] = [
+        ("&amp;", '&'),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&quot;", '"'),
+        ("&apos;", '\''),
+    ];
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(position) = rest.find('&') {
+        out.push_str(&rest[..position]);
+        rest = &rest[position..];
+        let mut replaced = false;
+        for (entity, ch) in ENTITIES {
+            if let Some(tail) = rest.strip_prefix(entity) {
+                out.push(ch);
+                rest = tail;
+                replaced = true;
+                break;
+            }
+        }
+        if !replaced {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ONE_ACTIVITY: &str = r#"
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
-        <activity android:name=".LinkActivity">
+    const MANIFEST: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.example.demo">
+    <application
+        android:label="Demo"
+        android:icon="@mipmap/ic_launcher">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="example.com" android:pathPrefix="/open" />
+                <data android:scheme="https" android:host="example.com" />
+                <data
+                    android:host="example.com"
+                    android:scheme="http"
+                    android:pathPrefix="/articles" />
             </intent-filter>
         </activity>
+        <activity android:name=".ProfileActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <data
+                    android:scheme="demo"
+                    android:host="profile"
+                    android:pathPrefix="/user" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <data android:scheme="demo" android:host="ignored" />
+            </intent-filter>
+        </activity>
+        <activity-alias
+            android:name=".AliasActivity"
+            android:targetActivity=".MainActivity"
+            android:exported="true">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <data android:scheme="https" android:host="alias.example.com" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>
 "#;
 
-    #[test]
-    fn parses_one_activity_filter() {
-        assert_eq!(
-            parse_intent_filter(ONE_ACTIVITY),
-            vec![AppLink {
-                host: "example.com".to_string(),
-                path_prefix: "/open".to_string(),
-                activity: ".LinkActivity".to_string(),
-            }]
-        );
-    }
-
-    #[test]
-    fn parses_two_activity_filters() {
-        let manifest = r#"
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
-        <activity android:name=".FirstActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <data android:scheme="https" android:host="example.com" android:pathPrefix="/one" />
-            </intent-filter>
-        </activity>
-        <activity android:name=".SecondActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <data android:scheme="http" android:host="other.com" />
-            </intent-filter>
-        </activity>
-    </application>
-</manifest>
-"#;
-        let links = parse_intent_filter(manifest);
-        assert_eq!(links.len(), 2);
-        assert_eq!(links[0].activity, ".FirstActivity");
-        assert_eq!(links[1].host, "other.com");
-        assert_eq!(links[1].path_prefix, "");
-    }
-
-    #[test]
-    fn non_http_scheme_is_ignored() {
-        let manifest = r#"
-<activity android:name=".MailActivity">
-    <intent-filter>
-        <action android:name="android.intent.action.VIEW" />
-        <data android:scheme="mailto" android:host="example.com" />
-    </intent-filter>
-</activity>
-"#;
-        assert!(parse_intent_filter(manifest).is_empty());
-    }
-
-    #[test]
-    fn filter_without_view_is_ignored() {
-        let manifest = r#"
-<activity android:name=".MainActivity">
-    <intent-filter>
-        <action android:name="android.intent.action.MAIN" />
-        <data android:scheme="https" android:host="example.com" />
-    </intent-filter>
-</activity>
-"#;
-        assert!(parse_intent_filter(manifest).is_empty());
-    }
-
-    #[test]
-    fn duplicate_links_are_deduplicated() {
-        let manifest = r#"
-<activity android:name=".LinkActivity">
-    <intent-filter>
-        <action android:name="android.intent.action.VIEW" />
-        <data android:scheme="https" android:host="example.com" android:pathPrefix="/open" />
-    </intent-filter>
-    <intent-filter>
-        <action android:name="android.intent.action.VIEW" />
-        <data android:scheme="https" android:host="example.com" android:pathPrefix="/open" />
-    </intent-filter>
-</activity>
-"#;
-        assert_eq!(parse_intent_filter(manifest).len(), 1);
-    }
-
-    #[test]
-    fn assetlinks_json_contains_fields() {
-        let json = assetlinks_json("com.example.app", "AA:BB:CC");
-        assert!(json.starts_with('[') && json.ends_with(']'));
-        assert!(json.contains("delegate_permission/common.handle_all_urls"));
-        assert!(json.contains("\"namespace\":\"android_app\""));
-        assert!(json.contains("\"package_name\":\"com.example.app\""));
-        assert!(json.contains("\"sha256_cert_fingerprints\":[\"AA:BB:CC\"]"));
-        assert_eq!(json.lines().count(), 1);
-    }
-
-    #[test]
-    fn domain_filter_snippet_is_indented() {
-        let snippet = domain_filter("example.com", "/open");
-        assert_eq!(
-            snippet,
-            r#"    <intent-filter>
-        <action android:name="android.intent.action.VIEW" />
-        <category android:name="android.intent.category.BROWSABLE" />
-        <category android:name="android.intent.category.DEFAULT" />
-        <data android:scheme="https" android:host="example.com" android:pathPrefix="/open" />
-    </intent-filter>"#
-        );
-        for line in snippet.lines() {
-            assert!(line.starts_with("    "), "line is not indented: {line:?}");
+    fn make_link(scheme: &str, host: Option<&str>, path_prefix: Option<&str>) -> DeepLink {
+        DeepLink {
+            activity: None,
+            scheme: scheme.to_string(),
+            host: host.map(str::to_string),
+            path_prefix: path_prefix.map(str::to_string),
+            auto_verify: false,
         }
     }
 
     #[test]
-    fn test_command_targets_serial() {
+    fn extracts_links_from_activities_and_alias() {
+        let links = deep_links(MANIFEST);
+        assert_eq!(links.len(), 4);
+
+        assert_eq!(links[0].activity.as_deref(), Some(".MainActivity"));
+        assert_eq!(links[0].scheme, "https");
+        assert_eq!(links[0].host.as_deref(), Some("example.com"));
+        assert_eq!(links[0].path_prefix, None);
+        assert!(links[0].auto_verify);
+
+        // Attributes in any order, and a path prefix on the second data element.
+        assert_eq!(links[1].scheme, "http");
+        assert_eq!(links[1].host.as_deref(), Some("example.com"));
+        assert_eq!(links[1].path_prefix.as_deref(), Some("/articles"));
+        assert!(links[1].auto_verify);
+
+        assert_eq!(links[2].activity.as_deref(), Some(".ProfileActivity"));
+        assert_eq!(links[2].scheme, "demo");
+        assert_eq!(links[2].host.as_deref(), Some("profile"));
+        assert_eq!(links[2].path_prefix.as_deref(), Some("/user"));
+        assert!(!links[2].auto_verify);
+
+        // An activity-alias reports its own name.
+        assert_eq!(links[3].activity.as_deref(), Some(".AliasActivity"));
+        assert_eq!(links[3].scheme, "https");
+        assert_eq!(links[3].host.as_deref(), Some("alias.example.com"));
+        assert!(links[3].auto_verify);
+    }
+
+    #[test]
+    fn attributes_may_come_in_any_order_and_single_quotes() {
+        let manifest = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity android:name=".A">
+      <intent-filter>
+        <data android:host='example.org' android:pathPrefix='/x' android:scheme='https'/>
+        <action android:name="android.intent.action.VIEW"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>"#;
+        let links = deep_links(manifest);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].scheme, "https");
+        assert_eq!(links[0].host.as_deref(), Some("example.org"));
+        assert_eq!(links[0].path_prefix.as_deref(), Some("/x"));
+    }
+
+    #[test]
+    fn non_view_filters_and_scheme_less_data_are_ignored() {
+        let manifest = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity android:name=".A">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <data android:scheme="https" android:host="ignored.example.com" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <data android:host="no-scheme.example.com" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <data android:scheme="demo" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>"#;
+        let links = deep_links(manifest);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].scheme, "demo");
+        assert_eq!(links[0].host, None);
+    }
+
+    #[test]
+    fn auto_verify_is_true_only_when_the_filter_says_so() {
+        let manifest = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity android:name=".A">
+      <intent-filter android:autoVerify="false">
+        <action android:name="android.intent.action.VIEW" />
+        <data android:scheme="https" android:host="a.example.com" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <data android:scheme="https" android:host="b.example.com" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>"#;
+        let links = deep_links(manifest);
+        assert_eq!(links.len(), 2);
+        assert!(!links[0].auto_verify);
+        assert!(!links[1].auto_verify);
+    }
+
+    #[test]
+    fn empty_and_activity_free_manifests_have_no_links() {
+        assert!(deep_links("").is_empty());
+        assert!(deep_links("  \n\t ").is_empty());
+        assert!(deep_links(
+            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" />"
+        )
+        .is_empty());
+        assert!(deep_links(
+            "<manifest><application><activity android:name=\".A\" /></application></manifest>"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn commented_out_activities_are_ignored() {
+        let manifest = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!--
+  <activity android:name=".Old">
+    <intent-filter>
+      <action android:name="android.intent.action.VIEW"/>
+      <data android:scheme="https" android:host="old.example.com"/>
+    </intent-filter>
+  </activity>
+  -->
+  <application>
+    <activity android:name=".New">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <data android:scheme="https" android:host="new.example.com"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>"#;
+        let links = deep_links(manifest);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].activity.as_deref(), Some(".New"));
+    }
+
+    #[test]
+    fn validate_accepts_complete_links() {
+        assert!(validate(&make_link("https", Some("example.com"), Some("/articles"))).is_empty());
+        assert!(validate(&make_link("myapp", Some("profile"), None)).is_empty());
+        assert!(validate(&make_link("myapp", None, None)).is_empty());
+        assert!(validate(&make_link("https", Some("*.example.com"), None)).is_empty());
+    }
+
+    #[test]
+    fn validate_reports_missing_parts() {
+        assert_eq!(validate(&make_link("", None, None)), vec!["scheme is empty"]);
         assert_eq!(
-            test_command("emulator-5554", "https://example.com/open"),
-            "adb -s emulator-5554 shell am start -a android.intent.action.VIEW \
-             -d \"https://example.com/open\""
+            validate(&make_link("https", None, None)),
+            vec!["https link has no host"]
+        );
+        assert_eq!(
+            validate(&make_link("http", None, Some("/x"))),
+            vec!["http link has no host", "pathPrefix is set but the host is missing"]
+        );
+        assert_eq!(
+            validate(&make_link("", Some("example.com"), None)),
+            vec!["host \"example.com\" is set but the scheme is empty"]
         );
     }
 
     #[test]
-    fn verified_requires_package_and_fingerprint() {
-        let json = assetlinks_json("com.example.app", "AA:BB:CC");
-        assert!(verified(&json, "com.example.app", "AA:BB:CC"));
-        assert!(!verified(&json, "com.other.app", "AA:BB:CC"));
-        assert!(!verified(&json, "com.example.app", "DD:EE:FF"));
+    fn validate_notes_wildcard_hosts() {
+        assert_eq!(
+            validate(&make_link("", Some("*.example.com"), None)),
+            vec![
+                "host \"*.example.com\" is set but the scheme is empty",
+                "wildcard host \"*.example.com\" needs an http(s) scheme to match",
+            ]
+        );
+        assert_eq!(
+            validate(&make_link("demo", Some("*.example.com"), None)),
+            vec!["wildcard host \"*.example.com\" only matches http(s), not \"demo\""]
+        );
     }
 
     #[test]
-    fn summary_sorts_hosts() {
+    fn summary_counts_verified_web_and_custom_links() {
         let links = vec![
-            AppLink {
-                host: "other.com".to_string(),
-                ..AppLink::default()
+            DeepLink {
+                auto_verify: true,
+                ..make_link("https", Some("a.example.com"), None)
             },
-            AppLink {
-                host: "example.com".to_string(),
-                ..AppLink::default()
+            DeepLink {
+                auto_verify: true,
+                ..make_link("http", Some("b.example.com"), None)
             },
+            make_link("demo", Some("profile"), None),
         ];
-        assert_eq!(summary(&links), "2 app link(s) on example.com, other.com");
+        assert_eq!(
+            summary(&links),
+            "3 deep links: 2 verified http(s), 1 custom scheme"
+        );
     }
 
     #[test]
-    fn empty_manifest_has_no_links() {
-        assert!(parse_intent_filter("").is_empty());
-        assert!(parse_intent_filter("<manifest></manifest>").is_empty());
+    fn summary_covers_unverified_and_scheme_less_links() {
+        let links = vec![
+            make_link("https", Some("a.example.com"), None),
+            make_link("", None, None),
+            make_link("demo", None, None),
+            make_link("demo", None, None),
+        ];
+        assert_eq!(
+            summary(&links),
+            "4 deep links: 1 unverified http(s), 2 custom schemes, 1 without a scheme"
+        );
+        assert_eq!(summary(&[]), "0 deep links");
     }
 }

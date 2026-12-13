@@ -170,6 +170,68 @@ fn has_package_declaration(text: &str) -> bool {
     })
 }
 
+/// Starter content for a newly created file at `path` inside `project`.
+///
+/// The file name decides the template: Kotlin/Java get a package declaration
+/// derived from the source-set path plus a class named after the file, XML
+/// values files get a resources skeleton and everything else starts empty.
+pub fn template_for(path: &std::path::Path, project: &std::path::Path) -> String {
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let package = package_of(path, project);
+    let package_line = if package.is_empty() {
+        String::new()
+    } else {
+        format!("package {package}\n\n")
+    };
+    match extension.as_str() {
+        "kt" => format!("{package_line}class {stem} {{\n}}\n"),
+        "java" => format!("{package_line}public class {stem} {{\n}}\n"),
+        "xml" => {
+            let normalized = path.to_string_lossy().replace('\\', "/");
+            if normalized.contains("/res/values") {
+                "<resources>\n</resources>\n".to_string()
+            } else if normalized.contains("/res/") {
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<LinearLayout\n    xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    android:layout_width=\"match_parent\"\n    android:layout_height=\"match_parent\">\n</LinearLayout>\n".to_string()
+            } else {
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n".to_string()
+            }
+        }
+        "kts" | "gradle" => format!("// {stem}\n"),
+        "md" => format!("# {stem}\n"),
+        _ => String::new(),
+    }
+}
+
+/// Package name derived from the directory after `java/` or `kotlin/`.
+fn package_of(path: &std::path::Path, project: &std::path::Path) -> String {
+    let Ok(relative) = path.strip_prefix(project) else {
+        return String::new();
+    };
+    let segments: Vec<String> = relative
+        .parent()
+        .map(|parent| {
+            parent
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let start = segments
+        .iter()
+        .rposition(|s| s == "java" || s == "kotlin")
+        .map(|index| index + 1)
+        .unwrap_or(segments.len());
+    segments[start..].join(".")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

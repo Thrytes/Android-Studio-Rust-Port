@@ -10,6 +10,8 @@
 
 use std::collections::VecDeque;
 
+use crate::jdwp::{Reader, Writer};
+
 /// The fixed JDWP greeting exchanged right after the connection opens.
 const HANDSHAKE: &[u8] = b"JDWP-Handshake";
 
@@ -22,6 +24,30 @@ const HEADER_LEN: usize = 11;
 /// Hard ceiling on a packet. The length field is peer-controlled, so without
 /// a cap a garbage header could ask for a multi-gigabyte allocation.
 const MAX_PACKET_LEN: usize = 16 * 1024 * 1024;
+
+/// Event kinds from `JDWP.EventKind` the debugger subscribes to and decodes.
+pub const EVENT_SINGLE_STEP: u8 = 1;
+pub const EVENT_BREAKPOINT: u8 = 2;
+pub const EVENT_CLASS_PREPARE: u8 = 8;
+pub const EVENT_VM_START: u8 = 90;
+pub const EVENT_VM_DEATH: u8 = 99;
+
+/// `JDWP.SuspendPolicy`: suspend every thread in the VM.
+pub const SUSPEND_ALL: u8 = 2;
+
+/// `JDWP.TypeTag`: a location's class id names a class.
+const TYPE_TAG_CLASS: u8 = 1;
+
+/// Modifier kinds from the `EventRequest.Set` modifier list.
+const MODIFIER_CLASS_MATCH: u8 = 5;
+const MODIFIER_LOCATION_ONLY: u8 = 7;
+
+/// `EventRequest.Set` (command set 15, command 1).
+const EVENT_REQUEST_SET: (u8, u8) = (15, 1);
+/// `EventRequest.Clear` (command set 15, command 2).
+const EVENT_REQUEST_CLEAR: (u8, u8) = (15, 2);
+/// `StackFrame.Evaluate` (command set 16, command 1).
+const STACK_FRAME_EVALUATE: (u8, u8) = (16, 1);
 
 /// Byte pipe carrying JDWP packets. A real implementation wraps a TCP
 /// stream; tests use an in-memory queue.
@@ -39,6 +65,35 @@ struct Packet {
     /// VM error code for replies; 0 for events.
     error: u16,
     data: Vec<u8>,
+}
+
+/// A code location reported by a JDWP event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Location {
+    /// `JDWP.TypeTag` of the declaring type.
+    pub type_tag: u8,
+    pub class_id: u64,
+    pub method_id: u64,
+    /// Bytecode index inside the method.
+    pub index: u64,
+}
+
+/// One decoded event from a composite event packet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DebugEvent {
+    /// A breakpoint request matched.
+    BreakpointHit { thread: u64, location: Location },
+    /// A single-step request fired.
+    StepCompleted { thread: u64 },
+    /// The debuggee VM exited.
+    VmDeath,
+    /// The debuggee VM started.
+    VmStarted,
+    /// A class was prepared (loaded and initialized); `class` is its JNI
+    /// signature, e.g. `Lcom/example/Main;`.
+    ClassPrepare { thread: u64, class: String },
+    /// An event kind this decoder does not model, or a truncated payload.
+    Unknown,
 }
 
 /// A JDWP conversation over an arbitrary transport.
@@ -113,6 +168,98 @@ impl<T: Transport> DebuggerClient<T> {
         }
     }
 
+    /// Read the next event packet and decode its first event.
+    ///
+    /// A malformed payload decodes to [`DebugEvent::Unknown`] instead of an
+    /// error: the connection is still usable, only that event is unreadable.
+    pub fn next_debug_event(&mut self, id_size: usize) -> Result<DebugEvent, String> {
+        let payload = self.next_event()?;
+        Ok(decode_event(&payload, id_size))
+    }
+
+    /// Send `EventRequest.Set` for a breakpoint and return the VM-assigned
+    /// request id.
+    ///
+    /// `class_id`, `method_id` and `index` name the exact location; the VM
+    /// resolves them against the loaded classes and rejects unknown ones with
+    /// a JDWP error.
+    pub fn set_breakpoint_request(
+        &mut self,
+        class_id: u64,
+        method_id: u64,
+        index: u64,
+        id_size: usize,
+    ) -> Result<u32, String> {
+        let mut writer = Writer::new();
+        writer
+            .u1(EVENT_BREAKPOINT)
+            .u1(SUSPEND_ALL)
+            .u4(1) // one modifier
+            .u1(MODIFIER_LOCATION_ONLY)
+            .u1(TYPE_TAG_CLASS)
+            .id(class_id, id_size)
+            .id(method_id, id_size)
+            .u8(index);
+        self.set_request(&writer.into_bytes())
+    }
+
+    /// Send `EventRequest.Set` for a `ClassPrepare` event and return the
+    /// VM-assigned request id.
+    ///
+    /// `class_pattern` optionally filters by class name; the pattern is a
+    /// simple name or a fully qualified name, with `*` as a wildcard, exactly
+    /// as the JDWP `ClassMatch` modifier defines it.
+    pub fn set_class_prepare_request(&mut self, class_pattern: Option<&str>) -> Result<u32, String> {
+        let mut writer = Writer::new();
+        writer.u1(EVENT_CLASS_PREPARE).u1(SUSPEND_ALL);
+        match class_pattern {
+            Some(pattern) => {
+                writer.u4(1).u1(MODIFIER_CLASS_MATCH).string(pattern);
+            }
+            None => {
+                writer.u4(0);
+            }
+        }
+        self.set_request(&writer.into_bytes())
+    }
+
+    /// Send `EventRequest.Set` and read the request id out of its reply.
+    fn set_request(&mut self, data: &[u8]) -> Result<u32, String> {
+        let reply = self.execute(EVENT_REQUEST_SET.0, EVENT_REQUEST_SET.1, data)?;
+        let mut reader = Reader::new(&reply);
+        reader
+            .u4()
+            .map_err(|_| "EventRequest.Set reply is missing its request id".to_string())
+    }
+
+    /// Send `EventRequest.Clear` for one request.
+    ///
+    /// The event kind must match the request being cleared; the VM answers
+    /// with an error when the id is unknown or already cleared.
+    pub fn clear_event_request(&mut self, event_kind: u8, request_id: u32) -> Result<(), String> {
+        let mut data = Vec::with_capacity(5);
+        data.push(event_kind);
+        data.extend_from_slice(&request_id.to_be_bytes());
+        self.execute(EVENT_REQUEST_CLEAR.0, EVENT_REQUEST_CLEAR.1, &data)?;
+        Ok(())
+    }
+
+    /// Send `StackFrame.Evaluate` and return the tagged-value reply.
+    ///
+    /// The reply is one JDWP `Value` (`tag (1)` plus the tag's value bytes);
+    /// decoding it into text is the session's job so a JDWP error code and a
+    /// malformed value stay distinguishable.
+    pub fn evaluate(
+        &mut self,
+        frame_id: u64,
+        thread_id: u64,
+        expression: &str,
+        id_size: usize,
+    ) -> Result<Vec<u8>, String> {
+        let data = evaluate_payload(frame_id, thread_id, expression, id_size);
+        self.execute(STACK_FRAME_EVALUATE.0, STACK_FRAME_EVALUATE.1, &data)
+    }
+
     /// Read exactly `count` bytes, pulling from the transport as needed.
     fn take(&mut self, count: usize) -> Result<Vec<u8>, String> {
         while self.incoming.len() < count {
@@ -155,6 +302,24 @@ impl<T: Transport> DebuggerClient<T> {
     }
 }
 
+/// Payload of a `StackFrame.Evaluate` command.
+///
+/// Layout: `frameID`, `threadID`, then the expression as a JDWP string
+/// (`u4` byte length followed by UTF-8 bytes).
+pub fn evaluate_payload(
+    frame_id: u64,
+    thread_id: u64,
+    expression: &str,
+    id_size: usize,
+) -> Vec<u8> {
+    let mut writer = Writer::new();
+    writer
+        .id(frame_id, id_size)
+        .id(thread_id, id_size)
+        .string(expression);
+    writer.into_bytes()
+}
+
 /// Frame one command packet. The length field counts the whole packet.
 fn encode_command(id: u32, command_set: u8, command: u8, data: &[u8]) -> Result<Vec<u8>, String> {
     let total = HEADER_LEN
@@ -173,6 +338,96 @@ fn encode_command(id: u32, command_set: u8, command: u8, data: &[u8]) -> Result<
     out.push(command);
     out.extend_from_slice(data);
     Ok(out)
+}
+
+/// Decode every event in a composite event packet.
+///
+/// Layout: `suspendPolicy (1)`, `events (4)`, then per event
+/// `eventKind (1)`, `requestID (4)` and the kind-specific body. Unknown event
+/// kinds end the list because their body length is unknown, so no later event
+/// could be located reliably. Truncated payloads yield the events decoded so
+/// far instead of panicking.
+pub fn decode_events(payload: &[u8], id_size: usize) -> Vec<DebugEvent> {
+    let mut reader = Reader::new(payload);
+    let Ok(_suspend_policy) = reader.u1() else {
+        return Vec::new();
+    };
+    let Ok(count) = reader.u4() else {
+        return Vec::new();
+    };
+    let mut events = Vec::new();
+    // The count is peer-controlled; each iteration is bounds-checked, so a
+    // lying count simply stops at the end of the payload.
+    for _ in 0..count {
+        let Ok(kind) = reader.u1() else {
+            break;
+        };
+        if reader.u4().is_err() {
+            // The request id is never needed to decode the body.
+            break;
+        }
+        match decode_event_body(kind, &mut reader, id_size) {
+            Some(event) => events.push(event),
+            None => {
+                events.push(DebugEvent::Unknown);
+                break;
+            }
+        }
+    }
+    events
+}
+
+/// Decode the first event of a composite packet.
+///
+/// Returns [`DebugEvent::Unknown`] for an empty or malformed payload, which is
+/// what the session wants: a damaged event is ignored, not fatal.
+pub fn decode_event(payload: &[u8], id_size: usize) -> DebugEvent {
+    decode_events(payload, id_size)
+        .into_iter()
+        .next()
+        .unwrap_or(DebugEvent::Unknown)
+}
+
+/// Decode one event body. `None` means unknown kind or truncation.
+fn decode_event_body(kind: u8, reader: &mut Reader, id_size: usize) -> Option<DebugEvent> {
+    match kind {
+        EVENT_BREAKPOINT => {
+            let thread = reader.id(id_size).ok()?;
+            let location = read_location(reader, id_size)?;
+            Some(DebugEvent::BreakpointHit { thread, location })
+        }
+        EVENT_SINGLE_STEP => {
+            let thread = reader.id(id_size).ok()?;
+            // The location is read to keep the stream aligned for later
+            // events; the step itself is identified by its thread.
+            let _location = read_location(reader, id_size)?;
+            Some(DebugEvent::StepCompleted { thread })
+        }
+        EVENT_CLASS_PREPARE => {
+            let thread = reader.id(id_size).ok()?;
+            let _type_tag = reader.u1().ok()?;
+            let _type_id = reader.id(id_size).ok()?;
+            let class = reader.string().ok()?;
+            let _status = reader.u4().ok()?;
+            Some(DebugEvent::ClassPrepare { thread, class })
+        }
+        EVENT_VM_START => {
+            let _thread = reader.id(id_size).ok()?;
+            Some(DebugEvent::VmStarted)
+        }
+        EVENT_VM_DEATH => Some(DebugEvent::VmDeath),
+        _ => None,
+    }
+}
+
+/// Read a JDWP `location`: `typeTag (1)`, `classID`, `methodID`, `index (8)`.
+fn read_location(reader: &mut Reader, id_size: usize) -> Option<Location> {
+    Some(Location {
+        type_tag: reader.u1().ok()?,
+        class_id: reader.id(id_size).ok()?,
+        method_id: reader.id(id_size).ok()?,
+        index: reader.u8().ok()?,
+    })
 }
 
 #[cfg(test)]
@@ -304,5 +559,262 @@ mod tests {
         header.extend_from_slice(&0u16.to_be_bytes());
         let mut client = DebuggerClient::new(FakeTransport::new(&[header]));
         assert!(client.execute(1, 1, &[]).is_err());
+    }
+
+    /// A composite event packet: suspend policy, count, then the events.
+    fn composite(events: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![SUSPEND_ALL];
+        out.extend_from_slice(&(events.len() as u32).to_be_bytes());
+        for event in events {
+            out.extend_from_slice(event);
+        }
+        out
+    }
+
+    /// One event entry: kind, request id, then the kind-specific body.
+    fn event_entry(kind: u8, request_id: u32, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![kind];
+        out.extend_from_slice(&request_id.to_be_bytes());
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn location_body(type_tag: u8, class_id: u32, method_id: u32, index: u64) -> Vec<u8> {
+        let mut out = vec![type_tag];
+        out.extend_from_slice(&class_id.to_be_bytes());
+        out.extend_from_slice(&method_id.to_be_bytes());
+        out.extend_from_slice(&index.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn breakpoint_request_is_encoded_and_returns_the_vm_request_id() {
+        let mut client = DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &[0, 0, 0, 7])]));
+        let id = client
+            .set_breakpoint_request(0x1122_3344, 0x5566_7788, 0x0102_0304_0506_0708, 4)
+            .expect("request id");
+        assert_eq!(id, 7);
+
+        let sent = &client.transport.sent;
+        assert_eq!(sent[9], 15); // EventRequest command set
+        assert_eq!(sent[10], 1); // Set
+        assert_eq!(
+            &sent[11..],
+            &[
+                2, 2, // BREAKPOINT, SUSPEND_ALL
+                0, 0, 0, 1, // one modifier
+                7, // LocationOnly
+                1, // class type tag
+                0x11, 0x22, 0x33, 0x44, // class id
+                0x55, 0x66, 0x77, 0x88, // method id
+                1, 2, 3, 4, 5, 6, 7, 8, // index
+            ]
+        );
+    }
+
+    #[test]
+    fn class_prepare_request_encodes_the_class_filter() {
+        let mut client = DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &[0, 0, 0, 9])]));
+        assert_eq!(
+            client
+                .set_class_prepare_request(Some("com.example.*"))
+                .expect("request id"),
+            9
+        );
+
+        let pattern = "com.example.*";
+        let mut expected = vec![EVENT_CLASS_PREPARE, SUSPEND_ALL, 0, 0, 0, 1, MODIFIER_CLASS_MATCH];
+        expected.extend_from_slice(&(pattern.len() as u32).to_be_bytes());
+        expected.extend_from_slice(pattern.as_bytes());
+        assert_eq!(&client.transport.sent[11..], expected.as_slice());
+    }
+
+    #[test]
+    fn class_prepare_request_without_filter_has_no_modifiers() {
+        let mut client = DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &[0, 0, 0, 1])]));
+        client.set_class_prepare_request(None).expect("request id");
+        assert_eq!(
+            &client.transport.sent[11..],
+            &[EVENT_CLASS_PREPARE, SUSPEND_ALL, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn set_request_rejects_a_reply_without_a_request_id() {
+        let mut client = DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &[0, 0])]));
+        assert!(client.set_breakpoint_request(1, 2, 3, 4).is_err());
+    }
+
+    #[test]
+    fn clear_request_sends_kind_and_id() {
+        let mut client = DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &[])]));
+        client
+            .clear_event_request(EVENT_BREAKPOINT, 0x0102_0304)
+            .expect("cleared");
+
+        let sent = &client.transport.sent;
+        assert_eq!(sent[9], 15);
+        assert_eq!(sent[10], 2);
+        assert_eq!(&sent[11..], &[EVENT_BREAKPOINT, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn evaluate_sends_the_expression_to_the_selected_frame() {
+        let mut client = DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &[b'I', 0, 0, 0, 42])]));
+        let reply = client
+            .evaluate(0x0102_0304, 0x1122_3344, "count + 1", 4)
+            .expect("reply");
+        assert_eq!(reply, vec![b'I', 0, 0, 0, 42]);
+
+        let sent = &client.transport.sent;
+        assert_eq!(sent[9], 16); // StackFrame command set
+        assert_eq!(sent[10], 1); // Evaluate
+
+        let expression = b"count + 1";
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&0x0102_0304u32.to_be_bytes());
+        expected.extend_from_slice(&0x1122_3344u32.to_be_bytes());
+        expected.extend_from_slice(&(expression.len() as u32).to_be_bytes());
+        expected.extend_from_slice(expression);
+        assert_eq!(&sent[11..], expected.as_slice());
+    }
+
+    #[test]
+    fn evaluate_payload_writes_ids_in_the_vm_width() {
+        let payload = evaluate_payload(1, 2, "x", 8);
+        assert_eq!(
+            payload,
+            vec![
+                0, 0, 0, 0, 0, 0, 0, 1, // frame id
+                0, 0, 0, 0, 0, 0, 0, 2, // thread id
+                0, 0, 0, 1, b'x', // expression
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_a_breakpoint_event() {
+        let mut body = 0x1122_3344u32.to_be_bytes().to_vec();
+        body.extend_from_slice(&location_body(1, 0x0102_0304, 0x0506_0708, 42));
+        let payload = composite(&[event_entry(EVENT_BREAKPOINT, 1, &body)]);
+
+        assert_eq!(
+            decode_event(&payload, 4),
+            DebugEvent::BreakpointHit {
+                thread: 0x1122_3344,
+                location: Location {
+                    type_tag: 1,
+                    class_id: 0x0102_0304,
+                    method_id: 0x0506_0708,
+                    index: 42,
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn decodes_a_breakpoint_event_with_eight_byte_ids() {
+        let mut body = 0x0102_0304_0506_0708u64.to_be_bytes().to_vec();
+        body.push(1);
+        body.extend_from_slice(&0x1112_1314_1516_1718u64.to_be_bytes());
+        body.extend_from_slice(&0x2122_2324_2526_2728u64.to_be_bytes());
+        body.extend_from_slice(&9u64.to_be_bytes());
+        let payload = composite(&[event_entry(EVENT_BREAKPOINT, 1, &body)]);
+
+        let DebugEvent::BreakpointHit { thread, location } = decode_event(&payload, 8) else {
+            panic!("expected a breakpoint hit");
+        };
+        assert_eq!(thread, 0x0102_0304_0506_0708);
+        assert_eq!(location.class_id, 0x1112_1314_1516_1718);
+        assert_eq!(location.method_id, 0x2122_2324_2526_2728);
+        assert_eq!(location.index, 9);
+    }
+
+    #[test]
+    fn decodes_a_step_event() {
+        let mut body = 5u32.to_be_bytes().to_vec();
+        body.extend_from_slice(&location_body(1, 1, 2, 3));
+        let payload = composite(&[event_entry(EVENT_SINGLE_STEP, 1, &body)]);
+        assert_eq!(
+            decode_event(&payload, 4),
+            DebugEvent::StepCompleted { thread: 5 }
+        );
+    }
+
+    #[test]
+    fn decodes_vm_start_and_death() {
+        let start = composite(&[event_entry(EVENT_VM_START, 0, &0x0102_0304u32.to_be_bytes())]);
+        assert_eq!(decode_event(&start, 4), DebugEvent::VmStarted);
+
+        let death = composite(&[event_entry(EVENT_VM_DEATH, 0, &[])]);
+        assert_eq!(decode_event(&death, 4), DebugEvent::VmDeath);
+    }
+
+    #[test]
+    fn decodes_class_prepare_with_signature() {
+        let signature = "Lcom/example/Main;";
+        let mut body = 0x1122_3344u32.to_be_bytes().to_vec();
+        body.push(1); // reference type tag
+        body.extend_from_slice(&0x0102_0304u32.to_be_bytes());
+        body.extend_from_slice(&(signature.len() as u32).to_be_bytes());
+        body.extend_from_slice(signature.as_bytes());
+        body.extend_from_slice(&7u32.to_be_bytes()); // status
+        let payload = composite(&[event_entry(EVENT_CLASS_PREPARE, 0, &body)]);
+
+        assert_eq!(
+            decode_event(&payload, 4),
+            DebugEvent::ClassPrepare {
+                thread: 0x1122_3344,
+                class: signature.to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn decodes_multiple_events_in_one_packet() {
+        let mut step_body = 5u32.to_be_bytes().to_vec();
+        step_body.extend_from_slice(&location_body(1, 1, 2, 3));
+        let payload = composite(&[
+            event_entry(EVENT_SINGLE_STEP, 1, &step_body),
+            event_entry(EVENT_VM_DEATH, 0, &[]),
+        ]);
+        assert_eq!(
+            decode_events(&payload, 4),
+            vec![DebugEvent::StepCompleted { thread: 5 }, DebugEvent::VmDeath]
+        );
+    }
+
+    #[test]
+    fn unknown_event_kind_stops_the_list() {
+        let payload = composite(&[
+            event_entry(EVENT_VM_DEATH, 0, &[]),
+            event_entry(77, 0, &[1, 2, 3]),
+            event_entry(EVENT_VM_DEATH, 0, &[]),
+        ]);
+        assert_eq!(
+            decode_events(&payload, 4),
+            vec![DebugEvent::VmDeath, DebugEvent::Unknown]
+        );
+    }
+
+    #[test]
+    fn truncated_events_decode_to_unknown_without_panicking() {
+        assert_eq!(decode_event(&[], 4), DebugEvent::Unknown);
+        assert_eq!(decode_event(&[2], 4), DebugEvent::Unknown);
+        // Suspend policy and count, but no event kind.
+        assert_eq!(decode_event(&[2, 0, 0, 0, 1], 4), DebugEvent::Unknown);
+        // A breakpoint body cut after its thread id.
+        let payload = composite(&[event_entry(EVENT_BREAKPOINT, 1, &[0, 0, 0, 1])]);
+        assert_eq!(decode_event(&payload, 4), DebugEvent::Unknown);
+        // An unsupported id size is a parse failure, not a panic.
+        let payload = composite(&[event_entry(EVENT_VM_START, 0, &[0, 0, 0, 1])]);
+        assert_eq!(decode_event(&payload, 2), DebugEvent::Unknown);
+    }
+
+    #[test]
+    fn next_debug_event_reads_through_the_client() {
+        let payload = composite(&[event_entry(EVENT_VM_DEATH, 0, &[])]);
+        let mut client = DebuggerClient::new(FakeTransport::new(&[event(0, 64, 100, &payload)]));
+        assert_eq!(client.next_debug_event(4).expect("event"), DebugEvent::VmDeath);
     }
 }

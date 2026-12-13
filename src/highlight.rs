@@ -25,6 +25,15 @@ const JAVA_KEYWORDS: &[&str] = &[
     "volatile", "while", "var", "record", "sealed", "yield", "true", "false", "null",
 ];
 
+const RUST_KEYWORDS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+    "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
+    "unsafe", "use", "where", "while", "union", "macro_rules", "u8", "u16", "u32", "u64", "u128",
+    "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool", "char", "str",
+    "String", "Option", "Some", "None", "Result", "Ok", "Err", "Vec", "Box",
+];
+
 fn format(font: &FontId, color: Color32) -> TextFormat {
     TextFormat {
         font_id: font.clone(),
@@ -37,7 +46,8 @@ fn format(font: &FontId, color: Color32) -> TextFormat {
 pub fn layout(text: &str, extension: &str, font: FontId) -> LayoutJob {
     match extension {
         "xml" => xml(text, font),
-        "java" | "kt" | "kts" | "gradle" => java(text, font),
+        "java" | "kt" | "kts" | "gradle" => code(text, font, JAVA_KEYWORDS),
+        "rs" => code(text, font, RUST_KEYWORDS),
         _ => {
             let mut job = LayoutJob::default();
             job.append(text, 0.0, format(&font, BASE));
@@ -53,7 +63,7 @@ fn push(job: &mut LayoutJob, font: &FontId, text: &str, color: Color32) {
     job.append(text, 0.0, format(font, color));
 }
 
-fn java(text: &str, font: FontId) -> LayoutJob {
+fn code(text: &str, font: FontId, keywords: &[&str]) -> LayoutJob {
     let mut job = LayoutJob::default();
     let bytes: Vec<char> = text.chars().collect();
     let mut i = 0;
@@ -129,7 +139,7 @@ fn java(text: &str, font: FontId) -> LayoutJob {
                 i += 1;
             }
             let word: String = bytes[start..i].iter().collect();
-            let color = if JAVA_KEYWORDS.contains(&word.as_str()) {
+            let color = if keywords.contains(&word.as_str()) {
                 KEYWORD
             } else {
                 BASE
@@ -228,7 +238,24 @@ mod tests {
 
     #[test]
     fn java_keywords_and_strings_are_coloured() {
-        let job = java("public class A { String s = \"hi\"; // note", FontId::monospace(13.0));
+        let job = code(
+            "public class A { String s = \"hi\"; // note",
+            FontId::monospace(13.0),
+            JAVA_KEYWORDS,
+        );
+        let colors = colors(&job);
+        assert!(colors.contains(&KEYWORD));
+        assert!(colors.contains(&STRING));
+        assert!(colors.contains(&COMMENT));
+    }
+
+    #[test]
+    fn rust_files_are_highlighted_through_the_layout_entry_point() {
+        let job = layout(
+            "fn main() { let s = \"hi\"; // note",
+            "rs",
+            FontId::monospace(13.0),
+        );
         let colors = colors(&job);
         assert!(colors.contains(&KEYWORD));
         assert!(colors.contains(&STRING));

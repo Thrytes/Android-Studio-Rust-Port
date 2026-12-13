@@ -1,292 +1,280 @@
-//! Topology rendering for the VCS log graph.
+//! Parsing for the Git log / history graph and name-status diffs.
 //!
-//! A history is a list of commits newest first, each naming its parents. The
-//! graph view keeps one lane per live first-parent chain: a commit stays in
-//! the lane that expected it, a merge opens a lane to the right, and a branch
-//! that rejoins its base closes with `/` on the shared ancestor's row.
-//!
-//! Everything is `std` only and never refers to the rest of the crate, so the
-//! module can be compiled and tested on its own:
-//! `rustc --edition 2021 --test src/gitgraph.rs`.
+//! `git log --graph --oneline --decorate` mixes a graph column drawn with
+//! `|`, `/`, `\`, `*` and `_` with, on commit lines, an abbreviated hash,
+//! optional decorations in parentheses and the commit subject.
+//! `git diff --name-status` is a separate tab-separated stream of status
+//! tokens and paths. Both parsers are line oriented, tolerate CRLF, and skip
+//! malformed lines instead of panicking.
 
-use std::collections::BTreeSet;
+/// Minimum length of an abbreviated commit hash (`--oneline` uses 7).
+const MIN_HASH_LEN: usize = 7;
+/// A full SHA-1 hash is 40 hex characters.
+const MAX_HASH_LEN: usize = 40;
 
-/// One commit row shown in the graph log.
+/// One commit from `git log --graph --oneline --decorate`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Commit {
+pub struct GraphCommit {
+    /// Abbreviated (or full) commit hash.
     pub hash: String,
-    /// First parent is the mainline; the rest are merged branches.
-    pub parents: Vec<String>,
+    /// Commit subject, with decorations removed.
     pub subject: String,
-    pub branch: Option<String>,
+    /// Decoration entries, e.g. `HEAD -> main`, `tag: v1.0`, `origin/main`.
+    pub refs: Vec<String>,
+    /// Graph column prefix of the commit's line, e.g. `| *`.
+    pub graph: String,
 }
 
-/// Parse graph or plain log lines, keeping the first commit for each hash.
+/// One entry from `git diff --name-status`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileChange {
+    /// Status letter: `M`, `A`, `D`, `R`, `C`, ...
+    pub status: char,
+    /// Destination path (the new name for renames and copies).
+    pub path: String,
+}
+
+/// Parse a `git log --graph --oneline --decorate` dump into commits.
 ///
-/// Accepted shapes are `hash parent... refs subject` and the decorated
-/// `* hash (HEAD -> branch) subject`; leading graph characters are noise.
-pub fn parse(text: &str) -> Vec<Commit> {
+/// Graph continuation lines (`|\`, `|/`, `| _`, ...) carry no commit and are
+/// skipped. Lines whose graph prefix is not made of graph characters, or that
+/// have no valid abbreviated hash, are skipped too.
+pub fn parse_log(text: &str) -> Vec<GraphCommit> {
     let mut commits = Vec::new();
-    let mut seen = BTreeSet::new();
-    for line in text.lines() {
-        if let Some(commit) = parse_line(line) {
-            // A graph log repeats commits across lane rows; the first row is
-            // the one with the most complete decoration.
-            if seen.insert(commit.hash.clone()) {
-                commits.push(commit);
-            }
+    for raw in text.split('\n') {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if let Some(commit) = parse_commit_line(line) {
+            commits.push(commit);
         }
     }
     commits
 }
 
-/// Parse one line, returning `None` when it carries no commit.
-fn parse_line(line: &str) -> Option<Commit> {
-    let rest = line.trim_start_matches(|ch: char| {
-        ch.is_whitespace() || matches!(ch, '*' | '|' | '/' | '\\')
-    });
-    let tokens: Vec<&str> = rest.split_whitespace().collect();
-    let hash = *tokens.first()?;
-
-    let mut parents = Vec::new();
-    let mut branch = None;
-    let mut index = 1;
-    // Parents come first, then refs, then free-text subject. Once a ref or a
-    // non-hash word appears, every later token belongs to the subject.
-    while index < tokens.len() {
-        let token = tokens[index];
-        if token.starts_with('(') {
-            let mut decoration = String::new();
-            while index < tokens.len() {
-                if !decoration.is_empty() {
-                    decoration.push(' ');
-                }
-                decoration.push_str(tokens[index]);
-                let closed = tokens[index].ends_with(')');
-                index += 1;
-                if closed {
-                    break;
-                }
-            }
-            if branch.is_none() {
-                branch = branch_from_decoration(&decoration);
-            }
-            continue;
-        }
-        if token.starts_with("refs/") || token == "HEAD" || token.starts_with("tag:") {
-            if branch.is_none() {
-                branch = branch_from_ref(token);
-            }
-            index += 1;
-            continue;
-        }
-        if looks_like_hash(token) {
-            parents.push(token.to_string());
-            index += 1;
-            continue;
-        }
-        break;
+fn parse_commit_line(line: &str) -> Option<GraphCommit> {
+    let star = line.find('*')?;
+    // Everything before the commit marker must be graph drawing, otherwise
+    // this is some other line that happens to contain a star.
+    if !line[..star].chars().all(is_graph_char) {
+        return None;
     }
 
-    Some(Commit {
+    // Merge lines pad between `*` and the hash with connectors (`*   hash`,
+    // `*---.   hash`) and with other lanes (`* | hash`).
+    let after = &line[star + 1..];
+    let padding = after.len()
+        - after
+            .trim_start_matches(|ch: char| is_graph_char(ch) || ch == '-' || ch == '.')
+            .len();
+    let rest = &after[padding..];
+
+    let hash_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let hash = &rest[..hash_end];
+    if !is_abbrev_hash(hash) {
+        return None;
+    }
+
+    let tail = rest[hash_end..].trim_start();
+    let (refs, subject) = split_decorations(tail);
+    Some(GraphCommit {
         hash: hash.to_string(),
-        parents,
-        subject: tokens[index..].join(" "),
-        branch,
+        subject,
+        refs,
+        graph: line[..star + 1 + padding].trim_end().to_string(),
     })
 }
 
-/// A short object name: hex and long enough to be a hash, not a word.
+fn is_abbrev_hash(token: &str) -> bool {
+    (MIN_HASH_LEN..=MAX_HASH_LEN).contains(&token.len())
+        && token.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+/// Split `(HEAD -> main, tag: v1.0) Subject` into refs and subject.
+fn split_decorations(rest: &str) -> (Vec<String>, String) {
+    let Some(inner) = rest.strip_prefix('(') else {
+        return (Vec::new(), rest.trim().to_string());
+    };
+    let Some(close) = inner.find(')') else {
+        return (Vec::new(), rest.trim().to_string());
+    };
+    let refs = inner[..close]
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect();
+    (refs, inner[close + 1..].trim().to_string())
+}
+
+/// Maximum number of lanes visible at once in the graph column.
 ///
-/// The log format has no delimiter between parents and subject, so this is a
-/// heuristic; four characters is the shortest abbreviation Git emits.
-fn looks_like_hash(token: &str) -> bool {
-    token.len() >= 4 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+/// In a git graph row every non-space glyph occupies its own column, so the
+/// widest row's glyph count is the number of concurrent lanes. Commit lines
+/// contribute only their graph prefix; the hash and subject are ignored.
+pub fn lane_count(lines: &[&str]) -> usize {
+    lines.iter().map(|line| graph_lanes(line)).max().unwrap_or(0)
 }
 
-/// Local branch named by a `refs/...` token, if it is a head.
-fn branch_from_ref(token: &str) -> Option<String> {
-    token
-        .strip_prefix("refs/heads/")
-        .filter(|name| !name.is_empty())
-        .map(|name| name.to_string())
+fn graph_lanes(line: &str) -> usize {
+    let mut lanes = 0;
+    for ch in line.chars() {
+        if is_graph_glyph(ch) {
+            lanes += 1;
+        } else if !ch.is_whitespace() {
+            break;
+        }
+    }
+    lanes
 }
 
-/// Branch from `(HEAD -> main)`, `(main)` or `(HEAD -> main, origin/main)`.
-fn branch_from_decoration(text: &str) -> Option<String> {
-    // Tolerate a fragment that lost its opening or closing parenthesis
-    // because the graph line was cut mid-decoration.
-    let inner = text.trim();
-    let inner = inner.strip_prefix('(').unwrap_or(inner);
-    let inner = inner.strip_suffix(')').unwrap_or(inner);
-    for part in inner.split(',') {
-        let part = part.trim();
-        // Tags decorate a commit but do not name a branch.
-        if part.is_empty() || part.starts_with("tag:") {
+fn is_graph_glyph(ch: char) -> bool {
+    matches!(ch, '|' | '/' | '\\' | '*' | '_')
+}
+
+fn is_graph_char(ch: char) -> bool {
+    ch == ' ' || is_graph_glyph(ch)
+}
+
+/// Render a commit's refs for a compact label: HEAD first, then tags, then
+/// branches sorted alphabetically.
+pub fn pretty_refs(commit: &GraphCommit) -> String {
+    let mut head = Vec::new();
+    let mut tags = Vec::new();
+    let mut branches = Vec::new();
+    for reference in &commit.refs {
+        let reference = reference.trim();
+        if reference.is_empty() {
             continue;
         }
-        if let Some(name) = part.strip_prefix("HEAD -> ") {
-            return non_empty(name);
+        if reference == "HEAD" || reference.starts_with("HEAD ") {
+            head.push(reference.to_string());
+        } else if reference.starts_with("tag: ") {
+            tags.push(reference.to_string());
+        } else {
+            branches.push(reference.to_string());
         }
-        // Any other `a -> b` is a symbolic remote ref, not a local branch.
-        if part.contains("->") {
+    }
+    tags.sort();
+    branches.sort();
+    head.into_iter()
+        .chain(tags)
+        .chain(branches)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Parse `git diff --name-status` output.
+///
+/// Each line is a status token (`M`, `A`, `D`, `R100`, `C75`, ...) followed by
+/// one or two tab-separated paths. Renames and copies keep the destination
+/// path, matching the VCS window's `git status` view. The `old -> new` form is
+/// understood too, including paths that contain the arrow inside quotes.
+pub fn parse_name_status(text: &str) -> Vec<FileChange> {
+    let mut changes = Vec::new();
+    for raw in text.split('\n') {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.trim().is_empty() {
             continue;
         }
-        return non_empty(part);
+        if let Some(change) = parse_name_status_line(line) {
+            changes.push(change);
+        }
+    }
+    changes
+}
+
+fn parse_name_status_line(line: &str) -> Option<FileChange> {
+    let (token, rest) = match line.split_once('\t') {
+        Some((token, rest)) => (token, rest),
+        None => {
+            let (token, rest) = line.trim_start().split_once(char::is_whitespace)?;
+            (token, rest.trim_start())
+        }
+    };
+    let status = token.trim().chars().next()?;
+    if !status.is_ascii_alphabetic() || rest.trim().is_empty() {
+        return None;
+    }
+
+    let path = if status == 'R' || status == 'C' {
+        rename_destination(rest)
+    } else {
+        first_field(rest)
+    };
+    Some(FileChange {
+        status,
+        path: unquote_path(path.trim()),
+    })
+}
+
+fn first_field(text: &str) -> &str {
+    text.split('\t').next().unwrap_or(text)
+}
+
+/// Pick the destination of a rename/copy: the second tab-separated field when
+/// present, otherwise the text after ` -> ` (ignoring arrows in quotes).
+fn rename_destination(text: &str) -> &str {
+    let mut fields = text.split('\t');
+    let first = fields.next().unwrap_or("");
+    if let Some(destination) = fields.next() {
+        return destination;
+    }
+    split_rename_arrow(first).unwrap_or(first)
+}
+
+fn split_rename_arrow(text: &str) -> Option<&str> {
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, ch) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ' ' if !quoted => {
+                if let Some(rest) = text
+                    .get(index..)
+                    .and_then(|tail| tail.strip_prefix(" -> "))
+                {
+                    return Some(rest);
+                }
+            }
+            _ => {}
+        }
     }
     None
 }
 
-/// Trimmed string, or `None` when nothing is left.
-fn non_empty(text: &str) -> Option<String> {
-    let text = text.trim();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text.to_string())
-    }
-}
+/// Remove Git's surrounding quotes and the escapes name-status emits.
+fn unquote_path(path: &str) -> String {
+    let Some(inner) = path
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'))
+    else {
+        return path.to_string();
+    };
 
-/// Parents recorded for `hash`, empty when the commit is unknown.
-pub fn parents_of(commits: &[Commit], hash: &str) -> Vec<String> {
-    commits
-        .iter()
-        .find(|commit| commit.hash == hash)
-        .map(|commit| commit.parents.clone())
-        .unwrap_or_default()
-}
-
-/// True when the commit joins more than one parent.
-pub fn is_merge(commit: &Commit) -> bool {
-    commit.parents.len() > 1
-}
-
-/// Branch attached by the log decoration, if any.
-pub fn branch_of(commit: &Commit) -> Option<&str> {
-    commit.branch.as_deref()
-}
-
-/// One line describing the history: commits and merges.
-pub fn summary(commits: &[Commit]) -> String {
-    let merges = commits.iter().filter(|commit| is_merge(commit)).count();
-    format!("{} commit(s), {} merge", commits.len(), merges)
-}
-
-/// Newest commit, which is the first row of the log.
-pub fn head(commits: &[Commit]) -> Option<&Commit> {
-    commits.first()
-}
-
-/// Render one graph row per commit, newest first, capped at `width` chars.
-///
-/// Each row is the lane graph, then the hash, then the subject. Lane slots
-/// hold the commit each lane expects next; a commit keeps the lane that
-/// expected it, and a commit that was never expected opens a lane.
-pub fn render(commits: &[Commit], width: usize) -> Vec<String> {
-    let mut lanes: Vec<Option<String>> = Vec::new();
-    let mut rows = Vec::with_capacity(commits.len());
-
-    for commit in commits {
-        // Several lanes can expect one commit when a branch rejoins its base;
-        // the leftmost becomes the commit's lane and the others close.
-        let matching: Vec<usize> = lanes
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| slot.as_deref() == Some(commit.hash.as_str()))
-            .map(|(index, _)| index)
-            .collect();
-        let lane = match matching.first() {
-            Some(&index) => index,
-            None => open_lane(&mut lanes),
-        };
-
-        let mut cells: Vec<char> = lanes
-            .iter()
-            .map(|slot| if slot.is_some() { '|' } else { ' ' })
-            .collect();
-        cells[lane] = '*';
-        for &closed in matching.iter().skip(1) {
-            cells[closed] = '/';
-            lanes[closed] = None;
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
         }
-
-        // Every parent after the first starts a new line to the right, unless
-        // that line already exists (two merges sharing a branch).
-        for parent in commit.parents.iter().skip(1) {
-            if lanes.iter().any(|slot| slot.as_deref() == Some(parent.as_str())) {
-                continue;
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('t') => out.push('\t'),
+            Some('n') => out.push('\n'),
+            // Keep unknown escapes (e.g. octal UTF-8) visible.
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
             }
-            lanes.push(Some(parent.clone()));
-            cells.push('\\');
-        }
-
-        // The first parent continues this commit's lane; a root ends it.
-        lanes[lane] = commit.parents.first().cloned();
-        while matches!(lanes.last(), Some(None)) {
-            lanes.pop();
-        }
-
-        let row = row_text(&graph_string(&cells), commit);
-        rows.push(fit_row(row, width));
-    }
-
-    rows
-}
-
-/// Index of a free lane, reusing holes before growing to the right.
-fn open_lane(lanes: &mut Vec<Option<String>>) -> usize {
-    match lanes.iter().position(Option::is_none) {
-        Some(index) => index,
-        None => {
-            lanes.push(None);
-            lanes.len() - 1
+            None => out.push('\\'),
         }
     }
-}
-
-/// Join lane cells with one space each, dropping trailing blanks.
-fn graph_string(cells: &[char]) -> String {
-    let mut graph = String::new();
-    for (index, cell) in cells.iter().enumerate() {
-        if index > 0 {
-            graph.push(' ');
-        }
-        graph.push(*cell);
-    }
-    while graph.ends_with(' ') {
-        graph.pop();
-    }
-    graph
-}
-
-/// Graph prefix plus hash and subject, omitting empty fields.
-fn row_text(graph: &str, commit: &Commit) -> String {
-    let mut row = String::from(graph);
-    if !commit.hash.is_empty() {
-        row.push(' ');
-        row.push_str(&commit.hash);
-    }
-    if !commit.subject.is_empty() {
-        row.push(' ');
-        row.push_str(&commit.subject);
-    }
-    row
-}
-
-/// Truncate `row` to `width` characters, marking the cut with `...`.
-fn fit_row(row: String, width: usize) -> String {
-    if width == 0 {
-        return String::new();
-    }
-    if row.chars().count() <= width {
-        return row;
-    }
-    if width <= 3 {
-        // No room for content beside the marker; keep the row inside the cap.
-        return "...".chars().take(width).collect();
-    }
-    let mut out: String = row.chars().take(width - 3).collect();
-    out.push_str("...");
     out
 }
 
@@ -294,135 +282,217 @@ fn fit_row(row: String, width: usize) -> String {
 mod tests {
     use super::*;
 
-    fn commit(hash: &str, parents: &[&str]) -> Commit {
-        Commit {
-            hash: hash.to_string(),
-            parents: parents.iter().map(|parent| parent.to_string()).collect(),
-            subject: String::new(),
-            branch: None,
+    const MERGE_LOG: &str = r"*   d1e2f3a (HEAD -> main) Merge branch 'feature'
+|\
+| * 9a8b7c6 (feature) Feature commit
+| * 5d4c3b2 More feature work
+* | 1f2e3d4 Mainline commit
+|/
+* 0a1b2c3 (tag: v0.9, origin/main) Base commit
+";
+
+    fn commit_with_refs(refs: &[&str]) -> GraphCommit {
+        GraphCommit {
+            hash: "abc1234".to_string(),
+            subject: "Subject".to_string(),
+            refs: refs.iter().map(|reference| reference.to_string()).collect(),
+            graph: "*".to_string(),
         }
     }
 
     #[test]
-    fn parse_plain_line() {
-        let commits = parse("abc123 def456 refs/heads/main Subject text\n");
-        assert_eq!(commits.len(), 1);
-        assert_eq!(commits[0].hash, "abc123");
-        assert_eq!(commits[0].parents, vec!["def456"]);
-        assert_eq!(commits[0].subject, "Subject text");
-        assert_eq!(commits[0].branch.as_deref(), Some("main"));
-    }
-
-    #[test]
-    fn parse_decorated_line_with_head() {
-        let commits = parse("| * abc123 (HEAD -> main) Subject\n");
-        assert_eq!(commits.len(), 1);
-        assert_eq!(commits[0].hash, "abc123");
-        assert!(commits[0].parents.is_empty());
-        assert_eq!(commits[0].subject, "Subject");
-        assert_eq!(commits[0].branch.as_deref(), Some("main"));
-    }
-
-    #[test]
-    fn branch_extraction() {
-        let commits = parse(
-            "a1b2c3 refs/heads/feature Work\n\
-             d4e5f6 (main) Plain\n\
-             f7a8b9 (tag: v1.0) Tagged\n",
-        );
-        assert_eq!(branch_of(&commits[0]), Some("feature"));
-        assert_eq!(branch_of(&commits[1]), Some("main"));
-        assert_eq!(branch_of(&commits[2]), None);
-        assert_eq!(branch_of(&commit("dead", &[])), None);
-    }
-
-    #[test]
-    fn dedupe_keeps_first() {
-        let commits = parse("abc123 First\nabc123 Second\n");
-        assert_eq!(commits.len(), 1);
-        assert_eq!(commits[0].subject, "First");
-    }
-
-    #[test]
-    fn parents_of_finds_and_misses() {
-        let commits = parse("aaa111 bbb222 ccc333 Merge\n");
+    fn parses_realistic_graph_log() {
+        let commits = parse_log(MERGE_LOG);
+        let hashes: Vec<&str> = commits.iter().map(|commit| commit.hash.as_str()).collect();
         assert_eq!(
-            parents_of(&commits, "aaa111"),
-            vec!["bbb222".to_string(), "ccc333".to_string()]
+            hashes,
+            vec!["d1e2f3a", "9a8b7c6", "5d4c3b2", "1f2e3d4", "0a1b2c3"]
         );
-        assert!(parents_of(&commits, "missing").is_empty());
+        assert_eq!(commits[0].subject, "Merge branch 'feature'");
+        assert_eq!(commits[0].refs, vec!["HEAD -> main"]);
+        assert_eq!(commits[2].subject, "More feature work");
+        assert_eq!(commits[4].refs, vec!["tag: v0.9", "origin/main"]);
     }
 
     #[test]
-    fn is_merge_needs_two_parents() {
-        assert!(is_merge(&commit("m", &["a", "b"])));
-        assert!(!is_merge(&commit("c", &["a"])));
-        assert!(!is_merge(&commit("r", &[])));
+    fn keeps_graph_column() {
+        let commits = parse_log(MERGE_LOG);
+        let graphs: Vec<&str> = commits.iter().map(|commit| commit.graph.as_str()).collect();
+        assert_eq!(graphs, vec!["*", "| *", "| *", "* |", "*"]);
     }
 
     #[test]
-    fn render_simple_two_commits_same_lane() {
-        let commits = vec![commit("aaa", &["bbb"]), commit("bbb", &[])];
-        let rows = render(&commits, 80);
-        assert_eq!(rows.len(), 2);
-        assert!(rows[0].starts_with("* aaa"));
-        assert!(rows[1].starts_with("* bbb"));
-        assert_eq!(rows[0].find('*'), rows[1].find('*'));
+    fn extracts_decorations() {
+        let commits = parse_log("* abc1234 (HEAD -> main, origin/main, tag: v1.0) Subject\n");
+        assert_eq!(
+            commits[0].refs,
+            vec!["HEAD -> main", "origin/main", "tag: v1.0"]
+        );
+        assert_eq!(commits[0].subject, "Subject");
     }
 
     #[test]
-    fn render_merge_row_contains_backslash() {
-        let commits = vec![
-            commit("merge", &["main1", "side1"]),
-            commit("main1", &[]),
-            commit("side1", &[]),
+    fn commit_without_decorations() {
+        let commits = parse_log("* abc1234 Plain subject\n");
+        assert_eq!(commits.len(), 1);
+        assert!(commits[0].refs.is_empty());
+        assert_eq!(commits[0].subject, "Plain subject");
+    }
+
+    #[test]
+    fn subject_keeps_parentheses_after_decorations() {
+        let commits = parse_log("* abc1234 (HEAD -> main) fix (parser) edge\n");
+        assert_eq!(commits[0].refs, vec!["HEAD -> main"]);
+        assert_eq!(commits[0].subject, "fix (parser) edge");
+    }
+
+    #[test]
+    fn skips_graph_lines_and_invalid_hashes() {
+        let log = "|\\\n|/\n| _\n* abc123 too short\n* zzz1234 not hex\n*\n";
+        assert!(parse_log(log).is_empty());
+    }
+
+    #[test]
+    fn accepts_full_hash() {
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let commits = parse_log(&format!("* {} Full hash\n", hash));
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].hash, hash);
+    }
+
+    #[test]
+    fn handles_crlf() {
+        let log = "* abc1234 (HEAD -> main) First\r\n|\\\r\n* def5678 Second\r\n";
+        let commits = parse_log(log);
+        assert_eq!(commits.len(), 2);
+        assert_eq!(commits[0].subject, "First");
+        assert_eq!(commits[1].hash, "def5678");
+        assert_eq!(commits[1].graph, "*");
+    }
+
+    #[test]
+    fn empty_log() {
+        assert!(parse_log("").is_empty());
+        assert!(parse_log("\n\r\n").is_empty());
+    }
+
+    #[test]
+    fn octopus_merge_connectors_still_find_the_hash() {
+        let commits = parse_log("*-.   abc1234 Merge branches 'a' and 'b'\n|\\ \\\n");
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].hash, "abc1234");
+        assert_eq!(commits[0].graph, "*-.");
+    }
+
+    #[test]
+    fn lane_count_tracks_widest_row() {
+        let lines = [
+            "*   abc1234 merge",
+            "|\\",
+            "| * def5678 feature",
+            "| | * 1234567 other",
+            "|/",
+            "* 7654321 base",
         ];
-        let rows = render(&commits, 80);
-        assert!(rows[0].contains('\\'), "merge row was {:?}", rows[0]);
+        assert_eq!(lane_count(&lines), 3);
     }
 
     #[test]
-    fn render_closes_rejoined_lane_with_slash() {
-        let commits = vec![
-            commit("merge", &["main1", "side1"]),
-            commit("main1", &["base"]),
-            commit("side1", &["base"]),
-            commit("base", &[]),
-        ];
-        let rows = render(&commits, 80);
-        assert!(rows[0].contains('\\'));
-        assert!(rows[1].contains('|'));
-        assert!(rows[3].contains('/'), "base row was {:?}", rows[3]);
+    fn lane_count_empty() {
+        assert_eq!(lane_count(&[]), 0);
+        assert_eq!(lane_count(&["", "   "]), 0);
     }
 
     #[test]
-    fn width_caps_rows_with_ellipsis() {
-        let mut top = commit("abcdef", &[]);
-        top.subject = "A subject that is much too long for the cap".to_string();
-        let rows = render(&[top], 12);
-        assert_eq!(rows[0].chars().count(), 12);
-        assert!(rows[0].ends_with("..."));
-        assert_eq!(render(&[commit("abcdef", &[])], 0), vec![String::new()]);
+    fn lane_count_ignores_subject_characters() {
+        let lines = ["* abc1234 subject | with * stars"];
+        assert_eq!(lane_count(&lines), 1);
     }
 
     #[test]
-    fn summary_counts_commits_and_merges() {
-        let commits = parse("m111 a111 b111 Merge\na111 Base\nb111 Side\n");
-        assert_eq!(summary(&commits), "3 commit(s), 1 merge");
-        assert_eq!(summary(&[]), "0 commit(s), 0 merge");
+    fn pretty_refs_orders_head_tags_branches() {
+        let commit = commit_with_refs(&["origin/main", "tag: v1.0", "HEAD -> main", "dev"]);
+        assert_eq!(
+            pretty_refs(&commit),
+            "HEAD -> main, tag: v1.0, dev, origin/main"
+        );
     }
 
     #[test]
-    fn head_is_first_commit() {
-        let commits = parse("first One\nsecond Two\n");
-        assert_eq!(head(&commits).map(|commit| commit.hash.as_str()), Some("first"));
-        assert!(head(&[]).is_none());
+    fn pretty_refs_handles_empty_and_plain_head() {
+        assert_eq!(pretty_refs(&commit_with_refs(&[])), "");
+        assert_eq!(
+            pretty_refs(&commit_with_refs(&["main", "HEAD", "tag: v2"])),
+            "HEAD, tag: v2, main"
+        );
     }
 
     #[test]
-    fn empty_input() {
-        assert!(parse("").is_empty());
-        assert!(parse("|\\\n").is_empty());
-        assert!(render(&[], 80).is_empty());
+    fn parses_name_status_mixed() {
+        let diff = "M\tsrc/main.rs\nA\tsrc/new.rs\nD\tgone.rs\nT\tlink\n";
+        assert_eq!(
+            parse_name_status(diff),
+            vec![
+                FileChange {
+                    status: 'M',
+                    path: "src/main.rs".to_string(),
+                },
+                FileChange {
+                    status: 'A',
+                    path: "src/new.rs".to_string(),
+                },
+                FileChange {
+                    status: 'D',
+                    path: "gone.rs".to_string(),
+                },
+                FileChange {
+                    status: 'T',
+                    path: "link".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn rename_keeps_destination_path() {
+        let diff = "R100\tsrc/old.rs\tsrc/new.rs\nC75\ta.rs\tb.rs\n";
+        let changes = parse_name_status(diff);
+        assert_eq!(changes[0].status, 'R');
+        assert_eq!(changes[0].path, "src/new.rs");
+        assert_eq!(changes[1].status, 'C');
+        assert_eq!(changes[1].path, "b.rs");
+    }
+
+    #[test]
+    fn rename_arrow_form_and_quoted_paths() {
+        let diff = "R087\t\"old -> name.rs\" -> \"new -> name.rs\"\n";
+        assert_eq!(
+            parse_name_status(diff),
+            vec![FileChange {
+                status: 'R',
+                path: "new -> name.rs".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn modified_path_keeps_arrow_text() {
+        let changes = parse_name_status("M\tsrc/a -> b.rs\n");
+        assert_eq!(changes[0].path, "src/a -> b.rs");
+    }
+
+    #[test]
+    fn name_status_handles_crlf_and_empty() {
+        assert!(parse_name_status("").is_empty());
+        let changes = parse_name_status("M\ta.rs\r\nD\tb.rs\r\n");
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].path, "a.rs");
+        assert_eq!(changes[1].status, 'D');
+    }
+
+    #[test]
+    fn name_status_unquotes_paths() {
+        let changes = parse_name_status("M\t\"dir/my file.txt\"\n");
+        assert_eq!(changes[0].path, "dir/my file.txt");
     }
 }

@@ -11,6 +11,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::debugger_client::DebugEvent;
+use crate::debug_values::{format_value, parse_variables};
+
 /// Lifecycle of one breakpoint after it has been sent to the VM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BreakpointState {
@@ -39,8 +42,13 @@ pub enum SessionState {
     Attaching,
     WaitingForVm,
     Running,
+    /// The VM suspended on a breakpoint or step and a thread is selected.
+    Paused,
+    /// The VM suspended without an event driving it (attach-time suspend).
     Suspended,
     Stopping,
+    /// The debuggee VM exited, or the session was stopped on purpose.
+    Stopped,
     Failed,
 }
 
@@ -79,6 +87,12 @@ pub struct DebugSession {
     pub selected_thread: usize,
     pub selected_frame: usize,
     pub variables: Vec<LocalVariable>,
+    /// Thread the VM suspended on, once an event has been applied.
+    pub paused_thread: Option<u64>,
+    /// Request id of the active single-step request, when one is known.
+    pub step_request_id: Option<u32>,
+    /// Text of the last successfully decoded expression evaluation.
+    pub evaluation: Option<String>,
 }
 
 impl DebugSession {
@@ -91,6 +105,9 @@ impl DebugSession {
             selected_thread: 0,
             selected_frame: 0,
             variables: Vec::new(),
+            paused_thread: None,
+            step_request_id: None,
+            evaluation: None,
         }
     }
 
@@ -124,6 +141,11 @@ impl DebugSession {
         self.state = state;
     }
 
+    /// True while a thread is suspended and its stack is on display.
+    pub fn is_paused(&self) -> bool {
+        matches!(self.state, SessionState::Paused | SessionState::Suspended)
+    }
+
     /// Apply a VM suspension event.
     ///
     /// A suspend event only makes sense while the VM is live; in any other
@@ -139,9 +161,241 @@ impl DebugSession {
 
     /// Apply a resume event: the VM is running again.
     pub fn on_resumed(&mut self) {
-        if self.state == SessionState::Suspended {
+        if matches!(self.state, SessionState::Suspended | SessionState::Paused) {
             self.state = SessionState::Running;
+            self.paused_thread = None;
         }
+    }
+
+    /// Enter the paused state on `thread_id` and reset the stack view.
+    ///
+    /// Returns `false` (and changes nothing) when the session is no longer
+    /// live, so a stale event from an old connection cannot resurrect it.
+    pub fn on_paused(&mut self, thread_id: u64) -> bool {
+        if !matches!(
+            self.state,
+            SessionState::Attaching
+                | SessionState::WaitingForVm
+                | SessionState::Running
+                | SessionState::Suspended
+                | SessionState::Paused
+        ) {
+            return false;
+        }
+        self.state = SessionState::Paused;
+        self.paused_thread = Some(thread_id);
+        self.frames.clear();
+        self.variables.clear();
+        self.evaluation = None;
+        self.selected_frame = 0;
+        true
+    }
+
+    /// Apply one decoded JDWP event and return the commands to send next.
+    ///
+    /// A breakpoint or step event pauses on its thread and asks for that
+    /// thread's frames; the reply is fed back through [`Self::load_frames`].
+    /// VM death ends the session, VM start brings it back to running. Events
+    /// the model does not act on produce no commands.
+    pub fn on_event(&mut self, event: &DebugEvent, id_size: usize) -> Vec<JdwpCommand> {
+        match event {
+            DebugEvent::BreakpointHit { thread, .. } | DebugEvent::StepCompleted { thread } => {
+                if !self.on_paused(*thread) {
+                    return Vec::new();
+                }
+                vec![frames(*thread, 0, u32::MAX, id_size)]
+            }
+            DebugEvent::VmDeath => {
+                self.state = SessionState::Stopped;
+                self.paused_thread = None;
+                self.frames.clear();
+                self.variables.clear();
+                self.evaluation = None;
+                self.selected_frame = 0;
+                Vec::new()
+            }
+            DebugEvent::VmStarted => {
+                if !matches!(self.state, SessionState::Stopped | SessionState::Failed) {
+                    self.state = SessionState::Running;
+                }
+                Vec::new()
+            }
+            DebugEvent::ClassPrepare { .. } | DebugEvent::Unknown => Vec::new(),
+        }
+    }
+
+    /// Parse and store a `ThreadReference.Frames` reply, then select frame 0.
+    ///
+    /// Returns the number of frames stored. A truncated reply keeps the
+    /// frames that were complete instead of failing the whole load.
+    pub fn load_frames(&mut self, payload: &[u8], id_size: usize) -> usize {
+        self.frames = parse_frames(payload, id_size);
+        self.selected_frame = 0;
+        self.variables.clear();
+        self.evaluation = None;
+        self.frames.len()
+    }
+
+    /// Select a frame by index, clearing the variables of the old selection.
+    ///
+    /// Returns `false` (and changes nothing) when the index is out of range.
+    pub fn select_frame(&mut self, index: usize) -> bool {
+        if index >= self.frames.len() {
+            return false;
+        }
+        self.selected_frame = index;
+        self.variables.clear();
+        self.evaluation = None;
+        true
+    }
+
+    /// `StackFrame.GetValues` for the selected frame and paused thread.
+    ///
+    /// `slots` are local-variable slot numbers, normally taken from
+    /// `Method.VariableTable`. Returns `None` when no frame or thread is
+    /// selected, because the command would be meaningless.
+    pub fn request_locals(&self, slots: &[u32], id_size: usize) -> Option<JdwpCommand> {
+        let frame = self.frames.get(self.selected_frame)?;
+        let thread = self.paused_thread?;
+        Some(get_values(frame.id, thread, slots, id_size))
+    }
+
+    /// Store the locals from a `StackFrame.GetValues` reply.
+    ///
+    /// A malformed reply returns an error and leaves the previous variables
+    /// untouched, so a bad packet never blanks the view.
+    pub fn store_locals(&mut self, payload: &[u8], id_size: usize) -> Result<(), String> {
+        let values = parse_variables(payload, id_size)?;
+        self.variables = values
+            .into_iter()
+            .map(|value| LocalVariable {
+                name: value.name,
+                value: value.value,
+            })
+            .collect();
+        Ok(())
+    }
+
+    /// `StackFrame.Evaluate` for one frame index and thread id.
+    ///
+    /// Returns `None` when the frame index is out of range, because the
+    /// command would name a frame that does not exist.
+    pub fn evaluate(
+        &self,
+        frame: usize,
+        thread: u64,
+        expression: &str,
+        id_size: usize,
+    ) -> Option<JdwpCommand> {
+        let frame_id = self.frames.get(frame)?.id;
+        Some(evaluate_expression(frame_id, thread, expression, id_size))
+    }
+
+    /// Store the tagged value from a `StackFrame.Evaluate` reply.
+    ///
+    /// A malformed reply returns an error and leaves the previous result
+    /// untouched, so a bad packet never blanks the evaluator.
+    pub fn store_evaluation(&mut self, payload: &[u8], id_size: usize) -> Result<String, String> {
+        let value = parse_evaluation(payload, id_size)?;
+        self.evaluation = Some(value.clone());
+        Ok(value)
+    }
+
+    /// `ThreadReference.Step` one line over the current call.
+    pub fn step_over(&self, id_size: usize) -> Option<JdwpCommand> {
+        self.step_command(STEP_OVER, id_size)
+    }
+
+    /// `ThreadReference.Step` one line into the next call.
+    pub fn step_into(&self, id_size: usize) -> Option<JdwpCommand> {
+        self.step_command(STEP_INTO, id_size)
+    }
+
+    /// `ThreadReference.Step` out of the current method.
+    pub fn step_out(&self, id_size: usize) -> Option<JdwpCommand> {
+        self.step_command(STEP_OUT, id_size)
+    }
+
+    fn step_command(&self, depth: u32, id_size: usize) -> Option<JdwpCommand> {
+        Some(step_thread(self.paused_thread?, depth, id_size))
+    }
+
+    /// Resume the paused thread and return the session to `Running`.
+    ///
+    /// Returns `None` when no thread is paused.
+    pub fn resume(&mut self, id_size: usize) -> Option<JdwpCommand> {
+        let thread = self.paused_thread?;
+        self.state = SessionState::Running;
+        self.paused_thread = None;
+        self.frames.clear();
+        self.variables.clear();
+        self.evaluation = None;
+        self.selected_frame = 0;
+        Some(resume_thread(thread, id_size))
+    }
+
+    /// Stop the debuggee: clear every event request this session knows about,
+    /// then dispose the VM.
+    ///
+    /// The returned commands must be sent in order. The session moves to
+    /// `Stopped` even if the transport later fails, because the user asked for
+    /// the session to end.
+    pub fn stop(&mut self) -> Vec<JdwpCommand> {
+        let mut commands = self.clear_breakpoint_requests();
+        if let Some(request_id) = self.step_request_id.take() {
+            commands.push(clear_event_request(EVENT_SINGLE_STEP, request_id));
+        }
+        commands.push(dispose_vm());
+        self.state = SessionState::Stopped;
+        self.paused_thread = None;
+        self.frames.clear();
+        self.variables.clear();
+        self.evaluation = None;
+        self.selected_frame = 0;
+        commands
+    }
+
+    /// Attach the VM-assigned request id to the breakpoint at `path:line`.
+    ///
+    /// Returns `false` when no breakpoint matches, e.g. because the user
+    /// removed it while the request was in flight.
+    pub fn record_breakpoint_request(
+        &mut self,
+        path: &Path,
+        line: usize,
+        request_id: u32,
+    ) -> bool {
+        match self
+            .breakpoints
+            .iter_mut()
+            .find(|breakpoint| breakpoint.path.as_path() == path && breakpoint.line == line)
+        {
+            Some(breakpoint) => {
+                breakpoint.request_id = Some(request_id);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Remember the request id of the active single-step request so
+    /// [`Self::stop`] can clear it.
+    pub fn record_step_request(&mut self, request_id: u32) {
+        self.step_request_id = Some(request_id);
+    }
+
+    /// Clear every breakpoint whose request id is known.
+    ///
+    /// The ids are taken out of the breakpoints, so a second call produces no
+    /// commands; the breakpoints themselves stay in the list.
+    pub fn clear_breakpoint_requests(&mut self) -> Vec<JdwpCommand> {
+        let mut commands = Vec::new();
+        for breakpoint in &mut self.breakpoints {
+            if let Some(request_id) = breakpoint.request_id.take() {
+                commands.push(clear_event_request(EVENT_BREAKPOINT, request_id));
+            }
+        }
+        commands
     }
 }
 
@@ -166,6 +420,11 @@ const MODIFIER_LOCATION_ONLY: u8 = 7;
 
 /// `JDWP.TypeTag`: the location's class id names a class.
 const TYPE_TAG_CLASS: u8 = 1;
+
+/// `JDWP.StepDepth`: where a single step lands relative to the current frame.
+const STEP_INTO: u32 = 0;
+const STEP_OVER: u32 = 1;
+const STEP_OUT: u32 = 2;
 
 fn command(command_set: u8, command: u8, data: Vec<u8>) -> JdwpCommand {
     JdwpCommand {
@@ -293,6 +552,137 @@ pub fn step_over_request(request_id: u32, thread_id: u64, id_size: usize) -> Jdw
     command(15, 1, data)
 }
 
+/// `ThreadReference.Step` (command set 11, command 5).
+///
+/// `depth` is a `JDWP.StepDepth`: `INTO`, `OVER` or `OUT`. The step size is
+/// always one line here; a caller that wants to step a whole statement can
+/// pass a larger size through the same layout.
+pub fn step_thread(thread_id: u64, depth: u32, id_size: usize) -> JdwpCommand {
+    let mut data = Vec::with_capacity(id_size.min(8) + 8);
+    push_id(&mut data, thread_id, id_size);
+    push_u32(&mut data, 1); // step size: one line
+    push_u32(&mut data, depth);
+    command(11, 5, data)
+}
+
+/// `StackFrame.GetValues` (command set 16, command 2) for a list of slots.
+///
+/// The slots come from `Method.VariableTable`; the reply carries one tagged
+/// value per slot and is parsed by [`crate::debug_values::parse_variables`].
+pub fn get_values(frame_id: u64, thread_id: u64, slots: &[u32], id_size: usize) -> JdwpCommand {
+    let mut data = Vec::with_capacity(id_size.min(8) * 2 + 4 + slots.len() * 4);
+    push_id(&mut data, frame_id, id_size);
+    push_id(&mut data, thread_id, id_size);
+    push_u32(&mut data, slots.len() as u32);
+    for &slot in slots {
+        push_u32(&mut data, slot);
+    }
+    command(16, 2, data)
+}
+
+/// `StackFrame.Evaluate` (command set 16, command 1).
+///
+/// The payload is built by [`crate::debugger_client::evaluate_payload`]:
+/// `frameID`, `threadID`, then the expression as a JDWP string. The reply is
+/// one tagged value, decoded by [`parse_evaluation`].
+pub fn evaluate_expression(
+    frame_id: u64,
+    thread_id: u64,
+    expression: &str,
+    id_size: usize,
+) -> JdwpCommand {
+    let data = crate::debugger_client::evaluate_payload(frame_id, thread_id, expression, id_size);
+    command(16, 1, data)
+}
+
+/// `EventRequest.Clear` (command set 15, command 2).
+pub fn clear_event_request(event_kind: u8, request_id: u32) -> JdwpCommand {
+    let mut data = Vec::with_capacity(5);
+    data.push(event_kind);
+    push_u32(&mut data, request_id);
+    command(15, 2, data)
+}
+
+/// `VirtualMachine.Dispose` (command set 1, command 6).
+pub fn dispose_vm() -> JdwpCommand {
+    command(1, 6, Vec::new())
+}
+
+/// Parse a `ThreadReference.Frames` reply into stack frames.
+///
+/// Layout: `frames (4)`, then per frame `frameID`, and a location
+/// (`typeTag (1)`, `classID`, `methodID`, `index (8)`). The reply carries ids
+/// only; class and method names need separate lookups, so the ids are kept in
+/// the name fields as readable placeholders and `line` stays `None` because
+/// `index` is a bytecode offset, not a source line. Truncation keeps the
+/// frames that were complete.
+pub fn parse_frames(payload: &[u8], id_size: usize) -> Vec<StackFrame> {
+    let mut reader = Reader::new(payload);
+    let Some(count) = reader.u4() else {
+        return Vec::new();
+    };
+    let mut frames = Vec::new();
+    for _ in 0..count {
+        let Some(id) = reader.id(id_size) else {
+            break;
+        };
+        let Some(_type_tag) = reader.u1() else {
+            break;
+        };
+        let Some(class_id) = reader.id(id_size) else {
+            break;
+        };
+        let Some(method_id) = reader.id(id_size) else {
+            break;
+        };
+        let Some(_index) = reader.u8() else {
+            break;
+        };
+        frames.push(StackFrame {
+            id,
+            class: format!("class #{class_id}"),
+            method: format!("method #{method_id}"),
+            file: None,
+            line: None,
+        });
+    }
+    frames
+}
+
+/// Parse a `StackFrame.Evaluate` reply into display text.
+///
+/// Layout: one JDWP `Value`, i.e. `tag (1)` followed by the tag's fixed-width
+/// value bytes. Formatting is shared with the variables view through
+/// [`format_value`]. An empty or truncated payload is an error instead of a
+/// half-decoded value.
+pub fn parse_evaluation(payload: &[u8], id_size: usize) -> Result<String, String> {
+    let (&tag, rest) = payload
+        .split_first()
+        .ok_or_else(|| "JDWP Evaluate reply is empty".to_string())?;
+    let width =
+        value_width(tag, id_size).ok_or_else(|| format!("unknown JDWP value tag 0x{tag:02X}"))?;
+    let bytes = rest.get(..width).ok_or_else(|| {
+        format!(
+            "JDWP Evaluate reply truncated: need {width} value bytes, have {}",
+            rest.len()
+        )
+    })?;
+    Ok(format_value(tag, bytes, id_size))
+}
+
+/// Width of a JDWP value payload, or `None` for a tag with no known encoding.
+fn value_width(tag: u8, id_size: usize) -> Option<usize> {
+    match tag {
+        b'Z' | b'B' => Some(1),
+        b'C' | b'S' => Some(2),
+        b'I' | b'F' => Some(4),
+        b'J' | b'D' => Some(8),
+        b'L' | b's' | b'[' => Some(id_size),
+        b'V' => Some(0),
+        _ => None,
+    }
+}
+
 /// Parse a classes-by-name reply into `(reference type id, signature)` pairs.
 ///
 /// Layout: `count (4)`, then for every entry the reference type id followed by
@@ -352,6 +742,11 @@ impl<'a> Reader<'a> {
     fn u4(&mut self) -> Option<u32> {
         let slice = self.take(4)?;
         Some(u32::from_be_bytes(slice.try_into().ok()?))
+    }
+
+    fn u1(&mut self) -> Option<u8> {
+        let slice = self.take(1)?;
+        Some(slice[0])
     }
 
     fn u8(&mut self) -> Option<u64> {
@@ -622,5 +1017,378 @@ mod tests {
         assert!(parse_class_ids(&[], 4).is_empty());
         assert!(parse_class_ids(&[0, 0, 0, 1], 4).is_empty());
         assert!(parse_class_ids(&[0, 0, 0, 1, 0, 0, 0, 1], 2).is_empty());
+    }
+
+    // ---------------------------------------------------------- event flow
+
+    fn breakpoint_hit(thread: u64) -> DebugEvent {
+        DebugEvent::BreakpointHit {
+            thread,
+            location: crate::debugger_client::Location {
+                type_tag: 1,
+                class_id: 10,
+                method_id: 20,
+                index: 30,
+            },
+        }
+    }
+
+    fn push_location(out: &mut Vec<u8>, class_id: u64, method_id: u64, id_size: usize) {
+        out.push(1); // class type tag
+        push_test_id(out, class_id, id_size);
+        push_test_id(out, method_id, id_size);
+        out.extend_from_slice(&0u64.to_be_bytes()); // bytecode index
+    }
+
+    /// A ThreadReference.Frames reply for `(frame id, class id, method id)`.
+    fn frames_reply(frames: &[(u64, u64, u64)], id_size: usize) -> Vec<u8> {
+        let mut payload = Vec::new();
+        push_u32(&mut payload, frames.len() as u32);
+        for &(frame_id, class_id, method_id) in frames {
+            push_test_id(&mut payload, frame_id, id_size);
+            push_location(&mut payload, class_id, method_id, id_size);
+        }
+        payload
+    }
+
+    #[test]
+    fn breakpoint_event_pauses_and_requests_frames() {
+        let mut session = DebugSession::new();
+        session.set_state(SessionState::Running);
+
+        let commands = session.on_event(&breakpoint_hit(0x1122_3344), 4);
+
+        assert_eq!(session.state, SessionState::Paused);
+        assert_eq!(session.paused_thread, Some(0x1122_3344));
+        assert_eq!(session.selected_frame, 0);
+        assert_eq!(commands, vec![frames(0x1122_3344, 0, u32::MAX, 4)]);
+    }
+
+    #[test]
+    fn step_event_pauses_on_its_thread() {
+        let mut session = DebugSession::new();
+        session.set_state(SessionState::Running);
+
+        let commands = session.on_event(&DebugEvent::StepCompleted { thread: 9 }, 4);
+
+        assert_eq!(session.state, SessionState::Paused);
+        assert_eq!(session.paused_thread, Some(9));
+        assert_eq!(commands, vec![frames(9, 0, u32::MAX, 4)]);
+    }
+
+    #[test]
+    fn breakpoint_event_outside_a_live_session_is_ignored() {
+        let mut session = DebugSession::new();
+
+        let commands = session.on_event(&breakpoint_hit(1), 4);
+
+        assert!(commands.is_empty());
+        assert_eq!(session.state, SessionState::Disconnected);
+        assert_eq!(session.paused_thread, None);
+    }
+
+    #[test]
+    fn vm_death_stops_the_session_and_drops_the_stack() {
+        let mut session = DebugSession::new();
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(1), 4);
+        session.load_frames(&frames_reply(&[(7, 8, 9)], 4), 4);
+        session.variables.push(LocalVariable {
+            name: "x".to_string(),
+            value: "1".to_string(),
+        });
+
+        assert!(session.on_event(&DebugEvent::VmDeath, 4).is_empty());
+
+        assert_eq!(session.state, SessionState::Stopped);
+        assert_eq!(session.paused_thread, None);
+        assert!(session.frames.is_empty());
+        assert!(session.variables.is_empty());
+        assert_eq!(session.selected_frame, 0);
+    }
+
+    #[test]
+    fn vm_start_moves_a_waiting_session_to_running() {
+        let mut session = DebugSession::new();
+        session.set_state(SessionState::WaitingForVm);
+
+        assert!(session.on_event(&DebugEvent::VmStarted, 4).is_empty());
+        assert_eq!(session.state, SessionState::Running);
+    }
+
+    #[test]
+    fn informational_events_do_not_change_a_running_session() {
+        let mut session = DebugSession::new();
+        session.set_state(SessionState::Running);
+
+        assert!(session.on_event(&DebugEvent::Unknown, 4).is_empty());
+        assert!(session
+            .on_event(
+                &DebugEvent::ClassPrepare {
+                    thread: 1,
+                    class: "LMain;".to_string(),
+                },
+                4
+            )
+            .is_empty());
+        assert_eq!(session.state, SessionState::Running);
+    }
+
+    #[test]
+    fn load_frames_parses_reply_and_selects_frame_zero() {
+        let mut session = DebugSession::new();
+        session.selected_frame = 1;
+        session.variables.push(LocalVariable {
+            name: "old".to_string(),
+            value: "1".to_string(),
+        });
+
+        let count = session.load_frames(&frames_reply(&[(7, 10, 20), (8, 11, 21)], 4), 4);
+
+        assert_eq!(count, 2);
+        assert_eq!(session.selected_frame, 0);
+        assert!(session.variables.is_empty());
+        assert_eq!(session.frames[0].id, 7);
+        assert_eq!(session.frames[0].class, "class #10");
+        assert_eq!(session.frames[0].method, "method #20");
+        assert_eq!(session.frames[0].line, None);
+        assert_eq!(session.frames[1].id, 8);
+    }
+
+    #[test]
+    fn load_frames_keeps_complete_frames_at_truncation() {
+        let mut payload = Vec::new();
+        push_u32(&mut payload, 2);
+        push_test_id(&mut payload, 1, 4);
+        push_location(&mut payload, 2, 3, 4);
+        // The second frame is cut after its id.
+        push_test_id(&mut payload, 4, 4);
+
+        let mut session = DebugSession::new();
+        assert_eq!(session.load_frames(&payload, 4), 1);
+        assert_eq!(session.frames[0].id, 1);
+        assert_eq!(session.load_frames(&[], 4), 0);
+        assert!(session.frames.is_empty());
+    }
+
+    #[test]
+    fn parse_frames_honours_id_size_eight() {
+        let class_id = 0x1112_1314_1516_1718u64;
+        let payload = frames_reply(&[(0x0102_0304_0506_0708, class_id, 0x2122_2324_2526_2728)], 8);
+        let frames = parse_frames(&payload, 8);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].id, 0x0102_0304_0506_0708);
+        assert_eq!(frames[0].class, format!("class #{class_id}"));
+    }
+
+    #[test]
+    fn request_locals_targets_the_selected_frame_and_paused_thread() {
+        let mut session = DebugSession::new();
+        assert_eq!(session.request_locals(&[1], 4), None);
+
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(0x1122_3344), 4);
+        session.load_frames(&frames_reply(&[(0x0102_0304, 1, 2), (0x0506_0708, 3, 4)], 4), 4);
+        assert!(session.select_frame(1));
+
+        let command = session.request_locals(&[3, 7], 4).expect("get values");
+        assert_eq!((command.command_set, command.command), (16, 2));
+        assert_eq!(
+            command.data,
+            vec![
+                0x05, 0x06, 0x07, 0x08, // selected frame id
+                0x11, 0x22, 0x33, 0x44, // paused thread id
+                0, 0, 0, 2, // slot count
+                0, 0, 0, 3, // slots
+                0, 0, 0, 7,
+            ]
+        );
+    }
+
+    #[test]
+    fn store_locals_parses_get_values_and_keeps_old_values_on_error() {
+        let mut payload = Vec::new();
+        push_u32(&mut payload, 2);
+        push_u32(&mut payload, 0);
+        push_string(&mut payload, "count");
+        payload.push(b'I');
+        payload.extend_from_slice(&(-2i32).to_be_bytes());
+        push_u32(&mut payload, 1);
+        push_string(&mut payload, "text");
+        payload.push(b's');
+        push_u32(&mut payload, 0x1234_5678);
+
+        let mut session = DebugSession::new();
+        session.store_locals(&payload, 4).expect("locals");
+        assert_eq!(
+            session.variables,
+            vec![
+                LocalVariable {
+                    name: "count".to_string(),
+                    value: "-2".to_string(),
+                },
+                LocalVariable {
+                    name: "text".to_string(),
+                    value: "string #305419896".to_string(),
+                },
+            ]
+        );
+
+        let before = session.variables.clone();
+        assert!(session.store_locals(&[0, 0, 0, 1], 4).is_err());
+        assert_eq!(session.variables, before);
+    }
+
+    #[test]
+    fn evaluate_targets_a_frame_and_thread() {
+        let mut session = DebugSession::new();
+        assert_eq!(session.evaluate(0, 1, "x", 4), None);
+
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(0x1122_3344), 4);
+        session.load_frames(&frames_reply(&[(0x0102_0304, 1, 2), (0x0506_0708, 3, 4)], 4), 4);
+
+        let command = session
+            .evaluate(1, 0x1122_3344, "count + 1", 4)
+            .expect("evaluate");
+        assert_eq!((command.command_set, command.command), (16, 1));
+
+        let mut expected = Vec::new();
+        push_test_id(&mut expected, 0x0506_0708, 4);
+        push_test_id(&mut expected, 0x1122_3344, 4);
+        push_string(&mut expected, "count + 1");
+        assert_eq!(command.data, expected);
+
+        // A frame index past the stack builds no command.
+        assert_eq!(session.evaluate(2, 1, "x", 4), None);
+    }
+
+    #[test]
+    fn store_evaluation_formats_values_and_keeps_the_old_one_on_error() {
+        let mut session = DebugSession::new();
+        assert_eq!(
+            session.store_evaluation(&[b'I', 0, 0, 0, 42], 4).unwrap(),
+            "42"
+        );
+        assert_eq!(session.evaluation.as_deref(), Some("42"));
+
+        // Truncated and unknown values are errors, and the last good result
+        // stays on display.
+        assert!(session.store_evaluation(&[b'I', 0], 4).is_err());
+        assert!(session.store_evaluation(&[], 4).is_err());
+        assert!(session.store_evaluation(&[0xEE], 4).is_err());
+        assert_eq!(session.evaluation.as_deref(), Some("42"));
+
+        // A zero-width void value is valid.
+        assert_eq!(session.store_evaluation(&[b'V'], 4).unwrap(), "void");
+    }
+
+    #[test]
+    fn parse_evaluation_honours_id_size_for_object_values() {
+        let mut payload = vec![b'L'];
+        payload.extend_from_slice(&0x0102_0304_0506_0708u64.to_be_bytes());
+        assert_eq!(
+            parse_evaluation(&payload, 8).unwrap(),
+            "object #72623859790382856"
+        );
+        // The same bytes read as a 4-byte id are truncated by the caller's
+        // contract only when the payload is too short for that width.
+        let short = [b'L', 1, 2];
+        assert!(parse_evaluation(&short, 4).is_err());
+    }
+
+    #[test]
+    fn step_commands_use_thread_step_with_requested_depth() {
+        let mut session = DebugSession::new();
+        assert_eq!(session.step_over(4), None);
+
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(42), 4);
+
+        let over = session.step_over(4).expect("step over");
+        assert_eq!((over.command_set, over.command), (11, 5));
+        assert_eq!(over.data, vec![0, 0, 0, 42, 0, 0, 0, 1, 0, 0, 0, 1]);
+
+        let into = session.step_into(4).expect("step into");
+        assert_eq!(into.data, vec![0, 0, 0, 42, 0, 0, 0, 1, 0, 0, 0, 0]);
+
+        let out = session.step_out(4).expect("step out");
+        assert_eq!(out.data, vec![0, 0, 0, 42, 0, 0, 0, 1, 0, 0, 0, 2]);
+    }
+
+    #[test]
+    fn resume_targets_the_paused_thread_and_returns_to_running() {
+        let mut session = DebugSession::new();
+        assert_eq!(session.resume(4), None);
+
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(0x0102_0304), 4);
+        session.load_frames(&frames_reply(&[(1, 2, 3)], 4), 4);
+
+        let command = session.resume(4).expect("resume");
+        assert_eq!((command.command_set, command.command), (11, 3));
+        assert_eq!(command.data, vec![1, 2, 3, 4]);
+        assert_eq!(session.state, SessionState::Running);
+        assert_eq!(session.paused_thread, None);
+        assert!(session.frames.is_empty());
+    }
+
+    #[test]
+    fn resume_event_returns_a_paused_session_to_running() {
+        let mut session = DebugSession::new();
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(1), 4);
+
+        session.on_resumed();
+
+        assert_eq!(session.state, SessionState::Running);
+        assert_eq!(session.paused_thread, None);
+    }
+
+    #[test]
+    fn stop_clears_known_requests_then_disposes_the_vm() {
+        let mut session = DebugSession::new();
+        let path = Path::new("Main.java");
+        session.toggle_breakpoint(path, 3);
+        assert!(session.record_breakpoint_request(path, 3, 11));
+        session.record_step_request(12);
+
+        let commands = session.stop();
+
+        assert_eq!(
+            commands,
+            vec![
+                clear_event_request(EVENT_BREAKPOINT, 11),
+                clear_event_request(EVENT_SINGLE_STEP, 12),
+                dispose_vm(),
+            ]
+        );
+        assert_eq!(session.state, SessionState::Stopped);
+        assert_eq!(session.breakpoints[0].request_id, None);
+        assert_eq!(session.step_request_id, None);
+        // Nothing left to clear on a second stop.
+        assert_eq!(session.stop(), vec![dispose_vm()]);
+    }
+
+    #[test]
+    fn record_breakpoint_request_matches_path_and_line() {
+        let mut session = DebugSession::new();
+        let path = Path::new("Main.java");
+        assert!(!session.record_breakpoint_request(path, 1, 5));
+
+        session.toggle_breakpoint(path, 1);
+        assert!(session.record_breakpoint_request(path, 1, 5));
+        assert_eq!(session.breakpoints[0].request_id, Some(5));
+        assert!(!session.record_breakpoint_request(Path::new("Other.java"), 1, 6));
+    }
+
+    #[test]
+    fn select_frame_rejects_out_of_range_indexes() {
+        let mut session = DebugSession::new();
+        assert!(!session.select_frame(0));
+
+        session.load_frames(&frames_reply(&[(1, 2, 3)], 4), 4);
+        assert!(session.select_frame(0));
+        assert!(!session.select_frame(1));
     }
 }
