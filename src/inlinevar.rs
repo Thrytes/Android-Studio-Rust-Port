@@ -59,6 +59,91 @@ pub fn is_safe(text: &str, name: &str) -> bool {
     plan_inline(text, name).is_some()
 }
 
+/// Whether `name` is declared again after its first declaration.
+///
+/// The later declaration opens a new binding, so uses after it no longer see
+/// the value being inlined. A redeclaration in the same block is illegal
+/// Kotlin, but it counts too: the first binding is no longer what later uses
+/// refer to.
+pub fn shadows(text: &str, name: &str) -> bool {
+    let lines = split_lines(text);
+    shadow_line(&lines, name).is_some()
+}
+
+/// Conservative check for an expression that must not be duplicated.
+///
+/// A call, `++`/`--`, or an assignment can change state, so inlining has to
+/// evaluate it once and reuse the result.
+pub fn has_side_effects(expression: &str) -> bool {
+    let chars: Vec<char> = expression.chars().collect();
+    let mut state = ScanState::default();
+    let mask = code_mask(expression, &mut state);
+    for index in 0..chars.len() {
+        if !mask[index] {
+            continue;
+        }
+        let current = chars[index];
+        if (current == '+' || current == '-')
+            && chars.get(index + 1) == Some(&current)
+            && mask.get(index + 1) == Some(&true)
+        {
+            return true;
+        }
+        if current == '=' {
+            let previous = index.checked_sub(1).map(|before| chars[before]);
+            let next = chars.get(index + 1).copied();
+            // `==`, `!=`, `<=`, `>=` compare; `=>` is a lambda arrow.
+            let comparison = matches!(previous, Some('=') | Some('!') | Some('<') | Some('>'));
+            if !comparison && next != Some('=') && next != Some('>') {
+                return true;
+            }
+        }
+        if current == '(' && is_call_paren(&chars, index) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether inlining `name` is safe from shadowing and duplicated side effects.
+///
+/// This is stricter than [`is_safe`]: it also refuses a later declaration
+/// that shadows `name`, a side-effecting initializer that would be evaluated
+/// more than once, and anything [`inline`] would refuse for another reason.
+pub fn safe_to_inline(text: &str, name: &str) -> Result<(), String> {
+    let lines = split_lines(text);
+    let Some(declaration) = find_declaration(&lines, name) else {
+        return Err(format!("no `val {name}` declaration found"));
+    };
+    if shadows(text, name) {
+        return Err(format!("`{name}` is shadowed by a later declaration"));
+    }
+    if has_side_effects(&declaration.expr) {
+        let uses = count_uses_after(&lines, name, declaration.line);
+        if uses > 1 {
+            return Err(format!(
+                "initializer of `{name}` has side effects and `{name}` is used {uses} times"
+            ));
+        }
+    }
+    if !is_safe(text, name) {
+        return Err(format!("`{name}` cannot be inlined safely"));
+    }
+    Ok(())
+}
+
+/// How many code uses of `name` follow the first shadowing declaration.
+///
+/// Zero when `name` is never shadowed. These uses bind to the inner
+/// declaration, so they cannot be replaced with the outer value.
+pub fn uses_after_shadow(text: &str, name: &str) -> usize {
+    let lines = split_lines(text);
+    match shadow_line(&lines, name) {
+        Some(shadow) => count_uses_after(&lines, name, shadow),
+        None => 0,
+    }
+}
+
 /// Everything [`inline`] needs once the safety checks have passed.
 struct Plan {
     decl_line: usize,
@@ -417,6 +502,68 @@ fn has_assignment(line: &str, mask: &[bool], name: &str) -> bool {
     false
 }
 
+/// 0-based line of the first declaration of `name` after its first one.
+fn shadow_line(lines: &[(&str, &str)], name: &str) -> Option<usize> {
+    if name.is_empty() {
+        return None;
+    }
+    let first = find_declaration(lines, name)?;
+    let mut state = ScanState::default();
+    for (index, (content, _ending)) in lines.iter().enumerate() {
+        let mask = code_mask(content, &mut state);
+        if index <= first.line || !is_code_start(content, &mask) {
+            continue;
+        }
+        if parse_declaration(content, name).is_some() {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// Whole-word code uses of `name` on lines after `after` (0-based).
+fn count_uses_after(lines: &[(&str, &str)], name: &str, after: usize) -> usize {
+    let mut state = ScanState::default();
+    let mut count = 0;
+    for (index, (content, _ending)) in lines.iter().enumerate() {
+        let mask = code_mask(content, &mut state);
+        if index <= after {
+            continue;
+        }
+        count += code_uses(content, &mask, name).len();
+    }
+    count
+}
+
+/// Whether the `(` at `index` opens a call rather than grouping or a keyword.
+fn is_call_paren(chars: &[char], index: usize) -> bool {
+    let mut before = index;
+    while before > 0 && chars[before - 1].is_whitespace() {
+        before -= 1;
+    }
+    if before == 0 {
+        return false;
+    }
+    let previous = chars[before - 1];
+    if previous == ')' || previous == ']' {
+        return true;
+    }
+    if !is_word_char(previous) {
+        return false;
+    }
+    let mut start = before - 1;
+    while start > 0 && is_word_char(chars[start - 1]) {
+        start -= 1;
+    }
+    let word: String = chars[start..before].iter().collect();
+    // `if (` is a keyword, not a call; `foo (` is still a call.
+    !matches!(
+        word.as_str(),
+        "if" | "while" | "when" | "for" | "return" | "catch" | "throw" | "else" | "is" | "in"
+    )
+}
+
+
 /// Rewrite whole-word code uses of `name` on one line; returns the line and count.
 fn replace_code_uses(line: &str, mask: &[bool], name: &str, replacement: &str) -> (String, usize) {
     let uses = code_uses(line, mask, name);
@@ -586,5 +733,99 @@ mod tests {
         let text = "// x\nval x = 1\nprintln(x)\n";
         let result = inline(text, "x").expect("safe inline");
         assert_eq!(result.text, "// x\nprintln(1)\n");
+    }
+
+    #[test]
+    fn shadows_detects_inner_declaration() {
+        let text = "val x = 1\nfun f() {\n    val x = 2\n    println(x)\n}\n";
+        assert!(shadows(text, "x"));
+        assert!(shadows("val x = 1\nval x: Int = 2\n", "x"));
+        assert!(shadows("val x = 1\nvar x = 2\n", "x"));
+    }
+
+    #[test]
+    fn shadows_ignores_comments_and_strings() {
+        let text = "val x = 1\n// val x = 2\nprintln(\"val x = 3\")\n";
+        assert!(!shadows(text, "x"));
+        assert!(!shadows("/*\nval x = 1\n*/\nval x = 2\nprintln(x)\n", "x"));
+    }
+
+    #[test]
+    fn shadows_needs_a_later_declaration() {
+        assert!(!shadows("val x = 1\nprintln(x)\n", "x"));
+        assert!(!shadows("println(x)\n", "x"));
+        assert!(!shadows("val x = 1\nprintln(xx)\n", "x"));
+    }
+
+    #[test]
+    fn uses_after_shadow_counts_inner_uses() {
+        let text = "val x = 1\nprintln(x)\nfun f() {\n    val x = 2\n    println(x)\n    println(x + x)\n}\n";
+        assert_eq!(uses_after_shadow(text, "x"), 3);
+    }
+
+    #[test]
+    fn uses_after_shadow_ignores_text() {
+        let text = "val x = 1\nfun f() {\n    val x = 2\n    println(\"x\")\n    // x\n    println(x)\n}\n";
+        assert_eq!(uses_after_shadow(text, "x"), 1);
+    }
+
+    #[test]
+    fn uses_after_shadow_is_zero_without_shadow() {
+        assert_eq!(uses_after_shadow("val x = 1\nprintln(x)\n", "x"), 0);
+        assert_eq!(uses_after_shadow("println(x)\n", "x"), 0);
+    }
+
+    #[test]
+    fn side_effects_detects_call_increment_and_assignment() {
+        assert!(has_side_effects("next()"));
+        assert!(has_side_effects("items.remove(0)"));
+        assert!(has_side_effects("count++"));
+        assert!(has_side_effects("--count"));
+        assert!(has_side_effects("x = 1"));
+        assert!(has_side_effects("x += 1"));
+    }
+
+    #[test]
+    fn side_effects_ignores_pure_expressions() {
+        assert!(!has_side_effects("a + b"));
+        assert!(!has_side_effects("x == y"));
+        assert!(!has_side_effects("\"a=b\""));
+        assert!(!has_side_effects("(a + b) * 2"));
+        assert!(!has_side_effects("if (ready) 1 else 0"));
+        assert!(!has_side_effects("user.id"));
+    }
+
+    #[test]
+    fn safe_to_inline_reports_shadowing() {
+        let text = "val x = 1\nfun f() {\n    val x = 2\n    println(x)\n}\n";
+        let error = safe_to_inline(text, "x").expect_err("shadowed");
+        assert!(error.contains("shadow"), "{error}");
+    }
+
+    #[test]
+    fn safe_to_inline_reports_duplicated_side_effects() {
+        let text = "val x = next()\nprintln(x)\nprintln(x)\n";
+        let error = safe_to_inline(text, "x").expect_err("side effects");
+        assert!(error.contains("side effect"), "{error}");
+    }
+
+    #[test]
+    fn safe_to_inline_allows_single_use_of_side_effect() {
+        assert_eq!(safe_to_inline("val x = next()\nprintln(x)\n", "x"), Ok(()));
+    }
+
+    #[test]
+    fn safe_to_inline_allows_pure_expression() {
+        assert_eq!(
+            safe_to_inline("val x = a + b\nprintln(x)\nprintln(x)\n", "x"),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn safe_to_inline_rejects_missing_declaration_or_unsafe_rewrite() {
+        assert!(safe_to_inline("println(x)\n", "x").is_err());
+        assert!(safe_to_inline("var x = 1\nprintln(x)\n", "x").is_err());
+        assert!(safe_to_inline("val x = 1\n", "x").is_err());
     }
 }

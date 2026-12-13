@@ -80,6 +80,18 @@ pub fn is_outdated(current: &AgpVersion, latest: &AgpVersion) -> bool {
     compare(current, latest) == Ordering::Less
 }
 
+/// Versions an upgrade may target: only candidates newer than `current`,
+/// sorted oldest to newest so the assistant can list them in order.
+pub fn selectable(current: &AgpVersion, candidates: &[AgpVersion]) -> Vec<AgpVersion> {
+    let mut newer: Vec<AgpVersion> = candidates
+        .iter()
+        .filter(|candidate| is_outdated(current, candidate))
+        .cloned()
+        .collect();
+    newer.sort_by(compare);
+    newer
+}
+
 /// First file/line that declares the AGP version, in the order given.
 ///
 /// The tuple is `(path, 1-based line, version)`. Commented-out declarations
@@ -150,6 +162,64 @@ pub fn compatibility_note(from: &AgpVersion, to: &AgpVersion) -> String {
             from.raw, to.raw
         ),
     }
+}
+
+/// Ordered migration steps for moving a project between AGP versions.
+///
+/// The order is the one the upgrade assistant applies: the wrapper must
+/// support the new AGP before anything else runs, flags and dropped plugins
+/// are adjusted next, and a final re-sync proves the result.
+pub fn migration_steps(from: &AgpVersion, to: &AgpVersion) -> Vec<String> {
+    vec![
+        format!(
+            "Bump the Gradle wrapper to a version supported by AGP {} (from {}).",
+            to.raw, from.raw
+        ),
+        format!(
+            "Update gradle.properties flags for AGP {} (android.useAndroidX=true, android.nonTransitiveRClass=true).",
+            to.raw
+        ),
+        format!(
+            "Remove plugins AGP {} no longer supports (com.android.feature, com.android.instantapp).",
+            to.raw
+        ),
+        format!(
+            "Re-sync the project and run a clean build with AGP {}.",
+            to.raw
+        ),
+    ]
+}
+
+/// Check every planned edit against the text that was actually applied.
+///
+/// `applied_texts` holds `(path, full file text)` pairs after the user
+/// accepted the edits. One result line per edit: `ok <path>` when the
+/// expected line is present at its planned position, otherwise
+/// `missing edit at <path>:<line>`.
+pub fn verify_after(plan: &[Edit], applied_texts: &[(String, String)]) -> Vec<String> {
+    plan.iter()
+        .map(|edit| {
+            let line = applied_texts
+                .iter()
+                .find(|(path, _)| path == &edit.path)
+                .and_then(|(_, text)| text.lines().nth(edit.line.saturating_sub(1)));
+            if line == Some(edit.after.as_str()) {
+                format!("ok {}", edit.path)
+            } else {
+                format!("missing edit at {}:{}", edit.path, edit.line)
+            }
+        })
+        .collect()
+}
+
+/// One-line result for a verification run, e.g. `3 edit(s) verified, 1 failed`.
+pub fn summary(verified: &[String]) -> String {
+    let ok = verified
+        .iter()
+        .filter(|entry| entry.starts_with("ok "))
+        .count();
+    let failed = verified.len() - ok;
+    format!("{} edit(s) verified, {} failed", ok, failed)
 }
 
 /// Newest AGP release this module knows about.
@@ -569,5 +639,87 @@ mod tests {
             compatibility_note(&from, &from),
             "AGP 8.2.0 is already current."
         );
+    }
+
+    #[test]
+    fn selectable_keeps_only_newer_versions_in_order() {
+        let current = version("8.2.0");
+        let candidates = [
+            version("8.7.0"),
+            version("8.1.0"),
+            version("8.4.0"),
+            version("8.2.0"),
+            version("9.0.0-alpha01"),
+        ];
+        let picked = selectable(&current, &candidates);
+        let raws: Vec<&str> = picked.iter().map(|candidate| candidate.raw.as_str()).collect();
+        assert_eq!(raws, ["8.4.0", "8.7.0", "9.0.0-alpha01"]);
+    }
+
+    #[test]
+    fn migration_steps_are_ordered() {
+        let steps = migration_steps(&version("8.2.0"), &version("8.7.0"));
+        assert_eq!(steps.len(), 4);
+        assert!(steps[0].contains("wrapper"), "{}", steps[0]);
+        assert!(steps[1].contains("gradle.properties"), "{}", steps[1]);
+        assert!(steps[2].contains("Remove plugins"), "{}", steps[2]);
+        assert!(steps[3].contains("Re-sync"), "{}", steps[3]);
+        for step in &steps {
+            assert!(step.contains("8.7.0"), "{step}");
+        }
+    }
+
+    #[test]
+    fn verify_after_reports_applied_and_missing_edits() {
+        let plan = vec![
+            Edit {
+                path: "build.gradle".to_string(),
+                line: 3,
+                before: "        classpath 'com.android.tools.build:gradle:8.2.0'".to_string(),
+                after: "        classpath 'com.android.tools.build:gradle:8.7.0'".to_string(),
+            },
+            Edit {
+                path: "libs.versions.toml".to_string(),
+                line: 2,
+                before: "agp = \"8.2.0\"".to_string(),
+                after: "agp = \"8.7.0\"".to_string(),
+            },
+            Edit {
+                path: "settings.gradle".to_string(),
+                line: 1,
+                before: "pluginManagement {}".to_string(),
+                after: "pluginManagement { repositories { google() } }".to_string(),
+            },
+        ];
+        let applied = [
+            (
+                "build.gradle".to_string(),
+                "buildscript {\n    dependencies {\n        classpath 'com.android.tools.build:gradle:8.7.0'\n    }\n}\n".to_string(),
+            ),
+            (
+                "libs.versions.toml".to_string(),
+                "[versions]\nagp = \"8.2.0\"\n".to_string(),
+            ),
+        ];
+        assert_eq!(
+            verify_after(&plan, &applied),
+            [
+                "ok build.gradle",
+                "missing edit at libs.versions.toml:2",
+                "missing edit at settings.gradle:1",
+            ]
+        );
+    }
+
+    #[test]
+    fn summary_counts_verified_and_failed() {
+        let entries = [
+            "ok build.gradle".to_string(),
+            "ok libs.versions.toml".to_string(),
+            "ok settings.gradle".to_string(),
+            "missing edit at gradle.properties:4".to_string(),
+        ];
+        assert_eq!(summary(&entries), "3 edit(s) verified, 1 failed");
+        assert_eq!(summary(&[]), "0 edit(s) verified, 0 failed");
     }
 }

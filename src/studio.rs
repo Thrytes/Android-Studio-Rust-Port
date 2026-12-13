@@ -1905,6 +1905,8 @@ pub struct Studio {
     /// Generic Gradle task run: any task, streamed into the banner, and it
     /// never deploys an APK.
     gradle_run_rx: Option<Receiver<Result<String, String>>>,
+    /// PID of the running generic Gradle task, so Cancel can stop it.
+    gradle_run_pid: Option<u32>,
     /// VCS panel.
     pub git_files: Vec<crate::gitparse::GitFile>,
     pub git_error: Option<String>,
@@ -2323,6 +2325,7 @@ impl Studio {
             gradle_tasks_query: String::new(),
             gradle_tasks_rx: None,
             gradle_run_rx: None,
+            gradle_run_pid: None,
             git_files: Vec::new(),
             git_error: None,
             git_rx: None,
@@ -4105,14 +4108,11 @@ impl Studio {
         }
     }
 
-    /// Rebuild the active variant: the same run with `--rerun-tasks`.
+    /// Rebuild the active variant without deploying (RS-095): the assemble
+    /// task reruns every action but nothing is installed or launched.
     pub fn rebuild_active(&mut self) -> Result<(), String> {
-        self.force_rebuild = true;
-        let result = self.run_active();
-        if result.is_err() {
-            self.force_rebuild = false;
-        }
-        result
+        let task = self.task()?;
+        self.run_gradle_task_args(&task, &["--rerun-tasks"])
     }
 
     /// Stop the active build (Ctrl+F2).
@@ -4120,6 +4120,23 @@ impl Studio {
         if let Some(run) = self.run.as_mut() {
             if run.is_running() {
                 run.cancel();
+            }
+        }
+        // A generic Gradle task is a separate child: kill its process tree
+        // and verify it stopped instead of just dropping the handle (RS-096).
+        if let Some(pid) = self.gradle_run_pid.take() {
+            let mut command = Command::new("taskkill");
+            command.args(["/PID", &pid.to_string(), "/T", "/F"]);
+            crate::processext::hide_window(&mut command);
+            match command.output() {
+                Ok(output) if output.status.success() => {
+                    self.banner = Some(Banner::Info("Gradle task cancelled.".to_string()));
+                }
+                _ => {
+                    self.banner = Some(Banner::Error(format!(
+                        "Could not stop Gradle process {pid}."
+                    )));
+                }
             }
         }
     }
@@ -4152,12 +4169,17 @@ impl Studio {
             Some(Ok(Ok(message))) => {
                 self.banner = Some(Banner::Info(message));
                 self.gradle_run_rx = None;
+                self.gradle_run_pid = None;
             }
             Some(Ok(Err(message))) => {
                 self.banner = Some(Banner::Error(message));
                 self.gradle_run_rx = None;
+                self.gradle_run_pid = None;
             }
-            Some(Err(TryRecvError::Disconnected)) => self.gradle_run_rx = None,
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.gradle_run_rx = None;
+                self.gradle_run_pid = None;
+            }
             _ => {}
         }
         // Per-file history result.
@@ -9501,6 +9523,12 @@ impl Studio {
     /// wrapper directly: the assemble-only deployment path would reject them
     /// and could install an APK afterwards, which a lint run must never do.
     pub fn run_gradle_task(&mut self, name: &str) -> Result<(), String> {
+        self.run_gradle_task_args(name, &[])
+    }
+
+    /// Run any Gradle task with extra flags through the wrapper. This is the
+    /// generic execution path: it never installs or launches anything.
+    pub fn run_gradle_task_args(&mut self, name: &str, extra: &[&str]) -> Result<(), String> {
         self.gradle_tasks_open = false;
         let task = name.trim().to_string();
         if task.is_empty() {
@@ -9528,10 +9556,58 @@ impl Studio {
             Command::new(&wrapper)
         };
         command.arg("--console=plain").arg(&task);
+        command.args(extra);
         if self.gradle_offline {
             command.arg("--offline");
         }
-        self.gradle_run_rx = Some(spawn_output(project, command, Ok));
+        // Spawn directly (not through spawn_output) so the child stays
+        // killable: Cancel must verify the Gradle process actually stopped.
+        let mut child = command
+            .current_dir(&project)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not start Gradle: {e}"))?;
+        self.gradle_run_pid = Some(child.id());
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let (tx, rx) = channel();
+        let task_for_thread = task.clone();
+        thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(out) = stdout {
+                for line in crate::lines::lossy_lines(BufReader::new(out)) {
+                    if let Ok(line) = line {
+                        text.push_str(&line);
+                        text.push('\n');
+                    }
+                }
+            }
+            if let Some(err) = stderr {
+                for line in crate::lines::lossy_lines(BufReader::new(err)) {
+                    if let Ok(line) = line {
+                        text.push_str(&line);
+                        text.push('\n');
+                    }
+                }
+            }
+            let message = match child.wait() {
+                Ok(status) if status.success() => Ok(format!("{task_for_thread}: BUILD SUCCESSFUL")),
+                Ok(status) => {
+                    let lines: Vec<&str> = text.lines().collect();
+                    let tail: Vec<&str> = lines.iter().rev().take(8).rev().copied().collect();
+                    Err(format!(
+                        "{task_for_thread}: exit {} \n{}",
+                        status.code().unwrap_or(-1),
+                        tail.join("\n")
+                    ))
+                }
+                Err(e) => Err(format!("{task_for_thread}: {e}")),
+            };
+            let _ = tx.send(message);
+        });
+        self.gradle_run_rx = Some(rx);
         self.banner = Some(Banner::Info(format!("Running {task}…")));
         Ok(())
     }

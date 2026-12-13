@@ -858,3 +858,4 @@ pub mod repoaudit;
 pub mod workspacesession;
 pub mod breadcrumbs;
 pub mod javafmt;
+pub mod usagescope;

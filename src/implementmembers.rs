@@ -183,6 +183,330 @@ pub fn missing(interface_text: &str, class_text: &str) -> Vec<Member> {
         .collect()
 }
 
+/// Generic parameter names declared by `signature`.
+///
+/// The leading `<...>` group is parsed, so `<T : Comparable<T>>` yields
+/// `["T"]` and `fun <K, V> put(key: K)` yields `["K", "V"]`. Angle groups that
+/// belong to a parameter or return type (`fun get(): List<T>`) are not generic
+/// parameter lists and are ignored.
+pub fn generic_params(signature: &str) -> Vec<String> {
+    let Some((start, end)) = generic_group(signature) else {
+        return Vec::new();
+    };
+    let inner = &signature[start + 1..end - 1];
+    split_top_level(inner, ',')
+        .into_iter()
+        .filter_map(|item| {
+            let mut words = item
+                .split_whitespace()
+                .filter(|word| !word.starts_with('@'))
+                .filter(|word| {
+                    !matches!(
+                        *word,
+                        "in" | "out"
+                            | "reified"
+                            | "public"
+                            | "private"
+                            | "protected"
+                            | "internal"
+                            | "final"
+                            | "open"
+                    )
+                });
+            let word = words.next()?;
+            let name: String = word
+                .chars()
+                .take_while(|ch| is_ident_continue(*ch))
+                .collect();
+            if name.chars().next().map_or(false, is_ident_start) {
+                Some(name)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Replace type parameter names in `signature` using `bindings`.
+///
+/// Only whole identifiers are replaced (`T` does not touch `Text`). When every
+/// parameter of the leading generic parameter list is bound, that list is
+/// dropped so the result is a valid non-generic declaration:
+/// `fun <T : Comparable<T>> max(a: T)` with `T = Int` becomes
+/// `fun max(a: Int)`.
+pub fn substitute(signature: &str, bindings: &[(String, String)]) -> String {
+    if bindings.is_empty() {
+        return signature.to_string();
+    }
+    let pairs: Vec<(&str, &str)> = bindings
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let (head, tail) = match generic_group(signature) {
+        Some((start, end)) => {
+            let params = generic_params(signature);
+            let fully_bound = !params.is_empty()
+                && params
+                    .iter()
+                    .all(|param| pairs.iter().any(|(name, _)| *name == param.as_str()));
+            if fully_bound {
+                let mut head = signature[..start].trim_end().to_string();
+                let tail = signature[end..].trim_start();
+                if !head.is_empty() && !tail.is_empty() {
+                    head.push(' ');
+                }
+                (head, tail.to_string())
+            } else {
+                (signature[..end].to_string(), signature[end..].to_string())
+            }
+        }
+        None => (String::new(), signature.to_string()),
+    };
+    format!("{head}{}", replace_tokens(tail.as_str(), &pairs))
+}
+
+/// Stubs for the members `class_text` still misses, with generic parameters
+/// substituted from the interface instantiation.
+///
+/// For `interface Base<T>` implemented by `class Foo : Base<String>` a missing
+/// `fun put(item: T)` becomes `override fun put(item: String) { TODO() }`.
+pub fn inherited_generic(interface_text: &str, class_text: &str) -> Vec<String> {
+    let bindings = inherited_bindings(interface_text, class_text);
+    missing(interface_text, class_text)
+        .iter()
+        .map(|member| substitute(&stub(member, "TODO()"), &bindings))
+        .collect()
+}
+
+/// Compiler-shaped checks for one generated stub.
+///
+/// Returns an empty vector when the stub has balanced `<...>` generics,
+/// balanced braces and an `override` modifier. Otherwise every problem is one
+/// entry, e.g. `"missing 'override' modifier"`.
+pub fn compile_check(stub: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+
+    let mut angle = 0i32;
+    let mut previous = '\0';
+    let mut chars = stub.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '<' => angle += 1,
+            '>' if previous != '-' && chars.peek() != Some(&'=') => angle -= 1,
+            _ => {}
+        }
+        previous = ch;
+    }
+    if angle > 0 {
+        problems.push(format!("unbalanced generics: {angle} unclosed '<'"));
+    } else if angle < 0 {
+        problems.push(format!("unbalanced generics: {} unexpected '>'", -angle));
+    }
+
+    let mut braces = 0i32;
+    let mut unexpected_close = false;
+    for ch in stub.chars() {
+        match ch {
+            '{' => braces += 1,
+            '}' => {
+                braces -= 1;
+                unexpected_close |= braces < 0;
+            }
+            _ => {}
+        }
+    }
+    if unexpected_close {
+        problems.push("unbalanced braces: unexpected '}'".to_string());
+    } else if braces > 0 {
+        problems.push(format!("unbalanced braces: {braces} unclosed '{{'"));
+    }
+
+    let has_override = stub
+        .split(|ch: char| !ch.is_alphanumeric())
+        .any(|word| word.eq_ignore_ascii_case("override"));
+    if !has_override {
+        problems.push("missing 'override' modifier".to_string());
+    }
+
+    problems
+}
+
+/// Byte range of the leading `<...>` generic parameter list in `signature`.
+///
+/// The list has to sit at the top level before any `:` or parameter list, so
+/// `fun get(): List<T>` and `class Foo : Base<String>` do not match.
+fn generic_group(signature: &str) -> Option<(usize, usize)> {
+    let mut start = None;
+    let mut depth = 0i32;
+    let mut parens = 0i32;
+    let mut previous = '\0';
+    for (index, ch) in signature.char_indices() {
+        match ch {
+            '(' | '[' if start.is_none() => parens += 1,
+            ')' | ']' if start.is_none() => parens = (parens - 1).max(0),
+            ':' if start.is_none() && parens == 0 => return None,
+            '<' if parens == 0 => {
+                if start.is_none() {
+                    start = Some(index);
+                }
+                depth += 1;
+            }
+            '>' if start.is_some() && previous != '-' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((start.unwrap(), index + ch.len_utf8()));
+                }
+            }
+            _ => {}
+        }
+        previous = ch;
+    }
+    None
+}
+
+/// Byte index of the `>` matching the `<` at `start`.
+fn matching_angle(text: &str, start: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut previous = '\0';
+    for (offset, ch) in text[start..].char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' if previous != '-' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(start + offset);
+                }
+            }
+            _ => {}
+        }
+        previous = ch;
+    }
+    None
+}
+
+/// Split `text` on `separator` outside `<...>`, `(...)`, `[...]` and `{...}`.
+fn split_top_level(text: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    let mut previous = '\0';
+    for (index, ch) in text.char_indices() {
+        match ch {
+            '<' | '(' | '[' | '{' => depth += 1,
+            '>' if previous != '-' => depth = (depth - 1).max(0),
+            ')' | ']' | '}' => depth = (depth - 1).max(0),
+            _ if ch == separator && depth == 0 => {
+                parts.push(&text[start..index]);
+                start = index + ch.len_utf8();
+            }
+            _ => {}
+        }
+        previous = ch;
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+/// Replace whole identifier tokens using `bindings`.
+fn replace_tokens(text: &str, bindings: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+    while let Some((index, ch)) = chars.next() {
+        if !is_ident_start(ch) {
+            out.push(ch);
+            continue;
+        }
+        let mut end = index + ch.len_utf8();
+        while let Some(&(next_index, next)) = chars.peek() {
+            if !is_ident_continue(next) {
+                break;
+            }
+            end = next_index + next.len_utf8();
+            chars.next();
+        }
+        let word = &text[index..end];
+        match bindings.iter().find(|(name, _)| *name == word) {
+            Some((_, value)) => out.push_str(value),
+            None => out.push_str(word),
+        }
+    }
+    out
+}
+
+/// Bindings between the interface's generic parameters and the class's
+/// supertype arguments (`interface Base<T>` + `class Foo : Base<String>` gives
+/// `T = String`).
+fn inherited_bindings(interface_text: &str, class_text: &str) -> Vec<(String, String)> {
+    let Some((name, params)) = declared_name_and_params(interface_text, "interface")
+        .or_else(|| declared_name_and_params(interface_text, "class"))
+    else {
+        return Vec::new();
+    };
+    if params.is_empty() {
+        return Vec::new();
+    }
+    let Some(arguments) = type_arguments(class_text, &name) else {
+        return Vec::new();
+    };
+    params.into_iter().zip(arguments).collect()
+}
+
+/// Name and generic parameters of the first `keyword Name<...>` declaration.
+fn declared_name_and_params(text: &str, keyword: &str) -> Option<(String, Vec<String>)> {
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("//") {
+            continue;
+        }
+        let Some((index, _)) = find_keyword(line, &[keyword]) else {
+            continue;
+        };
+        let rest = line[index + keyword.len()..].trim_start();
+        let name: String = rest
+            .chars()
+            .take_while(|ch| is_ident_continue(*ch))
+            .collect();
+        if name.is_empty() {
+            continue;
+        }
+        return Some((name, generic_params(rest)));
+    }
+    None
+}
+
+/// Type arguments of the first `name<...>` instantiation in a class header.
+fn type_arguments(text: &str, name: &str) -> Option<Vec<String>> {
+    for line in text.lines() {
+        let line = line.trim();
+        if !line.contains("class ") {
+            continue;
+        }
+        let mut offset = 0;
+        while let Some(relative) = line[offset..].find(name) {
+            let index = offset + relative;
+            let before_ok = line[..index]
+                .chars()
+                .last()
+                .map_or(true, |ch| !is_ident_continue(ch));
+            let after = line[index + name.len()..].trim_start();
+            if before_ok && after.starts_with('<') {
+                let start = line.len() - after.len();
+                let end = matching_angle(line, start)?;
+                let inner = &line[start + 1..end];
+                return Some(
+                    split_top_level(inner, ',')
+                        .into_iter()
+                        .map(|argument| argument.trim().to_string())
+                        .filter(|argument| !argument.is_empty())
+                        .collect(),
+                );
+            }
+            offset = index + name.len();
+        }
+    }
+    None
+}
+
 /// One stub per member, each line prefixed with `indent`.
 ///
 /// Methods get `{ body }`; properties only get braces when their signature
@@ -780,5 +1104,106 @@ class Impl : Api {
             .map(|member| member.name)
             .collect();
         assert_eq!(names, vec!["first", "third"]);
+    }
+
+    #[test]
+    fn generic_params_reads_parameter_names() {
+        assert_eq!(generic_params("<T : Comparable<T>>"), vec!["T"]);
+        assert_eq!(
+            generic_params("fun <K, V> put(key: K, value: V)"),
+            vec!["K", "V"]
+        );
+        assert_eq!(generic_params("fun <out T : Any> get(): T"), vec!["T"]);
+        assert_eq!(generic_params("fun <reified T> parse()"), vec!["T"]);
+    }
+
+    #[test]
+    fn return_type_arguments_are_not_generic_params() {
+        assert!(generic_params("fun get(): List<T>").is_empty());
+        assert!(generic_params("class Foo : Base<String>").is_empty());
+    }
+
+    #[test]
+    fn substitute_replaces_whole_identifiers() {
+        let bindings = vec![("T".to_string(), "String".to_string())];
+        assert_eq!(substitute("fun get(): T", &bindings), "fun get(): String");
+        assert_eq!(
+            substitute("fun put(item: T)", &bindings),
+            "fun put(item: String)"
+        );
+        assert_eq!(substitute("fun text(): Text", &bindings), "fun text(): Text");
+    }
+
+    #[test]
+    fn substitute_drops_a_fully_bound_parameter_list() {
+        let bindings = vec![("T".to_string(), "Int".to_string())];
+        assert_eq!(
+            substitute("fun <T : Comparable<T>> max(a: T): T", &bindings),
+            "fun max(a: Int): Int"
+        );
+    }
+
+    #[test]
+    fn substitute_keeps_a_partially_bound_parameter_list() {
+        let bindings = vec![("T".to_string(), "Int".to_string())];
+        assert_eq!(
+            substitute("fun <T, R> pair(first: T): R", &bindings),
+            "fun <T, R> pair(first: Int): R"
+        );
+    }
+
+    #[test]
+    fn inherited_generic_substitutes_the_interface_argument() {
+        let interface_text = "\
+interface Base<T> {
+    fun get(): T
+    fun put(item: T)
+}";
+        let class_text = "\
+class Foo : Base<String> {
+    override fun get(): String {
+        return \"\"
+    }
+}";
+        let generated = inherited_generic(interface_text, class_text);
+        assert_eq!(
+            generated,
+            vec!["override fun put(item: String) { TODO() }"]
+        );
+        assert!(compile_check(&generated[0]).is_empty());
+    }
+
+    #[test]
+    fn inherited_generic_reads_java_implements() {
+        let interface_text = "\
+public interface Repo<K, V> {
+    V find(K key);
+}";
+        let class_text = "\
+public class MapRepo implements Repo<String, Integer> {
+}";
+        let generated = inherited_generic(interface_text, class_text);
+        assert_eq!(generated.len(), 1);
+        assert!(generated[0].contains("Integer find(String key)"));
+    }
+
+    #[test]
+    fn compile_check_accepts_valid_stubs() {
+        assert!(compile_check("override fun get(): List<String> { TODO() }").is_empty());
+        assert!(compile_check("override val name: String").is_empty());
+    }
+
+    #[test]
+    fn compile_check_reports_missing_override() {
+        let problems = compile_check("fun get(): String { TODO() }");
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("override"));
+    }
+
+    #[test]
+    fn compile_check_reports_unbalanced_generics_and_braces() {
+        let problems = compile_check("override fun get(): List<String { TODO()");
+        assert!(problems.iter().any(|problem| problem.contains("generics")));
+        assert!(problems.iter().any(|problem| problem.contains("braces")));
     }
 }

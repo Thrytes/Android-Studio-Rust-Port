@@ -5,6 +5,11 @@
 //! keeps the text half: parse a parameter list, apply a structural change, and
 //! show each call line before and after. Kotlin writes `name: Type` while Java
 //! writes `Type name`, and only Kotlin parameters can carry a default.
+//!
+//! Overloads are separated by arity: [`declaration_params`] reads a declaration
+//! header, [`call_matches`] checks an argument count against its defaults, and
+//! [`preview_calls_safe`] with [`skipped`] splits same-name call sites into the
+//! ones that fit the selected declaration and the unrelated ones.
 
 /// One method parameter: its `name`, its `ty` (generics kept verbatim) and an
 /// optional Kotlin default expression.
@@ -377,12 +382,29 @@ pub fn preview_calls(
     method: &str,
     change: &Change,
 ) -> Vec<CallPreview> {
+    preview_matching(files, method, change, "", |_| true)
+}
+
+/// Shared line scan behind [`preview_calls`] and [`preview_calls_safe`].
+///
+/// `skip_line` is a declaration line that must never be previewed, and
+/// `accept` filters the parsed arguments of each candidate call.
+fn preview_matching(
+    files: &[(String, &str)],
+    method: &str,
+    change: &Change,
+    skip_line: &str,
+    accept: impl Fn(&[String]) -> bool,
+) -> Vec<CallPreview> {
     let mut previews = Vec::new();
     if method.is_empty() {
         return previews;
     }
     for (path, text) in files {
         for (index, line) in text.lines().enumerate() {
+            if !skip_line.is_empty() && line.trim() == skip_line {
+                continue;
+            }
             let Some(start) = call_start(line, method) else {
                 continue;
             };
@@ -394,6 +416,9 @@ pub fn preview_calls(
                 continue;
             };
             let args = split_args(&line[open + 1..close]);
+            if !accept(&args) {
+                continue;
+            }
             let rewritten = apply_args(&args, change);
             let after = format!(
                 "{}({}){}",
@@ -411,6 +436,227 @@ pub fn preview_calls(
     }
     previews.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     previews
+}
+
+/// Parse the parameter list of a declaration line.
+///
+/// The declaration's parentheses are the first group whose closing `)` is
+/// followed by a body, a return type, a `where`/`throws` clause, a comment, a
+/// terminator or the end of the line. Annotation arguments, control statements
+/// and call expressions are rejected on the way, so
+/// `@Suppress("x") fun greet(a: Int) {` parses `a` while `val x = greet(1)`
+/// parses nothing. Returns `None` when the line has no parameter list.
+pub fn declaration_params(decl_line: &str) -> Option<Vec<Param>> {
+    for open in open_parens(decl_line) {
+        let Some(close) = matching_paren(decl_line, open) else {
+            continue;
+        };
+        let name = identifier_before(decl_line, open);
+        if name.is_empty() || is_statement_keyword(name) {
+            continue;
+        }
+        if !prefix_allows_declaration(&decl_line[..open - name.len()]) {
+            continue;
+        }
+        let inside = &decl_line[open + 1..close];
+        if !looks_like_params(inside) {
+            continue;
+        }
+        if inside.trim().is_empty() && decl_line[..open - name.len()].trim().is_empty() {
+            // `greet()` alone is a call, not a declaration.
+            continue;
+        }
+        let tail = decl_line[close + 1..].trim_start();
+        let declared = tail.is_empty()
+            || tail.starts_with('{')
+            || tail.starts_with('=')
+            || tail.starts_with(':')
+            || tail.starts_with(';')
+            || tail.starts_with("//")
+            || tail.starts_with("/*")
+            || tail.starts_with("where")
+            || tail.starts_with("throws");
+        if declared {
+            return Some(parse_params(inside));
+        }
+    }
+    None
+}
+
+/// The argument range a parameter list accepts: one argument per required
+/// parameter at the minimum and one per parameter at the maximum, because a
+/// call may omit parameters that have defaults.
+fn arity(params: &[Param]) -> (usize, usize) {
+    let required = params
+        .iter()
+        .filter(|param| param.default.is_none())
+        .count();
+    (required, params.len())
+}
+
+/// Whether a call's argument count fits a declaration's parameters.
+///
+/// The count must be between the number of required parameters and the total,
+/// so a call that relies on defaults still matches and one with too many
+/// arguments does not.
+pub fn call_matches(call: &str, params: &[Param]) -> bool {
+    let (required, max) = arity(params);
+    let Some(open) = open_parens(call).first().copied() else {
+        return required == 0;
+    };
+    let Some(close) = matching_paren(call, open) else {
+        return false;
+    };
+    let count = split_args(&call[open + 1..close]).len();
+    count >= required && count <= max
+}
+
+/// Preview only the calls whose argument count fits `declaration`.
+///
+/// The declaration is parsed with [`declaration_params`] and a same-name call
+/// is kept only when its argument count is between the required parameters and
+/// the full list, so an unrelated same-name method with another arity is not
+/// rewritten. The declaration line itself is never previewed. A declaration
+/// without a parsable parameter list is treated as taking no parameters, which
+/// keeps the preview conservative.
+pub fn preview_calls_safe(
+    files: &[(String, &str)],
+    method: &str,
+    declaration: &str,
+    change: &Change,
+) -> Vec<CallPreview> {
+    let (required, max) = arity(&declaration_params(declaration).unwrap_or_default());
+    preview_matching(files, method, change, declaration.trim(), |args| {
+        args.len() >= required && args.len() <= max
+    })
+}
+
+/// Same-name call sites that [`preview_calls_safe`] would skip, as
+/// `(path, line)` pairs sorted by path and line.
+///
+/// A call is skipped when its argument count does not fit the declaration's
+/// parameters: another overload, or an unrelated method that happens to share
+/// the name. Declaration lines are not reported, and an unparsable declaration
+/// is treated as taking no parameters.
+pub fn skipped(
+    files: &[(String, &str)],
+    method: &str,
+    declaration: &str,
+) -> Vec<(String, usize)> {
+    let (required, max) = arity(&declaration_params(declaration).unwrap_or_default());
+    let declared = declaration.trim();
+    let mut out = Vec::new();
+    if method.is_empty() {
+        return out;
+    }
+    for (path, text) in files {
+        for (index, line) in text.lines().enumerate() {
+            if !declared.is_empty() && line.trim() == declared {
+                continue;
+            }
+            let Some(start) = call_start(line, method) else {
+                continue;
+            };
+            if is_declaration(line, start) {
+                continue;
+            }
+            let open = start + method.len();
+            let Some(close) = matching_paren(line, open) else {
+                continue;
+            };
+            let count = split_args(&line[open + 1..close]).len();
+            if count < required || count > max {
+                out.push((path.clone(), index + 1));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    out
+}
+
+/// Byte offsets of every `(` outside a string literal, in source order.
+fn open_parens(line: &str) -> Vec<usize> {
+    let mut positions = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, ch) in line.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' => positions.push(index),
+            _ => {}
+        }
+    }
+    positions
+}
+
+/// The identifier ending at `end`, or `""` when the text before it is not one.
+fn identifier_before(line: &str, end: usize) -> &str {
+    let prefix = &line[..end];
+    let start = prefix
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| !(ch.is_alphanumeric() || *ch == '_'))
+        .map_or(0, |(index, ch)| index + ch.len_utf8());
+    &prefix[start..]
+}
+
+/// Words that open a statement or expression, never a declaration.
+fn is_statement_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "if" | "while" | "when" | "for" | "switch" | "catch" | "return" | "else" | "do" | "try"
+    )
+}
+
+/// Whether the text before a candidate name can precede a declaration.
+///
+/// A receiver dot, an assignment, an operator or a colon means the
+/// parenthesis belongs to a call or an expression, and a statement keyword
+/// means it belongs to a control statement.
+fn prefix_allows_declaration(prefix: &str) -> bool {
+    let trimmed = prefix.trim_end();
+    if matches!(
+        trimmed.chars().next_back(),
+        Some('.') | Some('=')
+            | Some('(')
+            | Some(',')
+            | Some('!')
+            | Some('+')
+            | Some('-')
+            | Some('*')
+            | Some('/')
+            | Some('&')
+            | Some('|')
+            | Some('?')
+            | Some(':')
+    ) {
+        return false;
+    }
+    let last_word = trimmed.split_whitespace().next_back().unwrap_or("");
+    !matches!(
+        last_word,
+        "return" | "throw" | "yield" | "in" | "is" | "else" | "case"
+    )
+}
+
+/// Whether parameter text reads like a declaration (`name: Type`, `Type name`)
+/// instead of bare call arguments.
+fn looks_like_params(text: &str) -> bool {
+    split_top_level(text).iter().all(|part| {
+        part.is_empty()
+            || find_top_level(part, ':').is_some()
+            || part.split_whitespace().count() > 1
+    })
 }
 
 #[cfg(test)]
@@ -585,5 +831,131 @@ mod tests {
         let files = vec![("A.kt".to_string(), "mygreet(1)\ngreet(1\n")];
         let previews = preview_calls(&files, "greet", &Change::Remove(0));
         assert!(previews.is_empty());
+    }
+
+    #[test]
+    fn declaration_params_reads_kotlin_and_java_headers() {
+        let kotlin = declaration_params("fun greet(name: String, times: Int = 1) {").unwrap();
+        assert_eq!(names(&kotlin), vec!["name", "times"]);
+        assert_eq!(kotlin[1].default.as_deref(), Some("1"));
+
+        assert_eq!(
+            declaration_params("public void greet(String name) {").unwrap(),
+            vec![param("name", "String")]
+        );
+
+        let generic = declaration_params("fun <T> map(items: List<T>): List<T> {").unwrap();
+        assert_eq!(names(&generic), vec!["items"]);
+
+        assert_eq!(declaration_params("fun ping()").unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn declaration_params_ignores_annotations_and_calls() {
+        let annotated = declaration_params("@Suppress(\"unused\") fun greet(a: Int) {").unwrap();
+        assert_eq!(names(&annotated), vec!["a"]);
+
+        assert!(declaration_params("val x = greet(1)").is_none());
+        assert!(declaration_params("if (ready) {").is_none());
+        assert!(declaration_params("greet()").is_none());
+        assert!(declaration_params("greet(").is_none());
+        assert!(declaration_params("no parentheses here").is_none());
+    }
+
+    #[test]
+    fn call_matches_respects_defaults_and_nesting() {
+        let params = parse_params("name: String, times: Int = 1");
+        assert!(call_matches("greet(\"a\")", &params));
+        assert!(call_matches("greet(\"a\", 2)", &params));
+        assert!(!call_matches("greet()", &params));
+        assert!(!call_matches("greet(\"a\", 2, 3)", &params));
+
+        let nested = parse_params("a: Int, b: Int");
+        assert!(call_matches("greet(inner(1, 2), 3)", &nested));
+        assert!(call_matches("greet(\"a,b\", 3)", &nested));
+        assert!(!call_matches("greet(inner(1, 2))", &nested));
+        assert!(!call_matches("greet(1)", &nested));
+        assert!(call_matches("greet(1, 2)", &nested));
+    }
+
+    #[test]
+    fn preview_calls_safe_skips_unrelated_overloads() {
+        let files = vec![(
+            "A.kt".to_string(),
+            "fun greet(name: String) {\n    greet(\"a\")\n}\n\nfun greet(name: String, times: Int) {\n    greet(\"b\", 2)\n}\n",
+        )];
+        let previews = preview_calls_safe(
+            &files,
+            "greet",
+            "fun greet(name: String) {",
+            &Change::Remove(0),
+        );
+        assert_eq!(previews.len(), 1);
+        assert_eq!(previews[0].line, 2);
+        assert_eq!(previews[0].after, "    greet()");
+    }
+
+    #[test]
+    fn preview_calls_safe_accepts_calls_that_use_defaults() {
+        let files = vec![(
+            "A.kt".to_string(),
+            "fun greet(name: String, times: Int = 1) {\n    greet(\"a\")\n    greet(\"b\", 2)\n    greet(\"c\", 2, 3)\n}\n",
+        )];
+        let previews = preview_calls_safe(
+            &files,
+            "greet",
+            "fun greet(name: String, times: Int = 1) {",
+            &Change::Remove(0),
+        );
+        assert_eq!(previews.len(), 2);
+        assert_eq!(previews[0].line, 2);
+        assert_eq!(previews[1].line, 3);
+    }
+
+    #[test]
+    fn preview_calls_safe_never_previews_the_declaration_line() {
+        let files = vec![(
+            "A.java".to_string(),
+            "public String greet(int a) {\n    return greet(a);\n}\n",
+        )];
+        let previews = preview_calls_safe(
+            &files,
+            "greet",
+            "public String greet(int a) {",
+            &Change::Remove(0),
+        );
+        assert_eq!(previews.len(), 1);
+        assert_eq!(previews[0].line, 2);
+        assert_eq!(previews[0].after, "    return greet();");
+    }
+
+    #[test]
+    fn skipped_lists_calls_to_other_overloads_sorted() {
+        let files = vec![
+            (
+                "B.kt".to_string(),
+                "fun greet(name: String) {\n    greet(\"a\")\n    greet(\"b\", 2)\n}\n",
+            ),
+            (
+                "A.kt".to_string(),
+                "fun greet(name: String, times: Int) {\n    greet(\"b\", 2)\n    greet(\"c\")\n}\n",
+            ),
+        ];
+        assert_eq!(
+            skipped(&files, "greet", "fun greet(name: String) {"),
+            vec![("A.kt".to_string(), 2), ("B.kt".to_string(), 3)]
+        );
+    }
+
+    #[test]
+    fn skipped_keeps_calls_that_fit_defaults() {
+        let files = vec![(
+            "A.kt".to_string(),
+            "fun greet(name: String, times: Int = 1) {\n    greet(\"a\")\n    greet(\"b\", 2)\n    greet(\"c\", 2, 3)\n}\n",
+        )];
+        assert_eq!(
+            skipped(&files, "greet", "fun greet(name: String, times: Int = 1) {"),
+            vec![("A.kt".to_string(), 4)]
+        );
     }
 }

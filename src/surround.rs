@@ -133,6 +133,109 @@ fn block_wrap(
     )
 }
 
+/// Exception types declared for the calls that appear in `selection`.
+///
+/// `table` maps a call name (with or without a trailing `()`) to the exception
+/// types that call can throw. The result is sorted and deduplicated so the
+/// generated catch clauses are stable.
+pub fn thrown_types(selection: &str, table: &[(String, Vec<String>)]) -> Vec<String> {
+    let mut types: Vec<String> = table
+        .iter()
+        .filter(|(call, _)| calls(selection, call))
+        .flat_map(|(_, declared)| declared.iter().cloned())
+        .collect();
+    types.sort();
+    types.dedup();
+    types
+}
+
+/// Whether `selection` contains a call to `name`: the identifier is followed
+/// by `(` and is not the tail of a longer identifier.
+fn calls(selection: &str, name: &str) -> bool {
+    let name = name.trim().trim_end_matches("()");
+    if name.is_empty() {
+        return false;
+    }
+    let mut from = 0;
+    while let Some(offset) = selection[from..].find(name) {
+        let start = from + offset;
+        let end = start + name.len();
+        let before_ok = selection[..start]
+            .chars()
+            .next_back()
+            .map_or(true, |c| !(c.is_alphanumeric() || c == '_' || c == '$'));
+        let after_ok = selection[end..].trim_start().starts_with('(');
+        if before_ok && after_ok {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
+/// Wrap `selection` in `try` with one `catch` per exception type.
+///
+/// When no exception type is known the block falls back to a generic
+/// `catch (e: Exception)` so the result always compiles.
+pub fn try_catch(selection: &str, exceptions: &[String], indent: &str) -> String {
+    typed_wrap(selection, exceptions, indent, "")
+}
+
+/// Wrap `start..end` (character offsets) in a `try` block whose catch clauses
+/// are derived from the calls in the selection via `table`.
+pub fn apply_typed(
+    text: &str,
+    start: usize,
+    end: usize,
+    table: &[(String, Vec<String>)],
+    indent: &str,
+) -> String {
+    let (start, end) = clamp_range(start, end, text.chars().count());
+    let start_byte = byte_index(text, start);
+    let end_byte = byte_index(text, end);
+    let selection = &text[start_byte..end_byte];
+    let exceptions = thrown_types(selection, table);
+    let base_indent = line_indent(text, start_byte);
+    let replacement = typed_wrap(selection, &exceptions, indent, base_indent);
+    let mut out = String::with_capacity(text.len() + replacement.len());
+    out.push_str(&text[..start_byte]);
+    out.push_str(&replacement);
+    out.push_str(&text[end_byte..]);
+    out
+}
+
+/// Shared try/catch renderer. `base_indent` prefixes the closing braces so the
+/// block lines up with the statement it replaces.
+fn typed_wrap(selection: &str, exceptions: &[String], indent: &str, base_indent: &str) -> String {
+    let body = if selection.is_empty() {
+        indent.to_string()
+    } else {
+        selection
+            .split('\n')
+            .map(|line| format!("{indent}{line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut types: Vec<&str> = Vec::new();
+    for exception in exceptions {
+        let exception = exception.trim();
+        if !exception.is_empty() && !types.contains(&exception) {
+            types.push(exception);
+        }
+    }
+    if types.is_empty() {
+        types.push("Exception");
+    }
+    let mut out = format!("try {{\n{body}");
+    for exception in types {
+        out.push_str(&format!(
+            "\n{base_indent}}} catch (e: {exception}) {{\n{indent}throw e"
+        ));
+    }
+    out.push_str(&format!("\n{base_indent}}}"));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +294,90 @@ mod tests {
     fn unicode_selection_uses_character_offsets() {
         let out = apply("héllo wörld", 1, 4, template("block comment"), "");
         assert_eq!(out, "h/*éll*/o wörld");
+    }
+
+    fn table(entries: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+        entries
+            .iter()
+            .map(|(call, types)| {
+                (
+                    call.to_string(),
+                    types.iter().map(|ty| ty.to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn thrown_types_maps_calls_to_declared_exceptions() {
+        let table = table(&[
+            ("readText", &["IOException"]),
+            ("parseInt", &["NumberFormatException", "IOException"]),
+        ]);
+        let types = thrown_types("val n = Integer.parseInt(s)\nval t = file.readText()", &table);
+        assert_eq!(types, vec!["IOException", "NumberFormatException"]);
+    }
+
+    #[test]
+    fn thrown_types_ignores_declarations_and_longer_names() {
+        let table = table(&[("readText", &["IOException"])]);
+        assert!(thrown_types("val readText = 1", &table).is_empty());
+        assert!(thrown_types("myreadText()", &table).is_empty());
+    }
+
+    #[test]
+    fn thrown_types_dedupes_repeated_exceptions() {
+        let table = table(&[("a", &["IOException"]), ("b", &["IOException"])]);
+        assert_eq!(thrown_types("a(); b()", &table), vec!["IOException"]);
+    }
+
+    #[test]
+    fn try_catch_emits_one_catch_per_type() {
+        let out = try_catch(
+            "doWork()",
+            &["IOException".to_string(), "Exception".to_string()],
+            "    ",
+        );
+        assert_eq!(
+            out,
+            "try {\n    doWork()\n} catch (e: IOException) {\n    throw e\n} catch (e: Exception) {\n    throw e\n}"
+        );
+    }
+
+    #[test]
+    fn try_catch_falls_back_to_generic_exception() {
+        let out = try_catch("doWork()", &[], "    ");
+        assert_eq!(
+            out,
+            "try {\n    doWork()\n} catch (e: Exception) {\n    throw e\n}"
+        );
+    }
+
+    #[test]
+    fn apply_typed_wraps_with_derived_types() {
+        let table = table(&[("readText", &["IOException"])]);
+        let out = apply_typed("    readText()", 4, 14, &table, "        ");
+        assert_eq!(
+            out,
+            "    try {\n        readText()\n    } catch (e: IOException) {\n        throw e\n    }"
+        );
+    }
+
+    #[test]
+    fn apply_typed_unknown_call_uses_generic_catch() {
+        let out = apply_typed("unknown()", 0, 9, &table(&[]), "    ");
+        assert_eq!(
+            out,
+            "try {\n    unknown()\n} catch (e: Exception) {\n    throw e\n}"
+        );
+    }
+
+    #[test]
+    fn apply_typed_clamps_reversed_ranges() {
+        let out = apply_typed("abc", 3, 1, &table(&[]), "    ");
+        assert_eq!(
+            out,
+            "atry {\n    bc\n} catch (e: Exception) {\n    throw e\n}"
+        );
     }
 }

@@ -75,6 +75,72 @@ pub fn generate(selected: &[InheritedMember], indent: &str, language: &str) -> S
     blocks.join("\n\n")
 }
 
+/// Editor language id for a file path.
+///
+/// Only the languages Generate Overrides can emit are named; everything else
+/// is `"unknown"`.
+pub fn language_of(path: &str) -> &'static str {
+    let Some((_, extension)) = path.rsplit_once('.') else {
+        return "unknown";
+    };
+    match extension.to_ascii_lowercase().as_str() {
+        "kt" | "kts" => "kotlin",
+        "java" => "java",
+        _ => "unknown",
+    }
+}
+
+/// Override stubs for `language`, or an error when the language is unknown.
+///
+/// This is the checked form of [`generate`]: it never falls back to Kotlin
+/// for a language it does not understand.
+pub fn generate_for(
+    language: &str,
+    selected: &[InheritedMember],
+    indent: &str,
+) -> Result<String, String> {
+    match language {
+        "kotlin" | "java" => Ok(generate(selected, indent, language)),
+        other => Err(format!(
+            "Cannot generate overrides for language '{other}'."
+        )),
+    }
+}
+
+/// Signature carrying the language's override marker.
+///
+/// Java gets `@Override public`; an existing `@Override` annotation or
+/// visibility modifier is not repeated. Kotlin gets `override`. Unknown
+/// languages keep the signature unchanged.
+pub fn typed_signature(member: &InheritedMember, language: &str) -> String {
+    let signature = member.signature.trim();
+    match language {
+        "java" => {
+            let signature = strip_override_annotation(signature);
+            let signature = strip_java_visibility(signature);
+            format!("@Override public {signature}")
+        }
+        "kotlin" => {
+            let signature = strip_word(signature, "override");
+            format!("override {signature}")
+        }
+        _ => signature.to_string(),
+    }
+}
+
+/// Whether `generated` is written in the language of `path`.
+///
+/// A Kotlin file must not receive Java's `@Override` annotation, and a Java
+/// file must not receive Kotlin's `override` modifier. Unknown paths cannot be
+/// verified, so they never match.
+pub fn active_language_matches(path: &str, generated: &str) -> bool {
+    match language_of(path) {
+        "kotlin" => !has_java_override(generated),
+        "java" => !has_kotlin_override(generated),
+        _ => false,
+    }
+}
+
 /// Parameter names in declaration order.
 ///
 /// Handles Kotlin (`name: Type`) and Java (`Type name`) parameters, ignoring
@@ -777,6 +843,103 @@ fn is_modifier(text: &str) -> bool {
     )
 }
 
+/// Remove `word` when it is a leading whole word, with its trailing space.
+fn strip_word<'a>(text: &'a str, word: &str) -> &'a str {
+    if let Some(rest) = text.strip_prefix(word) {
+        if rest.starts_with(char::is_whitespace) {
+            return rest.trim_start();
+        }
+    }
+    text
+}
+
+/// Drop a leading `@Override` (also the fully qualified spelling).
+fn strip_override_annotation(signature: &str) -> &str {
+    let signature = signature.trim_start();
+    for annotation in ["@java.lang.Override", "@Override"] {
+        if let Some(rest) = signature.strip_prefix(annotation) {
+            return rest.trim_start();
+        }
+    }
+    signature
+}
+
+/// Drop one leading Java visibility modifier.
+fn strip_java_visibility(signature: &str) -> &str {
+    for modifier in ["public", "protected", "private"] {
+        let stripped = strip_word(signature, modifier);
+        if stripped.len() != signature.len() {
+            return stripped;
+        }
+    }
+    signature
+}
+
+/// Whether the text contains an `@Override` annotation (also qualified).
+fn has_java_override(text: &str) -> bool {
+    let tokens = tokenize(text);
+    let mut i = 0;
+    while i < tokens.len() {
+        if tokens[i].text == "@" {
+            let mut j = i + 1;
+            let mut last = "";
+            if j < tokens.len() && is_identifier(tokens[j].text) {
+                last = tokens[j].text;
+                j += 1;
+                // A qualified annotation is identifier (`.` identifier)*.
+                while j + 1 < tokens.len()
+                    && tokens[j].text == "."
+                    && is_identifier(tokens[j + 1].text)
+                {
+                    last = tokens[j + 1].text;
+                    j += 2;
+                }
+            }
+            if last == "Override" {
+                return true;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Whether the text contains Kotlin's `override` modifier.
+fn has_kotlin_override(text: &str) -> bool {
+    let tokens = tokenize(text);
+    tokens.iter().enumerate().any(|(i, token)| {
+        token.text == "override"
+            && tokens
+                .get(i + 1)
+                .map(|next| is_kotlin_declaration_start(next.text))
+                .unwrap_or(false)
+    })
+}
+
+/// Token that can follow Kotlin's `override` modifier.
+fn is_kotlin_declaration_start(text: &str) -> bool {
+    matches!(
+        text,
+        "fun" | "val"
+            | "var"
+            | "suspend"
+            | "inline"
+            | "operator"
+            | "infix"
+            | "tailrec"
+            | "external"
+            | "public"
+            | "protected"
+            | "internal"
+            | "private"
+            | "open"
+            | "abstract"
+            | "final"
+    )
+}
+
 /// Split source into tokens, dropping comments.
 ///
 /// Declarations are recognized from keywords and punctuation, so text inside a
@@ -1177,5 +1340,92 @@ interface Base {
 ";
         let child = "class Child(override val count: Int) : Base\n";
         assert!(inherited_members(base, "Base", child).is_empty());
+    }
+
+    #[test]
+    fn language_of_detects_supported_extensions() {
+        assert_eq!(language_of("Main.kt"), "kotlin");
+        assert_eq!(language_of("build.gradle.kts"), "kotlin");
+        assert_eq!(language_of("C:\\src\\Main.KT"), "kotlin");
+        assert_eq!(language_of("Main.java"), "java");
+        assert_eq!(language_of("res/layout/main.xml"), "unknown");
+        assert_eq!(language_of("README.md"), "unknown");
+        assert_eq!(language_of("noext"), "unknown");
+    }
+
+    #[test]
+    fn generate_for_rejects_unknown_language() {
+        let selected = vec![member("greet", "fun greet()", "method")];
+        assert!(generate_for("unknown", &selected, "    ").is_err());
+        assert!(generate_for("xml", &selected, "    ").is_err());
+        assert_eq!(
+            generate_for("kotlin", &selected, "    ").unwrap(),
+            generate(&selected, "    ", "kotlin")
+        );
+        assert_eq!(
+            generate_for("java", &selected, "    ").unwrap(),
+            generate(&selected, "    ", "java")
+        );
+    }
+
+    #[test]
+    fn typed_signature_adds_language_marker() {
+        let java = member("greet", "public String greet(String name)", "method");
+        assert_eq!(
+            typed_signature(&java, "java"),
+            "@Override public String greet(String name)"
+        );
+        let bare_java = member("greet", "String greet(String name)", "method");
+        assert_eq!(
+            typed_signature(&bare_java, "java"),
+            "@Override public String greet(String name)"
+        );
+        let kotlin = member("greet", "fun greet(name: String)", "method");
+        assert_eq!(
+            typed_signature(&kotlin, "kotlin"),
+            "override fun greet(name: String)"
+        );
+        assert_eq!(typed_signature(&kotlin, "unknown"), "fun greet(name: String)");
+    }
+
+    #[test]
+    fn typed_signature_does_not_duplicate_marker() {
+        let java = member("greet", "@Override public String greet()", "method");
+        assert_eq!(
+            typed_signature(&java, "java"),
+            "@Override public String greet()"
+        );
+        let kotlin = member("greet", "override fun greet()", "method");
+        assert_eq!(typed_signature(&kotlin, "kotlin"), "override fun greet()");
+    }
+
+    #[test]
+    fn active_language_guard_rejects_mismatches() {
+        assert!(active_language_matches("Main.kt", "override fun a() {}"));
+        assert!(!active_language_matches(
+            "Main.kt",
+            "@Override\npublic void a() {}"
+        ));
+        assert!(active_language_matches(
+            "Main.java",
+            "@Override public void a() {}"
+        ));
+        assert!(!active_language_matches("Main.java", "override fun a() {}"));
+        assert!(active_language_matches(
+            "build.gradle.kts",
+            "override val x: Int = 0"
+        ));
+        assert!(!active_language_matches("README.md", ""));
+    }
+
+    #[test]
+    fn generated_override_matches_its_language() {
+        let kotlin_members = vec![member("greet", "fun greet(name: String)", "method")];
+        let kotlin = generate_for("kotlin", &kotlin_members, "    ").unwrap();
+        assert!(active_language_matches("Main.kt", &kotlin));
+
+        let java_members = vec![member("greet", "public String greet(String name)", "method")];
+        let java = generate_for("java", &java_members, "    ").unwrap();
+        assert!(active_language_matches("Main.java", &java));
     }
 }

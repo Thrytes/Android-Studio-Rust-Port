@@ -131,11 +131,7 @@ pub fn plan(
     configuration: &str,
 ) -> Option<Edit> {
     // Gradle module paths use ':' while project paths use '/' or '\'.
-    let module_path = module
-        .trim()
-        .trim_matches(':')
-        .replace(':', "/")
-        .replace('\\', "/");
+    let module_path = gradle_module(module).replace(':', "/");
 
     let file = files
         .iter()
@@ -159,6 +155,113 @@ pub fn plan(
         before: placement.anchor,
         after: placement.line,
     })
+}
+
+/// Command that refreshes the dependency listing for `module`.
+///
+/// This is the resync the edit asks for: Gradle resolves the new coordinate
+/// and prints the resulting tree, which [`verify_resolved`] can check.
+/// Module paths may be Gradle project paths (`:app`), directory paths
+/// (`feature/login`) or Windows paths; Gradle wants the colon form.
+pub fn sync_command(module: &str) -> String {
+    let module = gradle_module(module);
+    if module.is_empty() {
+        "./gradlew dependencies".to_string()
+    } else {
+        format!("./gradlew {module}:dependencies")
+    }
+}
+
+/// True when `dependency`'s full coordinate appears in a Gradle dependency
+/// listing.
+///
+/// The match is bounded like [`is_duplicate`]: `core:1.0` does not match
+/// inside `core-ktx:1.0`. Lines marked `FAILED` are ignored because Gradle
+/// prints the requested coordinate there even though nothing was resolved.
+pub fn verify_resolved(output: &str, dependency: &Dependency) -> bool {
+    let needle = display(dependency);
+
+    output.lines().any(|line| {
+        if line.contains("FAILED") {
+            return false;
+        }
+        let mut search = 0;
+        while let Some(offset) = line[search..].find(&needle) {
+            let start = search + offset;
+            let end = start + needle.len();
+            let before = line[..start].chars().next_back();
+            let after = line[end..].chars().next();
+            let before_ok = before.map_or(true, |c| !is_coordinate_char(c));
+            let after_ok = after.map_or(true, |c| !is_coordinate_char(c));
+            if before_ok && after_ok {
+                return true;
+            }
+            search = start + 1;
+        }
+        false
+    })
+}
+
+/// Undo an insertion by removing `inserted_line` from `text`.
+///
+/// The first line whose trimmed content equals the inserted line is dropped;
+/// everything else, including the original line endings, is preserved. Used
+/// when the sync after an edit fails.
+pub fn rollback(text: &str, inserted_line: &str) -> String {
+    let needle = inserted_line.trim();
+    if needle.is_empty() {
+        return text.to_string();
+    }
+
+    let mut removed = false;
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if !removed && line_content(line).trim() == needle {
+            removed = true;
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+/// Ordered steps for adding `dependency` and proving the sync resolved it.
+///
+/// The plan is: insert the line into the module build file, run
+/// [`sync_command`], then look for the coordinate with [`verify_resolved`].
+/// If the sync fails, [`rollback`] removes the inserted line again.
+pub fn apply_with_sync_plan(
+    files: &[(String, String)],
+    module: &str,
+    dependency: &Dependency,
+    configuration: &str,
+) -> Result<Vec<String>, String> {
+    let borrowed: Vec<(String, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_str()))
+        .collect();
+
+    let Some(edit) = plan(&borrowed, module, dependency, configuration) else {
+        let path = gradle_module(module).replace(':', "/");
+        let duplicate = files.iter().any(|(file, text)| {
+            is_build_file(file) && belongs_to_module(file, &path) && is_duplicate(text, dependency)
+        });
+        return Err(if duplicate {
+            format!(
+                "{} is already a dependency of {}.",
+                display(dependency),
+                module.trim()
+            )
+        } else {
+            format!("No build file found for module {}.", module.trim())
+        });
+    };
+
+    Ok(vec![
+        format!("insert {}:{} {}", edit.path, edit.line, edit.after.trim()),
+        sync_command(module),
+        format!("verify {}", display(dependency)),
+    ])
 }
 
 /// One resolved insertion against a build file.
@@ -477,6 +580,18 @@ fn normalize_path(path: &str) -> String {
     path.replace('\\', "/")
 }
 
+/// A module as a Gradle project path: colon separated, no outer colons.
+///
+/// Accepts `:app`, `app`, `feature/login` and `feature\login`; all become
+/// `app` or `feature:login`.
+fn gradle_module(module: &str) -> String {
+    module
+        .trim()
+        .trim_matches(':')
+        .replace('\\', ":")
+        .replace('/', ":")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,5 +746,137 @@ mod tests {
     #[test]
     fn display_joins_the_three_fields() {
         assert_eq!(display(&dep("a.b", "c", "1.2.3")), "a.b:c:1.2.3");
+    }
+
+    #[test]
+    fn sync_command_targets_the_module() {
+        assert_eq!(sync_command("app"), "./gradlew app:dependencies");
+        assert_eq!(sync_command(":app"), "./gradlew app:dependencies");
+        assert_eq!(
+            sync_command("feature:login"),
+            "./gradlew feature:login:dependencies"
+        );
+        assert_eq!(
+            sync_command("feature/login"),
+            "./gradlew feature:login:dependencies"
+        );
+        assert_eq!(sync_command("  "), "./gradlew dependencies");
+    }
+
+    #[test]
+    fn verify_resolved_finds_the_coordinate_in_the_listing() {
+        let dependency = dep("androidx.core", "core-ktx", "1.12.0");
+        let output = "+--- androidx.core:core-ktx:1.12.0\n\\--- com.example:other:1.0\n";
+        assert!(verify_resolved(output, &dependency));
+        assert!(!verify_resolved(
+            output,
+            &dep("androidx.core", "core-ktx", "1.13.0")
+        ));
+    }
+
+    #[test]
+    fn verify_resolved_needs_coordinate_boundaries() {
+        let dependency = dep("com.example", "core", "1.0");
+        assert!(!verify_resolved("com.example:core-ktx:1.0", &dependency));
+        assert!(!verify_resolved("com.example:core:1.0-beta", &dependency));
+        assert!(verify_resolved("com.example:core:1.0 -> 1.1", &dependency));
+    }
+
+    #[test]
+    fn verify_resolved_ignores_failed_entries() {
+        let dependency = dep("com.example", "missing", "1.0");
+        assert!(!verify_resolved(
+            "+--- com.example:missing:1.0 FAILED",
+            &dependency
+        ));
+    }
+
+    #[test]
+    fn rollback_removes_the_inserted_line() {
+        let text = "dependencies {\r\n    implementation(\"com.example:beta:2.0\")\r\n}\r\n";
+        let result = rollback(text, "    implementation(\"com.example:beta:2.0\")");
+        assert_eq!(result, "dependencies {\r\n}\r\n");
+    }
+
+    #[test]
+    fn rollback_keeps_the_file_when_the_line_is_absent() {
+        let text = "dependencies {\n}\n";
+        assert_eq!(rollback(text, "    implementation(\"x:y:1\")"), text);
+    }
+
+    #[test]
+    fn rollback_removes_only_the_first_match() {
+        assert_eq!(rollback("a\nb\na\n", "a"), "b\na\n");
+    }
+
+    #[test]
+    fn a_failed_sync_rolls_the_insert_back() {
+        let original = "dependencies {\n}\n";
+        let dependency = dep("com.example", "beta", "2.0");
+        let inserted = insert(original, &dependency, "implementation").unwrap();
+        let line = "    implementation(\"com.example:beta:2.0\")";
+
+        assert!(!verify_resolved(
+            "+--- com.example:beta:2.0 FAILED",
+            &dependency
+        ));
+        assert_eq!(rollback(&inserted, line), original);
+    }
+
+    #[test]
+    fn apply_with_sync_plan_orders_insert_sync_and_verify() {
+        let files = vec![(
+            "app/build.gradle.kts".to_string(),
+            "dependencies {\n}\n".to_string(),
+        )];
+        let plan = apply_with_sync_plan(
+            &files,
+            ":app",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+        )
+        .unwrap();
+
+        assert_eq!(
+            plan,
+            vec![
+                "insert app/build.gradle.kts:2 implementation(\"com.example:beta:2.0\")"
+                    .to_string(),
+                "./gradlew app:dependencies".to_string(),
+                "verify com.example:beta:2.0".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn apply_with_sync_plan_rejects_a_duplicate() {
+        let files = vec![(
+            "app/build.gradle.kts".to_string(),
+            "dependencies {\n    implementation(\"com.example:beta:1.0\")\n}\n".to_string(),
+        )];
+        let error = apply_with_sync_plan(
+            &files,
+            "app",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+        )
+        .unwrap_err();
+        assert!(error.contains("already a dependency"));
+    }
+
+    #[test]
+    fn apply_with_sync_plan_needs_a_build_file() {
+        let files = vec![(
+            "settings.gradle.kts".to_string(),
+            "include(\":app\")".to_string(),
+        )];
+        let error = apply_with_sync_plan(
+            &files,
+            "app",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+        )
+        .unwrap_err();
+        assert!(error.contains("No build file"));
     }
 }

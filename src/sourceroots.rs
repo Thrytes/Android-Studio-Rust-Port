@@ -118,6 +118,68 @@ pub fn summary(roots: &[SourceRoot]) -> String {
     )
 }
 
+/// Generated roots a Gradle build model reports for one module and variant.
+///
+/// The model knows these directories exist logically even when the generating
+/// task has not run yet, so nothing here touches the filesystem: the canonical
+/// `build/generated/...` and `build/tmp/...` layouts are classified from
+/// `module_dir` and `variant` alone. `extra_dirs` are classified too, which lets
+/// the caller add roots discovered elsewhere. Duplicates are removed by path;
+/// the first occurrence wins.
+pub fn from_build_model(module_dir: &str, variant: &str, extra_dirs: &[String]) -> Vec<SourceRoot> {
+    let module = module_dir.trim_end_matches(|c| c == '/' || c == '\\');
+    let prefix = if module.is_empty() {
+        String::new()
+    } else {
+        format!("{module}/")
+    };
+
+    let mut paths = Vec::new();
+    if !variant.is_empty() {
+        for generator in ["kapt", "kaptKotlin", "buildConfig", "apt", "navigation-args"] {
+            paths.push(format!(
+                "{prefix}build/generated/source/{generator}/{variant}"
+            ));
+        }
+        paths.push(format!("{prefix}build/tmp/kotlin-classes/{variant}"));
+    }
+    // Shared by every variant, so it is part of the model even without one.
+    paths.push(format!("{prefix}build/generated/kotlin"));
+    paths.extend(extra_dirs.iter().cloned());
+
+    parse(&paths)
+}
+
+/// Paths under `build/` that [`classify`] does not know.
+///
+/// Input order is kept. The build writes many directories that are not source
+/// roots (`intermediates`, `outputs`, `reports`, ...); surfacing them separately
+/// lets the UI say "1 unclassified" instead of silently dropping them.
+pub fn unclassified(paths: &[String]) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|path| {
+            let under_build = segments(path)
+                .iter()
+                .any(|part| part.eq_ignore_ascii_case("build"));
+            under_build && classify(path).is_none()
+        })
+        .cloned()
+        .collect()
+}
+
+/// Human-readable counts including unknown build paths,
+/// e.g. `4 handwritten, 2 generated, 1 unclassified`.
+pub fn summary_with_unclassified(roots: &[SourceRoot], unknown: &[String]) -> String {
+    let generated = roots.iter().filter(|root| root.generated).count();
+    format!(
+        "{} handwritten, {} generated, {} unclassified",
+        roots.len() - generated,
+        generated,
+        unknown.len()
+    )
+}
+
 /// Split a path on both separators, dropping empty and `.` segments.
 fn segments(path: &str) -> Vec<&str> {
     // Windows callers mix separators; splitting on both makes classification
@@ -395,5 +457,112 @@ mod tests {
         ]);
         assert_eq!(summary(&roots), "3 handwritten, 2 generated");
         assert_eq!(summary(&[]), "0 handwritten, 0 generated");
+    }
+
+    #[test]
+    fn build_model_classifies_missing_generated_dirs() {
+        // `app` does not exist on disk; the model alone must produce the roots.
+        let roots = from_build_model("app", "freeDebug", &[]);
+        let paths: Vec<&str> = roots.iter().map(|root| root.path.as_str()).collect();
+        for expected in [
+            "app/build/generated/source/kapt/freeDebug",
+            "app/build/generated/source/kaptKotlin/freeDebug",
+            "app/build/generated/source/buildConfig/freeDebug",
+            "app/build/generated/source/apt/freeDebug",
+            "app/build/generated/source/navigation-args/freeDebug",
+            "app/build/tmp/kotlin-classes/freeDebug",
+            "app/build/generated/kotlin",
+        ] {
+            assert!(paths.contains(&expected), "missing {expected}");
+        }
+        assert!(roots.iter().all(|root| root.generated));
+        let kapt = roots.iter().find(|root| root.kind == "kapt").unwrap();
+        assert_eq!(kapt.variant, variant("freeDebug"));
+    }
+
+    #[test]
+    fn build_model_merges_extra_dirs_and_dedupes() {
+        let extras = vec![
+            "app/src/main/kotlin".to_string(),
+            // Already produced by the model: must appear once.
+            "app/build/generated/source/kapt/debug".to_string(),
+            "README.md".to_string(),
+        ];
+        let roots = from_build_model("app", "debug", &extras);
+        assert_eq!(roots.iter().filter(|root| root.kind == "kapt").count(), 1);
+        let handwritten: Vec<&SourceRoot> =
+            roots.iter().filter(|root| !root.generated).collect();
+        assert_eq!(handwritten.len(), 1);
+        assert_eq!(handwritten[0].path, "app/src/main/kotlin");
+        // Unknown extras are dropped, exactly like parse().
+        assert!(roots.iter().all(|root| root.path != "README.md"));
+    }
+
+    #[test]
+    fn build_model_normalizes_module_dir_and_handles_empty_variant() {
+        let roots = from_build_model(r"app\module\", "debug", &[]);
+        assert!(roots
+            .iter()
+            .any(|root| root.path == "app\\module/build/generated/source/kapt/debug"));
+        assert!(roots.iter().all(|root| !root.path.contains("//")));
+
+        // Without a variant only the shared root is known.
+        let shared = from_build_model("app", "", &[]);
+        let paths: Vec<&str> = shared.iter().map(|root| root.path.as_str()).collect();
+        assert_eq!(paths, vec!["app/build/generated/kotlin"]);
+
+        // An empty module dir must not produce a leading separator.
+        let bare = from_build_model("", "debug", &[]);
+        assert!(bare
+            .iter()
+            .any(|root| root.path == "build/generated/source/kapt/debug"));
+    }
+
+    #[test]
+    fn unclassified_keeps_unknown_build_paths_only() {
+        let paths = vec![
+            "build/generated/source/ksp/debug".to_string(),
+            "src/main/kotlin".to_string(),
+            "app/build/generated/source/kapt/debug".to_string(),
+            "app/build/intermediates/classes".to_string(),
+            r"app\build\generated\source\ksp\release".to_string(),
+            "buildSCM/notes.txt".to_string(),
+        ];
+        assert_eq!(
+            unclassified(&paths),
+            vec![
+                "build/generated/source/ksp/debug".to_string(),
+                "app/build/intermediates/classes".to_string(),
+                r"app\build\generated\source\ksp\release".to_string(),
+            ]
+        );
+
+        // Everything the model produces is known by construction.
+        let model: Vec<String> = from_build_model("app", "debug", &[])
+            .into_iter()
+            .map(|root| root.path)
+            .collect();
+        assert!(unclassified(&model).is_empty());
+    }
+
+    #[test]
+    fn summary_with_unclassified_counts_three_groups() {
+        let roots = parse(&[
+            "src/main/kotlin".to_string(),
+            "src/debug/java".to_string(),
+            "src/main/res".to_string(),
+            "src/test/kotlin".to_string(),
+            "build/generated/source/kapt/debug".to_string(),
+            "build/generated/kotlin".to_string(),
+        ]);
+        let unknown = vec!["build/generated/source/ksp/debug".to_string()];
+        assert_eq!(
+            summary_with_unclassified(&roots, &unknown),
+            "4 handwritten, 2 generated, 1 unclassified"
+        );
+        assert_eq!(
+            summary_with_unclassified(&[], &[]),
+            "0 handwritten, 0 generated, 0 unclassified"
+        );
     }
 }

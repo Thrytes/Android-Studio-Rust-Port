@@ -100,6 +100,196 @@ pub fn java_names(kotlin: &str) -> Vec<String> {
     Vec::new()
 }
 
+/// The member name of a call shape: everything before the first `(`.
+fn member_name(member: &str) -> &str {
+    member
+        .trim()
+        .split('(')
+        .next()
+        .unwrap_or("")
+        .trim()
+}
+
+/// The text between the first `(` and the final `)`, trimmed.
+fn argument_list(call: &str) -> Option<&str> {
+    let open = call.find('(')?;
+    let rest = &call[open + 1..];
+    let inner = match rest.rfind(')') {
+        Some(close) => &rest[..close],
+        None => rest,
+    };
+    Some(inner.trim())
+}
+
+/// The stem of a numeric overload suffix (`foo2` -> `foo`), if there is one.
+fn numeric_stem(name: &str) -> Option<&str> {
+    let stem = name.trim_end_matches(|ch: char| ch.is_ascii_digit());
+    if !stem.is_empty() && stem.len() < name.len() {
+        Some(stem)
+    } else {
+        None
+    }
+}
+
+fn push_unique(values: &mut Vec<String>, value: String) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+/// Number of top-level arguments in a call shape.
+///
+/// Commas nested inside another call, a collection literal, a generic type
+/// (`Map<String, Integer>`) or a string literal do not separate arguments.
+/// A call without parentheses or with an empty argument list has zero
+/// parameters, and a trailing comma does not add one.
+pub fn param_count(call: &str) -> usize {
+    let Some(open) = call.find('(') else {
+        return 0;
+    };
+
+    let mut depth = 0usize;
+    let mut angle = 0usize;
+    let mut count = 0usize;
+    let mut segment = false;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut prev = '\0';
+
+    for ch in call[open + 1..].chars() {
+        if let Some(open_quote) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == open_quote {
+                quote = None;
+            }
+            segment = true;
+            prev = ch;
+            continue;
+        }
+
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                segment = true;
+            }
+            ')' if depth == 0 => break,
+            '(' | '[' | '{' => {
+                depth += 1;
+                segment = true;
+            }
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                segment = true;
+            }
+            // A `<` directly after a name opens a generic argument list; a
+            // bare comparison (`a < b`) is left alone and its commas count.
+            '<' if prev.is_alphanumeric() || prev == '_' => {
+                angle += 1;
+                segment = true;
+            }
+            '>' if angle > 0 => {
+                angle -= 1;
+                segment = true;
+            }
+            ',' if depth == 0 && angle == 0 => {
+                if segment {
+                    count += 1;
+                }
+                segment = false;
+            }
+            c if !c.is_whitespace() => segment = true,
+            _ => {}
+        }
+        prev = ch;
+    }
+
+    if segment {
+        count += 1;
+    }
+    count
+}
+
+/// Whether two call shapes name the same member with the same arity.
+///
+/// This is the cheap overload test: `getFoo(int)` and `getFoo(String)` have
+/// the same shape, while `getFoo(int)` and `getFoo(int, int)` do not.
+pub fn same_shape(a: &str, b: &str) -> bool {
+    member_name(a) == member_name(b) && param_count(a) == param_count(b)
+}
+
+/// Kotlin names an overloaded Java call may be exposed as, best first.
+///
+/// The property name from [`kotlin_name`] comes first (`getFoo(int)` ->
+/// `foo`). A call with arguments also offers the typed call shape
+/// (`foo(int)`) so an overload can be matched by its signature text. Names
+/// that follow the numeric overload convention (`getFoo2`) finally offer the
+/// shared stem (`foo`), because all overloads may live under one property.
+/// A non-accessor keeps its Java name, so ordinary overloaded methods still
+/// navigate.
+pub fn kotlin_candidates(java_member: &str) -> Vec<String> {
+    let name = member_name(java_member);
+    if name.is_empty() {
+        return Vec::new();
+    }
+
+    let base = kotlin_name(name).unwrap_or_else(|| name.to_string());
+    let mut out = vec![base.clone()];
+
+    if let Some(args) = argument_list(java_member) {
+        if !args.is_empty() {
+            push_unique(&mut out, format!("{base}({args})"));
+        }
+    }
+
+    if let Some(stem) = numeric_stem(&base) {
+        push_unique(&mut out, stem.to_string());
+    }
+
+    out
+}
+
+/// Pick the Kotlin declaration behind a Java call from an overload set.
+///
+/// `kotlin_decls` holds `(name, parameter count, line)` entries. Candidates
+/// come from [`kotlin_candidates`], and the first candidate with a matching
+/// parameter count wins, so `getFoo(int)` lands on the one-argument `foo`
+/// rather than the zero-argument property. Only when nothing matches by
+/// arity is a unique candidate-named declaration accepted (a Kotlin property
+/// has no parameter of its own even when a Java setter passes one). Ambiguous
+/// leftovers resolve to `None` instead of guessing.
+pub fn match_overload<'a>(
+    kotlin_decls: &'a [(String, usize, usize)],
+    java_call: &str,
+) -> Option<&'a (String, usize, usize)> {
+    let candidates = kotlin_candidates(java_call);
+    if candidates.is_empty() {
+        return None;
+    }
+    let wanted = param_count(java_call);
+
+    for candidate in &candidates {
+        if let Some(decl) = kotlin_decls
+            .iter()
+            .find(|(name, params, _)| name == candidate && *params == wanted)
+        {
+            return Some(decl);
+        }
+    }
+
+    let mut named = kotlin_decls
+        .iter()
+        .filter(|(name, _, _)| candidates.iter().any(|candidate| candidate == name));
+    let only = named.next()?;
+    if named.next().is_none() {
+        Some(only)
+    } else {
+        None
+    }
+}
+
 /// A declaration found by the caller's lookup: what it is called, where it
 /// lives and on which 1-based line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,5 +438,100 @@ mod tests {
         assert_eq!(source_language("Foo.xml"), None);
         assert_eq!(source_language("Foo"), None);
         assert_eq!(source_language(""), None);
+    }
+
+    fn overloads() -> Vec<(String, usize, usize)> {
+        vec![
+            ("foo".to_string(), 0, 10),
+            ("foo".to_string(), 1, 20),
+            ("bar".to_string(), 2, 30),
+        ]
+    }
+
+    #[test]
+    fn param_count_counts_top_level_arguments() {
+        assert_eq!(param_count("foo"), 0);
+        assert_eq!(param_count(""), 0);
+        assert_eq!(param_count("foo()"), 0);
+        assert_eq!(param_count("foo(a)"), 1);
+        assert_eq!(param_count("foo(a, b)"), 2);
+        assert_eq!(param_count("foo(a, inner(b, c))"), 2);
+        assert_eq!(param_count("foo(Map<String, Integer> m, int x)"), 2);
+        assert_eq!(param_count("foo(\"a,b\")"), 1);
+        assert_eq!(param_count("foo(a,)"), 1);
+        assert_eq!(param_count("foo(a, b,)"), 2);
+    }
+
+    #[test]
+    fn same_shape_compares_name_and_arity() {
+        assert!(same_shape("getFoo(int)", "getFoo(String)"));
+        assert!(same_shape("getFoo", "getFoo()"));
+        assert!(!same_shape("getFoo(int)", "getFoo()"));
+        assert!(!same_shape("getFoo(int)", "getBar(int)"));
+        assert!(!same_shape("getFoo(int)", "getFoo(int, int)"));
+    }
+
+    #[test]
+    fn kotlin_candidates_start_with_the_property_name() {
+        let candidates = kotlin_candidates("getFoo(int)");
+        assert_eq!(candidates.first(), Some(&"foo".to_string()));
+        assert!(candidates.contains(&"foo(int)".to_string()));
+        assert!(kotlin_candidates("setFoo(x)").contains(&"foo".to_string()));
+        assert!(kotlin_candidates("").is_empty());
+    }
+
+    #[test]
+    fn numeric_overload_suffix_offers_the_shared_stem() {
+        let candidates = kotlin_candidates("getFoo2(int)");
+        assert_eq!(
+            candidates,
+            vec![
+                "foo2".to_string(),
+                "foo2(int)".to_string(),
+                "foo".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn match_overload_prefers_the_arity_match() {
+        let decls = overloads();
+        assert_eq!(
+            match_overload(&decls, "getFoo()"),
+            Some(&("foo".to_string(), 0, 10))
+        );
+        assert_eq!(
+            match_overload(&decls, "getFoo(int)"),
+            Some(&("foo".to_string(), 1, 20))
+        );
+        assert_eq!(
+            match_overload(&decls, "getBar(a, b)"),
+            Some(&("bar".to_string(), 2, 30))
+        );
+    }
+
+    #[test]
+    fn match_overload_refuses_ambiguous_arity_misses() {
+        let decls = vec![("foo".to_string(), 0, 1), ("foo".to_string(), 2, 2)];
+        assert_eq!(match_overload(&decls, "getFoo(int)"), None);
+    }
+
+    #[test]
+    fn match_overload_accepts_a_unique_name_when_arity_differs() {
+        // A Kotlin property has no parameter even though the Java setter has one.
+        let decls = vec![("foo".to_string(), 0, 7)];
+        assert_eq!(
+            match_overload(&decls, "setFoo(value)"),
+            Some(&("foo".to_string(), 0, 7))
+        );
+    }
+
+    #[test]
+    fn match_overload_follows_numeric_suffix_to_the_stem() {
+        let decls = vec![("foo".to_string(), 1, 42)];
+        assert_eq!(
+            match_overload(&decls, "getFoo2(int)"),
+            Some(&("foo".to_string(), 1, 42))
+        );
     }
 }

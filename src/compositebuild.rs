@@ -122,6 +122,127 @@ pub fn import_summary(builds: &[IncludedBuild]) -> String {
         .join("\n")
 }
 
+/// One module variant published by an included build.
+///
+/// A composite build can publish several modules in several variants
+/// (`debug`, `release`), and those names live in the included build's own
+/// model, not in `settings.gradle`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncludedVariant {
+    /// Gradle name of the included build.
+    pub build: String,
+    /// Module path inside that build, as the build model writes it.
+    pub module: String,
+    /// Build variant that publishes the module.
+    pub variant: String,
+}
+
+/// Join included builds from settings with the variants their models publish.
+///
+/// `build_models` pairs each included build path with its `(module, variant)`
+/// entries. Only builds declared by `includeBuild` are kept, settings order
+/// decides the result order, and a build without a model entry contributes
+/// nothing. Paths are compared after separator and `.`/`..` normalization, so
+/// `..\\shared` in a model still matches `../shared` in settings.
+pub fn parse_include_build(
+    settings: &str,
+    build_models: &[(String, Vec<(String, String)>)],
+) -> Vec<IncludedVariant> {
+    let mut variants = Vec::new();
+    for build in parse_settings(settings) {
+        let key = normalize_path(".", &build.path);
+        let Some((_, models)) = build_models
+            .iter()
+            .find(|(path, _)| normalize_path(".", path) == key)
+        else {
+            continue;
+        };
+        for (module, variant) in models {
+            variants.push(IncludedVariant {
+                build: build.name.clone(),
+                module: module.clone(),
+                variant: variant.clone(),
+            });
+        }
+    }
+    variants
+}
+
+/// Included variant that provides a module path.
+///
+/// `:shared:core` resolves to the `shared` build even when the model only
+/// names the module `core`, because module paths are matched by trailing
+/// segments. When several builds publish the same module name, the build
+/// named by the first segment wins, then the longest matching suffix.
+pub fn map_module<'a>(
+    variants: &'a [IncludedVariant],
+    module: &str,
+) -> Option<&'a IncludedVariant> {
+    let requested = module_segments(module);
+    let last = *requested.last()?;
+    let mut best: Option<((bool, usize), &IncludedVariant)> = None;
+    for variant in variants {
+        let provided = module_segments(&variant.module);
+        if provided.last().copied() != Some(last) {
+            continue;
+        }
+        let named_build = requested.len() > 1 && requested[0] == variant.build;
+        let suffix = provided.len() <= requested.len()
+            && requested[requested.len() - provided.len()..] == provided[..];
+        let score = (named_build, if suffix { provided.len() } else { 0 });
+        if best.map_or(true, |(top, _)| score > top) {
+            best = Some((score, variant));
+        }
+    }
+    best.map(|(_, variant)| variant)
+}
+
+/// Gradle module path for a dependency published by an included build.
+///
+/// `com.lib:core` becomes `:shared:core` when `shared` publishes a module
+/// whose last segment is `core`; the group is dropped because composite
+/// substitution replaces the whole coordinate. Returns `None` when no
+/// included variant publishes the artifact.
+pub fn substitute_dependency(dep: &str, variants: &[IncludedVariant]) -> Option<String> {
+    let artifact = dep.rsplit(':').next()?.trim();
+    if artifact.is_empty() {
+        return None;
+    }
+    let variant = variants
+        .iter()
+        .find(|variant| module_segments(&variant.module).last().copied() == Some(artifact))?;
+    let mut path = format!(":{}", variant.build);
+    for segment in module_segments(&variant.module) {
+        if path == format!(":{}", variant.build) && segment == variant.build {
+            // The model may already spell the module with its build prefix.
+            continue;
+        }
+        path.push(':');
+        path.push_str(segment);
+    }
+    Some(path)
+}
+
+/// `3 included variant(s) in 2 build(s)` for variant and build counts.
+pub fn summary(variants: &[IncludedVariant]) -> String {
+    let mut builds: Vec<&str> = Vec::new();
+    for variant in variants {
+        if !builds.contains(&variant.build.as_str()) {
+            builds.push(&variant.build);
+        }
+    }
+    format!(
+        "{} included variant(s) in {} build(s)",
+        variants.len(),
+        builds.len()
+    )
+}
+
+/// Non-empty segments of a Gradle module path, without separators.
+fn module_segments(module: &str) -> Vec<&str> {
+    module.split(':').filter(|segment| !segment.is_empty()).collect()
+}
+
 /// Identifier character, used for word boundaries around Gradle keywords.
 fn is_ident(current: char) -> bool {
     current.is_alphanumeric() || current == '_'
@@ -455,5 +576,99 @@ mod tests {
         assert_eq!(builds[1].path, "tools/plugin");
         assert_eq!(builds[1].name, "plugin");
         assert_eq!(builds[1].line, 2);
+    }
+
+    fn variant(build: &str, module: &str, variant: &str) -> IncludedVariant {
+        IncludedVariant {
+            build: build.to_string(),
+            module: module.to_string(),
+            variant: variant.to_string(),
+        }
+    }
+
+    #[test]
+    fn parse_include_build_collects_variants_from_models() {
+        let settings = concat!(
+            "includeBuild(\"../shared\") {\n",
+            "    name = \"shared-lib\"\n",
+            "}\n",
+            "includeBuild(\"tools/plugin\")\n",
+        );
+        let models = vec![
+            (
+                "../shared".to_string(),
+                vec![
+                    (":core".to_string(), "debug".to_string()),
+                    (":ui".to_string(), "release".to_string()),
+                ],
+            ),
+            (
+                "tools\\plugin".to_string(),
+                vec![(":plugin".to_string(), "debug".to_string())],
+            ),
+            (
+                "not-included".to_string(),
+                vec![(":ignored".to_string(), "debug".to_string())],
+            ),
+        ];
+        let variants = parse_include_build(settings, &models);
+        assert_eq!(variants.len(), 3);
+        assert_eq!(variants[0].build, "shared-lib");
+        assert_eq!(variants[0].module, ":core");
+        assert_eq!(variants[0].variant, "debug");
+        assert_eq!(variants[1].module, ":ui");
+        assert_eq!(variants[1].variant, "release");
+        assert_eq!(variants[2].build, "plugin");
+        assert!(parse_include_build("", &models).is_empty());
+    }
+
+    #[test]
+    fn map_module_prefers_named_build_then_suffix() {
+        let variants = vec![
+            variant("other", ":core", "release"),
+            variant("shared", ":feature:core", "debug"),
+        ];
+        assert_eq!(map_module(&variants, ":shared:core").unwrap().build, "shared");
+        assert_eq!(map_module(&variants, ":core").unwrap().build, "other");
+        assert_eq!(
+            map_module(&variants, ":feature:core").unwrap().build,
+            "shared"
+        );
+        assert!(map_module(&variants, ":missing").is_none());
+        assert!(map_module(&[], ":core").is_none());
+    }
+
+    #[test]
+    fn substitute_dependency_uses_published_module() {
+        let variants = vec![
+            variant("shared", ":core", "debug"),
+            variant("shared", ":feature:login", "release"),
+            variant("shared", ":shared:util", "debug"),
+        ];
+        assert_eq!(
+            substitute_dependency("com.lib:core", &variants).as_deref(),
+            Some(":shared:core")
+        );
+        assert_eq!(
+            substitute_dependency("com.lib:login", &variants).as_deref(),
+            Some(":shared:feature:login")
+        );
+        assert_eq!(
+            substitute_dependency("com.lib:util", &variants).as_deref(),
+            Some(":shared:util")
+        );
+        assert_eq!(substitute_dependency("com.lib:missing", &variants), None);
+        assert_eq!(substitute_dependency("", &variants), None);
+    }
+
+    #[test]
+    fn summary_counts_variants_and_distinct_builds() {
+        let variants = vec![
+            variant("shared", ":core", "debug"),
+            variant("shared", ":ui", "release"),
+            variant("plugin", ":plugin", "debug"),
+        ];
+        assert_eq!(summary(&variants), "3 included variant(s) in 2 build(s)");
+        assert_eq!(summary(&[]), "0 included variant(s) in 0 build(s)");
     }
 }

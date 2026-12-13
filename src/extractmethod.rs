@@ -75,6 +75,170 @@ pub fn apply(text: &str, start: usize, end: usize, name: &str) -> Option<String>
     Some(out)
 }
 
+/// Identifiers read by the selection that are declared outside it.
+///
+/// `declared` is the visible symbol table at the selection: name and type.
+/// The result keeps first-use order and pairs each capture with its declared
+/// type. Member access captures the receiver (`person.name` -> `person`),
+/// named arguments are not reads (`f(x = 1)`), and names the selection itself
+/// declares stay local to the generated method.
+pub fn captured_inputs(selection: &str, declared: &[(String, String)]) -> Vec<(String, String)> {
+    let chars: Vec<char> = selection.chars().collect();
+    let mask = code_mask(&chars);
+    let mut captured: Vec<(String, String)> = Vec::new();
+    for (offset, ident) in identifiers(&chars, &mask, 0, chars.len()) {
+        if is_keyword(&ident) || captured.iter().any(|(name, _)| name == &ident) {
+            continue;
+        }
+        match previous_non_space(&chars, offset) {
+            // Member access and labels name something else, not a capture.
+            Some('.') | Some('@') => continue,
+            Some('(') | Some(',') if is_named_argument(&chars, offset + ident.chars().count()) => {
+                continue;
+            }
+            _ => {}
+        }
+        if declared_inside_selection(&chars, &mask, 0, chars.len(), &ident) {
+            continue;
+        }
+        if let Some((_, ty)) = declared.iter().find(|(name, _)| name == &ident) {
+            captured.push((ident, ty.clone()));
+        }
+    }
+    captured
+}
+
+/// Values the selection hands back, in source order.
+///
+/// Every `return expr` / `return@label expr` is collected, plus the trailing
+/// expression when the selection ends in one. The generated method returns
+/// these; an empty result means the selection yields `Unit`.
+pub fn returned_values(selection: &str) -> Vec<String> {
+    let chars: Vec<char> = selection.chars().collect();
+    let mask = code_mask(&chars);
+    let mut values = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if !mask[i] || !is_ident_start(chars[i]) {
+            i += 1;
+            continue;
+        }
+        let begin = i;
+        while i < chars.len() && mask[i] && is_ident_part(chars[i]) {
+            i += 1;
+        }
+        if !chars[begin..i].iter().copied().eq("return".chars()) {
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        // `return@label` returns from the label; the value follows it.
+        if chars.get(j) == Some(&'@') {
+            j += 1;
+            while j < chars.len() && is_ident_part(chars[j]) {
+                j += 1;
+            }
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+        }
+        let mut end = j;
+        while end < chars.len() && chars[end] != '\n' {
+            end += 1;
+        }
+        let line: String = chars[j..end].iter().collect();
+        let expr = strip_line_comment(&line);
+        let expr = expr.trim().trim_end_matches(';').trim();
+        if !expr.is_empty() {
+            values.push(expr.to_string());
+        }
+        i = end;
+    }
+    if let Some(expr) = trailing_expression(selection) {
+        let expr = strip_line_comment(&expr);
+        let expr = expr.trim();
+        if !expr.is_empty() {
+            values.push(expr.to_string());
+        }
+    }
+    values
+}
+
+/// Whether the selection leaves the method early.
+///
+/// True for `return`, `break` or `continue` in code (not in strings or
+/// comments). Such a selection cannot be expressed as one returned value: the
+/// method would need an early-exit-aware return type, so the caller must keep
+/// the control flow (`apply_checked` refuses it).
+pub fn early_exits(selection: &str) -> bool {
+    let chars: Vec<char> = selection.chars().collect();
+    let mask = code_mask(&chars);
+    identifiers(&chars, &mask, 0, chars.len())
+        .iter()
+        .any(|(_, ident)| matches!(ident.as_str(), "return" | "break" | "continue"))
+}
+
+/// Whether the pieces form a syntactically plausible method.
+///
+/// Requires a non-blank body and balanced, correctly nested `()`, `{}` and
+/// `[]` in `header` + `body`, ignoring strings and comments. This is a shape
+/// check, not a parser: it cannot prove the Kotlin type-checks.
+pub fn compilable(header: &str, body: &str) -> bool {
+    if body.trim().is_empty() {
+        return false;
+    }
+    let text = format!("{header}\n{body}");
+    let chars: Vec<char> = text.chars().collect();
+    let mask = code_mask(&chars);
+    let mut stack: Vec<char> = Vec::new();
+    for (i, &ch) in chars.iter().enumerate() {
+        if !mask[i] {
+            continue;
+        }
+        match ch {
+            '(' | '{' | '[' => stack.push(ch),
+            ')' | '}' | ']' => {
+                let opener = match ch {
+                    ')' => '(',
+                    '}' => '{',
+                    _ => '[',
+                };
+                if stack.pop() != Some(opener) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    stack.is_empty()
+}
+
+/// Rewrite like [`apply`], but refuse selections the generated method cannot
+/// faithfully return from.
+///
+/// Fails when the selection is empty or contains an early exit
+/// (`return`/`break`/`continue`): the caller must keep that control flow.
+/// Also fails when the selection is not a block inside a function body.
+pub fn apply_checked(text: &str, start: usize, end: usize, name: &str) -> Result<String, String> {
+    let chars: Vec<char> = text.chars().collect();
+    let start = start.min(chars.len());
+    let end = end.min(chars.len());
+    if start >= end {
+        return Err("empty selection".to_string());
+    }
+    let selection: String = chars[start..end].iter().collect();
+    if early_exits(&selection) {
+        return Err(
+            "selection contains return/break/continue; the caller must keep the control flow"
+                .to_string(),
+        );
+    }
+    apply(text, start, end, name)
+        .ok_or_else(|| "selection is not a block inside a function body".to_string())
+}
+
 /// Everything the two public entry points need, computed once.
 struct Plan {
     chars: Vec<char>,
@@ -504,6 +668,36 @@ fn trailing_expression(text: &str) -> Option<String> {
     Some(last.to_string())
 }
 
+/// Cut a `//` comment from one line, keeping `//` inside string literals.
+fn strip_line_comment(line: &str) -> String {
+    let mut out = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(q) = quote {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                out.push(ch);
+            }
+            '/' if chars.peek() == Some(&'/') => break,
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// First identifier-like word of `line`.
 fn first_word(line: &str) -> String {
     let mut chars = line.chars().peekable();
@@ -762,6 +956,23 @@ fn previous_non_space(chars: &[char], offset: usize) -> Option<char> {
     None
 }
 
+/// Whether `=` after an identifier is a named argument (`f(x = 1)`) rather
+/// than a comparison (`x == 1`) or an arrow (`x => 1`).
+fn is_named_argument(chars: &[char], after: usize) -> bool {
+    let mut i = after.min(chars.len());
+    while i < chars.len() && chars[i].is_whitespace() {
+        i += 1;
+    }
+    if chars.get(i) != Some(&'=') {
+        return false;
+    }
+    i += 1;
+    while i < chars.len() && chars[i].is_whitespace() {
+        i += 1;
+    }
+    !matches!(chars.get(i), Some('=') | Some('>'))
+}
+
 fn is_keyword(word: &str) -> bool {
     matches!(
         word,
@@ -964,5 +1175,115 @@ mod tests {
         let (start, end) = select(text, "println(\"x = y\")");
         let extraction = extract(text, start, end, "show").expect("extract");
         assert!(extraction.inputs.is_empty());
+    }
+
+    fn declared(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(name, ty)| (name.to_string(), ty.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn captured_inputs_read_from_the_declared_table() {
+        let table = declared(&[("x", "Int"), ("name", "String"), ("person", "Person")]);
+        assert_eq!(
+            captured_inputs("val y = x + 2", &table),
+            [("x".to_string(), "Int".to_string())]
+        );
+        assert_eq!(
+            captured_inputs("println(person.name)", &table),
+            [("person".to_string(), "Person".to_string())]
+        );
+    }
+
+    #[test]
+    fn captured_inputs_keep_first_use_order_and_drop_duplicates() {
+        let table = declared(&[("a", "Int"), ("b", "Int")]);
+        assert_eq!(
+            captured_inputs("println(b + a + b)", &table),
+            [
+                ("b".to_string(), "Int".to_string()),
+                ("a".to_string(), "Int".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn captured_inputs_skip_locals_named_arguments_and_unknown_names() {
+        let table = declared(&[("x", "Int"), ("other", "Int")]);
+        assert!(captured_inputs("val x = 1\nprintln(x)", &table).is_empty());
+        assert!(captured_inputs("f(x = 1)", &table).is_empty());
+        // `x == 1` still reads x.
+        assert_eq!(
+            captured_inputs("if (x == 1) println(x)", &table),
+            [("x".to_string(), "Int".to_string())]
+        );
+        assert!(captured_inputs("println(missing)", &table).is_empty());
+    }
+
+    #[test]
+    fn returned_values_collect_returns_and_the_trailing_expression() {
+        assert_eq!(returned_values("val x = 1\nreturn x + 1"), ["x + 1"]);
+        assert_eq!(
+            returned_values("if (ok) return early\ncompute()"),
+            ["early", "compute()"]
+        );
+        assert_eq!(returned_values("println(\"hi\")"), ["println(\"hi\")"]);
+        assert!(returned_values("val x = 1").is_empty());
+        assert!(returned_values("return").is_empty());
+    }
+
+    #[test]
+    fn returned_values_keep_strings_and_labels_intact() {
+        assert_eq!(returned_values("return \"a // b\""), ["\"a // b\""]);
+        assert_eq!(returned_values("return@forEach item"), ["item"]);
+        assert_eq!(returned_values("return x // done"), ["x"]);
+    }
+
+    #[test]
+    fn early_exits_only_look_at_code() {
+        assert!(early_exits("if (x) return 1"));
+        assert!(early_exits("loop { break }"));
+        assert!(early_exits("if (skip) continue"));
+        assert!(!early_exits("val x = 1"));
+        assert!(!early_exits("println(\"return\")"));
+        assert!(!early_exits("// break out\nval x = 1"));
+    }
+
+    #[test]
+    fn compilable_needs_a_body_and_balanced_delimiters() {
+        assert!(compilable("private fun f(x: Any): Any", "val y = x + 1"));
+        assert!(compilable(
+            "private fun f(x: Any): Any",
+            "if (x > 1) { println(x) }"
+        ));
+        assert!(compilable("private fun f(): Any", "println(\"{\")"));
+        assert!(!compilable("private fun f(): Any", ""));
+        assert!(!compilable("private fun f(): Any", "   \n"));
+        assert!(!compilable("private fun f(): Any", "if (x > 1) {"));
+        assert!(!compilable("private fun f(x: Any", "println(x)"));
+        assert!(!compilable("private fun f(): Any", "} {"));
+        assert!(!compilable("private fun f(): Any", "if (x] { }"));
+    }
+
+    #[test]
+    fn apply_checked_rewrites_plain_selections() {
+        let text = "fun main() {\n    val x = 1\n    val y = x + 2\n}\n";
+        let (start, end) = select(text, "val y = x + 2");
+        let rewritten = apply_checked(text, start, end, "compute").expect("checked apply");
+        assert_eq!(
+            rewritten,
+            apply(text, start, end, "compute").expect("apply")
+        );
+    }
+
+    #[test]
+    fn apply_checked_rejects_early_exits_and_empty_selections() {
+        let text = "fun main() {\n    if (x) return 1\n}\n";
+        let (start, end) = select(text, "if (x) return 1");
+        assert!(apply_checked(text, start, end, "guard").is_err());
+        assert!(apply_checked(text, start, start, "nothing").is_err());
+        assert!(apply_checked("val x = 1", 0, 5, "outside").is_err());
     }
 }

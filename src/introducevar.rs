@@ -120,6 +120,82 @@ pub fn name_at(text: &str, offset: usize) -> Option<String> {
     }
 }
 
+/// How many standalone occurrences of `expression` appear in `text`.
+pub fn repeated_calls(text: &str, expression: &str) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    let needle: Vec<char> = expression.trim().chars().collect();
+    let mut count = 0;
+    let mut cursor = 0;
+    while let Some(index) = find_occurrence(&chars, &needle, cursor) {
+        count += 1;
+        cursor = index + needle.len();
+    }
+    count
+}
+
+/// Whether character offset `offset` sits inside a braced `if`, `else` or
+/// `when` body. The region starts after the opening brace and ends with its
+/// matching close; a nested block inside it still counts as the branch.
+pub fn inside_branch(text: &str, offset: usize) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    open_blocks(&chars, offset)
+        .iter()
+        .any(|block| block.branch)
+}
+
+/// Whether `start..end` stays inside one block, so the introduced variable can
+/// be declared in the narrowest enclosing block and serve every occurrence.
+/// An expression that spans an `if` and an `else` body (or any two sibling
+/// blocks) is refused.
+pub fn scope_ok(text: &str, start: usize, end: usize) -> Result<(), String> {
+    let chars: Vec<char> = text.chars().collect();
+    let start = start.min(chars.len());
+    let end = end.min(chars.len());
+    if start >= end {
+        return Err("selection is empty".to_string());
+    }
+    let first = open_blocks(&chars, start);
+    let last = open_blocks(&chars, end - 1);
+    let same_block = match (first.last(), last.last()) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.at == b.at,
+        _ => false,
+    };
+    if !same_block {
+        return Err("expression spans two blocks; introduce it inside one branch".to_string());
+    }
+    Ok(())
+}
+
+/// Whether evaluating `expression` once cannot change behaviour. A call,
+/// including a trailing-lambda call, is unsafe: a repeated call must run
+/// exactly as many times as it did before.
+pub fn evaluation_order_safe(expression: &str) -> bool {
+    !calls_something(expression)
+}
+
+/// Rewrite `text` with one `val name = expression` declaration, or explain
+/// why the introduction is unsafe.
+pub fn plan(text: &str, start: usize, end: usize, name: &str) -> Result<String, String> {
+    scope_ok(text, start, end)?;
+    let chars: Vec<char> = text.chars().collect();
+    let start = start.min(chars.len());
+    let end = end.min(chars.len());
+    let selection: String = chars[start..end].iter().collect();
+    let expression = selection.trim();
+    if expression.is_empty() {
+        return Err("selection is empty".to_string());
+    }
+    if !evaluation_order_safe(expression) {
+        return Err(format!(
+            "`{expression}` calls something; extracting it would change how often it runs"
+        ));
+    }
+    introduce(text, start, end, name)
+        .map(|introduction| introduction.text)
+        .ok_or_else(|| format!("`{expression}` cannot be introduced on one statement"))
+}
+
 /// Whether `expression` can have a side effect or read an assignment.
 fn has_side_effects(expression: &str) -> bool {
     if expression.contains("++") || expression.contains("--") || expression.contains('=') {
@@ -145,6 +221,183 @@ fn is_identifier(text: &str) -> bool {
 /// Whether `ch` can appear inside an identifier.
 fn is_ident_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
+}
+
+/// One open brace block.
+#[derive(Debug, Clone, Copy)]
+struct OpenBlock {
+    /// Character offset of the opening brace, identifying the block.
+    at: usize,
+    /// Whether a branch keyword (`if`, `else`, `when`) precedes the brace.
+    branch: bool,
+}
+
+/// Open brace blocks at `offset`, outermost first. Braces inside strings,
+/// character literals and comments do not count. A brace is a branch body
+/// when an `if`, `else` or `when` keyword was seen since the previous brace.
+fn open_blocks(chars: &[char], offset: usize) -> Vec<OpenBlock> {
+    let mut stack: Vec<OpenBlock> = Vec::new();
+    let mut pending_branch = false;
+    let limit = offset.min(chars.len());
+    let mut index = 0;
+    while index < limit {
+        if chars[index] == '/' && index + 1 < limit && chars[index + 1] == '/' {
+            index += 2;
+            while index < limit && chars[index] != '\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if chars[index] == '/' && index + 1 < limit && chars[index + 1] == '*' {
+            index += 2;
+            let mut depth = 1;
+            while index < limit && depth > 0 {
+                if chars[index] == '/' && index + 1 < limit && chars[index + 1] == '*' {
+                    depth += 1;
+                    index += 2;
+                } else if chars[index] == '*' && index + 1 < limit && chars[index + 1] == '/' {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        if let Some(next) = skip_literal(chars, index) {
+            index = next;
+            continue;
+        }
+        match chars[index] {
+            '{' => {
+                stack.push(OpenBlock {
+                    at: index,
+                    branch: pending_branch,
+                });
+                pending_branch = false;
+            }
+            '}' => {
+                stack.pop();
+                pending_branch = false;
+            }
+            ch if ch.is_alphabetic() || ch == '_' => {
+                let start = index;
+                while index < limit && is_ident_char(chars[index]) {
+                    index += 1;
+                }
+                let word: String = chars[start..index].iter().collect();
+                if word == "if" || word == "else" || word == "when" {
+                    pending_branch = true;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    stack
+}
+
+/// Index just past the string or character literal starting at `index`, or
+/// `None` when `chars[index]` does not start one. Kotlin raw strings (`"""`)
+/// and escapes are handled; an unterminated literal runs to the end.
+fn skip_literal(chars: &[char], index: usize) -> Option<usize> {
+    match chars[index] {
+        '"' => {
+            if index + 2 < chars.len() && chars[index + 1] == '"' && chars[index + 2] == '"' {
+                let mut end = index + 3;
+                while end + 2 < chars.len() {
+                    if chars[end] == '"' && chars[end + 1] == '"' && chars[end + 2] == '"' {
+                        return Some(end + 3);
+                    }
+                    end += 1;
+                }
+                Some(chars.len())
+            } else {
+                let mut end = index + 1;
+                while end < chars.len() {
+                    if chars[end] == '\\' {
+                        end += 2;
+                    } else if chars[end] == '"' {
+                        return Some(end + 1);
+                    } else {
+                        end += 1;
+                    }
+                }
+                Some(chars.len())
+            }
+        }
+        '\'' => {
+            let mut end = index + 1;
+            while end < chars.len() {
+                if chars[end] == '\\' {
+                    end += 2;
+                } else if chars[end] == '\'' {
+                    return Some(end + 1);
+                } else {
+                    end += 1;
+                }
+            }
+            Some(chars.len())
+        }
+        _ => None,
+    }
+}
+
+/// Whether `expression` contains a call: an identifier (or a closing `)`/`]`)
+/// immediately followed by `(`, or an identifier followed by a lambda brace.
+fn calls_something(expression: &str) -> bool {
+    let chars: Vec<char> = expression.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        if let Some(next) = skip_literal(&chars, index) {
+            index = next;
+            continue;
+        }
+        let ch = chars[index];
+        if ch == '(' || ch == '{' {
+            let mut back = index;
+            while back > 0 && chars[back - 1].is_whitespace() {
+                back -= 1;
+            }
+            if back > 0 {
+                let previous = chars[back - 1];
+                if ch == '(' && (previous == ')' || previous == ']') {
+                    return true;
+                }
+                if is_ident_char(previous) {
+                    let mut word_start = back - 1;
+                    while word_start > 0 && is_ident_char(chars[word_start - 1]) {
+                        word_start -= 1;
+                    }
+                    let word: String = chars[word_start..back].iter().collect();
+                    if !is_control_keyword(&word) {
+                        return true;
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Keyword that is followed by `(` or `{` without being a call.
+fn is_control_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "if" | "else"
+            | "when"
+            | "while"
+            | "for"
+            | "return"
+            | "is"
+            | "as"
+            | "in"
+            | "try"
+            | "catch"
+            | "finally"
+    )
 }
 
 /// Replace standalone occurrences of `needle` in `line` with `replacement`.
@@ -312,5 +565,85 @@ mod tests {
         let intro = introduce(text, start, end, "c").expect("introduction should succeed");
         assert_eq!(intro.replaced, 1);
         assert_eq!(intro.text, "val c = count\nval x = c + counter");
+    }
+
+    #[test]
+    fn repeated_calls_counts_standalone_occurrences() {
+        let text = "val x = price * count + price * count\nval y = price";
+        assert_eq!(repeated_calls(text, "price * count"), 2);
+        assert_eq!(repeated_calls(text, "price"), 3);
+        assert_eq!(repeated_calls(text, "counter"), 0);
+        assert_eq!(repeated_calls(text, ""), 0);
+    }
+
+    #[test]
+    fn inside_branch_detects_if_else_and_when_bodies() {
+        let text = "fun f() {\n    if (cond) {\n        alpha\n    } else {\n        beta\n    }\n    when (mode) {\n        1 -> {\n            gamma\n        }\n    }\n    delta\n}";
+        assert!(!inside_branch(text, span(text, "cond").0));
+        assert!(inside_branch(text, span(text, "alpha").0));
+        assert!(inside_branch(text, span(text, "beta").0));
+        assert!(inside_branch(text, span(text, "gamma").0));
+        assert!(!inside_branch(text, span(text, "delta").0));
+    }
+
+    #[test]
+    fn inside_branch_ignores_braces_in_strings() {
+        let text = "if (x) {\n    val s = \"}\"\n    alpha\n}";
+        assert!(inside_branch(text, span(text, "alpha").0));
+    }
+
+    #[test]
+    fn scope_ok_accepts_one_branch_and_rejects_two() {
+        let text = "if (c) {\n    a + a\n} else {\n    b\n}";
+        let (start, end) = span(text, "a + a");
+        assert_eq!(scope_ok(text, start, end), Ok(()));
+
+        let branches = "if (c) {\n    left\n} else {\n    right\n}";
+        let start = span(branches, "left").0;
+        let end = span(branches, "right").1;
+        assert!(scope_ok(branches, start, end).is_err());
+        assert!(scope_ok("val x = 1", 4, 4).is_err());
+    }
+
+    #[test]
+    fn evaluation_order_is_unsafe_for_calls() {
+        assert!(!evaluation_order_safe("compute(a)"));
+        assert!(!evaluation_order_safe("compute (a)"));
+        assert!(!evaluation_order_safe("items.map { it }"));
+        assert!(evaluation_order_safe("price * count"));
+        assert!(evaluation_order_safe("(a + b) * c"));
+        assert!(evaluation_order_safe("obj.value"));
+        assert!(evaluation_order_safe("\"call(\""));
+        assert!(evaluation_order_safe("if (a) b else c"));
+    }
+
+    #[test]
+    fn plan_rewrites_a_pure_repeated_expression_once() {
+        let text = "    val total = price * count + price * count;";
+        let (start, end) = span(text, "price * count");
+        let planned = plan(text, start, end, "unit").expect("plan should succeed");
+        assert_eq!(
+            planned,
+            "    val unit = price * count\n    val total = unit + unit;"
+        );
+
+        let branch = "if (c) {\n    val x = a + a\n}";
+        let (start, end) = span(branch, "a + a");
+        let planned = plan(branch, start, end, "sum").expect("plan should succeed");
+        assert_eq!(planned, "if (c) {\n    val sum = a + a\n    val x = sum\n}");
+    }
+
+    #[test]
+    fn plan_rejects_calls_and_cross_branch_expressions() {
+        let text = "val x = compute(a) + compute(a)";
+        let (start, end) = span(text, "compute(a)");
+        assert!(plan(text, start, end, "value").is_err());
+
+        let branches = "if (c) {\n    left\n} else {\n    right\n}";
+        let start = span(branches, "left").0;
+        let end = span(branches, "right").1;
+        assert!(plan(branches, start, end, "value").is_err());
+
+        assert!(plan("val x = 1", 4, 4, "value").is_err());
     }
 }
