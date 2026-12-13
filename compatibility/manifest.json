@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "description": "Compatibility laboratory manifest. Tier 0 lists the deterministic local fixtures. Real projects are pinned checkouts that must be added deliberately; the harness never invents a project result.",
+  "inventory": {
+    "extensions": [".kt", ".java", ".xml"],
+    "excludeDirectories": ["build", ".gradle", ".idea"],
+    "note": "Counts only Android source and resource files. Generated (build, .gradle) and IDE-local (.idea) directories are excluded so the inventory stays stable between runs."
+  },
+  "fixtures": [
+    {
+      "name": "demo-app",
+      "path": "fixtures/demo-app",
+      "notes": "Two debug flavors (free/pro), one app module, dependency-free Java activity."
+    },
+    {
+      "name": "modules-app",
+      "path": "fixtures/modules-app",
+      "notes": "Application module :mobile mapped to products/android-client plus a shared library module."
+    },
+    {
+      "name": "variants-app",
+      "path": "fixtures/variants-app",
+      "notes": "Variant-specific source sets (free/pro/debug overlays)."
+    }
+  ],
+  "realProjects": [],
+  "realProjectSchema": {
+    "name": "string - unique project name",
+    "url": "string - public repository URL",
+    "revision": "string - pinned commit hash or tag; never a moving branch",
+    "requirements": {
+      "jdk": "string - minimum JDK, e.g. '17'",
+      "androidSdk": "string - required SDK platform, e.g. 'android-35'",
+      "gradle": "string - 'wrapper' or a pinned Gradle version",
+      "device": "boolean - true when deployment/debugging rows need a device"
+    },
+    "checkout": "string (optional) - local path to a prepared checkout; the harness never clones or checks out"
+  }
+}

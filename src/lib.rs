@@ -160,6 +160,7 @@ pub mod numberedbookmarks;
 pub mod pathactions;
 pub mod patchparser;
 pub mod perfetto;
+pub mod perfmode;
 pub mod pluralize;
 pub mod prelaunch;
 pub mod previewbackground;

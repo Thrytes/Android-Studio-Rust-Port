@@ -1,0 +1,218 @@
+{
+    "schemaVersion":  1,
+    "generatedAt":  "2026-12-13T16:45:29Z",
+    "tier":  0,
+    "tierName":  "fixtures",
+    "environment":  {
+                        "os":  "Microsoft Windows NT 10.0.26300.0",
+                        "powershell":  "5.1.26100.9818",
+                        "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
+                        "javaHome":  "C:\\Program Files\\Eclipse Adoptium\\jdk-17.0.20.101-hotspot",
+                        "adb":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
+                        "devices":  [
+
+                                    ],
+                        "cargo":  "C:\\Users\\ADMIN\\.cargo\\bin\\cargo.exe"
+                    },
+    "checks":  [
+                   {
+                       "name":  "workflow_e2e",
+                       "command":  "cargo test --locked --test workflow_e2e",
+                       "outcome":  "pass",
+                       "reason":  null,
+                       "exitCode":  0,
+                       "durationMs":  1189,
+                       "summary":  "test result: ok. 9 passed; 0 failed; 0 ignored",
+                       "outputTail":  "running 9 tests\ntest generic_test_task_plan_never_deploys ... ok\ntest run_adapter_streams_fake_process_output_and_cancels ... ok\ntest test_results_directory_uses_gradle_build_layout ... ok\ntest late_sync_result_from_previous_project_is_rejected ... ok\ntest test_results_follow_failure_rerun_and_reject_stale_report ... ok\ntest switching_projects_clears_previous_test_results ... ok\ntest workspace_close_reopen_keeps_saved_edits_and_rejects_late_old_results ... ok\ntest variant_apk_resolution_and_disconnected_device_gets_no_command ... ok\ntest unsaved_kotlin_edit_survives_variant_switch_and_resolves_variant_resource ... ok\n\ntest result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s"
+                   },
+                   {
+                       "name":  "gui",
+                       "command":  "cargo test --locked --test gui",
+                       "outcome":  "pass",
+                       "reason":  null,
+                       "exitCode":  0,
+                       "durationMs":  1484,
+                       "summary":  "test result: ok. 34 passed; 0 failed; 0 ignored",
+                       "outputTail":  "running 34 tests\ntest alt_1_toggles_the_project_tool_window ... ok\ntest build_toolbar_toggle_reopens_the_collapsed_output ... ok\ntest ctrl_d_duplicates_the_caret_line ... ok\ntest ctrl_s_saves_the_active_buffer ... ok\ntest ctrl_e_recent_files_reopens_the_last_edited_file ... ok\ntest ctrl_f_finds_and_steps_through_matches ... ok\ntest back_returns_to_the_caret_remembered_for_that_tab ... ok\ntest ctrl_f12_file_structure_filters_and_jumps ... ok\ntest closing_a_dirty_tab_offers_save_discard_cancel ... ok\ntest launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one ... ok\ntest ambiguous_declarations_show_a_chooser_that_opens_the_picked_file ... ok\ntest generated_directories_are_not_in_the_tree ... ok\ntest close_project_asks_about_dirty_tabs_and_returns_to_welcome ... ok\ntest invalid_task_is_refused_by_the_window ... ok\ntest editor_shows_a_line_number_gutter ... ok\ntest ctrl_z_in_the_find_field_does_not_undo_the_file ... ok\ntest logcat_tab_offers_start_and_explains_missing_devices ... ok\ntest synced_model_populates_configurations_and_the_run_target ... ok\ntest problems_tab_reports_no_problems_when_idle ... ok\ntest edit_save_through_the_widgets_writes_the_file ... ok\ntest go_to_file_searches_the_project_and_opens_the_choice ... ok\ntest redo_after_undo_marks_the_saved_buffer_dirty_again ... ok\ntest run_without_a_project_is_refused ... ok\ntest welcome_screen_replaces_the_editor_until_a_project_is_open ... ok\ntest run_configuration_dropdown_lists_variants_and_opens_the_dialog ... ok\ntest switching_project_with_unsaved_edits_asks_first ... ok\ntest window_shows_the_android_studio_layout ... ok\ntest tabs_keep_independent_buffers_and_mark_the_active_one ... ok\ntest toolbar_back_and_forward_walk_the_edit_history ... ok\ntest find_in_files_groups_results_and_enter_opens_the_exact_match ... ok\ntest android_view_and_ctrl_b_follow_the_selected_variant ... ok\ntest structure_tool_window_lists_methods_and_jumps ... ok\ntest welcome_new_project_wizard_keeps_values_when_going_back ... ok\ntest undo_in_one_tab_leaves_the_saved_file_clean_and_the_other_dirty ... ok\n\ntest result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s"
+                   }
+               ],
+    "projects":  [
+                     {
+                         "name":  "demo-app",
+                         "kind":  "fixture",
+                         "path":  "fixtures\\demo-app",
+                         "operations":  {
+                                            "importSync":  {
+                                                               "outcome":  "pass",
+                                                               "reason":  null,
+                                                               "details":  {
+                                                                               "inventory":  {
+                                                                                                 "kotlin":  0,
+                                                                                                 "java":  1,
+                                                                                                 "xml":  2,
+                                                                                                 "total":  3,
+                                                                                                 "extensions":  {
+                                                                                                                    ".kt":  0,
+                                                                                                                    ".java":  1,
+                                                                                                                    ".xml":  2
+                                                                                                                }
+                                                                                             },
+                                                                               "gradleWrapper":  true,
+                                                                               "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
+                                                                               "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\demo-app\\gradlew.bat --quiet projects",
+                                                                               "exitCode":  0,
+                                                                               "durationMs":  1265,
+                                                                               "timedOut":  false,
+                                                                               "stdoutTail":  "Projects:\r\n\r\n------------------------------------------------------------\r\nRoot project \u0027rstudio-fixture\u0027\r\n------------------------------------------------------------\r\n\r\nLocation: D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\demo-app\r\n\r\nProject hierarchy:\r\n\r\nRoot project \u0027rstudio-fixture\u0027\r\n\\--- Project \u0027:app\u0027\r\n\r\nProject locations:\r\n\r\nproject \u0027:app\u0027 - \\app\r\n\r\nTo see a list of the tasks of a project, run gradlew \u003cproject-path\u003e:tasks\r\nFor example, try running gradlew :app:tasks",
+                                                                               "stderrTail":  ""
+                                                                           }
+                                                           },
+                                            "unitTests":  {
+                                                              "outcome":  "n/a",
+                                                              "reason":  "No Android unit test sources (src/test or src/androidTest) in the fixture.",
+                                                              "details":  {
+                                                                              "testSourceFiles":  0
+                                                                          }
+                                                          },
+                                            "build":  {
+                                                          "outcome":  "untested",
+                                                          "reason":  "Gradle build is not part of the fast fixture tier."
+                                                      },
+                                            "deployment":  {
+                                                               "outcome":  "blocked",
+                                                               "reason":  "No connected Android device or emulator.",
+                                                               "details":  {
+                                                                               "adb":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
+                                                                               "devices":  [
+
+                                                                                           ]
+                                                                           }
+                                                           }
+                                        }
+                     },
+                     {
+                         "name":  "modules-app",
+                         "kind":  "fixture",
+                         "path":  "fixtures\\modules-app",
+                         "operations":  {
+                                            "importSync":  {
+                                                               "outcome":  "pass",
+                                                               "reason":  null,
+                                                               "details":  {
+                                                                               "inventory":  {
+                                                                                                 "kotlin":  0,
+                                                                                                 "java":  1,
+                                                                                                 "xml":  2,
+                                                                                                 "total":  3,
+                                                                                                 "extensions":  {
+                                                                                                                    ".kt":  0,
+                                                                                                                    ".java":  1,
+                                                                                                                    ".xml":  2
+                                                                                                                }
+                                                                                             },
+                                                                               "gradleWrapper":  true,
+                                                                               "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
+                                                                               "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\\gradlew.bat --quiet projects",
+                                                                               "exitCode":  0,
+                                                                               "durationMs":  2539,
+                                                                               "timedOut":  false,
+                                                                               "stdoutTail":  "Projects:\r\n\r\n------------------------------------------------------------\r\nRoot project \u0027modules-fixture\u0027\r\n------------------------------------------------------------\r\n\r\nLocation: D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\r\n\r\nProject hierarchy:\r\n\r\nRoot project \u0027modules-fixture\u0027\r\n+--- Project \u0027:mobile\u0027\r\n\\--- Project \u0027:shared\u0027\r\n\r\nProject locations:\r\n\r\nproject \u0027:mobile\u0027 - \\products\\android-client\r\nproject \u0027:shared\u0027 - \\shared\r\n\r\nTo see a list of the tasks of a project, run gradlew \u003cproject-path\u003e:tasks\r\nFor example, try running gradlew :mobile:tasks",
+                                                                               "stderrTail":  ""
+                                                                           }
+                                                           },
+                                            "unitTests":  {
+                                                              "outcome":  "n/a",
+                                                              "reason":  "No Android unit test sources (src/test or src/androidTest) in the fixture.",
+                                                              "details":  {
+                                                                              "testSourceFiles":  0
+                                                                          }
+                                                          },
+                                            "build":  {
+                                                          "outcome":  "untested",
+                                                          "reason":  "Gradle build is not part of the fast fixture tier."
+                                                      },
+                                            "deployment":  {
+                                                               "outcome":  "blocked",
+                                                               "reason":  "No connected Android device or emulator.",
+                                                               "details":  {
+                                                                               "adb":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
+                                                                               "devices":  [
+
+                                                                                           ]
+                                                                           }
+                                                           }
+                                        }
+                     },
+                     {
+                         "name":  "variants-app",
+                         "kind":  "fixture",
+                         "path":  "fixtures\\variants-app",
+                         "operations":  {
+                                            "importSync":  {
+                                                               "outcome":  "pass",
+                                                               "reason":  null,
+                                                               "details":  {
+                                                                               "inventory":  {
+                                                                                                 "kotlin":  0,
+                                                                                                 "java":  1,
+                                                                                                 "xml":  6,
+                                                                                                 "total":  7,
+                                                                                                 "extensions":  {
+                                                                                                                    ".kt":  0,
+                                                                                                                    ".java":  1,
+                                                                                                                    ".xml":  6
+                                                                                                                }
+                                                                                             },
+                                                                               "gradleWrapper":  true,
+                                                                               "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
+                                                                               "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\variants-app\\gradlew.bat --quiet projects",
+                                                                               "exitCode":  0,
+                                                                               "durationMs":  1182,
+                                                                               "timedOut":  false,
+                                                                               "stdoutTail":  "Projects:\r\n\r\n------------------------------------------------------------\r\nRoot project \u0027variants-fixture\u0027\r\n------------------------------------------------------------\r\n\r\nLocation: D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\variants-app\r\n\r\nProject hierarchy:\r\n\r\nRoot project \u0027variants-fixture\u0027\r\n\\--- Project \u0027:mobile\u0027\r\n\r\nProject locations:\r\n\r\nproject \u0027:mobile\u0027 - \\products\\client\r\n\r\nTo see a list of the tasks of a project, run gradlew \u003cproject-path\u003e:tasks\r\nFor example, try running gradlew :mobile:tasks",
+                                                                               "stderrTail":  ""
+                                                                           }
+                                                           },
+                                            "unitTests":  {
+                                                              "outcome":  "n/a",
+                                                              "reason":  "No Android unit test sources (src/test or src/androidTest) in the fixture.",
+                                                              "details":  {
+                                                                              "testSourceFiles":  0
+                                                                          }
+                                                          },
+                                            "build":  {
+                                                          "outcome":  "untested",
+                                                          "reason":  "Gradle build is not part of the fast fixture tier."
+                                                      },
+                                            "deployment":  {
+                                                               "outcome":  "blocked",
+                                                               "reason":  "No connected Android device or emulator.",
+                                                               "details":  {
+                                                                               "adb":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
+                                                                               "devices":  [
+
+                                                                                           ]
+                                                                           }
+                                                           }
+                                        }
+                     }
+                 ],
+    "summary":  {
+                    "operations":  {
+                                       "pass":  3,
+                                       "partial":  0,
+                                       "failed":  0,
+                                       "blocked":  3,
+                                       "untested":  3,
+                                       "n/a":  3
+                                   },
+                    "checks":  {
+                                   "pass":  2,
+                                   "partial":  0,
+                                   "failed":  0,
+                                   "blocked":  0,
+                                   "untested":  0,
+                                   "n/a":  0
+                               }
+                }
+}
