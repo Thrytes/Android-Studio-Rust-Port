@@ -228,12 +228,539 @@ fn xml(text: &str, font: FontId) -> LayoutJob {
     job
 }
 
+// ---------------------------------------------------------------------------
+// Incremental highlighting (std only)
+// ---------------------------------------------------------------------------
+//
+// The GUI highlighter above builds an egui `LayoutJob`, so it cannot run
+// without a render context. The incremental path works on plain tokens and is
+// therefore std-only (and testable on its own).
+//
+// A token is the string `"<kind>:<text>"` where `<kind>` is one of `cmt`
+// (comment), `raw` (raw string), `str` (string or char literal), `ann`
+// (annotation), `num`, `id`, `ws` (a whitespace run, including the newline that
+// terminates a line) or `punct`. Tokens are line local: no token contains a
+// newline except the trailing `ws` newline token, so joining the text of one
+// line's tokens reproduces that line exactly.
+//
+// ## Why multi-line tokens widen the dirty range
+//
+// A block comment or raw string spans several lines and the colour of a line
+// inside it depends on the state left behind by the lines above. Editing a line
+// that opens, closes or moves such a token changes the highlighting of every
+// line up to the token's end even though only one line of text changed. If the
+// splice only replaced the edited line it would keep stale `cmt`/`raw` tokens for
+// the rest of the construct. `incremental` therefore widens the dirty range to
+// the whole construct in both the old and the new text before splicing.
+
+/// A changed line range reported by [`dirty_range`].
+///
+/// Both fields are 1-based and inclusive and both refer to lines of the OLD
+/// text. For a pure insertion nothing is removed from the old text, so
+/// `end_line == start_line` and the range denotes an empty old-side span at
+/// that line; [`incremental`] detects that case from the texts themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirtyRange {
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+/// Lexer state carried from one line to the next.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ScanState {
+    Normal,
+    BlockComment { depth: usize },
+    RawString { hashes: usize },
+}
+
+/// Iterate `(1-based line number, line text without '\n', has newline)`.
+fn lines(text: &str) -> impl Iterator<Item = (usize, &str, bool)> {
+    let count = text.split('\n').count();
+    text.split('\n')
+        .enumerate()
+        .map(move |(index, line)| (index + 1, line, index + 1 < count))
+}
+
+/// 1-based line number containing char position `index` (clamped to the text).
+fn line_of(chars: &[char], index: usize) -> usize {
+    let end = index.min(chars.len());
+    1 + chars[..end].iter().filter(|c| **c == '\n').count()
+}
+
+/// Common prefix and suffix lengths, measured in chars.
+fn common_prefix_suffix(old: &[char], new: &[char]) -> (usize, usize) {
+    let mut prefix = 0;
+    while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    let max = old.len().min(new.len()) - prefix;
+    while suffix < max && old[old.len() - 1 - suffix] == new[new.len() - 1 - suffix] {
+        suffix += 1;
+    }
+    (prefix, suffix)
+}
+
+fn push_token(tokens: &mut Vec<String>, kind: &str, text: &[char]) {
+    if text.is_empty() {
+        return;
+    }
+    let text: String = text.iter().collect();
+    tokens.push(format!("{kind}:{text}"));
+}
+
+/// The source text carried by a token (everything after the first ':').
+fn token_text(token: &str) -> &str {
+    token.split_once(':').map_or(token, |(_, text)| text)
+}
+
+fn tokens_text(tokens: &[String]) -> String {
+    tokens.iter().map(|t| token_text(t)).collect()
+}
+
+/// Does the quote at `index` close a raw string with `hashes` '#' characters?
+fn raw_closes(chars: &[char], index: usize, hashes: usize) -> bool {
+    chars.get(index) == Some(&'"')
+        && (0..hashes).all(|offset| chars.get(index + 1 + offset) == Some(&'#'))
+}
+
+/// Tokenise one line into `tokens`, carrying multi-line state in `state`.
+fn scan_line(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match *state {
+            ScanState::BlockComment { mut depth } => {
+                let start = i;
+                while i < chars.len() && depth > 0 {
+                    if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                        depth += 1;
+                        i += 2;
+                    } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                push_token(tokens, "cmt", &chars[start..i]);
+                *state = if depth == 0 {
+                    ScanState::Normal
+                } else {
+                    ScanState::BlockComment { depth }
+                };
+            }
+            ScanState::RawString { hashes } => {
+                let start = i;
+                let mut closed = false;
+                while i < chars.len() {
+                    if raw_closes(&chars, i, hashes) {
+                        i += 1 + hashes;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                push_token(tokens, "raw", &chars[start..i]);
+                *state = if closed {
+                    ScanState::Normal
+                } else {
+                    ScanState::RawString { hashes }
+                };
+            }
+            ScanState::Normal => {
+                let c = chars[i];
+                // Line comment.
+                if c == '/' && chars.get(i + 1) == Some(&'/') {
+                    let start = i;
+                    i = chars.len();
+                    push_token(tokens, "cmt", &chars[start..i]);
+                    continue;
+                }
+                // Block comment (nested).
+                if c == '/' && chars.get(i + 1) == Some(&'*') {
+                    let start = i;
+                    i += 2;
+                    let mut depth = 1usize;
+                    while i < chars.len() && depth > 0 {
+                        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                            depth += 1;
+                            i += 2;
+                        } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                            depth -= 1;
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    push_token(tokens, "cmt", &chars[start..i]);
+                    if depth > 0 {
+                        *state = ScanState::BlockComment { depth };
+                    }
+                    continue;
+                }
+                // Raw string: r"..." / r#"..."# (also br#"..."#).
+                let raw_at = if c == 'r' {
+                    Some(i)
+                } else if c == 'b' && chars.get(i + 1) == Some(&'r') {
+                    Some(i + 1)
+                } else {
+                    None
+                };
+                if let Some(raw_at) = raw_at {
+                    let mut hashes_at = raw_at + 1;
+                    while chars.get(hashes_at) == Some(&'#') {
+                        hashes_at += 1;
+                    }
+                    if chars.get(hashes_at) == Some(&'"') {
+                        let hashes = hashes_at - raw_at - 1;
+                        let start = i;
+                        i = hashes_at + 1;
+                        let mut closed = false;
+                        while i < chars.len() {
+                            if raw_closes(&chars, i, hashes) {
+                                i += 1 + hashes;
+                                closed = true;
+                                break;
+                            }
+                            i += 1;
+                        }
+                        push_token(tokens, "raw", &chars[start..i]);
+                        if !closed {
+                            *state = ScanState::RawString { hashes };
+                        }
+                        continue;
+                    }
+                }
+                // String or char literal. Normal strings do not span lines.
+                if c == '"' || c == '\'' {
+                    let quote = c;
+                    let start = i;
+                    i += 1;
+                    while i < chars.len() && chars[i] != quote {
+                        if chars[i] == '\\' && i + 1 < chars.len() {
+                            i += 1;
+                        }
+                        i += 1;
+                    }
+                    if i < chars.len() {
+                        i += 1;
+                    }
+                    push_token(tokens, "str", &chars[start..i]);
+                    continue;
+                }
+                // Annotation.
+                if c == '@' {
+                    let start = i;
+                    i += 1;
+                    while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                        i += 1;
+                    }
+                    push_token(tokens, "ann", &chars[start..i]);
+                    continue;
+                }
+                // Number.
+                if c.is_ascii_digit() {
+                    let start = i;
+                    while i < chars.len()
+                        && (chars[i].is_ascii_alphanumeric() || chars[i] == '.' || chars[i] == '_')
+                    {
+                        i += 1;
+                    }
+                    push_token(tokens, "num", &chars[start..i]);
+                    continue;
+                }
+                // Identifier.
+                if c.is_alphabetic() || c == '_' {
+                    let start = i;
+                    while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                        i += 1;
+                    }
+                    push_token(tokens, "id", &chars[start..i]);
+                    continue;
+                }
+                // Horizontal whitespace.
+                if c.is_whitespace() {
+                    let start = i;
+                    while i < chars.len() && chars[i].is_whitespace() {
+                        i += 1;
+                    }
+                    push_token(tokens, "ws", &chars[start..i]);
+                    continue;
+                }
+                // Punctuation.
+                push_token(tokens, "punct", &chars[i..i + 1]);
+                i += 1;
+            }
+        }
+    }
+}
+
+/// Tokenise lines `start_line..=end_line` (1-based, inclusive, clamped).
+///
+/// Earlier lines are still scanned so a requested line that begins inside a
+/// block comment or raw string gets the correct token kind; only the requested
+/// lines are collected. The trailing newline of a line is returned as a `ws`
+/// token, so joining the tokens of a range reproduces that range exactly.
+pub fn tokens_for_lines(text: &str, start_line: usize, end_line: usize) -> Vec<String> {
+    let mut tokens = Vec::new();
+    if start_line == 0 || end_line < start_line {
+        return tokens;
+    }
+    let mut state = ScanState::Normal;
+    let mut line_tokens = Vec::new();
+    for (number, line, has_newline) in lines(text) {
+        line_tokens.clear();
+        scan_line(line, &mut state, &mut line_tokens);
+        if has_newline {
+            line_tokens.push("ws:\n".to_string());
+        }
+        if number >= start_line && number <= end_line {
+            tokens.append(&mut line_tokens);
+        }
+        if number >= end_line {
+            break;
+        }
+    }
+    tokens
+}
+
+/// Line spans (1-based, inclusive) occupied by multi-line tokens.
+fn multiline_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut state = ScanState::Normal;
+    let mut open: Option<usize> = None;
+    let mut last = 1;
+    let mut sink = Vec::new();
+    for (number, line, _) in lines(text) {
+        last = number;
+        let before = state;
+        sink.clear();
+        scan_line(line, &mut state, &mut sink);
+        let inside = before != ScanState::Normal || state != ScanState::Normal;
+        if inside {
+            if open.is_none() {
+                open = Some(number);
+            }
+        } else if let Some(start) = open.take() {
+            spans.push((start, number - 1));
+        }
+    }
+    if let Some(start) = open {
+        spans.push((start, last));
+    }
+    spans
+}
+
+/// Grow `start..=end` until it fully contains every multi-line token it touches.
+fn widen_range(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let spans = multiline_spans(text);
+    let mut start = start.max(1);
+    let mut end = end.max(start);
+    loop {
+        let mut changed = false;
+        for &(span_start, span_end) in &spans {
+            if span_start <= end && span_end >= start {
+                if span_start < start {
+                    start = span_start;
+                    changed = true;
+                }
+                if span_end > end {
+                    end = span_end;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return (start, end);
+        }
+    }
+}
+
+/// Line range touched by the edit that turns `old` into `new`.
+///
+/// Prefix and suffix are compared as CHARS (multi-byte text is never split)
+/// and then converted to 1-based line numbers. `end_line` is the last touched
+/// line of the OLD text; when nothing was removed it equals `start_line` and
+/// denotes an empty old-side span.
+pub fn dirty_range(old: &str, new: &str) -> Option<DirtyRange> {
+    if old == new {
+        return None;
+    }
+    let old_chars: Vec<char> = old.chars().collect();
+    let new_chars: Vec<char> = new.chars().collect();
+    let (prefix, suffix) = common_prefix_suffix(&old_chars, &new_chars);
+    let start_line = line_of(&old_chars, prefix);
+    let old_changed = old_chars.len() - suffix - prefix;
+    let end_line = if old_changed == 0 {
+        start_line
+    } else {
+        line_of(&old_chars, old_chars.len() - suffix - 1)
+    };
+    Some(DirtyRange { start_line, end_line })
+}
+
+/// Index of the first token of 1-based `line`, or `None` if the token stream
+/// does not have a clean line boundary there (for example a token spanning it).
+fn token_index_at_line(tokens: &[String], line: usize) -> Option<usize> {
+    if line <= 1 {
+        return Some(0);
+    }
+    let target = line - 1;
+    let mut newlines = 0;
+    for (index, token) in tokens.iter().enumerate() {
+        let count = token.matches('\n').count();
+        if count > 0 {
+            let before = newlines;
+            newlines += count;
+            if target > before && target < newlines {
+                return None;
+            }
+            if newlines >= target {
+                return Some(index + 1);
+            }
+        }
+    }
+    None
+}
+
+/// Index just past the last token of 1-based `line`.
+fn token_index_after_line(tokens: &[String], line: usize) -> Option<usize> {
+    let mut newlines = 0;
+    for (index, token) in tokens.iter().enumerate() {
+        let count = token.matches('\n').count();
+        if count > 0 {
+            let before = newlines;
+            newlines += count;
+            if line > before && line < newlines {
+                return None;
+            }
+            if newlines >= line {
+                return Some(index + 1);
+            }
+        }
+    }
+    if line >= newlines + 1 {
+        Some(tokens.len())
+    } else {
+        None
+    }
+}
+
+/// Re-highlight only the lines changed between `old_text` and `new_text`.
+///
+/// `old_tokens` must be the tokens of `old_text` as produced by
+/// [`tokens_for_lines`] (or by an earlier [`incremental`] call). Tokens outside
+/// the dirty range are reused unchanged; the dirty lines are tokenised again
+/// from `new_text`. If the kept tokens cannot be aligned with `new_text` -- for
+/// example when the edit added or removed lines inside a multi-line token --
+/// the function falls back to tokenising all of `new_text`, so the result is
+/// always the full tokenisation of `new_text`.
+pub fn incremental(old_tokens: &[String], new_text: &str, old_text: &str) -> Vec<String> {
+    if old_text == new_text {
+        return old_tokens.to_vec();
+    }
+    let old_chars: Vec<char> = old_text.chars().collect();
+    let new_chars: Vec<char> = new_text.chars().collect();
+    let (prefix, suffix) = common_prefix_suffix(&old_chars, &new_chars);
+    let Some(dirty) = dirty_range(old_text, new_text) else {
+        return old_tokens.to_vec();
+    };
+    let start_line = dirty.start_line;
+    let at_line_start = prefix == 0 || old_chars[prefix - 1] == '\n';
+    let old_changed = old_chars.len() - suffix - prefix;
+    let new_changed = new_chars.len() - suffix - prefix;
+
+    // Old-side and new-side dirty lines. An insertion at a line start removes
+    // nothing; an insertion inside a line must re-highlight that whole line.
+    let mut old_end = if old_changed == 0 {
+        if at_line_start {
+            start_line - 1
+        } else {
+            start_line
+        }
+    } else {
+        line_of(&old_chars, old_chars.len() - suffix - 1)
+    };
+    let mut new_end = if new_changed == 0 {
+        if at_line_start {
+            start_line - 1
+        } else {
+            start_line
+        }
+    } else {
+        line_of(&new_chars, new_chars.len() - suffix - 1)
+    };
+    let mut start = start_line;
+
+    // Multi-line tokens: widen to the whole construct in both texts.
+    let probe_end = old_end.max(new_end).max(start_line);
+    let (span_start_old, span_end_old) = widen_range(old_text, start_line, probe_end);
+    let (span_start_new, span_end_new) = widen_range(new_text, start_line, probe_end);
+    if span_start_old < start_line
+        || span_start_new < start_line
+        || span_end_old > probe_end
+        || span_end_new > probe_end
+    {
+        start = span_start_old.min(span_start_new);
+        old_end = old_end.max(span_end_old);
+        new_end = new_end.max(span_end_new);
+    }
+
+    let old_line_count = old_chars.iter().filter(|c| **c == '\n').count() + 1;
+    let new_line_count = new_chars.iter().filter(|c| **c == '\n').count() + 1;
+    old_end = old_end.min(old_line_count);
+    new_end = new_end.min(new_line_count);
+    if old_end < start {
+        old_end = start - 1;
+    }
+    if new_end < start {
+        new_end = start - 1;
+    }
+
+    // With equal line counts the suffix lines line up, so both sides can be
+    // re-highlighted up to the same line even if only one construct moved.
+    if old_line_count == new_line_count {
+        let end = old_end.max(new_end);
+        old_end = end;
+        new_end = end;
+    }
+
+    let Some(old_start_index) = token_index_at_line(old_tokens, start) else {
+        return tokens_for_lines(new_text, 1, new_line_count);
+    };
+    let old_end_index = if old_end >= start {
+        match token_index_after_line(old_tokens, old_end) {
+            Some(index) => index,
+            None => return tokens_for_lines(new_text, 1, new_line_count),
+        }
+    } else {
+        old_start_index
+    };
+
+    let mut result = Vec::with_capacity(old_tokens.len());
+    result.extend_from_slice(&old_tokens[..old_start_index]);
+    result.extend(tokens_for_lines(new_text, start, new_end));
+    result.extend_from_slice(&old_tokens[old_end_index..]);
+
+    // The splice is only kept when it reproduces the new text exactly.
+    if tokens_text(&result) == new_text {
+        result
+    } else {
+        tokens_for_lines(new_text, 1, new_line_count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn colors(job: &LayoutJob) -> Vec<Color32> {
         job.sections.iter().map(|s| s.format.color).collect()
+    }
+
+    fn all_tokens(text: &str) -> Vec<String> {
+        tokens_for_lines(text, 1, text.split('\n').count())
     }
 
     #[test]
@@ -277,5 +804,214 @@ mod tests {
     fn unknown_extensions_stay_plain() {
         let job = layout("hello", "txt", FontId::monospace(13.0));
         assert_eq!(colors(&job), vec![BASE]);
+    }
+
+    #[test]
+    fn dirty_range_is_none_for_identical_text() {
+        assert_eq!(dirty_range("a\nb", "a\nb"), None);
+    }
+
+    #[test]
+    fn dirty_range_reports_the_edited_line() {
+        let range = dirty_range("one\ntwo\nthree", "one\nTWO\nthree").unwrap();
+        assert_eq!(
+            range,
+            DirtyRange {
+                start_line: 2,
+                end_line: 2
+            }
+        );
+    }
+
+    #[test]
+    fn dirty_range_spans_a_multiline_replacement() {
+        let range = dirty_range("a\nb\nc\nd\ne", "a\nX\nY\nZ\ne").unwrap();
+        assert_eq!(
+            range,
+            DirtyRange {
+                start_line: 2,
+                end_line: 4
+            }
+        );
+    }
+
+    #[test]
+    fn dirty_range_handles_insertion_and_deletion() {
+        let insertion = dirty_range("a\nb", "a\nX\nb").unwrap();
+        assert_eq!(insertion.start_line, 2);
+        assert_eq!(insertion.end_line, 2); // empty old-side span at line 2
+        let deletion = dirty_range("a\nX\nb", "a\nb").unwrap();
+        assert_eq!(
+            deletion,
+            DirtyRange {
+                start_line: 2,
+                end_line: 2
+            }
+        );
+    }
+
+    #[test]
+    fn dirty_range_counts_chars_not_bytes() {
+        let range = dirty_range("héllo\nwörld", "héllo\nwXrld").unwrap();
+        assert_eq!(
+            range,
+            DirtyRange {
+                start_line: 2,
+                end_line: 2
+            }
+        );
+    }
+
+    #[test]
+    fn tokens_for_lines_rebuilds_only_the_requested_lines() {
+        let text = "fn a() {}\nlet b = 2;\n// done";
+        let tokens = tokens_for_lines(text, 2, 2);
+        assert_eq!(tokens_text(&tokens), "let b = 2;\n");
+    }
+
+    #[test]
+    fn tokens_for_lines_keeps_comment_state_from_earlier_lines() {
+        let text = "/* start\nmiddle\nend */\nlet x = 1;";
+        let tokens = tokens_for_lines(text, 2, 2);
+        assert_eq!(
+            tokens,
+            vec!["cmt:middle".to_string(), "ws:\n".to_string()]
+        );
+    }
+
+    #[test]
+    fn tokens_for_lines_clamps_out_of_range_requests() {
+        assert!(tokens_for_lines("a\nb", 3, 5).is_empty());
+        assert!(tokens_for_lines("a\nb", 0, 1).is_empty());
+        assert!(tokens_for_lines("a\nb", 2, 1).is_empty());
+    }
+
+    #[test]
+    fn tokens_reconstruct_the_text() {
+        let text = "let s = r#\"raw\nstring\"#; // tail\n";
+        assert_eq!(tokens_text(&all_tokens(text)), text);
+    }
+
+    #[test]
+    fn block_comment_content_is_not_reinterpreted() {
+        let tokens = tokens_for_lines("/* \"not a string\" // no */\nlet x = 1;", 1, 1);
+        assert_eq!(tokens_text(&tokens), "/* \"not a string\" // no */\n");
+        assert!(tokens
+            .iter()
+            .all(|t| t.starts_with("cmt:") || t == "ws:\n"));
+    }
+
+    #[test]
+    fn raw_strings_respect_hash_counts() {
+        let text = "let s = r#\"a \" b\"#;\nlet t = 1;";
+        let tokens = tokens_for_lines(text, 1, 1);
+        assert_eq!(tokens_text(&tokens), "let s = r#\"a \" b\"#;\n");
+        assert!(tokens.iter().any(|t| t.starts_with("raw:")));
+    }
+
+    #[test]
+    fn incremental_returns_the_old_tokens_when_nothing_changed() {
+        let text = "let a = 1;\n";
+        let tokens = all_tokens(text);
+        assert_eq!(incremental(&tokens, text, text), tokens);
+    }
+
+    #[test]
+    fn incremental_matches_full_tokenisation_for_common_edits() {
+        let old_text = "class A {\n    int x = 1;\n    // note\n    String s = \"hi\";\n}\n";
+        let old_tokens = all_tokens(old_text);
+        let cases = [
+            "class A {\n    int x = 2;\n    // note\n    String s = \"hi\";\n}\n",
+            "class A {\n    int x = 1;\n    // note\n    String s = \"hi\";\n    void f() {}\n}\n",
+            "class A {\n    // note\n    String s = \"hi\";\n}\n",
+            "class A {\n    int x = 1;\n    // note changed\n    String s = \"hi\";\n}\n",
+            "class A {\n    int x = 1;\n    String s = \"hi\";\n",
+        ];
+        for new_text in cases {
+            assert_eq!(
+                incremental(&old_tokens, new_text, old_text),
+                all_tokens(new_text),
+                "case: {new_text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn incremental_handles_empty_documents() {
+        assert_eq!(incremental(&[], "hello", ""), all_tokens("hello"));
+        assert_eq!(
+            incremental(&all_tokens("hello"), "", "hello"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn incremental_reuses_tokens_outside_the_edit() {
+        let old_text: String = (1..=40).map(|i| format!("let value_{i} = {i};\n")).collect();
+        let old_tokens = all_tokens(&old_text);
+        let new_text = old_text.replacen("let value_2 = 2;", "let value_2 = 22;", 1);
+        let new_tokens = incremental(&old_tokens, &new_text, &old_text);
+        assert_eq!(new_tokens, all_tokens(&new_text));
+
+        let dirty = dirty_range(&old_text, &new_text).unwrap();
+        let start = token_index_at_line(&old_tokens, dirty.start_line).unwrap();
+        let end = token_index_after_line(&old_tokens, dirty.end_line).unwrap();
+        assert_eq!(&new_tokens[..start], &old_tokens[..start]);
+        assert_eq!(
+            &new_tokens[new_tokens.len() - (old_tokens.len() - end)..],
+            &old_tokens[end..]
+        );
+    }
+
+    #[test]
+    fn editing_near_the_top_of_a_large_file_only_rebuilds_that_line() {
+        let old_text: String = (0..200).map(|i| format!("let v{i} = {i};\n")).collect();
+        let old_tokens = all_tokens(&old_text);
+        let new_text = old_text.replacen("let v3 = 3;", "let v3 = 300;", 1);
+        let new_tokens = incremental(&old_tokens, &new_text, &old_text);
+        assert_eq!(new_tokens, all_tokens(&new_text));
+
+        let dirty = dirty_range(&old_text, &new_text).unwrap();
+        assert_eq!(dirty.start_line, 4);
+        let start = token_index_at_line(&old_tokens, dirty.start_line).unwrap();
+        let end = token_index_after_line(&old_tokens, dirty.end_line).unwrap();
+        assert_eq!(&new_tokens[..start], &old_tokens[..start]);
+        assert_eq!(
+            &new_tokens[new_tokens.len() - (old_tokens.len() - end)..],
+            &old_tokens[end..]
+        );
+        // Only the edited line's number token changed; the token count is stable.
+        assert_eq!(new_tokens.len(), old_tokens.len());
+    }
+
+    #[test]
+    fn incremental_widens_across_a_block_comment() {
+        let old_text = "let a = 1;\n/* start\nmiddle\nend */\nlet b = 2;\n";
+        let old_tokens = all_tokens(old_text);
+        // Closing the comment early re-colours every following line.
+        let new_text = "let a = 1;\n// start\nmiddle\nend */\nlet b = 2;\n";
+        let new_tokens = incremental(&old_tokens, &new_text, old_text);
+        assert_eq!(new_tokens, all_tokens(new_text));
+        assert!(new_tokens.iter().any(|t| t == "id:middle"));
+        assert!(!new_tokens.iter().any(|t| t == "cmt:middle"));
+    }
+
+    #[test]
+    fn incremental_widens_across_a_raw_string() {
+        let old_text = "let s = r#\"\nraw\nlines\n\"#;\nlet t = 1;\n";
+        let old_tokens = all_tokens(old_text);
+        // Dropping the hash turns the raw string into a one-line string.
+        let new_text = "let s = \"\nraw\nlines\n\";\nlet t = 1;\n";
+        let new_tokens = incremental(&old_tokens, &new_text, old_text);
+        assert_eq!(new_tokens, all_tokens(new_text));
+        assert!(new_tokens.iter().any(|t| t == "id:raw"));
+        assert!(!new_tokens.iter().any(|t| t == "raw:raw"));
+    }
+
+    #[test]
+    fn incremental_falls_back_when_old_tokens_do_not_match() {
+        let old_tokens = vec!["id:zzz".to_string(), "ws:\n".to_string()];
+        let result = incremental(&old_tokens, "abc\nXef", "abc\ndef");
+        assert_eq!(result, all_tokens("abc\nXef"));
     }
 }

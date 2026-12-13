@@ -100,6 +100,115 @@ pub fn subtypes<'a>(decls: &'a [TypeDecl], name: &str) -> Vec<&'a str> {
     out
 }
 
+/// One entry of a navigable hierarchy: a type reached during a walk.
+///
+/// `depth` is the distance from the type the walk started at (its direct
+/// neighbours have depth 1) and `parent` names the type it was reached from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node {
+    pub name: String,
+    pub depth: usize,
+    pub parent: Option<String>,
+}
+
+/// Supertypes of `name` as a breadth-first tree, nearest first.
+///
+/// `name` itself is never returned, even when the hierarchy has a cycle. When
+/// a type is reachable through several paths the first path found wins, so
+/// `parent` is stable for a given declaration list.
+pub fn walk_up(decls: &[TypeDecl], name: &str) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+    seen.insert(name.to_string());
+
+    // Seed with the direct parents of every declaration carrying this name
+    // (nested types can share a simple name).
+    for decl in decls.iter().filter(|d| d.name == name) {
+        for sup in &decl.supertypes {
+            if seen.insert(sup.clone()) {
+                out.push(Node {
+                    name: sup.clone(),
+                    depth: 1,
+                    parent: Some(name.to_string()),
+                });
+                queue.push_back((sup.clone(), 1));
+            }
+        }
+    }
+
+    while let Some((current, depth)) = queue.pop_front() {
+        for decl in decls.iter().filter(|d| d.name == current) {
+            for sup in &decl.supertypes {
+                if seen.insert(sup.clone()) {
+                    out.push(Node {
+                        name: sup.clone(),
+                        depth: depth + 1,
+                        parent: Some(current.clone()),
+                    });
+                    queue.push_back((sup.clone(), depth + 1));
+                }
+            }
+        }
+    }
+
+    out
+}
+
+/// Subtypes of `name` as a breadth-first tree, nearest first.
+///
+/// `name` itself is never returned, even when the hierarchy has a cycle.
+pub fn walk_down(decls: &[TypeDecl], name: &str) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+    seen.insert(name.to_string());
+    queue.push_back((name.to_string(), 0));
+
+    while let Some((current, depth)) = queue.pop_front() {
+        for decl in decls {
+            let is_child = decl.supertypes.iter().any(|sup| sup == &current);
+            if is_child && seen.insert(decl.name.clone()) {
+                out.push(Node {
+                    name: decl.name.clone(),
+                    depth: depth + 1,
+                    parent: Some(current.clone()),
+                });
+                queue.push_back((decl.name.clone(), depth + 1));
+            }
+        }
+    }
+
+    out
+}
+
+/// Full navigable hierarchy of `name`: supertypes first, then subtypes.
+///
+/// Each half is sorted by depth then name so the tree stays level-ordered
+/// while being deterministic regardless of declaration order.
+pub fn tree(decls: &[TypeDecl], name: &str) -> Vec<Node> {
+    fn sort(nodes: &mut [Node]) {
+        nodes.sort_by(|a, b| a.depth.cmp(&b.depth).then_with(|| a.name.cmp(&b.name)));
+    }
+
+    let mut up = walk_up(decls, name);
+    let mut down = walk_down(decls, name);
+    sort(&mut up);
+    sort(&mut down);
+    up.extend(down);
+    up
+}
+
+/// One-line description such as `Main: 2 supertype(s), 3 subtype(s)`.
+pub fn summary(decls: &[TypeDecl], name: &str) -> String {
+    format!(
+        "{}: {} supertype(s), {} subtype(s)",
+        name,
+        walk_up(decls, name).len(),
+        walk_down(decls, name).len()
+    )
+}
+
 /// First declaration named `name`, or `None` when the name is not declared.
 pub fn declaration<'a>(decls: &'a [TypeDecl], name: &str) -> Option<&'a TypeDecl> {
     decls.iter().find(|d| d.name == name)
@@ -605,5 +714,120 @@ companion object Helper
         let decls = parse("val r = object : Runnable {\n    override fun run() {}\n}\n");
 
         assert!(decls.is_empty());
+    }
+
+    #[test]
+    fn walk_up_records_depth_and_parent() {
+        let decls = parse(
+            "\
+class C : B
+class B : A
+class A
+",
+        );
+
+        let nodes = walk_up(&decls, "C");
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].name, "B");
+        assert_eq!(nodes[0].depth, 1);
+        assert_eq!(nodes[0].parent.as_deref(), Some("C"));
+        assert_eq!(nodes[1].name, "A");
+        assert_eq!(nodes[1].depth, 2);
+        assert_eq!(nodes[1].parent.as_deref(), Some("B"));
+    }
+
+    #[test]
+    fn walk_down_records_depth_and_parent() {
+        let decls = parse(
+            "\
+interface Shape
+class Circle : Shape
+class RoundCircle : Circle
+",
+        );
+
+        let nodes = walk_down(&decls, "Shape");
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].name, "Circle");
+        assert_eq!(nodes[0].depth, 1);
+        assert_eq!(nodes[0].parent.as_deref(), Some("Shape"));
+        assert_eq!(nodes[1].name, "RoundCircle");
+        assert_eq!(nodes[1].depth, 2);
+        assert_eq!(nodes[1].parent.as_deref(), Some("Circle"));
+    }
+
+    #[test]
+    fn walks_are_cycle_safe() {
+        let decls = parse("class A : B\nclass B : A\n");
+
+        let up = walk_up(&decls, "A");
+        let down = walk_down(&decls, "A");
+        assert_eq!(up.len(), 1);
+        assert_eq!(up[0].name, "B");
+        assert_eq!(down.len(), 1);
+        assert_eq!(down[0].name, "B");
+    }
+
+    #[test]
+    fn tree_places_supertypes_before_subtypes_sorted() {
+        let decls = parse(
+            "\
+class Main : Base, Helper
+class Base : Root
+class Helper
+class Root
+class Feature : Main
+class Bugfix : Main
+",
+        );
+
+        let nodes = tree(&decls, "Main");
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["Base", "Helper", "Root", "Bugfix", "Feature"]);
+        assert_eq!(nodes[3].depth, 1);
+        assert_eq!(nodes[4].depth, 1);
+    }
+
+    #[test]
+    fn tree_of_unknown_name_is_empty() {
+        let decls = parse("class A : B\n");
+
+        assert!(tree(&decls, "Missing").is_empty());
+    }
+
+    #[test]
+    fn summary_counts_both_directions() {
+        let decls = parse(
+            "\
+class Main : Base, Helper
+class Base : Root
+class Helper
+class Root
+class Feature : Main
+class Bugfix : Main
+",
+        );
+
+        assert_eq!(summary(&decls, "Main"), "Main: 3 supertype(s), 2 subtype(s)");
+        assert_eq!(summary(&decls, "Missing"), "Missing: 0 supertype(s), 0 subtype(s)");
+    }
+
+    #[test]
+    fn diamond_keeps_first_parent() {
+        let decls = parse(
+            "\
+class D : B, C
+class B : A
+class C : A
+class A
+",
+        );
+
+        let nodes = walk_up(&decls, "D");
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["B", "C", "A"]);
+        let a = nodes.iter().find(|n| n.name == "A").unwrap();
+        assert_eq!(a.depth, 2);
+        assert_eq!(a.parent.as_deref(), Some("B"));
     }
 }

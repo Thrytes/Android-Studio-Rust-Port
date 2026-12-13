@@ -9,7 +9,7 @@
 //! This module is std-only and self-contained so it can be compiled and tested
 //! on its own (`rustc --test src/variantsources.rs`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// One Android source set a Kotlin file can belong to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +154,98 @@ pub fn resolve_symbol<'a>(
         }
     }
     None
+}
+
+/// Kotlin analysis inputs for one build variant.
+///
+/// The Kotlin server resolves calls against the source roots and dependency
+/// jars of the active variant, so both lists must be swapped together when the
+/// variant changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisClasspath {
+    pub variant: String,
+    pub source_roots: Vec<String>,
+    pub dependency_jars: Vec<String>,
+}
+
+/// Build the analysis classpath for `variant`.
+///
+/// Both lists are sorted and deduplicated so equality and refresh checks are
+/// stable regardless of the order Gradle reports them in.
+pub fn from_variant(
+    variant: &str,
+    source_roots: &[String],
+    dependency_jars: &[String],
+) -> AnalysisClasspath {
+    AnalysisClasspath {
+        variant: variant.to_string(),
+        source_roots: sorted_unique(source_roots),
+        dependency_jars: sorted_unique(dependency_jars),
+    }
+}
+
+/// Human-readable delta between two analysis classpaths, sorted.
+///
+/// Source roots and jars are compared as sets: `+` marks an entry only in
+/// `new`, `-` an entry only in `old`, and `~` a variant switch. An unchanged
+/// classpath produces no entries.
+pub fn refresh(old: &AnalysisClasspath, new: &AnalysisClasspath) -> Vec<String> {
+    let mut changes = BTreeSet::new();
+    for item in set_difference(&new.source_roots, &old.source_roots)
+        .into_iter()
+        .chain(set_difference(&new.dependency_jars, &old.dependency_jars))
+    {
+        changes.insert(format!("+ {item}"));
+    }
+    for item in set_difference(&old.source_roots, &new.source_roots)
+        .into_iter()
+        .chain(set_difference(&old.dependency_jars, &new.dependency_jars))
+    {
+        changes.insert(format!("- {item}"));
+    }
+    if old.variant != new.variant {
+        changes.insert(format!("~ variant {} -> {}", old.variant, new.variant));
+    }
+    changes.into_iter().collect()
+}
+
+/// Does switching from `old` to `new` require restarting the Kotlin server?
+///
+/// A different variant swaps the compiler classpath, which the server cannot
+/// hot-apply; a pure classpath edit within one variant can be refreshed.
+pub fn needs_restart(old: &AnalysisClasspath, new: &AnalysisClasspath) -> bool {
+    old.variant != new.variant
+}
+
+/// One-line description, e.g. `debug: 4 source root(s), 12 jar(s)`.
+pub fn summary(classpath: &AnalysisClasspath) -> String {
+    format!(
+        "{}: {} source root(s), {} jar(s)",
+        classpath.variant,
+        classpath.source_roots.len(),
+        classpath.dependency_jars.len()
+    )
+}
+
+/// Copy, sort and deduplicate a classpath list.
+fn sorted_unique(values: &[String]) -> Vec<String> {
+    let mut sorted = values.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    sorted
+}
+
+/// Entries of `left` that are not in `right`, sorted and deduplicated.
+fn set_difference(left: &[String], right: &[String]) -> Vec<String> {
+    let right: BTreeSet<&str> = right.iter().map(String::as_str).collect();
+    let mut difference: Vec<String> = left
+        .iter()
+        .filter(|item| !right.contains(item.as_str()))
+        .cloned()
+        .collect();
+    difference.sort();
+    difference.dedup();
+    difference
 }
 
 /// Split a path on both separators, dropping empty and `.` segments.
@@ -473,5 +565,96 @@ mod tests {
             Some(("app/src/main/java/com/example/Foo.kt", 3))
         );
         assert_eq!(resolve_symbol(&files, "debug", "bar"), None);
+    }
+
+    #[test]
+    fn classpath_from_variant_sorts_and_dedupes() {
+        let roots = vec![
+            "app/src/debug".to_string(),
+            "app/src/main".to_string(),
+            "app/src/debug".to_string(),
+        ];
+        let jars = vec![
+            "z.jar".to_string(),
+            "a.jar".to_string(),
+            "z.jar".to_string(),
+        ];
+        let classpath = from_variant("debug", &roots, &jars);
+        assert_eq!(classpath.variant, "debug");
+        assert_eq!(
+            classpath.source_roots,
+            vec!["app/src/debug".to_string(), "app/src/main".to_string()]
+        );
+        assert_eq!(
+            classpath.dependency_jars,
+            vec!["a.jar".to_string(), "z.jar".to_string()]
+        );
+    }
+
+    #[test]
+    fn refresh_reports_additions_and_removals_sorted() {
+        let old = from_variant(
+            "debug",
+            &["app/src/main".to_string(), "app/src/debug".to_string()],
+            &["b.jar".to_string(), "a.jar".to_string()],
+        );
+        let new = from_variant(
+            "debug",
+            &["app/src/main".to_string(), "app/src/release".to_string()],
+            &["a.jar".to_string(), "c.jar".to_string()],
+        );
+        assert_eq!(
+            refresh(&old, &new),
+            vec![
+                "+ app/src/release".to_string(),
+                "+ c.jar".to_string(),
+                "- app/src/debug".to_string(),
+                "- b.jar".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn refresh_marks_variant_switch_and_is_empty_when_unchanged() {
+        let old = from_variant("debug", &[], &[]);
+        let new = from_variant("release", &[], &[]);
+        assert_eq!(refresh(&old, &new), vec!["~ variant debug -> release"]);
+        assert!(refresh(&old, &old).is_empty());
+    }
+
+    #[test]
+    fn refresh_compares_source_roots_and_jars_as_sets() {
+        let old = AnalysisClasspath {
+            variant: "debug".to_string(),
+            source_roots: vec!["b".to_string(), "a".to_string(), "a".to_string()],
+            dependency_jars: vec!["z.jar".to_string(), "y.jar".to_string()],
+        };
+        let new = from_variant(
+            "debug",
+            &["a".to_string(), "b".to_string()],
+            &["y.jar".to_string(), "z.jar".to_string()],
+        );
+        assert!(refresh(&old, &new).is_empty());
+    }
+
+    #[test]
+    fn restart_is_required_only_when_the_variant_changes() {
+        let old = from_variant("debug", &["app/src/main".to_string()], &[]);
+        let same_variant = from_variant(
+            "debug",
+            &["app/src/main".to_string()],
+            &["new.jar".to_string()],
+        );
+        let other_variant = from_variant("release", &["app/src/main".to_string()], &[]);
+        assert!(!needs_restart(&old, &same_variant));
+        assert!(needs_restart(&old, &other_variant));
+    }
+
+    #[test]
+    fn summary_counts_roots_and_jars() {
+        let roots: Vec<String> = (0..4).map(|index| format!("root{index}")).collect();
+        let jars: Vec<String> = (0..12).map(|index| format!("jar{index}.jar")).collect();
+        let classpath = from_variant("debug", &roots, &jars);
+        assert_eq!(summary(&classpath), "debug: 4 source root(s), 12 jar(s)");
     }
 }

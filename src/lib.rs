@@ -856,3 +856,5 @@ pub mod qualityinsights;
 pub mod editorprefs;
 pub mod repoaudit;
 pub mod workspacesession;
+pub mod breadcrumbs;
+pub mod javafmt;

@@ -180,6 +180,189 @@ fn push_text(
     }
 }
 
+/// One named slot in expanded template text.
+///
+/// Offsets are character positions, matching the editor's caret model, and
+/// `end` is exclusive. The first occurrence of a name is editable; later ones
+/// are mirrors that copy its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placeholder {
+    /// Slot name without the surrounding dollar signs.
+    pub name: String,
+    /// Character offset of the opening `$`.
+    pub start: usize,
+    /// Character offset just past the slot.
+    pub end: usize,
+    /// Whether this occurrence copies an earlier slot with the same name.
+    pub mirror: bool,
+}
+
+/// Find `$NAME$` and `$NAME` slots in expanded text, sorted by position.
+///
+/// A closed slot ends after its second dollar sign; an unclosed one ends after
+/// its name so a half-typed slot still navigates. Names use identifier
+/// characters (letters, digits and `_`), and a dollar sign without a name is
+/// literal text. The first occurrence of a name is editable and every later
+/// occurrence is marked as a mirror.
+pub fn placeholders(expanded: &str) -> Vec<Placeholder> {
+    let chars: Vec<char> = expanded.chars().collect();
+    let mut slots: Vec<Placeholder> = Vec::new();
+    let mut index = 0;
+
+    while index < chars.len() {
+        if chars[index] == '$' {
+            let name_start = index + 1;
+            let mut name_end = name_start;
+            while name_end < chars.len() && is_name_char(chars[name_end]) {
+                name_end += 1;
+            }
+            if name_end > name_start {
+                let name: String = chars[name_start..name_end].iter().collect();
+                let end = if name_end < chars.len() && chars[name_end] == '$' {
+                    name_end + 1
+                } else {
+                    name_end
+                };
+                let mirror = slots.iter().any(|slot| slot.name == name);
+                slots.push(Placeholder {
+                    name,
+                    start: index,
+                    end,
+                    mirror,
+                });
+                index = end;
+                continue;
+            }
+        }
+        index += 1;
+    }
+
+    slots
+}
+
+/// First editable placeholder after `caret`, wrapping to the first one.
+///
+/// A slot starting at the caret counts as current, so repeated navigation
+/// visits every editable slot once. Mirrors are skipped because they follow
+/// their source.
+pub fn next_placeholder<'a>(
+    placeholders: &'a [Placeholder],
+    caret: usize,
+) -> Option<&'a Placeholder> {
+    placeholders
+        .iter()
+        .find(|placeholder| !placeholder.mirror && placeholder.start > caret)
+        .or_else(|| placeholders.iter().find(|placeholder| !placeholder.mirror))
+}
+
+/// Last editable placeholder before `caret`, wrapping to the last one.
+///
+/// This is [`next_placeholder`] in reverse: the slot under the caret is
+/// treated as current and mirrors are skipped.
+pub fn previous_placeholder<'a>(
+    placeholders: &'a [Placeholder],
+    caret: usize,
+) -> Option<&'a Placeholder> {
+    placeholders
+        .iter()
+        .rev()
+        .find(|placeholder| !placeholder.mirror && placeholder.start < caret)
+        .or_else(|| {
+            placeholders
+                .iter()
+                .rev()
+                .find(|placeholder| !placeholder.mirror)
+        })
+}
+
+/// Replace every slot with `placeholder`'s name, mirrors included.
+///
+/// Matching is by name, so editing any occurrence updates all of them. Text
+/// without that name is returned unchanged, which keeps a stale placeholder
+/// harmless.
+pub fn apply_value(expanded: &str, placeholder: &Placeholder, value: &str) -> String {
+    let mut out = String::with_capacity(expanded.len() + value.len());
+    let mut cursor = 0;
+    for slot in placeholders(expanded)
+        .iter()
+        .filter(|slot| slot.name == placeholder.name)
+    {
+        let start = byte_offset(expanded, slot.start);
+        let end = byte_offset(expanded, slot.end);
+        out.push_str(&expanded[cursor..start]);
+        out.push_str(value);
+        cursor = end;
+    }
+    out.push_str(&expanded[cursor..]);
+    out
+}
+
+/// Whether expanded text is code with every slot filled and balanced pairs.
+///
+/// A remaining `$NAME$` slot is rejected, and braces and parentheses must
+/// balance outside string and character literals. An unclosed literal is
+/// treated as invalid because the rest of the text would not be code.
+pub fn valid_code(expanded: &str) -> bool {
+    if placeholders(expanded)
+        .iter()
+        .any(|slot| is_closed(expanded, slot))
+    {
+        return false;
+    }
+
+    let mut stack: Vec<char> = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+
+    for ch in expanded.chars() {
+        if let Some(open) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == open {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '{' | '(' => stack.push(ch),
+            '}' => {
+                if stack.pop() != Some('{') {
+                    return false;
+                }
+            }
+            ')' => {
+                if stack.pop() != Some('(') {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    stack.is_empty() && quote.is_none()
+}
+
+/// Whether `ch` can appear in a placeholder name.
+fn is_name_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// Whether the slot still has its closing dollar sign.
+fn is_closed(text: &str, slot: &Placeholder) -> bool {
+    slot.end > slot.start && text.chars().nth(slot.end - 1) == Some('$')
+}
+
+/// Byte offset of a character offset, clamped to the end of `text`.
+fn byte_offset(text: &str, chars: usize) -> usize {
+    text.char_indices()
+        .nth(chars)
+        .map(|(index, _)| index)
+        .unwrap_or(text.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +428,145 @@ mod tests {
         let (text, caret) = expand("cost $5", "");
         assert_eq!(text, "cost $5");
         assert_eq!(caret, 7);
+    }
+
+    #[test]
+    fn placeholders_find_named_slots_in_order() {
+        let slots = placeholders("val $NAME$ = $VALUE$");
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[0].name, "NAME");
+        assert_eq!((slots[0].start, slots[0].end), (4, 10));
+        assert!(!slots[0].mirror);
+        assert_eq!(slots[1].name, "VALUE");
+        assert_eq!((slots[1].start, slots[1].end), (13, 20));
+        assert!(!slots[1].mirror);
+    }
+
+    #[test]
+    fn placeholders_mark_later_occurrences_as_mirrors() {
+        let slots = placeholders("$A$ $A$ $B$");
+        let seen: Vec<_> = slots
+            .iter()
+            .map(|slot| (slot.name.as_str(), slot.mirror))
+            .collect();
+        assert_eq!(seen, vec![("A", false), ("A", true), ("B", false)]);
+    }
+
+    #[test]
+    fn placeholders_accept_an_unclosed_slot() {
+        let slots = placeholders("$NAME$ and $OTHER");
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[1].name, "OTHER");
+        assert_eq!((slots[1].start, slots[1].end), (11, 17));
+    }
+
+    #[test]
+    fn placeholders_ignore_dollars_without_a_name() {
+        assert!(placeholders("a $ b $$ c").is_empty());
+    }
+
+    #[test]
+    fn placeholders_count_chars_not_bytes() {
+        let slots = placeholders("é $NAME$");
+        assert_eq!((slots[0].start, slots[0].end), (2, 8));
+        assert_eq!(apply_value("é $NAME$", &slots[0], "x"), "é x");
+    }
+
+    #[test]
+    fn next_moves_past_the_caret_and_skips_mirrors() {
+        let slots = placeholders("$A$ $B$ $A$");
+        assert_eq!(
+            next_placeholder(&slots, 0).map(|slot| slot.name.as_str()),
+            Some("B")
+        );
+        assert_eq!(
+            next_placeholder(&slots, 4).map(|slot| slot.name.as_str()),
+            Some("A")
+        );
+    }
+
+    #[test]
+    fn next_wraps_from_the_end() {
+        let slots = placeholders("$A$ $B$");
+        assert_eq!(
+            next_placeholder(&slots, 100).map(|slot| slot.name.as_str()),
+            Some("A")
+        );
+    }
+
+    #[test]
+    fn previous_wraps_from_the_start() {
+        let slots = placeholders("$A$ $B$");
+        assert_eq!(
+            previous_placeholder(&slots, 0).map(|slot| slot.name.as_str()),
+            Some("B")
+        );
+        assert_eq!(
+            previous_placeholder(&slots, 4).map(|slot| slot.name.as_str()),
+            Some("A")
+        );
+    }
+
+    #[test]
+    fn navigation_without_editable_slots_is_none() {
+        let mirrors = [Placeholder {
+            name: "A".to_string(),
+            start: 0,
+            end: 3,
+            mirror: true,
+        }];
+        assert!(next_placeholder(&mirrors, 0).is_none());
+        assert!(previous_placeholder(&mirrors, 0).is_none());
+    }
+
+    #[test]
+    fn apply_value_updates_mirrors_together() {
+        let slots = placeholders("Log.d($TAG$, $TAG$, $MESSAGE$)");
+        let text = "Log.d($TAG$, $TAG$, $MESSAGE$)";
+        assert_eq!(
+            apply_value(text, &slots[0], "\"T\""),
+            "Log.d(\"T\", \"T\", $MESSAGE$)"
+        );
+    }
+
+    #[test]
+    fn apply_value_with_unknown_name_keeps_text() {
+        let stale = Placeholder {
+            name: "GONE".to_string(),
+            start: 0,
+            end: 3,
+            mirror: false,
+        };
+        assert_eq!(apply_value("$A$", &stale, "x"), "$A$");
+    }
+
+    #[test]
+    fn valid_code_accepts_filled_balanced_code() {
+        assert!(valid_code("fun main() {\n    println(\"hi\")\n}"));
+        assert!(valid_code("if (a) { b() }"));
+        assert!(valid_code(""));
+    }
+
+    #[test]
+    fn valid_code_rejects_a_remaining_slot() {
+        assert!(!valid_code("fun $NAME$() {}"));
+        assert!(!valid_code("$A$"));
+        // Half-typed slots have no closing dollar and are not counted.
+        assert!(valid_code("fun $NAME() {}"));
+    }
+
+    #[test]
+    fn valid_code_rejects_unbalanced_pairs() {
+        assert!(!valid_code("fun main( {"));
+        assert!(!valid_code("fun main() }"));
+        assert!(!valid_code("fun main(]"));
+    }
+
+    #[test]
+    fn valid_code_ignores_braces_in_literals() {
+        assert!(valid_code("println(\"}{\")"));
+        assert!(valid_code("val c = '{'"));
+        assert!(valid_code("println(\"\\\"{\\\"\")"));
+        assert!(!valid_code("val s = \"oops"));
     }
 }

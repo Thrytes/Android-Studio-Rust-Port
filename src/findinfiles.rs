@@ -434,6 +434,191 @@ pub fn search_project(
     (out, truncated)
 }
 
+// ------------------------------------------------- checked project replace
+
+/// One search hit in a project-wide Find and Replace session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Occurrence {
+    pub path: String,
+    /// 1-based line where the hit starts.
+    pub line: usize,
+    /// Character offset of the first matched character in the file text.
+    pub start: usize,
+    /// Character offset just past the match.
+    pub end: usize,
+    /// Whether this hit is included when the replacement is applied.
+    pub checked: bool,
+}
+
+/// Find every exact occurrence of `query` in `files`, all checked.
+///
+/// `files` pairs a display path with its full text. Offsets are character
+/// based and `end` is exclusive, like an editor selection.
+pub fn occurrences(files: &[(String, String)], query: &str) -> Vec<Occurrence> {
+    let needle: Vec<char> = query.chars().collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (path, text) in files {
+        let chars: Vec<char> = text.chars().collect();
+        let mut index = 0;
+        let mut line = 1;
+        while index + needle.len() <= chars.len() {
+            if chars[index..].starts_with(&needle) {
+                out.push(Occurrence {
+                    path: path.clone(),
+                    line,
+                    start: index,
+                    end: index + needle.len(),
+                    checked: true,
+                });
+                for ch in &chars[index..index + needle.len()] {
+                    if *ch == '\n' {
+                        line += 1;
+                    }
+                }
+                index += needle.len();
+            } else {
+                if chars[index] == '\n' {
+                    line += 1;
+                }
+                index += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Return a copy of `occurrences` with the item at `index` toggled.
+pub fn toggle(occurrences: &[Occurrence], index: usize) -> Vec<Occurrence> {
+    let mut out = occurrences.to_vec();
+    if let Some(item) = out.get_mut(index) {
+        item.checked = !item.checked;
+    }
+    out
+}
+
+/// Edited text for every file with a checked hit, sorted by path.
+fn replace_checked(
+    files: &[(String, String)],
+    occurrences: &[Occurrence],
+    replacement: &str,
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (path, text) in files {
+        let mut hits: Vec<&Occurrence> = occurrences
+            .iter()
+            .filter(|hit| hit.checked && hit.path == *path)
+            .collect();
+        if hits.is_empty() {
+            continue;
+        }
+        hits.sort_by_key(|hit| hit.start);
+        let chars: Vec<char> = text.chars().collect();
+        let mut edited = String::with_capacity(text.len());
+        let mut cursor = 0;
+        let mut applied = 0;
+        for hit in hits {
+            if hit.start < cursor || hit.end > chars.len() || hit.start > hit.end {
+                continue; // Stale or overlapping occurrence.
+            }
+            edited.extend(chars[cursor..hit.start].iter());
+            edited.push_str(replacement);
+            cursor = hit.end;
+            applied += 1;
+        }
+        if applied == 0 {
+            continue;
+        }
+        edited.extend(chars[cursor..].iter());
+        out.push((path.clone(), edited));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Edited text per file for display before applying; only checked hits change.
+pub fn preview(
+    files: &[(String, String)],
+    occurrences: &[Occurrence],
+    replacement: &str,
+) -> Vec<(String, String)> {
+    replace_checked(files, occurrences, replacement)
+}
+
+/// Edited text per file to write back; unchecked hits stay untouched.
+pub fn apply(
+    files: &[(String, String)],
+    occurrences: &[Occurrence],
+    replacement: &str,
+) -> Vec<(String, String)> {
+    replace_checked(files, occurrences, replacement)
+}
+
+/// `N occurrence(s) in M file(s), K checked`.
+pub fn summary(occurrences: &[Occurrence]) -> String {
+    let checked = occurrences.iter().filter(|hit| hit.checked).count();
+    let mut paths: Vec<&str> = occurrences.iter().map(|hit| hit.path.as_str()).collect();
+    paths.sort_unstable();
+    paths.dedup();
+    format!(
+        "{} occurrence(s) in {} file(s), {} checked",
+        occurrences.len(),
+        paths.len(),
+        checked
+    )
+}
+
+/// Minimal stand-ins used only when this file is compiled on its own
+/// (`rustc --test src/findinfiles.rs`). In the real crate `crate::studio`
+/// resolves to the project module and this shim stays unused.
+#[cfg(test)]
+#[allow(dead_code)]
+mod studio {
+    pub const SKIP_DIRS: &[&str] = &[
+        "build",
+        ".gradle",
+        ".git",
+        ".idea",
+        ".cxx",
+        "node_modules",
+        "target",
+        ".kotlin",
+    ];
+
+    /// Non-overlapping matches of `query` in `text`, as character offsets.
+    pub fn find_all(text: &str, query: &str, case_sensitive: bool) -> Vec<usize> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let hay: Vec<char> = text.chars().collect();
+        let needle: Vec<char> = query.chars().collect();
+        if needle.len() > hay.len() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i + needle.len() <= hay.len() {
+            let hit = needle.iter().enumerate().all(|(k, n)| {
+                let h = hay[i + k];
+                if case_sensitive {
+                    h == *n
+                } else {
+                    h.eq_ignore_ascii_case(n)
+                }
+            });
+            if hit {
+                out.push(i);
+                i += needle.len();
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -603,5 +788,95 @@ mod tests {
         .unwrap();
         assert_eq!(preview.occurrences, 1);
         assert!(preview.lines.is_empty(), "line pairing is not defined across a split");
+    }
+
+    #[test]
+    fn occurrences_are_character_based_with_one_based_lines() {
+        let files = vec![
+            ("b.kt".to_string(), "héllo needle\n🌍 needle".to_string()),
+            ("a.kt".to_string(), "needle needle".to_string()),
+        ];
+        let hits = occurrences(&files, "needle");
+        assert_eq!(hits.len(), 4);
+        assert!(hits.iter().all(|hit| hit.checked));
+        assert_eq!((hits[0].line, hits[0].start, hits[0].end), (1, 6, 12));
+        assert_eq!(
+            (hits[1].line, hits[1].start),
+            (2, 15),
+            "é and the emoji each count as one character"
+        );
+        assert_eq!((hits[2].start, hits[3].start), (0, 7));
+        assert_eq!(hits[2].path, "a.kt");
+
+        let overlapping = occurrences(&[("x".to_string(), "aaa".to_string())], "aa");
+        assert_eq!(overlapping.len(), 1, "matches do not overlap");
+        assert_eq!((overlapping[0].start, overlapping[0].end), (0, 2));
+
+        assert!(occurrences(&files, "").is_empty());
+    }
+
+    #[test]
+    fn occurrences_can_span_lines() {
+        let files = vec![("a.txt".to_string(), "a\nb\na\nb".to_string())];
+        let hits = occurrences(&files, "a\nb");
+        assert_eq!(hits.len(), 2);
+        assert_eq!((hits[0].line, hits[0].start, hits[0].end), (1, 0, 3));
+        assert_eq!((hits[1].line, hits[1].start, hits[1].end), (3, 4, 7));
+    }
+
+    #[test]
+    fn toggle_flips_only_the_requested_occurrence() {
+        let hits = occurrences(&[("a".to_string(), "x x".to_string())], "x");
+        let flipped = toggle(&hits, 1);
+        assert!(flipped[0].checked);
+        assert!(!flipped[1].checked);
+        assert!(hits[1].checked, "toggle must not mutate the input");
+        assert_eq!(toggle(&hits, 99), hits, "out of range is a no-op");
+    }
+
+    #[test]
+    fn preview_replaces_only_checked_occurrences_sorted_by_path() {
+        let files = vec![
+            ("b.txt".to_string(), "needle one needle".to_string()),
+            ("a.txt".to_string(), "needle".to_string()),
+            ("c.txt".to_string(), "needle".to_string()),
+        ];
+        let hits = occurrences(&files, "needle");
+        let hits = toggle(&hits, 0); // b.txt first hit
+        let hits = toggle(&hits, 2); // a.txt only hit
+        let previewed = preview(&files, &hits, "pin");
+        assert_eq!(
+            previewed,
+            vec![
+                ("b.txt".to_string(), "needle one pin".to_string()),
+                ("c.txt".to_string(), "pin".to_string()),
+            ],
+            "a.txt has no checked hit and must be omitted"
+        );
+    }
+
+    #[test]
+    fn apply_leaves_unchecked_occurrences_untouched() {
+        let files = vec![("a.txt".to_string(), "x x x".to_string())];
+        let hits = occurrences(&files, "x");
+        let hits = toggle(&hits, 1);
+        let applied = apply(&files, &hits, "yy");
+        assert_eq!(applied, vec![("a.txt".to_string(), "yy x yy".to_string())]);
+        assert_eq!(applied, preview(&files, &hits, "yy"));
+    }
+
+    #[test]
+    fn summary_counts_occurrences_files_and_checked() {
+        let files = vec![
+            ("a.txt".to_string(), "x x".to_string()),
+            ("b.txt".to_string(), "x".to_string()),
+            ("c.txt".to_string(), "x x".to_string()),
+        ];
+        let hits = occurrences(&files, "x");
+        let hits = toggle(&hits, 0);
+        let hits = toggle(&hits, 1);
+        let hits = toggle(&hits, 3);
+        assert_eq!(summary(&hits), "5 occurrence(s) in 3 file(s), 2 checked");
+        assert_eq!(summary(&[]), "0 occurrence(s) in 0 file(s), 0 checked");
     }
 }

@@ -66,8 +66,144 @@ pub fn implementations_of(
     out
 }
 
+/// Every method declaration in `text`, as `(type, method, parameter types)`.
+///
+/// Kotlin (`fun name(...)`) and Java (`[modifiers] Type name(...)`) forms are
+/// both recognized, and nested types are reported under their own name.
+/// Constructors and anonymous objects contribute nothing.
+pub fn parse_methods(text: &str) -> Vec<(String, String, Vec<String>)> {
+    let tokens = tokenize(text);
+    let mut out = Vec::new();
+    scan_methods(&tokens, 0, tokens.len(), "", 0, &mut out);
+    out
+}
+
+/// Parameter types of one method signature, Kotlin or Java.
+///
+/// `fun foo(a: Int, b: String)` yields `["Int", "String"]`; the Java form
+/// `void foo(int a, String b)` yields `["int", "String"]`. Annotations,
+/// modifiers, nullability markers and default values are dropped.
+pub fn signature_params(signature: &str) -> Vec<String> {
+    let tokens = tokenize(signature);
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i].text {
+            "@" => i = skip_annotation(&tokens, i),
+            "(" => return params_in_parens(&tokens, i),
+            _ => i += 1,
+        }
+    }
+    Vec::new()
+}
+
+/// Candidate `sites` for `method`, best first.
+///
+/// A site carrying an exact parameter match is preferred over a same-name
+/// match; within one tier, sites declared on `target_type` come first. A site
+/// whose method is a bare name has no parameter information, so it only counts
+/// as an exact match when `params` is empty.
+pub fn best_match<'a>(
+    sites: &'a [ImplSite],
+    target_type: &str,
+    method: &str,
+    params: &[String],
+) -> Vec<&'a ImplSite> {
+    let name = method_name(method);
+    let candidates: Vec<&ImplSite> = sites
+        .iter()
+        .filter(|site| method_name(&site.method) == name)
+        .collect();
+    let exact: Vec<&ImplSite> = candidates
+        .iter()
+        .copied()
+        .filter(|site| match site_params(site) {
+            Some(found) => found == params,
+            None => params.is_empty(),
+        })
+        .collect();
+
+    let mut chosen = if exact.is_empty() { candidates } else { exact };
+    chosen.sort_by_key(|site| if site.type_name == target_type { 0 } else { 1 });
+    chosen
+}
+
+/// Supertypes of `target` that declare `method`, nearest first.
+///
+/// The hierarchy is walked breadth first, so direct supertypes come before
+/// their own parents. Each name appears once and cycles terminate.
+pub fn inherited_match(decls: &[TypeDecl], target: &str, method: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut queue = VecDeque::new();
+    let mut out: Vec<String> = Vec::new();
+    seen.insert(target.to_string());
+
+    for decl in decls.iter().filter(|decl| decl.name == target) {
+        for sup in &decl.supertypes {
+            if seen.insert(sup.clone()) {
+                queue.push_back(sup.clone());
+            }
+        }
+    }
+
+    while let Some(current) = queue.pop_front() {
+        let declares = decls.iter().any(|decl| {
+            decl.name == current && decl.methods.iter().any(|(name, _)| name == method)
+        });
+        if declares && !out.contains(&current) {
+            out.push(current.clone());
+        }
+        for decl in decls.iter().filter(|decl| decl.name == current) {
+            for sup in &decl.supertypes {
+                if seen.insert(sup.clone()) {
+                    queue.push_back(sup.clone());
+                }
+            }
+        }
+    }
+
+    out
+}
+
+/// `Type.method` entries where the same type declares `method` with more than
+/// one signature, sorted by type then method.
+///
+/// A signature is the parameter list when the recorded method carries one, and
+/// the declaration location otherwise (the site type has no parameter field).
+pub fn ambiguous(sites: &[ImplSite]) -> Vec<String> {
+    let mut groups: HashMap<(String, String), HashSet<String>> = HashMap::new();
+    for site in sites {
+        let name = method_name(&site.method);
+        let key = (site.type_name.clone(), name.to_string());
+        let signature = match site_params(site) {
+            Some(params) => format!("{}({})", name, params.join(",")),
+            None => format!("{}:{}", site.path, site.line),
+        };
+        groups.entry(key).or_default().insert(signature);
+    }
+
+    let mut out: Vec<String> = groups
+        .into_iter()
+        .filter(|(_, signatures)| signatures.len() > 1)
+        .map(|((type_name, method), _)| format!("{}.{}", type_name, method))
+        .collect();
+    out.sort();
+    out
+}
+
+fn method_name(method: &str) -> &str {
+    method.split('(').next().unwrap_or(method).trim()
+}
+
+fn site_params(site: &ImplSite) -> Option<Vec<String>> {
+    if site.method.contains('(') {
+        Some(signature_params(&site.method))
+    } else {
+        None
+    }
+}
+
 /// One type declaration and the method declarations in its body.
-struct TypeDecl {
+pub struct TypeDecl {
     name: String,
     supertypes: Vec<String>,
     path: String,
@@ -341,6 +477,133 @@ fn skip_annotation(tokens: &[Token<'_>], start: usize) -> usize {
     i
 }
 
+/// Parameter types inside the balanced `(...)` opened at `open`.
+fn params_in_parens(tokens: &[Token<'_>], open: usize) -> Vec<String> {
+    let close = skip_balanced(tokens, open, "(", ")");
+    let end = if close > open && tokens.get(close - 1).map(|t| t.text) == Some(")") {
+        close - 1
+    } else {
+        close
+    };
+
+    let mut out = Vec::new();
+    let mut seg = open + 1;
+    let mut depth = 0usize;
+    let mut i = open + 1;
+    while i < end {
+        match tokens[i].text {
+            "<" | "(" | "[" | "{" => depth += 1,
+            ">" | ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            "," if depth == 0 => {
+                if let Some(param) = param_type(&tokens[seg..i]) {
+                    out.push(param);
+                }
+                seg = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if seg < end {
+        if let Some(param) = param_type(&tokens[seg..end]) {
+            out.push(param);
+        }
+    }
+    out
+}
+
+/// Type of one parameter, Kotlin (`name: Type`) or Java (`Type name`).
+fn param_type(tokens: &[Token<'_>]) -> Option<String> {
+    let mut start = 0;
+    loop {
+        match tokens.get(start).map(|t| t.text) {
+            Some("@") => start = skip_annotation(tokens, start),
+            Some(text) if is_param_modifier(text) => start += 1,
+            _ => break,
+        }
+    }
+    let tokens = &tokens[start..];
+    if tokens.is_empty() {
+        return None;
+    }
+
+    // A default value is not part of the type.
+    let mut depth = 0usize;
+    let mut end = tokens.len();
+    for (i, token) in tokens.iter().enumerate() {
+        match token.text {
+            "<" | "(" | "[" | "{" => depth += 1,
+            ">" | ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            "=" if depth == 0 => {
+                end = i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let tokens = &tokens[..end];
+
+    // Kotlin: the type follows the first top-level colon.
+    depth = 0;
+    for (i, token) in tokens.iter().enumerate() {
+        match token.text {
+            "<" | "(" | "[" => depth += 1,
+            ">" | ")" | "]" => depth = depth.saturating_sub(1),
+            ":" if depth == 0 => return join_type(&tokens[i + 1..]),
+            _ => {}
+        }
+    }
+
+    // Java: the last identifier is the parameter name.
+    let name = tokens.iter().rposition(|t| is_identifier(t.text))?;
+    if name == 0 {
+        return join_type(tokens);
+    }
+    join_type(&tokens[..name])
+}
+
+/// Concatenate type tokens, dropping annotations and nullability markers.
+fn join_type(tokens: &[Token<'_>]) -> Option<String> {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i].text {
+            "@" => i = skip_annotation(tokens, i),
+            "?" | "!" => i += 1,
+            "..." => {
+                out.push_str("[]");
+                i += 1;
+            }
+            text => {
+                out.push_str(text);
+                i += 1;
+            }
+        }
+    }
+    let out = out.trim();
+    if out.is_empty() {
+        None
+    } else {
+        Some(out.to_string())
+    }
+}
+
+fn is_param_modifier(text: &str) -> bool {
+    matches!(
+        text,
+        "val"
+            | "var"
+            | "vararg"
+            | "final"
+            | "in"
+            | "out"
+            | "crossinline"
+            | "noinline"
+            | "reified"
+            | "lateinit"
+    )
+}
+
 /// Parse one declaration starting at the keyword token `start`.
 ///
 /// Returns the declaration and the index of the token where its header ends
@@ -449,6 +712,64 @@ fn parse_declaration(
         },
         i,
     ))
+}
+
+/// Collect method declarations in one token region, descending into nested
+/// types and skipping their bodies so each method is reported once.
+fn scan_methods(
+    tokens: &[Token<'_>],
+    start: usize,
+    end: usize,
+    type_name: &str,
+    body_brace: usize,
+    out: &mut Vec<(String, String, Vec<String>)>,
+) {
+    let mut i = start;
+    while i < end {
+        let prev = i.checked_sub(1).map(|p| tokens[p].text);
+        if is_decl_keyword(tokens[i].text) && prev != Some(".") && prev != Some(":") {
+            if let Some((name, brace, body_end)) = type_body(tokens, i) {
+                let content_end = if body_end > brace && tokens[body_end - 1].text == "}" {
+                    body_end - 1
+                } else {
+                    body_end
+                };
+                scan_methods(tokens, brace + 1, content_end, &name, brace, out);
+                i = body_end;
+                continue;
+            }
+        }
+        if !type_name.is_empty()
+            && i + 1 < end
+            && tokens[i + 1].text == "("
+            && is_method_declaration(tokens, i, body_brace, type_name)
+        {
+            out.push((
+                type_name.to_string(),
+                tokens[i].text.to_string(),
+                params_in_parens(tokens, i + 1),
+            ));
+        }
+        i += 1;
+    }
+}
+
+/// Type name and body token range for the declaration keyword at `start`.
+fn type_body(tokens: &[Token<'_>], start: usize) -> Option<(String, usize, usize)> {
+    let (decl, next) = parse_declaration(tokens, start, "")?;
+    let mut i = next;
+    if matches!(tokens.get(i).map(|t| t.text), Some("where") | Some("permits")) {
+        while let Some(token) = tokens.get(i) {
+            if token.text == "{" || token.text == ";" {
+                break;
+            }
+            i += 1;
+        }
+    }
+    if tokens.get(i).map(|t| t.text) != Some("{") {
+        return None;
+    }
+    Some((decl.name, i, skip_balanced(tokens, i, "{", "}")))
 }
 
 /// Method declarations inside one type body, as `(name, line)`.
@@ -805,6 +1126,200 @@ class FastRunner : Runner {
         assert_eq!(
             implementations_of(&files, "Target"),
             vec![("Impl".to_string(), "Impl.kt".to_string(), 2)]
+        );
+    }
+
+    fn site(type_name: &str, method: &str) -> ImplSite {
+        ImplSite {
+            type_name: type_name.to_string(),
+            method: method.to_string(),
+            path: format!("{}.kt", type_name),
+            line: 1,
+        }
+    }
+
+    fn decl(name: &str, supertypes: &[&str], methods: &[&str]) -> TypeDecl {
+        TypeDecl {
+            name: name.to_string(),
+            supertypes: supertypes.iter().map(|s| s.to_string()).collect(),
+            path: "Types.kt".to_string(),
+            line: 1,
+            methods: methods.iter().map(|m| (m.to_string(), 1)).collect(),
+        }
+    }
+
+    fn names(sites: Vec<&ImplSite>) -> Vec<String> {
+        sites.into_iter().map(|s| s.type_name.clone()).collect()
+    }
+
+    #[test]
+    fn signature_params_reads_kotlin_and_java_forms() {
+        assert_eq!(
+            signature_params("fun foo(a: Int, b: String)"),
+            vec!["Int".to_string(), "String".to_string()]
+        );
+        assert_eq!(
+            signature_params("public void put(Map<String, Integer> values, int[] keys)"),
+            vec!["Map<String,Integer>".to_string(), "int[]".to_string()]
+        );
+        assert_eq!(
+            signature_params("fun scale(factor: Int = 2, label: String?)"),
+            vec!["Int".to_string(), "String".to_string()]
+        );
+        assert!(signature_params("run").is_empty());
+        assert!(signature_params("fun run()").is_empty());
+    }
+
+    #[test]
+    fn parse_methods_reports_type_name_and_params() {
+        let source = "\
+interface Shape {
+    fun area(): Double
+    fun scale(factor: Int)
+}
+class Circle : Shape {
+    override fun area(): Double = 0.0
+    override fun scale(factor: Int) {}
+    fun move(dx: Int, dy: Int) {}
+}
+";
+        assert_eq!(
+            parse_methods(source),
+            vec![
+                ("Shape".to_string(), "area".to_string(), Vec::new()),
+                (
+                    "Shape".to_string(),
+                    "scale".to_string(),
+                    vec!["Int".to_string()]
+                ),
+                ("Circle".to_string(), "area".to_string(), Vec::new()),
+                (
+                    "Circle".to_string(),
+                    "scale".to_string(),
+                    vec!["Int".to_string()]
+                ),
+                (
+                    "Circle".to_string(),
+                    "move".to_string(),
+                    vec!["Int".to_string(), "Int".to_string()]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_methods_handles_nested_types_and_java() {
+        let source = "\
+class Outer {
+    fun outer(x: Int) {}
+    class Inner {
+        fun inner(y: String) {}
+    }
+}
+class JavaImpl implements Shape {
+    public void run(int count, String name) {}
+}
+";
+        assert_eq!(
+            parse_methods(source),
+            vec![
+                (
+                    "Outer".to_string(),
+                    "outer".to_string(),
+                    vec!["Int".to_string()]
+                ),
+                (
+                    "Inner".to_string(),
+                    "inner".to_string(),
+                    vec!["String".to_string()]
+                ),
+                (
+                    "JavaImpl".to_string(),
+                    "run".to_string(),
+                    vec!["int".to_string(), "String".to_string()]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn best_match_prefers_exact_parameters() {
+        let sites = vec![
+            site("Alpha", "run"),
+            site("Beta", "run(Int)"),
+            site("Gamma", "run(String)"),
+        ];
+
+        assert_eq!(
+            names(best_match(&sites, "Target", "run", &["Int".to_string()])),
+            vec!["Beta"]
+        );
+        assert_eq!(names(best_match(&sites, "Target", "run", &[])), vec![
+            "Alpha"
+        ]);
+        assert_eq!(
+            names(best_match(&sites, "Target", "run", &["Boolean".to_string()])),
+            vec!["Alpha", "Beta", "Gamma"]
+        );
+    }
+
+    #[test]
+    fn best_match_prefers_the_target_type() {
+        let sites = vec![site("Other", "run"), site("Target", "run")];
+
+        assert_eq!(names(best_match(&sites, "Target", "run", &[])), vec![
+            "Target", "Other"
+        ]);
+    }
+
+    #[test]
+    fn inherited_match_walks_supertypes_nearest_first() {
+        let decls = vec![
+            decl("Impl", &["Mid"], &["run"]),
+            decl("Mid", &["Base"], &[]),
+            decl("Base", &["Root"], &["run"]),
+            decl("Root", &[], &["run"]),
+        ];
+
+        assert_eq!(
+            inherited_match(&decls, "Impl", "run"),
+            vec!["Base".to_string(), "Root".to_string()]
+        );
+        assert!(inherited_match(&decls, "Impl", "missing").is_empty());
+    }
+
+    #[test]
+    fn inherited_match_terminates_on_cycles() {
+        let decls = vec![decl("A", &["B"], &[]), decl("B", &["A"], &["go"])];
+
+        assert_eq!(
+            inherited_match(&decls, "A", "go"),
+            vec!["B".to_string()]
+        );
+    }
+
+    #[test]
+    fn ambiguous_reports_overloads_of_the_same_method() {
+        let sites = vec![
+            site("Box", "put(Int)"),
+            site("Box", "put(String)"),
+            site("Box", "get"),
+            site("Other", "put(Int)"),
+        ];
+
+        assert_eq!(ambiguous(&sites), vec!["Box.put".to_string()]);
+    }
+
+    #[test]
+    fn ambiguous_treats_redeclarations_at_different_lines_as_distinct() {
+        let mut first = site("Box", "get");
+        first.line = 3;
+        let mut second = site("Box", "get");
+        second.line = 9;
+
+        assert_eq!(
+            ambiguous(&[first, second]),
+            vec!["Box.get".to_string()]
         );
     }
 }
