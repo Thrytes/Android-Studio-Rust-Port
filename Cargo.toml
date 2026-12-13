@@ -55,3 +55,10 @@ openh264 = "0.9.10"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["eframe"] }
+
+# Performance harness: `cargo bench --bench ide`. It is a normal executable
+# (harness = false), never shipped, and links the library directly.
+[[bench]]
+name = "ide"
+path = "benchmarks/ide.rs"
+harness = false

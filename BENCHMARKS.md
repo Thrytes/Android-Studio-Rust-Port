@@ -1,7 +1,8 @@
 # Benchmarks
 
-No benchmark numbers are published yet. This file records the harness design
-and the measurement rules so the first numbers are reproducible and honest.
+No GUI benchmark numbers are published yet. The library micro-benchmarks below
+are measured; this file records the harness, the measurement rules and what is
+still unmeasured.
 
 ## Targets (engineering goals, not measurements)
 
@@ -19,6 +20,37 @@ and the measurement rules so the first numbers are reproducible and honest.
 | Scrolling | 60 FPS sustained, aim 120 |
 | Installer, excluding external SDKs | < 150 MB |
 
+## Measured: library hot paths
+
+Command (from the project root):
+
+```powershell
+cargo bench --bench ide -- --runs 5
+cargo bench --bench ide -- --runs 5 --json   # machine-readable lines
+```
+
+The harness is `benchmarks/ide.rs` (`harness = false`, never shipped). It
+measures optimized code on:
+
+- AMD Ryzen 5 5500GT, 15 GB RAM, Windows 11 Pro
+- rustc 1.99.1 (2026-10-13), `cargo bench` release profile
+
+Results from 2026-12-13, median of 5 runs (milliseconds):
+
+| Bench | Median | p95 |
+|---|---|---|
+| highlight_full (2000 lines, ~110 KB) | 5.303 | 6.837 |
+| highlight_incremental_one_line | 2.873 | 3.108 |
+| line_index_lookup_x1000 | 2.500 | 2.928 |
+| bracket_match_nested_200 | 0.004 | 0.013 |
+| livetemplate_fill_mirror | 0.001 | 0.001 |
+| fuzzy_rank_10k | 9.285 | 10.304 |
+| json_format_medium | 0.097 | 0.151 |
+
+These are micro-benchmarks of library calls, not end-to-end IDE latency. The
+editor-latency and memory targets above remain **unmeasured**: no GUI harness
+exists yet, so they are not claimed.
+
 ## Rules
 
 - Measure optimized binaries (`cargo build --release`), same hardware, power
@@ -31,14 +63,3 @@ and the measurement rules so the first numbers are reproducible and honest.
   feature.
 - Unavailable baselines are recorded as `unmeasured`, not estimated.
 
-## Reproducing
-
-Once the harness lands in `benchmarks/`, a run will be:
-
-```powershell
-# compile the release binaries first
-cargo build --locked --release --bin rust-studio --bin rstudio
-benchmarks\run.ps1 -Fixture fixtures\variants-app -Runs 5
-```
-
-Until then there is nothing to reproduce: the table above is a target list.

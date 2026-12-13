@@ -593,13 +593,19 @@ pub fn tokens_for_lines(text: &str, start_line: usize, end_line: usize) -> Vec<S
     tokens
 }
 
-/// Line spans (1-based, inclusive) occupied by multi-line tokens.
-fn multiline_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
+/// Grow `start..=end` until it fully contains every multi-line token it touches.
+///
+/// Scans only until the range is settled: once past `end` with no open token
+/// the remaining lines cannot affect the answer, so a one-line edit at the top
+/// of a large file costs one line, not the whole document.
+fn widen_range(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let mut start = start.max(1);
+    let mut end = end.max(start);
     let mut state = ScanState::Normal;
     let mut open: Option<usize> = None;
-    let mut last = 1;
     let mut sink = Vec::new();
+    let mut last = 1;
+
     for (number, line, _) in lines(text) {
         last = number;
         let before = state;
@@ -610,39 +616,24 @@ fn multiline_spans(text: &str) -> Vec<(usize, usize)> {
             if open.is_none() {
                 open = Some(number);
             }
-        } else if let Some(start) = open.take() {
-            spans.push((start, number - 1));
-        }
-    }
-    if let Some(start) = open {
-        spans.push((start, last));
-    }
-    spans
-}
-
-/// Grow `start..=end` until it fully contains every multi-line token it touches.
-fn widen_range(text: &str, start: usize, end: usize) -> (usize, usize) {
-    let spans = multiline_spans(text);
-    let mut start = start.max(1);
-    let mut end = end.max(start);
-    loop {
-        let mut changed = false;
-        for &(span_start, span_end) in &spans {
-            if span_start <= end && span_end >= start {
-                if span_start < start {
-                    start = span_start;
-                    changed = true;
-                }
-                if span_end > end {
-                    end = span_end;
-                    changed = true;
-                }
+        } else if let Some(span_start) = open.take() {
+            // Only spans overlapping the requested range can widen it.
+            if span_start <= end && number - 1 >= start {
+                start = start.min(span_start);
+                end = end.max(number - 1);
             }
         }
-        if !changed {
-            return (start, end);
+        if number > end && state == ScanState::Normal && open.is_none() {
+            break;
         }
     }
+    if let Some(span_start) = open {
+        if span_start <= end && last >= start {
+            start = start.min(span_start);
+            end = end.max(last);
+        }
+    }
+    (start, end)
 }
 
 /// Line range touched by the edit that turns `old` into `new`.
