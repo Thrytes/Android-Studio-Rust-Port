@@ -3188,6 +3188,15 @@ impl Studio {
 
     /// Find Usages for the symbol at the caret (Alt+F7).
     pub fn lsp_find_usages_at_caret(&mut self) -> Result<(), String> {
+        // Without a Kotlin server, fall back to the local scope-aware search.
+        let kotlin_with_server = self.lsp.is_some()
+            && self
+                .doc()
+                .map(|doc| crate::lsp::language_id(&doc.path) == Some("kotlin"))
+                .unwrap_or(false);
+        if !kotlin_with_server {
+            return self.find_usages_locally();
+        }
         let locations = {
             let Some(client) = self.lsp.as_ref() else {
                 return Ok(());
@@ -3207,6 +3216,51 @@ impl Studio {
         }
         self.references = locations;
         self.references_open = true;
+        Ok(())
+    }
+
+    /// Find Usages without a language server: scope-filtered text search.
+    ///
+    /// The declaration in the active file wins when there is one, so a
+    /// same-named class in another package is reported as excluded instead of
+    /// merging its usages. Comments and strings are ignored by the scanner.
+    fn find_usages_locally(&mut self) -> Result<(), String> {
+        let Some(symbol) = self.word_at_caret() else {
+            return Err("No symbol at caret.".to_string());
+        };
+        let origin = self
+            .doc()
+            .map(|doc| doc.path.display().to_string())
+            .unwrap_or_default();
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let decls = crate::usagescope::parse_declarations(&borrowed);
+        let usages = crate::usagescope::parse_usages(&borrowed, &symbol);
+        let local: Vec<crate::usagescope::Decl> = decls
+            .iter()
+            .filter(|decl| decl.path == origin)
+            .cloned()
+            .collect();
+        let chosen = if local.is_empty() { &decls } else { &local };
+        let scoped = crate::usagescope::scoped_usages(chosen, &usages, &symbol);
+        let summary = crate::usagescope::summary(chosen, &usages, &symbol);
+        if scoped.is_empty() {
+            self.banner = Some(Banner::Info(format!("No usages of {symbol} found in scope.")));
+            return Ok(());
+        }
+        self.references = scoped
+            .iter()
+            .map(|usage| crate::lsp::Location {
+                path: PathBuf::from(&usage.path),
+                line: usage.line.saturating_sub(1),
+                character: 0,
+            })
+            .collect();
+        self.references_open = true;
+        self.banner = Some(Banner::Info(summary));
         Ok(())
     }
 
@@ -12455,6 +12509,43 @@ mod tests {
             "val renamed = 1\nval other = 2\n"
         );
         assert_eq!(fs::read_to_string(&closed).unwrap(), "// target here\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_usages_locally_excludes_same_named_symbols_in_other_scopes() {
+        let root = scratch("find-usages-scope");
+        let a = root.join("a");
+        let b = root.join("b");
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let parser_a = a.join("Parser.kt");
+        fs::write(
+            &parser_a,
+            "package a\nclass Parser {\n    fun taste() {}\n    fun again() { taste() }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            b.join("Parser.kt"),
+            "package b\nclass Parser {\n    fun taste() {}\n    fun again() { taste() }\n}\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&parser_a);
+        studio.cursor = (3, 9); // on the `taste` declaration
+        studio.lsp_find_usages_at_caret().unwrap();
+
+        assert!(studio.references_open);
+        let lines: Vec<usize> = studio.references.iter().map(|location| location.line + 1).collect();
+        // The declaration and the nested call are kept...
+        assert_eq!(lines, vec![3, 4]);
+        // ...and only from the a package.
+        assert!(studio
+            .references
+            .iter()
+            .all(|location| location.path == parser_a));
 
         let _ = fs::remove_dir_all(&root);
     }
