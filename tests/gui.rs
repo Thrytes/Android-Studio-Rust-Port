@@ -1434,3 +1434,115 @@ fn find_in_files_groups_results_and_enter_opens_the_exact_match() {
     assert!(!h.state().studio.find_in_files.open, "Escape must dismiss the dialog");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn resource_manager_menu_lists_resources_and_opens_one() {
+    let root = project_with(
+        "resource-manager-ui",
+        &[
+            ("app/src/main/res/layout/activity_main.xml", "<TextView/>"),
+            (
+                "app/src/main/res/values/strings.xml",
+                "<resources><string name=\"app_name\">Demo</string></resources>",
+            ),
+        ],
+    );
+    let mut h = harness(&root);
+    h.run();
+
+    let project_menu = root.file_name().unwrap().to_string_lossy().to_string();
+    h.get_by_label(&format!("{project_menu} v")).click();
+    h.run();
+    h.get_by_label("Resource Manager…").click();
+    h.run();
+
+    assert!(h.state().studio.resource_manager_open);
+    assert!(
+        h.query_by_label("Resource Manager").is_some(),
+        "Resource Manager window missing"
+    );
+    assert!(h.query_by_label("activity_main").is_some());
+    assert!(h.query_by_label("app_name").is_some());
+
+    h.get_by_label("activity_main").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("activity_main.xml".to_string()),
+        "clicking a resource must open its declaring file"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imported_lint_issues_show_in_the_problems_tab() {
+    let root = project_with("lint-ui", &[("Main.kt", "fun main() {}\n")]);
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.load_project(&root);
+    studio.show_build = true;
+    studio.build_tab = BuildTab::Problems;
+    studio.merge_lint_issues(rstudio::lintreport::parse(
+        r#"<issues>
+            <issue id="HardcodedText" severity="Error" message="Hardcoded string">
+                <location file="Main.kt" line="1"/>
+            </issue>
+        </issues>"#,
+    ));
+    let mut h = harness_for(studio);
+    h.run();
+
+    assert!(h.query_by_label("Import Lint XML…").is_some());
+    assert_eq!(
+        h.query_all_by_label_contains("Hardcoded string").count(),
+        1,
+        "the imported lint issue is not in the Problems list"
+    );
+
+    h.get_by_label(":1").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("Main.kt".to_string()),
+        "the lint row did not jump to file:line"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn git_log_tab_renders_graph_refs_and_changed_files() {    let root = project_with(
+        "git-log-ui",
+        &[("src/Unique.kt", "class Unique {}\n")],
+    );
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.load_project(&root);
+    studio.show_build = true;
+    studio.build_tab = BuildTab::GitLog;
+    studio.install_git_log(rstudio::gitgraph::parse_log(
+        "* abc1234 (HEAD -> main) First commit\n* def5678 Second commit\n",
+    ));
+    studio.git_log_selected = Some(0);
+    studio.install_git_commit_files(rstudio::gitgraph::parse_name_status(
+        "M\tsrc/Unique.kt\n",
+    ));
+    let mut h = harness_for(studio);
+    h.run();
+
+    assert!(h.query_by_label("First commit").is_some());
+    assert!(h.query_by_label("Second commit").is_some());
+    assert!(h.query_by_label("HEAD -> main").is_some());
+    assert!(h.query_by_label("abc1234").is_some());
+
+    h.get_by_label("src/Unique.kt").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("Unique.kt".to_string()),
+        "clicking a changed file must open it"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

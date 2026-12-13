@@ -1058,6 +1058,49 @@ pub fn offset_of(text: &str, line: usize, column: usize) -> usize {
     offset.min(chars.len())
 }
 
+/// Character offset range of a 1-based line, excluding its newline.
+///
+/// Editor underline ranges are character offsets, so line-based findings are
+/// converted through this. Returns `None` past the last line. Prefer
+/// [`line_char_ranges`] when several lines of the same text are needed.
+pub fn line_char_range(text: &str, line: usize) -> Option<(usize, usize)> {
+    line.checked_sub(1)
+        .and_then(|index| line_char_ranges(text).get(index).copied())
+}
+
+/// Character offset range of every line, indexed by 0-based line number.
+///
+/// One pass over the text, for callers mapping many line-based findings into
+/// editor ranges in the same frame.
+pub fn line_char_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    let mut length = 0;
+    for (index, c) in text.chars().enumerate() {
+        length = index + 1;
+        if c == '\n' {
+            ranges.push((start, index));
+            start = index + 1;
+        }
+    }
+    ranges.push((start, length));
+    ranges
+}
+
+/// First source location in a test failure message, from its stack frames.
+///
+/// Frames carry only a file name and a line, e.g. `at FooTest.kt:12`; the
+/// caller resolves the name against open tabs or the project tree.
+pub fn test_message_location(message: &str) -> Option<(String, usize)> {
+    crate::stacktrace::parse(message)
+        .into_iter()
+        .flat_map(|trace| trace.frames)
+        .find_map(|frame| match (frame.file, frame.line) {
+            (Some(file), Some(line)) => Some((file, line as usize)),
+            _ => None,
+        })
+}
+
 fn text_hash(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1095,10 +1138,12 @@ pub enum BuildTab {
     Terminal,
     DeviceFiles,
     Git,
+    GitLog,
     RunningDevices,
     Preview,
     Logcat,
     Debug,
+    Tests,
 }
 
 /// Which panel the Profiler window shows.
@@ -1188,6 +1233,16 @@ pub struct TodoItem {
     pub line: usize,
     pub marker: String,
     pub text: String,
+}
+
+/// One structural-search result: where it matched and the matched line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructSearchHit {
+    pub path: PathBuf,
+    /// 1-based line of the match start.
+    pub line: usize,
+    /// The matched line, trimmed and shortened for the result list.
+    pub preview: String,
 }
 
 /// One stored revision of a file, from Local History.
@@ -1611,6 +1666,19 @@ fn display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
+/// Map a lint report severity onto the Problems view's diagnostic levels.
+fn lint_problem_severity(
+    severity: crate::lintreport::LintSeverity,
+) -> crate::lsp::Severity {
+    use crate::lintreport::LintSeverity;
+    match severity {
+        LintSeverity::Fatal | LintSeverity::Error => crate::lsp::Severity::Error,
+        LintSeverity::Warning => crate::lsp::Severity::Warning,
+        LintSeverity::Information => crate::lsp::Severity::Info,
+        LintSeverity::Ignore => crate::lsp::Severity::Hint,
+    }
+}
+
 /// An unresolved save where the disk changed underneath the buffer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveConflict {
@@ -1784,6 +1852,27 @@ pub struct Studio {
     /// TODO/FIXME scan shown in the Build window's TODO tab.
     pub todos: Vec<TodoItem>,
     pub todos_scanned: bool,
+    /// Local inspection findings for the active document, refreshed when its
+    /// text changes (keyed by path and text hash).
+    pub inspection_findings: Vec<crate::inspections::Finding>,
+    inspection_key: Option<(PathBuf, u64)>,
+    /// Structural search dialog (Ctrl+Shift+Alt+F).
+    pub struct_search_open: bool,
+    pub struct_search_template: String,
+    pub struct_search_error: Option<String>,
+    pub struct_search_results: Vec<StructSearchHit>,
+    pub struct_search_focus: bool,
+    /// Tests tab: parsed JUnit/Gradle results and the list controls.
+    pub test_cases: Vec<crate::testrunner::TestCase>,
+    /// Where the current results came from, for the tab header.
+    pub test_source: String,
+    pub test_error: Option<String>,
+    /// Pasted Gradle test output waiting to be parsed.
+    pub test_gradle_input: String,
+    pub test_filter: String,
+    pub test_failed_first: bool,
+    /// Case selected in the list, as an index into `test_cases`.
+    pub test_selected: Option<usize>,
     /// Local History revisions of the active file.
     pub local_history: Vec<HistoryEntry>,
     pub local_history_open: bool,
@@ -1847,6 +1936,21 @@ pub struct Studio {
     /// Surround With dialog (Ctrl+Alt+T).
     pub surround_open: bool,
     pub surround_index: usize,
+    /// Alt+Enter intention menu: local refactorings plus LSP quick fixes.
+    pub intentions_open: bool,
+    pub intentions: Vec<Intention>,
+    pub intentions_index: usize,
+    /// Generate menu (Ctrl+Shift+G) and its Override/Implement chooser.
+    pub generate_open: bool,
+    pub generate_index: usize,
+    pub generate_methods: Vec<MethodCandidate>,
+    pub generate_methods_open: bool,
+    pub generate_methods_index: usize,
+    /// Shared name field for Extract Variable/Method and Change Signature.
+    pub refactor_open: bool,
+    pub refactor_kind: RefactorKind,
+    pub refactor_query: String,
+    pub refactor_focus: bool,
     /// Unified diff opened from Local History.
     pub diff_view: Option<DiffView>,
     /// Local Go to Class index and dialog (Ctrl+N).
@@ -1933,6 +2037,26 @@ pub struct Studio {
     pub git_files: Vec<crate::gitparse::GitFile>,
     pub git_error: Option<String>,
     git_rx: Option<Receiver<Result<Vec<crate::gitparse::GitFile>, String>>>,
+    /// Git Log tab: the parsed `git log --graph` and the changed files of the
+    /// selected commit.
+    pub git_log: Vec<crate::gitgraph::GraphCommit>,
+    pub git_log_error: Option<String>,
+    git_log_rx: Option<Receiver<Result<Vec<crate::gitgraph::GraphCommit>, String>>>,
+    pub git_log_selected: Option<usize>,
+    pub git_commit_files: Vec<crate::gitgraph::FileChange>,
+    pub git_commit_error: Option<String>,
+    git_commit_rx: Option<Receiver<Result<Vec<crate::gitgraph::FileChange>, String>>>,
+    /// Resource Manager: indexed resources plus the three cheap analyses.
+    pub resource_manager_open: bool,
+    pub resource_filter: String,
+    pub resources: Vec<crate::resourceindex::Resource>,
+    pub resource_unused: Vec<crate::resourceindex::Resource>,
+    pub resource_missing_translations: Vec<String>,
+    pub resource_duplicates: Vec<String>,
+    /// Lint issues imported from an Android Lint XML report, merged into the
+    /// Problems tab beside compile errors and local inspection findings.
+    pub lint_issues: Vec<crate::lintreport::LintIssue>,
+    pub lint_import_error: Option<String>,
     /// APK Analyzer window.
     pub apk_path: Option<PathBuf>,
     pub apk_entries: Vec<crate::apkentries::ApkEntry>,
@@ -2111,6 +2235,20 @@ impl Studio {
             bookmarks_open: false,
             todos: Vec::new(),
             todos_scanned: false,
+            inspection_findings: Vec::new(),
+            inspection_key: None,
+            struct_search_open: false,
+            struct_search_template: String::new(),
+            struct_search_error: None,
+            struct_search_results: Vec::new(),
+            struct_search_focus: false,
+            test_cases: Vec::new(),
+            test_source: String::new(),
+            test_error: None,
+            test_gradle_input: String::new(),
+            test_filter: String::new(),
+            test_failed_first: true,
+            test_selected: None,
             local_history: Vec::new(),
             local_history_open: false,
             local_history_root: default_history_root(),
@@ -2153,6 +2291,18 @@ impl Studio {
             file_undo: Vec::new(),
             surround_open: false,
             surround_index: 0,
+            intentions_open: false,
+            intentions: Vec::new(),
+            intentions_index: 0,
+            generate_open: false,
+            generate_index: 0,
+            generate_methods: Vec::new(),
+            generate_methods_open: false,
+            generate_methods_index: 0,
+            refactor_open: false,
+            refactor_kind: RefactorKind::ExtractVariable,
+            refactor_query: String::new(),
+            refactor_focus: false,
             diff_view: None,
             symbol_index: Vec::new(),
             symbol_index_scanned: false,
@@ -2216,6 +2366,21 @@ impl Studio {
             git_files: Vec::new(),
             git_error: None,
             git_rx: None,
+            git_log: Vec::new(),
+            git_log_error: None,
+            git_log_rx: None,
+            git_log_selected: None,
+            git_commit_files: Vec::new(),
+            git_commit_error: None,
+            git_commit_rx: None,
+            resource_manager_open: false,
+            resource_filter: String::new(),
+            resources: Vec::new(),
+            resource_unused: Vec::new(),
+            resource_missing_translations: Vec::new(),
+            resource_duplicates: Vec::new(),
+            lint_issues: Vec::new(),
+            lint_import_error: None,
             apk_path: None,
             apk_entries: Vec::new(),
             apk_analyzer_open: false,
@@ -2973,20 +3138,7 @@ impl Studio {
 
     /// Quick fixes / intentions at the caret (Alt+Enter).
     pub fn lsp_code_actions_at_caret(&mut self) -> Result<(), String> {
-        let actions = {
-            let Some(client) = self.lsp.as_ref() else {
-                return Ok(());
-            };
-            let Some(doc) = self.doc() else {
-                return Ok(());
-            };
-            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
-                return Ok(());
-            }
-            let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
-            let diagnostics = self.lsp_diagnostics(&doc.path);
-            client.code_actions(&doc.path, line, character, &diagnostics)?
-        };
+        let actions = self.fetch_code_actions()?;
         if actions.is_empty() {
             self.banner = Some(Banner::Info("No quick fixes at the caret.".to_string()));
             return Ok(());
@@ -2994,6 +3146,23 @@ impl Studio {
         self.code_actions = actions;
         self.code_actions_open = true;
         Ok(())
+    }
+
+    /// Quick fixes from the language server, without opening the old dialog:
+    /// the Alt+Enter intention menu lists them beside the local intentions.
+    fn fetch_code_actions(&mut self) -> Result<Vec<crate::lsp::CodeAction>, String> {
+        let Some(client) = self.lsp.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let Some(doc) = self.doc() else {
+            return Ok(Vec::new());
+        };
+        if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+            return Ok(Vec::new());
+        }
+        let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
+        let diagnostics = self.lsp_diagnostics(&doc.path);
+        client.code_actions(&doc.path, line, character, &diagnostics)
     }
 
     /// Apply one quick fix: its workspace edit first, then its command.
@@ -3255,6 +3424,12 @@ impl Studio {
         self.file_undo.clear();
         self.recovery_pending.clear();
         self.surround_open = false;
+        self.intentions_open = false;
+        self.intentions.clear();
+        self.generate_open = false;
+        self.generate_methods.clear();
+        self.generate_methods_open = false;
+        self.refactor_open = false;
         self.diff_view = None;
         self.symbol_index.clear();
         self.symbol_index_scanned = false;
@@ -3282,6 +3457,21 @@ impl Studio {
         self.git_files.clear();
         self.git_error = None;
         self.git_rx = None;
+        self.git_log.clear();
+        self.git_log_error = None;
+        self.git_log_rx = None;
+        self.git_log_selected = None;
+        self.git_commit_files.clear();
+        self.git_commit_error = None;
+        self.git_commit_rx = None;
+        self.resource_manager_open = false;
+        self.resource_filter.clear();
+        self.resources.clear();
+        self.resource_unused.clear();
+        self.resource_missing_translations.clear();
+        self.resource_duplicates.clear();
+        self.lint_issues.clear();
+        self.lint_import_error = None;
         self.apk_entries.clear();
         self.apk_path = None;
         self.apk_analyzer_open = false;
@@ -3833,6 +4023,32 @@ impl Studio {
             Some(Err(TryRecvError::Disconnected)) => self.git_rx = None,
             _ => {}
         }
+        let git_log = self.git_log_rx.as_ref().map(|rx| rx.try_recv());
+        match git_log {
+            Some(Ok(Ok(commits))) => {
+                self.git_log_rx = None;
+                self.install_git_log(commits);
+            }
+            Some(Ok(Err(message))) => {
+                self.git_log_rx = None;
+                self.install_git_log_error(message);
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.git_log_rx = None,
+            _ => {}
+        }
+        let git_commit = self.git_commit_rx.as_ref().map(|rx| rx.try_recv());
+        match git_commit {
+            Some(Ok(Ok(changes))) => {
+                self.git_commit_rx = None;
+                self.install_git_commit_files(changes);
+            }
+            Some(Ok(Err(message))) => {
+                self.git_commit_rx = None;
+                self.git_commit_error = Some(message);
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.git_commit_rx = None,
+            _ => {}
+        }
         let blame = self.blame_rx.as_ref().map(|rx| rx.try_recv());
         match blame {
             Some(Ok(Ok(text))) => {
@@ -4205,11 +4421,21 @@ impl Studio {
             command("keymap", "Keymap"),
             command("database-inspector", "Database Inspector"),
             command("profiler", "Profiler"),
+            command("resource-manager", "Resource Manager"),
+            command("git-log", "Git Log Graph"),
             command("find-in-files", "Find in Files"),
             command("optimize-imports", "Optimize Imports"),
             command("toggle-comment", "Toggle Comment"),
             command("format", "Format Code"),
             command("expand-all-folds", "Expand All Folds"),
+            command("generate", "Generate Code"),
+            command("extract-variable", "Extract Variable"),
+            command("extract-method", "Extract Method"),
+            command("inline", "Inline"),
+            command("change-signature", "Change Signature"),
+            command("structural-search", "Structural Search"),
+            command("inspect-file", "Inspect Active File"),
+            command("test-results", "Test Results"),
         ];
         if !self.recovery_pending.is_empty() {
             commands.push(command("recovery", "Recovery Dialog"));
@@ -4231,6 +4457,12 @@ impl Studio {
             "keymap" => self.open_keymap(),
             "database-inspector" => self.open_database_inspector(),
             "profiler" => self.open_profiler(),
+            "resource-manager" => self.open_resource_manager(),
+            "git-log" => {
+                self.show_build = true;
+                self.build_tab = BuildTab::GitLog;
+                self.refresh_git_log();
+            }
             "find-in-files" => self.open_find_in_files(),
             "optimize-imports" => self.optimize_imports_active(),
             "toggle-comment" => self.toggle_comment(),
@@ -4240,6 +4472,29 @@ impl Studio {
                 }
             }
             "expand-all-folds" => self.expand_all_folds(),
+            "generate" => self.open_generate(),
+            "extract-variable" => self.open_refactor(RefactorKind::ExtractVariable),
+            "extract-method" => self.open_refactor(RefactorKind::ExtractMethod),
+            "inline" => {
+                if let Err(message) = self.inline_at_caret() {
+                    self.banner = Some(Banner::Error(message));
+                }
+            }
+            "change-signature" => {
+                if let Err(message) = self.open_change_signature() {
+                    self.banner = Some(Banner::Error(message));
+                }
+            }
+            "structural-search" => self.open_struct_search(),
+            "inspect-file" => {
+                self.reinspect();
+                self.show_build = true;
+                self.build_tab = BuildTab::Problems;
+            }
+            "test-results" => {
+                self.show_build = true;
+                self.build_tab = BuildTab::Tests;
+            }
             "recovery" => self.recovery_open = true,
             _ => return FindActionOutcome::Unknown,
         }
@@ -5625,6 +5880,396 @@ impl Studio {
         }
     }
 
+    // ----------------------------------------------------------- inspections
+
+    /// Re-run the local inspections when the active document changed.
+    ///
+    /// Keyed by path and text hash, so a frame without edits costs one hash
+    /// and nothing else. Findings are capped like the other background scans.
+    pub fn refresh_inspections(&mut self) {
+        let Some(doc) = self.doc() else {
+            self.inspection_findings.clear();
+            self.inspection_key = None;
+            return;
+        };
+        let key = (doc.path.clone(), text_hash(&doc.text));
+        if self.inspection_key.as_ref() == Some(&key) {
+            return;
+        }
+        let mut findings = crate::inspections::inspect(&doc.text, &doc.extension());
+        findings.truncate(500);
+        self.inspection_findings = findings;
+        self.inspection_key = Some(key);
+    }
+
+    /// Force the next inspection pass to run again, e.g. from the Problems
+    /// tab's Re-inspect button.
+    pub fn reinspect(&mut self) {
+        self.inspection_key = None;
+        self.refresh_inspections();
+    }
+
+    // ------------------------------------------------------- resource manager
+
+    /// Open the Resource Manager, indexing the project on first use.
+    pub fn open_resource_manager(&mut self) {
+        self.resource_manager_open = true;
+        if self.resources.is_empty() {
+            self.rescan_resources();
+        }
+    }
+
+    /// Re-index every `res/` directory and re-run the unused, translation and
+    /// duplicate analyses against the current open buffers and project files.
+    pub fn rescan_resources(&mut self) {
+        let Some(project) = self.project.clone() else {
+            self.resources.clear();
+            self.resource_unused.clear();
+            self.resource_missing_translations.clear();
+            self.resource_duplicates.clear();
+            return;
+        };
+        let resources = crate::resourceindex::scan(&project);
+        let texts = self.resource_texts(&project);
+        self.resource_unused = crate::resourceindex::unused(&resources, &texts);
+        self.resource_missing_translations =
+            crate::resourceindex::missing_translations(&resources, "");
+        self.resource_duplicates = crate::resourceindex::duplicates(&resources);
+        self.resources = resources;
+    }
+
+    /// Text searched for resource references: open buffers first (so unsaved
+    /// edits count), then disk files, each file once and capped like the other
+    /// project-wide scans.
+    fn resource_texts(&self, project: &Path) -> Vec<(PathBuf, String)> {
+        let mut files: Vec<(PathBuf, String)> = self
+            .tabs
+            .iter()
+            .map(|tab| (tab.path.clone(), tab.text.clone()))
+            .collect();
+        for node in scan_tree(project).iter().filter(|node| !node.is_dir).take(2000) {
+            if files.iter().any(|(path, _)| path == &node.path) {
+                continue;
+            }
+            let Ok(metadata) = fs::metadata(&node.path) else {
+                continue;
+            };
+            if metadata.len() > 512 * 1024 {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(&node.path) {
+                files.push((node.path.clone(), text));
+            }
+        }
+        files
+    }
+
+    /// Whether one resource passes the Resource Manager filter. Every
+    /// whitespace-separated term must appear in the kind, name, qualifiers or
+    /// path.
+    pub fn resource_matches_filter(&self, resource: &crate::resourceindex::Resource) -> bool {
+        let filter = self.resource_filter.trim().to_ascii_lowercase();
+        if filter.is_empty() {
+            return true;
+        }
+        let haystack = format!(
+            "{} {} {} {}",
+            resource.kind.as_str(),
+            resource.name,
+            resource.qualifiers,
+            resource.path.display()
+        )
+        .to_ascii_lowercase();
+        filter.split_whitespace().all(|term| haystack.contains(term))
+    }
+
+    pub fn filtered_resources(&self) -> Vec<&crate::resourceindex::Resource> {
+        self.resources
+            .iter()
+            .filter(|resource| self.resource_matches_filter(resource))
+            .collect()
+    }
+
+    /// Filtered resources grouped by kind, in the index's own order.
+    pub fn resource_groups(
+        &self,
+    ) -> Vec<(&'static str, Vec<&crate::resourceindex::Resource>)> {
+        let mut groups: Vec<(&'static str, Vec<&crate::resourceindex::Resource>)> = Vec::new();
+        for resource in self.filtered_resources() {
+            let kind = resource.kind.as_str();
+            match groups.iter_mut().find(|(name, _)| *name == kind) {
+                Some((_, list)) => list.push(resource),
+                None => groups.push((kind, vec![resource])),
+            }
+        }
+        groups
+    }
+
+    /// Project-relative path for display, absolute when outside the project.
+    pub fn relative_display(&self, path: &Path) -> String {
+        match self
+            .project
+            .as_deref()
+            .and_then(|project| path.strip_prefix(project).ok())
+        {
+            Some(relative) => relative.display().to_string(),
+            None => path.display().to_string(),
+        }
+    }
+
+    // ----------------------------------------------------------- lint import
+
+    /// Import an Android Lint XML report and show the merged Problems tab.
+    ///
+    /// Returns how many issues were new; importing the same report twice adds
+    /// nothing.
+    pub fn import_lint_report(&mut self, path: &Path) -> Result<usize, String> {
+        let text = fs::read_to_string(path)
+            .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        let issues = crate::lintreport::parse(&text);
+        let added = self.merge_lint_issues(issues);
+        self.lint_import_error = None;
+        self.show_build = true;
+        self.build_tab = BuildTab::Problems;
+        Ok(added)
+    }
+
+    /// Merge parsed lint issues, skipping ones already imported (same rule,
+    /// severity, message and location).
+    pub fn merge_lint_issues(&mut self, issues: Vec<crate::lintreport::LintIssue>) -> usize {
+        let mut added = 0;
+        for issue in issues {
+            let duplicate = self.lint_issues.iter().any(|existing| {
+                existing.id == issue.id
+                    && existing.severity == issue.severity
+                    && existing.message == issue.message
+                    && existing.file == issue.file
+                    && existing.line == issue.line
+                    && existing.column == issue.column
+            });
+            if duplicate {
+                continue;
+            }
+            self.lint_issues.push(issue);
+            added += 1;
+        }
+        added
+    }
+
+    pub fn clear_lint_issues(&mut self) {
+        self.lint_issues.clear();
+        self.lint_import_error = None;
+    }
+
+    /// Imported issues as Problems rows: resolved path, 1-based line, text and
+    /// severity. Issues without a location cannot be jumped to and are skipped.
+    pub fn lint_problem_rows(&self) -> Vec<(PathBuf, usize, String, crate::lsp::Severity)> {
+        self.lint_issues
+            .iter()
+            .filter_map(|issue| {
+                let file = issue.file.as_deref()?;
+                let path = self.resolve_problem_path(file);
+                let line = issue.line.map(|line| line as usize).unwrap_or(1);
+                let message = if issue.id.is_empty() {
+                    issue.message.clone()
+                } else {
+                    format!("{} [{}]", issue.message, issue.id)
+                };
+                Some((path, line, message, lint_problem_severity(issue.severity)))
+            })
+            .collect()
+    }
+
+    /// Absolute lint paths stay as written; relative ones resolve against the
+    /// project, like build-log locations.
+    fn resolve_problem_path(&self, file: &Path) -> PathBuf {
+        if file.is_absolute() {
+            return file.to_path_buf();
+        }
+        match self.project.as_deref() {
+            Some(project) => project.join(file),
+            None => file.to_path_buf(),
+        }
+    }
+
+    // ------------------------------------------------------ structural search
+
+    /// Open the structural search dialog (Ctrl+Shift+Alt+F).
+    pub fn open_struct_search(&mut self) {
+        self.struct_search_open = true;
+        self.struct_search_focus = true;
+    }
+
+    /// Compile the template and search open buffers plus the project tree.
+    ///
+    /// The tree scan is capped like the TODO scan so a huge project cannot
+    /// stall a frame; open buffers are searched first so unsaved edits are
+    /// included and each file is searched once.
+    pub fn run_struct_search(&mut self) {
+        self.struct_search_results.clear();
+        let pattern = match crate::structsearch::compile(&self.struct_search_template) {
+            Ok(pattern) => {
+                self.struct_search_error = None;
+                pattern
+            }
+            Err(message) => {
+                self.struct_search_error = Some(message);
+                return;
+            }
+        };
+        let mut files: Vec<(PathBuf, String)> = self
+            .tabs
+            .iter()
+            .map(|tab| (tab.path.clone(), tab.text.clone()))
+            .collect();
+        if let Some(project) = self.project.clone() {
+            for node in scan_tree(&project).iter().filter(|node| !node.is_dir).take(2000) {
+                if files.iter().any(|(path, _)| path == &node.path) {
+                    continue;
+                }
+                let Ok(metadata) = fs::metadata(&node.path) else {
+                    continue;
+                };
+                if metadata.len() > 512 * 1024 {
+                    continue;
+                }
+                if let Ok(text) = fs::read_to_string(&node.path) {
+                    files.push((node.path.clone(), text));
+                }
+            }
+        }
+        'files: for (path, text) in files {
+            for found in crate::structsearch::find_all(&pattern, &text) {
+                let line = line_col_at(&text, found.start).0;
+                if self
+                    .struct_search_results
+                    .last()
+                    .is_some_and(|hit| hit.path == path && hit.line == line)
+                {
+                    continue;
+                }
+                let preview: String = text
+                    .lines()
+                    .nth(line.saturating_sub(1))
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .take(120)
+                    .collect();
+                self.struct_search_results.push(StructSearchHit {
+                    path: path.clone(),
+                    line,
+                    preview,
+                });
+                if self.struct_search_results.len() >= 500 {
+                    break 'files;
+                }
+            }
+        }
+    }
+
+    /// Jump to one structural search hit.
+    pub fn open_struct_search_hit(&mut self, index: usize) {
+        if let Some(hit) = self.struct_search_results.get(index) {
+            let (path, line) = (hit.path.clone(), hit.line);
+            self.open_at_line(&path, line);
+        }
+    }
+
+    // ---------------------------------------------------------- test results
+
+    /// Read a JUnit XML report from disk into the Tests tab.
+    pub fn load_junit_report(&mut self, path: &Path) -> Result<(), String> {
+        let xml = fs::read_to_string(path)
+            .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        self.install_junit_xml(&xml);
+        self.test_source = format!("JUnit XML: {}", path.display());
+        Ok(())
+    }
+
+    /// Parse JUnit XML text into the Tests tab.
+    pub fn install_junit_xml(&mut self, xml: &str) {
+        let mut cases = Vec::new();
+        for suite in crate::testrunner::parse_junit_xml(xml) {
+            cases.extend(suite.cases);
+        }
+        self.test_cases = cases;
+        self.test_selected = None;
+        self.test_error = None;
+    }
+
+    /// Parse the Gradle output pasted into the Tests tab.
+    pub fn parse_gradle_tests(&mut self) {
+        let cases = crate::testrunner::parse_gradle_test_output(&self.test_gradle_input);
+        if cases.is_empty() {
+            self.test_cases.clear();
+            self.test_source.clear();
+            self.test_error = Some("No Gradle test result lines found.".to_string());
+        } else {
+            self.test_cases = cases;
+            self.test_source = "Gradle output".to_string();
+            self.test_error = None;
+        }
+        self.test_selected = None;
+    }
+
+    /// Indices of the cases shown in the Tests list, filtered and ordered.
+    ///
+    /// `test_filter` matches the class or method name; failed and errored
+    /// cases come first when `test_failed_first` is set, and input order is
+    /// kept inside each group so the list is stable.
+    pub fn visible_test_cases(&self) -> Vec<usize> {
+        let needle = self.test_filter.trim().to_lowercase();
+        let mut indices: Vec<usize> = self
+            .test_cases
+            .iter()
+            .enumerate()
+            .filter(|(_, case)| {
+                needle.is_empty()
+                    || case.name.to_lowercase().contains(&needle)
+                    || case.class.to_lowercase().contains(&needle)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if self.test_failed_first {
+            indices.sort_by_key(|&index| {
+                let failed = matches!(
+                    self.test_cases[index].status,
+                    crate::testrunner::TestStatus::Failed | crate::testrunner::TestStatus::Errored
+                );
+                (!failed, index)
+            });
+        }
+        indices
+    }
+
+    /// Open the source file named by a test failure's stack frame.
+    ///
+    /// Frames only carry a file name, so an open tab is preferred and the
+    /// project tree is searched by name otherwise.
+    pub fn open_test_source(&mut self, file: &str, line: usize) -> Result<(), String> {
+        if let Some(path) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.file_name() == file)
+            .map(|tab| tab.path.clone())
+        {
+            self.open_at_line(&path, line);
+            return Ok(());
+        }
+        if let Some(project) = self.project.clone() {
+            if let Some(path) = scan_tree(&project)
+                .iter()
+                .find(|node| !node.is_dir && node.name == file)
+                .map(|node| node.path.clone())
+            {
+                self.open_at_line(&path, line);
+                return Ok(());
+            }
+        }
+        Err(format!("Could not find {file} in the project."))
+    }
+
     // -------------------------------------------------------- local history
 
     /// Show the stored revisions of the active file (Ctrl+Alt+H).
@@ -6731,6 +7376,92 @@ impl Studio {
         self.git_rx = Some(spawn_output(project, command, |text| {
             Ok(crate::gitparse::parse_status(&text))
         }));
+    }
+
+    /// Load the commit graph for the Git Log tab in the background.
+    pub fn refresh_git_log(&mut self) {
+        if self.git_log_rx.is_some() {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        self.git_log_error = None;
+        let mut command = Command::new("git");
+        command.args(["log", "--graph", "--oneline", "--decorate", "-n", "200"]);
+        self.git_log_rx = Some(spawn_output(project, command, |text| {
+            Ok(crate::gitgraph::parse_log(&text))
+        }));
+    }
+
+    /// Whether a `git log` is still running.
+    pub fn git_log_loading(&self) -> bool {
+        self.git_log_rx.is_some()
+    }
+
+    /// Whether the changed files of the selected commit are still loading.
+    pub fn git_commit_loading(&self) -> bool {
+        self.git_commit_rx.is_some()
+    }
+
+    /// Install a finished commit graph and reset the selection.
+    pub fn install_git_log(&mut self, commits: Vec<crate::gitgraph::GraphCommit>) {
+        self.git_log = commits;
+        self.git_log_error = None;
+        self.git_log_selected = None;
+        self.git_commit_files.clear();
+        self.git_commit_error = None;
+    }
+
+    /// Install a failed `git log` (not a repository, git missing, ...).
+    pub fn install_git_log_error(&mut self, message: String) {
+        self.git_log.clear();
+        self.git_log_selected = None;
+        self.git_commit_files.clear();
+        self.git_log_error = Some(message);
+    }
+
+    /// Show the changed files of one commit, loaded in the background.
+    pub fn select_git_commit(&mut self, index: usize) {
+        let Some(commit) = self.git_log.get(index) else {
+            return;
+        };
+        let hash = commit.hash.clone();
+        self.git_log_selected = Some(index);
+        self.git_commit_files.clear();
+        self.git_commit_error = None;
+        self.git_commit_rx = None;
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let mut command = Command::new("git");
+        command
+            .arg("show")
+            .arg("--name-status")
+            .arg("--format=")
+            .arg(&hash);
+        self.git_commit_rx = Some(spawn_output(project, command, |text| {
+            Ok(crate::gitgraph::parse_name_status(&text))
+        }));
+    }
+
+    /// Install the changed files of the selected commit.
+    pub fn install_git_commit_files(&mut self, changes: Vec<crate::gitgraph::FileChange>) {
+        self.git_commit_files = changes;
+        self.git_commit_error = None;
+    }
+
+    /// Open a path from the commit's file list, relative to the project.
+    pub fn open_git_change(&mut self, path: &str) -> Result<(), String> {
+        let full = match self.project.clone() {
+            Some(project) => project.join(path),
+            None => PathBuf::from(path),
+        };
+        if !full.exists() {
+            return Err(format!("{} is not on disk (deleted or renamed)", path));
+        }
+        self.open_at_line(&full, 1);
+        Ok(())
     }
 
     // --------------------------------------------------------- apk analyzer
@@ -7942,6 +8673,2209 @@ pub fn find_cli() -> PathBuf {
         }
     }
     PathBuf::from("rstudio")
+}
+
+// ------------------------------------------------- refactors and generation
+
+/// One entry of the Alt+Enter intention menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intention {
+    Generate,
+    ExtractVariable,
+    ExtractMethod,
+    Inline,
+    ChangeSignature,
+}
+
+impl Intention {
+    pub fn label(self) -> &'static str {
+        match self {
+            Intention::Generate => "Generate…",
+            Intention::ExtractVariable => "Extract Variable…",
+            Intention::ExtractMethod => "Extract Method…",
+            Intention::Inline => "Inline",
+            Intention::ChangeSignature => "Change Signature…",
+        }
+    }
+}
+
+/// One entry of the Generate menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GenerateAction {
+    Constructor,
+    GettersAndSetters,
+    Getters,
+    Setters,
+    OverrideMethods,
+    ImplementMethods,
+}
+
+impl GenerateAction {
+    pub const ALL: [GenerateAction; 6] = [
+        GenerateAction::Constructor,
+        GenerateAction::GettersAndSetters,
+        GenerateAction::Getters,
+        GenerateAction::Setters,
+        GenerateAction::OverrideMethods,
+        GenerateAction::ImplementMethods,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GenerateAction::Constructor => "Constructor",
+            GenerateAction::GettersAndSetters => "Getters and Setters",
+            GenerateAction::Getters => "Getters",
+            GenerateAction::Setters => "Setters",
+            GenerateAction::OverrideMethods => "Override Methods…",
+            GenerateAction::ImplementMethods => "Implement Methods…",
+        }
+    }
+}
+
+/// Which refactoring the shared name dialog runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefactorKind {
+    ExtractVariable,
+    ExtractMethod,
+    ChangeSignature,
+}
+
+/// A method offered by Override/Implement Methods.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MethodCandidate {
+    pub name: String,
+    /// Parameter name and type, in declaration order.
+    pub params: Vec<(String, String)>,
+    pub return_type: Option<String>,
+    /// Interface or abstract member: the stub has no `super` call.
+    pub implement: bool,
+    /// The supertype this came from, shown beside the signature.
+    pub origin: String,
+}
+
+impl MethodCandidate {
+    /// Signature shown in the chooser, e.g. `onCreate(savedInstanceState: Bundle?)`.
+    pub fn label(&self) -> String {
+        let params: Vec<String> = self
+            .params
+            .iter()
+            .map(|(name, ty)| format!("{name}: {ty}"))
+            .collect();
+        match &self.return_type {
+            Some(ret) => format!("{}({}): {ret}", self.name, params.join(", ")),
+            None => format!("{}({})", self.name, params.join(", ")),
+        }
+    }
+}
+
+/// The languages the refactorings understand. Everything else is refused
+/// rather than given half-parsed code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodeLanguage {
+    Kotlin,
+    Java,
+}
+
+impl CodeLanguage {
+    fn is_kotlin(self) -> bool {
+        matches!(self, CodeLanguage::Kotlin)
+    }
+}
+
+fn code_language(extension: &str) -> Option<CodeLanguage> {
+    match extension {
+        "kt" | "kts" => Some(CodeLanguage::Kotlin),
+        "java" => Some(CodeLanguage::Java),
+        _ => None,
+    }
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || ch == '$'
+}
+
+/// Whether `name` is usable as an identifier.
+pub fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first == '_' || first.is_alphabetic() => {}
+        _ => return false,
+    }
+    chars.all(is_word_char)
+}
+
+/// Byte offset of a character offset.
+fn byte_of_char(text: &str, offset: usize) -> usize {
+    text.char_indices()
+        .nth(offset)
+        .map(|(byte, _)| byte)
+        .unwrap_or(text.len())
+}
+
+/// Character offset of a byte offset.
+fn char_of_byte(text: &str, byte: usize) -> usize {
+    text[..byte.min(text.len())].chars().count()
+}
+
+/// The characters in `start..end` (character offsets).
+fn char_range(text: &str, start: usize, end: usize) -> String {
+    text.chars()
+        .skip(start)
+        .take(end.saturating_sub(start))
+        .collect()
+}
+
+/// Replace the characters in `start..end` (character offsets).
+fn replace_chars(text: &str, start: usize, end: usize, insert: &str) -> String {
+    let mut out: String = text.chars().take(start).collect();
+    out.push_str(insert);
+    out.extend(text.chars().skip(end));
+    out
+}
+
+/// Character offset of the first character of every line.
+fn line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (index, ch) in text.chars().enumerate() {
+        if ch == '\n' {
+            starts.push(index + 1);
+        }
+    }
+    starts
+}
+
+/// 0-based line containing a character offset.
+fn line_at(starts: &[usize], offset: usize) -> usize {
+    match starts.binary_search(&offset) {
+        Ok(index) => index,
+        Err(index) => index.saturating_sub(1),
+    }
+}
+
+fn leading_whitespace(line: &str) -> String {
+    line.chars().take_while(|c| *c == ' ' || *c == '\t').collect()
+}
+
+/// The line without a trailing `//` comment (string-aware).
+fn strip_line_comment(line: &str) -> &str {
+    let chars: Vec<char> = line.chars().collect();
+    let mut quote: Option<char> = None;
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if let Some(q) = quote {
+            if ch == '\\' {
+                index += 2;
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '/' && chars.get(index + 1) == Some(&'/') {
+            let byte = line
+                .char_indices()
+                .nth(index)
+                .map(|(byte, _)| byte)
+                .unwrap_or(line.len());
+            return &line[..byte];
+        }
+        index += 1;
+    }
+    line
+}
+
+/// Net `{`/`}` count of a line, ignoring braces in strings and line comments.
+fn brace_delta(line: &str) -> i32 {
+    let chars: Vec<char> = line.chars().collect();
+    let mut delta = 0;
+    let mut quote: Option<char> = None;
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if let Some(q) = quote {
+            if ch == '\\' {
+                index += 2;
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '/' if chars.get(index + 1) == Some(&'/') => break,
+            '{' => delta += 1,
+            '}' => delta -= 1,
+            _ => {}
+        }
+        index += 1;
+    }
+    delta
+}
+
+/// Line where the brace block opened on `open` closes (or `open` itself when
+/// it opens and closes on one line).
+fn block_end(lines: &[&str], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (index, line) in lines.iter().enumerate().skip(open) {
+        depth += brace_delta(line);
+        if depth <= 0 {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// Split on `separator` at nesting depth zero. Parentheses, brackets, braces
+/// and angle brackets all count as nesting.
+fn split_top_level(text: &str, separator: char) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(q) = quote {
+            current.push(ch);
+            if ch == '\\' {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                current.push(ch);
+            }
+            '(' | '[' | '{' | '<' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' | ']' | '}' | '>' => {
+                depth -= 1;
+                current.push(ch);
+            }
+            _ if ch == separator && depth == 0 => {
+                out.push(current.trim().to_string());
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.trim().is_empty() {
+        out.push(current.trim().to_string());
+    }
+    out
+}
+
+/// Byte position of the first `target` at nesting depth zero.
+fn top_level_position(text: &str, target: char) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((byte, ch)) = chars.next() {
+        if let Some(q) = quote {
+            if ch == '\\' {
+                chars.next();
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth -= 1,
+            _ if ch == target && depth == 0 => return Some(byte),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Index of the `)` matching the `(` at `open`.
+fn matching_paren_chars(chars: &[char], open: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut index = open;
+    while index < chars.len() {
+        let ch = chars[index];
+        if let Some(q) = quote {
+            if ch == '\\' {
+                index += 2;
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Whole-word occurrences of `word`, skipping string/char literals and
+/// comments. Returned as character offset ranges.
+fn word_ranges_outside_literals(text: &str, word: &str) -> Vec<(usize, usize)> {
+    let target: Vec<char> = word.chars().collect();
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    if target.is_empty() {
+        return out;
+    }
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '"' | '\'' => {
+                let quote = chars[index];
+                index += 1;
+                while index < chars.len() {
+                    if chars[index] == '\\' {
+                        index += 2;
+                        continue;
+                    }
+                    if chars[index] == quote {
+                        index += 1;
+                        break;
+                    }
+                    index += 1;
+                }
+            }
+            '/' if chars.get(index + 1) == Some(&'/') => {
+                while index < chars.len() && chars[index] != '\n' {
+                    index += 1;
+                }
+            }
+            '/' if chars.get(index + 1) == Some(&'*') => {
+                index += 2;
+                while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+                    index += 1;
+                }
+                index = (index + 2).min(chars.len());
+            }
+            ch if is_word_char(ch) => {
+                let start = index;
+                while index < chars.len() && is_word_char(chars[index]) {
+                    index += 1;
+                }
+                if chars[start..index] == target[..] {
+                    out.push((start, index));
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    out
+}
+
+/// Whole-word position of `word` in `chars` at or after `from`, respecting
+/// word boundaries.
+fn find_word_chars(chars: &[char], word: &[char], from: usize) -> Option<usize> {
+    if word.is_empty() {
+        return None;
+    }
+    let mut index = from;
+    while index + word.len() <= chars.len() {
+        let hit = chars[index..index + word.len()] == *word;
+        let before_ok = index == 0 || !is_word_char(chars[index - 1]);
+        let after_ok =
+            index + word.len() == chars.len() || !is_word_char(chars[index + word.len()]);
+        if hit && before_ok && after_ok {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Whether an expression has a top-level operator and must be parenthesised
+/// when substituted into a larger expression.
+fn needs_parentheses(expr: &str) -> bool {
+    const OPERATORS: &[char] = &[
+        '+', '-', '*', '/', '%', '?', ':', '&', '|', '^', '<', '>', '=', '!',
+    ];
+    let chars: Vec<char> = expr.chars().collect();
+    let mut depth = 0i32;
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '"' | '\'' => {
+                let quote = chars[index];
+                index += 1;
+                while index < chars.len() {
+                    if chars[index] == '\\' {
+                        index += 2;
+                        continue;
+                    }
+                    if chars[index] == quote {
+                        index += 1;
+                        break;
+                    }
+                    index += 1;
+                }
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                index += 1;
+            }
+            ')' | ']' | '}' => {
+                depth -= 1;
+                index += 1;
+            }
+            ch if depth == 0 && OPERATORS.contains(&ch) => return true,
+            _ => index += 1,
+        }
+    }
+    false
+}
+
+fn capitalize(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// A class-level type guessed from an initializer, when the declaration has no
+/// explicit type. Only the obvious literals are claimed.
+fn infer_type(initializer: &str) -> Option<String> {
+    let text = initializer.trim().trim_end_matches(';').trim();
+    if text.starts_with('"') {
+        return Some("String".into());
+    }
+    if text == "true" || text == "false" {
+        return Some("Boolean".into());
+    }
+    if text.parse::<i64>().is_ok() {
+        return Some("Int".into());
+    }
+    if text.ends_with('L') && text[..text.len() - 1].parse::<i64>().is_ok() {
+        return Some("Long".into());
+    }
+    if text.ends_with('f') && text[..text.len() - 1].parse::<f64>().is_ok() {
+        return Some("Float".into());
+    }
+    if text.parse::<f64>().is_ok() {
+        return Some("Double".into());
+    }
+    if text.starts_with("listOf(") || text.starts_with("mutableListOf(") {
+        return Some("List<Any>".into());
+    }
+    None
+}
+
+/// Parameter name of one parameter declaration (`a: Int`, `int a`, `a = 1`).
+fn param_name(param: &str) -> String {
+    let param = param.split('=').next().unwrap_or(param).trim();
+    if let Some((name, _)) = param.split_once(':') {
+        return name.split_whitespace().last().unwrap_or("").to_string();
+    }
+    param
+        .split_whitespace()
+        .last()
+        .unwrap_or("")
+        .trim_end_matches("[]")
+        .to_string()
+}
+
+/// Parse `(name, type)` pairs out of one parameter list.
+fn parse_params(text: &str, is_kotlin: bool) -> Vec<(String, String)> {
+    split_top_level(text, ',')
+        .into_iter()
+        .filter_map(|param| {
+            let param = param.trim();
+            if param.is_empty() {
+                return None;
+            }
+            if is_kotlin {
+                let (name, ty) = param.split_once(':')?;
+                let name = name.trim();
+                let ty = ty.split('=').next().unwrap_or(ty).trim();
+                if name.is_empty() || ty.is_empty() {
+                    return None;
+                }
+                Some((name.to_string(), ty.to_string()))
+            } else {
+                let no_default = param.split('=').next().unwrap_or(param).trim();
+                let mut tokens: Vec<&str> = no_default.split_whitespace().collect();
+                let name = tokens.pop()?.trim_end_matches("[]").to_string();
+                while tokens.first().map(|t| t.starts_with('@')).unwrap_or(false) {
+                    tokens.remove(0);
+                }
+                let ty = tokens.join(" ");
+                if ty.is_empty() || name.is_empty() {
+                    return None;
+                }
+                Some((name, ty))
+            }
+        })
+        .collect()
+}
+
+/// The last identifier before a `(`: the method name of a declaration prefix.
+fn method_name(prefix: &str) -> String {
+    let mut name = String::new();
+    for ch in prefix.trim_end().chars().rev() {
+        if is_word_char(ch) {
+            name.insert(0, ch);
+        } else {
+            break;
+        }
+    }
+    name
+}
+
+/// The common leading whitespace (in characters) of the non-blank lines.
+fn common_indent(lines: &[&str]) -> usize {
+    lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            line.chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .count()
+        })
+        .min()
+        .unwrap_or(0)
+}
+
+/// A method declaration line: has a parameter list and a name in front of it.
+fn looks_like_method(line: &str) -> bool {
+    let code = strip_line_comment(line).trim();
+    if code.is_empty() || code.starts_with('*') || code.starts_with('@') {
+        return false;
+    }
+    if !code.contains('(') || !code.contains(')') {
+        return false;
+    }
+    let head = code.split('(').next().unwrap_or("").trim();
+    let words: Vec<&str> = head.split_whitespace().collect();
+    let Some(last) = words.last() else {
+        return false;
+    };
+    const NOT_METHODS: &[&str] = &[
+        "if", "for", "while", "when", "switch", "catch", "return", "new", "else",
+    ];
+    if NOT_METHODS.contains(last) {
+        return false;
+    }
+    if words.iter().any(|word| NOT_METHODS.contains(word)) {
+        return false;
+    }
+    code.contains("fun ") || words.len() >= 2
+}
+
+/// The innermost method declaration whose block contains `target`.
+fn enclosing_method(lines: &[&str], target: usize) -> Option<(usize, usize)> {
+    let mut index = target.min(lines.len().saturating_sub(1));
+    loop {
+        if looks_like_method(lines[index]) {
+            let mut open = None;
+            let mut depth = 0;
+            for (probe, line) in lines.iter().enumerate().skip(index) {
+                depth += brace_delta(line);
+                if depth > 0 {
+                    open = Some(probe);
+                    break;
+                }
+            }
+            if let Some(open) = open {
+                if let Some(close) = block_end(lines, open) {
+                    if close >= target {
+                        return Some((index, close));
+                    }
+                }
+            }
+        }
+        if index == 0 {
+            return None;
+        }
+        index -= 1;
+    }
+}
+
+/// Parameters declared by a method signature line, with their types.
+fn method_params(line: &str, is_kotlin: bool) -> Vec<(String, Option<String>)> {
+    let chars: Vec<char> = line.chars().collect();
+    let Some(open) = chars.iter().position(|c| *c == '(') else {
+        return Vec::new();
+    };
+    let Some(close) = matching_paren_chars(&chars, open) else {
+        return Vec::new();
+    };
+    let text: String = chars[open + 1..close].iter().collect();
+    parse_params(&text, is_kotlin)
+        .into_iter()
+        .map(|(name, ty)| (name, Some(ty)))
+        .collect()
+}
+
+/// Local declarations on lines `from..to`, as (name, type).
+fn locals_before(lines: &[&str], from: usize, to: usize) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    for raw in lines.iter().take(to).skip(from) {
+        let code = strip_line_comment(raw).trim();
+        if code.is_empty() {
+            continue;
+        }
+        if let Some(rest) = code.strip_prefix("val ").or_else(|| code.strip_prefix("var ")) {
+            let name: String = rest.chars().take_while(|c| is_word_char(*c)).collect();
+            if name.is_empty() {
+                continue;
+            }
+            let tail = &rest[name.len()..];
+            let ty = tail
+                .strip_prefix(':')
+                .map(|t| t.split('=').next().unwrap_or("").trim().to_string())
+                .filter(|t| !t.is_empty());
+            out.push((name, ty));
+            continue;
+        }
+        if code.ends_with(';') {
+            let Some((lhs, _)) = code.split_once('=') else {
+                continue;
+            };
+            if lhs.contains('(') {
+                continue;
+            }
+            let mut tokens: Vec<&str> = lhs.split_whitespace().collect();
+            if tokens.len() < 2 {
+                continue;
+            }
+            let name = tokens.pop().unwrap().trim_end_matches("[]").to_string();
+            if is_identifier(&name) {
+                out.push((name, Some(tokens.join(" "))));
+            }
+        }
+    }
+    out
+}
+
+/// A `class`/`interface`/`object` body located in a document.
+#[derive(Clone, Debug)]
+struct ClassBody {
+    /// Line index of the declaration.
+    header: usize,
+    /// Line index where the body opens (`{`).
+    open: usize,
+    /// Line index of the matching closing brace.
+    close: usize,
+    name: String,
+    indent: String,
+    is_kotlin: bool,
+}
+
+/// Byte position of the `class`/`interface`/`object` keyword on a line.
+fn declaration_keyword(line: &str) -> Option<(usize, &'static str)> {
+    for keyword in ["class", "interface", "object"] {
+        let mut from = 0;
+        while let Some(found) = line[from..].find(keyword) {
+            let start = from + found;
+            let end = start + keyword.len();
+            let before_ok = start == 0
+                || !is_word_char(line[..start].chars().last().unwrap_or(' '));
+            let after_ok =
+                end == line.len() || !is_word_char(line[end..].chars().next().unwrap_or(' '));
+            if before_ok && after_ok {
+                return Some((start, keyword));
+            }
+            from = end;
+        }
+    }
+    None
+}
+
+fn name_after(text: &str, byte: usize) -> String {
+    text.get(byte..)
+        .unwrap_or("")
+        .chars()
+        .skip_while(|c| c.is_whitespace())
+        .take_while(|c| is_word_char(*c))
+        .collect()
+}
+
+fn class_body_at(lines: &[&str], index: usize, is_kotlin: bool) -> Option<ClassBody> {
+    let raw = lines.get(index)?;
+    let code = strip_line_comment(raw);
+    let (position, keyword) = declaration_keyword(code)?;
+    let name = name_after(code, position + keyword.len());
+    if name.is_empty() {
+        return None;
+    }
+    let mut open = None;
+    let mut depth = 0;
+    for (probe, line) in lines.iter().enumerate().skip(index) {
+        depth += brace_delta(line);
+        if depth > 0 {
+            open = Some(probe);
+            break;
+        }
+    }
+    let open = open?;
+    let close = block_end(lines, open)?;
+    Some(ClassBody {
+        header: index,
+        open,
+        close,
+        name,
+        indent: leading_whitespace(raw),
+        is_kotlin,
+    })
+}
+
+fn class_body(lines: &[&str], is_kotlin: bool) -> Option<ClassBody> {
+    (0..lines.len()).find_map(|index| class_body_at(lines, index, is_kotlin))
+}
+
+/// The innermost class whose body contains `target`, falling back to the
+/// first class in the file.
+fn class_body_near(lines: &[&str], target: usize, is_kotlin: bool) -> Option<ClassBody> {
+    let mut found: Option<ClassBody> = None;
+    for index in 0..lines.len() {
+        if let Some(body) = class_body_at(lines, index, is_kotlin) {
+            if body.header <= target && target <= body.close {
+                found = Some(body);
+            }
+        }
+    }
+    found.or_else(|| class_body(lines, is_kotlin))
+}
+
+fn find_class_body(lines: &[&str], name: &str, is_kotlin: bool) -> Option<ClassBody> {
+    (0..lines.len()).find_map(|index| {
+        let body = class_body_at(lines, index, is_kotlin)?;
+        (body.name == name).then_some(body)
+    })
+}
+
+/// Supertype simple names from a Kotlin class header (`class A : B(), C`).
+fn kotlin_supertypes(header: &str) -> Vec<String> {
+    let Some(colon) = top_level_position(header, ':') else {
+        return Vec::new();
+    };
+    let tail = &header[colon + 1..];
+    let tail = tail.split('{').next().unwrap_or(tail);
+    split_top_level(tail, ',')
+        .into_iter()
+        .map(|item| simple_type_name(&item))
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// Supertype simple names from a Java class header.
+fn java_supertypes(header: &str) -> Vec<String> {
+    let header = header.split('{').next().unwrap_or(header);
+    let mut out = Vec::new();
+    if let Some(position) = header.find("extends ") {
+        let tail = &header[position + "extends ".len()..];
+        let tail = tail.split("implements ").next().unwrap_or(tail);
+        out.extend(
+            split_top_level(tail, ',')
+                .into_iter()
+                .map(|item| simple_type_name(&item)),
+        );
+    }
+    if let Some(position) = header.find("implements ") {
+        let tail = &header[position + "implements ".len()..];
+        out.extend(
+            split_top_level(tail, ',')
+                .into_iter()
+                .map(|item| simple_type_name(&item)),
+        );
+    }
+    out.into_iter().filter(|name| !name.is_empty()).collect()
+}
+
+/// Last segment of a type, without generics, parentheses or array marks.
+fn simple_type_name(text: &str) -> String {
+    let text = text.trim();
+    let text = text.split('<').next().unwrap_or(text);
+    let text = text.trim().trim_end_matches("()").trim();
+    text.rsplit('.')
+        .next()
+        .unwrap_or(text)
+        .trim_matches(|c: char| !is_word_char(c))
+        .to_string()
+}
+
+fn kotlin_method(code: &str, interface: bool) -> Option<MethodCandidate> {
+    if code.starts_with("private ") || !code.contains("fun ") {
+        return None;
+    }
+    let open = code.find("fun ")?;
+    let after = &code[open + 4..];
+    let name: String = after.chars().take_while(|c| is_word_char(*c)).collect();
+    if name.is_empty() || name == "constructor" {
+        return None;
+    }
+    let chars: Vec<char> = after.chars().collect();
+    let params_start = chars.iter().position(|c| *c == '(')?;
+    let params_end = matching_paren_chars(&chars, params_start)?;
+    let params_text: String = chars[params_start + 1..params_end].iter().collect();
+    let rest: String = chars[params_end + 1..].iter().collect();
+    let rest = rest.trim();
+    let declared = code.contains("open ") || code.contains("abstract ") || interface;
+    if !declared {
+        return None;
+    }
+    let return_type = rest.strip_prefix(':').and_then(|tail| {
+        let ret = tail.split(|c| c == '{' || c == '=').next().unwrap_or("").trim();
+        if ret.is_empty() || ret == "Unit" {
+            None
+        } else {
+            Some(ret.to_string())
+        }
+    });
+    Some(MethodCandidate {
+        name,
+        params: parse_params(&params_text, true),
+        return_type,
+        implement: interface,
+        origin: String::new(),
+    })
+}
+
+fn java_method(code: &str, interface: bool, class_name: &str) -> Option<MethodCandidate> {
+    if !code.contains('(') {
+        return None;
+    }
+    let open = code.find('(')?;
+    let head = code[..open].trim();
+    let name = head.split_whitespace().last()?.to_string();
+    if name == class_name {
+        return None;
+    }
+    const NOT_METHODS: &[&str] = &[
+        "if", "for", "while", "switch", "catch", "return", "new", "else",
+    ];
+    if NOT_METHODS.contains(&name.as_str()) {
+        return None;
+    }
+    let abstract_member = interface || code.contains("abstract ");
+    if !abstract_member {
+        return None;
+    }
+    let chars: Vec<char> = code.chars().collect();
+    let open_char = code[..open].chars().count();
+    let close_char = matching_paren_chars(&chars, open_char)?;
+    let params_text: String = chars[open_char + 1..close_char].iter().collect();
+    let mut tokens: Vec<&str> = head.split_whitespace().collect();
+    tokens.pop();
+    const MODIFIERS: &[&str] = &[
+        "public",
+        "private",
+        "protected",
+        "static",
+        "final",
+        "abstract",
+        "default",
+        "synchronized",
+        "native",
+        "strictfp",
+    ];
+    let ret_tokens: Vec<&str> = tokens
+        .into_iter()
+        .filter(|token| !MODIFIERS.contains(token) && !token.starts_with('@'))
+        .collect();
+    let ret = ret_tokens.join(" ");
+    let return_type = if ret.is_empty() || ret == "void" {
+        None
+    } else {
+        Some(ret)
+    };
+    Some(MethodCandidate {
+        name,
+        params: parse_params(&params_text, false),
+        return_type,
+        implement: interface,
+        origin: String::new(),
+    })
+}
+
+fn methods_in_block(
+    lines: &[&str],
+    body: &ClassBody,
+    interface: bool,
+) -> Vec<MethodCandidate> {
+    let mut out = Vec::new();
+    let mut depth = 0;
+    for index in body.open + 1..body.close {
+        let raw = lines[index];
+        let code = strip_line_comment(raw).trim();
+        if depth == 0 && !code.is_empty() {
+            let candidate = if body.is_kotlin {
+                kotlin_method(code, interface)
+            } else {
+                java_method(code, interface, &body.name)
+            };
+            if let Some(candidate) = candidate {
+                out.push(candidate);
+            }
+        }
+        depth += brace_delta(raw);
+        if depth < 0 {
+            depth = 0;
+        }
+    }
+    out
+}
+
+/// Methods a well-known framework supertype declares, so Override/Implement
+/// works before any index of the SDK exists.
+fn known_super_methods(base: &str, is_kotlin: bool) -> Vec<MethodCandidate> {
+    let build = |name: &str, params: Vec<(&str, &str)>, ret: Option<&str>, implement: bool| {
+        MethodCandidate {
+            name: name.to_string(),
+            params: params
+                .into_iter()
+                .map(|(param, ty)| (param.to_string(), ty.to_string()))
+                .collect(),
+            return_type: ret.map(str::to_string),
+            implement,
+            origin: base.to_string(),
+        }
+    };
+    match base {
+        "AppCompatActivity" | "Activity" | "ComponentActivity" | "FragmentActivity" => vec![
+            build(
+                "onCreate",
+                vec![(
+                    "savedInstanceState",
+                    if is_kotlin { "Bundle?" } else { "Bundle" },
+                )],
+                None,
+                false,
+            ),
+            build("onStart", vec![], None, false),
+            build("onResume", vec![], None, false),
+            build("onPause", vec![], None, false),
+            build("onStop", vec![], None, false),
+            build("onDestroy", vec![], None, false),
+            build("onBackPressed", vec![], None, false),
+        ],
+        "Runnable" => vec![build("run", vec![], None, true)],
+        "OnClickListener" => vec![build(
+            "onClick",
+            vec![("v", if is_kotlin { "View?" } else { "View" })],
+            None,
+            true,
+        )],
+        _ => Vec::new(),
+    }
+}
+
+/// The `Object`/`Any` methods every class can override.
+fn object_methods(is_kotlin: bool) -> Vec<MethodCandidate> {
+    let candidate = |name: &str, params: Vec<(&str, &str)>, ret: &str| MethodCandidate {
+        name: name.to_string(),
+        params: params
+            .into_iter()
+            .map(|(param, ty)| (param.to_string(), ty.to_string()))
+            .collect(),
+        return_type: Some(ret.to_string()),
+        implement: false,
+        origin: if is_kotlin { "Any".into() } else { "Object".into() },
+    };
+    vec![
+        candidate(
+            "equals",
+            vec![("other", if is_kotlin { "Any?" } else { "Object" })],
+            if is_kotlin { "Boolean" } else { "boolean" },
+        ),
+        candidate(
+            "hashCode",
+            vec![],
+            if is_kotlin { "Int" } else { "int" },
+        ),
+        candidate("toString", vec![], "String"),
+    ]
+}
+
+/// Names of the members declared directly in a class body.
+fn declared_members(lines: &[&str], body: &ClassBody) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0;
+    for index in body.open + 1..body.close {
+        let raw = lines[index];
+        let code = strip_line_comment(raw).trim();
+        if depth == 0 && !code.is_empty() {
+            let name = if let Some(position) = code.find("fun ") {
+                code[position + 4..]
+                    .chars()
+                    .take_while(|c| is_word_char(*c))
+                    .collect::<String>()
+            } else if let Some(open) = code.find('(') {
+                code[..open]
+                    .split_whitespace()
+                    .last()
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                String::new()
+            };
+            if !name.is_empty() {
+                out.push(name);
+            }
+        }
+        depth += brace_delta(raw);
+        if depth < 0 {
+            depth = 0;
+        }
+    }
+    out
+}
+
+/// One field declaration found at class-body depth.
+#[derive(Clone, Debug)]
+struct FieldDecl {
+    name: String,
+    ty: Option<String>,
+    initializer: Option<String>,
+    line: usize,
+    keyword: Option<&'static str>,
+    is_static: bool,
+    is_final: bool,
+}
+
+fn parse_field(text: &str, line: usize, is_kotlin: bool) -> Option<FieldDecl> {
+    if is_kotlin {
+        let mut rest = text;
+        loop {
+            let Some(position) = rest.find(char::is_whitespace) else {
+                break;
+            };
+            let first = &rest[..position];
+            let tail = rest[position..].trim_start();
+            if first.starts_with('@')
+                || matches!(
+                    first,
+                    "private"
+                        | "public"
+                        | "protected"
+                        | "internal"
+                        | "open"
+                        | "override"
+                        | "final"
+                        | "lateinit"
+                        | "const"
+                        | "abstract"
+                )
+            {
+                rest = tail;
+            } else {
+                break;
+            }
+        }
+        let (keyword, after) = if let Some(after) = rest.strip_prefix("val ") {
+            ("val", after)
+        } else if let Some(after) = rest.strip_prefix("var ") {
+            ("var", after)
+        } else {
+            return None;
+        };
+        let name: String = after.chars().take_while(|c| is_word_char(*c)).collect();
+        if name.is_empty() {
+            return None;
+        }
+        let tail = &after[name.len()..];
+        let (ty, initializer) = match tail.split_once('=') {
+            Some((head, init)) => (
+                head.trim().strip_prefix(':').map(|t| t.trim().to_string()),
+                Some(init.trim().to_string()),
+            ),
+            None => (
+                tail.trim().strip_prefix(':').map(|t| t.trim().to_string()),
+                None,
+            ),
+        };
+        Some(FieldDecl {
+            name,
+            ty,
+            initializer,
+            line,
+            keyword: Some(keyword),
+            is_static: false,
+            is_final: keyword == "val",
+        })
+    } else {
+        let code = text.trim_end_matches(';').trim();
+        if !text.trim_end().ends_with(';') {
+            return None;
+        }
+        let (lhs, initializer) = match top_level_position(code, '=') {
+            Some(position) => (
+                code[..position].trim(),
+                Some(code[position + 1..].trim().to_string()),
+            ),
+            None => (code, None),
+        };
+        if lhs.contains('(') || lhs.contains(')') || lhs.contains('{') || lhs.contains(',') {
+            return None;
+        }
+        let mut tokens: Vec<&str> = lhs.split_whitespace().collect();
+        if tokens.len() < 2 {
+            return None;
+        }
+        let mut is_static = false;
+        let mut is_final = false;
+        const MODIFIERS: &[&str] = &[
+            "public",
+            "private",
+            "protected",
+            "static",
+            "final",
+            "transient",
+            "volatile",
+            "synchronized",
+            "abstract",
+            "native",
+            "strictfp",
+            "default",
+        ];
+        while let Some(first) = tokens.first() {
+            if first.starts_with('@') {
+                tokens.remove(0);
+            } else if MODIFIERS.contains(first) {
+                if *first == "static" {
+                    is_static = true;
+                }
+                if *first == "final" {
+                    is_final = true;
+                }
+                tokens.remove(0);
+            } else {
+                break;
+            }
+        }
+        if tokens.len() < 2 {
+            return None;
+        }
+        let name = tokens.pop()?.trim_end_matches("[]").to_string();
+        let ty = tokens.join(" ");
+        if ty.is_empty() || !is_identifier(&name) {
+            return None;
+        }
+        Some(FieldDecl {
+            name,
+            ty: Some(ty),
+            initializer,
+            line,
+            keyword: None,
+            is_static,
+            is_final,
+        })
+    }
+}
+
+fn collect_fields(lines: &[&str], body: &ClassBody) -> Vec<FieldDecl> {
+    let mut out = Vec::new();
+    let mut depth = 0;
+    for index in body.open + 1..body.close {
+        let raw = lines[index];
+        let code = strip_line_comment(raw);
+        let trimmed = code.trim();
+        if !trimmed.is_empty() && depth == 0 {
+            if let Some(field) = parse_field(trimmed, index, body.is_kotlin) {
+                out.push(field);
+            }
+        }
+        depth += brace_delta(raw);
+        if depth < 0 {
+            depth = 0;
+        }
+    }
+    out
+}
+
+/// Insert class members before `close`, each prefixed with `indent` and one
+/// blank line apart. Returns the 0-based line of the first member.
+fn insert_members(
+    lines: &mut Vec<String>,
+    close: usize,
+    indent: &str,
+    members: &[String],
+) -> usize {
+    let mut block: Vec<String> = Vec::new();
+    for member in members {
+        block.push(String::new());
+        for line in member.split('\n') {
+            if line.is_empty() {
+                block.push(String::new());
+            } else {
+                block.push(format!("{indent}{line}"));
+            }
+        }
+    }
+    let first = close + 1;
+    for (offset, line) in block.into_iter().enumerate() {
+        lines.insert(close + offset, line);
+    }
+    first
+}
+
+impl Studio {
+    /// Language of the active buffer, when a refactoring can run on it.
+    fn refactor_language(&self) -> Result<CodeLanguage, String> {
+        self.doc()
+            .and_then(|doc| code_language(&doc.extension()))
+            .ok_or_else(|| "This action supports Java and Kotlin files.".to_string())
+    }
+
+    /// Apply an edit to the active tab: one undo step, caret handed back to
+    /// the widget as character offsets.
+    fn apply_edit(
+        &mut self,
+        index: usize,
+        old: String,
+        new: String,
+        before: Caret,
+        primary: usize,
+        secondary: usize,
+    ) {
+        let Some(doc) = self.tabs.get_mut(index) else {
+            return;
+        };
+        let max = new.chars().count();
+        let primary = primary.min(max);
+        let secondary = secondary.min(max);
+        doc.text = new;
+        doc.set_caret(primary, secondary);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        let path = doc.path.clone();
+        let cursor = line_col_at(&doc.text, primary);
+        self.cursor = cursor;
+        self.restore_editor = Some((path.clone(), primary, secondary));
+        self.caret = None;
+        self.goto = None;
+        self.lsp_did_change(&path);
+    }
+
+    // ------------------------------------------------------- intention menu
+
+    /// Intentions offered at the caret right now.
+    pub fn local_intentions(&self) -> Vec<Intention> {
+        let Some(doc) = self.doc() else {
+            return Vec::new();
+        };
+        if doc.text.trim().is_empty() {
+            return Vec::new();
+        }
+        let mut out = vec![Intention::Generate];
+        let (start, end) = (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor));
+        if start != end {
+            out.push(Intention::ExtractVariable);
+            out.push(Intention::ExtractMethod);
+        }
+        let lines: Vec<&str> = doc.text.split('\n').collect();
+        let line = line_at(&line_starts(&doc.text), doc.caret);
+        if inline_target(&lines, line).is_some() {
+            out.push(Intention::Inline);
+        }
+        if enclosing_method(&lines, line).is_some() {
+            out.push(Intention::ChangeSignature);
+        }
+        out
+    }
+
+    /// Alt+Enter: collect local intentions and LSP quick fixes into one menu.
+    pub fn open_intentions(&mut self) {
+        self.intentions = self.local_intentions();
+        self.intentions_index = 0;
+        self.code_actions.clear();
+        match self.fetch_code_actions() {
+            Ok(actions) => self.code_actions = actions,
+            Err(message) => self.banner = Some(Banner::Error(message)),
+        }
+        if self.intentions.is_empty() && self.code_actions.is_empty() {
+            self.intentions_open = false;
+            self.banner = Some(Banner::Info("No intention actions at the caret.".into()));
+        } else {
+            self.intentions_open = true;
+        }
+    }
+
+    /// Run one row of the intention menu: local intentions first, then the
+    /// language server's quick fixes.
+    pub fn run_intention_entry(&mut self, index: usize) {
+        let local = self.intentions.len();
+        if index < local {
+            self.run_intention(index);
+        } else {
+            self.intentions_open = false;
+            if let Err(message) = self.apply_code_action(index - local) {
+                self.banner = Some(Banner::Error(message));
+            }
+        }
+    }
+
+    pub fn run_intention(&mut self, index: usize) {
+        let Some(intention) = self.intentions.get(index).copied() else {
+            return;
+        };
+        self.intentions_open = false;
+        match intention {
+            Intention::Generate => self.open_generate(),
+            Intention::ExtractVariable => self.open_refactor(RefactorKind::ExtractVariable),
+            Intention::ExtractMethod => self.open_refactor(RefactorKind::ExtractMethod),
+            Intention::Inline => {
+                if let Err(message) = self.inline_at_caret() {
+                    self.banner = Some(Banner::Error(message));
+                }
+            }
+            Intention::ChangeSignature => {
+                if let Err(message) = self.open_change_signature() {
+                    self.banner = Some(Banner::Error(message));
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------ shared name dialog
+
+    /// Open the name field for Extract Variable/Method. Change Signature has
+    /// its own prefill via [`Self::open_change_signature`].
+    pub fn open_refactor(&mut self, kind: RefactorKind) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        if kind != RefactorKind::ChangeSignature && doc.caret == doc.anchor {
+            self.banner = Some(Banner::Info(
+                "Select an expression or a block of code first.".into(),
+            ));
+            return;
+        }
+        self.refactor_kind = kind;
+        self.refactor_query = match kind {
+            RefactorKind::ExtractVariable => "extracted".to_string(),
+            RefactorKind::ExtractMethod => "extractedMethod".to_string(),
+            RefactorKind::ChangeSignature => String::new(),
+        };
+        self.refactor_open = true;
+        self.refactor_focus = true;
+    }
+
+    /// Apply the dialog's text through the refactoring it was opened for.
+    pub fn apply_refactor(&mut self) -> Result<(), String> {
+        let query = self.refactor_query.clone();
+        let result = match self.refactor_kind {
+            RefactorKind::ExtractVariable => self.extract_variable(&query),
+            RefactorKind::ExtractMethod => self.extract_method(&query),
+            RefactorKind::ChangeSignature => self.apply_change_signature(&query),
+        };
+        if result.is_ok() {
+            self.refactor_open = false;
+        }
+        result
+    }
+
+    // ------------------------------------------------------ extract variable
+
+    /// Replace the selected expression with a local variable declared above
+    /// its line. The new name is selected in the declaration.
+    pub fn extract_variable(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if !is_identifier(name) {
+            return Err(format!("`{name}` is not a valid variable name."));
+        }
+        let language = self.refactor_language()?;
+        let index = self.active_tab;
+        let Some(doc) = self.tabs.get(index) else {
+            return Err("Open a file first.".into());
+        };
+        let (start, end) = (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor));
+        if start == end {
+            return Err("Select an expression to extract.".into());
+        }
+        let old = doc.text.clone();
+        let before = doc.caret_state();
+        let selected = char_range(&old, start, end);
+        let trimmed = selected.trim();
+        if trimmed.is_empty() {
+            return Err("The selection is empty.".into());
+        }
+        let lead = selected.chars().take_while(|c| c.is_whitespace()).count();
+        let start = start + lead;
+        let end = start + trimmed.chars().count();
+        let start_byte = byte_of_char(&old, start);
+        let end_byte = byte_of_char(&old, end);
+        let line_start = old[..start_byte].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let indent_len: usize = old[line_start..]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .map(char::len_utf8)
+            .sum();
+        let indent_end = line_start + indent_len;
+        let indent = old[line_start..indent_end].to_string();
+        let keyword = match language {
+            CodeLanguage::Kotlin => "val",
+            CodeLanguage::Java => "var",
+        };
+        let declaration = format!("{keyword} {name} = {trimmed}\n{indent}");
+        let mut new = String::new();
+        new.push_str(&old[..start_byte]);
+        new.push_str(name);
+        new.push_str(&old[end_byte..]);
+        new.insert_str(indent_end, &declaration);
+        let name_start = char_of_byte(&new, indent_end) + keyword.chars().count() + 1;
+        let primary = name_start + name.chars().count();
+        self.apply_edit(index, old, new, before, primary, name_start);
+        Ok(())
+    }
+
+    // -------------------------------------------------------- extract method
+
+    /// Move the selected lines into a new private method placed after the
+    /// enclosing method, and leave a call in their place.
+    pub fn extract_method(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if !is_identifier(name) {
+            return Err(format!("`{name}` is not a valid method name."));
+        }
+        let language = self.refactor_language()?;
+        let is_kotlin = language.is_kotlin();
+        let index = self.active_tab;
+        let Some(doc) = self.tabs.get(index) else {
+            return Err("Open a file first.".into());
+        };
+        let (start, end) = (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor));
+        if start == end {
+            return Err("Select code to extract.".into());
+        }
+        let old = doc.text.clone();
+        let before = doc.caret_state();
+        let starts = line_starts(&old);
+        let first = line_at(&starts, start);
+        let mut last = line_at(&starts, end);
+        if end > start && last > first && starts.get(last) == Some(&end) {
+            last -= 1;
+        }
+        let sel_start = starts[first];
+        let sel_end = starts.get(last + 1).copied().unwrap_or(old.chars().count());
+        let selected = char_range(&old, sel_start, sel_end);
+        if selected.trim().is_empty() {
+            return Err("The selection is empty.".into());
+        }
+        let lines: Vec<&str> = old.split('\n').collect();
+        let body_lines: Vec<&str> = lines[first..=last].to_vec();
+        let common = common_indent(&body_lines);
+        let body: Vec<String> = body_lines
+            .iter()
+            .map(|line| {
+                if line.trim().is_empty() {
+                    String::new()
+                } else {
+                    line.chars().skip(common).collect()
+                }
+            })
+            .collect();
+        let body_text = body.join("\n");
+
+        // Parameters: method parameters and locals declared before the
+        // selection that the extracted body still uses.
+        let method = enclosing_method(&lines, first);
+        let mut available: Vec<(String, Option<String>)> = Vec::new();
+        if let Some((decl, _)) = method {
+            available.extend(method_params(lines[decl], is_kotlin));
+        }
+        let scope_start = method.map(|(decl, _)| decl).unwrap_or(0);
+        available.extend(locals_before(&lines, scope_start, first));
+        let mut seen = HashSet::new();
+        let params: Vec<(String, Option<String>)> = available
+            .into_iter()
+            .filter(|(local, _)| seen.insert(local.clone()))
+            .filter(|(local, _)| !word_ranges_outside_literals(&body_text, local).is_empty())
+            .collect();
+
+        let param_text: Vec<String> = params
+            .iter()
+            .map(|(local, ty)| {
+                if is_kotlin {
+                    format!("{local}: {}", ty.clone().unwrap_or_else(|| "Any".into()))
+                } else {
+                    format!("{} {local}", ty.clone().unwrap_or_else(|| "Object".into()))
+                }
+            })
+            .collect();
+        let args: Vec<&str> = params.iter().map(|(local, _)| local.as_str()).collect();
+        let call = format!("{name}({})", args.join(", "));
+        let signature = if is_kotlin {
+            format!("private fun {name}({}): Unit {{", param_text.join(", "))
+        } else {
+            format!("private void {name}({}) {{", param_text.join(", "))
+        };
+        let member_indent = method
+            .map(|(decl, _)| leading_whitespace(lines[decl]))
+            .unwrap_or_default();
+        let body_indent = format!("{member_indent}    ");
+        let mut method_text = String::from("\n");
+        method_text.push_str(&member_indent);
+        method_text.push_str(&signature);
+        for line in &body {
+            method_text.push('\n');
+            if !line.trim().is_empty() {
+                method_text.push_str(&body_indent);
+                method_text.push_str(line);
+            }
+        }
+        method_text.push('\n');
+        method_text.push_str(&member_indent);
+        method_text.push_str("}\n");
+
+        // Place the method after the enclosing method, or before the class's
+        // closing brace when the selection is not inside one.
+        let insert_at = if let Some((_, close)) = method {
+            starts.get(close + 1).copied().unwrap_or(old.chars().count())
+        } else if let Some(class) = class_body(&lines, is_kotlin) {
+            starts[class.close]
+        } else {
+            old.chars().count()
+        };
+        let mut new = replace_chars(&old, insert_at, insert_at, &method_text);
+        new = replace_chars(&new, sel_start, sel_end, &call);
+        let caret = sel_start + call.chars().count();
+        self.apply_edit(index, old, new, before, caret, caret);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ inline
+
+    /// Inline the variable declared on the caret's line: every later use is
+    /// replaced by its initializer and the declaration is removed.
+    pub fn inline_at_caret(&mut self) -> Result<(), String> {
+        self.refactor_language()?;
+        let index = self.active_tab;
+        let Some(doc) = self.tabs.get(index) else {
+            return Err("Open a file first.".into());
+        };
+        let old = doc.text.clone();
+        let before = doc.caret_state();
+        let starts = line_starts(&old);
+        let line = line_at(&starts, doc.caret);
+        let lines: Vec<&str> = old.split('\n').collect();
+        let Some(target) = inline_target(&lines, line) else {
+            return Err("Place the caret on a variable declaration with an initializer.".into());
+        };
+        let line_start = starts[line];
+        let line_end = starts.get(line + 1).copied().unwrap_or(old.chars().count());
+        let ranges: Vec<(usize, usize)> = word_ranges_outside_literals(&old, &target.name)
+            .into_iter()
+            .filter(|(start, _)| *start >= line_end)
+            .collect();
+        let replacement = if needs_parentheses(&target.initializer) {
+            format!("({})", target.initializer)
+        } else {
+            target.initializer.clone()
+        };
+        let mut edits: Vec<(usize, usize, String)> = ranges
+            .iter()
+            .map(|(start, end)| (*start, *end, replacement.clone()))
+            .collect();
+        // `line_end` is the start of the next line, so it already includes
+        // this line's newline; removing up to it leaves the rest intact.
+        let (remove_start, remove_end) = (line_start, line_end);
+        let removed = remove_end - remove_start;
+        edits.push((remove_start, remove_end, String::new()));
+        edits.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut new = old.clone();
+        for (start, end, insert) in edits {
+            new = replace_chars(&new, start, end, &insert);
+        }
+        let caret = ranges
+            .first()
+            .map(|(start, _)| start.saturating_sub(removed))
+            .unwrap_or(remove_start);
+        self.apply_edit(index, old, new, before, caret, caret);
+        Ok(())
+    }
+
+    // -------------------------------------------------------- change signature
+
+    /// Open the signature field with the caret's method parameter list.
+    pub fn open_change_signature(&mut self) -> Result<(), String> {
+        self.refactor_language()?;
+        let Some(doc) = self.doc() else {
+            return Err("Open a file first.".into());
+        };
+        let old = doc.text.clone();
+        let (line, _) = line_col_at(&old, doc.caret);
+        let lines: Vec<&str> = old.split('\n').collect();
+        let Some((decl, _)) = enclosing_method(&lines, line.saturating_sub(1)) else {
+            return Err("Place the caret inside a method.".into());
+        };
+        let Some(open) = lines[decl].find('(') else {
+            return Err("This method has no parameter list.".into());
+        };
+        let Some(close) = lines[decl].rfind(')') else {
+            return Err("Multi-line signatures are not supported yet.".into());
+        };
+        if close < open {
+            return Err("This method has no parameter list.".into());
+        }
+        self.refactor_kind = RefactorKind::ChangeSignature;
+        self.refactor_query = lines[decl][open + 1..close].trim().to_string();
+        self.refactor_open = true;
+        self.refactor_focus = true;
+        Ok(())
+    }
+
+    /// Rewrite the caret method's parameter list and update call sites on the
+    /// same line-shape: renamed and reordered parameters keep their arguments,
+    /// removed ones drop them, and added ones must carry a default value.
+    pub fn apply_change_signature(&mut self, params: &str) -> Result<(), String> {
+        let params = params.trim();
+        if params.contains('\n') {
+            return Err("The parameter list must stay on one line.".into());
+        }
+        self.refactor_language()?;
+        let index = self.active_tab;
+        let Some(doc) = self.tabs.get(index) else {
+            return Err("Open a file first.".into());
+        };
+        let old = doc.text.clone();
+        let before = doc.caret_state();
+        let (line, _) = line_col_at(&old, doc.caret);
+        let lines: Vec<&str> = old.split('\n').collect();
+        let Some((decl, _)) = enclosing_method(&lines, line.saturating_sub(1)) else {
+            return Err("Place the caret inside a method.".into());
+        };
+        let starts = line_starts(&old);
+        let decl_start = starts[decl];
+        let chars_all: Vec<char> = old.chars().collect();
+        let open_in_line = lines[decl].find('(').ok_or("This method has no parameter list.")?;
+        let open = decl_start + lines[decl][..open_in_line].chars().count();
+        let close = matching_paren_chars(&chars_all, open)
+            .ok_or("The method's parameter list is not balanced.")?;
+        let prefix: String = chars_all[..open].iter().collect();
+        let name = method_name(&prefix);
+        if name.is_empty() {
+            return Err("Could not find the method name.".into());
+        }
+        let old_params_text: String = chars_all[open + 1..close].iter().collect();
+        let old_params = split_top_level(&old_params_text, ',');
+        let old_names: Vec<String> = old_params.iter().map(|p| param_name(p)).collect();
+        let new_params = split_top_level(params, ',');
+        let new_names: Vec<String> = new_params.iter().map(|p| param_name(p)).collect();
+        let mut new: String = chars_all[..open + 1].iter().collect();
+        new.push_str(params);
+        new.extend(chars_all[close..].iter());
+
+        let mut lines: Vec<String> = new.split('\n').map(str::to_string).collect();
+        let name_chars: Vec<char> = name.chars().collect();
+        let mut skipped = 0usize;
+        for (line_no, text) in lines.iter_mut().enumerate() {
+            if line_no == decl {
+                continue;
+            }
+            let snapshot: Vec<char> = text.chars().collect();
+            let mut edits: Vec<(usize, usize, String)> = Vec::new();
+            let mut position = 0;
+            while position < snapshot.len() {
+                let Some(found) = find_word_chars(&snapshot, &name_chars, position) else {
+                    break;
+                };
+                let after = found + name_chars.len();
+                let mut open_at = after;
+                while open_at < snapshot.len() && snapshot[open_at] == ' ' {
+                    open_at += 1;
+                }
+                if snapshot.get(open_at) != Some(&'(') {
+                    position = after;
+                    continue;
+                }
+                let Some(close_at) = matching_paren_chars(&snapshot, open_at) else {
+                    break;
+                };
+                let args_text: String = snapshot[open_at + 1..close_at].iter().collect();
+                let args = split_top_level(&args_text, ',');
+                if args.len() == old_params.len() {
+                    let mut new_args: Vec<String> = Vec::new();
+                    let mut consumed = vec![false; old_params.len()];
+                    let mut ok = true;
+                    for (new_index, param) in new_params.iter().enumerate() {
+                        if let Some(old_index) = old_names
+                            .iter()
+                            .enumerate()
+                            .position(|(i, n)| n == &new_names[new_index] && !consumed[i])
+                        {
+                            consumed[old_index] = true;
+                            new_args.push(args[old_index].clone());
+                        } else if new_index < old_params.len() && !consumed[new_index] {
+                            // A rename in place: the argument keeps its slot.
+                            consumed[new_index] = true;
+                            new_args.push(args[new_index].clone());
+                        } else if top_level_position(param, '=').is_some() {
+                            // A default value fills the new parameter.
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        let replacement = format!("{}({})", name, new_args.join(", "));
+                        edits.push((found, close_at + 1, replacement));
+                    } else {
+                        skipped += 1;
+                    }
+                }
+                position = close_at + 1;
+            }
+            if edits.is_empty() {
+                continue;
+            }
+            let mut result = String::new();
+            let mut cursor = 0;
+            for (start, end, replacement) in edits {
+                result.extend(snapshot[cursor..start].iter());
+                result.push_str(&replacement);
+                cursor = end;
+            }
+            result.extend(snapshot[cursor..].iter());
+            *text = result;
+        }
+        let new = lines.join("\n");
+        if new == old {
+            return Err("The signature did not change.".into());
+        }
+        let caret = open + 1;
+        self.apply_edit(index, old, new, before, caret, caret);
+        if skipped > 0 {
+            self.banner = Some(Banner::Info(format!(
+                "{skipped} call(s) left unchanged: no argument matched the new parameters."
+            )));
+        }
+        Ok(())
+    }
+
+    // -------------------------------------------------------------- generate
+
+    pub fn open_generate(&mut self) {
+        self.generate_index = 0;
+        self.generate_open = true;
+    }
+
+    pub fn run_generate_action(&mut self, index: usize) {
+        let Some(action) = GenerateAction::ALL.get(index).copied() else {
+            return;
+        };
+        self.generate_open = false;
+        let result = match action {
+            GenerateAction::Constructor => self.generate_constructor(),
+            GenerateAction::GettersAndSetters => self.generate_accessors(true, true),
+            GenerateAction::Getters => self.generate_accessors(true, false),
+            GenerateAction::Setters => self.generate_accessors(false, true),
+            GenerateAction::OverrideMethods => self.open_generate_methods(false),
+            GenerateAction::ImplementMethods => self.open_generate_methods(true),
+        };
+        if let Err(message) = result {
+            self.banner = Some(Banner::Error(message));
+        }
+    }
+
+    fn open_generate_methods(&mut self, implement: bool) -> Result<(), String> {
+        let candidates = self.generate_candidates(implement);
+        if candidates.is_empty() {
+            return Err(if implement {
+                "No interface or abstract methods to implement.".into()
+            } else {
+                "No methods to override.".into()
+            });
+        }
+        self.generate_methods = candidates;
+        self.generate_methods_index = 0;
+        self.generate_methods_open = true;
+        Ok(())
+    }
+
+    /// Fields of the active class as (class body, fields).
+    fn active_class_fields(&self) -> Result<(CodeLanguage, Vec<String>, ClassBody, Vec<FieldDecl>), String> {
+        let language = self.refactor_language()?;
+        let Some(doc) = self.doc() else {
+            return Err("Open a file first.".into());
+        };
+        let lines: Vec<String> = doc.text.split('\n').map(str::to_string).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let target = line_at(&line_starts(&doc.text), doc.caret);
+        let body = class_body_near(&refs, target, language.is_kotlin())
+            .ok_or_else(|| "Place the caret in a class with a body.".to_string())?;
+        let fields = collect_fields(&refs, &body);
+        Ok((language, lines, body, fields))
+    }
+
+    /// Generate a constructor from the class's fields.
+    pub fn generate_constructor(&mut self) -> Result<(), String> {
+        let (language, mut lines, body, fields) = self.active_class_fields()?;
+        if fields.is_empty() {
+            return Err("No fields found in the class.".into());
+        }
+        let index = self.active_tab;
+        let old = lines.join("\n");
+        let before = self.doc().map(Document::caret_state).unwrap_or_default();
+        let indent = format!("{}    ", body.indent);
+        if language.is_kotlin() {
+            let movable: Vec<&FieldDecl> = fields.iter().filter(|f| f.ty.is_some()).collect();
+            if movable.is_empty() {
+                return Err(
+                    "No fields with an explicit type to move into the constructor.".into(),
+                );
+            }
+            let params: Vec<String> = movable
+                .iter()
+                .map(|field| {
+                    let mut declaration = format!(
+                        "{} {}",
+                        field.keyword.unwrap_or("val"),
+                        field.name
+                    );
+                    if let Some(ty) = &field.ty {
+                        declaration.push_str(&format!(": {ty}"));
+                    }
+                    if let Some(init) = &field.initializer {
+                        declaration.push_str(&format!(" = {init}"));
+                    }
+                    declaration
+                })
+                .collect();
+            let mut delete: Vec<usize> = movable.iter().map(|f| f.line).collect();
+            delete.sort_unstable_by(|a, b| b.cmp(a));
+            for line in delete {
+                lines.remove(line);
+            }
+            let header = body.header;
+            let header_text = lines[header].clone();
+            let chars: Vec<char> = header_text.chars().collect();
+            let (updated, column) = if let Some(open) = chars.iter().position(|c| *c == '(') {
+                let close = matching_paren_chars(&chars, open).ok_or(
+                    "The constructor is split across lines; keep it on the class line.",
+                )?;
+                let inner: String = chars[open + 1..close].iter().collect();
+                let addition = if inner.trim().is_empty() {
+                    params.join(", ")
+                } else {
+                    format!(", {}", params.join(", "))
+                };
+                let mut updated: String = chars[..close].iter().collect();
+                updated.push_str(&addition);
+                updated.extend(chars[close..].iter());
+                let column = close + addition.chars().count() + 1;
+                (updated, column)
+            } else if let Some(brace) = chars.iter().position(|c| *c == '{') {
+                let addition = format!("({})", params.join(", "));
+                let head: String = chars[..brace].iter().collect();
+                let head = head.trim_end().to_string();
+                let column = head.chars().count() + addition.chars().count() + 1;
+                let mut updated = head;
+                updated.push_str(&addition);
+                updated.push(' ');
+                updated.extend(chars[brace..].iter());
+                (updated, column)
+            } else {
+                return Err("The class declaration has no body on its first line.".into());
+            };
+            lines[header] = updated;
+            let new = lines.join("\n");
+            let caret = offset_of(&new, header + 1, column);
+            self.apply_edit(index, old, new, before, caret, caret);
+            Ok(())
+        } else {
+            let name = body.name.clone();
+            let instance: Vec<&FieldDecl> = fields
+                .iter()
+                .filter(|f| !f.is_static && !(f.is_final && f.initializer.is_some()))
+                .collect();
+            if instance.is_empty() {
+                return Err("No instance fields to build a constructor from.".into());
+            }
+            let params: Vec<String> = instance
+                .iter()
+                .map(|f| format!("{} {}", f.ty.clone().unwrap_or_else(|| "Object".into()), f.name))
+                .collect();
+            let mut member = vec![format!("public {name}({}) {{", params.join(", "))];
+            for field in &instance {
+                member.push(format!("    this.{} = {};", field.name, field.name));
+            }
+            member.push("}".to_string());
+            let first = insert_members(&mut lines, body.close, &indent, &[member.join("\n")]);
+            let new = lines.join("\n");
+            let caret = offset_of(&new, first + 1, indent.chars().count() + 1);
+            self.apply_edit(index, old, new, before, caret, caret);
+            Ok(())
+        }
+    }
+
+    /// Generate getters and/or setters for the class's fields.
+    pub fn generate_accessors(&mut self, getters: bool, setters: bool) -> Result<(), String> {
+        let (language, mut lines, body, fields) = self.active_class_fields()?;
+        if fields.is_empty() {
+            return Err("No fields found in the class.".into());
+        }
+        let index = self.active_tab;
+        let old = lines.join("\n");
+        let before = self.doc().map(Document::caret_state).unwrap_or_default();
+        let indent = format!("{}    ", body.indent);
+        let mut members: Vec<String> = Vec::new();
+        let mut missing_type = 0usize;
+        for field in &fields {
+            let ty = field
+                .ty
+                .clone()
+                .or_else(|| field.initializer.as_deref().and_then(infer_type));
+            let getter = format!("get{}", capitalize(&field.name));
+            let setter = format!("set{}", capitalize(&field.name));
+            if getters {
+                members.push(match (&ty, language) {
+                    (Some(ty), CodeLanguage::Kotlin) => {
+                        format!("fun {getter}(): {ty} = {}", field.name)
+                    }
+                    (None, CodeLanguage::Kotlin) => {
+                        format!("fun {getter}() = {}", field.name)
+                    }
+                    (Some(ty), CodeLanguage::Java) => format!(
+                        "public {ty} {getter}() {{\n    return {};\n}}",
+                        field.name
+                    ),
+                    (None, CodeLanguage::Java) => {
+                        missing_type += 1;
+                        continue;
+                    }
+                });
+            }
+            if setters {
+                match (&ty, language) {
+                    (Some(ty), CodeLanguage::Kotlin) => members.push(format!(
+                        "fun {setter}(value: {ty}) {{\n    {} = value\n}}",
+                        field.name
+                    )),
+                    (Some(ty), CodeLanguage::Java) => members.push(format!(
+                        "public void {setter}({ty} value) {{\n    this.{} = value;\n}}",
+                        field.name
+                    )),
+                    _ => missing_type += 1,
+                }
+            }
+        }
+        if members.is_empty() {
+            return Err("No field had a type, so nothing could be generated.".into());
+        }
+        let first = insert_members(&mut lines, body.close, &indent, &members);
+        let new = lines.join("\n");
+        let caret = offset_of(&new, first + 1, indent.chars().count() + 1);
+        self.apply_edit(index, old, new, before, caret, caret);
+        if missing_type > 0 {
+            self.banner = Some(Banner::Info(format!(
+                "{missing_type} accessor(s) skipped: the field's type could not be inferred."
+            )));
+        }
+        Ok(())
+    }
+
+    /// Override (or, for interfaces, implement) candidates for the class at
+    /// the caret, from supertypes declared in this file and well-known bases.
+    pub fn generate_candidates(&self, implement: bool) -> Vec<MethodCandidate> {
+        let Some(doc) = self.doc() else {
+            return Vec::new();
+        };
+        let Some(language) = code_language(&doc.extension()) else {
+            return Vec::new();
+        };
+        let is_kotlin = language.is_kotlin();
+        let lines: Vec<&str> = doc.text.split('\n').collect();
+        let target = line_at(&line_starts(&doc.text), doc.caret);
+        let Some(body) = class_body_near(&lines, target, is_kotlin) else {
+            return Vec::new();
+        };
+        let header = lines[body.header];
+        let supers = if is_kotlin {
+            kotlin_supertypes(header)
+        } else {
+            java_supertypes(header)
+        };
+        let mut out: Vec<MethodCandidate> = Vec::new();
+        for sup in supers {
+            if let Some(super_body) = find_class_body(&lines, &sup, is_kotlin) {
+                let interface = lines[super_body.header].contains("interface ");
+                if implement != interface {
+                    continue;
+                }
+                for mut candidate in methods_in_block(&lines, &super_body, interface) {
+                    candidate.origin = sup.clone();
+                    out.push(candidate);
+                }
+            } else {
+                for mut candidate in known_super_methods(&sup, is_kotlin) {
+                    if implement != candidate.implement {
+                        continue;
+                    }
+                    candidate.origin = sup.clone();
+                    out.push(candidate);
+                }
+            }
+        }
+        if !implement {
+            out.extend(object_methods(is_kotlin));
+        }
+        let existing = declared_members(&lines, &body);
+        let mut seen = HashSet::new();
+        out.retain(|candidate| {
+            let key = format!(
+                "{}({})",
+                candidate.name,
+                candidate
+                    .params
+                    .iter()
+                    .map(|(_, ty)| ty.clone())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            !existing.contains(&candidate.name) && seen.insert(key)
+        });
+        out
+    }
+
+    /// Insert the selected override/implementation as a stub.
+    pub fn generate_method(&mut self, index: usize) -> Result<(), String> {
+        let Some(candidate) = self.generate_methods.get(index).cloned() else {
+            return Ok(());
+        };
+        let (language, mut lines, body, _fields) = self.active_class_fields()?;
+        let is_kotlin = language.is_kotlin();
+        let index_tab = self.active_tab;
+        let old = lines.join("\n");
+        let before = self.doc().map(Document::caret_state).unwrap_or_default();
+        let indent = format!("{}    ", body.indent);
+        let stub = method_stub(&candidate, is_kotlin);
+        let first = insert_members(&mut lines, body.close, &indent, &[stub]);
+        let new = lines.join("\n");
+        let caret = offset_of(&new, first + 1, indent.chars().count() + 1);
+        self.generate_methods_open = false;
+        self.apply_edit(index_tab, old, new, before, caret, caret);
+        Ok(())
+    }
+}
+
+/// Stub source for one override/implement candidate.
+fn method_stub(candidate: &MethodCandidate, is_kotlin: bool) -> String {
+    if is_kotlin {
+        let params: Vec<String> = candidate
+            .params
+            .iter()
+            .map(|(name, ty)| format!("{name}: {ty}"))
+            .collect();
+        let return_type = candidate
+            .return_type
+            .as_ref()
+            .map(|ty| format!(": {ty}"))
+            .unwrap_or_default();
+        let body = if candidate.implement || candidate.return_type.is_some() {
+            "    TODO()".to_string()
+        } else {
+            let args: Vec<&str> = candidate.params.iter().map(|(name, _)| name.as_str()).collect();
+            format!("    super.{}({})", candidate.name, args.join(", "))
+        };
+        format!(
+            "override fun {}({}){} {{\n{}\n}}",
+            candidate.name,
+            params.join(", "),
+            return_type,
+            body
+        )
+    } else {
+        let params: Vec<String> = candidate
+            .params
+            .iter()
+            .map(|(name, ty)| format!("{ty} {name}"))
+            .collect();
+        let return_type = candidate.return_type.clone().unwrap_or_else(|| "void".into());
+        let body = if candidate.implement || candidate.return_type.is_some() {
+            match return_type.as_str() {
+                "void" => "    // TODO".to_string(),
+                "boolean" => "    return false; // TODO".to_string(),
+                "int" | "long" | "short" | "byte" => "    return 0; // TODO".to_string(),
+                "float" | "double" => "    return 0.0; // TODO".to_string(),
+                _ => "    return null; // TODO".to_string(),
+            }
+        } else {
+            let args: Vec<&str> = candidate.params.iter().map(|(name, _)| name.as_str()).collect();
+            format!("    super.{}({});", candidate.name, args.join(", "))
+        };
+        format!(
+            "@Override\npublic {} {}({}) {{\n{}\n}}",
+            return_type,
+            candidate.name,
+            params.join(", "),
+            body
+        )
+    }
+}
+
+/// A variable declaration under the caret that Inline can expand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InlineTarget {
+    name: String,
+    initializer: String,
+}
+
+fn inline_target(lines: &[&str], line: usize) -> Option<InlineTarget> {
+    let code = strip_line_comment(lines.get(line)?).trim();
+    if let Some(rest) = code.strip_prefix("val ").or_else(|| code.strip_prefix("var ")) {
+        let name: String = rest.chars().take_while(|c| is_word_char(*c)).collect();
+        if name.is_empty() {
+            return None;
+        }
+        let tail = &rest[name.len()..];
+        let position = top_level_position(tail, '=')?;
+        let initializer = tail[position + 1..].trim().to_string();
+        if initializer.is_empty() {
+            return None;
+        }
+        return Some(InlineTarget { name, initializer });
+    }
+    if code.ends_with(';') && code.contains('=') {
+        let position = top_level_position(code, '=')?;
+        let lhs = code[..position].trim();
+        if lhs.is_empty() || lhs.contains('(') {
+            return None;
+        }
+        let name = lhs.split_whitespace().last()?.trim_end_matches("[]").to_string();
+        if !is_identifier(&name) {
+            return None;
+        }
+        let initializer = code[position + 1..]
+            .trim_end_matches(';')
+            .trim()
+            .to_string();
+        if initializer.is_empty() {
+            return None;
+        }
+        return Some(InlineTarget { name, initializer });
+    }
+    None
 }
 
 #[cfg(test)]
@@ -10312,6 +13246,8 @@ val url = \"https://example.com/XXX\"
             "keymap",
             "database-inspector",
             "profiler",
+            "resource-manager",
+            "git-log",
             "find-in-files",
             "optimize-imports",
             "toggle-comment",
@@ -10349,6 +13285,14 @@ val url = \"https://example.com/XXX\"
         assert!(studio.database_open);
         assert_eq!(studio.run_find_action("profiler"), FindActionOutcome::Done);
         assert!(studio.profiler_open);
+        assert_eq!(
+            studio.run_find_action("resource-manager"),
+            FindActionOutcome::Done
+        );
+        assert!(studio.resource_manager_open);
+        assert_eq!(studio.run_find_action("git-log"), FindActionOutcome::Done);
+        assert_eq!(studio.build_tab, BuildTab::GitLog);
+        assert!(studio.show_build);
         assert_eq!(studio.run_find_action("new-file"), FindActionOutcome::Done);
         assert!(studio.new_file_open);
         assert_eq!(studio.run_find_action("rename-file"), FindActionOutcome::Done);
@@ -10544,5 +13488,626 @@ val url = \"https://example.com/XXX\"
         assert!(sample.interfaces.is_empty());
         assert!(sample.network.is_empty());
         assert_ne!(ProfilerTab::Network, ProfilerTab::Cpu);
+    }
+
+    // -------------------------------------------------- refactors / generate
+
+    fn studio_with_file(root: &Path, name: &str, text: &str) -> Studio {
+        let file = root.join(name);
+        fs::write(&file, text).unwrap();
+        let mut studio = studio_for(root);
+        studio.request_file(&file);
+        studio
+    }
+
+    /// Select the first occurrence of `needle` in the active buffer.
+    fn select(studio: &mut Studio, needle: &str) -> (usize, usize) {
+        let text = studio.doc().unwrap().text.clone();
+        let byte = text.find(needle).expect("needle in buffer");
+        let start = text[..byte].chars().count();
+        let end = start + needle.chars().count();
+        studio.doc_mut().unwrap().set_caret(end, start);
+        (start, end)
+    }
+
+    #[test]
+    fn extract_variable_replaces_the_selection_and_declares_above_the_line() {
+        let root = scratch("extract-variable");
+        let original = "fun f() {\n    val total = 1 + 2\n}\n";
+        let mut studio = studio_with_file(&root, "a.kt", original);
+        select(&mut studio, "1 + 2");
+
+        studio.extract_variable("sum").unwrap();
+        let doc = studio.doc().unwrap();
+        assert_eq!(
+            doc.text,
+            "fun f() {\n    val sum = 1 + 2\n    val total = sum\n}\n"
+        );
+        assert_eq!(selected_text(doc), "sum", "the new name is selected");
+        assert_eq!(doc.history.depth(), 1, "one undo step");
+
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, original);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extract_variable_rejects_an_invalid_name_and_a_missing_selection() {
+        let root = scratch("extract-variable-bad");
+        let mut studio = studio_with_file(&root, "a.kt", "val x = 1 + 2\n");
+        select(&mut studio, "1 + 2");
+        assert!(studio.extract_variable("not a name").is_err());
+        assert_eq!(studio.doc().unwrap().text, "val x = 1 + 2\n");
+
+        studio.doc_mut().unwrap().set_caret(0, 0);
+        assert!(studio.extract_variable("sum").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extract_method_moves_the_selection_into_a_parameterised_method() {
+        let root = scratch("extract-method");
+        let original =
+            "fun compute(a: Int, b: Int) {\n    val sum: Int = a + b\n    println(sum)\n}\n";
+        let mut studio = studio_with_file(&root, "a.kt", original);
+        select(&mut studio, "println(sum)");
+
+        studio.extract_method("printSum").unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("printSum(sum)"), "{text}");
+        assert!(
+            text.contains("private fun printSum(sum: Int): Unit {"),
+            "{text}"
+        );
+        assert_eq!(text.matches("println(sum)").count(), 1, "{text}");
+        let call = text.find("printSum(sum)").unwrap();
+        let body = text.find("println(sum)").unwrap();
+        assert!(call < body, "the call replaces the moved code: {text}");
+
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, original);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inline_replaces_uses_and_removes_the_declaration() {
+        let root = scratch("inline");
+        let original = "val x = 1 + 2\nprintln(x * 3)\n";
+        let mut studio = studio_with_file(&root, "a.kt", original);
+        studio.doc_mut().unwrap().set_caret(0, 0);
+
+        studio.inline_at_caret().unwrap();
+        assert_eq!(studio.doc().unwrap().text, "println((1 + 2) * 3)\n");
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, original);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inline_skips_occurrences_inside_string_literals() {
+        let root = scratch("inline-strings");
+        let original = "val greeting = \"hi\"\nprintln(\"greeting\")\nprintln(greeting)\n";
+        let mut studio = studio_with_file(&root, "a.kt", original);
+        studio.doc_mut().unwrap().set_caret(0, 0);
+
+        studio.inline_at_caret().unwrap();
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "println(\"greeting\")\nprintln(\"hi\")\n"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inline_refuses_a_line_that_is_not_a_declaration() {
+        let root = scratch("inline-refuse");
+        let mut studio = studio_with_file(&root, "a.kt", "println(1)\n");
+        studio.doc_mut().unwrap().set_caret(0, 0);
+        assert!(studio.inline_at_caret().is_err());
+        assert_eq!(studio.doc().unwrap().text, "println(1)\n");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn change_signature_reorders_parameters_and_updates_calls() {
+        let root = scratch("change-signature");
+        let mut studio = studio_with_file(
+            &root,
+            "a.kt",
+            "fun add(a: Int, b: Int): Int {\n    return a + b\n}\nval total = add(1, 2)\n",
+        );
+        studio.doc_mut().unwrap().set_caret(4, 4);
+
+        studio.open_change_signature().unwrap();
+        assert_eq!(studio.refactor_query, "a: Int, b: Int");
+        studio.apply_change_signature("b: Int, a: Int").unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("fun add(b: Int, a: Int): Int {"), "{text}");
+        assert!(text.contains("val total = add(2, 1)"), "{text}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn change_signature_renames_in_place_and_adds_a_defaulted_parameter() {
+        let root = scratch("change-signature-rename");
+        let mut studio = studio_with_file(
+            &root,
+            "a.kt",
+            "fun add(a: Int, b: Int): Int {\n    return a + b\n}\nval total = add(1, 2)\n",
+        );
+        studio.doc_mut().unwrap().set_caret(4, 4);
+
+        studio.apply_change_signature("x: Int, b: Int").unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("fun add(x: Int, b: Int): Int {"), "{text}");
+        assert!(
+            text.contains("val total = add(1, 2)"),
+            "a positional call stays valid after a rename: {text}"
+        );
+
+        studio.apply_change_signature("x: Int, b: Int, c: Int = 0").unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("c: Int = 0"), "{text}");
+        assert!(
+            text.contains("val total = add(1, 2)"),
+            "a defaulted parameter needs no call-site change: {text}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn generate_constructor_moves_typed_kotlin_fields_into_the_header() {
+        let root = scratch("generate-constructor-kt");
+        let mut studio = studio_with_file(
+            &root,
+            "Person.kt",
+            "class Person {\n    val name: String = \"\"\n    var age: Int = 0\n    fun greet() {}\n}\n",
+        );
+
+        studio.generate_constructor().unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(
+            text.starts_with("class Person(val name: String = \"\", var age: Int = 0) {"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("    val name: String"),
+            "the field line must move into the header: {text}"
+        );
+        assert!(text.contains("fun greet() {}"), "{text}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn generate_constructor_assigns_java_fields() {
+        let root = scratch("generate-constructor-java");
+        let mut studio = studio_with_file(
+            &root,
+            "Person.java",
+            "public class Person {\n    private String name;\n    private int age = 0;\n}\n",
+        );
+
+        studio.generate_constructor().unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(
+            text.contains("public Person(String name, int age) {"),
+            "{text}"
+        );
+        assert!(text.contains("this.name = name;"), "{text}");
+        assert!(text.contains("this.age = age;"), "{text}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn generate_accessors_emits_getters_and_setters() {
+        let root = scratch("generate-accessors");
+        let mut studio = studio_with_file(&root, "Counter.kt", "class Counter {\n    var count: Int = 0\n}\n");
+
+        studio.generate_accessors(true, true).unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("fun getCount(): Int = count"), "{text}");
+        assert!(text.contains("fun setCount(value: Int) {"), "{text}");
+        assert!(text.contains("count = value"), "{text}");
+
+        studio.generate_accessors(true, false).unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert_eq!(
+            text.matches("fun getCount(): Int = count").count(),
+            2,
+            "a second getter is appended: {text}"
+        );
+        assert_eq!(
+            text.matches("fun setCount(value: Int)").count(),
+            1,
+            "a getters-only run must not add another setter: {text}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn generate_override_lists_open_methods_from_the_same_file() {
+        let root = scratch("generate-override");
+        let source = "open class Base {\n    open fun ping(): String {\n        return \"pong\"\n    }\n}\n\nclass Child : Base() {\n}\n";
+        let mut studio = studio_with_file(&root, "Child.kt", source);
+        let offset = offset_of(source, 8, 1);
+        studio.doc_mut().unwrap().set_caret(offset, offset);
+
+        let candidates = studio.generate_candidates(false);
+        assert!(
+            candidates.iter().any(|c| c.name == "ping"),
+            "{candidates:?}"
+        );
+        studio.generate_methods = candidates;
+        let index = studio
+            .generate_methods
+            .iter()
+            .position(|c| c.name == "ping")
+            .unwrap();
+        studio.generate_method(index).unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("override fun ping(): String {"), "{text}");
+        assert!(text.contains("TODO()"), "{text}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn generate_implement_lists_interface_methods() {
+        let root = scratch("generate-implement");
+        let source = "interface Greeter {\n    fun greet(name: String): String\n}\n\nclass English : Greeter {\n}\n";
+        let mut studio = studio_with_file(&root, "English.kt", source);
+        let offset = offset_of(source, 6, 1);
+        studio.doc_mut().unwrap().set_caret(offset, offset);
+
+        let candidates = studio.generate_candidates(true);
+        assert!(
+            candidates
+                .iter()
+                .any(|c| c.name == "greet" && c.return_type.as_deref() == Some("String")),
+            "{candidates:?}"
+        );
+        assert!(
+            !candidates.iter().any(|c| c.name == "toString"),
+            "implement must not offer Object overrides: {candidates:?}"
+        );
+        studio.generate_methods = candidates;
+        let index = studio
+            .generate_methods
+            .iter()
+            .position(|c| c.name == "greet")
+            .unwrap();
+        studio.generate_method(index).unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(
+            text.contains("override fun greet(name: String): String {"),
+            "{text}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn intention_menu_offers_the_actions_valid_at_the_caret() {
+        let root = scratch("intentions");
+        let mut studio = studio_with_file(
+            &root,
+            "a.kt",
+            "fun f() {\n    val x = 1 + 2\n    println(x)\n}\n",
+        );
+        studio.doc_mut().unwrap().set_caret(0, 0);
+        let plain = studio.local_intentions();
+        assert!(plain.contains(&Intention::Generate), "{plain:?}");
+        assert!(!plain.contains(&Intention::ExtractVariable), "{plain:?}");
+
+        select(&mut studio, "1 + 2");
+        let selected = studio.local_intentions();
+        assert!(selected.contains(&Intention::ExtractVariable), "{selected:?}");
+        assert!(selected.contains(&Intention::ExtractMethod), "{selected:?}");
+
+        // Inline appears on the variable declaration line.
+        let text = studio.doc().unwrap().text.clone();
+        let offset = offset_of(&text, 2, 5);
+        studio.doc_mut().unwrap().set_caret(offset, offset);
+        assert!(studio.local_intentions().contains(&Intention::Inline));
+
+        // Change Signature appears inside a method.
+        studio.doc_mut().unwrap().set_caret(0, 0);
+        assert!(studio
+            .local_intentions()
+            .contains(&Intention::ChangeSignature));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn line_char_range_counts_characters_not_bytes() {
+        let text = "ab\ncdé\n";
+        assert_eq!(line_char_range(text, 1), Some((0, 2)));
+        assert_eq!(line_char_range(text, 2), Some((3, 6)));
+        // The text ends with a newline, so the last line is empty.
+        assert_eq!(line_char_range(text, 3), Some((7, 7)));
+        assert_eq!(line_char_range(text, 4), None);
+        assert_eq!(line_char_range("", 1), Some((0, 0)));
+        assert_eq!(line_char_range("x", 0), None);
+    }
+
+    #[test]
+    fn refresh_inspections_follows_the_active_document() {
+        let root = scratch("inspections");
+        let path = root.join("Main.kt");
+        fs::write(&path, "val a = 1  \n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&path);
+
+        studio.refresh_inspections();
+        assert!(
+            studio
+                .inspection_findings
+                .iter()
+                .any(|finding| finding.rule == "trailing-whitespace"),
+            "{:?}",
+            studio.inspection_findings
+        );
+
+        // Editing the buffer and refreshing re-runs on the new text.
+        studio.doc_mut().unwrap().text = "val a = 1\n".to_string();
+        studio.refresh_inspections();
+        assert!(!studio
+            .inspection_findings
+            .iter()
+            .any(|finding| finding.rule == "trailing-whitespace"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn structural_search_lists_matches_with_lines() {
+        let root = scratch("structsearch");
+        fs::write(root.join("A.kt"), "fun one() {}\nfun two() {}\n").unwrap();
+        let mut studio = studio_for(&root);
+        // The regex keeps $name$ on one line: placeholders are greedy and may
+        // otherwise span the newline between two functions.
+        studio.struct_search_template = "fun $name:regex=\\w+$() {}".to_string();
+
+        studio.run_struct_search();
+
+        assert_eq!(studio.struct_search_error, None);
+        let lines: Vec<usize> = studio
+            .struct_search_results
+            .iter()
+            .map(|hit| hit.line)
+            .collect();
+        assert_eq!(lines, vec![1, 2]);
+        assert!(studio.struct_search_results[0].path.ends_with("A.kt"));
+        assert!(studio.struct_search_results[0]
+            .preview
+            .contains("fun one()"));
+
+        // A malformed template reports the compile error and clears results.
+        studio.struct_search_template = "$unclosed".to_string();
+        studio.run_struct_search();
+        assert!(studio.struct_search_error.is_some());
+        assert!(studio.struct_search_results.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_results_parse_and_order_failed_first() {
+        let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
+        studio.restore_session = false;
+        studio.test_failed_first = false;
+        studio.test_gradle_input = "pkg.FooTest > testA PASSED\n\
+             pkg.FooTest > testB FAILED\n\
+             pkg.FooTest > testC PASSED\n"
+            .to_string();
+
+        studio.parse_gradle_tests();
+
+        assert_eq!(studio.test_cases.len(), 3);
+        assert_eq!(studio.visible_test_cases(), vec![0, 1, 2]);
+        studio.test_failed_first = true;
+        assert_eq!(studio.visible_test_cases(), vec![1, 0, 2]);
+        studio.test_filter = "testC".to_string();
+        assert_eq!(studio.visible_test_cases(), vec![2]);
+
+        // Empty output is an error, not a silent empty list.
+        studio.test_gradle_input = "BUILD SUCCESSFUL".to_string();
+        studio.parse_gradle_tests();
+        assert!(studio.test_cases.is_empty());
+        assert!(studio.test_error.is_some());
+    }
+
+    #[test]
+    fn junit_report_loads_into_the_tests_tab() {
+        let root = scratch("junit");
+        let path = root.join("report.xml");
+        fs::write(
+            &path,
+            "<testsuite name='S'>\
+             <testcase name='a'/>\
+             <testcase name='b'><failure message='boom'>at B.kt:3</failure></testcase>\
+             </testsuite>",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+
+        studio.load_junit_report(&path).unwrap();
+
+        assert_eq!(studio.test_cases.len(), 2);
+        assert_eq!(studio.test_cases[1].message.as_deref(), Some("boom"));
+        assert!(studio.test_source.contains("report.xml"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // -------------------------------------------------- resource manager / git
+
+    #[test]
+    fn resource_manager_scan_installs_the_index_and_analyses() {
+        let root = scratch("resource-manager");
+        let layout = root.join("app/src/main/res/layout/activity_main.xml");
+        fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        fs::write(&layout, "<TextView android:text=\"@string/app_name\"/>").unwrap();
+        fs::create_dir_all(root.join("app/src/main/res/values")).unwrap();
+        fs::write(
+            root.join("app/src/main/res/values/strings.xml"),
+            "<resources>\
+             <string name=\"app_name\">Demo</string>\
+             <string name=\"unused_label\">Unused</string>\
+             <string name=\"dup\">A</string>\
+             </resources>",
+        )
+        .unwrap();
+        fs::write(
+            root.join("app/src/main/res/values/extra.xml"),
+            "<resources><string name=\"dup\">B</string></resources>",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("app/src/main/res/values-fr")).unwrap();
+        fs::write(
+            root.join("app/src/main/res/values-fr/strings.xml"),
+            "<resources><string name=\"app_name\">Demo FR</string></resources>",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_resource_manager();
+        assert!(studio.resource_manager_open);
+        assert!(!studio.resources.is_empty());
+
+        // The layout is referenced from nowhere; app_name is used by it.
+        assert!(studio.resource_unused.iter().any(|r| r.name == "activity_main"));
+        assert!(studio.resource_unused.iter().any(|r| r.name == "unused_label"));
+        assert!(!studio.resource_unused.iter().any(|r| r.name == "app_name"));
+        assert_eq!(
+            studio.resource_missing_translations,
+            vec!["dup".to_string(), "unused_label".to_string()]
+        );
+        assert_eq!(studio.resource_duplicates, vec!["string/dup".to_string()]);
+
+        // The filter narrows by name, qualifiers or path.
+        studio.resource_filter = "unused_label".to_string();
+        assert_eq!(studio.filtered_resources().len(), 1);
+        studio.resource_filter.clear();
+        let groups = studio.resource_groups();
+        assert!(groups.iter().any(|(kind, _)| *kind == "layout"), "{groups:?}");
+        assert!(groups.iter().any(|(kind, _)| *kind == "string"), "{groups:?}");
+
+        // An unsaved buffer reference counts on the next rescan.
+        studio.request_file(&layout);
+        studio.doc_mut().unwrap().text =
+            "<TextView android:text=\"@string/unused_label\"/>".to_string();
+        studio.rescan_resources();
+        assert!(!studio.resource_unused.iter().any(|r| r.name == "unused_label"));
+
+        // Paths are shown relative to the project.
+        let shown = studio.relative_display(&root.join("app/src/main/res/values/strings.xml"));
+        assert!(!shown.contains(&root.display().to_string()), "{shown}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_log_install_parses_commits_and_changed_files() {
+        let root = scratch("git-log-install");
+        let mut studio = studio_for(&root);
+        let log = "*   d1e2f3a (HEAD -> main) Merge branch 'feature'\n\
+                   |\\\n\
+                   | * 9a8b7c6 (feature) Feature commit\n\
+                   * | 1f2e3d4 Mainline commit\n\
+                   |/\n\
+                   * 0a1b2c3 (tag: v0.9) Base commit\n";
+        let commits = crate::gitgraph::parse_log(log);
+        assert_eq!(commits.len(), 4);
+
+        studio.git_log_selected = Some(2);
+        studio.install_git_log(commits);
+        assert_eq!(studio.git_log.len(), 4);
+        assert_eq!(studio.git_log[0].subject, "Merge branch 'feature'");
+        assert_eq!(
+            crate::gitgraph::pretty_refs(&studio.git_log[0]),
+            "HEAD -> main"
+        );
+        assert_eq!(studio.git_log_selected, None);
+
+        let changes = crate::gitgraph::parse_name_status(
+            "M\tsrc/main.rs\nA\tsrc/new.rs\nR100\tsrc/old.rs\tsrc/new_name.rs\n",
+        );
+        studio.install_git_commit_files(changes);
+        assert_eq!(studio.git_commit_files.len(), 3);
+        assert_eq!(studio.git_commit_files[2].path, "src/new_name.rs");
+        assert!(studio.git_commit_error.is_none());
+
+        // Opening a changed file resolves it against the project.
+        fs::write(root.join("Main.kt"), "fun main() {}\n").unwrap();
+        studio.open_git_change("Main.kt").unwrap();
+        assert_eq!(
+            studio.doc().map(|doc| doc.file_name()),
+            Some("Main.kt".to_string())
+        );
+        assert!(studio.open_git_change("gone.kt").is_err());
+
+        studio.install_git_log_error("not a git repository".to_string());
+        assert!(studio.git_log.is_empty());
+        assert_eq!(studio.git_log_error.as_deref(), Some("not a git repository"));
+        assert!(studio.git_commit_files.is_empty());
+        // No commit to select: the click is a no-op instead of a panic.
+        studio.select_git_commit(0);
+        assert_eq!(studio.git_log_selected, None);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lint_report_import_merges_and_maps_severities() {
+        let root = scratch("lint-import");
+        let absolute = root.join("app/build.gradle.kts");
+        let report = root.join("lint-results.xml");
+        fs::write(
+            &report,
+            format!(
+                r#"<issues>
+                <issue id="HardcodedText" severity="Error" message="Hardcoded string" category="I18n">
+                    <location file="app/src/main/res/layout/activity_main.xml" line="12" column="9"/>
+                </issue>
+                <issue id="GradleDependency" severity="Warning" message="Newer version available">
+                    <location file="{absolute}" line="42"/>
+                </issue>
+                <issue id="NoPlace" severity="Information" message="no location"/>
+            </issues>"#,
+                absolute = absolute.display()
+            ),
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        assert_eq!(studio.import_lint_report(&report).unwrap(), 3);
+        assert_eq!(studio.lint_issues.len(), 3);
+        assert_eq!(studio.build_tab, BuildTab::Problems);
+        assert!(studio.show_build);
+
+        // Re-importing the same report merges nothing.
+        assert_eq!(studio.import_lint_report(&report).unwrap(), 0);
+        assert_eq!(studio.lint_issues.len(), 3);
+
+        let rows = studio.lint_problem_rows();
+        assert_eq!(rows.len(), 2, "unlocated issues cannot be jumped to");
+        assert_eq!(
+            rows[0].0,
+            root.join("app/src/main/res/layout/activity_main.xml")
+        );
+        assert_eq!(rows[0].1, 12);
+        assert!(rows[0].2.contains("[HardcodedText]"));
+        assert_eq!(rows[0].3, crate::lsp::Severity::Error);
+        assert_eq!(rows[1].0, absolute);
+        assert_eq!(rows[1].3, crate::lsp::Severity::Warning);
+
+        // A bad path reports instead of panicking.
+        let missing = root.join("missing.xml");
+        assert!(studio.import_lint_report(&missing).is_err());
+
+        studio.clear_lint_issues();
+        assert!(studio.lint_issues.is_empty());
+        assert!(studio.lint_problem_rows().is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

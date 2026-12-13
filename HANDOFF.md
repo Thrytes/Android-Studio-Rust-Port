@@ -135,6 +135,35 @@ items (need a configured model API). The `manifesteditor`, `applinks`,
 `stacktrace` and `depsanalyzer` modules are tested but their tool windows are
 not wired yet. Details: `docs/re/day-25-bug-triage-and-feature-batch.md`.
 
+## Day 26 update (2026-12-13) - persistent-mode feature run
+
+Suite at handoff: **1323 library tests** plus all integration suites green
+(cli 8, gui 37, lsp 8, subprocess 2, terminal 1) via `cargo test -j 1`.
+
+The installed Android Studio on `G:\Android Studio` (AI-262) was inventoried
+into `docs/re/feature-gap-editor.md`, `feature-gap-build-debug.md` and
+`feature-gap-tools-ui.md`: 780 compared features (180 implemented, 154
+partial, 446 missing at the time of the scan).
+
+Implemented in this run (all registered in `lib.rs`): inspections engine and
+Problems integration, structural search dialog, Tests tab, navigation editor,
+theme inspector, UI hierarchy inspector, resource manager + index, git log
+graph, Gradle structure model, lint report import, Compose preview model,
+benchmark/screenshot/method-trace/HPROF/ANR/version-catalog/run-configuration
+parsers, manifest merger report parser, and more. The Debug tool window now
+has expression evaluation, watches and a memory/status section.
+
+Bug sweep: every module compiled into the crate together; two unregistered
+modules (`hprof`, `runconfigurations`) were caught and fixed, and the four
+riskiest parsers were fuzzed - one real bug (method-trace newline-like thread
+ids) was found and fixed.
+
+Note: `lib.rs` has an appended, unsorted block of modules from these batches -
+sort it into the main list at the next cleanup pass. Nothing has been
+committed to `main`; this work was pushed as the branch
+`backlog-implementation` because upstream `main` moved 32+ commits in
+parallel.
+
 ## Git workflow
 
 ```powershell

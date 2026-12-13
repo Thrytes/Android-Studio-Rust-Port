@@ -1375,4 +1375,341 @@ mod tests {
         assert_eq!(database.tables[0].rows[0][1], Value::Text("x".to_string()));
         assert_eq!(database.tables[0].rows[0][2], Value::Null);
     }
+
+    #[test]
+    fn varint_round_trips_and_the_ninth_byte_is_full_width() {
+        for value in [
+            0u64,
+            1,
+            127,
+            128,
+            16_383,
+            16_384,
+            u32::MAX as u64,
+            (1 << 56) - 1,
+            1 << 56,
+            u64::MAX,
+        ] {
+            let encoded = varint(value);
+            let mut pos = 0;
+            assert_eq!(
+                read_varint(&encoded, &mut pos).unwrap(),
+                value,
+                "value {value}"
+            );
+            assert_eq!(pos, encoded.len(), "value {value}");
+        }
+        // Nine-byte form: the last byte contributes a full eight bits.
+        let encoded = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
+        let mut pos = 0;
+        assert_eq!(read_varint(&encoded, &mut pos).unwrap(), 1);
+        // Truncated or past-the-end reads are errors, not panics.
+        let mut pos = 0;
+        assert!(read_varint(&[], &mut pos).is_err());
+        let mut pos = 3;
+        assert!(read_varint(&[0x80], &mut pos).is_err());
+    }
+
+    #[test]
+    fn reserved_and_absurd_serial_types_are_errors() {
+        for serial in [10u64, 11, u64::MAX - 1, u64::MAX] {
+            let mut encoded = varint(2);
+            encoded.extend(varint(serial));
+            encoded.extend_from_slice(&[0u8; 4]);
+            assert!(decode_record(&encoded, 1).is_err(), "serial {serial}");
+        }
+    }
+
+    #[test]
+    fn signed_integers_are_sign_extended() {
+        // 3-byte serial holding 0x800000: the top bit means -8388608.
+        let mut encoded = varint(2);
+        encoded.extend(varint(3));
+        encoded.extend_from_slice(&[0x80, 0x00, 0x00]);
+        assert_eq!(
+            decode_record(&encoded, 1).unwrap(),
+            vec![Value::Integer(-8_388_608)]
+        );
+        // 6-byte serial of all ones is -1.
+        let mut encoded = varint(2);
+        encoded.extend(varint(5));
+        encoded.extend_from_slice(&[0xFF; 6]);
+        assert_eq!(decode_record(&encoded, 1).unwrap(), vec![Value::Integer(-1)]);
+        // 8-byte serial of all ones is -1 too.
+        let mut encoded = varint(2);
+        encoded.extend(varint(6));
+        encoded.extend_from_slice(&[0xFF; 8]);
+        assert_eq!(decode_record(&encoded, 1).unwrap(), vec![Value::Integer(-1)]);
+    }
+
+    #[test]
+    fn utf16_text_encodings_decode_and_odd_length_is_an_error() {
+        assert_eq!(decode_text(&[b'h', 0, b'i', 0], 2).unwrap(), "hi");
+        assert_eq!(decode_text(&[0, b'h', 0, b'i'], 3).unwrap(), "hi");
+        assert!(decode_text(&[b'h'], 2).is_err());
+        // A lone surrogate unit is lossy, not an error.
+        assert!(decode_text(&[0xFF, 0xFF], 2).is_ok());
+        // Unknown encodings are errors.
+        assert!(decode_text(b"x", 4).is_err());
+    }
+
+    #[test]
+    fn accepts_a_65536_byte_page_size() {
+        // A page size of 65536 is stored as 1 in the u16 header field.
+        let page_size = 65536usize;
+        let mut page = vec![0u8; page_size];
+        let mut header = file_header(1);
+        header[16..18].copy_from_slice(&1u16.to_be_bytes());
+        page[..100].copy_from_slice(&header);
+        page[100] = 0x0D; // table leaf with no cells
+        let database = parse(&page).expect("a 64 KiB page must be accepted");
+        assert!(database.tables.is_empty());
+    }
+
+    #[test]
+    fn absurd_cell_count_is_rejected() {
+        let mut page = vec![0u8; PAGE_SIZE];
+        page[..100].copy_from_slice(&file_header(1));
+        page[100] = 0x0D;
+        page[103..105].copy_from_slice(&u16::MAX.to_be_bytes());
+        // The cell pointer array alone cannot fit in a 512-byte page.
+        assert!(parse(&page).is_err());
+    }
+
+    #[test]
+    fn cell_pointer_into_the_header_is_rejected() {
+        let schema = vec![leaf_cell(
+            &record(&[
+                text("table"),
+                text("t"),
+                text("t"),
+                TestValue::Int(2),
+                text("CREATE TABLE t (x)"),
+            ]),
+            1,
+        )];
+        let mut page1 = btree_page(100, 0x0D, &schema, None);
+        page1[..100].copy_from_slice(&file_header(1));
+        page1[108..110].copy_from_slice(&100u16.to_be_bytes());
+        // 100 is below the first legal cell offset (108), so page 1 is rejected.
+        assert!(parse(&page1).is_err());
+    }
+
+    #[test]
+    fn btree_cycle_is_skipped_not_looped() {
+        let schema = vec![leaf_cell(
+            &record(&[
+                text("table"),
+                text("t"),
+                text("t"),
+                TestValue::Int(2),
+                text("CREATE TABLE t (x)"),
+            ]),
+            1,
+        )];
+        let mut page1 = btree_page(100, 0x0D, &schema, None);
+        page1[..100].copy_from_slice(&file_header(3));
+        // Page 2 is an interior page whose right-most child is itself.
+        let page2 = btree_page(0, 0x05, &[], Some(2));
+        let page3 = btree_page(0, 0x0D, &[], None);
+        let database = parse(&[page1, page2, page3].concat()).expect("header should parse");
+        assert!(database.tables.is_empty());
+    }
+
+    #[test]
+    fn reserved_bytes_per_page_do_not_panic() {
+        // Reserved space shrinks the usable area; every payload formula must
+        // stay non-negative and terminate.
+        for reserved in [1u8, 32, 200, 255] {
+            let mut file = fixture();
+            file[20] = reserved;
+            let _ = parse(&file);
+        }
+    }
+
+    /// A record of exactly `target` bytes: one blob field padded to fit.
+    fn record_of_length(target: usize) -> Vec<u8> {
+        for blob_len in 0..=target {
+            let encoded = record(&[TestValue::Blob(vec![0u8; blob_len])]);
+            if encoded.len() == target {
+                return encoded;
+            }
+            if encoded.len() > target {
+                break;
+            }
+        }
+        panic!("cannot build a {target}-byte record");
+    }
+
+    /// A one-table database whose single row payload is `payload`, with
+    /// `overflow_pages` chained pages starting at page 3.
+    fn one_table_database(payload: &[u8], overflow_pages: u32) -> Vec<u8> {
+        let schema = vec![leaf_cell(
+            &record(&[
+                text("table"),
+                text("big"),
+                text("big"),
+                TestValue::Int(2),
+                text("CREATE TABLE big (data BLOB)"),
+            ]),
+            1,
+        )];
+        let mut page1 = btree_page(100, 0x0D, &schema, None);
+        page1[..100].copy_from_slice(&file_header(2 + overflow_pages));
+        let local = local_payload_len(payload.len());
+        let mut cell = varint(payload.len() as u64);
+        cell.extend(varint(1));
+        cell.extend_from_slice(&payload[..local]);
+        cell.extend_from_slice(&3u32.to_be_bytes());
+        let page2 = btree_page(0, 0x0D, &[cell], None);
+        let mut file = page1;
+        file.extend(page2);
+        let mut remaining = &payload[local..];
+        for index in 0..overflow_pages {
+            let mut page = vec![0u8; PAGE_SIZE];
+            let next = if index + 1 < overflow_pages {
+                4 + index
+            } else {
+                0
+            };
+            page[..4].copy_from_slice(&next.to_be_bytes());
+            let take = remaining.len().min(PAGE_SIZE - 4);
+            page[4..4 + take].copy_from_slice(&remaining[..take]);
+            remaining = &remaining[take..];
+            file.extend(page);
+        }
+        assert!(remaining.is_empty(), "not enough overflow pages");
+        file
+    }
+
+    #[test]
+    fn local_payload_boundaries_are_reassembled() {
+        let usable = PAGE_SIZE;
+        let max_local = usable - 35;
+        // Around max_local, and around the point where the modulo formula
+        // wraps back to max_local, the k/min_local choice flips.
+        for target in [
+            max_local - 1,
+            max_local,
+            max_local + 1,
+            max_local + 2,
+            max_local + (usable - 4),
+            max_local + (usable - 4) + 1,
+        ] {
+            let payload = record_of_length(target);
+            let expected = decode_record(&payload, 1).unwrap();
+            let local = local_payload_len(target);
+            let overflow = (target - local).div_ceil(usable - 4);
+            let file = one_table_database(&payload, overflow as u32 + 1);
+            let database = parse(&file).expect("database should parse");
+            assert_eq!(database.tables.len(), 1, "target {target}");
+            assert_eq!(database.tables[0].rows, vec![expected], "target {target}");
+        }
+    }
+
+    /// Deterministic linear congruential generator, so the fuzz tests replay
+    /// the exact same mutations on every run.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn new(seed: u64) -> Self {
+            Self(seed)
+        }
+
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            self.0
+        }
+
+        fn below(&mut self, bound: usize) -> usize {
+            (self.next() >> 33) as usize % bound.max(1)
+        }
+    }
+
+    /// Apply pseudo-random byte mutations: bit flips, splices, truncation,
+    /// insertion, deletion and repeated-byte runs.
+    fn mutate(sample: &[u8], rng: &mut Lcg, rounds: usize) -> Vec<u8> {
+        let mut bytes = sample.to_vec();
+        for _ in 0..rounds {
+            match rng.below(6) {
+                0 if !bytes.is_empty() => {
+                    let index = rng.below(bytes.len());
+                    bytes[index] ^= 1 << rng.below(8);
+                }
+                1 if !bytes.is_empty() => {
+                    let index = rng.below(bytes.len());
+                    bytes[index] = rng.next() as u8;
+                }
+                2 => {
+                    let keep = rng.below(bytes.len() + 1);
+                    bytes.truncate(keep);
+                }
+                3 => {
+                    let index = rng.below(bytes.len() + 1);
+                    for _ in 0..=rng.below(8) {
+                        bytes.insert(index, rng.next() as u8);
+                    }
+                }
+                4 if !bytes.is_empty() => {
+                    let index = rng.below(bytes.len());
+                    let len = rng.below(8).min(bytes.len() - index);
+                    bytes.drain(index..index + len);
+                }
+                _ if !bytes.is_empty() => {
+                    let index = rng.below(bytes.len());
+                    let len = rng.below(16).min(bytes.len() - index);
+                    let value = rng.next() as u8;
+                    for byte in &mut bytes[index..index + len] {
+                        *byte = value;
+                    }
+                }
+                _ => {}
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn fuzz_mutated_database_files_never_panic() {
+        let sample = fixture();
+        let mut rng = Lcg::new(0xC0FFEE);
+        for _ in 0..3000 {
+            let rounds = 1 + rng.below(8);
+            let mutated = mutate(&sample, &mut rng, rounds);
+            // Any Err or skipped table is fine; a panic is the bug.
+            let _ = parse(&mutated);
+        }
+    }
+
+    #[test]
+    fn fuzz_mutated_create_statements_never_panic() {
+        let sample = "CREATE TABLE t (\"a b\" TEXT NOT NULL, [c] INT DEFAULT 0, d BLOB, \
+                      PRIMARY KEY(d), FOREIGN KEY (d) REFERENCES x(y), `e` REAL) WITHOUT ROWID";
+        let mut rng = Lcg::new(7);
+        for _ in 0..3000 {
+            let rounds = 1 + rng.below(8);
+            let mutated = mutate(sample.as_bytes(), &mut rng, rounds);
+            let text = String::from_utf8_lossy(&mutated);
+            let _ = is_without_rowid(&text);
+            let _ = parse_columns(&text);
+        }
+    }
+
+    #[test]
+    fn fuzz_random_records_and_varints_never_panic() {
+        let mut rng = Lcg::new(99);
+        for _ in 0..3000 {
+            let len = rng.below(48);
+            let record: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            let _ = decode_record(&record, rng.below(4) as u8);
+            let _ = decode_text(&record, rng.below(5) as u8);
+            let mut pos = rng.below(record.len() + 2);
+            let _ = read_varint(&record, &mut pos);
+            let mut pos = rng.below(record.len() + 2);
+            let _ = read_u32(&record, &mut pos);
+        }
+    }
 }
