@@ -13,6 +13,7 @@ fn main() {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     let mut texts: HashMap<String, String> = HashMap::new();
+    let mut configuration = Value::Null;
 
     while let Some(message) = read_message(&mut reader) {
         let method = message
@@ -147,6 +148,11 @@ fn main() {
                 );
             }
             "workspace/executeCommand" => reply(&mut out, id, Value::Null),
+            // Remember the last settings push so a test can read it back.
+            "workspace/didChangeConfiguration" => {
+                configuration = message["params"]["settings"].clone();
+            }
+            "rustStudio/configuration" => reply(&mut out, id, configuration.clone()),
             "textDocument/signatureHelp" => {
                 reply(
                     &mut out,

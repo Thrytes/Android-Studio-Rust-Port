@@ -140,7 +140,17 @@ pub struct LspClient {
 
 impl LspClient {
     /// Spawn `command` and complete the initialize handshake for `root`.
-    pub fn start(mut command: Command, root: &Path) -> Result<Self, String> {
+    pub fn start(command: Command, root: &Path) -> Result<Self, String> {
+        Self::start_with_options(command, root, Value::Null)
+    }
+
+    /// Spawn `command` and initialize it with server-specific options (for
+    /// example the Kotlin server's active-variant analysis settings).
+    pub fn start_with_options(
+        mut command: Command,
+        root: &Path,
+        options: Value,
+    ) -> Result<Self, String> {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -248,6 +258,7 @@ impl LspClient {
                 "clientInfo": {"name": "Rust Studio", "version": env!("CARGO_PKG_VERSION")},
                 "rootUri": root_uri,
                 "workspaceFolders": [{"uri": root_uri, "name": root_name}],
+                "initializationOptions": options,
                 "capabilities": {
                     "workspace": {"workspaceFolders": true},
                     "window": {"workDoneProgress": false},
@@ -381,6 +392,15 @@ impl LspClient {
             texts.insert(path.to_path_buf(), text.to_string());
         }
         Ok(())
+    }
+
+    /// Tell the server its workspace settings changed, e.g. after the active
+    /// Android variant switched source roots and classpath.
+    pub fn did_change_configuration(&self, settings: Value) -> Result<(), String> {
+        self.notify(
+            "workspace/didChangeConfiguration",
+            json!({"settings": settings}),
+        )
     }
 
     pub fn did_close(&self, path: &Path) -> Result<(), String> {

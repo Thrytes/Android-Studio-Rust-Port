@@ -1097,8 +1097,7 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                                 )
                                 .clicked()
                             {
-                                studio.selected_config = index;
-                                studio.use_custom = false;
+                                studio.select_config(index);
                             }
                         }
                         if studio.use_custom {
@@ -9955,8 +9954,7 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     )
                     .clicked()
                 {
-                    studio.selected_config = index;
-                    studio.use_custom = false;
+                    studio.select_config(index);
                 }
             }
             ui.add_space(8.0);

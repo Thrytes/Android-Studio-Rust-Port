@@ -169,6 +169,35 @@ fn did_change_updates_server_document() {
 }
 
 #[test]
+fn configuration_change_reaches_the_server() {
+    let root = unique_dir();
+    let client = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)
+        .expect("fake-lsp should start");
+
+    // The same payload a variant switch sends: the active source roots and
+    // classpath. The server must receive it verbatim.
+    let settings = serde_json::json!({
+        "kotlin": {
+            "variant": "proDebug",
+            "module": ":app",
+            "sourceRoots": ["file:///D:/app/src/pro/java"],
+            "classpath": ["file:///D:/app/build/intermediates/javac/proDebug/classes"]
+        }
+    });
+    client.did_change_configuration(settings.clone()).unwrap();
+    let seen = client
+        .request(
+            "rustStudio/configuration",
+            serde_json::json!({}),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(seen, settings);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn document_and_workspace_symbols() {
     let root = unique_dir();
     let client = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)

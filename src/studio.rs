@@ -1548,6 +1548,18 @@ pub struct AndroidNode {
     pub file: Option<PathBuf>,
 }
 
+/// What a variant switch asked the Kotlin language server to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LspRefresh {
+    /// No server was running; the configuration applies on its next start.
+    Queued(crate::kotlin_lsp::AnalysisConfig),
+    /// The running server received `workspace/didChangeConfiguration`.
+    Sent(crate::kotlin_lsp::AnalysisConfig),
+    /// The server could not take the change and was dropped; the next Kotlin
+    /// file starts a fresh server with the new variant.
+    Restart(crate::kotlin_lsp::AnalysisConfig),
+}
+
 pub struct Studio {
     pub project: Option<PathBuf>,
     /// Projects opened before, most recent first (Welcome screen).
@@ -1685,6 +1697,12 @@ pub struct Studio {
     pub lsp_error: Option<String>,
     /// Text last sent to the language server, per document.
     lsp_sent: HashMap<PathBuf, String>,
+    /// Variant analysis last handed to the Kotlin server, or queued for its
+    /// next start. Compared on every variant switch so an unchanged variant
+    /// never re-sends the configuration.
+    lsp_analysis: Option<crate::kotlin_lsp::AnalysisConfig>,
+    /// What the last variant switch asked the Kotlin server to do.
+    lsp_last_refresh: Option<LspRefresh>,
     /// Quick documentation popup contents, when shown.
     pub hover_text: Option<String>,
     /// Find Usages results awaiting a choice.
@@ -2225,6 +2243,8 @@ impl Studio {
             lsp_enabled: crate::kotlin_lsp::enabled(),
             lsp_error: None,
             lsp_sent: HashMap::new(),
+            lsp_analysis: None,
+            lsp_last_refresh: None,
             hover_text: None,
             references: Vec::new(),
             references_open: false,
@@ -2645,7 +2665,7 @@ impl Studio {
                 self.apply_sync_timed(model, elapsed);
                 if let Some(name) = self.demo_variant.take() {
                     if let Some(position) = self.configs.iter().position(|c| c.variant == name) {
-                        self.selected_config = position;
+                        self.select_config(position);
                     } else {
                         self.banner = Some(Banner::Error(format!("No synced variant {name}")));
                     }
@@ -2736,6 +2756,8 @@ impl Studio {
             at: std::time::SystemTime::now(),
             elapsed,
         };
+        // A sync can replace the variants behind the selected configuration.
+        self.refresh_lsp_analysis();
         self.banner = Some(Banner::Info(summary));
     }
 
@@ -3083,9 +3105,13 @@ impl Studio {
         let Some(project) = self.project.clone() else {
             return;
         };
-        match crate::kotlin_lsp::start(&project) {
+        let analysis = self
+            .active_variant()
+            .map(crate::kotlin_lsp::AnalysisConfig::from_variant);
+        match crate::kotlin_lsp::start(&project, analysis.as_ref()) {
             Ok(client) => {
                 self.lsp = Some(client);
+                self.lsp_analysis = analysis;
                 self.lsp_error = None;
             }
             Err(message) => {
@@ -3093,6 +3119,53 @@ impl Studio {
                 self.lsp_enabled = false;
             }
         }
+    }
+
+    /// The last variant-driven Kotlin analysis refresh, if any.
+    pub fn lsp_refresh(&self) -> Option<&LspRefresh> {
+        self.lsp_last_refresh.as_ref()
+    }
+
+    /// Pick a run configuration. Its variant is the analysis target, so a
+    /// running Kotlin server is told about the new source sets and classpath.
+    pub fn select_config(&mut self, index: usize) {
+        if index >= self.configs.len() {
+            return;
+        }
+        self.selected_config = index;
+        self.use_custom = false;
+        self.refresh_lsp_analysis();
+    }
+
+    /// Hand the active variant's analysis inputs to the Kotlin server.
+    ///
+    /// With a server running this sends `workspace/didChangeConfiguration`; if
+    /// the server cannot take it, the client is dropped so the next Kotlin
+    /// file starts a fresh one. With no server the configuration is kept for
+    /// the next start. An unchanged variant does nothing.
+    fn refresh_lsp_analysis(&mut self) -> Option<LspRefresh> {
+        let analysis = self
+            .active_variant()
+            .map(crate::kotlin_lsp::AnalysisConfig::from_variant)?;
+        if self.lsp_analysis.as_ref() == Some(&analysis) {
+            return None;
+        }
+        let sent = match self.lsp.as_ref() {
+            Some(client) => Some(client.did_change_configuration(analysis.settings())),
+            None => None,
+        };
+        let outcome = match sent {
+            Some(Ok(())) => LspRefresh::Sent(analysis.clone()),
+            Some(Err(_)) => {
+                self.lsp = None;
+                self.lsp_sent.clear();
+                LspRefresh::Restart(analysis.clone())
+            }
+            None => LspRefresh::Queued(analysis.clone()),
+        };
+        self.lsp_analysis = Some(analysis);
+        self.lsp_last_refresh = Some(outcome.clone());
+        Some(outcome)
     }
 
     fn lsp_did_open(&mut self, path: &Path, text: &str) {
@@ -3874,6 +3947,8 @@ impl Studio {
         self.lsp = None;
         self.lsp_error = None;
         self.lsp_sent.clear();
+        self.lsp_analysis = None;
+        self.lsp_last_refresh = None;
         self.hover_text = None;
         self.references.clear();
         self.references_open = false;
@@ -4966,6 +5041,8 @@ impl Studio {
         self.use_custom = false;
         self.sync = SyncState::Never;
         self.sync_rx = None;
+        self.lsp_analysis = None;
+        self.lsp_last_refresh = None;
         self.test_suites.clear();
         self.test_results_error = None;
         self.test_build_started = 0;
@@ -13782,6 +13859,108 @@ val url = \"https://example.com/XXX\"
         let doc = studio.doc().unwrap();
         assert!(doc.dirty(), "variant switch dropped the unsaved edit");
         assert!(doc.text.ends_with("<!-- edit -->"));
+    }
+
+    #[test]
+    fn switching_variants_refreshes_kotlin_analysis() {
+        use crate::sync::{ProjectModel, Variant};
+
+        let root = scratch("kotlin-variant");
+        let module = root.join("app");
+        let free_src = module.join("src/free/java");
+        let pro_src = module.join("src/pro/java");
+        fs::create_dir_all(&free_src).unwrap();
+        fs::create_dir_all(&pro_src).unwrap();
+        // AGP-style per-variant outputs: the active variant's classes and R jar
+        // belong on the analysis classpath, the other flavor's do not.
+        let free_classes = module.join("build/intermediates/javac/freeDebug/classes");
+        let pro_classes = module.join("build/intermediates/javac/proDebug/classes");
+        let free_r = module.join("build/intermediates/compile_r_class_jar/freeDebug/R.jar");
+        let pro_r = module.join("build/intermediates/compile_r_class_jar/proDebug/R.jar");
+        for dir in [&free_classes, &pro_classes] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        for jar in [&free_r, &pro_r] {
+            fs::create_dir_all(jar.parent().unwrap()).unwrap();
+            fs::write(jar, b"jar").unwrap();
+        }
+
+        let make = |name: &str, flavor: &str, src: &Path| Variant {
+            module_path: ":app".into(),
+            module_name: "app".into(),
+            module_dir: module.clone(),
+            name: name.into(),
+            build_type: "debug".into(),
+            flavors: vec![flavor.into()],
+            application_id: "com.example.app".into(),
+            resource_dirs: vec![],
+            java_dirs: vec![src.to_path_buf()],
+            manifests: vec![],
+        };
+        let model = ProjectModel {
+            gradle: "9.5.0".into(),
+            agp: None,
+            variants: vec![
+                make("freeDebug", "free", &free_src),
+                make("proDebug", "pro", &pro_src),
+            ],
+            library_modules: vec![],
+        };
+
+        let mut studio = studio_for(&root);
+        studio.apply_sync(model);
+
+        let free = match studio.lsp_refresh() {
+            Some(LspRefresh::Queued(config)) => config.clone(),
+            other => panic!("expected a queued Kotlin refresh, got {other:?}"),
+        };
+        assert_eq!(free.variant, "freeDebug");
+        assert_eq!(free.source_roots, vec![free_src.clone()]);
+        assert!(
+            free.classpath.contains(&free_classes),
+            "{:?}",
+            free.classpath
+        );
+        assert!(free.classpath.contains(&free_r), "{:?}", free.classpath);
+        assert!(
+            !free.classpath.contains(&pro_classes),
+            "pro leaked into free"
+        );
+
+        // Switching the run configuration must refresh the analysis inputs.
+        studio.select_config(1);
+        let pro = match studio.lsp_refresh() {
+            Some(LspRefresh::Queued(config)) => config.clone(),
+            other => panic!("expected the pro refresh, got {other:?}"),
+        };
+        assert_eq!(pro.variant, "proDebug");
+        assert_eq!(pro.source_roots, vec![pro_src.clone()]);
+        assert!(pro.classpath.contains(&pro_classes), "{:?}", pro.classpath);
+        assert!(pro.classpath.contains(&pro_r), "{:?}", pro.classpath);
+        assert!(
+            !pro.classpath.contains(&free_classes),
+            "free classes leaked into the pro analysis"
+        );
+
+        // The payload the server receives names the active source root only.
+        let settings = pro.settings();
+        let roots = settings["kotlin"]["sourceRoots"].as_array().unwrap();
+        assert!(roots
+            .iter()
+            .any(|uri| uri.as_str().unwrap().contains("/src/pro/java")));
+        assert!(!roots
+            .iter()
+            .any(|uri| uri.as_str().unwrap().contains("/src/free/java")));
+
+        // Choosing the same configuration again is not a refresh.
+        studio.lsp_last_refresh = None;
+        studio.select_config(1);
+        assert!(
+            studio.lsp_refresh().is_none(),
+            "the same variant must not refresh twice"
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
