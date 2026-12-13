@@ -29,9 +29,44 @@ pub fn unregistered_modules(lib_rs: &str, files: &[String]) -> Vec<String> {
     missing.into_iter().collect()
 }
 
+/// Declared modules that no other source file references.
+///
+/// `sources` are `(path, text)` pairs. A module counts as referenced when any
+/// file other than its own mentions `crate::<name>` or `<name>::`. This is a
+/// static review signal, not proof: macro-generated references, re-exports and
+/// test-only usage all count as a hit, so an entry here means "look at this
+/// module", and an empty list only means no textual reference is missing.
+pub fn unreferenced_modules(lib_rs: &str, sources: &[(String, String)]) -> Vec<String> {
+    let declared = declared_modules(lib_rs);
+    let mut unreferenced = BTreeSet::new();
+    for module in &declared {
+        let mut used = false;
+        for (path, text) in sources {
+            let Some(stem) = source_stem(path) else {
+                continue;
+            };
+            if &stem == module {
+                continue;
+            }
+            if mentions_module(text, module) {
+                used = true;
+                break;
+            }
+        }
+        if !used {
+            unreferenced.insert(module.clone());
+        }
+    }
+    unreferenced.into_iter().collect()
+}
+
+/// Whether source text names `module` as a path segment.
+fn mentions_module(text: &str, module: &str) -> bool {
+    text.contains(&format!("crate::{module}")) || text.contains(&format!("{module}::"))
+}
+
 /// Collect module names from `pub mod <name>;` declarations.
-fn declared_modules(lib_rs: &str) -> BTreeSet<String> {
-    let mut declared = BTreeSet::new();
+fn declared_modules(lib_rs: &str) -> BTreeSet<String> {    let mut declared = BTreeSet::new();
     for line in lib_rs.lines() {
         // A trailing comment may mention "pub mod"; only code counts.
         let code = line.split("//").next().unwrap_or("");
@@ -295,6 +330,38 @@ mod tests {
         let lib = "pub mod declared;\n";
         let files = strings(&["src/declared.rs", "src/lib.rs", "src/bin/fake_lsp.rs"]);
         assert!(unregistered_modules(lib, &files).is_empty());
+    }
+
+    #[test]
+    fn unreferenced_modules_reports_no_caller() {
+        let lib = "pub mod used;\npub mod orphan;\n";
+        let sources = vec![
+            ("src/lib.rs".to_string(), "pub mod used;\npub mod orphan;\n".to_string()),
+            ("src/used.rs".to_string(), "pub fn f() {}\n".to_string()),
+            ("src/orphan.rs".to_string(), "pub fn g() {}\n".to_string()),
+            ("src/studio.rs".to_string(), "use crate::used::f;\n".to_string()),
+        ];
+        assert_eq!(unreferenced_modules(lib, &sources), strings(&["orphan"]));
+    }
+
+    #[test]
+    fn unreferenced_modules_counts_path_segments_in_any_file() {
+        let lib = "pub mod helper;\n";
+        let sources = vec![
+            ("src/helper.rs".to_string(), String::new()),
+            ("src/gui.rs".to_string(), "helper::draw();".to_string()),
+        ];
+        assert!(unreferenced_modules(lib, &sources).is_empty());
+    }
+
+    #[test]
+    fn unreferenced_modules_ignores_self_reference() {
+        let lib = "pub mod lonely;\n";
+        let sources = vec![(
+            "src/lonely.rs".to_string(),
+            "pub fn f() -> lonely::T { lonely::T }".to_string(),
+        )];
+        assert_eq!(unreferenced_modules(lib, &sources), strings(&["lonely"]));
     }
 
     #[test]
