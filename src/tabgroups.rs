@@ -30,6 +30,9 @@ pub struct TabGroups {
     /// Group that most recently received focus. Kept separately from the
     /// groups themselves so closing a group cannot leave a dangling index.
     active_group: usize,
+    /// Tab ids kept open by `close_others`. Pinning follows the tab rather
+    /// than the group, so moving a tab between splits carries its pin along.
+    pinned: Vec<usize>,
 }
 
 impl TabGroups {
@@ -52,6 +55,7 @@ impl TabGroups {
             next_id: 1,
             directions: Vec::new(),
             active_group: 0,
+            pinned: Vec::new(),
         }
     }
 
@@ -80,6 +84,9 @@ impl TabGroups {
             // fall back to the last remaining group.
             self.active_group = self.groups[index.min(self.groups.len() - 1)].id;
         }
+        // The closed group's tabs left the workspace; keeping their pins
+        // would let a future tab that reuses an id inherit one.
+        self.prune_pins();
         Some(closed)
     }
 
@@ -140,8 +147,9 @@ impl TabGroups {
     }
 
     /// Close a tab wherever it lives, keeping the owning group's active index
-    /// valid.
+    /// valid. An explicit close also drops the tab's pin.
     pub fn close_tab(&mut self, tab: usize) {
+        let mut closed = false;
         for group in &mut self.groups {
             if let Some(index) = group
                 .tabs
@@ -149,8 +157,12 @@ impl TabGroups {
                 .position(|candidate| *candidate == tab)
             {
                 remove_tab_at(group, index);
-                return;
+                closed = true;
+                break;
             }
+        }
+        if closed {
+            self.pinned.retain(|candidate| *candidate != tab);
         }
     }
 
@@ -223,8 +235,63 @@ impl TabGroups {
             .map(|(_, direction)| *direction)
     }
 
+    /// Keep a tab open when other tabs are closed.
+    ///
+    /// Only an open tab can be pinned, and pinning twice changes nothing, so
+    /// the return value says whether this call added the pin.
+    pub fn pin(&mut self, tab: usize) -> bool {
+        if self.group_of(tab).is_none() || self.is_pinned(tab) {
+            return false;
+        }
+        self.pinned.push(tab);
+        true
+    }
+
+    /// Drop a pin. Returns whether the tab was pinned before.
+    pub fn unpin(&mut self, tab: usize) -> bool {
+        let before = self.pinned.len();
+        self.pinned.retain(|candidate| *candidate != tab);
+        self.pinned.len() != before
+    }
+
+    pub fn is_pinned(&self, tab: usize) -> bool {
+        self.pinned.contains(&tab)
+    }
+
+    /// Pinned tab ids in pin order.
+    pub fn pinned_tabs(&self) -> &[usize] {
+        &self.pinned
+    }
+
+    /// Close every tab except `keep` and the pinned ones.
+    ///
+    /// Returns how many tabs were closed. `keep` stays even when it is not
+    /// pinned, so this never closes the editor the user is working in.
+    pub fn close_others(&mut self, keep: usize) -> usize {
+        let closing: Vec<usize> = self
+            .groups
+            .iter()
+            .flat_map(|group| group.tabs.iter().copied())
+            .filter(|tab| *tab != keep && !self.is_pinned(*tab))
+            .collect();
+        for tab in &closing {
+            self.close_tab(*tab);
+        }
+        closing.len()
+    }
+
     fn index_of(&self, id: usize) -> Option<usize> {
         self.groups.iter().position(|group| group.id == id)
+    }
+
+    /// Drop pins whose tab is no longer open anywhere.
+    fn prune_pins(&mut self) {
+        let open: Vec<usize> = self
+            .groups
+            .iter()
+            .flat_map(|group| group.tabs.iter().copied())
+            .collect();
+        self.pinned.retain(|tab| open.contains(tab));
     }
 
     fn remove_tab(&mut self, tab: usize) -> bool {
@@ -442,5 +509,103 @@ mod tests {
         let empty = groups.add_group();
         groups.set_active(empty, 10);
         assert_eq!(groups.groups()[1].active, 0);
+    }
+
+    #[test]
+    fn split_groups_keep_independent_active_tabs() {
+        let mut groups = TabGroups::new();
+        groups.open(0, 1);
+        let source = groups.split(0, 1, SplitDirection::Horizontal);
+        groups.open(0, 2);
+        groups.open(source, 3);
+
+        // Each group remembers its own active tab: focusing one does not
+        // change the other, which is what side-by-side editing needs.
+        groups.set_active(0, 0);
+        assert_eq!(groups.groups()[0].active, 0);
+        assert_eq!(groups.groups()[1].active, 1);
+        assert_eq!(groups.active_tab(), Some(2));
+
+        groups.set_active(source, 0);
+        assert_eq!(groups.groups()[0].active, 0);
+        assert_eq!(groups.active_tab(), Some(1));
+    }
+
+    #[test]
+    fn move_tab_into_a_split_places_source_next_to_test() {
+        let mut groups = TabGroups::new();
+        groups.open(0, 10);
+        let test_group = groups.split(0, 10, SplitDirection::Vertical);
+        groups.open(0, 11);
+
+        assert!(groups.move_tab(0, 11, test_group));
+        assert_eq!(groups.group_of(10), Some(test_group));
+        assert_eq!(groups.group_of(11), Some(test_group));
+    }
+
+    #[test]
+    fn pinned_tab_survives_close_others() {
+        let mut groups = TabGroups::new();
+        groups.open(0, 1);
+        groups.open(0, 2);
+        groups.open(0, 3);
+        assert!(groups.pin(2));
+        assert!(groups.is_pinned(2));
+        assert_eq!(groups.pinned_tabs(), &[2]);
+
+        let closed = groups.close_others(3);
+
+        assert_eq!(closed, 1);
+        assert_eq!(groups.groups()[0].tabs, vec![2, 3]);
+        assert_eq!(groups.groups()[0].active, 1);
+        assert!(groups.is_pinned(2));
+    }
+
+    #[test]
+    fn pin_follows_a_tab_to_another_group() {
+        let mut groups = TabGroups::new();
+        let second = groups.add_group();
+        groups.open(0, 7);
+        assert!(groups.pin(7));
+
+        assert!(groups.move_tab(0, 7, second));
+        assert_eq!(groups.group_of(7), Some(second));
+        assert!(groups.is_pinned(7));
+    }
+
+    #[test]
+    fn closing_a_pinned_tab_drops_the_pin() {
+        let mut groups = TabGroups::new();
+        groups.open(0, 5);
+        assert!(groups.pin(5));
+
+        groups.close_tab(5);
+
+        assert!(!groups.is_pinned(5));
+        assert!(groups.pinned_tabs().is_empty());
+    }
+
+    #[test]
+    fn closing_a_group_prunes_its_pins() {
+        let mut groups = TabGroups::new();
+        let second = groups.add_group();
+        groups.open(second, 8);
+        assert!(groups.pin(8));
+
+        groups.close_group(second);
+
+        assert!(!groups.is_pinned(8));
+    }
+
+    #[test]
+    fn pin_requires_an_open_tab_and_unpin_reports_changes() {
+        let mut groups = TabGroups::new();
+        groups.open(0, 1);
+
+        assert!(!groups.pin(99));
+        assert!(groups.pin(1));
+        assert!(!groups.pin(1));
+        assert!(groups.unpin(1));
+        assert!(!groups.unpin(1));
     }
 }

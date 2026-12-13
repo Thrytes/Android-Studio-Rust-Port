@@ -470,14 +470,22 @@ fn member_access(text: &str) -> Option<String> {
 /// Converts a concatenation expression to a template string.
 ///
 /// The expression part of an assignment is converted and its prefix kept;
-/// `None` means there is no top-level `+` to convert.
+/// `None` means there is no top-level `+` to convert, or the rewrite would
+/// change the evaluated string (see [`preserves_evaluation`]).
 pub fn convert(line: &str) -> Option<String> {
     let (prefix, expression) = split_assignment(line);
     let parts = parse_concat(expression);
     if parts.len() < 2 {
         return None;
     }
-    Some(format!("{}{}", prefix, to_template(&parts)))
+    let template = to_template(&parts);
+    // Why: escaping a `$` that was already a template placeholder turns an
+    // evaluated value into literal text. Refuse the conversion instead of
+    // silently changing what the expression evaluates to.
+    if !preserves_evaluation(expression, &template) {
+        return None;
+    }
+    Some(format!("{prefix}{template}"))
 }
 
 /// Splits `line` at its first top-level assignment `=`.
@@ -722,6 +730,21 @@ mod concat_tests {
     fn no_plus_none() {
         assert_eq!(super::convert("name"), None);
         assert_eq!(super::convert(r#""Hello name""#), None);
+    }
+
+    #[test]
+    fn convert_preserves_a_dollar_literal() {
+        let before = r#""Total: $" + amount"#;
+        let after = super::convert(before).expect("a dollar literal is escapable");
+        assert_eq!(after, r#""Total: \$$amount""#);
+        assert!(preserves_evaluation(before, &after));
+    }
+
+    #[test]
+    fn convert_refuses_to_rewrite_an_existing_placeholder() {
+        // `$name` is evaluated in the concatenation; escaping it would make it
+        // literal text, so the conversion must be rejected.
+        assert_eq!(super::convert(r#""Hello $name" + suffix"#), None);
     }
 
     #[test]

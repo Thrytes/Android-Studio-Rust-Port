@@ -67,6 +67,7 @@ pub fn actions() -> Vec<Action> {
         action("gradle-jdk", "Gradle JDK", "Build", None),
         action("build-analyzer", "Build Analyzer", "Build", None),
         action("source-roots", "Source Roots", "View", None),
+        action("toggle-theme", "Switch Editor Theme", "View", None),
         action("composite-builds", "Composite Builds", "View", None),
         action("agp-upgrade", "AGP Upgrade Assistant", "Build", None),
         action("add-dependency", "Add Library Dependency", "Build", None),

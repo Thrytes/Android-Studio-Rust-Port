@@ -39,20 +39,31 @@ const WELCOME_TILE_OFF: Color32 = Color32::from_rgb(0x45, 0x48, 0x4A);
 const WELCOME_OFF_TEXT: Color32 = Color32::from_rgb(0x7A, 0x7E, 0x81);
 
 pub fn apply_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = BG;
-    visuals.window_fill = PANEL;
-    visuals.extreme_bg_color = Color32::from_rgb(0x1E, 0x1F, 0x20);
-    visuals.faint_bg_color = Color32::from_rgb(0x31, 0x33, 0x35);
-    visuals.override_text_color = Some(TEXT);
-    visuals.selection.bg_fill = Color32::from_rgb(0x21, 0x42, 0x83);
-    visuals.hyperlink_color = ACCENT;
-    visuals.widgets.noninteractive.bg_fill = PANEL;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x4A, 0x4E, 0x51);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(0x55, 0x5A, 0x5D);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(0x21, 0x42, 0x83);
-    visuals.window_stroke = Stroke::new(1.0, BORDER);
+    apply_theme_mode(ctx, false);
+}
+
+/// Apply the editor theme: `light` switches to egui's light visuals.
+pub fn apply_theme_mode(ctx: &egui::Context, light: bool) {
+    let mut visuals = if light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    if !light {
+        visuals.panel_fill = BG;
+        visuals.window_fill = PANEL;
+        visuals.extreme_bg_color = Color32::from_rgb(0x1E, 0x1F, 0x20);
+        visuals.faint_bg_color = Color32::from_rgb(0x31, 0x33, 0x35);
+        visuals.override_text_color = Some(TEXT);
+        visuals.selection.bg_fill = Color32::from_rgb(0x21, 0x42, 0x83);
+        visuals.hyperlink_color = ACCENT;
+        visuals.widgets.noninteractive.bg_fill = PANEL;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+        visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x4A, 0x4E, 0x51);
+        visuals.widgets.hovered.bg_fill = Color32::from_rgb(0x55, 0x5A, 0x5D);
+        visuals.widgets.active.bg_fill = Color32::from_rgb(0x21, 0x42, 0x83);
+        visuals.window_stroke = Stroke::new(1.0, BORDER);
+    }
     ctx.set_visuals(visuals);
 
     ctx.all_styles_mut(|style| {
@@ -139,6 +150,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     implement_members_dialog(ui, studio);
     getters_setters_dialog(ui, studio);
     auto_import_dialog(ui, studio);
+    file_history_dialog(ui, studio);
     gradle_jdk_dialog(ui, studio);
     build_analyzer_dialog(ui, studio);
     source_roots_dialog(ui, studio);
@@ -2367,6 +2379,14 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         if ui.small_button("Log").clicked() {
             studio.refresh_log();
         }
+        // RS-316: revisions of the file in the active editor.
+        if ui
+            .small_button("File History")
+            .on_hover_text("List revisions affecting the active file")
+            .clicked()
+        {
+            studio.open_file_history();
+        }
         ui.label(
             RichText::new(crate::pluralize::plural_auto(
                 studio.git_files.len(),
@@ -4317,6 +4337,50 @@ fn implement_members_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     } else if close {
         studio.implement_members_open = false;
+    }
+}
+
+/// File History (RS-316): revisions affecting the active file.
+fn file_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.file_history_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new(format!("File History - {}", studio.file_history_title))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if studio.file_history_commits.is_empty() {
+                ui.label(
+                    RichText::new("No revisions found for this file.")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("file-history")
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for commit in &studio.file_history_commits {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&commit.short)
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(ACCENT),
+                            );
+                            ui.label(RichText::new(&commit.author).size(10.5).color(MUTED));
+                            ui.label(RichText::new(&commit.message).size(10.5));
+                        });
+                        ui.add_space(2.0);
+                    }
+                });
+        });
+    if !open {
+        studio.file_history_open = false;
     }
 }
 
@@ -9573,6 +9637,9 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "gradle-jdk" => studio.open_gradle_jdk(),
         "build-analyzer" => studio.open_build_analyzer(),
         "source-roots" => studio.open_source_roots(),
+        "toggle-theme" => {
+            studio.toggle_editor_theme();
+        }
         "composite-builds" => studio.composite_builds_open = true,
         "agp-upgrade" => studio.open_agp_upgrade(),
         "add-dependency" => studio.open_add_dependency(),
@@ -10640,6 +10707,12 @@ impl eframe::App for StudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.studio.poll();
         self.studio.sync_tool_windows();
+        // RS-017: re-apply the visuals only when the preferred theme changed,
+        // so switching does not restyle every frame.
+        if self.studio.theme_dirty {
+            apply_theme_mode(ui.ctx(), self.studio.editor_light_theme);
+            self.studio.theme_dirty = false;
+        }
         if self.studio.is_running() || self.studio.sync.is_running() {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }

@@ -1859,6 +1859,10 @@ pub struct Studio {
     /// Layout editor: Code/Split/Design, the shared selection and the
     /// attribute panel's edit buffers.
     pub layout_mode: LayoutMode,
+    /// Light editor theme (RS-017); dark is the default.
+    pub editor_light_theme: bool,
+    /// Set when the theme changed, so the GUI restyles exactly once.
+    pub theme_dirty: bool,
     pub layout_editor: crate::layout_editor::EditorState,
     pub layout_attr_text: String,
     pub layout_attr_padding: String,
@@ -1908,6 +1912,11 @@ pub struct Studio {
     pub git_commits: Vec<crate::gitlog::Commit>,
     branch_rx: Option<Receiver<Result<Vec<crate::branchlist::Branch>, String>>>,
     log_rx: Option<Receiver<Result<Vec<crate::gitlog::Commit>, String>>>,
+    /// Per-file revision history (RS-316).
+    pub file_history_open: bool,
+    pub file_history_title: String,
+    pub file_history_commits: Vec<crate::gitlog::Commit>,
+    file_history_rx: Option<Receiver<Result<Vec<crate::gitlog::Commit>, String>>>,
     /// CODEOWNERS rules for the open project.
     codeowners: Vec<crate::codeowners::Rule>,
     /// APK Analyzer window.
@@ -2280,6 +2289,8 @@ impl Studio {
             coverage_title: String::new(),
             coverage_report: None,
             layout_mode: LayoutMode::Code,
+            editor_light_theme: false,
+            theme_dirty: false,
             layout_editor: crate::layout_editor::EditorState::new(),
             layout_attr_text: String::new(),
             layout_attr_padding: String::new(),
@@ -2316,6 +2327,10 @@ impl Studio {
             git_commits: Vec::new(),
             branch_rx: None,
             log_rx: None,
+            file_history_open: false,
+            file_history_title: String::new(),
+            file_history_commits: Vec::new(),
+            file_history_rx: None,
             codeowners: Vec::new(),
             apk_path: None,
             apk_entries: Vec::new(),
@@ -4140,6 +4155,20 @@ impl Studio {
                 self.gradle_run_rx = None;
             }
             Some(Err(TryRecvError::Disconnected)) => self.gradle_run_rx = None,
+            _ => {}
+        }
+        // Per-file history result.
+        let history = self.file_history_rx.as_ref().map(|rx| rx.try_recv());
+        match history {
+            Some(Ok(Ok(commits))) => {
+                self.file_history_commits = commits;
+                self.file_history_rx = None;
+            }
+            Some(Ok(Err(message))) => {
+                self.banner = Some(Banner::Error(message));
+                self.file_history_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.file_history_rx = None,
             _ => {}
         }
         let git = self.git_rx.as_ref().map(|rx| rx.try_recv());
@@ -9505,6 +9534,35 @@ impl Studio {
         }));
     }
 
+    /// Open the revision history of the active file (RS-316).
+    pub fn open_file_history(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
+            return;
+        };
+        let relative = path
+            .strip_prefix(&project)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| path.display().to_string())
+            .replace('\\', "/");
+        let mut command = Command::new("git");
+        command.args([
+            "log",
+            "--follow",
+            "--pretty=format:%H|%h|%an|%ad|%s",
+            "--",
+            &relative,
+        ]);
+        self.file_history_title = relative;
+        self.file_history_commits.clear();
+        self.file_history_rx = Some(spawn_output(project, command, |text| {
+            Ok(crate::gitlog::parse_pipe(&text))
+        }));
+        self.file_history_open = true;
+    }
+
     // --------------------------------------------------------- apk analyzer
 
     /// Parse a picked APK/AAB/ZIP and open the analyzer.
@@ -9606,6 +9664,17 @@ impl Studio {
             .join(module_dir)
             .join("build")
             .join("test-results")
+    }
+
+    /// Toggle the editor theme (RS-017) and return the new light value.
+    pub fn toggle_editor_theme(&mut self) -> bool {
+        self.editor_light_theme = !self.editor_light_theme;
+        self.theme_dirty = true;
+        self.banner = Some(Banner::Info(format!(
+            "Editor theme: {}",
+            if self.editor_light_theme { "light" } else { "dark" }
+        )));
+        self.editor_light_theme
     }
 
     pub fn gradle_tasks_loading(&self) -> bool {
