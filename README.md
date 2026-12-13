@@ -109,4 +109,5 @@ If you are an AI agent picking this repo up, read [`AGENTS.md`](AGENTS.md) first
 
 ## License
 
-MIT OR Apache-2.0, as declared in `Cargo.toml`.
+MIT OR Apache-2.0, as declared in `Cargo.toml`. The full texts are in
+[`LICENSE-MIT`](LICENSE-MIT) and [`LICENSE-APACHE`](LICENSE-APACHE).
