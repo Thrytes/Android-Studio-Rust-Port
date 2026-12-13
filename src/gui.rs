@@ -3545,7 +3545,8 @@ fn breadcrumb_bar(ui: &mut egui::Ui, studio: &mut Studio) {
     if studio.doc().is_none() {
         return;
     }
-    let crumbs = studio.breadcrumbs();
+    let crumbs = studio.breadcrumb_crumbs();
+    let mut jump: Option<(String, usize)> = None;
     egui::Frame::NONE
         .fill(BG)
         .inner_margin(Margin {
@@ -3562,14 +3563,30 @@ fn breadcrumb_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(RichText::new(">").size(9.0).color(MUTED));
                     }
                     let last = index + 1 == crumbs.len();
-                    ui.label(
-                        RichText::new(crumb)
-                            .size(10.0)
-                            .color(if last { TEXT } else { MUTED }),
-                    );
+                    if last {
+                        ui.label(RichText::new(&crumb.label).size(10.0).color(TEXT));
+                    } else if ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(&crumb.label).size(10.0).color(MUTED),
+                            )
+                            .sense(egui::Sense::click()),
+                        )
+                        .on_hover_text(crumb
+                            .target
+                            .as_ref()
+                            .map(|(path, _)| path.clone())
+                            .unwrap_or_default())
+                        .clicked()
+                    {
+                        jump = crumb.target.clone();
+                    }
                 }
             });
         });
+    if let Some((path, line)) = jump {
+        studio.open_at_line(&PathBuf::from(path), line);
+    }
 }
 
 fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {

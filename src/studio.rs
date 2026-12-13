@@ -4580,19 +4580,40 @@ impl Studio {
 
     /// Breadcrumb components for the active file, relative to the project.
     pub fn breadcrumbs(&self) -> Vec<String> {
+        self.breadcrumb_crumbs()
+            .into_iter()
+            .map(|crumb| crumb.label)
+            .collect()
+    }
+
+    /// Clickable breadcrumb trail for the active file.
+    ///
+    /// Each crumb targets its own prefix: a directory opens at line 1 and the
+    /// file crumb opens the file. Paths outside the project fall back to one
+    /// crumb for the file name.
+    pub fn breadcrumb_crumbs(&self) -> Vec<crate::breadcrumbs::Crumb> {
         let Some(doc) = self.doc() else {
             return Vec::new();
         };
-        let mut parts = Vec::new();
+        let mut crumbs = Vec::new();
         if let Some(project) = self.project.as_ref() {
             if let Ok(relative) = doc.path.strip_prefix(project) {
+                let mut target = project.clone();
                 for component in relative.components() {
-                    parts.push(component.as_os_str().to_string_lossy().to_string());
+                    target.push(component);
+                    crumbs.push(crate::breadcrumbs::Crumb {
+                        label: component.as_os_str().to_string_lossy().to_string(),
+                        target: Some((target.display().to_string(), 1)),
+                    });
                 }
-                return parts;
+                return crumbs;
             }
         }
-        vec![doc.file_name()]
+        crumbs.push(crate::breadcrumbs::Crumb {
+            label: doc.file_name(),
+            target: Some((doc.path.display().to_string(), 1)),
+        });
+        crumbs
     }
 
     /// Toggle a tool window by name, used by the rail and shortcuts.
@@ -11495,6 +11516,28 @@ mod tests {
 
         studio.toggle_bookmark();
         assert!(studio.bookmarks.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn breadcrumb_crumbs_target_each_prefix() {
+        let root = scratch("breadcrumb-targets");
+        let pkg = root.join("app").join("src");
+        fs::create_dir_all(&pkg).unwrap();
+        let file = pkg.join("Main.kt");
+        fs::write(&file, "fun main() {}\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let crumbs = studio.breadcrumb_crumbs();
+        let labels: Vec<&str> = crumbs.iter().map(|crumb| crumb.label.as_str()).collect();
+        assert_eq!(labels, ["app", "src", "Main.kt"]);
+        assert_eq!(
+            crumbs[0].target,
+            Some((root.join("app").display().to_string(), 1))
+        );
+        assert_eq!(crumbs[2].target, Some((file.display().to_string(), 1)));
 
         let _ = fs::remove_dir_all(&root);
     }
