@@ -215,6 +215,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     close_others_dialog(ui, studio);
     goto_file_dialog(ui, studio);
     file_structure_dialog(ui, studio);
+    type_hierarchy_dialog(ui, studio);
     recent_files_dialog(ui, studio);
     find_in_files_dialog(ui, studio);
     new_project_dialog(ui, studio);
@@ -624,6 +625,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         )
     }) {
         studio.open_local_history();
+    }
+    // Type Hierarchy for the type at the caret (Ctrl+H).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::H)) {
+        studio.open_type_hierarchy();
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::D)) {
         studio.duplicate_line();
@@ -10592,6 +10597,77 @@ fn file_structure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.choose_file_structure(index);
     } else if !open {
         studio.file_structure_open = false;
+    }
+}
+
+/// Navigable supertype/subtype tree for the type at the caret.
+fn type_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.type_hierarchy_open {
+        return;
+    }
+    let mut open = true;
+    let mut chosen: Option<usize> = None;
+    egui::Window::new(format!("Type Hierarchy - {}", studio.type_hierarchy_name))
+        .collapsible(false)
+        .resizable(true)
+        .default_width(420.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("Ctrl+H").size(10.0).color(MUTED));
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if studio.type_hierarchy_nodes.is_empty() {
+                        ui.label(
+                            RichText::new("No supertypes or subtypes")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                    for (index, node) in studio.type_hierarchy_nodes.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.add_space((node.depth.saturating_sub(1)) as f32 * 14.0);
+                            let arrow = if node.depth == 0 { "•" } else { "↳" };
+                            let label = format!("{arrow} {}", node.name);
+                            if ui
+                                .selectable_label(false, RichText::new(label).size(11.5))
+                                .clicked()
+                            {
+                                chosen = Some(index);
+                            }
+                            if let Some(decl) = crate::typehierarchy::declaration(
+                                &studio.type_hierarchy_decls,
+                                &node.name,
+                            ) {
+                                let file = decl
+                                    .path
+                                    .rsplit(['\\', '/'])
+                                    .next()
+                                    .unwrap_or(&decl.path);
+                                ui.label(
+                                    RichText::new(format!("{file}:{}", decl.line))
+                                        .size(9.5)
+                                        .color(MUTED),
+                                );
+                            }
+                        });
+                    }
+                });
+        });
+    if let Some(index) = chosen {
+        studio.open_type_hierarchy_node(index);
+    } else if !open {
+        studio.type_hierarchy_open = false;
     }
 }
 

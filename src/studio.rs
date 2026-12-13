@@ -956,6 +956,28 @@ pub fn offset_of(text: &str, line: usize, column: usize) -> usize {
     offset.min(chars.len())
 }
 
+/// Name of the type enclosing a character offset, from the nearest
+/// declaration above it.
+fn enclosing_type_at(text: &str, caret: usize) -> Option<String> {
+    let (line, _) = line_col_at(text, caret);
+    let lines: Vec<&str> = text.lines().take(line).collect();
+    for line in lines.into_iter().rev() {
+        for keyword in ["class ", "interface ", "object ", "enum ", "record "] {
+            if let Some(position) = line.find(keyword) {
+                let rest = &line[position + keyword.len()..];
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn text_hash(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1603,6 +1625,12 @@ pub struct Studio {
     pub file_structure_query: String,
     pub file_structure_index: usize,
     pub file_structure_focus: bool,
+    /// Type Hierarchy popup (Ctrl+H): the starting type, its tree and the
+    /// declarations the tree was built from (for jump-to-source).
+    pub type_hierarchy_open: bool,
+    pub type_hierarchy_name: String,
+    pub type_hierarchy_nodes: Vec<crate::typehierarchy::Node>,
+    pub type_hierarchy_decls: Vec<crate::typehierarchy::TypeDecl>,
     /// Recent Files popup (Ctrl+E), most recent first, per project.
     pub recent_files: Vec<PathBuf>,
     pub recent_files_open: bool,
@@ -2146,6 +2174,10 @@ impl Studio {
             file_structure_query: String::new(),
             file_structure_index: 0,
             file_structure_focus: false,
+            type_hierarchy_open: false,
+            type_hierarchy_name: String::new(),
+            type_hierarchy_nodes: Vec::new(),
+            type_hierarchy_decls: Vec::new(),
             recent_files: Vec::new(),
             recent_files_open: false,
             recent_files_query: String::new(),
@@ -6086,6 +6118,79 @@ impl Studio {
             "Deleted {symbol} ({removed} line(s))."
         )));
         Ok(())
+    }
+
+    // ------------------------------------------------------- type hierarchy
+
+    /// Open the Type Hierarchy (Ctrl+H) for the type at the caret.
+    ///
+    /// The word under the caret is tried first, then the enclosing type, so
+    /// the popup also works from inside a method. Declarations come from the
+    /// project index with open buffers winning over stale disk contents.
+    pub fn open_type_hierarchy(&mut self) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let text = doc.text.clone();
+        let caret = doc.caret;
+        let mut candidates = Vec::new();
+        if let Some(word) = Self::word_at_offset(&text, caret) {
+            candidates.push(word);
+        }
+        if let Some(enclosing) = enclosing_type_at(&text, caret) {
+            if !candidates.contains(&enclosing) {
+                candidates.push(enclosing);
+            }
+        }
+        if candidates.is_empty() {
+            self.banner = Some(Banner::Error("No type at caret.".to_string()));
+            return;
+        }
+
+        let mut files = self.project_source_files();
+        for tab in &self.tabs {
+            let path = tab.path.display().to_string();
+            match files.iter_mut().find(|(p, _)| *p == path) {
+                Some(entry) => entry.1 = tab.text.clone(),
+                None => files.push((path, tab.text.clone())),
+            }
+        }
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, file_text)| (path.clone(), file_text.as_str()))
+            .collect();
+        let mut decls = Vec::new();
+        for (path, file_text) in &borrowed {
+            decls.extend(crate::typehierarchy::parse_declarations(path, file_text));
+        }
+
+        for name in candidates {
+            let nodes = crate::typehierarchy::tree(&decls, &name);
+            if !nodes.is_empty() {
+                self.type_hierarchy_name = name;
+                self.type_hierarchy_nodes = nodes;
+                self.type_hierarchy_decls = decls;
+                self.type_hierarchy_open = true;
+                return;
+            }
+        }
+        self.banner = Some(Banner::Info(
+            "No supertypes or subtypes found for this type.".to_string(),
+        ));
+    }
+
+    /// Jump from a Type Hierarchy row to its declaration.
+    pub fn open_type_hierarchy_node(&mut self, index: usize) {
+        let Some(node) = self.type_hierarchy_nodes.get(index).cloned() else {
+            return;
+        };
+        let Some(decl) = crate::typehierarchy::declaration(&self.type_hierarchy_decls, &node.name)
+        else {
+            return;
+        };
+        let path = PathBuf::from(&decl.path);
+        let line = decl.line;
+        self.open_at_line(&path, line);
     }
 
     /// Enclosing type, its file text, all parsed type declarations and the
@@ -11856,6 +11961,40 @@ mod tests {
             studio.doc().unwrap().text,
             "class B {\n    void f() {\n        int y = 2;\n    }\n}\n"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn type_hierarchy_lists_supertypes_and_subtypes() {
+        let root = scratch("type-hierarchy");
+        let file = root.join("Shape.kt");
+        fs::write(&file, "interface Shape\nopen class Base : Shape\nclass Circle : Base\n")
+            .unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let offset = studio.doc().unwrap().text.find("Circle").unwrap();
+        studio.doc_mut().unwrap().set_caret(offset + 2, offset + 2);
+
+        studio.open_type_hierarchy();
+
+        assert!(studio.type_hierarchy_open);
+        assert_eq!(studio.type_hierarchy_name, "Circle");
+        let names: Vec<&str> = studio
+            .type_hierarchy_nodes
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect();
+        assert!(names.contains(&"Base"), "{names:?}");
+        assert!(names.contains(&"Shape"), "{names:?}");
+
+        let index = studio
+            .type_hierarchy_nodes
+            .iter()
+            .position(|node| node.name == "Shape")
+            .unwrap();
+        studio.open_type_hierarchy_node(index);
+        assert_eq!(studio.doc().unwrap().path, file);
+
         let _ = fs::remove_dir_all(&root);
     }
 
