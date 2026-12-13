@@ -5,7 +5,8 @@
 //! `setFoo(...)`. Navigation between the languages therefore has to translate
 //! names before it can search for a declaration. This module does only that:
 //! no parser and no language server, just the JavaBeans/Kotlin naming rules the
-//! two ecosystems agree on.
+//! two ecosystems agree on, plus the overload and module checks needed to pick
+//! between declarations that share a name.
 
 /// Map a Java member name to the Kotlin name it is exposed as.
 ///
@@ -251,15 +252,90 @@ pub fn kotlin_candidates(java_member: &str) -> Vec<String> {
     out
 }
 
+/// Java member names a Kotlin call may be targeting, best first.
+///
+/// The mirror image of [`kotlin_candidates`]. The exact name always comes
+/// first, so a real Kotlin declaration is never redirected to a Java accessor.
+/// A bare property access `foo` offers `getFoo`, while `foo(x)` offers
+/// `setFoo(x)` before `getFoo` because a call with arguments can only be an
+/// assignment. `isFoo` keeps its own accessor and also offers `setFoo`.
+pub fn java_candidates(kotlin_member: &str) -> Vec<String> {
+    let name = member_name(kotlin_member);
+    if name.is_empty() {
+        return Vec::new();
+    }
+
+    let args = argument_list(kotlin_member).unwrap_or("");
+    let has_args = !args.is_empty();
+    let mut out = vec![name.to_string()];
+
+    let accessors = java_names(name);
+    // A call with arguments is a setter, a bare name a getter.
+    let mut ordered: Vec<&String> = Vec::with_capacity(accessors.len());
+    if has_args {
+        ordered.extend(accessors.iter().filter(|java| java.starts_with("set")));
+        ordered.extend(accessors.iter().filter(|java| !java.starts_with("set")));
+    } else {
+        ordered.extend(accessors.iter());
+    }
+
+    for java in ordered {
+        if has_args && java.starts_with("set") {
+            push_unique(&mut out, format!("{java}({args})"));
+        }
+        push_unique(&mut out, java.clone());
+    }
+
+    out
+}
+
+/// Names a cross-language jump from `member` may search, best first.
+///
+/// The name as written is always first. The origin's language then decides the
+/// direction of the translation: a Java caller gets the Kotlin property names,
+/// a Kotlin caller gets the Java accessor names, and an unknown origin offers
+/// both. Duplicates are removed.
+pub fn interop_candidates(member: &str, origin: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if !member_name(member).is_empty() {
+        push_unique(&mut out, member_name(member).to_string());
+    }
+
+    match source_language(origin) {
+        Some("kotlin") => {
+            for candidate in java_candidates(member) {
+                push_unique(&mut out, candidate);
+            }
+        }
+        Some("java") => {
+            for candidate in kotlin_candidates(member) {
+                push_unique(&mut out, candidate);
+            }
+        }
+        _ => {
+            for candidate in kotlin_candidates(member) {
+                push_unique(&mut out, candidate);
+            }
+            for candidate in java_candidates(member) {
+                push_unique(&mut out, candidate);
+            }
+        }
+    }
+
+    out
+}
+
 /// Pick the Kotlin declaration behind a Java call from an overload set.
 ///
 /// `kotlin_decls` holds `(name, parameter count, line)` entries. Candidates
 /// come from [`kotlin_candidates`], and the first candidate with a matching
 /// parameter count wins, so `getFoo(int)` lands on the one-argument `foo`
-/// rather than the zero-argument property. Only when nothing matches by
-/// arity is a unique candidate-named declaration accepted (a Kotlin property
-/// has no parameter of its own even when a Java setter passes one). Ambiguous
-/// leftovers resolve to `None` instead of guessing.
+/// rather than the zero-argument property. Two declarations with the same
+/// candidate name and arity cannot be told apart by this API, so they are
+/// reported as `None` instead of silently taking the first. Only when nothing
+/// matches by arity is a unique candidate-named declaration accepted (a
+/// Kotlin property has no parameter of its own even when a Java setter passes
+/// one). Ambiguous leftovers resolve to `None` instead of guessing.
 pub fn match_overload<'a>(
     kotlin_decls: &'a [(String, usize, usize)],
     java_call: &str,
@@ -271,12 +347,18 @@ pub fn match_overload<'a>(
     let wanted = param_count(java_call);
 
     for candidate in &candidates {
-        if let Some(decl) = kotlin_decls
+        let mut matches = kotlin_decls
             .iter()
-            .find(|(name, params, _)| name == candidate && *params == wanted)
-        {
-            return Some(decl);
+            .filter(|(name, params, _)| name == candidate && *params == wanted);
+        let Some(first) = matches.next() else {
+            continue;
+        };
+        // Duplicate index entries at the same line are one declaration; two
+        // different lines are two overloads this API cannot separate.
+        if matches.all(|other| other.2 == first.2) {
+            return Some(first);
         }
+        return None;
     }
 
     let mut named = kotlin_decls
@@ -322,6 +404,96 @@ where
     lookup(&kotlin).map(|decl| (kotlin, decl))
 }
 
+/// Outcome of a cross-language resolution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    /// Exactly one declaration was chosen.
+    Found { resolved: String, decl: Decl },
+    /// Several declarations match and the paths cannot decide between them.
+    Ambiguous { resolved: String, candidates: Vec<Decl> },
+    /// No candidate name is declared.
+    NotFound,
+}
+
+/// Cross-language resolution that is aware of modules and of overloads.
+///
+/// Searches [`interop_candidates`] in order and collects every declaration
+/// the lookup returns for each candidate name. When the origin path carries a
+/// module (`<module>/src/...`), declarations from that module win over ones
+/// from other modules. The best remaining candidate rank decides the name; if
+/// several declarations share that rank they are returned as
+/// [`Resolution::Ambiguous`] instead of silently picking the first. Unlike
+/// [`resolve`], the lookup may return more than one declaration per name.
+pub fn resolve_interop<F>(member: &str, origin: &str, mut lookup: F) -> Resolution
+where
+    F: FnMut(&str) -> Vec<Decl>,
+{
+    let candidates = interop_candidates(member, origin);
+    let mut matches: Vec<(usize, Decl)> = Vec::new();
+
+    for (rank, name) in candidates.iter().enumerate() {
+        for decl in lookup(name) {
+            // Keep unrelated same-named declarations out of the result set.
+            if decl.name != *name {
+                continue;
+            }
+            if !matches
+                .iter()
+                .any(|(_, known)| same_location(known, &decl))
+            {
+                matches.push((rank, decl));
+            }
+        }
+    }
+
+    if matches.is_empty() {
+        return Resolution::NotFound;
+    }
+
+    if let Some(root) = module_root(origin) {
+        let local: Vec<(usize, Decl)> = matches
+            .iter()
+            .filter(|(_, decl)| module_root(&decl.path).as_deref() == Some(root.as_str()))
+            .cloned()
+            .collect();
+        if !local.is_empty() {
+            matches = local;
+        }
+    }
+
+    let best = matches
+        .iter()
+        .map(|(rank, _)| *rank)
+        .min()
+        .expect("matches is not empty");
+    let mut best_decls: Vec<Decl> = matches
+        .into_iter()
+        .filter(|(rank, _)| *rank == best)
+        .map(|(_, decl)| decl)
+        .collect();
+    let resolved = candidates[best].clone();
+
+    if best_decls.len() == 1 {
+        Resolution::Found {
+            resolved,
+            decl: best_decls.remove(0),
+        }
+    } else {
+        Resolution::Ambiguous {
+            resolved,
+            candidates: best_decls,
+        }
+    }
+}
+
+/// Whether two declarations point at the same source location.
+fn same_location(a: &Decl, b: &Decl) -> bool {
+    a.line == b.line
+        && a.path
+            .replace('\\', "/")
+            .eq_ignore_ascii_case(&b.path.replace('\\', "/"))
+}
+
 /// Language of a source file, judged by its extension alone.
 ///
 /// Only the final path component is inspected so a dotted directory cannot
@@ -338,6 +510,29 @@ pub fn source_language(path: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// The module a source path belongs to: everything before its `src` directory.
+///
+/// Gradle lays a module out as `<module>/src/<sourceSet>/<language>/...`, so
+/// `app/src/main/java/Foo.java` and `app/src/main/kotlin/Foo.kt` share the
+/// module `app`, while `feature/src/main/kotlin/Foo.kt` is a different one.
+/// The prefix is normalized to forward slashes and lowercase so Windows and
+/// POSIX spellings of the same path compare equal. `None` means the path
+/// carries no module marker and cannot be placed.
+pub fn module_root(path: &str) -> Option<String> {
+    let normalized = path.replace('\\', "/");
+    let mut prefix: Vec<&str> = Vec::new();
+    for part in normalized.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part.eq_ignore_ascii_case("src") {
+            return Some(prefix.join("/").to_ascii_lowercase());
+        }
+        prefix.push(part);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -532,6 +727,170 @@ mod tests {
         assert_eq!(
             match_overload(&decls, "getFoo2(int)"),
             Some(&("foo".to_string(), 1, 42))
+        );
+    }
+
+    fn decl_at(name: &str, path: &str, line: usize) -> Decl {
+        Decl {
+            name: name.to_string(),
+            path: path.to_string(),
+            line,
+        }
+    }
+
+    fn lookup(decls: &[Decl]) -> impl FnMut(&str) -> Vec<Decl> + '_ {
+        move |name| {
+            decls
+                .iter()
+                .filter(|decl| decl.name == name)
+                .cloned()
+                .collect()
+        }
+    }
+
+    #[test]
+    fn java_candidates_map_back_to_accessors() {
+        assert_eq!(
+            java_candidates("foo"),
+            vec!["foo".to_string(), "getFoo".to_string(), "setFoo".to_string()]
+        );
+        assert_eq!(
+            java_candidates("foo(x)"),
+            vec![
+                "foo".to_string(),
+                "setFoo(x)".to_string(),
+                "setFoo".to_string(),
+                "getFoo".to_string()
+            ]
+        );
+        assert_eq!(
+            java_candidates("isFoo"),
+            vec!["isFoo".to_string(), "setFoo".to_string()]
+        );
+        assert!(java_candidates("").is_empty());
+    }
+
+    #[test]
+    fn interop_candidates_follow_the_origin_language() {
+        assert_eq!(
+            interop_candidates("getFoo()", "Bar.java"),
+            vec!["getFoo".to_string(), "foo".to_string()]
+        );
+        assert_eq!(
+            interop_candidates("foo", "Bar.kt"),
+            vec!["foo".to_string(), "getFoo".to_string(), "setFoo".to_string()]
+        );
+    }
+
+    #[test]
+    fn java_caller_follows_into_a_kotlin_callee() {
+        let decls = vec![decl_at("foo", "app/src/main/kotlin/Foo.kt", 10)];
+        let resolution =
+            resolve_interop("getFoo()", "app/src/main/java/Bar.java", lookup(&decls));
+        assert_eq!(
+            resolution,
+            Resolution::Found {
+                resolved: "foo".to_string(),
+                decl: decls[0].clone()
+            }
+        );
+    }
+
+    #[test]
+    fn kotlin_caller_follows_back_into_a_java_callee() {
+        // Kotlin reads the Java property `foo`; Java declares `getFoo()`.
+        let decls = vec![decl_at("getFoo", "app/src/main/java/Foo.java", 21)];
+        let resolution = resolve_interop("foo", "app/src/main/kotlin/Bar.kt", lookup(&decls));
+        assert_eq!(
+            resolution,
+            Resolution::Found {
+                resolved: "getFoo".to_string(),
+                decl: decls[0].clone()
+            }
+        );
+    }
+
+    #[test]
+    fn kotlin_setter_call_prefers_the_setter() {
+        let decls = vec![
+            decl_at("getFoo", "app/src/main/java/Foo.java", 20),
+            decl_at("setFoo", "app/src/main/java/Foo.java", 30),
+        ];
+        let resolution =
+            resolve_interop("foo(value)", "app/src/main/kotlin/Bar.kt", lookup(&decls));
+        assert_eq!(
+            resolution,
+            Resolution::Found {
+                resolved: "setFoo".to_string(),
+                decl: decls[1].clone()
+            }
+        );
+    }
+
+    #[test]
+    fn overloads_of_one_name_resolve_by_arity() {
+        let decls = vec![
+            ("foo".to_string(), 0, 10),
+            ("foo".to_string(), 1, 20),
+            ("bar".to_string(), 1, 30),
+        ];
+        assert_eq!(match_overload(&decls, "getFoo()"), Some(&decls[0]));
+        assert_eq!(match_overload(&decls, "getFoo(int)"), Some(&decls[1]));
+        assert_eq!(match_overload(&decls, "getBar(int)"), Some(&decls[2]));
+    }
+
+    #[test]
+    fn duplicate_overload_arity_is_ambiguous() {
+        let decls = vec![("foo".to_string(), 1, 10), ("foo".to_string(), 1, 20)];
+        assert_eq!(match_overload(&decls, "getFoo(int)"), None);
+    }
+
+    #[test]
+    fn module_root_stops_at_src() {
+        assert_eq!(
+            module_root(r"app\src\main\java\Foo.java"),
+            Some("app".to_string())
+        );
+        assert_eq!(
+            module_root("app/src/main/kotlin/Foo.kt"),
+            Some("app".to_string())
+        );
+        assert_eq!(module_root("src/main/java/Foo.java"), Some(String::new()));
+        assert_eq!(module_root("Foo.java"), None);
+        assert_eq!(module_root(""), None);
+    }
+
+    #[test]
+    fn same_class_name_prefers_the_origin_module() {
+        let decls = vec![
+            decl_at("Foo", "feature/src/main/kotlin/com/example/Foo.kt", 5),
+            decl_at("Foo", "app/src/main/kotlin/com/example/Foo.kt", 7),
+        ];
+        let resolution =
+            resolve_interop("Foo", "app/src/main/java/com/example/Bar.java", lookup(&decls));
+        assert_eq!(
+            resolution,
+            Resolution::Found {
+                resolved: "Foo".to_string(),
+                decl: decls[1].clone()
+            }
+        );
+    }
+
+    #[test]
+    fn same_class_name_in_two_modules_is_ambiguous() {
+        let decls = vec![
+            decl_at("Foo", "app/src/main/kotlin/com/example/Foo.kt", 5),
+            decl_at("Foo", "feature/src/main/kotlin/com/example/Foo.kt", 7),
+        ];
+        let resolution =
+            resolve_interop("Foo", "other/src/main/java/com/example/Bar.java", lookup(&decls));
+        assert_eq!(
+            resolution,
+            Resolution::Ambiguous {
+                resolved: "Foo".to_string(),
+                candidates: decls
+            }
         );
     }
 }

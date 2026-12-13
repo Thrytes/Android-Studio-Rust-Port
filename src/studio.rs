@@ -296,6 +296,35 @@ fn other_summary_ambiguous(name: &str, items: &[crate::resources::Declaration]) 
     )
 }
 
+/// Turn an interop hit into the declaration shape the chooser dialog expects.
+///
+/// The interop resolver knows the target file and line but not the columns of
+/// the name, so the indexed text is scanned for the first occurrence of the
+/// name on that line. Without a text match the whole line is selected.
+fn interop_declaration(
+    decl: &crate::javakotlin::Decl,
+    files: &[(String, String)],
+) -> crate::resources::Declaration {
+    let mut name_start_col = 1;
+    let mut name_end_col = decl.name.chars().count() + 1;
+    if let Some((_, text)) = files.iter().find(|(path, _)| path == &decl.path) {
+        if let Some(line) = text.lines().nth(decl.line.saturating_sub(1)) {
+            if let Some(byte) = line.find(&decl.name) {
+                name_start_col = line[..byte].chars().count() + 1;
+                name_end_col = name_start_col + decl.name.chars().count();
+            }
+        }
+    }
+    crate::resources::Declaration {
+        path: PathBuf::from(&decl.path),
+        line: decl.line,
+        name_start_col,
+        name_end_col,
+        value: decl.name.clone(),
+        qualified: false,
+    }
+}
+
 fn resource_fingerprint(dirs: &[PathBuf]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -3016,7 +3045,7 @@ impl Studio {
 
     /// Cross-language interop jump: a Java call `getFoo()` lands on Kotlin
     /// `foo` and a Kotlin property lands on its Java accessor. Returns true
-    /// when a declaration was opened.
+    /// when a declaration was opened or a candidate chooser was filled.
     fn goto_interop_declaration(&mut self, path: &Path, offset: usize) -> bool {
         let Some(doc) = self.tabs.iter().find(|d| d.path == path) else {
             return false;
@@ -3030,26 +3059,43 @@ impl Studio {
             .map(|(path, text)| (path.clone(), text.as_str()))
             .collect();
         let index = crate::project_index::ProjectIndex::build(&borrowed);
-        let mut lookup = |name: &str| {
+        let mut lookup = |name: &str| -> Vec<crate::javakotlin::Decl> {
             index
                 .query(name)
                 .into_iter()
-                .find(|entry| entry.name == name)
+                .filter(|entry| entry.name == name)
                 .map(|entry| crate::javakotlin::Decl {
                     name: entry.name.clone(),
                     path: entry.path.clone(),
                     line: entry.line,
                 })
+                .collect()
         };
-        let Some((resolved, decl)) = crate::javakotlin::resolve(&word, &mut lookup) else {
-            return false;
-        };
-        let target = PathBuf::from(&decl.path);
-        self.open_at_line(&target, decl.line);
-        if resolved != word {
-            self.banner = Some(Banner::Info(format!("{word} -> {resolved}")));
+        let origin = path.to_string_lossy();
+        match crate::javakotlin::resolve_interop(&word, &origin, &mut lookup) {
+            crate::javakotlin::Resolution::Found { resolved, decl } => {
+                let target = PathBuf::from(&decl.path);
+                self.open_at_line(&target, decl.line);
+                if resolved != word {
+                    self.banner = Some(Banner::Info(format!("{word} -> {resolved}")));
+                }
+                true
+            }
+            crate::javakotlin::Resolution::Ambiguous { resolved, candidates } => {
+                let items: Vec<crate::resources::Declaration> = candidates
+                    .iter()
+                    .map(|decl| interop_declaration(decl, &files))
+                    .collect();
+                let count = items.len();
+                self.declaration_candidates = items;
+                self.declaration_candidates_open = true;
+                self.banner = Some(Banner::Info(format!(
+                    "{word} -> {resolved} has {count} candidate declarations; pick one in the dialog."
+                )));
+                true
+            }
+            crate::javakotlin::Resolution::NotFound => false,
         }
-        true
     }
 
     /// Open the first XML file in the active variant that references
@@ -14203,6 +14249,130 @@ val url = \"https://example.com/XXX\"
         studio.choose_declaration(0);
         assert!(!studio.declaration_candidates_open);
         assert_eq!(studio.doc().map(|d| d.path.clone()), Some(declared));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn write_project_file(root: &Path, relative: &str, text: &str) -> PathBuf {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn interop_variant(root: &Path) -> crate::sync::Variant {
+        crate::sync::Variant {
+            module_path: ":app".into(),
+            module_name: "app".into(),
+            module_dir: root.to_path_buf(),
+            name: "debug".into(),
+            build_type: "debug".into(),
+            flavors: vec![],
+            application_id: "com.example.interop".into(),
+            resource_dirs: vec![],
+            java_dirs: vec![
+                root.join("app/src/main/java"),
+                root.join("app/src/main/kotlin"),
+            ],
+            manifests: vec![],
+        }
+    }
+
+    #[test]
+    fn interop_navigation_follows_java_to_kotlin_and_back() {
+        use crate::sync::ProjectModel;
+        let root = scratch("interop");
+        let java_caller = write_project_file(
+            &root,
+            "app/src/main/java/com/example/JavaCaller.java",
+            "package com.example;\nclass JavaCaller {\n    void run() {\n        getFoo();\n    }\n}\n",
+        );
+        let kotlin_callee = write_project_file(
+            &root,
+            "app/src/main/kotlin/com/example/KotlinCallee.kt",
+            "package com.example\nclass KotlinCallee {\n    val foo = 1\n}\n",
+        );
+        let java_callee = write_project_file(
+            &root,
+            "app/src/main/java/com/example/JavaCallee.java",
+            "package com.example;\nclass JavaCallee {\n    static JavaCallee create() { return null; }\n}\n",
+        );
+        let kotlin_caller = write_project_file(
+            &root,
+            "app/src/main/kotlin/com/example/KotlinCaller.kt",
+            "package com.example\nfun use() {\n    JavaCallee.create()\n}\n",
+        );
+
+        let mut studio = studio_for(&root);
+        studio.apply_sync(ProjectModel {
+            gradle: "9.5.0".into(),
+            agp: Some("9.3.1".into()),
+            variants: vec![interop_variant(&root)],
+            library_modules: vec![],
+        });
+
+        // Java caller -> Kotlin property.
+        studio.request_file(&java_caller);
+        let offset = studio.doc().unwrap().text.find("getFoo").unwrap();
+        studio.goto_declaration_at(&java_caller, offset).unwrap();
+        assert_eq!(studio.doc().unwrap().path, kotlin_callee);
+        assert_eq!(studio.cursor.0, 3, "landed on the `val foo` line");
+
+        // Kotlin caller -> Java declaration.
+        studio.request_file(&kotlin_caller);
+        let offset = studio.doc().unwrap().text.find("JavaCallee").unwrap();
+        studio.goto_declaration_at(&kotlin_caller, offset).unwrap();
+        assert_eq!(studio.doc().unwrap().path, java_callee);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn interop_navigation_prefers_the_origin_module_and_exposes_ambiguity() {
+        use crate::sync::ProjectModel;
+        let root = scratch("interop-module");
+        let java_caller = write_project_file(
+            &root,
+            "app/src/main/java/com/example/JavaCaller.java",
+            "package com.example;\nclass JavaCaller {\n    Dup dup;\n}\n",
+        );
+        let app_dup = write_project_file(
+            &root,
+            "app/src/main/java/com/example/app/Dup.java",
+            "package com.example.app;\nclass Dup {}\n",
+        );
+        write_project_file(
+            &root,
+            "feature/src/main/kotlin/com/example/feature/Dup.kt",
+            "package com.example.feature\nclass Dup\n",
+        );
+        let other_caller = write_project_file(
+            &root,
+            "other/src/main/java/com/example/other/OtherCaller.java",
+            "package com.example.other;\nclass OtherCaller {\n    Dup dup;\n}\n",
+        );
+
+        let mut studio = studio_for(&root);
+        studio.apply_sync(ProjectModel {
+            gradle: "9.5.0".into(),
+            agp: Some("9.3.1".into()),
+            variants: vec![interop_variant(&root)],
+            library_modules: vec![],
+        });
+
+        // Same class name in another module: the origin module wins.
+        studio.request_file(&java_caller);
+        let offset = studio.doc().unwrap().text.find("Dup").unwrap();
+        studio.goto_declaration_at(&java_caller, offset).unwrap();
+        assert_eq!(studio.doc().unwrap().path, app_dup);
+
+        // A caller outside both modules gets the chooser instead of a guess.
+        studio.request_file(&other_caller);
+        let offset = studio.doc().unwrap().text.find("Dup").unwrap();
+        studio.goto_declaration_at(&other_caller, offset).unwrap();
+        assert!(studio.declaration_candidates_open);
+        assert_eq!(studio.declaration_candidates.len(), 2);
+        assert_eq!(studio.doc().unwrap().path, other_caller);
+
         let _ = fs::remove_dir_all(&root);
     }
 
