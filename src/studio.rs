@@ -1813,6 +1813,8 @@ pub struct Studio {
     pub change_signature_index: usize,
     pub change_signature_param: String,
     pub change_signature_preview: Vec<crate::signaturechange::CallPreview>,
+    /// The declaration the preview was computed against: (path, line, header).
+    change_signature_declaration: Option<(String, usize, String)>,
     change_signature_change: Option<crate::signaturechange::Change>,
     /// Move Class dialog (F6).
     pub move_class_open: bool,
@@ -2348,6 +2350,7 @@ impl Studio {
             change_signature_index: 0,
             change_signature_param: String::new(),
             change_signature_preview: Vec::new(),
+            change_signature_declaration: None,
             change_signature_change: None,
             move_class_open: false,
             move_class_type: String::new(),
@@ -6217,6 +6220,7 @@ impl Studio {
         self.change_signature_index = 0;
         self.change_signature_param.clear();
         self.change_signature_preview.clear();
+        self.change_signature_declaration = None;
         self.change_signature_change = None;
         self.change_signature_open = true;
     }
@@ -6242,16 +6246,70 @@ impl Studio {
             };
             crate::signaturechange::Change::Add(param, self.change_signature_index)
         };
+        self.preview_change_signature_change(change);
+    }
+
+    /// Preview an explicit change. The dialog builds add/remove changes from
+    /// its fields; tests use this directly for a reorder.
+    fn preview_change_signature_change(&mut self, change: crate::signaturechange::Change) {
+        let method = self.change_signature_method.trim().to_string();
+        if method.is_empty() {
+            self.banner = Some(Banner::Error("Enter the method name.".to_string()));
+            return;
+        }
+        // The caret line disambiguates two overloads in the same file.
+        let near = self.doc().map(|doc| {
+            let offset = doc.caret.min(doc.text.len());
+            let line = doc.text[..offset].matches('\n').count() + 1;
+            (doc.path.display().to_string(), line)
+        });
         let files = self.project_source_files();
         let borrowed: Vec<(String, &str)> = files
             .iter()
             .map(|(path, text)| (path.clone(), text.as_str()))
             .collect();
-        self.change_signature_preview =
-            crate::signaturechange::preview_calls(&borrowed, &method, &change);
+        let Some(declaration) = crate::signaturechange::find_declaration(
+            &borrowed,
+            &method,
+            near.as_ref().map(|(path, line)| (path.as_str(), *line)),
+        ) else {
+            self.change_signature_preview.clear();
+            self.change_signature_declaration = None;
+            self.change_signature_change = None;
+            self.banner = Some(Banner::Error(format!(
+                "Declaration of `{method}` not found."
+            )));
+            return;
+        };
+        let mut preview = crate::signaturechange::preview_calls_safe(
+            &borrowed,
+            &method,
+            &declaration.2,
+            &change,
+        );
+        let skipped =
+            crate::signaturechange::skipped_with_reasons(&borrowed, &method, &declaration.2);
+        for site in &skipped {
+            preview.push(crate::signaturechange::CallPreview {
+                path: site.path.clone(),
+                line: site.line,
+                before: site.before.clone(),
+                after: format!("(skipped: {})", site.reason),
+                skipped: Some(site.reason.clone()),
+            });
+        }
+        preview.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+        let changed = preview.iter().filter(|site| site.skipped.is_none()).count();
+        self.change_signature_preview = preview;
+        self.change_signature_declaration = Some(declaration);
         self.change_signature_change = Some(change);
         if self.change_signature_preview.is_empty() {
             self.banner = Some(Banner::Info("No call sites found.".to_string()));
+        } else if !skipped.is_empty() {
+            self.banner = Some(Banner::Info(format!(
+                "{changed} call site(s) to change, {} skipped.",
+                skipped.len()
+            )));
         }
     }
 
@@ -6261,13 +6319,24 @@ impl Studio {
             return Err("Preview the change first.".to_string());
         };
         let method = self.change_signature_method.trim().to_string();
-        // Group call edits by file: (line, before, after).
+        // Group call edits by file: (line, before, after). Skipped sites are
+        // preview-only rows and never become edits.
         let mut groups: Vec<(String, Vec<(usize, String, String)>)> = Vec::new();
         for preview in &self.change_signature_preview {
+            if preview.skipped.is_some() {
+                continue;
+            }
             let edit = (preview.line, preview.before.clone(), preview.after.clone());
             match groups.iter_mut().find(|(path, _)| path == &preview.path) {
                 Some((_, edits)) => edits.push(edit),
                 None => groups.push((preview.path.clone(), vec![edit])),
+            }
+        }
+        // The declaration may live in a file with no call sites, so process
+        // that file too.
+        if let Some((path, _, _)) = &self.change_signature_declaration {
+            if !groups.iter().any(|(group, _)| group == path) {
+                groups.push((path.clone(), Vec::new()));
             }
         }
         let mut changed = 0;
@@ -6278,9 +6347,14 @@ impl Studio {
                 None => fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
             };
             let (mut new_text, count) = Self::apply_call_edits(&text, &edits);
-            if let Some(rewritten) =
-                Self::rewrite_declaration_params(&new_text, &method, &change)
-            {
+            if let Some(rewritten) = Self::rewrite_declaration_params(
+                &new_text,
+                &method,
+                &change,
+                self.change_signature_declaration
+                    .as_ref()
+                    .map(|(_, _, header)| header.as_str()),
+            ) {
                 new_text = rewritten;
             }
             if new_text == text {
@@ -6331,24 +6405,35 @@ impl Studio {
         (out, count)
     }
 
-    /// Rewrite the parameter list of the first declaration of `method`.
+    /// Rewrite the parameter list of the resolved declaration of `method`.
+    ///
+    /// With a resolved header only that exact line is touched, so a same-name
+    /// overload is never rewritten; without one the old declaration-shape
+    /// heuristic is kept as a fallback.
     fn rewrite_declaration_params(
         text: &str,
         method: &str,
         change: &crate::signaturechange::Change,
+        header: Option<&str>,
     ) -> Option<String> {
         let declaration = format!("{method}(");
         let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
         for line in lines.iter_mut() {
-            let trimmed = line.trim_start();
-            let looks_like_declaration = trimmed.starts_with("fun ")
-                || trimmed.contains(" fun ")
-                || trimmed.contains("void ")
-                || trimmed.contains("public ")
-                || trimmed.contains("private ")
-                || trimmed.contains("protected ");
-            if !looks_like_declaration || !trimmed.contains(&declaration) {
-                continue;
+            if let Some(header) = header {
+                if line.trim() != header {
+                    continue;
+                }
+            } else {
+                let trimmed = line.trim_start();
+                let looks_like_declaration = trimmed.starts_with("fun ")
+                    || trimmed.contains(" fun ")
+                    || trimmed.contains("void ")
+                    || trimmed.contains("public ")
+                    || trimmed.contains("private ")
+                    || trimmed.contains("protected ");
+                if !looks_like_declaration || !trimmed.contains(&declaration) {
+                    continue;
+                }
             }
             let Some(position) = line.find(&declaration) else {
                 continue;
@@ -14831,6 +14916,53 @@ val url = \"https://example.com/XXX\"
 
         studio.apply_completion(0);
         assert!(studio.doc().unwrap().text.contains("repository.save()"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn change_signature_previews_typed_overload_and_skips_other() {
+        let root = scratch("change-signature");
+        let source = root.join("app/src/main/kotlin/Greet.kt");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(root.join("settings.gradle.kts"), "").unwrap();
+        let text = "package demo\n\nfun greet(name: String, times: Int = 1) {\n    greet(\"a\")\n}\n\nfun greet(id: Int, name: String) {\n    greet(1, \"b\")\n}\n";
+        fs::write(&source, text).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.change_signature_method = "greet".to_string();
+        studio.preview_change_signature_change(crate::signaturechange::Change::Reorder(1, 0));
+
+        let edits: Vec<_> = studio
+            .change_signature_preview
+            .iter()
+            .filter(|site| site.skipped.is_none())
+            .collect();
+        assert_eq!(edits.len(), 1, "only the matching overload is rewritten");
+        assert_eq!(edits[0].before, "    greet(\"a\")");
+        assert_eq!(edits[0].after, "    greet(1, \"a\")");
+
+        let skipped: Vec<_> = studio
+            .change_signature_preview
+            .iter()
+            .filter(|site| site.skipped.is_some())
+            .collect();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].before, "    greet(1, \"b\")");
+        assert!(skipped[0]
+            .skipped
+            .as_deref()
+            .unwrap()
+            .contains("not compatible"));
+
+        studio.apply_change_signature().unwrap();
+        let changed = fs::read_to_string(&source).unwrap();
+        assert!(changed.contains("fun greet(times: Int = 1, name: String) {"));
+        assert!(changed.contains("    greet(1, \"a\")"));
+        assert!(
+            changed.contains("    greet(1, \"b\")"),
+            "other overload untouched: {changed}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
