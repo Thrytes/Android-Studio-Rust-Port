@@ -2,9 +2,10 @@
 //!
 //! Extracts a repeated expression from one statement into a local `val` and
 //! replaces every use on that statement with the new name. This is a
-//! heuristic, not a parser: the expression is the trimmed selection, and
-//! anything that could reorder or repeat a side effect (increments,
-//! assignments, calls) is refused instead of guessed at.
+//! heuristic, not a parser: the expression is the trimmed selection, every
+//! occurrence must resolve in one scope, and anything that could reorder or
+//! repeat a side effect (increments, assignments, calls, short-circuit guards)
+//! is refused instead of guessed at.
 //!
 //! Offsets are character offsets, matching the editor's selection model, so
 //! every slice goes through `Vec<char>`: a multi-byte character before the
@@ -13,7 +14,7 @@
 /// One introduced local variable and the rewritten document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Introduction {
-    /// Rewritten document, with the new `val` line before the statement.
+    /// Rewritten document, with the new `val` line before the first use.
     pub text: String,
     /// Name of the introduced variable.
     pub name: String,
@@ -25,34 +26,51 @@ pub struct Introduction {
 
 /// Introduce `name` for the selected expression, or `None` when unusable.
 pub fn introduce(text: &str, start: usize, end: usize, name: &str) -> Option<Introduction> {
+    introduce_checked(text, start, end, name).ok()
+}
+
+/// Introduce `name`, or explain why doing so would not preserve behaviour.
+fn introduce_checked(
+    text: &str,
+    start: usize,
+    end: usize,
+    name: &str,
+) -> Result<Introduction, String> {
     let chars: Vec<char> = text.chars().collect();
     let start = start.min(chars.len());
     let end = end.min(chars.len());
     if start >= end {
-        return None;
+        return Err("selection is empty".to_string());
     }
 
     let selection: String = chars[start..end].iter().collect();
     // A statement is one line; a selection crossing lines has no single
     // insertion point that keeps evaluation order obvious.
     if selection.contains('\n') || selection.contains('\r') {
-        return None;
+        return Err("selection spans more than one line".to_string());
     }
+    let leading = selection
+        .chars()
+        .take_while(|ch| ch.is_whitespace())
+        .count();
     let expression = selection.trim();
     if expression.is_empty() {
-        return None;
+        return Err("selection is empty".to_string());
     }
     let name = name.trim();
     if name.is_empty() {
-        return None;
+        return Err("the new name is empty".to_string());
     }
-    // Repeating or reordering a side effect would change behaviour.
-    if has_side_effects(expression) {
-        return None;
+    // Repeating or reordering a side effect would change behaviour. Calls are
+    // refused even with whitespace before `(` and even when repeated.
+    if has_side_effects(expression) || calls_something(expression) {
+        return Err(format!(
+            "`{expression}` has a side effect; extracting it would change how often it runs"
+        ));
     }
     // `val value = value` introduces nothing.
     if expression == name && is_identifier(expression) {
-        return None;
+        return Err(format!("`{expression}` is already named `{name}`"));
     }
 
     // The statement line is the line containing the selection start.
@@ -65,36 +83,77 @@ pub fn introduce(text: &str, start: usize, end: usize, name: &str) -> Option<Int
         .position(|ch| *ch == '\n')
         .map_or(chars.len(), |offset| start + offset);
 
+    let line: Vec<char> = chars[line_start..line_end].to_vec();
+    let needle: Vec<char> = expression.chars().collect();
+    let protected = protected_ranges(&line);
+    let occurrences = occurrences(&line, &needle, &protected);
+    // The selection sat inside a larger identifier or a literal, so it was
+    // not really an occurrence of an expression.
+    let selection_offset = start + leading - line_start;
+    if !occurrences.contains(&selection_offset) {
+        return Err(format!(
+            "`{expression}` is not a standalone expression on this statement"
+        ));
+    }
+
+    // Every replaced occurrence must resolve in the selection's own scope: a
+    // name declared in one branch cannot serve another branch.
+    let scope = innermost_block(&chars, start + leading);
+    for &offset in &occurrences {
+        if innermost_block(&chars, line_start + offset) != scope {
+            return Err(format!(
+                "`{expression}` occurs in more than one scope; introduce it on one line of one block"
+            ));
+        }
+    }
+
+    // Insert before the first use, but never above a guard that would make the
+    // expression run earlier or when it used to be skipped (short circuit,
+    // condition, branch arrow, earlier call).
+    let first_use = line_start + occurrences[0];
+    let insert_at = statement_start(&chars, line_start, first_use);
+    if let Some(guard) = hoist_guard(&chars, insert_at, first_use) {
+        return Err(format!(
+            "`{expression}` is used after {guard}; hoisting it there would change evaluation order"
+        ));
+    }
+
+    // A later occurrence must not observe a mutation that happened between the
+    // first use and itself, or one value would be reused across the change.
+    let mut previous_end = first_use + needle.len();
+    for &offset in &occurrences[1..] {
+        let occurrence = line_start + offset;
+        if mutates_between(&chars, previous_end, occurrence) {
+            return Err(format!(
+                "`{expression}` is separated by an assignment or call; one value would be reused"
+            ));
+        }
+        previous_end = occurrence + needle.len();
+    }
+
+    let rewritten = replace_occurrences(&line, &occurrences, needle.len(), name);
     let indent: String = chars[line_start..]
         .iter()
         .take_while(|ch| **ch == ' ' || **ch == '\t')
         .collect();
-    let line: Vec<char> = chars[line_start..line_end].to_vec();
-    let needle: Vec<char> = expression.chars().collect();
-    let (rewritten, replaced) = replace_all(&line, &needle, name);
-    // The selection sat inside a larger identifier, so it was not really an
-    // occurrence of an expression and there is nothing meaningful to extract.
-    if replaced == 0 {
-        return None;
-    }
 
-    // Insert before the statement, so the value is computed before its uses.
-    let mut out = String::with_capacity(text.len() + expression.len() + name.len() + 8);
-    out.extend(chars[..line_start].iter());
-    out.push_str(&indent);
-    out.push_str("val ");
-    out.push_str(name);
-    out.push_str(" = ");
-    out.push_str(expression);
-    out.push('\n');
-    out.push_str(&rewritten);
+    let mut out: Vec<char> = chars[..insert_at].to_vec();
+    if insert_at == line_start {
+        out.extend(indent.chars());
+        out.extend(format!("val {name} = {expression}\n").chars());
+        out.extend(rewritten.iter().copied());
+    } else {
+        out.extend(format!("val {name} = {expression}\n").chars());
+        out.extend(indent.chars());
+        out.extend(rewritten[insert_at - line_start..].iter().copied());
+    }
     out.extend(chars[line_end..].iter());
 
-    Some(Introduction {
-        text: out,
+    Ok(Introduction {
+        text: out.into_iter().collect(),
         name: name.to_string(),
         expression: expression.to_string(),
-        replaced,
+        replaced: occurrences.len(),
     })
 }
 
@@ -124,13 +183,7 @@ pub fn name_at(text: &str, offset: usize) -> Option<String> {
 pub fn repeated_calls(text: &str, expression: &str) -> usize {
     let chars: Vec<char> = text.chars().collect();
     let needle: Vec<char> = expression.trim().chars().collect();
-    let mut count = 0;
-    let mut cursor = 0;
-    while let Some(index) = find_occurrence(&chars, &needle, cursor) {
-        count += 1;
-        cursor = index + needle.len();
-    }
-    count
+    occurrences(&chars, &needle, &protected_ranges(&chars)).len()
 }
 
 /// Whether character offset `offset` sits inside a braced `if`, `else` or
@@ -164,6 +217,34 @@ pub fn scope_ok(text: &str, start: usize, end: usize) -> Result<(), String> {
     if !same_block {
         return Err("expression spans two blocks; introduce it inside one branch".to_string());
     }
+
+    // Every occurrence on the selection's line must resolve in that same
+    // block, otherwise one declaration cannot serve them all.
+    let selection: String = chars[start..end].iter().collect();
+    let expression = selection.trim();
+    if expression.is_empty() {
+        return Ok(());
+    }
+    let leading = selection
+        .chars()
+        .take_while(|ch| ch.is_whitespace())
+        .count();
+    let line_start = chars[..start]
+        .iter()
+        .rposition(|ch| *ch == '\n')
+        .map_or(0, |newline| newline + 1);
+    let line_end = chars[start..]
+        .iter()
+        .position(|ch| *ch == '\n')
+        .map_or(chars.len(), |offset| start + offset);
+    let line: Vec<char> = chars[line_start..line_end].to_vec();
+    let needle: Vec<char> = expression.chars().collect();
+    let scope = innermost_block(&chars, start + leading);
+    for offset in occurrences(&line, &needle, &protected_ranges(&line)) {
+        if innermost_block(&chars, line_start + offset) != scope {
+            return Err("expression occurs in more than one scope".to_string());
+        }
+    }
     Ok(())
 }
 
@@ -177,23 +258,7 @@ pub fn evaluation_order_safe(expression: &str) -> bool {
 /// Rewrite `text` with one `val name = expression` declaration, or explain
 /// why the introduction is unsafe.
 pub fn plan(text: &str, start: usize, end: usize, name: &str) -> Result<String, String> {
-    scope_ok(text, start, end)?;
-    let chars: Vec<char> = text.chars().collect();
-    let start = start.min(chars.len());
-    let end = end.min(chars.len());
-    let selection: String = chars[start..end].iter().collect();
-    let expression = selection.trim();
-    if expression.is_empty() {
-        return Err("selection is empty".to_string());
-    }
-    if !evaluation_order_safe(expression) {
-        return Err(format!(
-            "`{expression}` calls something; extracting it would change how often it runs"
-        ));
-    }
-    introduce(text, start, end, name)
-        .map(|introduction| introduction.text)
-        .ok_or_else(|| format!("`{expression}` cannot be introduced on one statement"))
+    introduce_checked(text, start, end, name).map(|introduction| introduction.text)
 }
 
 /// Whether `expression` can have a side effect or read an assignment.
@@ -400,21 +465,6 @@ fn is_control_keyword(word: &str) -> bool {
     )
 }
 
-/// Replace standalone occurrences of `needle` in `line` with `replacement`.
-fn replace_all(line: &[char], needle: &[char], replacement: &str) -> (String, usize) {
-    let mut out = String::with_capacity(line.len());
-    let mut replaced = 0;
-    let mut cursor = 0;
-    while let Some(index) = find_occurrence(line, needle, cursor) {
-        out.extend(line[cursor..index].iter());
-        out.push_str(replacement);
-        cursor = index + needle.len();
-        replaced += 1;
-    }
-    out.extend(line[cursor..].iter());
-    (out, replaced)
-}
-
 /// Next occurrence of `needle` at or after `from` that is not embedded in a
 /// longer identifier.
 fn find_occurrence(line: &[char], needle: &[char], from: usize) -> Option<usize> {
@@ -441,6 +491,290 @@ fn has_word_boundaries(line: &[char], start: usize, len: usize) -> bool {
     let before_ok = !is_ident_char(line[start]) || start == 0 || !is_ident_char(line[start - 1]);
     let after_ok = !is_ident_char(line[end - 1]) || end == line.len() || !is_ident_char(line[end]);
     before_ok && after_ok
+}
+
+/// Innermost open brace block at `offset`, if any.
+fn innermost_block(chars: &[char], offset: usize) -> Option<usize> {
+    open_blocks(chars, offset).last().map(|block| block.at)
+}
+
+/// Ranges of string/character literals and comments in `chars`.
+fn protected_ranges(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] == '/' && index + 1 < chars.len() && chars[index + 1] == '/' {
+            let start = index;
+            index += 2;
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
+            }
+            ranges.push((start, index));
+            continue;
+        }
+        if chars[index] == '/' && index + 1 < chars.len() && chars[index + 1] == '*' {
+            let start = index;
+            index += 2;
+            let mut depth = 1;
+            while index < chars.len() && depth > 0 {
+                if chars[index] == '/' && index + 1 < chars.len() && chars[index + 1] == '*' {
+                    depth += 1;
+                    index += 2;
+                } else if chars[index] == '*' && index + 1 < chars.len() && chars[index + 1] == '/' {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            ranges.push((start, index));
+            continue;
+        }
+        if let Some(next) = skip_literal(chars, index) {
+            ranges.push((index, next));
+            index = next;
+            continue;
+        }
+        index += 1;
+    }
+    ranges
+}
+
+/// Whether `index` starts strictly inside a literal or comment. A match that
+/// starts at the literal itself (extracting `"hello"`) is still allowed.
+fn starts_inside_protected(index: usize, ranges: &[(usize, usize)]) -> bool {
+    ranges
+        .iter()
+        .any(|&(start, end)| index > start && index < end)
+}
+
+/// All standalone occurrences of `needle`, skipping literal and comment text.
+fn occurrences(line: &[char], needle: &[char], protected: &[(usize, usize)]) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut cursor = 0;
+    while let Some(index) = find_occurrence(line, needle, cursor) {
+        if !starts_inside_protected(index, protected) {
+            found.push(index);
+        }
+        cursor = index + needle.len();
+    }
+    found
+}
+
+/// Start of the statement containing the first use: just after the last `;`
+/// or `{` before it, so the declaration is not hoisted above an earlier
+/// statement on the same line.
+fn statement_start(chars: &[char], line_start: usize, first_use: usize) -> usize {
+    let prefix: Vec<char> = chars[line_start..first_use].to_vec();
+    let protected = protected_ranges(&prefix);
+    let boundary = prefix
+        .iter()
+        .enumerate()
+        .filter(|(index, ch)| {
+            (**ch == ';' || **ch == '{') && !starts_inside_protected(*index, &protected)
+        })
+        .map(|(index, _)| index)
+        .last();
+    match boundary {
+        Some(index) => {
+            let mut at = line_start + index + 1;
+            while at < first_use && (chars[at] == ' ' || chars[at] == '\t') {
+                at += 1;
+            }
+            at
+        }
+        None => line_start,
+    }
+}
+
+/// Guard between `insert` and the first use that the declaration would skip:
+/// a short-circuit operator, condition, branch arrow or earlier call.
+fn hoist_guard(chars: &[char], insert: usize, use_at: usize) -> Option<&'static str> {
+    let mut index = insert;
+    while index < use_at {
+        if chars[index] == '/' && index + 1 < use_at && chars[index + 1] == '/' {
+            index += 2;
+            while index < use_at && chars[index] != '\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if chars[index] == '/' && index + 1 < use_at && chars[index + 1] == '*' {
+            index += 2;
+            let mut depth = 1;
+            while index < use_at && depth > 0 {
+                if chars[index] == '/' && index + 1 < use_at && chars[index + 1] == '*' {
+                    depth += 1;
+                    index += 2;
+                } else if chars[index] == '*' && index + 1 < use_at && chars[index + 1] == '/' {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        if let Some(next) = skip_literal(chars, index) {
+            index = next.min(use_at);
+            continue;
+        }
+        let ch = chars[index];
+        let next = chars.get(index + 1).copied();
+        if (ch == '&' && next == Some('&')) || (ch == '|' && next == Some('|')) {
+            return Some("a short-circuit operator");
+        }
+        if ch == '?' && next == Some(':') {
+            return Some("an elvis fallback");
+        }
+        if ch == '-' && next == Some('>') {
+            return Some("a branch arrow");
+        }
+        if (ch == '+' || ch == '-') && next == Some(ch) {
+            return Some("an increment or decrement");
+        }
+        if (ch == '(' || ch == '{') && call_at(chars, index, insert) {
+            return Some("a call");
+        }
+        if ch.is_alphabetic() || ch == '_' {
+            let start = index;
+            while index < use_at && is_ident_char(chars[index]) {
+                index += 1;
+            }
+            let word: String = chars[start..index].iter().collect();
+            if word == "if" || word == "while" || word == "when" {
+                return Some("a condition");
+            }
+            continue;
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Whether the `(`/`{` at `index` opens a call rather than grouping or a
+/// control-flow body.
+fn call_at(chars: &[char], index: usize, floor: usize) -> bool {
+    let mut back = index;
+    while back > floor && chars[back - 1].is_whitespace() {
+        back -= 1;
+    }
+    if back == floor {
+        return false;
+    }
+    let previous = chars[back - 1];
+    if chars[index] == '(' && (previous == ')' || previous == ']') {
+        return true;
+    }
+    if is_ident_char(previous) {
+        let mut word_start = back - 1;
+        while word_start > floor && is_ident_char(chars[word_start - 1]) {
+            word_start -= 1;
+        }
+        let word: String = chars[word_start..back].iter().collect();
+        return !is_control_keyword(&word);
+    }
+    false
+}
+
+/// Whether anything between `from` and `to` could change what the expression
+/// evaluates to: an assignment, increment/decrement or a call.
+fn mutates_between(chars: &[char], from: usize, to: usize) -> bool {
+    let mut index = from;
+    while index < to {
+        if chars[index] == '/' && index + 1 < to && chars[index + 1] == '/' {
+            index += 2;
+            while index < to && chars[index] != '\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if chars[index] == '/' && index + 1 < to && chars[index + 1] == '*' {
+            index += 2;
+            let mut depth = 1;
+            while index < to && depth > 0 {
+                if chars[index] == '/' && index + 1 < to && chars[index + 1] == '*' {
+                    depth += 1;
+                    index += 2;
+                } else if chars[index] == '*' && index + 1 < to && chars[index + 1] == '/' {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        if let Some(next) = skip_literal(chars, index) {
+            index = next.min(to);
+            continue;
+        }
+        let ch = chars[index];
+        let next = chars.get(index + 1).copied();
+        if (ch == '+' || ch == '-') && next == Some(ch) {
+            return true;
+        }
+        if ch == '=' {
+            let previous = if index > from { chars[index - 1] } else { ' ' };
+            let following = next.unwrap_or(' ');
+            if previous != '='
+                && previous != '!'
+                && previous != '<'
+                && previous != '>'
+                && following != '='
+                && !is_declaration_equals(chars, index, from)
+            {
+                return true;
+            }
+        }
+        if (ch == '(' || ch == '{') && call_at(chars, index, from) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Whether the `=` at `equals` belongs to a `val`/`var` declaration rather
+/// than to an assignment.
+fn is_declaration_equals(chars: &[char], equals: usize, floor: usize) -> bool {
+    let mut index = equals;
+    while index > floor && chars[index - 1].is_whitespace() {
+        index -= 1;
+    }
+    while index > floor && is_ident_char(chars[index - 1]) {
+        index -= 1;
+    }
+    while index > floor && chars[index - 1].is_whitespace() {
+        index -= 1;
+    }
+    let end = index;
+    while index > floor && is_ident_char(chars[index - 1]) {
+        index -= 1;
+    }
+    let word: String = chars[index..end].iter().collect();
+    word == "val" || word == "var"
+}
+
+/// Replace the given occurrences of a needle with `replacement`.
+fn replace_occurrences(
+    line: &[char],
+    occurrences: &[usize],
+    needle_len: usize,
+    replacement: &str,
+) -> Vec<char> {
+    let mut out = Vec::with_capacity(line.len());
+    let mut cursor = 0;
+    for &index in occurrences {
+        if index < cursor {
+            continue;
+        }
+        out.extend_from_slice(&line[cursor..index]);
+        out.extend(replacement.chars());
+        cursor = index + needle_len;
+    }
+    out.extend_from_slice(&line[cursor..]);
+    out
 }
 
 #[cfg(test)]
@@ -645,5 +979,83 @@ mod tests {
         assert!(plan(branches, start, end, "value").is_err());
 
         assert!(plan("val x = 1", 4, 4, "value").is_err());
+    }
+
+    #[test]
+    fn repeated_pure_expression_is_extracted_before_first_use() {
+        let text = "log(); val total = price * count + price * count";
+        let (start, end) = span(text, "price * count");
+        let intro = introduce(text, start, end, "unit").expect("introduction should succeed");
+        assert_eq!(intro.replaced, 2);
+        assert_eq!(
+            intro.text,
+            "log(); val unit = price * count\nval total = unit + unit"
+        );
+    }
+
+    #[test]
+    fn hoisting_above_a_short_circuit_is_refused() {
+        let text = "val ok = list != null && list.size > 0";
+        let (start, end) = span(text, "list.size");
+        assert_eq!(introduce(text, start, end, "size"), None);
+        assert!(plan(text, start, end, "size").is_err());
+
+        let elvis = "val name = user ?: fallback.name";
+        let (start, end) = span(elvis, "fallback.name");
+        assert_eq!(introduce(elvis, start, end, "who"), None);
+    }
+
+    #[test]
+    fn hoisting_out_of_an_unbraced_branch_is_refused() {
+        let text = "val x = if (ready) value else value";
+        let (start, end) = span(text, "value");
+        assert_eq!(introduce(text, start, end, "v"), None);
+        assert!(plan(text, start, end, "v").is_err());
+    }
+
+    #[test]
+    fn side_effecting_call_is_refused_even_when_spaced() {
+        let text = "val x = next() + next()";
+        let (start, end) = span(text, "next()");
+        assert_eq!(introduce(text, start, end, "n"), None);
+        assert!(plan(text, start, end, "n").is_err());
+
+        let spaced = "val x = next () + next ()";
+        let (start, end) = span(spaced, "next ()");
+        assert_eq!(introduce(spaced, start, end, "n"), None);
+    }
+
+    #[test]
+    fn occurrences_in_two_branches_are_refused() {
+        let text = "if (c) { a } else { a }";
+        let (start, _) = span(text, "a }");
+        let end = start + 1;
+        assert_eq!(introduce(text, start, end, "x"), None);
+        assert!(scope_ok(text, start, end).is_err());
+    }
+
+    #[test]
+    fn string_contents_are_not_occurrences() {
+        let text = "val s = \"a\" + a + a";
+        let (start, end) = span(text, "a + a");
+        let intro = introduce(text, start, end, "sum").expect("introduction should succeed");
+        assert_eq!(intro.text, "val sum = a + a\nval s = \"a\" + sum");
+
+        assert_eq!(repeated_calls("val s = \"price\" + price", "price"), 1);
+    }
+
+    #[test]
+    fn mutation_between_occurrences_is_refused() {
+        let text = "val a = x + x; x = 1; val b = x + x";
+        let (start, end) = span(text, "x + x");
+        assert_eq!(introduce(text, start, end, "sum"), None);
+    }
+
+    #[test]
+    fn cross_statement_occurrences_without_mutation_are_extracted() {
+        let text = "val a = x + x; val b = x + x";
+        let (start, end) = span(text, "x + x");
+        let intro = introduce(text, start, end, "sum").expect("introduction should succeed");
+        assert_eq!(intro.text, "val sum = x + x\nval a = sum; val b = sum");
     }
 }

@@ -2,10 +2,12 @@
 //! declaration line.
 //!
 //! The rewrite is only offered when it cannot change meaning: the declaration
-//! must be a plain `val`, the name must not be assigned again, every use must
-//! follow the declaration, and at least one real use must exist. Occurrences
-//! inside string literals and comments are text, not uses: they are neither
-//! counted nor rewritten.
+//! must be a plain `val`, the name must not be assigned or declared again,
+//! every use must follow the declaration in a scope that still sees it, and at
+//! least one real use must exist. A side-effecting initializer is only inlined
+//! when it is used exactly once and the use evaluates at the same point.
+//! Occurrences inside string literals and comments are text, not uses: they
+//! are neither counted nor rewritten.
 
 /// Result of a successful [`inline`].
 pub struct InlineResult {
@@ -21,7 +23,10 @@ pub struct InlineResult {
 ///
 /// The declaration must be a single line of the form `val name = expr` or
 /// `val name: Type = expr`. Uses are whole-word occurrences after that line;
-/// a use inside a string literal or a comment is ignored.
+/// a use inside a string literal or a comment is ignored. A side-effecting
+/// initializer is only inlined when it has exactly one use and that use keeps
+/// its evaluation point; a shadowing declaration or a use outside the
+/// declaration's scope refuses the rewrite.
 pub fn inline(text: &str, name: &str) -> Option<InlineResult> {
     let plan = plan_inline(text, name)?;
     let lines = split_lines(text);
@@ -178,22 +183,29 @@ fn plan_inline(text: &str, name: &str) -> Option<Plan> {
         return None;
     }
     let inlined = parenthesize(&declaration.expr);
+    let side_effects = has_side_effects(&declaration.expr);
     let mut state = ScanState::default();
     let mut replaced = 0;
+    // Enclosing `{` blocks, innermost last; ids tell sibling blocks apart.
+    let mut scope: Vec<usize> = Vec::new();
+    let mut next_scope = 0;
+    let mut declaration_scope: Vec<usize> = Vec::new();
     for (index, (content, _ending)) in lines.iter().enumerate() {
         let mask = code_mask(content, &mut state);
         let uses = code_uses(content, &mask, name);
+        let chars: Vec<char> = content.chars().collect();
         if index < declaration.line {
             // A use before the declaration would lose its value.
             if !uses.is_empty() {
                 return None;
             }
+            advance_scope(&chars, &mask, &mut scope, &mut next_scope);
             continue;
         }
         if index == declaration.line {
+            declaration_scope = scope.clone();
             // A use inside its own initializer would outlive the declaration.
             // Member selections (`user.id`) are not references to the local.
-            let chars: Vec<char> = content.chars().collect();
             let expr_char = content[..declaration.expr_start].chars().count();
             if uses
                 .iter()
@@ -201,6 +213,7 @@ fn plan_inline(text: &str, name: &str) -> Option<Plan> {
             {
                 return None;
             }
+            advance_scope(&chars, &mask, &mut scope, &mut next_scope);
             continue;
         }
         if has_assignment(content, &mask, name) {
@@ -211,9 +224,49 @@ fn plan_inline(text: &str, name: &str) -> Option<Plan> {
         if is_code_start(content, &mask) && parse_declaration(content, name).is_some() {
             return None;
         }
+        let mut next_use = 0;
+        for (position, &code) in mask.iter().enumerate() {
+            while next_use < uses.len() && uses[next_use] < position {
+                next_use += 1;
+            }
+            if next_use < uses.len() && uses[next_use] == position {
+                next_use += 1;
+                // The declaration's block must still be open here, otherwise
+                // the use is in a scope where the name does not exist.
+                if !is_scope_prefix(&declaration_scope, &scope) {
+                    return None;
+                }
+                if side_effects {
+                    // A lambda or block may run the use later or not at all,
+                    // so a side-effecting initializer must stay in its own
+                    // scope, and its evaluation point must not move.
+                    if scope != declaration_scope
+                        || !preserves_evaluation_order(&chars, &mask, position)
+                    {
+                        return None;
+                    }
+                }
+            }
+            if code {
+                match chars[position] {
+                    '{' => {
+                        scope.push(next_scope);
+                        next_scope += 1;
+                    }
+                    '}' => {
+                        scope.pop();
+                    }
+                    _ => {}
+                }
+            }
+        }
         replaced += uses.len();
     }
     if replaced == 0 {
+        return None;
+    }
+    if side_effects && replaced > 1 {
+        // Pasting the expression at several use sites would run it again.
         return None;
     }
     Some(Plan {
@@ -221,6 +274,86 @@ fn plan_inline(text: &str, name: &str) -> Option<Plan> {
         inlined,
         replaced,
     })
+}
+
+/// Track `{`/`}` nesting across lines, giving every block a distinct id.
+fn advance_scope(chars: &[char], mask: &[bool], scope: &mut Vec<usize>, next_scope: &mut usize) {
+    for (index, &code) in mask.iter().enumerate() {
+        if !code {
+            continue;
+        }
+        match chars[index] {
+            '{' => {
+                scope.push(*next_scope);
+                *next_scope += 1;
+            }
+            '}' => {
+                scope.pop();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether `outer` is still an enclosing scope at `inner`.
+fn is_scope_prefix(outer: &[usize], inner: &[usize]) -> bool {
+    outer.len() <= inner.len() && inner[..outer.len()] == outer[..]
+}
+
+/// Whether the use at `start` still evaluates once, at the same point.
+///
+/// Only consulted for a side-effecting initializer. The use has to be
+/// unconditional and first in its statement: no branch or short circuit, no
+/// earlier argument or call, and no lambda or block before it on the line.
+fn preserves_evaluation_order(chars: &[char], mask: &[bool], start: usize) -> bool {
+    for index in 0..start {
+        if !mask[index] {
+            continue;
+        }
+        let current = chars[index];
+        let next = chars.get(index + 1).copied();
+        let next_is_code = mask.get(index + 1) == Some(&true);
+        if matches!(current, '{' | ';' | ',' | '?') {
+            return false;
+        }
+        if (current == '+' || current == '-') && next == Some(current) && next_is_code {
+            return false;
+        }
+        if (current == '&' || current == '|') && next == Some(current) && next_is_code {
+            return false;
+        }
+        if current == '(' && is_call_paren(chars, index) {
+            // Only the call this use is the first argument of may run first.
+            let mut after = index + 1;
+            while after < start && chars[after].is_whitespace() {
+                after += 1;
+            }
+            if after != start {
+                return false;
+            }
+        }
+    }
+    // A loop or branch would evaluate the use conditionally or repeatedly.
+    !["if", "else", "when", "while", "for", "try", "catch"]
+        .iter()
+        .any(|word| contains_word_before(chars, mask, start, word))
+}
+
+/// Whether the whole-word `word` appears in code before `start`.
+fn contains_word_before(chars: &[char], mask: &[bool], start: usize, word: &str) -> bool {
+    let needle: Vec<char> = word.chars().collect();
+    let mut index = 0;
+    while index + needle.len() <= start {
+        let end = index + needle.len();
+        if chars[index..end] == needle[..]
+            && mask[index..end].iter().all(|&code| code)
+            && boundaries_clear(chars, index, end)
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
 }
 
 /// First `val`/`var` declaration of `name` that starts in code.
@@ -563,7 +696,6 @@ fn is_call_paren(chars: &[char], index: usize) -> bool {
     )
 }
 
-
 /// Rewrite whole-word code uses of `name` on one line; returns the line and count.
 fn replace_code_uses(line: &str, mask: &[bool], name: &str, replacement: &str) -> (String, usize) {
     let uses = code_uses(line, mask, name);
@@ -620,6 +752,14 @@ mod tests {
     }
 
     #[test]
+    fn inlines_expression_with_multiple_uses() {
+        let text = "val base = a + b\nprintln(base)\nprintln(base * 2)\n";
+        let result = inline(text, "base").expect("safe inline");
+        assert_eq!(result.replaced, 2);
+        assert_eq!(result.text, "println((a + b))\nprintln((a + b) * 2)\n");
+    }
+
+    #[test]
     fn parenthesizes_expression_with_operators() {
         let text = "val total = a + b\nprintln(total)\n";
         let result = inline(text, "total").expect("safe inline");
@@ -657,6 +797,51 @@ mod tests {
     fn reassignment_is_refused() {
         assert!(inline("val x = 1\nx = 2\nprintln(x)\n", "x").is_none());
         assert!(inline("val x = 1\nx += 2\nprintln(x)\n", "x").is_none());
+    }
+
+    #[test]
+    fn shadowing_refuses_inline() {
+        let text = "val x = 1\nfun f() {\n    val x = 2\n    println(x)\n}\n";
+        assert!(inline(text, "x").is_none());
+        assert!(!is_safe(text, "x"));
+        assert!(shadows(text, "x"));
+        assert_eq!(uses_after_shadow(text, "x"), 1);
+    }
+
+    #[test]
+    fn side_effecting_initializer_refused_when_used_twice() {
+        let text = "val x = next()\nprintln(x)\nprintln(x)\n";
+        assert!(inline(text, "x").is_none());
+        assert!(!is_safe(text, "x"));
+    }
+
+    #[test]
+    fn side_effecting_initializer_allowed_once() {
+        let text = "val x = next()\nprintln(x)\n";
+        let result = inline(text, "x").expect("single use");
+        assert_eq!(result.text, "println(next())\n");
+        assert_eq!(result.replaced, 1);
+    }
+
+    #[test]
+    fn side_effecting_initializer_keeps_evaluation_order() {
+        // `a()` used to run after `next()`; inlining would move `next()` after it.
+        assert!(inline("val x = next()\nfoo(a(), x)\n", "x").is_none());
+        // As the first argument the order is unchanged.
+        assert!(inline("val x = next()\nfoo(x, a())\n", "x").is_some());
+        // A lambda may run the use later, or not at all.
+        assert!(inline("val x = next()\nlist.map { x }\n", "x").is_none());
+        // A branch may skip the use.
+        assert!(inline("val x = next()\nif (ready) println(x)\n", "x").is_none());
+    }
+
+    #[test]
+    fn use_outside_declaring_scope_is_refused() {
+        let text = "fun f() {\n    val x = 1\n}\nprintln(x)\n";
+        assert!(inline(text, "x").is_none());
+        // A sibling block is a different scope even at the same depth.
+        let sibling = "if (a) {\n    val x = 1\n}\nif (b) {\n    println(x)\n}\n";
+        assert!(inline(sibling, "x").is_none());
     }
 
     #[test]
