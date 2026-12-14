@@ -441,6 +441,630 @@ fn chars_equal_fold(left: char, right: char) -> bool {
     left.to_lowercase().eq(right.to_lowercase())
 }
 
+// ---------------------------------------------------------------------------
+// Local receiver-aware completion (RS-063)
+//
+// Without a language server there is no typed completion, so the editor has to
+// infer enough from the sources it already indexes: which members each type
+// declares, which supertypes it has, and what the expression before the caret
+// was declared as. This is a heuristic over the existing line/token parsers,
+// not a compiler. When the receiver cannot be proven, every ranked item carries
+// `ambiguous: true` instead of pretending the order is resolved.
+// ---------------------------------------------------------------------------
+
+/// One member declaration found by the local scanner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    /// Member name, e.g. `save`.
+    pub name: String,
+    /// `"method"` or `"property"`.
+    pub kind: String,
+    /// Simple name of the declaring type.
+    pub owner: String,
+}
+
+/// What the text before the caret says about the receiver's static type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Receiver {
+    /// Exactly one type was found for the receiver expression.
+    Known(String),
+    /// The receiver name has several incompatible declarations.
+    Ambiguous(Vec<String>),
+    /// No declaration the scanner understands was found.
+    Unknown,
+}
+
+impl Receiver {
+    /// The proven type, when there is exactly one.
+    pub fn type_name(&self) -> Option<&str> {
+        match self {
+            Receiver::Known(name) => Some(name),
+            Receiver::Ambiguous(_) | Receiver::Unknown => None,
+        }
+    }
+}
+
+/// How a ranked member relates to the receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation {
+    /// Declared on the receiver type itself.
+    Exact,
+    /// Declared on a supertype of the receiver.
+    Inherited,
+    /// Same-shaped name, but not reachable from the receiver.
+    Unrelated,
+}
+
+/// One member after receiver-aware ranking.
+#[derive(Debug)]
+pub struct RankedMember<'a> {
+    pub member: &'a Member,
+    pub relation: Relation,
+    pub score: i32,
+    /// The receiver could not be proven, so the order is only a heuristic.
+    pub ambiguous: bool,
+}
+
+/// Scan one Kotlin/Java source for members with their declaring type.
+///
+/// Methods come from [`crate::implementations::parse_methods`], whose token
+/// scanner already attributes nested declarations to their own type. Kotlin
+/// `val`/`var` properties (including constructor properties) and plain Java
+/// fields are found line by line while a brace counter tracks the enclosing
+/// type. Overloads, anonymous objects and local variables are not resolved.
+pub fn scan_members(text: &str) -> Vec<Member> {
+    let mut members: Vec<Member> = crate::implementations::parse_methods(text)
+        .into_iter()
+        .map(|(owner, method, _)| Member {
+            name: method,
+            kind: "method".to_string(),
+            owner,
+        })
+        .collect();
+    members.extend(scan_properties(text));
+    members.dedup();
+    members.sort_by(|left, right| {
+        (&left.owner, &left.name, &left.kind).cmp(&(&right.owner, &right.name, &right.kind))
+    });
+    members.dedup();
+    members
+}
+
+/// Members of every file, deduplicated and ordered by owner then name.
+pub fn scan_project_members(files: &[(String, &str)]) -> Vec<Member> {
+    let mut members = Vec::new();
+    for (path, text) in files {
+        if !is_source_file(path) {
+            continue;
+        }
+        for member in scan_members(text) {
+            if !members.iter().any(|known: &Member| {
+                known.kind == member.kind
+                    && known.name == member.name
+                    && same_receiver(&known.owner, &member.owner)
+            }) {
+                members.push(member);
+            }
+        }
+    }
+    members.sort_by(|left, right| {
+        (&left.owner, &left.name, &left.kind).cmp(&(&right.owner, &right.name, &right.kind))
+    });
+    members
+}
+
+/// Direct supertypes per type declaration across every Kotlin/Java file.
+///
+/// Reuses [`crate::typehierarchy::parse_declarations`], which understands both
+/// Kotlin `:` chains and Java `extends` / `implements`. One entry is kept per
+/// declaration (not merged by name) so [`rank_members`] can tell when a simple
+/// name is shared by several types in different packages.
+pub fn project_hierarchy(files: &[(String, &str)]) -> Vec<(String, Vec<String>)> {
+    let mut hierarchy: Vec<(String, Vec<String>)> = Vec::new();
+    for (path, text) in files {
+        if !is_source_file(path) {
+            continue;
+        }
+        for decl in crate::typehierarchy::parse_declarations(path, text) {
+            hierarchy.push((decl.name, decl.supertypes));
+        }
+    }
+    hierarchy
+}
+
+/// Whether `path` is a Kotlin or Java source the member scanner understands.
+fn is_source_file(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    lower.ends_with(".kt") || lower.ends_with(".kts") || lower.ends_with(".java")
+}
+
+/// Resolve the receiver type of the member access before `caret`.
+///
+/// The nearest identifier before the last `.` / `?.` is looked up among the
+/// declarations in `text`: Kotlin `val` / `var` / parameter `name: Type` or
+/// `name = Type(...)`, Java `Type name = new Type(...)` / `Type name;`.
+/// Generic arguments, nullability and package qualifiers are stripped; only
+/// the simple type name survives because the project index matches simple
+/// names. Chained receivers (`user.address.`) resolve `address` only: member
+/// expressions are not typed. `this` resolves to the nearest enclosing type.
+///
+/// Several incompatible declarations of one name yield
+/// [`Receiver::Ambiguous`]; no declaration yields [`Receiver::Unknown`].
+pub fn resolve_receiver(text: &str, caret: usize) -> Receiver {
+    let chars: Vec<char> = text.chars().collect();
+    let caret = caret.min(chars.len());
+    let before: String = chars[..caret].iter().collect();
+    let Some(base) = receiver_base(&before) else {
+        return Receiver::Unknown;
+    };
+    if base == "this" || base == "super" {
+        return enclosing_type(text, caret)
+            .map(Receiver::Known)
+            .unwrap_or(Receiver::Unknown);
+    }
+    let mut types: Vec<String> = declared_types_of(text, &base);
+    types.dedup();
+    match types.len() {
+        0 => Receiver::Unknown,
+        1 => Receiver::Known(types.remove(0)),
+        _ => Receiver::Ambiguous(types),
+    }
+}
+
+/// Rank `members` for `receiver` and the typed `prefix`.
+///
+/// A proven receiver puts its own members first (`Relation::Exact`) and then
+/// inherited ones (`Relation::Inherited`); unrelated same-named members are
+/// dropped. When the receiver is unknown or ambiguous they are kept, ranked
+/// below, and every item is flagged `ambiguous` so the popup can say so.
+pub fn rank_members<'a>(
+    members: &'a [Member],
+    hierarchy: &[(String, Vec<String>)],
+    receiver: &Receiver,
+    prefix: &str,
+) -> Vec<RankedMember<'a>> {
+    let wanted: Vec<&str> = match receiver {
+        Receiver::Known(name) => vec![name.as_str()],
+        Receiver::Ambiguous(names) => names.iter().map(String::as_str).collect(),
+        Receiver::Unknown => Vec::new(),
+    };
+    // A simple name can match several indexed declarations (different
+    // packages); that is still ambiguous even when the variable type is known.
+    let duplicated = wanted
+        .iter()
+        .any(|name| hierarchy.iter().filter(|(known, _)| same_receiver(known, name)).count() > 1);
+    let confirmed = wanted
+        .iter()
+        .any(|name| hierarchy.iter().any(|(known, _)| same_receiver(known, name)));
+    let ambiguous = !matches!(receiver, Receiver::Known(_)) || duplicated || !confirmed;
+
+    let mut scored: Vec<(RankedMember<'a>, i32)> = members
+        .iter()
+        .filter_map(|member| {
+            let base = prefix_base(prefix, &member.name)?;
+            let (relation, tier) = if wanted.is_empty() {
+                (Relation::Unrelated, 0)
+            } else if wanted
+                .iter()
+                .any(|name| same_receiver(&member.owner, name))
+            {
+                (Relation::Exact, EXACT_RECEIVER)
+            } else if wanted
+                .iter()
+                .any(|name| is_subtype(name, &member.owner, hierarchy))
+            {
+                (Relation::Inherited, SUBTYPE_RECEIVER)
+            } else if ambiguous {
+                (Relation::Unrelated, 0)
+            } else {
+                return None;
+            };
+            let score = tier + base;
+            Some((
+                RankedMember {
+                    member,
+                    relation,
+                    score,
+                    ambiguous,
+                },
+                score,
+            ))
+        })
+        .collect();
+
+    scored.sort_by(|(left, left_score), (right, right_score)| {
+        right_score
+            .cmp(left_score)
+            .then_with(|| left.member.name.cmp(&right.member.name))
+            .then_with(|| left.member.owner.cmp(&right.member.owner))
+    });
+
+    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+    let mut ranked: Vec<RankedMember<'a>> = Vec::new();
+    for (item, _) in scored {
+        let key = (
+            item.member.owner.to_lowercase(),
+            item.member.name.clone(),
+            item.member.kind.clone(),
+        );
+        if !seen.insert(key) {
+            continue;
+        }
+        ranked.push(item);
+        if ranked.len() == MAX_RANKED {
+            break;
+        }
+    }
+    ranked
+}
+
+/// Kotlin `val`/`var` properties and Java fields, attributed to their type.
+fn scan_properties(text: &str) -> Vec<Member> {
+    let mut members: Vec<Member> = Vec::new();
+    let mut depth: usize = 0;
+    let mut stack: Vec<(String, usize)> = Vec::new();
+    let mut pending: Option<String> = None;
+    for raw in text.lines() {
+        let line = strip_line_comment(raw);
+        if let Some(name) = declaration_name(&line) {
+            pending = Some(name);
+        }
+        // Constructor properties (`class Foo(val x: Int)`) precede the brace.
+        if let Some(owner) = pending.as_deref() {
+            for (name, kind) in kotlin_properties(&line) {
+                push_property(&mut members, owner, name, kind);
+            }
+        }
+        for ch in line.chars() {
+            match ch {
+                '{' => {
+                    depth += 1;
+                    if let Some(name) = pending.take() {
+                        stack.push((name, depth));
+                    }
+                }
+                '}' => {
+                    if stack.last().map_or(false, |(_, body)| *body == depth) {
+                        stack.pop();
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+        if let Some((owner, body)) = stack.last() {
+            if depth == *body {
+                for (name, kind) in member_declarations(&line) {
+                    push_property(&mut members, owner, name, kind);
+                }
+            }
+        }
+    }
+    members
+}
+
+fn push_property(members: &mut Vec<Member>, owner: &str, name: String, kind: String) {
+    if !members.iter().any(|member| {
+        member.kind == kind && member.name == name && same_receiver(&member.owner, owner)
+    }) {
+        members.push(Member {
+            name,
+            kind,
+            owner: owner.to_string(),
+        });
+    }
+}
+
+/// Kotlin `val`/`var` names on one line.
+fn kotlin_properties(line: &str) -> Vec<(String, String)> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if !is_identifier_char(chars[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && is_identifier_char(chars[i]) {
+            i += 1;
+        }
+        let word: String = chars[start..i].iter().collect();
+        if word != "val" && word != "var" {
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        let name_start = j;
+        while j < chars.len() && is_identifier_char(chars[j]) {
+            j += 1;
+        }
+        if j > name_start {
+            let name: String = chars[name_start..j].iter().collect();
+            out.push((name, "property".to_string()));
+        }
+    }
+    out
+}
+
+/// Member declarations on one line of a type body: Kotlin properties plus
+/// Java fields (`[modifiers] Type name;` / `= ...`). Parameters are excluded
+/// by requiring `;`, `=` or `[` after the name.
+fn member_declarations(line: &str) -> Vec<(String, String)> {
+    let mut out = kotlin_properties(line);
+    let chars: Vec<char> = line.chars().collect();
+    let mut words: Vec<(String, usize)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if !is_identifier_char(chars[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && is_identifier_char(chars[i]) {
+            i += 1;
+        }
+        words.push((chars[start..i].iter().collect(), i));
+    }
+    for pair in words.windows(2) {
+        let (ty, name) = (&pair[0], &pair[1]);
+        let type_start = ty.0.chars().next().map_or(false, |ch| ch.is_uppercase())
+            || matches!(ty.0.as_str(), "int" | "long" | "short" | "byte" | "char" | "float" | "double" | "boolean");
+        if !type_start {
+            continue;
+        }
+        let first = name.0.chars().next().unwrap_or(' ');
+        if !(first.is_lowercase() || first == '_') {
+            continue;
+        }
+        let mut j = name.1;
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        let terminator = chars.get(j).copied().unwrap_or(';');
+        if matches!(terminator, ';' | '=' | '[') {
+            out.push((name.0.clone(), "field".to_string()));
+        }
+    }
+    out
+}
+
+/// Type name of the first declaration keyword on `line`, if any.
+fn declaration_name(line: &str) -> Option<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !is_identifier_char(chars[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && is_identifier_char(chars[i]) {
+            i += 1;
+        }
+        let word: String = chars[start..i].iter().collect();
+        let keyword = matches!(word.as_str(), "class" | "interface" | "object" | "enum" | "record");
+        if !keyword {
+            continue;
+        }
+        let previous = chars[..start].iter().rev().find(|ch| !ch.is_whitespace());
+        if previous == Some(&'.') || previous == Some(&':') {
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        let name_start = j;
+        while j < chars.len() && is_identifier_char(chars[j]) {
+            j += 1;
+        }
+        if j == name_start {
+            // `object :` / anonymous declarations have no name.
+            continue;
+        }
+        let name: String = chars[name_start..j].iter().collect();
+        if word == "enum" && name == "class" {
+            // `enum class Foo`: the `class` token carries the real name.
+            continue;
+        }
+        return Some(name);
+    }
+    None
+}
+
+/// Strip a trailing `//` comment; block comments are left to the parsers.
+fn strip_line_comment(line: &str) -> String {
+    let mut in_string: Option<char> = None;
+    let mut chars = line.chars().peekable();
+    let mut out = String::new();
+    while let Some(ch) = chars.next() {
+        match in_string {
+            Some(quote) => {
+                out.push(ch);
+                if ch == quote {
+                    in_string = None;
+                }
+            }
+            None if ch == '"' || ch == '\'' => {
+                in_string = Some(ch);
+                out.push(ch);
+            }
+            None if ch == '/' && chars.peek() == Some(&'/') => break,
+            None => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Nearest identifier before the last `.` / `?.`, with the typed prefix cut.
+fn receiver_base(before: &str) -> Option<String> {
+    let trimmed = before.trim_end();
+    let mut rest = if trimmed.ends_with('.') {
+        trimmed
+    } else {
+        let start = trimmed
+            .char_indices()
+            .rev()
+            .take_while(|&(_, ch)| is_identifier_char(ch))
+            .last()
+            .map(|(index, _)| index)?;
+        &trimmed[..start]
+    };
+    rest = rest.trim_end().strip_suffix('.')?;
+    if let Some(without_question) = rest.strip_suffix('?') {
+        rest = without_question;
+    }
+    trailing_identifier(rest).map(str::to_string)
+}
+
+/// Type names declared for `name` anywhere in `text`.
+fn declared_types_of(text: &str, name: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let needle: Vec<char> = name.chars().collect();
+    let mut types: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i + needle.len() <= chars.len() {
+        let matches = chars[i..i + needle.len()] == needle[..]
+            && (i == 0 || !is_identifier_char(chars[i - 1]))
+            && (i + needle.len() == chars.len()
+                || !is_identifier_char(chars[i + needle.len()]));
+        if !matches {
+            i += 1;
+            continue;
+        }
+        let previous = chars[..i].iter().rev().find(|ch| !ch.is_whitespace());
+        if previous == Some(&'.') {
+            // `repository.save` is a use, not a declaration.
+            i += needle.len();
+            continue;
+        }
+        let mut j = i + needle.len();
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        let found = match chars.get(j) {
+            Some(':') => type_after(&chars, j + 1),
+            Some('=') => expression_type(&chars, j + 1),
+            Some(';') | Some(',') | Some(')') | Some('[') => preceding_type(&chars, i),
+            _ => None,
+        };
+        if let Some(found) = found {
+            if !types.iter().any(|known| same_receiver(known, &found)) {
+                types.push(found);
+            }
+        }
+        i += needle.len();
+    }
+    types
+}
+
+/// Type name after `:`, e.g. `val x: Repository?` or `x: a.b.Repository`.
+fn type_after(chars: &[char], mut i: usize) -> Option<String> {
+    while i < chars.len() && chars[i].is_whitespace() {
+        i += 1;
+    }
+    let start = i;
+    while i < chars.len() && (is_identifier_char(chars[i]) || chars[i] == '.') {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    simple_type(&chars[start..i].iter().collect::<String>())
+}
+
+/// Type of `= expression`, accepting `Type(...)`, `new Type(...)` and bare
+/// capitalized types. Lowercase calls (`factory()`) are not trusted.
+fn expression_type(chars: &[char], mut i: usize) -> Option<String> {
+    while i < chars.len() && chars[i].is_whitespace() {
+        i += 1;
+    }
+    let rest: String = chars[i..].iter().collect();
+    if rest.starts_with("new ") || rest.starts_with("new\t") {
+        i += 3;
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+    }
+    let start = i;
+    while i < chars.len() && (is_identifier_char(chars[i]) || chars[i] == '.') {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    let raw: String = chars[start..i].iter().collect();
+    let candidate = simple_type(&raw)?;
+    let mut j = i;
+    while j < chars.len() && chars[j].is_whitespace() {
+        j += 1;
+    }
+    let called = chars.get(j) == Some(&'(');
+    let capitalized = candidate.chars().next().map_or(false, |ch| ch.is_uppercase());
+    if called || capitalized {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+/// Type token immediately before `pos`: the Java `Type name;` declaration form.
+fn preceding_type(chars: &[char], pos: usize) -> Option<String> {
+    let mut i = pos;
+    while i > 0 && chars[i - 1].is_whitespace() {
+        i -= 1;
+    }
+    let end = i;
+    while i > 0 && (is_identifier_char(chars[i - 1]) || chars[i - 1] == '.') {
+        i -= 1;
+    }
+    if i == end {
+        return None;
+    }
+    let raw: String = chars[i..end].iter().collect();
+    let candidate = simple_type(&raw)?;
+    let capitalized = candidate.chars().next().map_or(false, |ch| ch.is_uppercase());
+    capitalized.then_some(candidate)
+}
+
+/// Last segment of a possibly qualified/generic type spelling.
+fn simple_type(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let last = raw.rsplit('.').next().unwrap_or(raw);
+    let name: String = last
+        .chars()
+        .take_while(|ch| is_identifier_char(*ch))
+        .collect();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// Nearest enclosing type declaration above `caret`.
+fn enclosing_type(text: &str, caret: usize) -> Option<String> {
+    let prefix: String = text.chars().take(caret).collect();
+    for line in prefix.lines().rev() {
+        for keyword in ["class ", "interface ", "object ", "enum ", "record "] {
+            if let Some(position) = line.find(keyword) {
+                let rest = &line[position + keyword.len()..];
+                let name: String = rest
+                    .chars()
+                    .take_while(|ch| is_identifier_char(*ch))
+                    .collect();
+                if !name.is_empty() {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,5 +1332,127 @@ mod tests {
         assert!(text.contains("subtype 1"));
         assert!(text.contains("fallback 1"));
         assert!(text.contains("foreign 1"));
+    }
+
+    fn project(files: &[(&str, &str)]) -> (Vec<Member>, Vec<(String, Vec<String>)>) {
+        let owned: Vec<(String, String)> = files
+            .iter()
+            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .collect();
+        let borrowed: Vec<(String, &str)> = owned
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        (scan_project_members(&borrowed), project_hierarchy(&borrowed))
+    }
+
+    fn caret_at_end(text: &str) -> usize {
+        text.chars().count()
+    }
+
+    #[test]
+    fn kotlin_receiver_ranks_own_save_first_and_drops_other_type() {
+        let (members, hierarchy) = project(&[(
+            "Repository.kt",
+            "class Repository : BaseRepository() {\n    fun save() {}\n}\n\
+             open class BaseRepository {\n    fun save() {}\n}\n\
+             class Other {\n    fun save() {}\n}\n",
+        )]);
+        let text = "val repository = Repository()\nrepository.";
+        let receiver = resolve_receiver(text, caret_at_end(text));
+        assert_eq!(receiver, Receiver::Known("Repository".to_string()));
+
+        let ranked = rank_members(&members, &hierarchy, &receiver, "save");
+        assert_eq!(ranked[0].member.owner, "Repository");
+        assert_eq!(ranked[0].relation, Relation::Exact);
+        assert!(!ranked[0].ambiguous);
+        assert!(!ranked.iter().any(|item| item.member.owner == "Other"));
+    }
+
+    #[test]
+    fn java_receiver_resolves_new_expression_and_ranks_members() {
+        let (members, hierarchy) = project(&[(
+            "Repository.java",
+            "class Repository extends BaseRepository {\n    void save() {}\n}\n\
+             class BaseRepository {\n    void save() {}\n}\n\
+             class Other {\n    void save() {}\n}\n",
+        )]);
+        let text = "Repository repository = new Repository();\nrepository.";
+        let receiver = resolve_receiver(text, caret_at_end(text));
+        assert_eq!(receiver, Receiver::Known("Repository".to_string()));
+
+        let ranked = rank_members(&members, &hierarchy, &receiver, "");
+        assert_eq!(ranked[0].member.owner, "Repository");
+        assert_eq!(ranked[1].member.owner, "BaseRepository");
+        assert_eq!(ranked[1].relation, Relation::Inherited);
+        assert!(!ranked.iter().any(|item| item.member.owner == "Other"));
+    }
+
+    #[test]
+    fn inherited_member_beats_unrelated_same_name() {
+        let (members, hierarchy) = project(&[(
+            "Repository.kt",
+            "open class BaseRepository {\n    fun save() {}\n}\n\
+             class Repository : BaseRepository()\n\
+             class Other {\n    fun save() {}\n}\n",
+        )]);
+        let receiver = Receiver::Known("Repository".to_string());
+        let ranked = rank_members(&members, &hierarchy, &receiver, "save");
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].member.owner, "BaseRepository");
+        assert_eq!(ranked[0].relation, Relation::Inherited);
+    }
+
+    #[test]
+    fn unknown_receiver_keeps_same_name_but_flags_ambiguity() {
+        let (members, hierarchy) = project(&[(
+            "Repository.kt",
+            "class Repository {\n    fun save() {}\n}\n\
+             class Other {\n    fun save() {}\n}\n",
+        )]);
+        let text = "repository.";
+        let receiver = resolve_receiver(text, caret_at_end(text));
+        assert_eq!(receiver, Receiver::Unknown);
+
+        let ranked = rank_members(&members, &hierarchy, &receiver, "save");
+        assert_eq!(ranked.len(), 2);
+        assert!(ranked.iter().all(|item| item.ambiguous));
+        assert!(ranked.iter().all(|item| item.relation == Relation::Unrelated));
+    }
+
+    #[test]
+    fn duplicate_simple_type_names_are_flagged_ambiguous() {
+        let (members, hierarchy) = project(&[
+            ("a/Repository.kt", "class Repository {\n    fun save() {}\n}\n"),
+            ("b/Repository.kt", "class Repository {\n    fun save() {}\n}\n"),
+        ]);
+        let receiver = Receiver::Known("Repository".to_string());
+        let ranked = rank_members(&members, &hierarchy, &receiver, "save");
+        // Members are keyed by simple owner name, so the two declarations
+        // collapse to one item - but the shared name is still reported.
+        assert_eq!(ranked.len(), 1);
+        assert!(ranked[0].ambiguous);
+        assert_eq!(ranked[0].relation, Relation::Exact);
+    }
+
+    #[test]
+    fn property_members_and_this_receiver_are_scanned() {
+        let (members, hierarchy) = project(&[(
+            "Repository.kt",
+            "class Repository : BaseRepository() {\n    val size: Int = 0\n    fun save() {}\n}\n\
+             open class BaseRepository {\n    fun load() {}\n}\n",
+        )]);
+        let text = "class Holder {\n    fun run() {\n        this.\n    }\n}";
+        let caret = text.find("this.").unwrap() + "this.".len();
+        assert_eq!(
+            resolve_receiver(text, caret),
+            Receiver::Known("Holder".to_string())
+        );
+
+        let receiver = Receiver::Known("Repository".to_string());
+        let ranked = rank_members(&members, &hierarchy, &receiver, "si");
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].member.kind, "property");
+        assert_eq!(ranked[0].member.owner, "Repository");
     }
 }

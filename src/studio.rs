@@ -952,6 +952,16 @@ fn completion_kind(item: &crate::lsp::CompletionItem) -> String {
     }
 }
 
+/// Identifier being typed immediately before the caret.
+fn typed_prefix(text: &str, caret: usize) -> String {
+    let chars: Vec<char> = text.chars().take(caret).collect();
+    let mut start = chars.len();
+    while start > 0 && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_') {
+        start -= 1;
+    }
+    chars[start..].iter().collect()
+}
+
 /// 1-based line and column for a character offset.
 pub fn line_col_at(text: &str, offset: usize) -> (usize, usize) {
     let mut line = 1;
@@ -3585,6 +3595,63 @@ impl Studio {
         Ok(())
     }
 
+    /// Completion without a Kotlin server: project members ranked against the
+    /// receiver before the caret.
+    ///
+    /// The receiver type is inferred from declarations in the buffer (see
+    /// [`crate::completionrank::resolve_receiver`]) and members are scanned
+    /// from the variant's sources. This is a documented heuristic, so items
+    /// whose receiver could not be proven say so in their detail instead of
+    /// pretending to be typed.
+    fn local_complete_at_caret(&mut self) -> Result<(), String> {
+        let Some(doc) = self.doc() else {
+            return Ok(());
+        };
+        let language = crate::lsp::language_id(&doc.path);
+        if language != Some("kotlin") && language != Some("java") {
+            return Ok(());
+        }
+        let text = doc.text.clone();
+        let caret = doc.caret;
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, source)| (path.clone(), source.as_str()))
+            .collect();
+        let members = crate::completionrank::scan_project_members(&borrowed);
+        let hierarchy = crate::completionrank::project_hierarchy(&borrowed);
+        let receiver = crate::completionrank::resolve_receiver(&text, caret);
+        let prefix = typed_prefix(&text, caret);
+        let ranked = crate::completionrank::rank_members(&members, &hierarchy, &receiver, &prefix);
+        if ranked.is_empty() {
+            self.banner = Some(Banner::Info("No completions at the caret.".to_string()));
+            return Ok(());
+        }
+        self.completions = ranked
+            .into_iter()
+            .map(|ranked| {
+                let member = ranked.member;
+                let mut detail = format!("{} · {}", member.owner, member.kind);
+                if ranked.ambiguous {
+                    detail.push_str(" · receiver unresolved");
+                }
+                crate::lsp::CompletionItem {
+                    label: member.name.clone(),
+                    detail: Some(detail),
+                    insert_text: if member.kind == "method" {
+                        format!("{}()", member.name)
+                    } else {
+                        member.name.clone()
+                    },
+                    text_edit: None,
+                }
+            })
+            .collect();
+        self.completion_index = 0;
+        self.completion_open = true;
+        Ok(())
+    }
+
     /// Ctrl+Space: Gradle DSL completion in build scripts, LSP elsewhere.
     pub fn complete_at_caret(&mut self) -> Result<(), String> {
         let Some(doc) = self.doc() else {
@@ -3612,7 +3679,11 @@ impl Studio {
             self.completion_open = true;
             return Ok(());
         }
-        self.lsp_complete_at_caret()
+        if self.lsp.is_some() {
+            self.lsp_complete_at_caret()
+        } else {
+            self.local_complete_at_caret()
+        }
     }
 
     /// Move the completion selection, wrapping at both ends.
@@ -14559,6 +14630,47 @@ val url = \"https://example.com/XXX\"
         studio.overwrite_save_conflict().unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "B");
         assert!(!studio.doc().unwrap().dirty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn local_completion_ranks_receiver_and_inserts_at_caret() {
+        let root = scratch("local-completion");
+        let src = root.join("app/src/main/kotlin");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("Repository.kt"),
+            "open class BaseRepository {\n    fun save() {}\n}\n\
+             class Repository : BaseRepository() {\n    fun save() {}\n}\n\
+             class Other {\n    fun save() {}\n}\n",
+        )
+        .unwrap();
+        let edit = src.join("Main.kt");
+        let text = "fun main() {\n    val repository = Repository()\n    repository.\n}\n";
+        fs::write(&edit, text).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&edit);
+        let caret = text.find("repository.").unwrap() + "repository.".len();
+        studio.doc_mut().unwrap().caret = caret;
+        studio.doc_mut().unwrap().anchor = caret;
+
+        studio.complete_at_caret().unwrap();
+        assert!(studio.completion_open);
+        assert_eq!(studio.completions[0].label, "save");
+        assert!(studio.completions[0]
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("Repository"));
+        assert!(!studio
+            .completions
+            .iter()
+            .any(|item| item.detail.as_deref().unwrap_or("").starts_with("Other")));
+
+        studio.apply_completion(0);
+        assert!(studio.doc().unwrap().text.contains("repository.save()"));
 
         let _ = fs::remove_dir_all(&root);
     }
