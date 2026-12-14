@@ -6492,6 +6492,26 @@ impl Studio {
         self.extract_method_open = true;
     }
 
+    /// Preview the pending Extract Method selection, if there is one.
+    ///
+    /// `None` means there is nothing to preview yet (no selection or no
+    /// name); `Err` carries the refusal reason for an unsafe selection.
+    pub fn extract_method_preview(
+        &self,
+    ) -> Option<Result<crate::extractmethod::Extraction, String>> {
+        let doc = self.doc()?;
+        if doc.caret == doc.anchor {
+            return None;
+        }
+        let name = self.extract_method_name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let start = doc.caret.min(doc.anchor);
+        let end = doc.caret.max(doc.anchor);
+        Some(crate::extractmethod::check(&doc.text, start, end, name))
+    }
+
     /// Extract the selection into a new method (Ctrl+Alt+M).
     pub fn apply_extract_method(&mut self) -> Result<(), String> {
         let (old, path, start, end) = {
@@ -6512,9 +6532,10 @@ impl Studio {
         if name.is_empty() {
             return Err("Enter a method name.".to_string());
         }
-        let Some(new) = crate::extractmethod::apply(&old, start, end, &name) else {
-            return Err("Cannot extract that selection.".to_string());
-        };
+        let new = crate::extractmethod::apply_checked(&old, start, end, &name)
+            .map_err(|reason| format!("Cannot extract that selection: {reason}"))?;
+        let extraction = crate::extractmethod::check(&old, start, end, &name)
+            .map_err(|reason| format!("Cannot extract that selection: {reason}"))?;
         if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
             let before = doc.caret_state();
             doc.text = new;
@@ -6525,6 +6546,10 @@ impl Studio {
         }
         self.extract_method_open = false;
         self.lsp_did_change(&path);
+        self.banner = Some(Banner::Info(format!(
+            "Extracted {}",
+            crate::extractmethod::summary(&extraction)
+        )));
         Ok(())
     }
 
@@ -12199,6 +12224,13 @@ mod tests {
         studio
     }
 
+    /// Character span of `needle`, matching the editor's offset model.
+    fn char_span(text: &str, needle: &str) -> (usize, usize) {
+        let byte = text.find(needle).expect("needle in text");
+        let start = text[..byte].chars().count();
+        (start, start + needle.chars().count())
+    }
+
     #[test]
     fn tree_skips_generated_directories() {
         let root = scratch("tree");
@@ -14963,6 +14995,64 @@ val url = \"https://example.com/XXX\"
             changed.contains("    greet(1, \"b\")"),
             "other overload untouched: {changed}"
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extract_method_reports_signature_and_refusal() {
+        let root = scratch("extract-method");
+        let file = root.join("Main.kt");
+        let source =
+            "fun main() {\n    val base = 2\n    val doubled = base * 2\n    println(doubled)\n}\n";
+        fs::write(&file, source).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        let (start, end) = char_span(source, "val doubled = base * 2\n    println(doubled)");
+        studio.doc_mut().unwrap().set_caret(end, start);
+        studio.extract_method_name = "compute".to_string();
+
+        let preview = studio
+            .extract_method_preview()
+            .expect("preview")
+            .expect("safe preview");
+        assert_eq!(preview.header, "private fun compute(base: Any): Any");
+        assert_eq!(preview.inputs, ["base"]);
+
+        studio.apply_extract_method().expect("extract");
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("val result = compute(base)"), "{text}");
+        assert!(
+            text.contains("private fun compute(base: Any): Any"),
+            "{text}"
+        );
+        assert!(text.contains("return println(doubled)"), "{text}");
+        match &studio.banner {
+            Some(Banner::Info(message)) => assert!(
+                message.contains("private fun compute(base: Any): Any"),
+                "{message}"
+            ),
+            other => panic!("expected info banner, got {other:?}"),
+        }
+
+        let hazard = "fun guarded(x: Int): Int {\n    if (x > 0) return 1\n    return 0\n}\n";
+        let hazard_file = root.join("Guard.kt");
+        fs::write(&hazard_file, hazard).unwrap();
+        studio.request_file(&hazard_file);
+        let (start, end) = char_span(hazard, "if (x > 0) return 1");
+        studio.doc_mut().unwrap().set_caret(end, start);
+        studio.extract_method_name = "guard".to_string();
+
+        let preview = studio
+            .extract_method_preview()
+            .expect("hazard preview")
+            .expect_err("hazard refused");
+        assert!(preview.contains("return/break/continue"), "{preview}");
+        let before = studio.doc().unwrap().text.clone();
+        let error = studio.apply_extract_method().expect_err("refused");
+        assert!(error.contains("return/break/continue"), "{error}");
+        assert_eq!(studio.doc().unwrap().text, before);
 
         let _ = fs::remove_dir_all(&root);
     }

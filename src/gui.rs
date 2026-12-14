@@ -6829,6 +6829,29 @@ fn extract_method_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .show(ui.ctx(), |ui| {
             ui.label(RichText::new("Method name").size(11.0).color(MUTED));
             ui.text_edit_singleline(&mut studio.extract_method_name);
+            if let Some(preview) = studio.extract_method_preview() {
+                ui.add_space(4.0);
+                match preview {
+                    Ok(extraction) => {
+                        ui.label(RichText::new("Preview").size(11.0).color(MUTED));
+                        ui.label(
+                            RichText::new(&extraction.call)
+                                .monospace()
+                                .size(11.0)
+                                .color(TEXT),
+                        );
+                        ui.label(
+                            RichText::new(&extraction.method)
+                                .monospace()
+                                .size(11.0)
+                                .color(TEXT),
+                        );
+                    }
+                    Err(reason) => {
+                        ui.label(RichText::new(reason).size(11.0).color(MUTED));
+                    }
+                }
+            }
             ui.horizontal(|ui| {
                 if ui.button("Extract").clicked() {
                     apply = true;
