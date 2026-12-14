@@ -1832,6 +1832,10 @@ pub struct Studio {
     pub safe_delete_open: bool,
     pub safe_delete_symbol: String,
     pub safe_delete_usages: Vec<crate::safedelete::Usage>,
+    /// Coverage of the last usage scan; set when deletion is blocked.
+    pub safe_delete_scan: Option<crate::safedelete::ScanResult>,
+    /// Declaring file of `safe_delete_symbol`, for a forced delete.
+    pub safe_delete_path: Option<PathBuf>,
     /// Generate Overrides (Ctrl+O) and Implement Methods (Ctrl+I).
     pub generate_overrides_open: bool,
     pub generate_overrides_members: Vec<crate::generateoverrides::InheritedMember>,
@@ -2183,6 +2187,16 @@ pub struct Studio {
     avd_home: PathBuf,
 }
 
+/// Source files for a usage scan, plus what could not be read into it.
+#[derive(Default)]
+struct ProjectScanFiles {
+    readable: Vec<(String, String)>,
+    /// Files that exist but could not be read as UTF-8 text.
+    unreadable: Vec<String>,
+    /// Files skipped because of the size limit, with their byte length.
+    oversized: Vec<(String, usize)>,
+}
+
 impl Studio {
     pub fn new(cli: PathBuf) -> Self {
         let (project_width, build_height) = load_ui_sizes();
@@ -2348,6 +2362,8 @@ impl Studio {
             safe_delete_open: false,
             safe_delete_symbol: String::new(),
             safe_delete_usages: Vec::new(),
+            safe_delete_scan: None,
+            safe_delete_path: None,
             generate_overrides_open: false,
             generate_overrides_members: Vec::new(),
             generate_overrides_selected: Vec::new(),
@@ -5954,20 +5970,29 @@ impl Studio {
     /// Composite builds contribute their Kotlin/Java sources too, so
     /// navigation and rename cross the build boundary.
     fn project_source_files(&self) -> Vec<(String, String)> {
-        let mut files: Vec<(String, String)> = self
-            .tree
-            .iter()
-            .filter(|node| !node.is_dir)
-            .take(200_000)
-            .filter_map(|node| {
-                let metadata = fs::metadata(&node.path).ok()?;
-                if metadata.len() > 4 * 1024 * 1024 {
-                    return None;
-                }
-                let text = fs::read_to_string(&node.path).ok()?;
-                Some((node.path.display().to_string(), text))
-            })
-            .collect();
+        self.project_scan_files().readable
+    }
+
+    /// Like `project_source_files`, but keeps track of files that could not
+    /// be read or were skipped for size, so a usage scan can report them
+    /// instead of silently treating an incomplete scan as complete.
+    fn project_scan_files(&self) -> ProjectScanFiles {
+        let mut files = ProjectScanFiles::default();
+        for node in self.tree.iter().filter(|node| !node.is_dir).take(200_000) {
+            let path = node.path.display().to_string();
+            let Ok(metadata) = fs::metadata(&node.path) else {
+                files.unreadable.push(path);
+                continue;
+            };
+            if metadata.len() > 4 * 1024 * 1024 {
+                files.oversized.push((path, metadata.len() as usize));
+                continue;
+            }
+            match fs::read_to_string(&node.path) {
+                Ok(text) => files.readable.push((path, text)),
+                Err(_) => files.unreadable.push(path),
+            }
+        }
         for build in self.composite_builds() {
             let root = match &self.project {
                 Some(project) => crate::compositebuild::normalize_path(
@@ -5981,23 +6006,26 @@ impl Studio {
                 continue;
             }
             walk_android_files(&root, &mut |file| {
-                if files.len() >= 2000 {
+                if files.readable.len() >= 2000 {
                     return;
                 }
                 let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
                 if extension != "kt" && extension != "java" {
                     return;
                 }
+                let path = file.display().to_string();
                 let Ok(metadata) = fs::metadata(file) else {
+                    files.unreadable.push(path);
                     return;
                 };
                 if metadata.len() > 4 * 1024 * 1024 {
+                    files.oversized.push((path, metadata.len() as usize));
                     return;
                 }
-                let Ok(text) = fs::read_to_string(file) else {
-                    return;
-                };
-                files.push((file.display().to_string(), text));
+                match fs::read_to_string(file) {
+                    Ok(text) => files.readable.push((path, text)),
+                    Err(_) => files.unreadable.push(path),
+                }
             });
         }
         files
@@ -6504,8 +6532,9 @@ impl Studio {
         self.lsp_did_change(path);
     }
 
-    /// Safe Delete (Alt+Delete): delete only when the symbol has no usages,
-    /// otherwise show them first.
+    /// Safe Delete (Alt+Delete): delete only when the symbol has no usages
+    /// and the local usage scan covered every project file, otherwise show
+    /// the remaining usages and the coverage gaps first.
     pub fn safe_delete_at_caret(&mut self) -> Result<(), String> {
         let (text, path) = {
             let Some(doc) = self.doc() else {
@@ -6517,15 +6546,32 @@ impl Studio {
             return Err("No symbol at caret.".to_string());
         };
         let declaring = path.display().to_string();
-        let files = self.project_source_files();
-        let borrowed: Vec<(String, &str)> = files
+        let files = self.project_scan_files();
+        let mut sources: Vec<crate::safedelete::SourceFile<'_>> = files
+            .readable
             .iter()
-            .map(|(path, text)| (path.clone(), text.as_str()))
+            .map(|(path, text)| {
+                crate::safedelete::SourceFile::readable(path.clone(), text.as_str())
+            })
             .collect();
-        let usages = crate::safedelete::find_usages(&borrowed, &symbol, &declaring);
-        if !usages.is_empty() {
+        for path in &files.unreadable {
+            sources.push(crate::safedelete::SourceFile::unreadable(path.clone()));
+        }
+        for (path, bytes) in &files.oversized {
+            sources.push(crate::safedelete::SourceFile::skipped(
+                path.clone(),
+                crate::safedelete::Incomplete::Oversized {
+                    bytes: *bytes,
+                    limit: crate::safedelete::MAX_SCAN_BYTES,
+                },
+            ));
+        }
+        let scan = crate::safedelete::scan_usages(&sources, &symbol, &declaring);
+        if !scan.allows_delete(false) {
             self.safe_delete_symbol = symbol;
-            self.safe_delete_usages = usages;
+            self.safe_delete_usages = scan.usages.clone();
+            self.safe_delete_scan = Some(scan);
+            self.safe_delete_path = Some(path);
             self.safe_delete_open = true;
             return Ok(());
         }
@@ -6538,6 +6584,49 @@ impl Studio {
             "Deleted {symbol} ({removed} line(s))."
         )));
         Ok(())
+    }
+
+    /// Confirm a blocked Safe Delete when only coverage was incomplete.
+    ///
+    /// Remaining usages still block: force never overrides a found reference.
+    pub fn safe_delete_force(&mut self) -> Result<(), String> {
+        let Some(scan) = self.safe_delete_scan.clone() else {
+            return Err("No pending Safe Delete.".to_string());
+        };
+        if !scan.allows_delete(true) {
+            return Err(scan.summary());
+        }
+        let symbol = self.safe_delete_symbol.clone();
+        let Some(path) = self.safe_delete_path.clone() else {
+            return Err("No pending Safe Delete.".to_string());
+        };
+        let Some(text) = self
+            .tabs
+            .iter()
+            .find(|doc| doc.path == path)
+            .map(|doc| doc.text.clone())
+        else {
+            return Err("The declaring file is no longer open.".to_string());
+        };
+        let (new_text, removed) = crate::safedelete::delete_declaration(&text, &symbol);
+        if removed == 0 {
+            return Err(format!("No declaration of {symbol} in this file."));
+        }
+        self.replace_active_text(&path, &text, &new_text);
+        self.dismiss_safe_delete();
+        self.banner = Some(Banner::Info(format!(
+            "Deleted {symbol} ({removed} line(s)) despite incomplete usage coverage."
+        )));
+        Ok(())
+    }
+
+    /// Close the Safe Delete panel and forget its pending result.
+    pub fn dismiss_safe_delete(&mut self) {
+        self.safe_delete_open = false;
+        self.safe_delete_symbol.clear();
+        self.safe_delete_usages.clear();
+        self.safe_delete_scan = None;
+        self.safe_delete_path = None;
     }
 
     // ------------------------------------------------------- type hierarchy
@@ -12740,6 +12829,77 @@ mod tests {
             .references
             .iter()
             .all(|location| location.path == parser_a));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn safe_delete_refuses_symbol_used_in_another_file() {
+        let root = scratch("safe-delete-used");
+        let main = root.join("Main.kt");
+        fs::write(&main, "class Target\n").unwrap();
+        fs::write(root.join("Use.kt"), "fun use() = Target()\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&main);
+        studio.cursor = (1, 7);
+        studio.safe_delete_at_caret().unwrap();
+
+        assert!(studio.safe_delete_open);
+        assert_eq!(studio.doc().unwrap().text, "class Target\n");
+        let scan = studio.safe_delete_scan.as_ref().unwrap();
+        assert_eq!(scan.verdict(), crate::safedelete::DeleteVerdict::Used);
+        assert!(!scan.allows_delete(true));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn safe_delete_refuses_incomplete_scan_and_allows_force() {
+        let root = scratch("safe-delete-incomplete");
+        let main = root.join("Main.kt");
+        fs::write(&main, "class Target\n").unwrap();
+        fs::write(root.join("Broken.kt"), [0xFFu8, 0xFE, 0x00]).unwrap();
+        fs::write(
+            root.join("Big.kt"),
+            " ".repeat(crate::safedelete::MAX_SCAN_BYTES + 1),
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&main);
+        studio.cursor = (1, 7);
+        studio.safe_delete_at_caret().unwrap();
+
+        assert!(studio.safe_delete_open);
+        let scan = studio.safe_delete_scan.clone().unwrap();
+        assert_eq!(scan.verdict(), crate::safedelete::DeleteVerdict::Uncertain);
+        assert!(!scan.allows_delete(false));
+        assert!(scan.allows_delete(true));
+        let summary = scan.summary();
+        assert!(summary.contains("Broken.kt"), "{summary}");
+        assert!(summary.contains("Big.kt"), "{summary}");
+
+        studio.safe_delete_force().unwrap();
+        assert!(!studio.safe_delete_open);
+        assert_eq!(studio.doc().unwrap().text, "");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn safe_delete_deletes_clean_declaration() {
+        let root = scratch("safe-delete-clean");
+        let main = root.join("Main.kt");
+        fs::write(&main, "class Target {\n}\nval after = 1\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&main);
+        studio.cursor = (1, 7);
+        studio.safe_delete_at_caret().unwrap();
+
+        assert!(!studio.safe_delete_open);
+        assert_eq!(studio.doc().unwrap().text, "val after = 1\n");
 
         let _ = fs::remove_dir_all(&root);
     }

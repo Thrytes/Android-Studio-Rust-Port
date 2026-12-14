@@ -6683,50 +6683,67 @@ fn getters_setters_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
-/// Safe Delete (Alt+Delete): remaining usages block the deletion and are
-/// listed so they can be reviewed first.
+/// Safe Delete (Alt+Delete): remaining usages and incomplete scan coverage
+/// block the deletion and are listed so they can be reviewed first.
 fn safe_delete_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.safe_delete_open {
         return;
     }
     let mut close = false;
+    let mut force = false;
     let usages = studio.safe_delete_usages.clone();
     let symbol = studio.safe_delete_symbol.clone();
+    let scan = studio.safe_delete_scan.clone();
+    let verdict = scan.as_ref().map(|scan| scan.verdict());
+    let can_force = scan
+        .as_ref()
+        .map(|scan| scan.allows_delete(true))
+        .unwrap_or(false);
+    let summary = scan
+        .as_ref()
+        .map(|scan| scan.summary())
+        .unwrap_or_else(|| crate::safedelete::report(&usages));
     egui::Window::new("Safe Delete")
         .collapsible(false)
         .resizable(false)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{symbol} is still used {} time(s); it was not deleted.",
-                    usages.len()
-                ))
-                .size(11.0)
-                .color(ERROR),
-            );
+            let (headline, color) = match verdict {
+                Some(crate::safedelete::DeleteVerdict::Used) => (
+                    format!(
+                        "{symbol} is still used {} time(s); it was not deleted.",
+                        usages.len()
+                    ),
+                    ERROR,
+                ),
+                Some(crate::safedelete::DeleteVerdict::Uncertain) => (
+                    format!("{symbol} was not deleted: the usage scan was incomplete."),
+                    WARNING,
+                ),
+                _ => (format!("{symbol} was not deleted."), ERROR),
+            };
+            ui.label(RichText::new(headline).size(11.0).color(color));
             egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
-                    for usage in &usages {
-                        ui.label(
-                            RichText::new(format!(
-                                "{}:{}  {}",
-                                usage.path, usage.line, usage.context
-                            ))
-                            .monospace()
-                            .size(10.5),
-                        );
-                    }
+                    ui.label(RichText::new(summary.clone()).monospace().size(10.5));
                 });
-            if ui.button("Close").clicked() {
-                close = true;
-            }
+            ui.horizontal(|ui| {
+                if can_force && ui.button("Delete anyway").clicked() {
+                    force = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
         });
-    if close {
-        studio.safe_delete_open = false;
-        studio.safe_delete_usages.clear();
+    if force {
+        if let Err(message) = studio.safe_delete_force() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
+        studio.dismiss_safe_delete();
     }
 }
 
