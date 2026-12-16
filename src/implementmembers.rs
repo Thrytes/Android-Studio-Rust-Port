@@ -278,11 +278,71 @@ pub fn inherited_generic(interface_text: &str, class_text: &str) -> Vec<String> 
         .collect()
 }
 
+/// Compiler-checked form of [`inherited_generic`].
+///
+/// The interface's type parameters must line up with the class's supertype
+/// arguments (a missing or extra argument leaves stubs referring to
+/// undeclared type variables), every remaining type parameter must be
+/// declared by the class or by the stub itself, and each stub must pass
+/// [`compile_check`].
+///
+/// Returns the stubs only when every check passes; otherwise every problem is
+/// returned, each stub problem prefixed with the stub it belongs to.
+pub fn inherited_generic_checked(
+    interface_text: &str,
+    class_text: &str,
+) -> Result<Vec<String>, Vec<String>> {
+    inherited_members_checked(interface_text, class_text).map(|members| {
+        members
+            .iter()
+            .map(|member| stub(member, "TODO()"))
+            .collect()
+    })
+}
+
+/// Missing members with inherited generic parameters substituted, checked.
+///
+/// Member-level form of [`inherited_generic_checked`]: the signatures carry
+/// the class's type arguments, so an editor dialog can show exactly what will
+/// be inserted. Returns all problems instead of members when the type
+/// arguments do not line up, a type parameter stays unresolved, or a stub
+/// fails [`compile_check`].
+pub fn inherited_members_checked(
+    interface_text: &str,
+    class_text: &str,
+) -> Result<Vec<Member>, Vec<String>> {
+    let mut problems = type_argument_problems(interface_text, class_text);
+    let bindings = inherited_bindings(interface_text, class_text);
+    let members: Vec<Member> = missing(interface_text, class_text)
+        .into_iter()
+        .map(|member| Member {
+            signature: substitute(&member.signature, &bindings),
+            ..member
+        })
+        .collect();
+    for member in &members {
+        let generated = stub(member, "TODO()");
+        problems.extend(unresolved_type_parameters(
+            interface_text,
+            class_text,
+            &generated,
+        ));
+        for problem in compile_check(&generated) {
+            problems.push(format!("{generated}: {problem}"));
+        }
+    }
+    if problems.is_empty() {
+        Ok(members)
+    } else {
+        Err(problems)
+    }
+}
+
 /// Compiler-shaped checks for one generated stub.
 ///
 /// Returns an empty vector when the stub has balanced `<...>` generics,
-/// balanced braces and an `override` modifier. Otherwise every problem is one
-/// entry, e.g. `"missing 'override' modifier"`.
+/// balanced braces, parentheses and brackets, and an `override` modifier.
+/// Otherwise every problem is one entry, e.g. `"missing 'override' modifier"`.
 pub fn compile_check(stub: &str) -> Vec<String> {
     let mut problems = Vec::new();
 
@@ -319,6 +379,36 @@ pub fn compile_check(stub: &str) -> Vec<String> {
         problems.push("unbalanced braces: unexpected '}'".to_string());
     } else if braces > 0 {
         problems.push(format!("unbalanced braces: {braces} unclosed '{{'"));
+    }
+
+    let mut parens = 0i32;
+    let mut brackets = 0i32;
+    let mut unexpected_paren = false;
+    let mut unexpected_bracket = false;
+    for ch in stub.chars() {
+        match ch {
+            '(' => parens += 1,
+            ')' => {
+                parens -= 1;
+                unexpected_paren |= parens < 0;
+            }
+            '[' => brackets += 1,
+            ']' => {
+                brackets -= 1;
+                unexpected_bracket |= brackets < 0;
+            }
+            _ => {}
+        }
+    }
+    if unexpected_paren {
+        problems.push("unbalanced parentheses: unexpected ')'".to_string());
+    } else if parens > 0 {
+        problems.push(format!("unbalanced parentheses: {parens} unclosed '('"));
+    }
+    if unexpected_bracket {
+        problems.push("unbalanced brackets: unexpected ']'".to_string());
+    } else if brackets > 0 {
+        problems.push(format!("unbalanced brackets: {brackets} unclosed '['"));
     }
 
     let has_override = stub
@@ -507,6 +597,66 @@ fn type_arguments(text: &str, name: &str) -> Option<Vec<String>> {
     None
 }
 
+/// Arity problems between the interface's generic parameters and the class's
+/// supertype arguments.
+///
+/// An empty vector means either the interface is not generic or the class
+/// supplies exactly one argument per parameter.
+fn type_argument_problems(interface_text: &str, class_text: &str) -> Vec<String> {
+    let Some((name, params)) = declared_name_and_params(interface_text, "interface")
+        .or_else(|| declared_name_and_params(interface_text, "class"))
+    else {
+        return Vec::new();
+    };
+    if params.is_empty() {
+        return Vec::new();
+    }
+    match type_arguments(class_text, &name) {
+        Some(arguments) if arguments.len() == params.len() => Vec::new(),
+        Some(arguments) => vec![format!(
+            "{name}: expected {} type argument(s), found {}",
+            params.len(),
+            arguments.len()
+        )],
+        None => vec![format!(
+            "{name}: expected {} type argument(s), found none",
+            params.len()
+        )],
+    }
+}
+
+/// Interface type parameters that survive in `stub` without a declaration.
+///
+/// A parameter bound to a concrete type disappears from the stub; one that is
+/// still mentioned has to be declared by the class header or by the stub's own
+/// generic parameter list, otherwise the compiler cannot resolve it.
+fn unresolved_type_parameters(interface_text: &str, class_text: &str, stub: &str) -> Vec<String> {
+    let Some((_, params)) = declared_name_and_params(interface_text, "interface")
+        .or_else(|| declared_name_and_params(interface_text, "class"))
+    else {
+        return Vec::new();
+    };
+    let class_params = declared_name_and_params(class_text, "class")
+        .map(|(_, params)| params)
+        .unwrap_or_default();
+    let stub_params = generic_params(stub);
+    params
+        .into_iter()
+        .filter(|param| {
+            contains_word(stub, param)
+                && !class_params.contains(param)
+                && !stub_params.contains(param)
+        })
+        .map(|param| format!("{stub}: unresolved type parameter '{param}'"))
+        .collect()
+}
+
+/// Whether `word` appears in `text` as a whole identifier token.
+fn contains_word(text: &str, word: &str) -> bool {
+    text.split(|ch: char| !is_ident_continue(ch))
+        .any(|token| token == word)
+}
+
 /// One stub per member, each line prefixed with `indent`.
 ///
 /// Methods get `{ body }`; properties only get braces when their signature
@@ -518,6 +668,32 @@ pub fn stubs(members: &[Member], indent: &str, body: &str) -> String {
         .map(|member| format!("{indent}{}", stub(member, body)))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Compiler-checked form of [`stubs`].
+///
+/// Every generated stub is validated with [`compile_check`]; on failure all
+/// problems are returned, each prefixed with the stub it belongs to, and no
+/// snippet is produced.
+pub fn stubs_checked(
+    members: &[Member],
+    indent: &str,
+    body: &str,
+) -> Result<String, Vec<String>> {
+    let mut problems = Vec::new();
+    let mut lines = Vec::new();
+    for member in members {
+        let generated = stub(member, body);
+        for problem in compile_check(&generated) {
+            problems.push(format!("{generated}: {problem}"));
+        }
+        lines.push(format!("{indent}{generated}"));
+    }
+    if problems.is_empty() {
+        Ok(lines.join("\n"))
+    } else {
+        Err(problems)
+    }
 }
 
 /// One `override` declaration for `member`.
@@ -1205,5 +1381,146 @@ public class MapRepo implements Repo<String, Integer> {
         let problems = compile_check("override fun get(): List<String { TODO()");
         assert!(problems.iter().any(|problem| problem.contains("generics")));
         assert!(problems.iter().any(|problem| problem.contains("braces")));
+    }
+
+    #[test]
+    fn compile_check_reports_unbalanced_parentheses() {
+        let problems = compile_check("override fun put(item: String { TODO() }");
+        assert!(problems
+            .iter()
+            .any(|problem| problem.contains("parentheses")));
+        assert!(compile_check("override fun put(item: String) { TODO() }").is_empty());
+    }
+
+    #[test]
+    fn checked_stubs_cover_missing_interface_members() {
+        let interface_text = "\
+interface Listener {
+    fun onStart()
+    fun onStop()
+    val name: String
+}";
+        let class_text = "\
+class Impl : Listener {
+    override fun onStart() {
+    }
+}";
+        let generated = inherited_generic_checked(interface_text, class_text).expect("stubs");
+        assert_eq!(generated.len(), 2);
+        assert!(generated[0].contains("onStop"));
+        assert!(generated[1].contains("name"));
+        for stub in &generated {
+            assert!(compile_check(stub).is_empty(), "{stub}");
+        }
+    }
+
+    #[test]
+    fn checked_inherited_generic_substitutes_and_compiles() {
+        let interface_text = "\
+interface Base<T> {
+    fun put(item: T)
+    fun get(): List<T>
+}";
+        let class_text = "\
+class Foo : Base<String> {
+    override fun get(): List<String> {
+        return emptyList()
+    }
+}";
+        assert_eq!(
+            inherited_generic_checked(interface_text, class_text),
+            Ok(vec!["override fun put(item: String) { TODO() }".to_string()])
+        );
+    }
+
+    #[test]
+    fn checked_inherited_generic_keeps_method_type_parameters() {
+        let interface_text = "\
+interface Base<T> {
+    fun <R> map(value: R, key: T): R
+}";
+        let class_text = "class Foo : Base<String> {\n}";
+        assert_eq!(
+            inherited_generic_checked(interface_text, class_text),
+            Ok(vec![
+                "override fun <R> map(value: R, key: String): R { TODO() }".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn checked_inherited_generic_rejects_a_type_argument_count_mismatch() {
+        let interface_text = "\
+interface Base<T> {
+    fun put(item: T)
+}";
+        let missing_argument =
+            inherited_generic_checked(interface_text, "class Foo : Base {\n}").unwrap_err();
+        assert!(missing_argument[0].contains("expected 1 type argument"));
+        assert!(missing_argument[0].contains("found none"));
+
+        let extra_argument =
+            inherited_generic_checked(interface_text, "class Foo : Base<String, Int> {\n}")
+                .unwrap_err();
+        assert!(extra_argument[0].contains("expected 1 type argument"));
+        assert!(extra_argument[0].contains("found 2"));
+    }
+
+    #[test]
+    fn checked_inherited_generic_rejects_an_undeclared_type_parameter() {
+        let interface_text = "\
+interface Base<T> {
+    fun put(item: T)
+}";
+        // T is used as the supertype argument but the class declares nothing.
+        let problems =
+            inherited_generic_checked(interface_text, "class Foo : Base<T> {\n}").unwrap_err();
+        assert!(problems
+            .iter()
+            .any(|problem| problem.contains("unresolved type parameter 'T'")));
+
+        // A class that declares T itself keeps the stub valid.
+        assert!(inherited_generic_checked(interface_text, "class Foo<T> : Base<T> {\n}").is_ok());
+    }
+
+    #[test]
+    fn checked_inherited_generic_reports_an_unbalanced_stub() {
+        let interface_text = "\
+interface Broken {
+    fun items(): List<T
+}";
+        let problems =
+            inherited_generic_checked(interface_text, "class Impl : Broken {\n}").unwrap_err();
+        assert!(problems.iter().any(|problem| problem.contains("generics")));
+    }
+
+    #[test]
+    fn checked_members_carry_the_substituted_signature() {
+        let interface_text = "\
+interface Base<T> {
+    fun put(item: T)
+}";
+        let members =
+            inherited_members_checked(interface_text, "class Foo : Base<String> {\n}").unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].name, "put");
+        assert_eq!(members[0].signature, "fun put(item: String)");
+        assert_eq!(
+            stubs(&members, "    ", "TODO()"),
+            "    override fun put(item: String) { TODO() }"
+        );
+    }
+
+    #[test]
+    fn stubs_checked_accepts_valid_stubs_and_reports_invalid_ones() {
+        let members = vec![member("size", "fun size(): Int", "method")];
+        assert_eq!(
+            stubs_checked(&members, "    ", "TODO()"),
+            Ok("    override fun size(): Int { TODO() }".to_string())
+        );
+
+        let broken = vec![member("broken", "fun broken(x: Int", "method")];
+        let problems = stubs_checked(&broken, "", "TODO()").unwrap_err();
+        assert!(problems.iter().any(|problem| problem.contains("parentheses")));
     }
 }

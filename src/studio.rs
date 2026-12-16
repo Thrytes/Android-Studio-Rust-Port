@@ -995,6 +995,21 @@ pub fn offset_of(text: &str, line: usize, column: usize) -> usize {
     offset.min(chars.len())
 }
 
+/// One-line summary of generation problems for a banner or error message.
+fn problems_summary(problems: &[String]) -> String {
+    let shown = problems
+        .iter()
+        .take(3)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("; ");
+    if problems.len() > 3 {
+        format!("{shown} (+{} more)", problems.len() - 3)
+    } else {
+        shown
+    }
+}
+
 /// Name of the type enclosing a character offset, from the nearest
 /// declaration above it.
 fn enclosing_type_at(text: &str, caret: usize) -> Option<String> {
@@ -1845,6 +1860,8 @@ pub struct Studio {
     pub implement_members_open: bool,
     pub implement_members_members: Vec<crate::implementmembers::Member>,
     pub implement_members_selected: Vec<bool>,
+    /// Problems that stopped the last Implement Methods generation.
+    pub implement_members_problems: Vec<String>,
     /// Generate Getters and Setters dialog.
     pub getters_setters_open: bool,
     pub getters_setters_fields: Vec<crate::getterssetters::Field>,
@@ -2373,6 +2390,7 @@ impl Studio {
             implement_members_open: false,
             implement_members_members: Vec::new(),
             implement_members_selected: Vec::new(),
+            implement_members_problems: Vec::new(),
             getters_setters_open: false,
             getters_setters_fields: Vec::new(),
             getters_setters_selected: Vec::new(),
@@ -7035,6 +7053,10 @@ impl Studio {
     }
 
     /// Open Implement Methods (Ctrl+I) for the class at the caret.
+    ///
+    /// Inherited generic members are substituted with the class's type
+    /// arguments and compiler-checked before being offered. Problems are
+    /// reported in the banner and the dialog stays closed.
     pub fn open_implement_members(&mut self) {
         let Some((type_name, class_text, declarations, files)) =
             self.member_generation_context()
@@ -7047,6 +7069,7 @@ impl Studio {
             return;
         };
         let mut members = Vec::new();
+        let mut problems = Vec::new();
         for supertype in &decl.supertypes {
             let Some(base) = crate::typehierarchy::declaration(&declarations, supertype) else {
                 continue;
@@ -7054,12 +7077,29 @@ impl Studio {
             let Some((_, base_text)) = files.iter().find(|(path, _)| *path == base.path) else {
                 continue;
             };
-            for member in crate::implementmembers::missing(base_text, &class_text) {
-                if !members.iter().any(|m: &crate::implementmembers::Member| m.name == member.name)
-                {
-                    members.push(member);
+            match crate::implementmembers::inherited_members_checked(base_text, &class_text) {
+                Ok(found) => {
+                    for member in found {
+                        if !members
+                            .iter()
+                            .any(|m: &crate::implementmembers::Member| m.name == member.name)
+                        {
+                            members.push(member);
+                        }
+                    }
                 }
+                Err(reported) => problems.extend(reported),
             }
+        }
+        self.implement_members_problems = problems;
+        if !self.implement_members_problems.is_empty() {
+            self.implement_members_open = false;
+            self.implement_members_members.clear();
+            self.implement_members_selected.clear();
+            self.banner = Some(Banner::Error(problems_summary(
+                &self.implement_members_problems,
+            )));
+            return;
         }
         if members.is_empty() {
             self.banner = Some(Banner::Info("No abstract members to implement.".to_string()));
@@ -7071,7 +7111,13 @@ impl Studio {
     }
 
     /// Insert stubs for the chosen abstract members.
+    ///
+    /// The stubs are compiler-checked; on failure nothing is inserted and the
+    /// reported problems are returned.
     pub fn apply_implement_members(&mut self) -> Result<(), String> {
+        if !self.implement_members_problems.is_empty() {
+            return Err(problems_summary(&self.implement_members_problems));
+        }
         let selected: Vec<crate::implementmembers::Member> = self
             .implement_members_members
             .iter()
@@ -7091,12 +7137,14 @@ impl Studio {
             };
             (doc.text.clone(), doc.path.clone(), type_name)
         };
-        let snippet = crate::implementmembers::stubs(&selected, "    ", "TODO()");
+        let snippet = crate::implementmembers::stubs_checked(&selected, "    ", "TODO()")
+            .map_err(|problems| problems_summary(&problems))?;
         let Some(new) = Self::insert_after_class_open(&old, &type_name, &snippet) else {
             return Err("Cannot find the class body.".to_string());
         };
         self.replace_active_text(&path, &old, &new);
         self.implement_members_open = false;
+        self.implement_members_problems.clear();
         self.banner = Some(Banner::Info(format!(
             "Implemented {} member(s).",
             selected.len()
@@ -15149,6 +15197,68 @@ val url = \"https://example.com/XXX\"
             }
             other => panic!("expected error banner, got {other:?}"),
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn implement_members_substitutes_inherited_generics_and_refuses_mismatch() {
+        let root = scratch("implement-members-generic");
+        fs::write(
+            root.join("Base.kt"),
+            "interface Base<T> {\n    fun put(item: T)\n    fun get(): List<T>\n}\n",
+        )
+        .unwrap();
+        let impl_file = root.join("Impl.kt");
+        fs::write(
+            &impl_file,
+            "class Impl : Base<String> {\n    override fun get(): List<String> {\n        return emptyList()\n    }\n}\n",
+        )
+        .unwrap();
+        let bad_file = root.join("Bad.kt");
+        let bad = "class Bad : Base<String, Int> {\n}\n";
+        fs::write(&bad_file, bad).unwrap();
+
+        let mut studio = studio_for(&root);
+
+        // A generic interface is offered with the class's type argument.
+        studio.request_file(&impl_file);
+        studio.cursor = (1, 1);
+        studio.open_implement_members();
+        assert!(studio.implement_members_open, "banner: {:?}", studio.banner);
+        assert_eq!(studio.implement_members_members.len(), 1);
+        assert_eq!(
+            studio.implement_members_members[0].signature,
+            "fun put(item: String)"
+        );
+        studio.apply_implement_members().unwrap();
+        let implemented = studio.doc().unwrap().text.clone();
+        assert!(
+            implemented.contains("override fun put(item: String) { TODO() }"),
+            "{implemented}"
+        );
+        assert!(!implemented.contains("put(item: T)"), "{implemented}");
+
+        // A mismatched type argument count is refused with the reason and
+        // leaves the document alone.
+        studio.request_file(&bad_file);
+        studio.cursor = (1, 1);
+        studio.open_implement_members();
+        assert!(!studio.implement_members_open);
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("expected 1 type argument"), "{message}");
+                assert!(message.contains("found 2"), "{message}");
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
+        let error = studio.apply_implement_members().expect_err("refused");
+        assert!(error.contains("expected 1 type argument"), "{error}");
+        assert_eq!(
+            studio.doc().unwrap().text,
+            bad,
+            "document must stay unchanged"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
