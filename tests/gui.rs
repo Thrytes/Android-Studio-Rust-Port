@@ -1434,3 +1434,47 @@ fn find_in_files_groups_results_and_enter_opens_the_exact_match() {
     assert!(!h.state().studio.find_in_files.open, "Escape must dismiss the dialog");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn occurrence_counter_highlights_only_the_caret_symbol() {
+    let kotlin = "\
+class Widget {
+    val value = 0
+    fun set(value: Int) {
+        println(value)
+    }
+}
+";
+    let root = project_with("highlight-scope", &[("Widget.kt", kotlin)]);
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("Widget.kt").click();
+    h.run();
+
+    let path = root.join("Widget.kt");
+    let text = h.state().studio.doc().unwrap().text.clone();
+    let byte = text.find("fun set(value").unwrap() + "fun set(".len();
+    let caret = text[..byte].chars().count();
+    h.state_mut().studio.restore_editor = Some((path, caret, caret));
+    h.run();
+    // The status bar draws before the editor applies the restored caret, so
+    // one more frame is needed before the counter reflects it.
+    h.run();
+
+    let doc = h.state().studio.doc().unwrap();
+    assert_eq!(doc.caret, caret, "the caret was not restored");
+    let hits = rstudio::selectionhighlight::symbol_usages(&doc.text, doc.caret);
+    assert_eq!(hits.len(), 2, "scope-aware usages of the parameter");
+
+    // The parameter shadows the member property, so only the parameter and
+    // its use count. Whole-word matching would report 3 occurrences.
+    assert!(
+        h.query_by_label("2 occurrences").is_some(),
+        "the counter must follow the parameter, not every same-spelled word"
+    );
+    assert!(
+        h.query_by_label("3 occurrences").is_none(),
+        "the member property leaked into the parameter's highlight"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

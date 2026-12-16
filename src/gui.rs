@@ -2988,7 +2988,7 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(RichText::new(label).size(10.5).color(MUTED));
                         if doc.text.len() < 200_000 {
                             let hits =
-                                crate::selectionhighlight::highlight_for(&doc.text, doc.caret);
+                                crate::selectionhighlight::symbol_usages(&doc.text, doc.caret);
                             if hits.len() > 1 {
                                 ui.label(
                                     RichText::new(format!("{} occurrences", hits.len()))

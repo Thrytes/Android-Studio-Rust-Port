@@ -144,6 +144,9 @@ struct Decl {
     body_end: Option<usize>,
     active_start: usize,
     active_end: usize,
+    /// Function or type whose visibility range this declaration inherits
+    /// (parameters and primary-constructor properties).
+    owner: Option<usize>,
 }
 
 impl Decl {
@@ -307,6 +310,121 @@ fn first_paren(tokens: &[Token], from: usize) -> Option<usize> {
     None
 }
 
+/// Token index of the `)` matching the `(` at `open`.
+fn matching_paren(tokens: &[Token], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (j, token) in tokens.iter().enumerate().skip(open) {
+        match token.kind {
+            TokenKind::OpenParen => depth += 1,
+            TokenKind::CloseParen => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The identifier naming one parameter segment, if any.
+///
+/// Kotlin writes `name: Type`, so the name is the last identifier before the
+/// first colon at the segment's own nesting level. Java style `Type name` has
+/// no colon and the name is simply the last identifier.
+fn parameter_name(chars: &[char], tokens: &[Token], from: usize, to: usize) -> Option<Token> {
+    let mut depth = 0i32;
+    for (j, token) in tokens.iter().enumerate().take(to).skip(from) {
+        match token.kind {
+            TokenKind::OpenParen => depth += 1,
+            TokenKind::CloseParen => depth -= 1,
+            TokenKind::Other if depth == 0 && chars[token.start] == ':' => {
+                return tokens[from..j]
+                    .iter()
+                    .rev()
+                    .find(|token| token.kind == TokenKind::Ident)
+                    .copied();
+            }
+            _ => {}
+        }
+    }
+    tokens[from..to]
+        .iter()
+        .rev()
+        .find(|token| token.kind == TokenKind::Ident)
+        .copied()
+}
+
+/// Declare every parameter in token range `from..to` as a symbol owned by the
+/// function at `owner`.
+///
+/// Parameters shadow member properties of the same spelling, so they must be
+/// part of the declaration model even though they have no `val`/`var` keyword.
+fn add_parameters(
+    chars: &[char],
+    tokens: &[Token],
+    from: usize,
+    to: usize,
+    owner: usize,
+    scope: &[String],
+    decls: &mut Vec<Decl>,
+) {
+    // Split on commas that are not inside a nested call, lambda or generic
+    // type. A default value resets the generic depth: `a < b` in an initializer
+    // is a comparison, not an open type argument.
+    let mut segments: Vec<(usize, usize)> = Vec::new();
+    let mut seg_start = from;
+    let mut paren = 0i32;
+    let mut brace = 0i32;
+    let mut angle = 0i32;
+    let mut in_default = false;
+    for j in from..to {
+        match tokens[j].kind {
+            TokenKind::OpenParen => paren += 1,
+            TokenKind::CloseParen => paren -= 1,
+            TokenKind::OpenBrace => brace += 1,
+            TokenKind::CloseBrace => brace -= 1,
+            TokenKind::Other if paren == 0 && brace == 0 => {
+                let ch = chars[tokens[j].start];
+                match ch {
+                    '=' => {
+                        in_default = true;
+                        angle = 0;
+                    }
+                    '<' if !in_default => angle += 1,
+                    '>' if !in_default => angle = (angle - 1).max(0),
+                    ',' if angle == 0 => {
+                        segments.push((seg_start, j));
+                        seg_start = j + 1;
+                        in_default = false;
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    segments.push((seg_start, to));
+    for (start, end) in segments {
+        let Some(name_tok) = parameter_name(chars, tokens, start, end) else {
+            continue;
+        };
+        decls.push(Decl {
+            name: chars[name_tok.start..name_tok.end].iter().collect(),
+            kind: DeclKind::Property,
+            scope: scope.to_vec(),
+            name_start: name_tok.start,
+            name_end: name_tok.end,
+            body_start: None,
+            body_end: None,
+            active_start: name_tok.start,
+            active_end: usize::MAX,
+            owner: Some(owner),
+        });
+    }
+}
+
 /// End of an expression body (`fun f() = ...`), at a newline, `;` or the
 /// enclosing closing brace.
 fn expression_end(chars: &[char], from: usize) -> usize {
@@ -343,6 +461,12 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
     let mut frame_props: Vec<Vec<usize>> = Vec::new();
     let mut pending: Option<Pending> = None;
     let mut paren_depth = 0usize;
+    // Primary-constructor state: the paren depth and brace frame the
+    // constructor list started at, plus the `val`/`var` properties found
+    // there. They join the class body frame once it opens.
+    let mut ctor_paren: Option<(usize, usize)> = None;
+    let mut ctor_props: Vec<usize> = Vec::new();
+    let mut class_header_colon = false;
     let mut i = 0usize;
 
     while i < tokens.len() {
@@ -367,11 +491,15 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                                     body_end: None,
                                     active_start: tok.start,
                                     active_end: usize::MAX,
+                                    owner: None,
                                 });
                                 pending = Some(Pending {
                                     decl: index,
                                     depth: stack.len(),
                                 });
+                                ctor_paren = None;
+                                ctor_props.clear();
+                                class_header_colon = false;
                             }
                         }
                     }
@@ -383,6 +511,7 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                         });
                         if !next_is_interface {
                             if let Some(paren) = first_paren(&tokens, i + 1) {
+                                let mut created_fun: Option<usize> = None;
                                 let mut j = paren;
                                 while j > i + 1 {
                                     j -= 1;
@@ -401,18 +530,37 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                                             body_end: None,
                                             active_start: tok.start,
                                             active_end: usize::MAX,
+                                            owner: None,
                                         });
                                         pending = Some(Pending {
                                             decl: index,
                                             depth: stack.len(),
                                         });
+                                        created_fun = Some(index);
                                         break;
+                                    }
+                                }
+                                if let Some(func) = created_fun {
+                                    if let Some(close) = matching_paren(&tokens, paren) {
+                                        let mut scope = stack_chain(&stack, &decls);
+                                        scope.push(decls[func].name.clone());
+                                        add_parameters(
+                                            chars,
+                                            &tokens,
+                                            paren + 1,
+                                            close,
+                                            func,
+                                            &scope,
+                                            &mut decls,
+                                        );
                                     }
                                 }
                             }
                         }
                     }
-                    "val" | "var" if paren_depth == 0 => {
+                    "val" | "var"
+                        if paren_depth == 0 || ctor_paren == Some((paren_depth, stack.len())) =>
+                    {
                         // `val x: Int = 1`, `var Foo.bar = 2`, `val y by lazy`.
                         let mut j = i + 1;
                         let destructuring =
@@ -457,18 +605,22 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                                 _ => None,
                             };
                             if let Some(name_tok) = name_tok {
+                                let is_ctor_prop = ctor_paren == Some((paren_depth, stack.len()));
                                 let mut scope = stack_chain(&stack, &decls);
                                 if let Some(p) = pending {
                                     let owner = &decls[p.decl];
-                                    if matches!(owner.kind, DeclKind::Type | DeclKind::Function) {
+                                    let include = match owner.kind {
+                                        DeclKind::Type => is_ctor_prop,
+                                        DeclKind::Function => true,
+                                        DeclKind::Property => false,
+                                    };
+                                    if include {
                                         scope.push(owner.name.clone());
                                     }
                                 }
                                 let index = decls.len();
                                 decls.push(Decl {
-                                    name: chars[name_tok.start..name_tok.end]
-                                        .iter()
-                                        .collect(),
+                                    name: chars[name_tok.start..name_tok.end].iter().collect(),
                                     kind: DeclKind::Property,
                                     scope,
                                     name_start: name_tok.start,
@@ -477,8 +629,15 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                                     body_end: None,
                                     active_start: name_tok.start,
                                     active_end: usize::MAX,
+                                    owner: if is_ctor_prop {
+                                        pending.map(|p| p.decl)
+                                    } else {
+                                        None
+                                    },
                                 });
-                                if let Some(props) = frame_props.last_mut() {
+                                if is_ctor_prop {
+                                    ctor_props.push(index);
+                                } else if let Some(props) = frame_props.last_mut() {
                                     props.push(index);
                                 }
                             }
@@ -487,8 +646,22 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                     _ => {}
                 }
             }
-            TokenKind::OpenParen => paren_depth += 1,
-            TokenKind::CloseParen => paren_depth = paren_depth.saturating_sub(1),
+            TokenKind::OpenParen => {
+                if ctor_paren.is_none() && !class_header_colon {
+                    if let Some(p) = pending {
+                        if decls[p.decl].kind == DeclKind::Type {
+                            ctor_paren = Some((paren_depth + 1, stack.len()));
+                        }
+                    }
+                }
+                paren_depth += 1;
+            }
+            TokenKind::CloseParen => {
+                paren_depth = paren_depth.saturating_sub(1);
+                if ctor_paren.map_or(false, |(depth, _)| depth > paren_depth) {
+                    ctor_paren = None;
+                }
+            }
             TokenKind::OpenBrace => {
                 let decl = if paren_depth == 0 {
                     pending.take().map(|p| p.decl)
@@ -500,6 +673,18 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                 }
                 stack.push(decl);
                 frame_props.push(Vec::new());
+                if let Some(index) = decl {
+                    if decls[index].kind == DeclKind::Type && !ctor_props.is_empty() {
+                        let props = std::mem::take(&mut ctor_props);
+                        if let Some(frame) = frame_props.last_mut() {
+                            frame.extend(props);
+                        }
+                    } else {
+                        ctor_props.clear();
+                    }
+                    ctor_paren = None;
+                    class_header_colon = false;
+                }
             }
             TokenKind::CloseBrace => {
                 let closing_depth = stack.len();
@@ -521,8 +706,16 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                 }
             }
             TokenKind::Other => {
+                let ch = chars[tok.start];
+                if ch == ':' && paren_depth == 0 {
+                    if pending.map_or(false, |p| decls[p.decl].kind == DeclKind::Type) {
+                        // A supertype clause means later parens are calls, not
+                        // the primary constructor.
+                        class_header_colon = true;
+                    }
+                }
                 // `fun f() = ...`: an expression body instead of a block.
-                if chars[tok.start] == '=' && paren_depth == 0 {
+                if ch == '=' && paren_depth == 0 {
                     if let Some(p) = pending.take() {
                         let end = expression_end(chars, tok.start + 1);
                         decls[p.decl].body_start = Some(tok.start);
@@ -536,7 +729,12 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
         i += 1;
     }
 
+    // Resolve real declarations first, then parameters and constructor
+    // properties, which inherit the visibility range of their owner.
     for decl in decls.iter_mut() {
+        if decl.owner.is_some() {
+            continue;
+        }
         if decl.body_start.is_none() && decl.kind != DeclKind::Property {
             // A bodyless declaration (abstract member, marker interface)
             // only owns its header.
@@ -545,6 +743,13 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
         if decl.active_end == usize::MAX {
             decl.active_end = chars.len();
         }
+    }
+    for index in 0..decls.len() {
+        let Some(owner) = decls[index].owner else {
+            continue;
+        };
+        let owner_end = decls[owner].active_end;
+        decls[index].active_end = owner_end.max(decls[index].name_end);
     }
     decls
 }
@@ -1066,5 +1271,121 @@ class A {
         let caret = offset_of(text, "val text") + 4;
         assert_eq!(scope_of(text, caret), "A.f");
         assert_eq!(symbol_usages(text, caret).len(), 2);
+    }
+
+    #[test]
+    fn parameter_shadows_member_property() {
+        let text = "\
+class C {
+    val value = 0
+    fun set(value: Int) {
+        println(value)
+    }
+}";
+        // The member is only its own declaration; the parameter and its use
+        // are a different symbol despite the shared spelling.
+        let member = offset_of(text, "val value") + 4;
+        assert_eq!(symbol_usages(text, member).len(), 1);
+        assert_eq!(unrelated(text, member).len(), 2);
+
+        let parameter = offset_of(text, "fun set(value") + 8;
+        assert_eq!(symbol_usages(text, parameter).len(), 2);
+        assert_eq!(unrelated(text, parameter).len(), 1);
+        assert_eq!(summary(text, parameter), "2 usage(s), 1 unrelated excluded");
+    }
+
+    #[test]
+    fn same_named_parameters_in_different_functions_are_distinct() {
+        let text = "\
+fun first(count: Int) {
+    println(count)
+}
+fun second(count: Int) {
+    println(count)
+}";
+        let first = offset_of(text, "count: Int");
+        assert_eq!(symbol_usages(text, first).len(), 2);
+        assert_eq!(unrelated(text, first).len(), 2);
+    }
+
+    #[test]
+    fn generic_parameter_types_do_not_split_the_parameter_list() {
+        let text = "\
+class C {
+    val count = 0
+    fun f(map: Map<String, Int>, count: Int) {
+        println(count)
+    }
+}";
+        // If the comma inside Map<...> split the list, `count` would not be a
+        // parameter and the member property would win.
+        let caret = offset_of(text, "count: Int");
+        assert_eq!(symbol_usages(text, caret).len(), 2);
+        assert_eq!(unrelated(text, caret).len(), 1);
+    }
+
+    #[test]
+    fn lambda_defaults_do_not_hide_later_parameters() {
+        let text = "\
+class C {
+    val count = 0
+    fun f(cb: () -> Unit = { a, b -> a + b }, count: Int) {
+        println(count)
+    }
+}";
+        let caret = offset_of(text, "count: Int");
+        assert_eq!(symbol_usages(text, caret).len(), 2);
+        assert_eq!(unrelated(text, caret).len(), 1);
+    }
+
+    #[test]
+    fn comparison_in_a_default_value_does_not_hide_later_parameters() {
+        let text = "\
+class C {
+    val count = 0
+    fun f(limit: Int = if (a < b) 1 else 2, count: Int) {
+        println(count)
+    }
+}";
+        let caret = offset_of(text, "count: Int");
+        assert_eq!(symbol_usages(text, caret).len(), 2);
+        assert_eq!(unrelated(text, caret).len(), 1);
+    }
+
+    #[test]
+    fn constructor_property_is_a_member() {
+        let text = "\
+class Widget(val label: String) {
+    fun show() {
+        println(label)
+    }
+    fun hide() {
+        val label = \"hidden\"
+        println(label)
+    }
+}";
+        // Header declaration and the use in show(); the local declaration and
+        // its use in hide() are a different symbol.
+        let member = offset_of(text, "val label") + 4;
+        assert_eq!(symbol_usages(text, member).len(), 2);
+        assert_eq!(unrelated(text, member).len(), 2);
+
+        let local = offset_of(text, "val label = ") + 4;
+        assert_eq!(symbol_usages(text, local).len(), 2);
+        assert_eq!(unrelated(text, local).len(), 2);
+    }
+
+    #[test]
+    fn constructor_property_survives_a_supertype_clause() {
+        let text = "\
+open class Base(value: Int)
+class C(val value: Int) : Base(value) {
+    fun show() = println(value)
+}";
+        let member = offset_of(text, "val value") + 4;
+        // Declaration, the super constructor argument and show(); the Base
+        // constructor parameter is a different symbol.
+        assert_eq!(symbol_usages(text, member).len(), 3);
+        assert_eq!(unrelated(text, member).len(), 1);
     }
 }
