@@ -4897,6 +4897,12 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .id_salt("translations-table")
                 .max_height(460.0)
                 .show(ui, |ui| {
+                    // The default column stays visible next to the filtered
+                    // language, so a translation can be read beside its source.
+                    let visible = crate::translations::visible_locales(
+                        &studio.translation_table,
+                        &studio.translation_filter,
+                    );
                     for row_index in 0..studio.translation_table.len() {
                         let key = studio.translation_table[row_index].key.clone();
                         let columns = studio.translation_table[row_index].values.len();
@@ -4910,9 +4916,7 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             for column in 0..columns {
                                 let locale =
                                     studio.translation_table[row_index].values[column].0.clone();
-                                let filter = studio.translation_filter.trim().to_lowercase();
-                                if !filter.is_empty() && !locale.to_lowercase().contains(&filter)
-                                {
+                                if !visible.contains(&locale) {
                                     continue;
                                 }
                                 ui.label(

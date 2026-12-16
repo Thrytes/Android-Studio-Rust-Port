@@ -1722,6 +1722,26 @@ fn translations_dialog_lists_missing_keys_for_the_filtered_locale() {
     assert!(h.query_by_label_contains("Missing 1 key(s) for de").is_some());
     assert!(h.query_by_label("title  default=Hello").is_some());
     assert!(h.query_by_label("orphan  de=Waisen").is_none());
+    // The default column stays visible next to the filtered language.
+    let column_values: Vec<String> = h
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .filter_map(|node| node.value())
+        .collect();
+    assert_eq!(
+        column_values
+            .iter()
+            .filter(|value| value.as_str() == "Demo")
+            .count(),
+        1,
+        "default column hidden by the locale filter: {column_values:?}"
+    );
+    assert_eq!(
+        column_values
+            .iter()
+            .filter(|value| value.as_str() == "Demo DE")
+            .count(),
+        1
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
