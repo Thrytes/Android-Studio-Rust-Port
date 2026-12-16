@@ -47,11 +47,34 @@ pub fn adaptive_icon_round(foreground: &str, background: &str) -> String {
 /// The color must be `#RRGGBB`; anything else falls back to white so a typo
 /// cannot produce an unparseable resource.
 pub fn background_xml(color: &str) -> String {
+    background_xml_named("ic_launcher_background", color)
+}
+
+/// Color resource named `name`, referenced by the adaptive background layer.
+///
+/// The name must match the one passed to [`adaptive_icon`] as `background`;
+/// invalid colors fall back to white exactly like [`background_xml`].
+pub fn background_xml_named(name: &str, color: &str) -> String {
     let color = if valid_color(color) { color } else { "#FFFFFF" };
     format!(
-        "<resources><color name=\"ic_launcher_background\">{}</color></resources>",
-        color
+        "<resources><color name=\"{}\">{}</color></resources>",
+        name, color
     )
+}
+
+/// Vector drawable used as the adaptive foreground layer.
+///
+/// The art is a plain white disc on the 108dp adaptive canvas; a project can
+/// replace the file without touching the descriptor that references it.
+pub fn foreground_xml() -> String {
+    let mut out = String::new();
+    out.push_str("<vector xmlns:android=\"http://schemas.android.com/apk/res/android\"");
+    out.push_str(" android:width=\"108dp\" android:height=\"108dp\"");
+    out.push_str(" android:viewportWidth=\"108\" android:viewportHeight=\"108\">");
+    out.push_str("<path android:fillColor=\"#FFFFFF\"");
+    out.push_str(" android:pathData=\"M54,54m-24,0a24,24 0,1 1,48 0a24,24 0,1 1,-48 0\"/>");
+    out.push_str("</vector>");
+    out
 }
 
 /// True for exactly `#RRGGBB` with six hex digits.
@@ -96,12 +119,13 @@ fn scale(base: u32, size: u32) -> u32 {
 
 /// Every resource file for an adaptive launcher icon.
 ///
-/// Always emits the adaptive descriptor and the background color; `round`
-/// adds the `ic_launcher_round` variant that launchers with round masks
-/// request. Density rasters are not emitted here - the caller sizes them
-/// with [`density_sizes`].
+/// Always emits the adaptive descriptor(s), the foreground vector drawable
+/// and the background color resource; `round` adds the `ic_launcher_round`
+/// variant that launchers with round masks request. Density rasters are not
+/// emitted here - the caller sizes them with [`density_sizes`] and can add the
+/// legacy XML with [`legacy_icons`] or [`plan_with_legacy`].
 pub fn plan(foreground: &str, background: &str, color: &str, round: bool) -> Vec<IconFile> {
-    let mut files = Vec::with_capacity(if round { 3 } else { 2 });
+    let mut files = Vec::with_capacity(if round { 4 } else { 3 });
     files.push(IconFile {
         path: "res/mipmap-anydpi-v26/ic_launcher.xml".to_string(),
         content: adaptive_icon(foreground, background),
@@ -113,8 +137,12 @@ pub fn plan(foreground: &str, background: &str, color: &str, round: bool) -> Vec
         });
     }
     files.push(IconFile {
-        path: "res/values/ic_launcher_background.xml".to_string(),
-        content: background_xml(color),
+        path: format!("res/drawable/{foreground}.xml"),
+        content: foreground_xml(),
+    });
+    files.push(IconFile {
+        path: format!("res/values/{background}.xml"),
+        content: background_xml_named(background, color),
     });
     files
 }
@@ -275,26 +303,59 @@ mod tests {
     }
 
     #[test]
-    fn plan_without_round_has_two_files() {
+    fn plan_without_round_has_three_files() {
         let files = plan(
             "ic_launcher_foreground",
             "ic_launcher_background",
             "#FF0000",
             false,
         );
-        assert_eq!(files.len(), 2);
+        assert_eq!(files.len(), 3);
         assert_eq!(files[0].path, "res/mipmap-anydpi-v26/ic_launcher.xml");
-        assert_eq!(files[1].path, "res/values/ic_launcher_background.xml");
-        assert!(files[1].content.contains("#FF0000"));
+        assert_eq!(files[1].path, "res/drawable/ic_launcher_foreground.xml");
+        assert_eq!(files[2].path, "res/values/ic_launcher_background.xml");
+        assert!(files[2].content.contains("#FF0000"));
     }
 
     #[test]
-    fn plan_with_round_has_three_files() {
+    fn plan_with_round_has_four_files() {
         let files = plan("fg", "bg", "#00FF00", true);
-        assert_eq!(files.len(), 3);
+        assert_eq!(files.len(), 4);
         assert!(files
             .iter()
             .any(|file| file.path == "res/mipmap-anydpi-v26/ic_launcher_round.xml"));
+    }
+
+    #[test]
+    fn plan_generates_the_referenced_foreground_and_background() {
+        let files = plan("my_foreground", "my_background", "#123456", false);
+        let descriptor = &files[0].content;
+        assert!(descriptor.contains("@drawable/my_foreground"));
+        assert!(descriptor.contains("@color/my_background"));
+
+        let foreground = files
+            .iter()
+            .find(|file| file.path == "res/drawable/my_foreground.xml")
+            .expect("foreground drawable");
+        assert!(foreground.content.starts_with("<vector"));
+        assert!(foreground.content.ends_with("</vector>"));
+        assert!(foreground.content.contains("android:pathData="));
+
+        let background = files
+            .iter()
+            .find(|file| file.path == "res/values/my_background.xml")
+            .expect("background color");
+        assert!(background
+            .content
+            .contains("<color name=\"my_background\">#123456</color>"));
+    }
+
+    #[test]
+    fn named_background_keeps_the_default_helper_compatible() {
+        assert_eq!(
+            background_xml("#336699"),
+            background_xml_named("ic_launcher_background", "#336699")
+        );
     }
 
     #[test]
@@ -377,6 +438,25 @@ mod tests {
             let total = paths.len();
             paths.dedup();
             assert_eq!(paths.len(), total, "duplicate paths in the plan");
+        }
+    }
+
+    #[test]
+    fn plan_with_legacy_has_adaptive_layers_and_every_density() {
+        let files = plan_with_legacy("fg", "bg", "#000000", true);
+        for path in [
+            "res/mipmap-anydpi-v26/ic_launcher.xml",
+            "res/mipmap-anydpi-v26/ic_launcher_round.xml",
+            "res/drawable/fg.xml",
+            "res/values/bg.xml",
+        ] {
+            assert!(files.iter().any(|file| file.path == path), "missing {path}");
+        }
+        for suffix in density_suffixes() {
+            for name in ["ic_launcher.xml", "ic_launcher_round.xml"] {
+                let path = format!("res/mipmap-{suffix}/{name}");
+                assert!(files.iter().any(|file| file.path == path), "missing {path}");
+            }
         }
     }
 }

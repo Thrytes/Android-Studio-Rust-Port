@@ -8492,7 +8492,7 @@ impl Studio {
             .cloned()
             .or_else(|| variant.resource_dirs.first().cloned())
             .ok_or_else(|| "No resource directory for this variant.".to_string())?;
-        let files = crate::launchericon::plan(
+        let files = crate::launchericon::plan_with_legacy(
             self.launcher_icon_foreground.trim(),
             self.launcher_icon_background.trim(),
             self.launcher_icon_color.trim(),
@@ -8500,11 +8500,21 @@ impl Studio {
         );
         let mut written = 0;
         for file in files {
-            let path = res_dir.join(&file.path);
+            // IconFile paths are relative to `res/`, which `res_dir` already is.
+            let relative = file.path.strip_prefix("res/").unwrap_or(&file.path);
+            let path = res_dir.join(relative);
+            // Re-running the generator must not stack duplicate declarations.
+            let existing = match self.tabs.iter().find(|doc| doc.path == path) {
+                Some(doc) => Some(doc.text.clone()),
+                None => fs::read_to_string(&path).ok(),
+            };
+            if existing.as_deref() == Some(file.content.as_str()) {
+                continue;
+            }
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
             }
-            fs::write(&path, file.content).map_err(|e| format!("{}: {e}", path.display()))?;
+            self.write_source_text(&path, &file.content)?;
             written += 1;
         }
         self.launcher_icon_open = false;
@@ -16328,6 +16338,89 @@ fun main() {
         let from_local = label(&studio);
         assert_eq!(from_local.value, "FromLocal");
         assert_eq!(from_local.origin, local.display().to_string());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn launcher_icon_writes_adaptive_and_every_legacy_density_once() {
+        let root = scratch("launcher-icon");
+        let res = root.join("app/src/main/res");
+        fs::create_dir_all(&res).unwrap();
+        let mut studio = studio_for(&root);
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "8.7".to_string(),
+            agp: None,
+            variants: vec![crate::sync::Variant {
+                module_path: ":app".to_string(),
+                module_name: "app".to_string(),
+                module_dir: root.clone(),
+                name: "debug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: Vec::new(),
+                application_id: "com.example.app".to_string(),
+                resource_dirs: vec![res.clone()],
+                java_dirs: Vec::new(),
+                manifests: Vec::new(),
+            }],
+            library_modules: Vec::new(),
+        });
+
+        studio.open_launcher_icon();
+        studio.generate_launcher_icon().unwrap();
+
+        let read = |relative: &str| {
+            fs::read_to_string(res.join(relative))
+                .unwrap_or_else(|error| panic!("{relative}: {error}"))
+        };
+        let adaptive = read("mipmap-anydpi-v26/ic_launcher.xml");
+        assert!(adaptive.contains("@drawable/ic_launcher_foreground"), "{adaptive}");
+        assert!(adaptive.contains("@color/ic_launcher_background"), "{adaptive}");
+        read("mipmap-anydpi-v26/ic_launcher_round.xml");
+        read("drawable/ic_launcher_foreground.xml");
+        let background = read("values/ic_launcher_background.xml");
+        assert!(
+            background.contains("<color name=\"ic_launcher_background\">#FFFFFF</color>"),
+            "{background}"
+        );
+        for suffix in crate::launchericon::density_suffixes() {
+            let legacy = read(&format!("mipmap-{suffix}/ic_launcher.xml"));
+            assert!(legacy.contains("<layer-list"), "{suffix}: {legacy}");
+            read(&format!("mipmap-{suffix}/ic_launcher_round.xml"));
+        }
+
+        // A second run writes nothing and stacks no duplicate declarations.
+        let snapshot = |res: &Path| {
+            let mut files: Vec<(String, String)> = Vec::new();
+            walk_android_files(res, &mut |file| {
+                files.push((
+                    file.display().to_string(),
+                    fs::read_to_string(file).unwrap(),
+                ));
+            });
+            files
+        };
+        let before = snapshot(&res);
+        studio.generate_launcher_icon().unwrap();
+        assert_eq!(snapshot(&res), before);
+        assert_eq!(
+            read("mipmap-anydpi-v26/ic_launcher.xml")
+                .matches("<adaptive-icon")
+                .count(),
+            1
+        );
+        assert_eq!(
+            read("mipmap-mdpi/ic_launcher.xml")
+                .matches("<layer-list")
+                .count(),
+            1
+        );
+        match &studio.banner {
+            Some(Banner::Info(message)) => {
+                assert!(message.contains("0 launcher icon"), "{message}")
+            }
+            other => panic!("expected info banner, got {other:?}"),
+        }
 
         let _ = fs::remove_dir_all(&root);
     }
