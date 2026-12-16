@@ -342,6 +342,33 @@ fn resource_fingerprint(dirs: &[PathBuf]) -> u64 {
     hasher.finish()
 }
 
+/// Terminate `pid` and its descendants, never other processes.
+///
+/// Windows has no signal for a console-less child tree, so `taskkill /T`
+/// targets exactly this build's PID. A global `taskkill /IM java.exe` would
+/// also stop unrelated builds and the Gradle daemon, so it is never used.
+/// Returns whether the OS reported the tree as stopped.
+fn kill_process_tree(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("taskkill");
+        command.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        crate::processext::hide_window(&mut command);
+        return command
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 fn walk_android_files(dir: &Path, visit: &mut dyn FnMut(&Path)) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -731,6 +758,8 @@ pub struct Run {
     /// When the child started, for the elapsed-time display.
     pub started: Option<std::time::Instant>,
     child: Option<Child>,
+    /// PID of the build child, kept so cancellation can target its tree.
+    pid: u32,
     rx: Receiver<String>,
 }
 
@@ -770,6 +799,7 @@ impl Run {
         }
 
         let mut child = command.spawn()?;
+        let pid = child.id();
         let (tx, rx) = channel::<String>();
 
         if let Some(stdout) = child.stdout.take() {
@@ -818,6 +848,7 @@ impl Run {
             log: LogBuffer::new(),
             started: Some(std::time::Instant::now()),
             child: Some(child),
+            pid,
             rx,
         })
     }
@@ -826,15 +857,42 @@ impl Run {
         self.phase == RunPhase::Running
     }
 
-    /// Stop the running build. The CLI is a child process, so killing it is
-    /// the only way to interrupt Gradle from here.
+    /// Stop the running build and its Gradle descendants.
+    ///
+    /// Only the process tree rooted at this build's child is terminated -
+    /// never every `java.exe` - so unrelated builds and daemons keep running.
+    /// The child is then awaited with a bounded timeout and killed directly if
+    /// the tree kill did not report an exit.
     pub fn cancel(&mut self) {
+        let tree_stopped = kill_process_tree(self.pid);
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut exited = false;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => {
+                        exited = true;
+                        break;
+                    }
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                    _ => break,
+                }
+            }
+            if !exited {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
         self.phase = RunPhase::Cancelled;
-        self.log.push("[rstudio] run cancelled".to_string());
+        let note = if tree_stopped {
+            "run cancelled"
+        } else {
+            "run cancelled; the process tree could not be confirmed stopped"
+        };
+        self.log.push(format!("[rstudio] {note}"));
     }
 
     pub fn poll(&mut self) {
@@ -16034,5 +16092,70 @@ fun main() {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    fn spawn_sleeper() -> Child {
+        let mut command = Command::new("cmd.exe");
+        command.args(["/C", "ping", "-n", "30", "127.0.0.1"]);
+        crate::processext::hide_window(&mut command);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleeper")
+    }
+
+    #[cfg(windows)]
+    fn process_alive(pid: u32) -> bool {
+        let mut command = Command::new("tasklist");
+        command.args(["/FI", &format!("PID eq {pid}"), "/NH"]);
+        crate::processext::hide_window(&mut command);
+        let output = command.output().expect("tasklist");
+        String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancel_stops_only_the_build_process_tree() {
+        let (_tx, rx) = channel();
+        let child = spawn_sleeper();
+        let pid = child.id();
+        let mut unrelated = spawn_sleeper();
+        let unrelated_pid = unrelated.id();
+        assert!(process_alive(pid));
+        assert!(process_alive(unrelated_pid));
+
+        let mut run = Run {
+            task: ":app:assembleDebug".to_string(),
+            phase: RunPhase::Running,
+            exit_code: None,
+            log: LogBuffer::new(),
+            started: Some(std::time::Instant::now()),
+            child: Some(child),
+            pid,
+            rx,
+        };
+        run.cancel();
+
+        assert_eq!(run.phase, RunPhase::Cancelled);
+        assert!(run.child.is_none());
+        assert!(
+            !process_alive(pid),
+            "build process {pid} survived cancellation"
+        );
+        assert!(
+            process_alive(unrelated_pid),
+            "unrelated process {unrelated_pid} was killed"
+        );
+        assert!(run.log.text().contains("run cancelled"));
+
+        // Clean up the unrelated process.
+        let mut command = Command::new("taskkill");
+        command.args(["/PID", &unrelated_pid.to_string(), "/T", "/F"]);
+        crate::processext::hide_window(&mut command);
+        let _ = command.output();
+        let _ = unrelated.wait();
     }
 }
