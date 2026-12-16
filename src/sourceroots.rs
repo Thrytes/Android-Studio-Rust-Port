@@ -91,6 +91,24 @@ pub fn active<'a>(roots: &'a [SourceRoot], variant: &str) -> Vec<&'a SourceRoot>
         .collect()
 }
 
+/// Roots a navigation request may open in `variant`.
+///
+/// Same list as [`active`] plus generated roots without a variant (the shared
+/// `build/generated/kotlin`): the build model cannot attach those to one
+/// variant, yet after their generating task runs they may hold the class the
+/// user is navigating to. Scanning still uses [`active`]; this list is for
+/// "open the declaration" only.
+pub fn navigable<'a>(roots: &'a [SourceRoot], variant: &str) -> Vec<&'a SourceRoot> {
+    let active_paths: HashSet<&str> = active(roots, variant)
+        .iter()
+        .map(|root| root.path.as_str())
+        .collect();
+    roots
+        .iter()
+        .filter(|root| root.variant.is_none() || active_paths.contains(root.path.as_str()))
+        .collect()
+}
+
 /// Combine hand-written and generated roots, hand-written first.
 ///
 /// Duplicates are removed by path; the first copy wins.
@@ -150,7 +168,122 @@ pub fn from_build_model(module_dir: &str, variant: &str, extra_dirs: &[String]) 
     parse(&paths)
 }
 
-/// Paths under `build/` that [`classify`] does not know.
+/// Roots for a project: classified tree directories plus the generated roots
+/// the Gradle build model knows for `variant`.
+///
+/// The tree walk normally skips `build/`, so generated roots only reach the
+/// dialog through the model. Hand-written roots stay first and duplicates are
+/// removed by path, exactly like [`merge`].
+pub fn project_roots(
+    tree_dirs: &[String],
+    module_dir: &str,
+    variant: &str,
+    extra_dirs: &[String],
+) -> Vec<SourceRoot> {
+    let tree = parse(tree_dirs);
+    let generated = from_build_model(module_dir, variant, extra_dirs);
+    merge(&tree, &generated)
+}
+
+/// One class file that can be opened by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassEntry {
+    /// Fully qualified name, e.g. `com.example.Foo_Impl`.
+    pub name: String,
+    /// Path exactly as the caller supplied it.
+    pub path: String,
+    /// Source-root kind that contains the file (`kapt`, `kotlin`, ...).
+    pub kind: String,
+    /// True when the containing root is written by the build.
+    pub generated: bool,
+}
+
+/// Qualified class name of `file` when it lives under `root`.
+///
+/// Only `.java` and `.kt` files are classes; package directories become the
+/// name prefix (`.../com/example/Foo.kt` -> `com.example.Foo`). Comparison of
+/// the root prefix ignores separator style and ASCII case, like the rest of
+/// the module. Returns `None` for a file outside the root or without a class
+/// extension.
+pub fn class_name(root: &SourceRoot, file: &str) -> Option<String> {
+    let mut parts = relative_segments(file, &root.path)?;
+    let last = parts.pop()?;
+    let (stem, extension) = last.rsplit_once('.')?;
+    if stem.is_empty() || !matches!(extension.to_ascii_lowercase().as_str(), "java" | "kt") {
+        return None;
+    }
+    parts.push(stem);
+    Some(parts.join("."))
+}
+
+/// Index the class files under the roots [`navigable`] allows in `variant`.
+///
+/// This is what makes generated classes reachable: after the generating task
+/// ran, the caller passes the files it wrote and they resolve by name even
+/// though `build/` is excluded from scanning. When several roots nest, the
+/// most specific one names the class. The first file for a name wins.
+pub fn class_index(
+    roots: &[SourceRoot],
+    files: &[String],
+    variant: &str,
+) -> Vec<ClassEntry> {
+    let navigable_roots = navigable(roots, variant);
+    let mut seen = HashSet::new();
+    let mut index = Vec::new();
+    for file in files {
+        let Some(root) = navigable_roots
+            .iter()
+            .filter(|root| relative_segments(file, &root.path).is_some())
+            .max_by_key(|root| segments(&root.path).len())
+        else {
+            continue;
+        };
+        let Some(name) = class_name(root, file) else {
+            continue;
+        };
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        index.push(ClassEntry {
+            name,
+            path: file.clone(),
+            kind: root.kind.clone(),
+            generated: root.generated,
+        });
+    }
+    index
+}
+
+/// Look a class up by fully qualified name, then by its simple name.
+pub fn find_class<'a>(index: &'a [ClassEntry], name: &str) -> Option<&'a ClassEntry> {
+    index
+        .iter()
+        .find(|entry| entry.name == name)
+        .or_else(|| {
+            index
+                .iter()
+                .find(|entry| entry.name.rsplit('.').next() == Some(name))
+        })
+}
+
+/// Path segments of `file` after `root`, or `None` when it is not inside it.
+fn relative_segments<'a>(file: &'a str, root: &str) -> Option<Vec<&'a str>> {
+    let file_parts = segments(file);
+    let root_parts = segments(root);
+    if root_parts.is_empty() || file_parts.len() <= root_parts.len() {
+        return None;
+    }
+    if !file_parts
+        .iter()
+        .zip(&root_parts)
+        .all(|(part, expected)| part.eq_ignore_ascii_case(expected))
+    {
+        return None;
+    }
+    Some(file_parts[root_parts.len()..].to_vec())
+}
+
+
 ///
 /// Input order is kept. The build writes many directories that are not source
 /// roots (`intermediates`, `outputs`, `reports`, ...); surfacing them separately
@@ -564,5 +697,136 @@ mod tests {
             summary_with_unclassified(&[], &[]),
             "0 handwritten, 0 generated, 0 unclassified"
         );
+    }
+
+    #[test]
+    fn navigable_includes_shared_generated_roots() {
+        let roots = parse(&[
+            "src/main/kotlin".to_string(),
+            "build/generated/source/kapt/debug".to_string(),
+            "build/generated/kotlin".to_string(),
+        ]);
+        let paths = |variant: &str| -> Vec<String> {
+            navigable(&roots, variant)
+                .iter()
+                .map(|root| root.path.clone())
+                .collect()
+        };
+        assert_eq!(
+            paths("debug"),
+            vec![
+                "src/main/kotlin",
+                "build/generated/source/kapt/debug",
+                "build/generated/kotlin",
+            ]
+        );
+        // The shared generated root has no variant, so every variant sees it;
+        // the kapt root is specific to debug.
+        assert_eq!(
+            paths("release"),
+            vec!["src/main/kotlin", "build/generated/kotlin"]
+        );
+        assert_eq!(
+            paths(""),
+            vec!["src/main/kotlin", "build/generated/kotlin"]
+        );
+    }
+
+    #[test]
+    fn project_roots_adds_generated_roots_the_tree_cannot_see() {
+        let tree = vec!["app/src/main/kotlin".to_string()];
+        let roots = project_roots(&tree, "app", "debug", &[]);
+        assert!(roots
+            .iter()
+            .any(|root| root.path == "app/src/main/kotlin" && !root.generated));
+        assert!(roots.iter().any(|root| root.path
+            == "app/build/generated/source/kapt/debug"
+            && root.generated));
+        assert!(!roots[0].generated);
+
+        // A generated dir already in the tree is not listed twice.
+        let tree = vec![
+            "app/src/main/kotlin".to_string(),
+            "app/build/generated/source/kapt/debug".to_string(),
+        ];
+        let roots = project_roots(&tree, "app", "debug", &[]);
+        assert_eq!(
+            roots
+                .iter()
+                .filter(|root| root.path == "app/build/generated/source/kapt/debug")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn class_name_uses_package_dirs() {
+        let root = classified("app/build/generated/source/kapt/debug");
+        assert_eq!(
+            class_name(
+                &root,
+                "app/build/generated/source/kapt/debug/com/example/Foo_Impl.java"
+            )
+            .as_deref(),
+            Some("com.example.Foo_Impl")
+        );
+        // Separator style and ASCII case do not matter.
+        assert_eq!(
+            class_name(
+                &root,
+                r"APP\BUILD\GENERATED\SOURCE\KAPT\DEBUG\com\example\Alt.kt"
+            )
+            .as_deref(),
+            Some("com.example.Alt")
+        );
+        // Outside the root, a non-source file, or a lookalike prefix: no class.
+        assert_eq!(
+            class_name(&root, "app/src/main/kotlin/com/example/Main.kt"),
+            None
+        );
+        assert_eq!(
+            class_name(
+                &root,
+                "app/build/generated/source/kapt/debug/com/example/notes.txt"
+            ),
+            None
+        );
+        assert_eq!(
+            class_name(
+                &root,
+                "app/build/generated/source/kapt/debugger/com/example/Foo.kt"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn generated_classes_are_navigable_after_the_task_runs() {
+        let roots = project_roots(&["app/src/main/kotlin".to_string()], "app", "debug", &[]);
+        let files = vec![
+            "app/src/main/kotlin/com/example/Main.kt".to_string(),
+            "app/build/generated/source/kapt/debug/com/example/Foo_Impl.java".to_string(),
+            "app/build/generated/kotlin/com/example/Shared.kt".to_string(),
+            "app/build/intermediates/javac/debug/classes/com/example/Ignored.class".to_string(),
+        ];
+        let index = class_index(&roots, &files, "debug");
+        let foo = find_class(&index, "Foo_Impl").expect("generated class is navigable");
+        assert_eq!(
+            foo.path,
+            "app/build/generated/source/kapt/debug/com/example/Foo_Impl.java"
+        );
+        assert!(foo.generated);
+        assert_eq!(foo.kind, "kapt");
+        assert_eq!(
+            find_class(&index, "Main").map(|entry| entry.generated),
+            Some(false)
+        );
+
+        // The shared generated root is visible from another variant too.
+        let release = class_index(&roots, &files, "release");
+        assert!(find_class(&release, "com.example.Shared").is_some());
+        assert!(find_class(&release, "Foo_Impl").is_none());
+        // Compiled output under intermediates is not a source class.
+        assert!(find_class(&index, "Ignored").is_none());
     }
 }

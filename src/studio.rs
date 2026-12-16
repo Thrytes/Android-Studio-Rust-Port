@@ -7403,15 +7403,110 @@ impl Studio {
     }
 
     /// Classify the project's source directories as handwritten or generated.
+    ///
+    /// The dialog lists the roots navigation may open
+    /// ([`crate::sourceroots::navigable`]), so a generated class stays reachable
+    /// after its task ran; scanning stays on
+    /// [`crate::sourceroots::active`] through [`Self::active_source_roots`].
     pub fn open_source_roots(&mut self) {
-        let paths: Vec<String> = self
+        let variant = self.source_root_variant();
+        self.source_roots = self.navigable_source_roots(&variant);
+        self.source_roots_open = true;
+    }
+
+    /// Source roots of the project, including generated roots the Gradle model
+    /// knows for `variant` even when their directories do not exist yet.
+    fn project_source_roots(&self, variant: &str) -> Vec<crate::sourceroots::SourceRoot> {
+        let tree_dirs: Vec<String> = self
             .tree
             .iter()
             .filter(|node| node.is_dir)
             .map(|node| node.path.display().to_string())
             .collect();
-        self.source_roots = crate::sourceroots::parse(&paths);
-        self.source_roots_open = true;
+        crate::sourceroots::project_roots(
+            &tree_dirs,
+            &self.source_root_module_dir(),
+            variant,
+            &[],
+        )
+    }
+
+    /// Roots a scan may read in `variant`: generated roots stay variant-scoped.
+    pub fn active_source_roots(&self, variant: &str) -> Vec<crate::sourceroots::SourceRoot> {
+        let roots = self.project_source_roots(variant);
+        crate::sourceroots::active(&roots, variant)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Roots navigation may open in `variant`, including shared generated ones.
+    pub fn navigable_source_roots(&self, variant: &str) -> Vec<crate::sourceroots::SourceRoot> {
+        let roots = self.project_source_roots(variant);
+        crate::sourceroots::navigable(&roots, variant)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Class index of the roots navigation allows in `variant`.
+    pub fn source_class_index(&self, variant: &str) -> Vec<crate::sourceroots::ClassEntry> {
+        let roots = self.navigable_source_roots(variant);
+        let files = self.source_files_under(&roots);
+        crate::sourceroots::class_index(&roots, &files, variant)
+    }
+
+    /// Class by fully qualified or simple name in `variant`.
+    pub fn find_source_class_in(
+        &self,
+        name: &str,
+        variant: &str,
+    ) -> Option<crate::sourceroots::ClassEntry> {
+        let index = self.source_class_index(variant);
+        crate::sourceroots::find_class(&index, name).cloned()
+    }
+
+    /// Class by name for the selected run configuration's variant.
+    pub fn find_source_class(&self, name: &str) -> Option<crate::sourceroots::ClassEntry> {
+        self.find_source_class_in(name, &self.source_root_variant())
+    }
+
+    /// Variant behind the selected run configuration, or an empty name.
+    fn source_root_variant(&self) -> String {
+        if let Some(variant) = self.active_variant() {
+            return variant.name.clone();
+        }
+        self.configs
+            .get(self.selected_config)
+            .map(|config| config.variant.clone())
+            .unwrap_or_default()
+    }
+
+    /// Module directory for generated roots; the project root without one.
+    fn source_root_module_dir(&self) -> String {
+        self.module_dir()
+            .or_else(|| self.project.clone())
+            .map(|path| path.display().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Source and class files under `roots`, plus files already in the tree.
+    fn source_files_under(
+        &self,
+        roots: &[crate::sourceroots::SourceRoot],
+    ) -> Vec<String> {
+        let mut files: Vec<String> = self
+            .tree
+            .iter()
+            .filter(|node| !node.is_dir)
+            .map(|node| node.path.display().to_string())
+            .collect();
+        for root in roots.iter().filter(|root| root.generated) {
+            walk_android_files(&PathBuf::from(&root.path), &mut |file| {
+                files.push(file.display().to_string());
+            });
+        }
+        files
     }
 
     /// Replace whole lines matched by trimmed `before` with `after`.
@@ -15395,6 +15490,65 @@ fun main() {
         assert!(!names.contains(&"main-app"));
         // The feature/x <-> feature/nested cycle terminates without duplicates.
         assert_eq!(builds.len(), 3);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn source_roots_include_generated_roots_from_the_model() {
+        let root = scratch("source-roots-model");
+        let shared = root.join("build/generated/kotlin/com/example");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join("Shared.kt"), "package com.example\nclass Shared\n").unwrap();
+        let debug = root.join("build/generated/source/kapt/debug/com/example");
+        fs::create_dir_all(&debug).unwrap();
+        fs::write(
+            debug.join("Foo_Impl.java"),
+            "package com.example;\nclass Foo_Impl {}\n",
+        )
+        .unwrap();
+        let release = root.join("build/generated/source/kapt/release/com/example");
+        fs::create_dir_all(&release).unwrap();
+        fs::write(
+            release.join("Bar_Impl.java"),
+            "package com.example;\nclass Bar_Impl {}\n",
+        )
+        .unwrap();
+
+        let studio = studio_for(&root);
+        let has = |roots: &[crate::sourceroots::SourceRoot], suffix: &str| {
+            roots
+                .iter()
+                .any(|root| root.path.replace('\\', "/").ends_with(suffix))
+        };
+
+        // The shared generated root is navigable from every variant.
+        let debug_roots = studio.navigable_source_roots("debug");
+        assert!(has(&debug_roots, "build/generated/kotlin"));
+        assert!(has(&debug_roots, "build/generated/source/kapt/debug"));
+        assert!(!has(&debug_roots, "build/generated/source/kapt/release"));
+
+        let release_roots = studio.navigable_source_roots("release");
+        assert!(has(&release_roots, "build/generated/kotlin"));
+        assert!(!has(&release_roots, "build/generated/source/kapt/debug"));
+        assert!(has(&release_roots, "build/generated/source/kapt/release"));
+
+        // Scanning stays on active: the shared generated root is not active,
+        // and a variant-specific generated root only is for its variant.
+        let active_debug = studio.active_source_roots("debug");
+        assert!(has(&active_debug, "build/generated/source/kapt/debug"));
+        assert!(!has(&active_debug, "build/generated/kotlin"));
+
+        // Generated classes resolve through find_class after their task ran.
+        let foo = studio
+            .find_source_class_in("Foo_Impl", "debug")
+            .expect("debug generated class");
+        assert!(foo.generated);
+        assert_eq!(foo.kind, "kapt");
+        assert!(studio.find_source_class_in("Foo_Impl", "release").is_none());
+        assert!(studio
+            .find_source_class_in("com.example.Shared", "release")
+            .is_some());
 
         let _ = fs::remove_dir_all(&root);
     }
