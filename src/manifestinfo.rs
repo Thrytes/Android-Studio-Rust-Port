@@ -177,6 +177,61 @@ pub fn introduced_by_library(
         .collect()
 }
 
+/// One permission from the merged result and where it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionSource {
+    /// Permission name as it appears in the merged manifest.
+    pub permission: String,
+    /// Merge input that declares it, or `None` when no input does.
+    pub origin: Option<String>,
+    /// True when a library - not the application - introduced it.
+    pub from_library: bool,
+}
+
+/// Locate every permission of the merged result in the merge inputs.
+///
+/// `merged_xml` is the manifest AGP actually wrote, so it is the source of
+/// truth: a permission an input declares but the merge dropped is not
+/// reported, and a permission no input declares (injected by a tool, or from
+/// an input that was not passed) stays with `origin: None`. `app_path` names
+/// the application manifest; a permission it declares is attributed to the
+/// app even when a library is listed first. Duplicates in the merged manifest
+/// are collapsed and document order is kept.
+pub fn locate_permissions(
+    merged_xml: &str,
+    manifests: &[(String, &str)],
+    app_path: &str,
+) -> Vec<PermissionSource> {
+    let declared = permissions_with_origin(manifests);
+    let app_permissions: Vec<String> = manifests
+        .iter()
+        .filter(|(path, _)| same_path(path, app_path))
+        .flat_map(|(_, xml)| parse(xml).permissions)
+        .collect();
+
+    let mut result: Vec<PermissionSource> = Vec::new();
+    for permission in parse(merged_xml).permissions {
+        if result.iter().any(|known| known.permission == permission) {
+            continue;
+        }
+        let app_owns = app_permissions.contains(&permission);
+        let origin = if app_owns {
+            Some(app_path.to_string())
+        } else {
+            declared
+                .iter()
+                .find(|(name, _)| name == &permission)
+                .map(|(_, origin)| origin.clone())
+        };
+        result.push(PermissionSource {
+            from_library: !app_owns && origin.is_some(),
+            permission,
+            origin,
+        });
+    }
+    result
+}
+
 /// Inputs accepted by [`summary`].
 ///
 /// Rust has no function overloading and this module already exposes
@@ -683,5 +738,87 @@ mod tests {
         ];
 
         assert_eq!(summary(&permissions), "3 permission(s): 1 from libraries");
+    }
+
+    #[test]
+    fn locate_permissions_matches_the_merged_result_against_inputs() {
+        let merged = r#"<manifest>
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.CAMERA" />
+            <uses-permission android:name="android.permission.CAMERA" />
+            <uses-permission android:name="android.permission.VIBRATE" />
+            <uses-permission android:name="android.permission.INJECTED" />
+        </manifest>"#;
+        // Deliberately not app-first: app ownership must still win for CAMERA.
+        let manifests = vec![
+            ("libs/net.aar".to_string(), NET_LIBRARY),
+            ("app/src/main/AndroidManifest.xml".to_string(), APP_MANIFEST),
+            ("libs/core.aar".to_string(), CORE_LIBRARY),
+        ];
+
+        assert_eq!(
+            locate_permissions(merged, &manifests, "app/src/main/AndroidManifest.xml"),
+            vec![
+                PermissionSource {
+                    permission: "android.permission.INTERNET".to_string(),
+                    origin: Some("app/src/main/AndroidManifest.xml".to_string()),
+                    from_library: false,
+                },
+                PermissionSource {
+                    permission: "android.permission.CAMERA".to_string(),
+                    origin: Some("app/src/main/AndroidManifest.xml".to_string()),
+                    from_library: false,
+                },
+                PermissionSource {
+                    permission: "android.permission.VIBRATE".to_string(),
+                    origin: Some("libs/core.aar".to_string()),
+                    from_library: true,
+                },
+                // No input declares it: provenance is unknown, not a library.
+                PermissionSource {
+                    permission: "android.permission.INJECTED".to_string(),
+                    origin: None,
+                    from_library: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn locate_permissions_follows_the_result_not_the_inputs() {
+        let merged =
+            r#"<manifest><uses-permission android:name="android.permission.INTERNET" /></manifest>"#;
+        let manifests = vec![
+            ("app/src/main/AndroidManifest.xml".to_string(), APP_MANIFEST),
+            ("libs/core.aar".to_string(), CORE_LIBRARY),
+        ];
+
+        // The inputs still declare CAMERA and VIBRATE, but the merge dropped
+        // them, so they must not be reported as introduced.
+        let sources = locate_permissions(merged, &manifests, "app/src/main/AndroidManifest.xml");
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].permission, "android.permission.INTERNET");
+        assert!(!sources[0].from_library);
+        assert_eq!(
+            introduced_by_library(&manifests, "app/src/main/AndroidManifest.xml").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn locate_permissions_without_a_matching_app_uses_input_origins() {
+        let merged = r#"<manifest>
+            <uses-permission android:name="android.permission.CAMERA" />
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+        </manifest>"#;
+        let manifests = vec![
+            ("libs/core.aar".to_string(), CORE_LIBRARY),
+            ("libs/net.aar".to_string(), NET_LIBRARY),
+        ];
+
+        let sources = locate_permissions(merged, &manifests, "app/AndroidManifest.xml");
+        assert_eq!(sources[0].origin.as_deref(), Some("libs/core.aar"));
+        assert!(sources.iter().all(|source| source.from_library));
+        assert!(locate_permissions("", &manifests, "app/AndroidManifest.xml").is_empty());
     }
 }

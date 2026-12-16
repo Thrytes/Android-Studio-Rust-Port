@@ -2071,6 +2071,8 @@ pub struct Studio {
     pub manifest_merge_open: bool,
     pub merged_manifest: Option<crate::manifestmerge::Element>,
     pub manifest_conflicts: Vec<(String, Vec<String>)>,
+    /// Every merged permission with its merge-input origin.
+    pub manifest_permissions: Vec<crate::manifestinfo::PermissionSource>,
     /// Vector Asset Studio dialog.
     pub vector_asset_open: bool,
     pub vector_asset_name: String,
@@ -2575,6 +2577,7 @@ impl Studio {
             manifest_merge_open: false,
             merged_manifest: None,
             manifest_conflicts: Vec::new(),
+            manifest_permissions: Vec::new(),
             vector_asset_open: false,
             vector_asset_name: String::new(),
             vector_asset_svg: String::new(),
@@ -8139,23 +8142,13 @@ impl Studio {
     ///
     /// AGP's own `manifest-merger-blame` report is the source of truth when
     /// the build wrote one; the local manifest assembly is only a fallback.
+    /// Permissions of the merged result are then attributed to the merge
+    /// inputs, with the app manifest owning its own declarations.
     pub fn open_merged_manifest(&mut self) {
         let Some(variant) = self.active_variant().cloned() else {
             self.banner = Some(Banner::Error("Sync the project first.".to_string()));
             return;
         };
-        if let Some(path) = manifest_blame_report(&variant) {
-            if let Ok(text) = fs::read_to_string(&path) {
-                if let Some(merged) =
-                    crate::manifestmerge::parse_blame(&path.display().to_string(), &text)
-                {
-                    self.manifest_conflicts = crate::manifestmerge::conflicts(&merged);
-                    self.merged_manifest = Some(merged);
-                    self.manifest_merge_open = true;
-                    return;
-                }
-            }
-        }
         let manifests: Vec<(String, String)> = variant
             .manifests
             .iter()
@@ -8165,17 +8158,49 @@ impl Studio {
                     .map(|text| (path.display().to_string(), text))
             })
             .collect();
-        if manifests.is_empty() {
+        let merged = manifest_blame_report(&variant)
+            .and_then(|path| {
+                let text = fs::read_to_string(&path).ok()?;
+                crate::manifestmerge::parse_blame(&path.display().to_string(), &text)
+            })
+            .or_else(|| {
+                if manifests.is_empty() {
+                    return None;
+                }
+                let borrowed: Vec<(String, &str)> = manifests
+                    .iter()
+                    .map(|(path, text)| (path.clone(), text.as_str()))
+                    .collect();
+                Some(crate::manifestmerge::merge(&borrowed))
+            });
+        let Some(merged) = merged else {
             self.banner = Some(Banner::Info(
                 "No manifests found for this variant.".to_string(),
             ));
             return;
-        }
+        };
+
+        // The app manifest owns its permissions even when a library input is
+        // listed first; everything else is library or unknown provenance.
+        let app_manifest = variant
+            .manifests
+            .iter()
+            .map(|path| path.display().to_string())
+            .find(|path| path.replace('\\', "/").ends_with("src/main/AndroidManifest.xml"))
+            .or_else(|| {
+                variant
+                    .manifests
+                    .first()
+                    .map(|path| path.display().to_string())
+            })
+            .unwrap_or_default();
+        let merged_xml = crate::manifestmerge::to_xml(&merged);
         let borrowed: Vec<(String, &str)> = manifests
             .iter()
             .map(|(path, text)| (path.clone(), text.as_str()))
             .collect();
-        let merged = crate::manifestmerge::merge(&borrowed);
+        self.manifest_permissions =
+            crate::manifestinfo::locate_permissions(&merged_xml, &borrowed, &app_manifest);
         self.manifest_conflicts = crate::manifestmerge::conflicts(&merged);
         self.merged_manifest = Some(merged);
         self.manifest_merge_open = true;
@@ -16421,6 +16446,82 @@ fun main() {
             }
             other => panic!("expected info banner, got {other:?}"),
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manifest_permissions_keep_their_origins() {
+        let root = scratch("manifest-permissions");
+        let app = root.join("app/src/main/AndroidManifest.xml");
+        fs::create_dir_all(app.parent().unwrap()).unwrap();
+        fs::write(
+            &app,
+            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <uses-permission android:name=\"android.permission.CAMERA\" />\n</manifest>\n",
+        )
+        .unwrap();
+        let library = root.join("lib/AndroidManifest.xml");
+        fs::create_dir_all(library.parent().unwrap()).unwrap();
+        fs::write(
+            &library,
+            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <uses-permission android:name=\"android.permission.INTERNET\" />\n</manifest>\n",
+        )
+        .unwrap();
+        let blame_dir = root.join(
+            "build/intermediates/manifest_merge_blame_file/debug/processDebugManifest",
+        );
+        fs::create_dir_all(&blame_dir).unwrap();
+        fs::write(
+            blame_dir.join("manifest-merger-blame-debug-report.txt"),
+            "\
+1<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">
+2    <uses-permission android:name=\"android.permission.INTERNET\" />
+3    <uses-permission android:name=\"android.permission.CAMERA\" />
+4    <uses-permission android:name=\"android.permission.RECORD_AUDIO\" />
+5</manifest>
+",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "8.7".to_string(),
+            agp: None,
+            variants: vec![crate::sync::Variant {
+                module_path: ":app".to_string(),
+                module_name: "app".to_string(),
+                module_dir: root.clone(),
+                name: "debug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: Vec::new(),
+                application_id: "com.example.app".to_string(),
+                resource_dirs: Vec::new(),
+                java_dirs: Vec::new(),
+                // The library sorts first: the app must still own CAMERA.
+                manifests: vec![library.clone(), app.clone()],
+            }],
+            library_modules: Vec::new(),
+        });
+        studio.open_merged_manifest();
+        assert!(studio.manifest_merge_open);
+
+        let by_name = |permission: &str| {
+            studio
+                .manifest_permissions
+                .iter()
+                .find(|source| source.permission == permission)
+                .unwrap_or_else(|| panic!("missing {permission}"))
+                .clone()
+        };
+        let camera = by_name("android.permission.CAMERA");
+        assert_eq!(camera.origin, Some(app.display().to_string()));
+        assert!(!camera.from_library);
+        let internet = by_name("android.permission.INTERNET");
+        assert_eq!(internet.origin, Some(library.display().to_string()));
+        assert!(internet.from_library);
+        let injected = by_name("android.permission.RECORD_AUDIO");
+        assert_eq!(injected.origin, None);
+        assert!(!injected.from_library);
 
         let _ = fs::remove_dir_all(&root);
     }
