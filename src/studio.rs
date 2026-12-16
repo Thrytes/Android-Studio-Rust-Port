@@ -6052,17 +6052,49 @@ impl Studio {
         files
     }
 
-    /// Included builds declared in settings.gradle(.kts).
+    /// Included builds declared in settings.gradle(.kts), including nested
+    /// composites discovered from each included build's own settings.
     pub fn composite_builds(&self) -> Vec<crate::compositebuild::IncludedBuild> {
         let Some(project) = &self.project else {
             return Vec::new();
         };
-        for name in ["settings.gradle.kts", "settings.gradle"] {
-            if let Ok(text) = fs::read_to_string(project.join(name)) {
-                return crate::compositebuild::parse_settings(&text);
+        let Some(main_settings) = Self::read_settings(project) else {
+            return Vec::new();
+        };
+        let main_root = project.display().to_string();
+        let mut included: Vec<crate::compositebuild::BuildSettings> = Vec::new();
+        let mut known: Vec<String> = Vec::new();
+        loop {
+            let builds = crate::compositebuild::discover(&main_root, &main_settings, &included);
+            let mut added = false;
+            for build in &builds {
+                if known.contains(&build.path) {
+                    continue;
+                }
+                known.push(build.path.clone());
+                let root = PathBuf::from(&build.path);
+                if let Some(text) = Self::read_settings(&root) {
+                    included.push(crate::compositebuild::BuildSettings {
+                        root: build.path.clone(),
+                        text,
+                    });
+                    added = true;
+                }
+            }
+            if !added {
+                return builds;
             }
         }
-        Vec::new()
+    }
+
+    /// Text of `settings.gradle.kts` or `settings.gradle` in `root`.
+    fn read_settings(root: &Path) -> Option<String> {
+        for name in ["settings.gradle.kts", "settings.gradle"] {
+            if let Ok(text) = fs::read_to_string(root.join(name)) {
+                return Some(text);
+            }
+        }
+        None
     }
 
     /// Identifier under, or immediately before, a char offset.
@@ -15319,6 +15351,50 @@ fun main() {
         // The whole cleanup is one undo step.
         assert!(studio.doc_mut().unwrap().undo().is_some());
         assert_eq!(studio.doc().unwrap().text, source);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn composite_builds_discover_nested_includes_with_their_own_names() {
+        let root = scratch("composite-nested");
+        fs::write(
+            root.join("settings.gradle.kts"),
+            "rootProject.name = \"main-app\"\nincludeBuild(\"build-logic\")\nincludeBuild(\"feature/x\")\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("build-logic")).unwrap();
+        fs::write(
+            root.join("build-logic/settings.gradle.kts"),
+            "rootProject.name = \"logic-build\"\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("feature/x")).unwrap();
+        fs::write(
+            root.join("feature/x/settings.gradle.kts"),
+            "rootProject.name = \"feature-x\"\nincludeBuild(\"../nested\")\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("feature/nested")).unwrap();
+        fs::write(
+            root.join("feature/nested/settings.gradle.kts"),
+            "rootProject.name = \"nested-build\"\nincludeBuild(\"../x\")\n",
+        )
+        .unwrap();
+
+        let studio = studio_for(&root);
+        let builds = studio.composite_builds();
+        let names: Vec<&str> = builds.iter().map(|build| build.name.as_str()).collect();
+        assert_eq!(names, vec!["logic-build", "feature-x", "nested-build"]);
+        assert!(builds
+            .iter()
+            .any(|build| build.path.ends_with("feature/nested")));
+        // The main build is not an included build.
+        let main_root = crate::compositebuild::normalize_path(".", &root.display().to_string());
+        assert!(builds.iter().all(|build| build.path != main_root));
+        assert!(!names.contains(&"main-app"));
+        // The feature/x <-> feature/nested cycle terminates without duplicates.
+        assert_eq!(builds.len(), 3);
 
         let _ = fs::remove_dir_all(&root);
     }

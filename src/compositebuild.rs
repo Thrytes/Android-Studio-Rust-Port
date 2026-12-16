@@ -24,6 +24,20 @@ pub struct IncludedBuild {
 /// stripped first, so a commented-out include never becomes a build, and line
 /// numbers still address the original text because newlines are preserved.
 pub fn parse_settings(text: &str) -> Vec<IncludedBuild> {
+    parse_entries(text)
+        .into_iter()
+        .map(|entry| entry.build)
+        .collect()
+}
+
+/// One parsed include plus whether its name came from an explicit block.
+struct ParsedInclude {
+    build: IncludedBuild,
+    explicit_name: bool,
+}
+
+/// Parse includes while keeping track of where the name came from.
+fn parse_entries(text: &str) -> Vec<ParsedInclude> {
     let cleaned = strip_comments(text);
     let mut builds = Vec::new();
     let mut index = 0;
@@ -37,15 +51,122 @@ pub fn parse_settings(text: &str) -> Vec<IncludedBuild> {
         let Some((path, after)) = parse_call(&cleaned, index) else {
             continue;
         };
-        let name = block_name(&cleaned, after).unwrap_or_else(|| last_segment(&path));
-        builds.push(IncludedBuild {
-            path,
-            name,
-            line: cleaned[..start].matches('\n').count() + 1,
+        let declared = block_name(&cleaned, after);
+        let explicit_name = declared.is_some();
+        let name = declared.unwrap_or_else(|| last_segment(&path));
+        builds.push(ParsedInclude {
+            build: IncludedBuild {
+                path,
+                name,
+                line: cleaned[..start].matches('\n').count() + 1,
+            },
+            explicit_name,
         });
         index = after;
     }
     builds
+}
+
+/// Root project name declared in settings text (`rootProject.name = "..."`).
+///
+/// Groovy and Kotlin settings spell it the same way; the block form
+/// `rootProject { name = "..." }` is accepted too. Comments are ignored.
+pub fn root_project_name(settings: &str) -> Option<String> {
+    let cleaned = strip_comments(settings);
+    let mut index = 0;
+    while let Some(found) = cleaned[index..].find("rootProject") {
+        let start = index + found;
+        index = start + "rootProject".len();
+        if cleaned[..start].chars().next_back().map_or(false, is_ident) {
+            continue;
+        }
+        let rest = &cleaned[index..];
+        let trimmed = rest.trim_start();
+        let open = index + (rest.len() - trimmed.len());
+        if trimmed.starts_with(".name") {
+            let cursor = skip_whitespace(&cleaned, open + ".name".len());
+            let cursor = if cleaned[cursor..].starts_with('=') {
+                skip_whitespace(&cleaned, cursor + 1)
+            } else {
+                cursor
+            };
+            if let Some((value, _)) = read_string(&cleaned, cursor) {
+                return Some(value);
+            }
+        } else if trimmed.starts_with('{') {
+            if let Some(close) = matching_brace(&cleaned, open) {
+                if let Some(value) = find_name_assignment(&cleaned[open + 1..close]) {
+                    return Some(value);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Settings text for one build in a composite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildSettings {
+    /// Build root directory.
+    pub root: String,
+    /// Contents of the build's settings.gradle(.kts).
+    pub text: String,
+}
+
+/// Discover every included build reachable from `main_root`.
+///
+/// `included` supplies settings for included builds that have their own
+/// settings file; entries that no include reaches are ignored. Paths are
+/// resolved against the build that declares them, so a nested include is not
+/// mistaken for a directory under the main build. A build's name is the
+/// explicit block `name`, else its own `rootProject.name`, else the last path
+/// segment. The main build is never returned, cycles terminate, and each
+/// normalized path appears once.
+pub fn discover(
+    main_root: &str,
+    main_settings: &str,
+    included: &[BuildSettings],
+) -> Vec<IncludedBuild> {
+    let main_root = normalize_path(".", main_root);
+    let mut seen = vec![main_root.clone()];
+    let mut queue = vec![(main_root, main_settings.to_string())];
+    let mut next = 0;
+    let mut result = Vec::new();
+    while next < queue.len() {
+        let (root, text) = queue[next].clone();
+        next += 1;
+        for entry in parse_entries(&text) {
+            let IncludedBuild {
+                path: declared,
+                name: default_name,
+                line,
+            } = entry.build;
+            let path = normalize_path(&root, &declared);
+            if seen.contains(&path) {
+                continue;
+            }
+            seen.push(path.clone());
+            let settings = included
+                .iter()
+                .find(|settings| normalize_path(".", &settings.root) == path);
+            let name = if entry.explicit_name {
+                default_name
+            } else {
+                settings
+                    .and_then(|settings| root_project_name(&settings.text))
+                    .unwrap_or(default_name)
+            };
+            result.push(IncludedBuild {
+                path: path.clone(),
+                name,
+                line,
+            });
+            if let Some(settings) = settings {
+                queue.push((path, settings.text.clone()));
+            }
+        }
+    }
+    result
 }
 
 /// Join an included path to its settings directory and resolve `.`/`..`.
@@ -670,5 +791,129 @@ mod tests {
         ];
         assert_eq!(summary(&variants), "3 included variant(s) in 2 build(s)");
         assert_eq!(summary(&[]), "0 included variant(s) in 0 build(s)");
+    }
+
+    fn build_settings(root: &str, text: &str) -> BuildSettings {
+        BuildSettings {
+            root: root.to_string(),
+            text: text.to_string(),
+        }
+    }
+
+    #[test]
+    fn root_project_name_reads_the_common_forms() {
+        assert_eq!(
+            root_project_name("rootProject.name = \"demo\"\n").as_deref(),
+            Some("demo")
+        );
+        assert_eq!(
+            root_project_name("rootProject.name = 'demo'\n").as_deref(),
+            Some("demo")
+        );
+        assert_eq!(
+            root_project_name("rootProject {\n    name = \"block\"\n}\n").as_deref(),
+            Some("block")
+        );
+        assert_eq!(root_project_name("namespace = \"x\"\n"), None);
+        assert_eq!(root_project_name("// rootProject.name = \"gone\"\n"), None);
+    }
+
+    #[test]
+    fn discover_uses_the_included_builds_own_name() {
+        let included = [build_settings(
+            "libs/common",
+            "rootProject.name = \"shared-core\"\n",
+        )];
+        let builds = discover("app", "includeBuild(\"../libs/common\")\n", &included);
+        assert_eq!(builds.len(), 1);
+        assert_eq!(builds[0].path, "libs/common");
+        assert_eq!(builds[0].name, "shared-core");
+        assert_eq!(builds[0].line, 1);
+    }
+
+    #[test]
+    fn explicit_block_name_wins_over_the_included_name() {
+        let included = [build_settings(
+            "libs/common",
+            "rootProject.name = \"shared-core\"\n",
+        )];
+        let settings = "includeBuild(\"../libs/common\") {\n    name = \"alias\"\n}\n";
+        let builds = discover("app", settings, &included);
+        assert_eq!(builds.len(), 1);
+        assert_eq!(builds[0].name, "alias");
+    }
+
+    #[test]
+    fn nested_include_resolves_against_its_own_root() {
+        let included = [
+            build_settings(
+                "libs/common",
+                "rootProject.name = \"shared-core\"\nincludeBuild(\"../../tools/build-logic\")\n",
+            ),
+            build_settings("tools/build-logic", "rootProject.name = \"build-logic\"\n"),
+        ];
+        let builds = discover("app", "includeBuild(\"../libs/common\")\n", &included);
+        assert_eq!(builds.len(), 2);
+        assert_eq!(builds[1].path, "tools/build-logic");
+        assert_eq!(builds[1].name, "build-logic");
+    }
+
+    #[test]
+    fn include_pointing_back_at_the_main_build_is_skipped() {
+        assert!(discover("app", "includeBuild(\".\")\n", &[]).is_empty());
+
+        let included = [build_settings("libs/common", "includeBuild(\"../../app\")\n")];
+        let builds = discover("app", "includeBuild(\"../libs/common\")\n", &included);
+        assert_eq!(builds.len(), 1);
+        assert_eq!(builds[0].path, "libs/common");
+    }
+
+    #[test]
+    fn duplicate_paths_are_reported_once() {
+        let settings = concat!(
+            "includeBuild(\"../shared\")\n",
+            "includeBuild(\"../shared/\")\n",
+            "includeBuild(\"./../shared\")\n",
+        );
+        let builds = discover("app", settings, &[]);
+        assert_eq!(builds.len(), 1);
+        assert_eq!(builds[0].path, "shared");
+    }
+
+    #[test]
+    fn cycles_between_included_builds_terminate() {
+        let included = [
+            build_settings("shared", "includeBuild(\"../other\")\n"),
+            build_settings("other", "includeBuild(\"../shared\")\n"),
+        ];
+        let builds = discover("app", "includeBuild(\"../shared\")\n", &included);
+        assert_eq!(builds.len(), 2);
+        assert_eq!(builds[0].path, "shared");
+        assert_eq!(builds[1].path, "other");
+    }
+
+    #[test]
+    fn unreachable_build_settings_are_ignored() {
+        let included = [build_settings("elsewhere", "rootProject.name = \"x\"\n")];
+        assert!(discover("app", "", &included).is_empty());
+    }
+
+    #[test]
+    fn discover_matches_windows_style_roots() {
+        let included = [build_settings(
+            "libs\\common",
+            "rootProject.name = \"shared-core\"\n",
+        )];
+        let builds = discover("app", "includeBuild(\"..\\\\libs\\\\common\")\n", &included);
+        assert_eq!(builds.len(), 1);
+        assert_eq!(builds[0].path, "libs/common");
+        assert_eq!(builds[0].name, "shared-core");
+    }
+
+    #[test]
+    fn discover_defaults_to_the_last_path_segment() {
+        let builds = discover("app", "includeBuild(\"../tools/plugin\")\n", &[]);
+        assert_eq!(builds.len(), 1);
+        assert_eq!(builds[0].name, "plugin");
     }
 }
