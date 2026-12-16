@@ -7012,7 +7012,16 @@ impl Studio {
             };
             (doc.text.clone(), doc.path.clone(), type_name)
         };
-        let snippet = crate::generateoverrides::generate(&selected, "    ", "kotlin");
+        let snippet = {
+            let active_path = path.display().to_string();
+            match crate::generateoverrides::generate_for_path(&active_path, &selected, "    ") {
+                Ok(snippet) => snippet,
+                Err(error) => {
+                    self.banner = Some(Banner::Error(error));
+                    return Ok(());
+                }
+            }
+        };
         let Some(new) = Self::insert_after_class_open(&old, &type_name, &snippet) else {
             return Err("Cannot find the class body.".to_string());
         };
@@ -15053,6 +15062,93 @@ val url = \"https://example.com/XXX\"
         let error = studio.apply_extract_method().expect_err("refused");
         assert!(error.contains("return/break/continue"), "{error}");
         assert_eq!(studio.doc().unwrap().text, before);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn generate_overrides_inserts_the_active_file_language() {
+        let root = scratch("generate-overrides-language");
+        fs::write(
+            root.join("Base.java"),
+            "public abstract class Base {\n    public abstract String greet(String name);\n}\n",
+        )
+        .unwrap();
+        let child_java = root.join("Child.java");
+        fs::write(&child_java, "public class Child extends Base {\n}\n").unwrap();
+        fs::write(
+            root.join("Base.kt"),
+            "open class KotlinBase {\n    open fun greet(name: String): String = name\n}\n",
+        )
+        .unwrap();
+        let child_kotlin = root.join("Child.kt");
+        fs::write(&child_kotlin, "class KotlinChild : KotlinBase() {\n}\n").unwrap();
+
+        let mut studio = studio_for(&root);
+
+        // A Java file gets Java overrides.
+        studio.request_file(&child_java);
+        studio.cursor = (2, 1);
+        studio.open_generate_overrides();
+        assert!(studio.generate_overrides_open, "no members offered for Java");
+        studio.apply_generate_overrides().unwrap();
+        let java = studio.doc().unwrap().text.clone();
+        assert!(
+            java.contains("@Override\npublic String greet(String name) {"),
+            "{java}"
+        );
+        assert!(!java.contains("fun "), "Kotlin leaked into Java: {java}");
+
+        // A Kotlin file gets Kotlin overrides.
+        studio.request_file(&child_kotlin);
+        studio.cursor = (2, 1);
+        studio.open_generate_overrides();
+        assert!(studio.generate_overrides_open, "no members offered for Kotlin");
+        studio.apply_generate_overrides().unwrap();
+        let kotlin = studio.doc().unwrap().text.clone();
+        assert!(
+            kotlin.contains("override fun greet(name: String): String {"),
+            "{kotlin}"
+        );
+        assert!(!kotlin.contains("@Override"), "Java leaked into Kotlin: {kotlin}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn generate_overrides_refuses_unknown_extension_without_editing() {
+        let root = scratch("generate-overrides-unknown");
+        fs::write(
+            root.join("Base.kt"),
+            "open class Base {\n    open fun greet() {}\n}\n",
+        )
+        .unwrap();
+        let file = root.join("Child.txt");
+        let original = "class Child : Base {\n}\n";
+        fs::write(&file, original).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.cursor = (2, 1);
+        studio.open_generate_overrides();
+        assert!(
+            studio.generate_overrides_open,
+            "members should be offered before the language check"
+        );
+
+        studio.apply_generate_overrides().unwrap();
+
+        assert_eq!(
+            studio.doc().unwrap().text,
+            original,
+            "document must stay unchanged"
+        );
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("unsupported file type"), "{message}");
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
 
         let _ = fs::remove_dir_all(&root);
     }

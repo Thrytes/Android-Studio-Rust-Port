@@ -107,6 +107,33 @@ pub fn generate_for(
     }
 }
 
+/// Override stubs for the language of `path`, verified before insertion.
+///
+/// The language comes from the active file path instead of a hardcoded
+/// request, so a Kotlin buffer gets Kotlin and a Java buffer gets Java. The
+/// generated text is then checked against that language with
+/// [`active_language_matches`]; a mismatch (for example a Java-shaped
+/// signature in a Kotlin file) is an error rather than broken source.
+pub fn generate_for_path(
+    path: &str,
+    selected: &[InheritedMember],
+    indent: &str,
+) -> Result<String, String> {
+    let language = language_of(path);
+    if language == "unknown" {
+        return Err(format!(
+            "Cannot generate overrides for '{path}': unsupported file type."
+        ));
+    }
+    let snippet = generate_for(language, selected, indent)?;
+    if !active_language_matches(path, &snippet) {
+        return Err(format!(
+            "Generated overrides do not match the active language of '{path}'."
+        ));
+    }
+    Ok(snippet)
+}
+
 /// Signature carrying the language's override marker.
 ///
 /// Java gets `@Override public`; an existing `@Override` annotation or
@@ -130,13 +157,25 @@ pub fn typed_signature(member: &InheritedMember, language: &str) -> String {
 
 /// Whether `generated` is written in the language of `path`.
 ///
-/// A Kotlin file must not receive Java's `@Override` annotation, and a Java
-/// file must not receive Kotlin's `override` modifier. Unknown paths cannot be
-/// verified, so they never match.
+/// A Kotlin file must not receive Java's `@Override` annotation or a `void`
+/// return type, and a Java file must not receive Kotlin's `override` modifier
+/// or a Kotlin-only declaration. Non-empty overrides must also carry their own
+/// language's marker. Unknown paths cannot be verified, so they never match.
 pub fn active_language_matches(path: &str, generated: &str) -> bool {
+    let empty = generated.trim().is_empty();
     match language_of(path) {
-        "kotlin" => !has_java_override(generated),
-        "java" => !has_kotlin_override(generated),
+        "kotlin" => {
+            empty
+                || (!has_java_override(generated)
+                    && !contains_word(generated, "void")
+                    && has_kotlin_override(generated))
+        }
+        "java" => {
+            empty
+                || (!has_kotlin_override(generated)
+                    && !contains_word(generated, "fun")
+                    && has_java_override(generated))
+        }
         _ => false,
     }
 }
@@ -907,24 +946,33 @@ fn has_java_override(text: &str) -> bool {
 }
 
 /// Whether the text contains Kotlin's `override` modifier.
+///
+/// Modifiers between `override` and the declaration keyword are skipped, so
+/// `override suspend fun` counts while a Java-shaped `override String greet()`
+/// does not.
 fn has_kotlin_override(text: &str) -> bool {
     let tokens = tokenize(text);
     tokens.iter().enumerate().any(|(i, token)| {
-        token.text == "override"
-            && tokens
-                .get(i + 1)
-                .map(|next| is_kotlin_declaration_start(next.text))
-                .unwrap_or(false)
+        token.text == "override" && kotlin_declaration_after(&tokens, i + 1)
     })
 }
 
-/// Token that can follow Kotlin's `override` modifier.
-fn is_kotlin_declaration_start(text: &str) -> bool {
+fn kotlin_declaration_after(tokens: &[Token<'_>], mut i: usize) -> bool {
+    while let Some(token) = tokens.get(i) {
+        if is_kotlin_modifier(token.text) {
+            i += 1;
+            continue;
+        }
+        return matches!(token.text, "fun" | "val" | "var");
+    }
+    false
+}
+
+/// Modifier that can sit between Kotlin's `override` and `fun` / `val` / `var`.
+fn is_kotlin_modifier(text: &str) -> bool {
     matches!(
         text,
-        "fun" | "val"
-            | "var"
-            | "suspend"
+        "suspend"
             | "inline"
             | "operator"
             | "infix"
@@ -938,6 +986,11 @@ fn is_kotlin_declaration_start(text: &str) -> bool {
             | "abstract"
             | "final"
     )
+}
+
+/// Whether `word` occurs as a whole token in `text`.
+fn contains_word(text: &str, word: &str) -> bool {
+    tokenize(text).iter().any(|token| token.text == word)
 }
 
 /// Split source into tokens, dropping comments.
@@ -1427,5 +1480,105 @@ interface Base {
         let java_members = vec![member("greet", "public String greet(String name)", "method")];
         let java = generate_for("java", &java_members, "    ").unwrap();
         assert!(active_language_matches("Main.java", &java));
+    }
+
+    #[test]
+    fn generate_for_path_uses_the_file_language() {
+        let kotlin_members = vec![member("greet", "fun greet(name: String)", "method")];
+        let kotlin = generate_for_path("Main.kt", &kotlin_members, "    ").unwrap();
+        assert!(kotlin.starts_with("override fun greet(name: String)"));
+
+        let java_members = vec![member("greet", "public String greet(String name)", "method")];
+        let java = generate_for_path("Main.java", &java_members, "    ").unwrap();
+        assert!(java.starts_with("@Override\npublic String greet(String name)"));
+        assert!(!java.contains("override fun"));
+    }
+
+    #[test]
+    fn generate_for_path_rejects_unknown_file_type() {
+        let selected = vec![member("greet", "fun greet()", "method")];
+        assert!(generate_for_path("res/layout/main.xml", &selected, "    ").is_err());
+        assert!(generate_for_path("README.md", &selected, "    ").is_err());
+        assert!(generate_for_path("noext", &selected, "    ").is_err());
+    }
+
+    #[test]
+    fn generate_for_path_verifies_language_before_insertion() {
+        // Java shape in a Kotlin file: refuse instead of inserting broken code.
+        let java_shape = vec![member("run", "public void run()", "method")];
+        let error = generate_for_path("Main.kt", &java_shape, "    ").unwrap_err();
+        assert!(error.contains("Main.kt"));
+        assert!(error.contains("language"));
+
+        // Kotlin shape in a Java file.
+        let kotlin_shape = vec![member("run", "fun run()", "method")];
+        assert!(generate_for_path("Main.java", &kotlin_shape, "    ").is_err());
+    }
+
+    #[test]
+    fn generate_for_path_accepts_an_empty_selection() {
+        assert_eq!(generate_for_path("Main.kt", &[], "    ").unwrap(), "");
+        assert_eq!(generate_for_path("Main.java", &[], "    ").unwrap(), "");
+    }
+
+    #[test]
+    fn active_language_guard_requires_marker_and_shape() {
+        // A bare declaration has no override marker yet.
+        assert!(!active_language_matches("Main.kt", "fun a() {}"));
+        assert!(!active_language_matches("Main.java", "public void a() {}"));
+        // The other language's return type or declaration keyword.
+        assert!(!active_language_matches("Main.kt", "override fun a(): void"));
+        assert!(!active_language_matches("Main.java", "@Override public fun a()"));
+        // Modifiers between the marker and the declaration are allowed.
+        assert!(active_language_matches("Main.kt", "override suspend fun a() {}"));
+        assert!(active_language_matches(
+            "Main.java",
+            "@Override protected void a() {}"
+        ));
+        // Nothing to insert is fine for a known language.
+        assert!(active_language_matches("Main.kt", ""));
+        assert!(active_language_matches("Main.java", " \n"));
+    }
+
+    #[test]
+    fn acceptance_choose_members_and_insert_typed_kotlin_overrides() {
+        let base = "\
+open class Base {
+    open fun greet(name: String): String = name
+    open val count: Int = 0
+    open fun leave() {}
+}
+";
+        let child = "class Child : Base() {\n}\n";
+        let members = inherited_members(base, "Base", child);
+        let names: Vec<&str> = members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["greet", "count", "leave"]);
+
+        // The dialog checks greet and leave, then inserts into Child.kt.
+        let chosen = vec![members[0].clone(), members[2].clone()];
+        let snippet = generate_for_path("Child.kt", &chosen, "    ").unwrap();
+        assert_eq!(
+            snippet,
+            "override fun greet(name: String): String {\n        super.greet(name)\n    }\n\noverride fun leave() {\n        super.leave()\n    }"
+        );
+        assert!(active_language_matches("Child.kt", &snippet));
+    }
+
+    #[test]
+    fn acceptance_java_members_generate_java_overrides() {
+        let base = "\
+public abstract class Base {
+    public abstract String greet(String name);
+    protected void leave() {}
+}
+";
+        let members = inherited_members(base, "Base", "");
+        let names: Vec<&str> = members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["greet", "leave"]);
+
+        let snippet = generate_for_path("Child.java", &members, "    ").unwrap();
+        assert!(snippet.contains("@Override\npublic String greet(String name) {"));
+        assert!(snippet.contains("@Override\nprotected void leave() {"));
+        assert!(!snippet.contains("override fun"));
     }
 }
