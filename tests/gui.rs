@@ -1478,3 +1478,58 @@ class Widget {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn color_picker_apply_writes_the_color_as_one_undo_step() {
+    let root = project_with(
+        "color-picker",
+        &[("src/Main.kt", "val color = #80123456\n")],
+    );
+    let file = root.join("src/Main.kt");
+    let mut h = harness(&root);
+    h.run();
+    h.state_mut().studio.request_file(&file);
+    h.run();
+
+    // Select the ARGB literal and apply a picked color over it.
+    let text = h.state().studio.doc().unwrap().text.clone();
+    let start = text.find('#').unwrap();
+    let end = start + "#80123456".len();
+    h.state_mut().studio.restore_editor = Some((file.clone(), end, start));
+    h.run();
+    h.state_mut().studio.color_hex = "#F27B72".to_string();
+    h.state_mut().studio.color_picker_open = true;
+    h.run();
+    h.get_by_label("Apply").click();
+    h.run();
+
+    // Alpha is preserved, RGB comes from the picker, and the dialog closes.
+    assert_eq!(
+        h.state().studio.doc().unwrap().text,
+        "val color = #80F27B72\n"
+    );
+    assert!(!h.state().studio.color_picker_open);
+
+    // The whole replacement is one undo step.
+    h.state_mut().studio.doc_mut().unwrap().undo();
+    assert_eq!(
+        h.state().studio.doc().unwrap().text,
+        "val color = #80123456\n"
+    );
+
+    // With no selection the color is inserted at the caret.
+    let end = h.state().studio.doc().unwrap().text.chars().count();
+    h.state_mut().studio.restore_editor = Some((file, end, end));
+    h.run();
+    h.state_mut().studio.color_hex = "#589DF6".to_string();
+    h.state_mut().studio.color_picker_open = true;
+    h.run();
+    h.get_by_label("Apply").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().unwrap().text,
+        "val color = #80123456\n#589DF6"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

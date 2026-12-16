@@ -3,6 +3,7 @@
 //! the left; tabbed editor in the centre; collapsible Build at the bottom; slim
 //! status bar with breadcrumbs and cursor position.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -1907,63 +1908,110 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     let total = run.log.len();
                     let skip = total.saturating_sub(2_000);
                     let lines: Vec<String> = run.log.iter().skip(skip).cloned().collect();
-                    if ui
-                        .small_button("Copy diagnostics")
-                        .on_hover_text("Copy error/warning lines with their paths")
-                        .clicked()
-                    {
-                        let text = crate::buildoutput::copy_text(&run.log.text());
-                        ui.ctx().copy_text(text);
-                    }
+                    let selection_id = ui.make_persistent_id("build-output-selection");
+                    let mut selection: std::collections::BTreeSet<usize> =
+                        ui.ctx().data(|data| data.get_temp(selection_id)).unwrap_or_default();
+                    // Rows removed by Clear or by the log cap cannot stay selected.
+                    selection.retain(|row| *row < total);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .small_button("Copy diagnostics")
+                            .on_hover_text("Copy error/warning lines with their paths")
+                            .clicked()
+                        {
+                            let text = crate::buildoutput::copy_text(&run.log.text());
+                            ui.ctx().copy_text(text);
+                        }
+                        if ui
+                            .small_button("Copy selected")
+                            .on_hover_text("Copy the checked lines with their paths")
+                            .clicked()
+                        {
+                            let rows: Vec<&String> = run.log.iter().collect();
+                            ui.ctx().copy_text(copy_selected_rows(&rows, &selection));
+                        }
+                    });
                     let project = studio.project.clone();
                     let mut jump: Option<(PathBuf, usize)> = None;
-                    for line in lines {
-                        // Any log line that names a source file and line becomes a
-                        // link into the editor.
-                        if let Some((path, number)) =
-                            crate::studio::error_location(&line, project.as_deref())
-                        {
-                            let response = ui.add(
-                                egui::Label::new(
-                                    RichText::new(&line)
-                                        .monospace()
-                                        .size(11.5)
-                                        .color(ERROR)
-                                        .underline(),
+                    for (index, line) in lines.iter().enumerate() {
+                        let absolute = skip + index;
+                        ui.horizontal(|ui| {
+                            let mut checked = selection.contains(&absolute);
+                            let response = ui.checkbox(&mut checked, "");
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::accesskit::Role::CheckBox,
+                                    true,
+                                    format!("line {}", absolute + 1),
                                 )
-                                .sense(egui::Sense::click())
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                            );
-                            let hint = format!("Open {} at line {number}", path.display());
-                            response.clone().on_hover_text(hint);
-                            if response.hovered() {
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            });
+                            if response
+                                .on_hover_text("Select this line for Copy selected")
+                                .changed()
+                            {
+                                toggle_row(&mut selection, absolute);
                             }
-                            if response.clicked() {
-                                jump = Some((path, number));
+                            // Any log line that names a source file and line becomes a
+                            // link into the editor.
+                            if let Some((path, number)) =
+                                crate::studio::error_location(line, project.as_deref())
+                            {
+                                let response = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(line)
+                                            .monospace()
+                                            .size(11.5)
+                                            .color(ERROR)
+                                            .underline(),
+                                    )
+                                    .sense(egui::Sense::click())
+                                    .wrap_mode(egui::TextWrapMode::Extend),
+                                );
+                                let hint = format!("Open {} at line {number}", path.display());
+                                response.clone().on_hover_text(hint);
+                                if response.hovered() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                if response.clicked() {
+                                    jump = Some((path, number));
+                                }
+                            } else {
+                                let is_error = line.contains("error:")
+                                    || line.contains("FAILED")
+                                    || line.contains("error[")
+                                    || line.starts_with("rstudio:");
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(line)
+                                            .monospace()
+                                            .size(11.5)
+                                            .color(if is_error { ERROR } else { TEXT }),
+                                    )
+                                    .wrap_mode(egui::TextWrapMode::Extend),
+                                );
                             }
-                            continue;
-                        }
-                        let is_error = line.contains("error:")
-                            || line.contains("FAILED")
-                            || line.contains("error[")
-                            || line.starts_with("rstudio:");
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&line)
-                                    .monospace()
-                                    .size(11.5)
-                                    .color(if is_error { ERROR } else { TEXT }),
-                            )
-                            .wrap_mode(egui::TextWrapMode::Extend),
-                        );
+                        });
                     }
+                    ui.ctx().data_mut(|data| data.insert_temp(selection_id, selection));
                     if let Some((path, number)) = jump {
                         studio.open_at_line(&path, number);
                     }
                 });
         });
     remember_build_height(ui, studio, &shown);
+}
+
+/// Toggle one row in a build-output multi-selection.
+fn toggle_row(selection: &mut BTreeSet<usize>, row: usize) {
+    if !selection.remove(&row) {
+        selection.insert(row);
+    }
+}
+
+/// Clipboard text for the checked rows of a build log, in row order.
+fn copy_selected_rows(rows: &[&String], selection: &BTreeSet<usize>) -> String {
+    let indexes: Vec<usize> = selection.iter().copied().collect();
+    crate::buildoutput::copy_rows(rows, &indexes)
 }
 
 fn logcat_color(level: Option<crate::adb::LogLevel>) -> Color32 {
@@ -9630,15 +9678,31 @@ fn color_picker_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     let color = crate::colorconv::hex_to_rgb(hex)
                         .map(|rgb| Color32::from_rgb(rgb.r, rgb.g, rgb.b))
                         .unwrap_or(MUTED);
-                    if ui
-                        .add(
-                            egui::Button::new(" ")
-                                .fill(color)
-                                .min_size(egui::vec2(22.0, 18.0)),
-                        )
-                        .clicked()
-                    {
+                    let response = ui.add(
+                        egui::Button::new(" ")
+                            .fill(color)
+                            .min_size(egui::vec2(22.0, 18.0)),
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, hex)
+                    });
+                    if response.clicked() {
                         studio.color_hex = hex.to_string();
+                    }
+                }
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                let can_apply = crate::colorconv::hex_to_rgb(&studio.color_hex).is_some()
+                    && studio.doc().is_some();
+                if ui
+                    .add_enabled(can_apply, egui::Button::new("Apply"))
+                    .on_hover_text("Write the color at the caret or over the selection")
+                    .clicked()
+                {
+                    let hex = studio.color_hex.clone();
+                    if apply_color(studio, &hex) {
+                        studio.color_picker_open = false;
                     }
                 }
             });
@@ -9646,6 +9710,55 @@ fn color_picker_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !open {
         studio.color_picker_open = false;
     }
+}
+
+/// Write `hex` over the active selection (or at the caret) as one undo step.
+///
+/// Returns false when the value is not a color or no document is open. An
+/// eight-digit ARGB literal under the selection keeps its alpha channel,
+/// because Android color resources are often spelled `#AARRGGBB`.
+fn apply_color(studio: &mut Studio, hex: &str) -> bool {
+    let Some(rgb) = crate::colorconv::hex_to_rgb(hex) else {
+        return false;
+    };
+    let Some(doc) = studio.doc_mut() else {
+        return false;
+    };
+    let old = doc.text.clone();
+    let before = doc.caret_state();
+    let start = doc.caret.min(doc.anchor);
+    let end = doc.caret.max(doc.anchor);
+    let selected: String = old.chars().skip(start).take(end - start).collect();
+    let replacement = argb_text(&selected, rgb);
+    let mut text: String = old.chars().take(start).collect();
+    text.push_str(&replacement);
+    text.extend(old.chars().skip(end));
+    doc.text = text;
+    let caret = start + replacement.chars().count();
+    doc.set_caret(caret, caret);
+    let after = doc.caret_state();
+    doc.record_command(&old, before, after);
+    true
+}
+
+/// `#AARRGGBB` when the replaced text had an alpha channel, else `#RRGGBB`.
+fn argb_text(selected: &str, rgb: crate::colorconv::Rgb) -> String {
+    let hex = crate::colorconv::rgb_to_hex(rgb);
+    let trimmed = selected.trim();
+    let (prefix, digits) = if let Some(digits) = trimmed.strip_prefix('#') {
+        ("#", digits)
+    } else if let Some(digits) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        ("0x", digits)
+    } else {
+        return hex;
+    };
+    if digits.len() == 8 && digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return format!("{prefix}{}{}", &digits[..2], &hex[1..]);
+    }
+    hex
 }
 
 /// Find Action (Ctrl+Shift+A): fuzzy action list that runs a command.
@@ -11379,5 +11492,54 @@ impl eframe::App for StudioApp {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
         draw(ui, &mut self.studio);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_output_selection_toggles_rows() {
+        let mut selection = BTreeSet::new();
+        toggle_row(&mut selection, 2);
+        toggle_row(&mut selection, 0);
+        toggle_row(&mut selection, 2);
+        assert_eq!(selection.iter().copied().collect::<Vec<_>>(), vec![0]);
+    }
+
+    #[test]
+    fn copy_selected_rows_keeps_paths_for_the_checked_subset() {
+        let rows = vec![
+            "BUILD FAILED".to_string(),
+            "e: file:///C:/A.kt:1:1: error: bad".to_string(),
+            "w: /h/B.kt:2: warning: unused".to_string(),
+        ];
+        let refs: Vec<&String> = rows.iter().collect();
+        // A checked diagnostic wins over checked plain rows, and keeps its path.
+        let selection: BTreeSet<usize> = [2, 0].into_iter().collect();
+        assert_eq!(
+            copy_selected_rows(&refs, &selection),
+            "/h/B.kt:2:1: warning: unused"
+        );
+        // Nothing diagnostic checked: plain rows are copied verbatim.
+        let plain: BTreeSet<usize> = [0].into_iter().collect();
+        assert_eq!(copy_selected_rows(&refs, &plain), "BUILD FAILED");
+        assert_eq!(copy_selected_rows(&refs, &BTreeSet::new()), "");
+    }
+
+    #[test]
+    fn argb_text_keeps_an_existing_alpha_channel() {
+        let rgb = crate::colorconv::Rgb {
+            r: 0x58,
+            g: 0x9D,
+            b: 0xF6,
+        };
+        assert_eq!(argb_text("", rgb), "#589DF6");
+        assert_eq!(argb_text("#FF123456", rgb), "#FF589DF6");
+        assert_eq!(argb_text("0x80123456", rgb), "0x80589DF6");
+        // Six digits have no alpha to preserve; embedded text is not a color.
+        assert_eq!(argb_text("#123456", rgb), "#589DF6");
+        assert_eq!(argb_text("color = #80123456", rgb), "#589DF6");
     }
 }
