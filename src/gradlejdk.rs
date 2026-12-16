@@ -72,6 +72,18 @@ pub fn describe(choice: &JdkChoice) -> String {
     format!("JDK from {}: {}", choice.source, choice.path)
 }
 
+/// One line naming the wrapper and the Java installation it will run.
+///
+/// This is the acceptance-check line: it always names the installation, and
+/// adds the pinned Gradle version when the wrapper properties declare one.
+pub fn status(choice: &JdkChoice, wrapper: Option<&str>) -> String {
+    let installation = format!("{} (from {})", choice.path, choice.source);
+    match wrapper {
+        Some(version) => format!("Gradle wrapper {version} will run on {installation}"),
+        None => format!("Gradle wrapper will run on {installation}"),
+    }
+}
+
 /// Property that pins the JDK Gradle runs on.
 const JAVA_HOME_KEY: &str = "org.gradle.java.home";
 
@@ -114,6 +126,40 @@ pub fn select(current: &JdkChoice, chosen: &str) -> JdkChoice {
         return current.clone();
     }
     choice("selected", chosen.to_string())
+}
+
+/// One installation offered by the JDK selector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JdkOption {
+    /// Installation directory, or `java` for the PATH fallback.
+    pub path: String,
+    /// True for the installation the wrapper would run right now.
+    pub current: bool,
+}
+
+/// Installations the selector offers: the current choice first, then the rest.
+///
+/// `JAVA_HOME` and discovered installations are deduplicated like Windows
+/// paths. The current choice is always included, because a JDK pinned in
+/// `gradle.properties` may live outside both lists and must stay selectable
+/// (and visibly selected) in the dialog.
+pub fn options(current: &JdkChoice, env: Option<&str>, installed: &[String]) -> Vec<JdkOption> {
+    let mut paths = candidates(env, installed);
+    let current_path = current.path.trim();
+    let mut result = Vec::new();
+    if !current_path.is_empty() {
+        let key = normalize_path(current_path);
+        paths.retain(|path| normalize_path(path) != key);
+        result.push(JdkOption {
+            path: current_path.to_string(),
+            current: true,
+        });
+    }
+    result.extend(paths.into_iter().map(|path| JdkOption {
+        path,
+        current: false,
+    }));
+    result
 }
 
 /// Set `org.gradle.java.home` while keeping every other property line.
@@ -179,6 +225,24 @@ pub fn verify(properties: &str, expected: &str) -> bool {
     property(properties, JAVA_HOME_KEY)
         .map(|path| normalize_path(&path) == expected)
         .unwrap_or(false)
+}
+
+/// Persist a selector choice and report whether the file now reads it back.
+///
+/// A non-empty choice is written with [`persist`] and checked with [`verify`].
+/// An empty choice clears the pin instead of writing an empty path, and is
+/// verified by the absence of the property. This is everything the dialog's
+/// Apply button needs: the new text and the result of re-reading it.
+pub fn apply_choice(properties: &str, chosen: &str) -> (String, bool) {
+    let chosen = chosen.trim();
+    if chosen.is_empty() {
+        let updated = remove_pin(properties);
+        let cleared = property(&updated, JAVA_HOME_KEY).is_none();
+        return (updated, cleared);
+    }
+    let updated = persist(properties, chosen);
+    let verified = verify(&updated, chosen);
+    (updated, verified)
 }
 
 /// Version of the Gradle distribution pinned by `distributionUrl`.
@@ -558,5 +622,76 @@ mod tests {
         assert!(!verify(properties, "C:\\Java\\jdk-17"));
         assert!(!verify("", "C:\\Java\\jdk-21"));
         assert!(!verify("org.gradle.java.home=\n", ""));
+    }
+
+    #[test]
+    fn status_names_the_wrapper_and_the_installation() {
+        let choice = picked("JAVA_HOME", "C:\\Java\\jdk-17");
+        assert_eq!(
+            status(&choice, Some("8.7")),
+            "Gradle wrapper 8.7 will run on C:\\Java\\jdk-17 (from JAVA_HOME)"
+        );
+        assert_eq!(
+            status(&choice, None),
+            "Gradle wrapper will run on C:\\Java\\jdk-17 (from JAVA_HOME)"
+        );
+    }
+
+    #[test]
+    fn options_put_the_current_choice_first() {
+        let installed = [
+            "C:\\Java\\jdk-21".to_string(),
+            "C:/Java/JDK-17".to_string(),
+        ];
+        let current = picked("gradle.properties", "C:\\Java\\jdk-17");
+        assert_eq!(
+            options(&current, Some("C:\\Java\\jdk-17"), &installed),
+            vec![
+                JdkOption {
+                    path: "C:\\Java\\jdk-17".to_string(),
+                    current: true,
+                },
+                JdkOption {
+                    path: "C:\\Java\\jdk-21".to_string(),
+                    current: false,
+                },
+            ]
+        );
+
+        // A pinned JDK discovery did not find is still offered and selected.
+        let current = picked("gradle.properties", "D:\\SDK\\jbr-17");
+        let offered = options(&current, None, &[]);
+        assert_eq!(
+            offered,
+            vec![JdkOption {
+                path: "D:\\SDK\\jbr-17".to_string(),
+                current: true,
+            }]
+        );
+
+        // The PATH fallback is a candidate like any other.
+        let current = picked("PATH", "java");
+        assert_eq!(
+            options(&current, None, &[]),
+            vec![JdkOption {
+                path: "java".to_string(),
+                current: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn apply_choice_persists_or_clears_and_verifies() {
+        let properties = "a=1\norg.gradle.java.home=C:\\old\n";
+        let (updated, ok) = apply_choice(properties, " C:\\Java\\jdk-21 ");
+        assert!(ok);
+        assert_eq!(updated, "a=1\norg.gradle.java.home=C:\\Java\\jdk-21\n");
+        assert!(verify(&updated, "C:\\Java\\jdk-21"));
+
+        // An empty choice removes the pin rather than writing an empty path.
+        let (cleared, ok) = apply_choice(&updated, "   ");
+        assert!(ok);
+        assert_eq!(cleared, "a=1\n");
+        assert_eq!(property(&cleared, JAVA_HOME_KEY), None);
     }
 }

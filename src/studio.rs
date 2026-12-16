@@ -1880,6 +1880,10 @@ pub struct Studio {
     pub gradle_jdk_open: bool,
     pub gradle_jdk_choice: Option<crate::gradlejdk::JdkChoice>,
     pub gradle_jdk_wrapper: Option<String>,
+    /// Installations the selector offers for the current choice.
+    pub gradle_jdk_options: Vec<crate::gradlejdk::JdkOption>,
+    /// Selected installation path; empty means "clear the pin".
+    pub gradle_jdk_chosen: String,
     /// Build Analyzer window.
     pub build_analyzer_open: bool,
     pub build_analyzer_tasks: Vec<crate::buildanalyzer::TaskTiming>,
@@ -2407,6 +2411,8 @@ impl Studio {
             gradle_jdk_open: false,
             gradle_jdk_choice: None,
             gradle_jdk_wrapper: None,
+            gradle_jdk_options: Vec::new(),
+            gradle_jdk_chosen: String::new(),
             build_analyzer_open: false,
             build_analyzer_tasks: Vec::new(),
             source_roots_open: false,
@@ -7386,6 +7392,12 @@ impl Studio {
 
     /// Show which JDK will run the Gradle wrapper.
     pub fn open_gradle_jdk(&mut self) {
+        let java_home = std::env::var("JAVA_HOME").ok();
+        self.open_gradle_jdk_with_env(java_home.as_deref());
+    }
+
+    /// Open the JDK selector, resolving `java_home` as the environment fallback.
+    pub fn open_gradle_jdk_with_env(&mut self, java_home: Option<&str>) {
         let Some(project) = self.project.clone() else {
             self.banner = Some(Banner::Info("Open a project first.".to_string()));
             return;
@@ -7399,11 +7411,70 @@ impl Studio {
                 .join("gradle-wrapper.properties"),
         )
         .unwrap_or_default();
-        let java_home = std::env::var("JAVA_HOME").ok();
-        self.gradle_jdk_choice =
-            crate::gradlejdk::resolve(&gradle_properties, java_home.as_deref(), &wrapper);
+        let choice =
+            crate::gradlejdk::resolve(&gradle_properties, java_home, &wrapper);
+        self.gradle_jdk_options = choice
+            .as_ref()
+            .map(|choice| crate::gradlejdk::options(choice, java_home, &[]))
+            .unwrap_or_default();
+        self.gradle_jdk_chosen = choice
+            .as_ref()
+            .map(|choice| choice.path.clone())
+            .unwrap_or_default();
+        self.gradle_jdk_choice = choice;
         self.gradle_jdk_wrapper = crate::gradlejdk::wrapper_version(&wrapper);
         self.gradle_jdk_open = true;
+    }
+
+    /// Apply the selected JDK and show the resulting status line.
+    pub fn apply_gradle_jdk(&mut self) -> Result<(), String> {
+        let java_home = std::env::var("JAVA_HOME").ok();
+        let chosen = self.gradle_jdk_chosen.clone();
+        let status = self.apply_gradle_jdk_choice(&chosen, java_home.as_deref())?;
+        self.banner = Some(Banner::Info(status));
+        Ok(())
+    }
+
+    /// Persist `chosen` (empty clears the pin) and return the status line.
+    ///
+    /// The pin goes into the project's `gradle.properties`; the status is
+    /// resolved again from the written text so it names what Gradle will
+    /// actually run. `java_home` is the environment fallback.
+    pub fn apply_gradle_jdk_choice(
+        &mut self,
+        chosen: &str,
+        java_home: Option<&str>,
+    ) -> Result<String, String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let properties_path = project.join("gradle.properties");
+        let properties = fs::read_to_string(&properties_path).unwrap_or_default();
+        let (updated, verified) = crate::gradlejdk::apply_choice(&properties, chosen);
+        if !verified {
+            return Err(format!(
+                "Could not persist the Gradle JDK in {}.",
+                properties_path.display()
+            ));
+        }
+        if updated != properties || !properties_path.exists() {
+            self.write_source_text(&properties_path, &updated)?;
+        }
+        let wrapper = fs::read_to_string(
+            project
+                .join("gradle")
+                .join("wrapper")
+                .join("gradle-wrapper.properties"),
+        )
+        .unwrap_or_default();
+        let choice = crate::gradlejdk::resolve(&updated, java_home, &wrapper)
+            .ok_or_else(|| "No JDK found.".to_string())?;
+        self.gradle_jdk_wrapper = crate::gradlejdk::wrapper_version(&wrapper);
+        self.gradle_jdk_options = crate::gradlejdk::options(&choice, java_home, &[]);
+        self.gradle_jdk_chosen = choice.path.clone();
+        let status = crate::gradlejdk::status(&choice, self.gradle_jdk_wrapper.as_deref());
+        self.gradle_jdk_choice = Some(choice);
+        Ok(status)
     }
 
     /// Open the Build Analyzer window.
@@ -15915,6 +15986,52 @@ fun main() {
             }
             other => panic!("expected info banner, got {other:?}"),
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gradle_jdk_selection_persists_and_clears_the_pin() {
+        let root = scratch("gradle-jdk");
+        let properties = root.join("gradle.properties");
+        fs::write(&properties, "org.gradle.java.home=C:\\Java\\jdk-17\n").unwrap();
+        let env_jdk = r"C:\Java\jdk-21";
+
+        let mut studio = studio_for(&root);
+        studio.open_gradle_jdk_with_env(Some(env_jdk));
+
+        // Two candidates: the pinned JDK (current) and JAVA_HOME.
+        assert_eq!(studio.gradle_jdk_options.len(), 2);
+        assert!(studio.gradle_jdk_options[0].current);
+        let second = studio.gradle_jdk_options[1].path.clone();
+        assert_eq!(second, env_jdk);
+
+        // Choosing the second one persists the pin and names it.
+        let status = studio
+            .apply_gradle_jdk_choice(&second, Some(env_jdk))
+            .unwrap();
+        assert!(status.contains(env_jdk), "{status}");
+        assert!(status.contains("gradle.properties"), "{status}");
+        let persisted = fs::read_to_string(&properties).unwrap();
+        assert!(
+            persisted.contains(r"org.gradle.java.home=C:\Java\jdk-21"),
+            "{persisted}"
+        );
+        assert_eq!(
+            studio.gradle_jdk_choice.as_ref().map(|choice| choice.path.as_str()),
+            Some(env_jdk)
+        );
+
+        // Clearing the choice removes the pin; JAVA_HOME takes over.
+        let cleared = studio.apply_gradle_jdk_choice("", Some(env_jdk)).unwrap();
+        assert!(cleared.contains("JAVA_HOME"), "{cleared}");
+        assert!(cleared.contains(env_jdk), "{cleared}");
+        let persisted = fs::read_to_string(&properties).unwrap();
+        assert!(!persisted.contains("org.gradle.java.home"), "{persisted}");
+        assert_eq!(
+            studio.gradle_jdk_choice.as_ref().map(|choice| choice.source.as_str()),
+            Some("JAVA_HOME")
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
