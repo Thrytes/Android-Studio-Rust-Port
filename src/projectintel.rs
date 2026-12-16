@@ -157,7 +157,7 @@ fn classify(
 pub fn build(files: &[(String, &str)], modules: &[String]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     let mut seen_modules: Vec<String> = Vec::new();
-    let mut push_module = |name: &str, items: &mut Vec<Item>, seen: &mut Vec<String>| {
+    let push_module = |name: &str, items: &mut Vec<Item>, seen: &mut Vec<String>| {
         let name = name.trim();
         if name.is_empty() || seen.iter().any(|s| s == name) {
             return;
