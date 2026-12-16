@@ -4780,28 +4780,71 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("de"),
                 );
             });
-            // Missing translations per locale, so untranslated keys stand out.
-            let missing: Vec<(String, usize)> = crate::translations::locales(&studio.translation_table)
-                .into_iter()
-                .map(|locale| {
-                    let count =
-                        crate::translations::missing(&studio.translation_table, &locale).len();
-                    (locale, count)
-                })
-                .filter(|(_, count)| *count > 0)
-                .collect();
-            if !missing.is_empty() {
-                let text = missing
+            // Missing keys for the locale the filter selects, one row each, with
+            // the translations that do exist so a key can be filled in context.
+            let locales = crate::translations::locales(&studio.translation_table);
+            let filter = studio.translation_filter.trim().to_lowercase();
+            let selected_locale = if filter.is_empty() {
+                String::new()
+            } else {
+                locales
                     .iter()
-                    .map(|(locale, count)| {
-                        format!(
-                            "{}: {count}",
-                            if locale.is_empty() { "default" } else { locale.as_str() }
-                        )
+                    .find(|locale| {
+                        locale.eq_ignore_ascii_case(&filter)
+                            || locale.to_lowercase().contains(&filter)
                     })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                ui.label(RichText::new(format!("Missing - {text}")).size(10.0).color(ERROR));
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let locale_label = if selected_locale.is_empty() {
+                "default".to_string()
+            } else {
+                selected_locale.clone()
+            };
+            let missing =
+                crate::translations::filter_missing(&studio.translation_table, &selected_locale);
+            if missing.is_empty() {
+                ui.label(
+                    RichText::new(format!("No missing keys for {locale_label}"))
+                        .size(10.0)
+                        .color(MUTED),
+                );
+            } else {
+                ui.label(
+                    RichText::new(format!(
+                        "Missing {} key(s) for {locale_label}",
+                        missing.len()
+                    ))
+                    .size(10.0)
+                    .color(ERROR),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("translations-missing")
+                    .max_height(120.0)
+                    .show(ui, |ui| {
+                        for row in &missing {
+                            let existing = row
+                                .values
+                                .iter()
+                                .filter(|(code, value)| {
+                                    !value.is_empty() && code != &selected_locale
+                                })
+                                .map(|(code, value)| {
+                                    format!(
+                                        "{}={value}",
+                                        if code.is_empty() { "default" } else { code }
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join("  ");
+                            ui.label(
+                                RichText::new(format!("{}  {existing}", row.key))
+                                    .monospace()
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                        }
+                    });
             }
             egui::ScrollArea::both()
                 .id_salt("translations-table")
@@ -4829,17 +4872,29 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     RichText::new(if locale.is_empty() {
                                         "default".to_string()
                                     } else {
-                                        locale
+                                        locale.clone()
                                     })
                                     .size(9.5)
                                     .color(MUTED),
                                 );
-                                ui.add(
+                                let edit = ui.add(
                                     egui::TextEdit::singleline(
                                         &mut studio.translation_table[row_index].values[column].1,
                                     )
                                     .desired_width(130.0),
                                 );
+                                // A bare locale label is ambiguous for screen
+                                // readers, so name the field with key + locale.
+                                edit.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::accesskit::Role::TextInput,
+                                        true,
+                                        format!(
+                                            "{key} {}",
+                                            if locale.is_empty() { "default" } else { &locale }
+                                        ),
+                                    )
+                                });
                             }
                         });
                     }

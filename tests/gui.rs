@@ -1680,3 +1680,48 @@ fn compose_animation_dialog_scrubs_with_the_position_slider() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn translations_dialog_lists_missing_keys_for_the_filtered_locale() {
+    let root = project_with("translations-missing", &[("src/Main.kt", "")]);
+    let mut h = harness(&root);
+    h.state_mut().studio.translation_table = vec![
+        rstudio::translations::KeyRow {
+            key: "app_name".to_string(),
+            values: vec![
+                (String::new(), "Demo".to_string()),
+                ("de".to_string(), "Demo DE".to_string()),
+            ],
+        },
+        rstudio::translations::KeyRow {
+            key: "title".to_string(),
+            values: vec![
+                (String::new(), "Hello".to_string()),
+                ("de".to_string(), String::new()),
+            ],
+        },
+        rstudio::translations::KeyRow {
+            key: "orphan".to_string(),
+            values: vec![("de".to_string(), "Waisen".to_string())],
+        },
+    ];
+    h.state_mut().studio.translations_open = true;
+    h.run();
+
+    // No filter: the default locale is listed key by key with existing values.
+    assert!(
+        h.query_by_label_contains("Missing 1 key(s) for default")
+            .is_some()
+    );
+    assert!(h.query_by_label("orphan  de=Waisen").is_some());
+    assert!(h.query_by_label("title  default=Hello").is_none());
+
+    // Filtering to `de` switches the list to that locale.
+    h.state_mut().studio.translation_filter = "de".to_string();
+    h.run();
+    assert!(h.query_by_label_contains("Missing 1 key(s) for de").is_some());
+    assert!(h.query_by_label("title  default=Hello").is_some());
+    assert!(h.query_by_label("orphan  de=Waisen").is_none());
+
+    let _ = fs::remove_dir_all(&root);
+}
