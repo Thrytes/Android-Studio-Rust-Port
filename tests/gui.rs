@@ -1569,3 +1569,74 @@ fn class_search_offers_generated_classes() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn resource_browser_previews_vector_drawables_and_falls_back() {
+    let root = project_with(
+        "resource-browser-preview",
+        &[
+            (
+                "res/drawable/ic_box.xml",
+                r#"<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M0,0 L10,10"/>
+    <path android:pathData="M10,10 L20,20"/>
+</vector>
+"#,
+            ),
+            (
+                "res/drawable/shape.xml",
+                r##"<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#FF0000"/>
+</shape>
+"##,
+            ),
+        ],
+    );
+    let drawable = root.join("res/drawable/ic_box.xml");
+    let shape = root.join("res/drawable/shape.xml");
+    let mut h = harness(&root);
+    h.state_mut().studio.browser_resources = vec![
+        rstudio::resourcebrowser::Resource {
+            kind: "drawable".to_string(),
+            name: "ic_box".to_string(),
+            qualifier: String::new(),
+            path: drawable.display().to_string(),
+            line: 1,
+        },
+        rstudio::resourcebrowser::Resource {
+            kind: "drawable".to_string(),
+            name: "shape".to_string(),
+            qualifier: String::new(),
+            path: shape.display().to_string(),
+            line: 1,
+        },
+    ];
+    h.state_mut().studio.resource_browser_open = true;
+    h.run();
+
+    h.get_by_label("ic_box").click();
+    h.run();
+
+    // The preview pane shows the summary and the vector path lines.
+    assert!(h.query_by_label_contains("vector 24x24").is_some());
+    assert!(h.query_by_label("viewport: 24x24").is_some());
+    assert!(h.query_by_label_contains("path 1: M0,0 L10,10").is_some());
+    // Opening the source on click still works.
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("ic_box.xml".to_string())
+    );
+
+    // A drawable with no preview falls back to source-only: the pane is gone
+    // but the file still opens.
+    h.get_by_label("shape").click();
+    h.run();
+    assert!(h.query_by_label_contains("vector 24x24").is_none());
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("shape.xml".to_string())
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

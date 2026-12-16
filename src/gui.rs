@@ -6215,6 +6215,12 @@ fn res_rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Last clicked resource row and its cached preview (`None` = no preview).
+type ResourceSelection = Option<(
+    crate::resourcebrowser::Resource,
+    Option<crate::resourcebrowser::Preview>,
+)>;
+
 /// Resource Browser: resources grouped by type, name and qualifier.
 fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.resource_browser_open {
@@ -6242,6 +6248,13 @@ fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .collect();
     let mut open: Option<(String, usize)> = None;
     let mut close = false;
+    let preview_id = ui.make_persistent_id("resource-browser-preview");
+    // A bitmap header is read once on click, not every frame.
+    let mut selection: ResourceSelection = ui.ctx().data(|data| {
+        let stored: Option<ResourceSelection> = data.get_temp(preview_id);
+        stored.flatten()
+    });
+    let mut preview_changed = false;
     egui::Window::new("Resources")
         .collapsible(false)
         .resizable(true)
@@ -6272,15 +6285,45 @@ fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .clicked()
                                 {
                                     open = Some((path.clone(), *line));
+                                    let resource = crate::resourcebrowser::Resource {
+                                        kind: kind.clone(),
+                                        name: name.clone(),
+                                        qualifier: qualifier.clone(),
+                                        path: path.clone(),
+                                        line: *line,
+                                    };
+                                    let preview = if matches!(
+                                        resource.kind.as_str(),
+                                        "drawable" | "mipmap"
+                                    ) {
+                                        std::fs::read(&resource.path).ok().and_then(|bytes| {
+                                            crate::resourcebrowser::preview(&resource, &bytes)
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                    selection = Some((resource, preview));
+                                    preview_changed = true;
                                 }
                             }
                         });
                     }
                 });
+            if let Some((resource, Some(preview))) = &selection {
+                ui.separator();
+                ui.label(RichText::new(&preview.summary).strong().size(11.0));
+                for line in &preview.paths {
+                    ui.label(RichText::new(line).monospace().size(10.0).color(MUTED));
+                }
+                ui.label(RichText::new(&resource.path).size(9.5).color(MUTED));
+            }
             if ui.button("Close").clicked() {
                 close = true;
             }
         });
+    if preview_changed {
+        ui.ctx().data_mut(|data| data.insert_temp(preview_id, selection));
+    }
     if let Some((path, line)) = open {
         studio.open_at_line(std::path::Path::new(&path), line);
     }
