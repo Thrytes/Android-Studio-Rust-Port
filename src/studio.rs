@@ -7682,36 +7682,6 @@ impl Studio {
         (out, count)
     }
 
-    /// Apply line edits to a file: in its buffer when open, on disk otherwise.
-    fn apply_edits_to_file(
-        &mut self,
-        path: &str,
-        edits: &[(usize, String, String)],
-    ) -> Result<usize, String> {
-        let path_buf = PathBuf::from(path);
-        let text = match self.tabs.iter().find(|doc| doc.path == path_buf) {
-            Some(doc) => doc.text.clone(),
-            None => fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
-        };
-        let (new_text, count) = Self::apply_line_edits(&text, edits);
-        if new_text == text {
-            return Ok(0);
-        }
-        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path_buf) {
-            let old = doc.text.clone();
-            let before = doc.caret_state();
-            doc.text = new_text;
-            let (caret, anchor) = (doc.caret, doc.anchor);
-            doc.set_caret(caret, anchor);
-            let after = doc.caret_state();
-            doc.record_command(&old, before, after);
-        } else {
-            write_atomically(&path_buf, new_text.as_bytes())
-                .map_err(|e| format!("{path}: {e}"))?;
-        }
-        Ok(count)
-    }
-
     /// Write whole-file `text` to `path`: buffer when open, disk otherwise.
     fn write_source_text(&mut self, path: &Path, text: &str) -> Result<(), String> {
         if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
@@ -8071,6 +8041,8 @@ impl Studio {
         let old = self.res_rename_old.trim().to_string();
         let new = self.res_rename_new.trim().to_string();
         if kind.is_empty() || old.is_empty() || new.is_empty() {
+            self.res_rename_refs.clear();
+            self.res_rename_plan.clear();
             self.banner =
                 Some(Banner::Error("Kind, old and new names are required.".into()));
             return;
@@ -8094,13 +8066,17 @@ impl Studio {
     }
 
     /// Apply the planned XML/code edits and file renames.
+    ///
+    /// Every line edit group is written through [`Self::write_source_text`]:
+    /// an open buffer becomes one undo step and a closed file an atomic write.
     pub fn apply_res_rename(&mut self) -> Result<(), String> {
         if self.res_rename_plan.is_empty() {
             return Err("Preview the rename first.".to_string());
         }
+        let plan = self.res_rename_plan.clone();
         let mut groups: Vec<(String, Vec<(usize, String, String)>)> = Vec::new();
         let mut renames: Vec<(String, String)> = Vec::new();
-        for edit in &self.res_rename_plan {
+        for edit in &plan {
             if edit.line == 0 {
                 renames.push((edit.path.clone(), edit.after.clone()));
                 continue;
@@ -8113,7 +8089,15 @@ impl Studio {
         }
         let mut changed = 0;
         for (path, edits) in groups {
-            changed += self.apply_edits_to_file(&path, &edits)?;
+            let text = match self.tabs.iter().find(|doc| doc.path == PathBuf::from(&path)) {
+                Some(doc) => doc.text.clone(),
+                None => fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?,
+            };
+            let (new_text, count) = Self::apply_line_edits(&text, &edits);
+            if count > 0 {
+                self.write_source_text(Path::new(&path), &new_text)?;
+                changed += count;
+            }
         }
         for (from, to) in renames {
             fs::rename(&from, &to).map_err(|e| format!("{from}: {e}"))?;
@@ -16157,5 +16141,76 @@ fun main() {
         crate::processext::hide_window(&mut command);
         let _ = command.output();
         let _ = unrelated.wait();
+    }
+
+    #[test]
+    fn res_rename_is_kind_aware_and_writes_through_buffers() {
+        let root = scratch("res-rename-kind");
+        let values = root.join("app/src/main/res/values");
+        fs::create_dir_all(&values).unwrap();
+        let strings = values.join("strings.xml");
+        fs::write(
+            &strings,
+            "<resources>\n    <string name=\"title\">Hello</string>\n</resources>\n",
+        )
+        .unwrap();
+        let colors = values.join("colors.xml");
+        fs::write(
+            &colors,
+            "<resources>\n    <color name=\"title\">#fff</color>\n</resources>\n",
+        )
+        .unwrap();
+        let layout = root.join("app/src/main/res/layout/main.xml");
+        fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        fs::write(&layout, "<TextView android:text=\"@string/title\" />\n").unwrap();
+        let kotlin = root.join("app/src/main/java/demo/Main.kt");
+        fs::create_dir_all(kotlin.parent().unwrap()).unwrap();
+        fs::write(&kotlin, "val label = R.string.title\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        // Keep the code file open so the write goes through its buffer.
+        studio.request_file(&kotlin);
+        studio.res_rename_kind = "string".to_string();
+        studio.res_rename_old = "title".to_string();
+        studio.res_rename_new = "headline".to_string();
+        studio.preview_res_rename();
+
+        assert!(
+            studio
+                .res_rename_refs
+                .iter()
+                .all(|reference| !reference.path.contains("colors.xml")),
+            "{:?}",
+            studio.res_rename_refs
+        );
+        assert!(
+            studio
+                .res_rename_plan
+                .iter()
+                .all(|edit| !edit.path.contains("colors.xml")),
+            "{:?}",
+            studio.res_rename_plan
+        );
+
+        studio.apply_res_rename().unwrap();
+
+        let renamed = fs::read_to_string(&strings).unwrap();
+        assert!(renamed.contains("name=\"headline\""), "{renamed}");
+        assert!(!renamed.contains("name=\"title\""), "{renamed}");
+        // The same-named color in another values file is untouched.
+        let color = fs::read_to_string(&colors).unwrap();
+        assert!(color.contains("<color name=\"title\">"), "{color}");
+        let layout = fs::read_to_string(&layout).unwrap();
+        assert!(layout.contains("@string/headline"), "{layout}");
+        // The open Kotlin buffer was edited as one undo step.
+        assert!(
+            studio.doc().unwrap().text.contains("R.string.headline"),
+            "{}",
+            studio.doc().unwrap().text
+        );
+        assert!(studio.doc_mut().unwrap().undo().is_some());
+        assert!(studio.doc().unwrap().text.contains("R.string.title"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

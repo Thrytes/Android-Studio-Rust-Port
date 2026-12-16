@@ -70,10 +70,10 @@ pub fn find_references(
                 });
             }
         }
-        if let Some((file_kind, stem, extension)) = resource_file(path) {
+        if let Some((file_kind, stem, suffix)) = resource_file(path) {
             if file_kind == kind_of_resource
                 && stem == old_name
-                && is_resource_extension(extension)
+                && is_resource_extension(suffix)
             {
                 references.push(Reference {
                     path: path.clone(),
@@ -101,7 +101,7 @@ pub fn rename_in_xml(text: &str, kind: &str, old: &str, new: &str) -> (String, u
         .filter(|(_, _, prefix)| *prefix == kind)
         .map(|(start, end, _)| (start, end))
         .collect();
-    ranges.extend(name_attribute_ranges(text, old));
+    ranges.extend(name_attribute_ranges(text, kind, old));
     ranges.sort_unstable();
     ranges.dedup();
     replace_ranges(text, &ranges, new)
@@ -124,16 +124,14 @@ pub fn rename_in_code(text: &str, kind: &str, old: &str, new: &str) -> (String, 
 /// Only the file name changes; module directory, source set, qualifiers and
 /// extension are preserved because they carry the variant and type identity.
 pub fn rename_file(path: &str, kind: &str, old: &str, new: &str) -> Option<String> {
-    let (file_kind, stem, _extension) = resource_file(path)?;
+    let (file_kind, stem, suffix) = resource_file(path)?;
     if file_kind != kind || stem != old {
         return None;
     }
     let file_start = path
         .rfind(|c| c == '/' || c == '\\')
         .map_or(0, |index| index + 1);
-    let file = &path[file_start..];
-    let dot = file.rfind('.')?;
-    Some(format!("{}{}{}", &path[..file_start], new, &file[dot..]))
+    Some(format!("{}{}{}", &path[..file_start], new, suffix))
 }
 
 /// Line-level edits that perform the rename across `files`.
@@ -381,8 +379,10 @@ fn code_ref_ranges<'a>(text: &'a str, name: &str) -> Vec<(usize, usize, &'a str)
 /// Byte ranges of `name="old"` values that sit inside start tags.
 ///
 /// The whitespace check keeps `android:name="old"` out: that attribute names a
-/// component, not the resource being renamed.
-fn name_attribute_ranges(text: &str, old: &str) -> Vec<(usize, usize)> {
+/// component, not the resource being renamed. The element itself must declare
+/// a resource of `kind`, so renaming a string never rewrites a same-named
+/// colour, style or id.
+fn name_attribute_ranges(text: &str, kind: &str, old: &str) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     if old.is_empty() {
         return ranges;
@@ -396,7 +396,11 @@ fn name_attribute_ranges(text: &str, old: &str) -> Vec<(usize, usize)> {
         let separated = attribute > 0 && text.as_bytes()[attribute - 1].is_ascii_whitespace();
         let exact_value = text[value_start..].starts_with(old)
             && text.as_bytes().get(value_end) == Some(&b'"');
-        if separated && exact_value && inside_start_tag(text, attribute) {
+        if separated
+            && exact_value
+            && inside_start_tag(text, attribute)
+            && declares_kind(text, attribute, kind)
+        {
             ranges.push((value_start, value_end));
             search = value_end + 1;
         } else {
@@ -404,6 +408,55 @@ fn name_attribute_ranges(text: &str, old: &str) -> Vec<(usize, usize)> {
         }
     }
     ranges
+}
+
+/// Resource type declared by a values XML element, as used in `R.<type>`.
+fn declared_type(element: &str) -> Option<&'static str> {
+    match element {
+        "string" => Some("string"),
+        "color" => Some("color"),
+        "dimen" => Some("dimen"),
+        "bool" => Some("bool"),
+        "integer" => Some("integer"),
+        "fraction" => Some("fraction"),
+        "style" => Some("style"),
+        "plurals" => Some("plurals"),
+        "attr" => Some("attr"),
+        "drawable" => Some("drawable"),
+        // R.array holds string-array, integer-array and plain array.
+        "string-array" | "integer-array" | "array" => Some("array"),
+        _ => None,
+    }
+}
+
+/// Value of `name="..."` inside one start tag.
+fn tag_attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let pattern = format!("{name}=\"");
+    let start = tag.find(&pattern)? + pattern.len();
+    let end = tag[start..].find('"')? + start;
+    Some(&tag[start..end])
+}
+
+/// Whether the start tag around `position` declares a resource of `kind`.
+///
+/// `<color name="x">` is not the string `x`, and a style's `<item name=...>`
+/// without a `type` attribute is not a resource declaration at all.
+fn declares_kind(text: &str, position: usize, kind: &str) -> bool {
+    let Some(open) = text[..position].rfind('<') else {
+        return false;
+    };
+    let close = text[open..]
+        .find('>')
+        .map_or(text.len(), |offset| open + offset);
+    let tag = &text[open..close];
+    let element_end = tag[1..]
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        .map_or(tag.len(), |offset| offset + 1);
+    let element = &tag[1..element_end];
+    if element == "item" {
+        return tag_attribute(tag, "type").map_or(false, |value| value == kind);
+    }
+    declared_type(element).map_or(false, |declared| declared == kind)
 }
 
 /// Whether `position` is between a start tag's `<` and its closing `>`.
@@ -459,15 +512,30 @@ fn resource_file(path: &str) -> Option<(&str, &str, &str)> {
         return None;
     }
     let kind = folder.split('-').next().unwrap_or(folder);
-    let (stem, extension) = file.rsplit_once('.')?;
+    let (stem, suffix) = split_resource_name(file)?;
     if stem.is_empty() {
         return None;
     }
-    Some((kind, stem, extension))
+    Some((kind, stem, suffix))
 }
 
-/// Whether an extension denotes a file resource Android can rename.
-fn is_resource_extension(extension: &str) -> bool {
+/// Split a resource file name into the resource name and everything after it.
+///
+/// `old.9.png` is the nine-patch form of the drawable `old`: the `.9` belongs
+/// to the suffix so a rename keeps it (`new.9.png`) instead of writing
+/// `new.png`.
+fn split_resource_name(file: &str) -> Option<(&str, &str)> {
+    let dot = file.rfind('.')?;
+    let stem = &file[..dot];
+    match stem.strip_suffix(".9") {
+        Some(base) => Some((base, &file[dot - 2..])),
+        None => Some((stem, &file[dot..])),
+    }
+}
+
+/// Whether an extension (or `.9.png` suffix) denotes a renameable resource.
+fn is_resource_extension(suffix: &str) -> bool {
+    let extension = suffix.rsplit('.').next().unwrap_or(suffix);
     RESOURCE_EXTENSIONS
         .iter()
         .any(|known| extension.eq_ignore_ascii_case(known))
@@ -482,7 +550,7 @@ fn would_rename(path: &str, text: &str, kind: &str, old: &str) -> bool {
         if xml_ref_ranges(text, old)
             .iter()
             .any(|(_, _, prefix)| *prefix == kind)
-            || !name_attribute_ranges(text, old).is_empty()
+            || !name_attribute_ranges(text, kind, old).is_empty()
         {
             return true;
         }
@@ -845,5 +913,91 @@ mod tests {
         assert_eq!(edits[0].line, 0);
         assert_eq!(edits[0].before, "res/drawable/old.png");
         assert_eq!(edits[0].after, "res/drawable/new.png");
+    }
+
+    #[test]
+    fn nine_patch_file_is_found_renamed_and_rolled_back() {
+        let path = "app/src/main/res/drawable-hdpi/old.9.png";
+        let entries = [(path, "")];
+        let references = find_references(&files(&entries), "drawable", "old");
+        assert_eq!(references.len(), 1);
+        assert_eq!(references[0].kind, "file");
+        assert_eq!(
+            rename_file(path, "drawable", "old", "new"),
+            Some("app/src/main/res/drawable-hdpi/new.9.png".to_string())
+        );
+
+        let owned_entries = owned(&[(path, "")]);
+        let (edited, undo) = apply_with_undo(&owned_entries, "drawable", "old", "new");
+        assert_eq!(
+            edited,
+            owned(&[("app/src/main/res/drawable-hdpi/new.9.png", "")])
+        );
+        assert_eq!(rollback(&edited, &undo), owned_entries);
+    }
+
+    #[test]
+    fn same_named_declaration_of_another_type_is_untouched() {
+        let text = "\
+<resources>
+    <string name=\"old\">Hi</string>
+    <color name=\"old\">#fff</color>
+    <item name=\"old\" type=\"string\">Item</item>
+    <item name=\"old\" type=\"id\">Id</item>
+</resources>";
+        let (renamed, count) = rename_in_xml(text, "string", "old", "new");
+        assert_eq!(count, 2, "the string element and the string-typed item");
+        assert!(renamed.contains("<string name=\"new\">"));
+        assert!(renamed.contains("<item name=\"new\" type=\"string\">"));
+        assert!(renamed.contains("<color name=\"old\">"));
+        assert!(renamed.contains("<item name=\"old\" type=\"id\">"));
+    }
+
+    #[test]
+    fn references_and_edits_span_modules_and_source_sets() {
+        let entries = [
+            (
+                "app/src/main/res/values/strings.xml",
+                "<resources>\n    <string name=\"old\">Main</string>\n    <color name=\"old\">#fff</color>\n</resources>",
+            ),
+            (
+                "app/src/debug/res/values/strings.xml",
+                "<resources>\n    <string name=\"old\">Debug</string>\n</resources>",
+            ),
+            (
+                "app/src/free/res/layout/main.xml",
+                "<TextView android:text=\"@string/old\" />",
+            ),
+            (
+                "feature/src/main/java/demo/Feature.kt",
+                "val label = R.string.old",
+            ),
+            (
+                "feature/src/main/res/values-night/strings.xml",
+                "<resources>\n    <string name=\"old\">Night</string>\n</resources>",
+            ),
+            ("app/src/main/res/drawable/old.png", ""),
+        ];
+        let references = find_references(&files(&entries), "string", "old");
+        assert_eq!(references.len(), 2, "one XML and one code reference");
+        let paths: Vec<&str> = references.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "app/src/free/res/layout/main.xml",
+                "feature/src/main/java/demo/Feature.kt",
+            ]
+        );
+
+        let edits = plan(&files(&entries), "string", "old", "new");
+        // Three declarations (main, debug, night) plus the XML and code uses.
+        assert_eq!(edits.len(), 5);
+        assert!(edits
+            .iter()
+            .all(|edit| edit.path != "app/src/main/res/drawable/old.png"));
+        assert!(edits
+            .iter()
+            .any(|edit| edit.path.ends_with("values-night/strings.xml")));
+        assert!(edits.iter().all(|edit| !edit.after.contains("@color")));
     }
 }
