@@ -756,14 +756,51 @@ fn launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one() {
         !bat.contains("fixtures"),
         "the launcher must not force the demo fixture; that bypassed Welcome"
     );
+
+    // Single-instance guard: a running window is detected before building.
     assert!(
-        bat.contains("start \"\" \"%~dp0target\\release\\rust-studio.exe\"\n") ||
-            bat.contains("start \"\" \"%~dp0target\\release\\rust-studio.exe\"\r\n"),
-        "the no-argument branch must start the window with no project"
+        bat.contains("tasklist") && bat.contains("findstr"),
+        "the launcher must look for a running window"
     );
     assert!(
-        bat.contains("--open \"%~1\""),
-        "an explicit folder argument must still open that project"
+        bat.contains("already running"),
+        "the launcher must explain why it refuses a second window"
+    );
+
+    // The build and the artifact are checked before anything starts.
+    assert!(
+        bat.contains("cargo build --release"),
+        "the launcher must build the release window"
+    );
+    assert!(
+        bat.contains("if errorlevel 1"),
+        "a failed build must stop the launcher"
+    );
+    assert!(
+        bat.contains("set \"RS_EXE="),
+        "the window path must live in one quoted variable"
+    );
+    assert!(
+        bat.contains("if not exist \"%RS_EXE%\""),
+        "the launcher must verify the built executable exists"
+    );
+
+    // Exactly two launch lines: bare for Welcome, --open for a passed folder.
+    let start_lines: Vec<&str> = bat
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("start "))
+        .collect();
+    assert_eq!(start_lines.len(), 2, "unexpected launch lines: {start_lines:?}");
+    assert!(
+        start_lines.iter().any(|line| *line == "start \"\" \"%RS_EXE%\""),
+        "the no-argument branch must start the window with no project: {start_lines:?}"
+    );
+    assert!(
+        start_lines
+            .iter()
+            .any(|line| line.contains("--open \"%~1\"") && line.contains("\"%RS_EXE%\"")),
+        "an explicit folder argument must still open that project: {start_lines:?}"
     );
 }
 
