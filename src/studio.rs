@@ -10777,18 +10777,22 @@ impl Studio {
         self.clipboard_open = false;
     }
 
-    /// Remove unused imports from the active file (Ctrl+Alt+O).
+    /// Remove safely unused imports from the active file (Ctrl+Alt+O).
+    ///
+    /// Ambiguous names, aliases and imports referenced from string templates
+    /// stay; the whole cleanup is one undo step.
     pub fn optimize_imports_active(&mut self) {
         let Some(doc) = self.doc_mut() else {
             return;
         };
         let extension = doc.extension();
         let old = doc.text.clone();
-        let unused = crate::imports::unused_imports(&old, &extension);
-        if unused.is_empty() {
+        let safe = crate::imports::safe_unused_imports(&old, &extension);
+        if safe.is_empty() {
+            self.banner = Some(Banner::Info("No unused imports to remove.".to_string()));
             return;
         }
-        let lines: Vec<usize> = unused.iter().map(|import| import.line).collect();
+        let lines: Vec<usize> = safe.iter().map(|import| import.line).collect();
         let new = crate::imports::remove_lines(&old, &lines);
         if new == old {
             return;
@@ -10799,6 +10803,11 @@ impl Studio {
         doc.set_caret(caret, anchor);
         let after = doc.caret_state();
         doc.record_command(&old, before, after);
+        let removed = lines.len();
+        self.banner = Some(Banner::Info(format!(
+            "Removed {removed} unused import{}.",
+            if removed == 1 { "" } else { "s" }
+        )));
     }
 
     // --------------------------------------------------------- device files
@@ -15259,6 +15268,57 @@ val url = \"https://example.com/XXX\"
             bad,
             "document must stay unchanged"
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn optimize_imports_removes_only_safely_unused_imports() {
+        let root = scratch("optimize-imports");
+        let file = root.join("Main.kt");
+        let source = "\
+import java.util.List
+import java.util.ArrayList
+import com.example.name
+import a.b.C
+import x.y.C
+
+fun main() {
+    val names: List<String> = emptyList()
+    val text = \"$name\"
+}
+";
+        fs::write(&file, source).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.optimize_imports_active();
+
+        let optimized = studio.doc().unwrap().text.clone();
+        assert!(
+            !optimized.contains("import java.util.ArrayList"),
+            "{optimized}"
+        );
+        assert!(optimized.contains("import java.util.List"), "{optimized}");
+        assert!(
+            optimized.contains("import com.example.name"),
+            "template-referenced import was removed: {optimized}"
+        );
+        // Ambiguous imports stay: removing either could change resolution.
+        assert!(optimized.contains("import a.b.C"), "{optimized}");
+        assert!(optimized.contains("import x.y.C"), "{optimized}");
+        assert_eq!(
+            optimized,
+            source.replace("import java.util.ArrayList\n", "")
+        );
+        match &studio.banner {
+            Some(Banner::Info(message)) => assert!(message.contains("Removed 1"), "{message}"),
+            other => panic!("expected info banner, got {other:?}"),
+        }
+
+        // The whole cleanup is one undo step.
+        assert!(studio.doc_mut().unwrap().undo().is_some());
+        assert_eq!(studio.doc().unwrap().text, source);
 
         let _ = fs::remove_dir_all(&root);
     }

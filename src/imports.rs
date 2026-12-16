@@ -111,21 +111,29 @@ pub fn implicit_uses(text: &str, import: &str) -> bool {
         .filter(|(index, line)| parse_import_line(line, index + 1).is_some())
         .map(|(index, _)| index + 1)
         .collect();
-    code_only(text)
+    let in_code = code_only(text)
         .lines()
         .enumerate()
         .filter(|(index, _)| !import_lines.contains(&(index + 1)))
-        .any(|(_, line)| contains_word(line, name))
+        .any(|(_, line)| contains_word(line, name));
+    // A Kotlin string template is code hiding inside a string literal:
+    // `"$name"` really references `name`, so it counts as an implicit use.
+    let in_template = text
+        .lines()
+        .enumerate()
+        .filter(|(index, _)| !import_lines.contains(&(index + 1)))
+        .any(|(_, line)| template_use(line, name));
+    in_code || in_template
 }
 
-/// Unused imports that can be removed without changing resolution.
+/// Unused imports that can be removed without changing resolution, with lines.
 ///
-/// Every import rejected here is ambiguous (another import binds the same
-/// name), aliased, or still has an implicit use in code.
-pub fn safe_unused(text: &str, extension: &str) -> Vec<String> {
+/// Same check as `safe_unused`, but keeps each import's 1-based line so an
+/// editor can delete exactly those lines.
+pub fn safe_unused_imports(text: &str, extension: &str) -> Vec<Import> {
     let ambiguous = ambiguous_removals(text, extension);
     let aliased = aliased_imports(text, extension);
-    let mut safe = Vec::new();
+    let mut safe: Vec<Import> = Vec::new();
     for import in unused_imports(text, extension) {
         if ambiguous.contains(&import.name)
             || aliased.contains(&import.name)
@@ -133,9 +141,35 @@ pub fn safe_unused(text: &str, extension: &str) -> Vec<String> {
         {
             continue;
         }
-        push_unique(&mut safe, &import.name);
+        if !safe.iter().any(|existing| existing.name == import.name) {
+            safe.push(import);
+        }
     }
     safe
+}
+
+/// Unused imports that can be removed without changing resolution.
+///
+/// Every import rejected here is ambiguous (another import binds the same
+/// name), aliased, or still has an implicit use in code.
+pub fn safe_unused(text: &str, extension: &str) -> Vec<String> {
+    safe_unused_imports(text, extension)
+        .into_iter()
+        .map(|import| import.name)
+        .collect()
+}
+
+/// Apply Optimize Imports to one file: remove only what `safe_unused` allows.
+///
+/// Ambiguous names, aliases and implicit uses stay because removing them
+/// could change which symbol a reference resolves to. Untouched lines are
+/// copied verbatim (see `remove_lines`).
+pub fn optimize(text: &str, extension: &str) -> String {
+    let lines: Vec<usize> = safe_unused_imports(text, extension)
+        .iter()
+        .map(|import| import.line)
+        .collect();
+    remove_lines(text, &lines)
 }
 
 /// Unused imports whose removal is not safe.
@@ -233,9 +267,58 @@ fn simple_name(path: &str) -> &str {
     path.rsplit('.').next().unwrap_or(path)
 }
 
-/// Whether `name` occurs in `lines` as a whole identifier.
+/// Whether `name` occurs in `lines` as a whole identifier or a `$name` template.
 fn appears_in(lines: &[&str], name: &str) -> bool {
-    lines.iter().any(|line| contains_word(line, name))
+    lines
+        .iter()
+        .any(|line| contains_word(line, name) || template_use(line, name))
+}
+
+/// Whether `name` is referenced by a Kotlin string template: `"$name"`.
+///
+/// `$` in front of a simple name starts a template, so it is a use even though
+/// the surrounding string is not code. An escaped `\$name` matches too, which
+/// can only keep an import that might be removed - never the reverse.
+fn template_use(haystack: &str, name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let needle = format!("${name}");
+    let simple = haystack.match_indices(needle.as_str()).any(|(index, _)| {
+        !continues_identifier(haystack[index + needle.len()..].chars().next())
+    });
+    simple || braced_template_uses(haystack, name)
+}
+
+/// Whether `name` occurs inside a `${...}` template expression.
+///
+/// The braces are matched with a depth counter so `${map[key]}` and nested
+/// lambdas stay in one expression; a missing closing brace scans to the end.
+fn braced_template_uses(haystack: &str, name: &str) -> bool {
+    let mut rest = haystack;
+    while let Some(index) = rest.find("${") {
+        let after = &rest[index + 2..];
+        let mut depth = 1usize;
+        let mut end = after.len();
+        for (offset, c) in after.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = offset;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if contains_word(&after[..end], name) {
+            return true;
+        }
+        rest = &after[end..];
+    }
+    false
 }
 
 /// Whole-word search, so `List` is not satisfied by `ArrayList`.
@@ -487,5 +570,57 @@ class Main {
         assert_eq!(safe_unused(source, "java"), vec!["Map"]);
         assert_eq!(risky_removals(source, "java"), vec!["C", "W"]);
         assert!(safe_unused("import a.b.C;\n", "py").is_empty());
+    }
+
+    #[test]
+    fn string_template_counts_as_an_implicit_use() {
+        let source = "import a.b.name\nimport a.b.unused\n\nval s = \"$name\"\n";
+        assert_eq!(names(&unused_imports(source, "kt")), vec!["unused"]);
+        assert!(implicit_uses(source, "name"));
+
+        // The template name must end there: `$names` is a different reference.
+        assert!(!implicit_uses("val s = \"$names\"\n", "name"));
+        // Braced templates are ordinary code inside the braces.
+        assert!(implicit_uses("val s = \"${name}\"\n", "name"));
+    }
+
+    #[test]
+    fn safe_unused_imports_keeps_lines_and_optimize_applies_them() {
+        let source = "\
+import java.util.List;\r
+import java.util.Map;\r
+import a.b.C;\r
+import x.y.C;\r
+import com.example.Widget as W;\r
+\r
+class Main {\r
+    List<String> names;\r
+}\r
+";
+        let safe = safe_unused_imports(source, "java");
+        assert_eq!(safe.len(), 1);
+        assert_eq!(safe[0].name, "Map");
+        assert_eq!(safe[0].line, 2);
+
+        let cleaned = optimize(source, "java");
+        assert!(cleaned.contains("import java.util.List;"));
+        assert!(!cleaned.contains("import java.util.Map;"));
+        // Ambiguous and aliased imports must survive an optimize.
+        assert!(cleaned.contains("import a.b.C;"));
+        assert!(cleaned.contains("import x.y.C;"));
+        assert!(cleaned.contains("import com.example.Widget as W;"));
+        // Only the safe line goes; every other byte, CRLF included, stays.
+        assert_eq!(cleaned, source.replace("import java.util.Map;\r\n", ""));
+        assert_eq!(optimize(source, "py"), source);
+    }
+
+    #[test]
+    fn optimize_never_removes_wildcards_and_handles_duplicates() {
+        let source = "import a.b.*;\nimport a.b.C;\n\nclass A {}\n";
+        assert_eq!(optimize(source, "java"), "import a.b.*;\n\nclass A {}\n");
+
+        // Two imports of the same name are ambiguous, so neither is removed.
+        let duplicate = "import a.b.C;\nimport a.b.C;\n\nclass A {}\n";
+        assert_eq!(optimize(duplicate, "java"), duplicate);
     }
 }
