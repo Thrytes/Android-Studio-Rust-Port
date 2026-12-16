@@ -143,10 +143,11 @@ pub fn display_value(value: &str, strings: &[(String, String)]) -> String {
 
 /// Check an attribute value before applying it.
 ///
-/// `text` is free-form, `padding` must be a non-negative integer with an
-/// optional `dp`/`dip`/`px`/`sp` suffix, and `orientation` must be `vertical`
-/// or `horizontal` in any case. Unknown property names are accepted: the
-/// panel is allowed to show attributes this milestone does not police yet.
+/// `text` is free-form, dimensions must be a non-negative integer with an
+/// optional `dp`/`dip`/`px`/`sp` suffix or a `@dimen/` reference, and
+/// `orientation` must be `vertical` or `horizontal` in any case. Unknown
+/// property names are accepted: the panel is allowed to show attributes this
+/// milestone does not police yet.
 pub fn validate(name: &str, value: &str) -> Result<(), String> {
     match local_name(name) {
         "id" => {
@@ -168,20 +169,21 @@ pub fn validate(name: &str, value: &str) -> Result<(), String> {
         "layout_width" | "layout_height" => {
             if matches!(value, "wrap_content" | "match_parent" | "fill_parent")
                 || is_valid_padding(value)
+                || is_resource_reference(value, "dimen")
             {
                 Ok(())
             } else {
                 Err(format!(
-                    "size must be wrap_content, match_parent or a non-negative dimension, got {value:?}"
+                    "size must be wrap_content, match_parent, a non-negative dimension or a @dimen/ reference, got {value:?}"
                 ))
             }
         }
         "padding" | "layout_margin" => {
-            if is_valid_padding(value) {
+            if is_valid_padding(value) || is_resource_reference(value, "dimen") {
                 Ok(())
             } else {
                 Err(format!(
-                    "padding must be a non-negative integer with an optional dp, dip, px or sp suffix, got {:?}",
+                    "padding must be a non-negative integer with an optional dp, dip, px or sp suffix or a @dimen/ reference, got {:?}",
                     value
                 ))
             }
@@ -268,19 +270,20 @@ pub fn validate_typed(name: &str, value: &str, ty: &ValueType) -> Result<(), Str
 /// Resource references from `available` that fit `ty`, keeping their order.
 ///
 /// Colors are offered `@color/...` entries and dimensions `@dimen/...`;
-/// references accept any `@...` entry and text accepts `@string/...`. Enum and
-/// boolean attributes have no resource choices.
+/// references accept any `@...` entry and text accepts `@string/...`. The
+/// framework form `@android:<kind>/...` fits the same slot as the app form.
+/// Enum and boolean attributes have no resource choices.
 pub fn resource_choices(ty: &ValueType, available: &[String]) -> Vec<String> {
-    let prefix = match ty {
-        ValueType::Color => "@color/",
-        ValueType::Dimension => "@dimen/",
-        ValueType::Reference => "@",
-        ValueType::Text => "@string/",
+    let prefixes: Vec<String> = match ty {
+        ValueType::Color => vec!["@color/".to_string(), "@android:color/".to_string()],
+        ValueType::Dimension => vec!["@dimen/".to_string(), "@android:dimen/".to_string()],
+        ValueType::Reference => vec!["@".to_string()],
+        ValueType::Text => vec!["@string/".to_string(), "@android:string/".to_string()],
         ValueType::Enum(_) | ValueType::Bool => return Vec::new(),
     };
     available
         .iter()
-        .filter(|value| value.starts_with(prefix))
+        .filter(|value| prefixes.iter().any(|prefix| value.starts_with(prefix)))
         .cloned()
         .collect()
 }
@@ -296,6 +299,140 @@ pub fn undo_edit(history: &[(String, String)], index: usize) -> Option<(String, 
     // an out-of-range index.
     let position = history.len().checked_sub(index)?.checked_sub(1)?;
     history.get(position).cloned()
+}
+
+/// The edits for `count` successive undo steps, newest first.
+///
+/// Each entry is one [`undo_edit`] result, so a caller with a single undo
+/// action can revert a run of edits without recomputing indices. Stops at the
+/// oldest edit when `count` is larger than the history.
+pub fn undo_edits(history: &[(String, String)], count: usize) -> Vec<(String, String)> {
+    (0..count)
+        .filter_map(|index| undo_edit(history, index))
+        .collect()
+}
+
+/// The margin attributes the one-side control understands, widest first.
+///
+/// `android:layout_margin` applies to every side; a side-specific attribute
+/// overrides it for that side only, which is why editing one must leave the
+/// others in place.
+pub const MARGIN_ATTRIBUTES: [&str; 9] = [
+    "android:layout_margin",
+    "android:layout_marginStart",
+    "android:layout_marginTop",
+    "android:layout_marginEnd",
+    "android:layout_marginBottom",
+    "android:layout_marginLeft",
+    "android:layout_marginRight",
+    "android:layout_marginHorizontal",
+    "android:layout_marginVertical",
+];
+
+/// Attribute name for one margin side, in any case.
+///
+/// Accepts `start`/`top`/`end`/`bottom`, the absolute `left`/`right` and the
+/// shorthand `horizontal`/`vertical`. `None` for anything else.
+pub fn margin_attribute(side: &str) -> Option<&'static str> {
+    match side.to_ascii_lowercase().as_str() {
+        "start" => Some("android:layout_marginStart"),
+        "top" => Some("android:layout_marginTop"),
+        "end" => Some("android:layout_marginEnd"),
+        "bottom" => Some("android:layout_marginBottom"),
+        "left" => Some("android:layout_marginLeft"),
+        "right" => Some("android:layout_marginRight"),
+        "horizontal" => Some("android:layout_marginHorizontal"),
+        "vertical" => Some("android:layout_marginVertical"),
+        _ => None,
+    }
+}
+
+/// Margin attributes present in a start tag, in [`MARGIN_ATTRIBUTES`] order.
+pub fn margins(tag: &str) -> Vec<(String, String)> {
+    MARGIN_ATTRIBUTES
+        .iter()
+        .filter_map(|name| {
+            let (start, end) = attribute_value_span(tag, name)?;
+            Some((name.to_string(), tag[start..end].to_string()))
+        })
+        .collect()
+}
+
+/// Set one margin side in a start tag without touching any other margin.
+///
+/// `value` is validated like a padding dimension (or a `@dimen/` reference);
+/// an empty value removes that side's attribute instead. Only the requested
+/// `android:layout_margin<Side>` attribute is rewritten, inserted or removed,
+/// so a whole `android:layout_margin` and the other sides keep their values.
+pub fn set_margin(tag: &str, side: &str, value: &str) -> Result<String, String> {
+    let attribute =
+        margin_attribute(side).ok_or_else(|| format!("unknown margin side {side:?}"))?;
+    let value = value.trim();
+    if !value.is_empty() {
+        validate("android:padding", value)?;
+    }
+    match attribute_value_span(tag, attribute) {
+        Some((start, end)) => {
+            if value.is_empty() {
+                Ok(remove_attribute(tag, attribute, start, end))
+            } else {
+                Ok(format!("{}{}{}", &tag[..start], value, &tag[end..]))
+            }
+        }
+        None if value.is_empty() => Ok(tag.to_string()),
+        None => Ok(insert_attribute(tag, attribute, value)),
+    }
+}
+
+/// `[value_start, value_end)` of the double-quoted `name` attribute in a tag.
+fn attribute_value_span(tag: &str, name: &str) -> Option<(usize, usize)> {
+    let needle = format!("{name}=\"");
+    let mut from = 0;
+    while let Some(found) = tag[from..].find(&needle) {
+        let start = from + found;
+        // A real attribute name follows whitespace (or opens the tag body);
+        // this rejects a match that is only the tail of a longer name.
+        let boundary = start == 0
+            || tag[..start]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        if boundary {
+            let value_start = start + needle.len();
+            let value_end = value_start + tag[value_start..].find('"')?;
+            return Some((value_start, value_end));
+        }
+        from = start + needle.len();
+    }
+    None
+}
+
+/// Insert `name="value"` before the tag's `>` (or `/>`).
+fn insert_attribute(tag: &str, name: &str, value: &str) -> String {
+    let close = tag.rfind('>').unwrap_or(tag.len());
+    let mut insert_at = close;
+    if tag[..close].trim_end().ends_with('/') {
+        insert_at = tag[..close].trim_end().len() - 1;
+    }
+    while insert_at > 0 && tag[..insert_at].ends_with(char::is_whitespace) {
+        insert_at -= 1;
+    }
+    format!(
+        "{} {}{}",
+        &tag[..insert_at],
+        to_source(name, value),
+        &tag[insert_at..]
+    )
+}
+
+/// Remove `name` and its closing quote, plus one separating space.
+fn remove_attribute(tag: &str, name: &str, value_start: usize, value_end: usize) -> String {
+    let mut start = value_start - name.len() - 2; // back over `name="`
+    let end = value_end + 1; // include the closing quote
+    if tag[..start].ends_with(' ') {
+        start -= 1;
+    }
+    format!("{}{}", &tag[..start], &tag[end..])
 }
 
 /// Whether `value` is `#` followed by 3, 4, 6 or 8 hex digits.
@@ -735,5 +872,130 @@ mod tests {
         );
         assert_eq!(undo_edit(&history, 2), None);
         assert_eq!(undo_edit(&[], 0), None);
+    }
+
+    #[test]
+    fn undo_walks_back_through_successive_edits() {
+        let history = vec![
+            ("8dp".to_string(), "12dp".to_string()),
+            ("12dp".to_string(), "16dp".to_string()),
+            ("16dp".to_string(), "24dp".to_string()),
+        ];
+        // Each step reverts exactly one edit, newest first, then stops.
+        assert_eq!(
+            undo_edits(&history, 2),
+            vec![
+                ("16dp".to_string(), "24dp".to_string()),
+                ("12dp".to_string(), "16dp".to_string()),
+            ]
+        );
+        assert_eq!(undo_edits(&history, 10).len(), 3);
+        assert!(undo_edits(&history, 0).is_empty());
+        assert!(undo_edits(&[], 1).is_empty());
+    }
+
+    #[test]
+    fn validate_accepts_dimension_references_used_by_the_panel() {
+        for value in ["@dimen/gutter", "@android:dimen/icon", "8dp"] {
+            assert_eq!(validate("android:padding", value), Ok(()), "{value}");
+            assert_eq!(validate("android:layout_width", value), Ok(()), "{value}");
+            assert_eq!(validate("android:layout_margin", value), Ok(()), "{value}");
+        }
+        assert!(validate("android:padding", "@color/red").is_err());
+        assert!(validate("android:padding", "@dimen/").is_err());
+        assert!(validate("android:layout_width", "@string/name").is_err());
+    }
+
+    #[test]
+    fn resource_choices_include_framework_references() {
+        let available = vec![
+            "@color/red".to_string(),
+            "@android:color/holo_blue".to_string(),
+            "@dimen/gap".to_string(),
+            "@android:dimen/app_icon_size".to_string(),
+            "@string/hi".to_string(),
+            "@android:string/ok".to_string(),
+            "@+id/title".to_string(),
+            "plain".to_string(),
+        ];
+        assert_eq!(
+            resource_choices(&ValueType::Color, &available),
+            vec![
+                "@color/red".to_string(),
+                "@android:color/holo_blue".to_string()
+            ]
+        );
+        assert_eq!(
+            resource_choices(&ValueType::Dimension, &available),
+            vec![
+                "@dimen/gap".to_string(),
+                "@android:dimen/app_icon_size".to_string()
+            ]
+        );
+        assert_eq!(
+            resource_choices(&ValueType::Text, &available),
+            vec!["@string/hi".to_string(), "@android:string/ok".to_string()]
+        );
+        // A generic reference row still offers every resource.
+        assert_eq!(resource_choices(&ValueType::Reference, &available).len(), 7);
+    }
+
+    #[test]
+    fn margin_sides_edit_one_side_only() {
+        let tag = r#"<Button android:layout_margin="8dp" android:layout_marginTop="2dp" android:text="Margin" />"#;
+        let updated = set_margin(tag, "start", "4dp").unwrap();
+        assert!(updated.contains(r#"android:layout_marginStart="4dp""#));
+        // The whole margin and the other sides are untouched.
+        assert!(updated.contains(r#"android:layout_margin="8dp""#));
+        assert!(updated.contains(r#"android:layout_marginTop="2dp""#));
+        assert!(updated.contains(r#"android:text="Margin""#));
+
+        // An existing side is replaced in place, never duplicated.
+        let updated = set_margin(&updated, "top", "6dp").unwrap();
+        assert_eq!(updated.matches("android:layout_marginTop").count(), 1);
+        assert!(updated.contains(r#"android:layout_marginTop="6dp""#));
+        assert!(updated.contains(r#"android:layout_marginStart="4dp""#));
+
+        // Insertion works for self-closing and open tags.
+        assert_eq!(
+            set_margin("<View />", "start", "4dp").unwrap(),
+            r#"<View android:layout_marginStart="4dp" />"#
+        );
+        assert_eq!(
+            set_margin("<View>", "end", "@dimen/gap").unwrap(),
+            r#"<View android:layout_marginEnd="@dimen/gap">"#
+        );
+    }
+
+    #[test]
+    fn margin_sides_remove_only_the_requested_side() {
+        let tag = r#"<View android:layout_marginStart="4dp" android:layout_marginEnd="6dp" />"#;
+        let updated = set_margin(tag, "start", "").unwrap();
+        assert!(!updated.contains("layout_marginStart"));
+        assert!(updated.contains(r#"android:layout_marginEnd="6dp""#));
+        // Removing an absent side is a no-op.
+        assert_eq!(set_margin(tag, "bottom", "").unwrap(), tag);
+    }
+
+    #[test]
+    fn margin_sides_validate_values_and_names() {
+        assert!(set_margin("<View />", "start", "-1dp").is_err());
+        assert!(set_margin("<View />", "start", "wide").is_err());
+        assert!(set_margin("<View />", "diagonal", "4dp").is_err());
+        assert_eq!(
+            margin_attribute("START"),
+            Some("android:layout_marginStart")
+        );
+        assert_eq!(margin_attribute("diagonal"), None);
+
+        let tag = r#"<View android:layout_margin="8dp" android:layout_marginTop="2dp" />"#;
+        assert_eq!(
+            margins(tag),
+            vec![
+                ("android:layout_margin".to_string(), "8dp".to_string()),
+                ("android:layout_marginTop".to_string(), "2dp".to_string()),
+            ]
+        );
+        assert!(margins("<View />").is_empty());
     }
 }

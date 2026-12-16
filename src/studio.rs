@@ -28,6 +28,8 @@ pub const SKIP_DIRS: &[&str] = &[
 pub const MAX_LOG_LINES: usize = 4_000;
 pub const MAX_LOG_BYTES: usize = 512 * 1024;
 const MAX_TREE_ENTRIES: usize = 20_000;
+/// Cap on the layout attribute undo history (whole-document snapshots).
+const LAYOUT_EDIT_HISTORY_LIMIT: usize = 100;
 
 // ---------------------------------------------------------------- file tree
 
@@ -1093,6 +1095,59 @@ fn problems_summary(problems: &[String]) -> String {
     } else {
         shown
     }
+}
+
+/// Revert one recorded source edit inside `current`, keeping other changes.
+///
+/// The span that changed between `before` and `after` is isolated and swapped
+/// back. When the document no longer contains that span, `None` is returned so
+/// the caller can stop instead of guessing.
+fn revert_source_edit(current: &str, before: &str, after: &str) -> Option<String> {
+    if current == after {
+        return Some(before.to_string());
+    }
+    let prefix = common_prefix_len(before, after);
+    let suffix = common_suffix_len(&before[prefix..], &after[prefix..]);
+    let removed = &before[prefix..before.len() - suffix];
+    let inserted = &after[prefix..after.len() - suffix];
+    // A pure deletion has no anchor to locate in the edited document.
+    if inserted.is_empty() {
+        return None;
+    }
+    let search_from = prefix.min(current.len());
+    let index = current[search_from..]
+        .find(inserted)
+        .map(|offset| offset + search_from)
+        .or_else(|| current.find(inserted))?;
+    let mut out = String::with_capacity(current.len() + removed.len());
+    out.push_str(&current[..index]);
+    out.push_str(removed);
+    out.push_str(&current[index + inserted.len()..]);
+    Some(out)
+}
+
+/// Byte length of the common prefix, on char boundaries.
+fn common_prefix_len(left: &str, right: &str) -> usize {
+    let mut length = 0;
+    for (a, b) in left.chars().zip(right.chars()) {
+        if a != b {
+            break;
+        }
+        length += a.len_utf8();
+    }
+    length
+}
+
+/// Byte length of the common suffix, on char boundaries.
+fn common_suffix_len(left: &str, right: &str) -> usize {
+    let mut length = 0;
+    for (a, b) in left.chars().rev().zip(right.chars().rev()) {
+        if a != b {
+            break;
+        }
+        length += a.len_utf8();
+    }
+    length
 }
 
 /// Name of the type enclosing a character offset, from the nearest
@@ -2180,6 +2235,10 @@ pub struct Studio {
     pub layout_attr_margin: String,
     pub layout_attr_width: String,
     pub layout_attr_height: String,
+    /// Source snapshots of applied attribute edits, newest last, for grouped undo.
+    pub layout_edit_history: Vec<(String, String)>,
+    /// Document the history belongs to; switching files starts a new run.
+    layout_edit_history_doc: Option<PathBuf>,
     /// Preview configuration for the design panel.
     pub preview_device: String,
     pub preview_orientation: crate::previewrotate::Orientation,
@@ -2656,6 +2715,8 @@ impl Studio {
             layout_attr_margin: String::new(),
             layout_attr_width: String::new(),
             layout_attr_height: String::new(),
+            layout_edit_history: Vec::new(),
+            layout_edit_history_doc: None,
             preview_device: "Pixel 7".to_string(),
             preview_orientation: crate::previewrotate::Orientation::Portrait,
             preview_theme: String::new(),
@@ -12228,11 +12289,22 @@ impl Studio {
     }
 
     /// Replace one attribute of the selected element as one undo step.
+    ///
+    /// The value is checked against the widget's declared [`ValueType`]
+    /// (falling back to the untyped rule for attributes the inspector does not
+    /// type yet), and the source change is also appended to
+    /// [`Self::layout_edit_history`] so a run of edits can be undone together.
+    ///
+    /// [`ValueType`]: crate::layout_props::ValueType
     pub fn apply_layout_attribute(&mut self, name: &str, value: &str) -> Result<(), String> {
-        crate::layout_props::validate(name, value)?;
         let Some(element) = self.layout_editor.selected().cloned() else {
             return Err("Select an element first.".to_string());
         };
+        let typed = crate::layout_props::typed_for(&element.tag);
+        match typed.iter().find(|(attribute, _)| attribute == name) {
+            Some((_, ty)) => crate::layout_props::validate_typed(name, value, ty)?,
+            None => crate::layout_props::validate(name, value)?,
+        }
         let Some(doc) = self.doc_mut() else {
             return Ok(());
         };
@@ -12244,12 +12316,66 @@ impl Studio {
             return Ok(());
         }
         let before = doc.caret_state();
-        doc.text = new;
+        doc.text = new.clone();
         let (caret, anchor) = (doc.caret, doc.anchor);
         doc.set_caret(caret, anchor);
         let after = doc.caret_state();
         doc.record_command(&old, before, after);
+        let path = doc.path.clone();
+        if self.layout_edit_history_doc.as_ref() != Some(&path) {
+            self.layout_edit_history.clear();
+            self.layout_edit_history_doc = Some(path);
+        }
+        if self.layout_edit_history.len() >= LAYOUT_EDIT_HISTORY_LIMIT {
+            self.layout_edit_history.remove(0);
+        }
+        self.layout_edit_history.push((old, new));
         Ok(())
+    }
+
+    /// Undo the newest `count` layout attribute edits as one document undo step.
+    ///
+    /// Uses [`crate::layout_props::undo_edits`] over the history this module
+    /// owns. Each edit is reverted only where the document still contains its
+    /// result, so unrelated edits elsewhere in the document are preserved.
+    /// Returns how many edits were reverted.
+    pub fn undo_layout_edits(&mut self, count: usize) -> usize {
+        let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
+            return 0;
+        };
+        if self.layout_edit_history_doc.as_ref() != Some(&path) {
+            return 0;
+        }
+        let edits = crate::layout_props::undo_edits(&self.layout_edit_history, count);
+        if edits.is_empty() {
+            return 0;
+        }
+        let Some(doc) = self.doc_mut() else {
+            return 0;
+        };
+        let mut text = doc.text.clone();
+        let mut reverted = 0;
+        for (before, after) in &edits {
+            match revert_source_edit(&text, before, after) {
+                Some(previous) => {
+                    text = previous;
+                    reverted += 1;
+                }
+                None => break,
+            }
+        }
+        if reverted > 0 {
+            let old = doc.text.clone();
+            let before_caret = doc.caret_state();
+            doc.text = text;
+            let (caret, anchor) = (doc.caret, doc.anchor);
+            doc.set_caret(caret, anchor);
+            let after_caret = doc.caret_state();
+            doc.record_command(&old, before_caret, after_caret);
+            let keep = self.layout_edit_history.len() - reverted;
+            self.layout_edit_history.truncate(keep);
+        }
+        reverted
     }
 
     /// Re-map the layout selection onto the current XML document.
@@ -16522,6 +16648,51 @@ fun main() {
         let injected = by_name("android.permission.RECORD_AUDIO");
         assert_eq!(injected.origin, None);
         assert!(!injected.from_library);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn layout_attribute_run_undoes_together_and_keeps_other_edits() {
+        let root = scratch("layout-undo-run");
+        let file = root.join("activity_main.xml");
+        let original = "<LinearLayout android:orientation=\"vertical\">\n  <Button android:text=\"A\" />\n  <Button android:text=\"B\" />\n</LinearLayout>\n";
+        fs::write(&file, original).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.refresh_layout_elements();
+        // Elements in document order: LinearLayout, Button, Button.
+        studio.select_layout_element(1);
+
+        // Typed validation rejects a value outside the enum.
+        assert!(studio
+            .apply_layout_attribute("android:visibility", "maybe")
+            .is_err());
+
+        studio.apply_layout_attribute("android:text", "Save").unwrap();
+        studio
+            .apply_layout_attribute("android:layout_width", "120dp")
+            .unwrap();
+        assert_eq!(studio.layout_edit_history.len(), 2);
+
+        // An unrelated edit is not part of the layout history.
+        studio.doc_mut().unwrap().text.push_str("<!-- note -->\n");
+
+        assert_eq!(studio.undo_layout_edits(2), 2);
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("android:text=\"A\""), "{text}");
+        assert!(!text.contains("Save"), "{text}");
+        assert!(!text.contains("android:layout_width=\"120dp\""), "{text}");
+        assert!(text.contains("<!-- note -->"), "{text}");
+        assert_eq!(text, format!("{original}<!-- note -->\n"));
+        assert!(studio.layout_edit_history.is_empty());
+
+        // The grouped revert is itself one document undo step.
+        assert!(studio.undo());
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("Save"), "{text}");
+        assert!(text.contains("android:layout_width=\"120dp\""), "{text}");
 
         let _ = fs::remove_dir_all(&root);
     }
