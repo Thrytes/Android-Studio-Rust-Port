@@ -7820,6 +7820,7 @@ fn class_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     let mut chosen: Option<usize> = None;
+    let mut generated_chosen: Option<String> = None;
     egui::Window::new("Go to Class")
         .collapsible(false)
         .resizable(true)
@@ -7847,6 +7848,13 @@ fn class_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(RichText::new("Ctrl+N").size(10.0).color(MUTED));
             ui.separator();
             let results = studio.class_search_results();
+            // Generated sources live under build/, which the symbol index does
+            // not scan; the source-root model can still resolve them by name.
+            let generated = if studio.class_search_query.trim().is_empty() {
+                None
+            } else {
+                studio.find_source_class(&studio.class_search_query)
+            };
             let enter =
                 response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             egui::ScrollArea::vertical()
@@ -7881,12 +7889,29 @@ fn class_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             chosen = Some(index);
                         }
                     }
+                    if let Some(entry) = &generated {
+                        let file = std::path::Path::new(&entry.path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().to_string())
+                            .unwrap_or_else(|| entry.path.clone());
+                        let label = format!("C {}  (generated)  ({file})", entry.name);
+                        if ui
+                            .selectable_label(false, label)
+                            .on_hover_text(&entry.path)
+                            .clicked()
+                        {
+                            generated_chosen = Some(entry.path.clone());
+                        }
+                    }
                 });
             if enter && !results.is_empty() {
                 chosen = Some(0);
             }
         });
-    if let Some(index) = chosen {
+    if let Some(path) = generated_chosen {
+        studio.open_at_line(std::path::Path::new(&path), 1);
+        studio.class_search_open = false;
+    } else if let Some(index) = chosen {
         studio.open_class_search_result(index);
     } else if !open {
         studio.class_search_open = false;

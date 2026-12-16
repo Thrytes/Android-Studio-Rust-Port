@@ -1533,3 +1533,39 @@ fn color_picker_apply_writes_the_color_as_one_undo_step() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn class_search_offers_generated_classes() {
+    let root = project_with(
+        "class-search-generated",
+        &[
+            ("app/src/main/kotlin/dev/rstudio/Hand.kt", "class Hand {}\n"),
+            (
+                "build/generated/kotlin/com/example/GeneratedWidget.kt",
+                "class GeneratedWidget {}\n",
+            ),
+        ],
+    );
+    let mut h = harness(&root);
+    h.run();
+    h.state_mut().studio.open_class_search();
+    h.run();
+    assert!(h.query_by_label("Go to Class").is_some());
+
+    h.get_all_by_role(egui::accesskit::Role::TextInput)
+        .next()
+        .expect("class search field")
+        .set_text_value_accesskit("GeneratedWidget");
+    h.run();
+
+    // The class exists only under build/generated/kotlin, which the symbol
+    // index skips; the generated row comes from the source-root model.
+    h.get_by_label_contains("(generated)").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("GeneratedWidget.kt".to_string())
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
