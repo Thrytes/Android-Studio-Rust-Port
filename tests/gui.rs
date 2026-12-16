@@ -1789,3 +1789,66 @@ fn agp_upgrade_dialog_applies_only_checked_rows() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn gradle_jdk_dialog_applies_the_selected_installation() {
+    let root = project_with("gradle-jdk-choice", &[("src/Main.kt", "")]);
+    let first = "C:\\Program Files\\Java\\jdk-17";
+    let second = "C:\\Program Files\\Java\\jdk-21";
+
+    let mut h = harness(&root);
+    h.state_mut().studio.gradle_jdk_choice = Some(rstudio::gradlejdk::JdkChoice {
+        source: "JAVA_HOME".to_string(),
+        path: first.to_string(),
+    });
+    h.state_mut().studio.gradle_jdk_options = vec![
+        rstudio::gradlejdk::JdkOption {
+            path: first.to_string(),
+            current: true,
+        },
+        rstudio::gradlejdk::JdkOption {
+            path: second.to_string(),
+            current: false,
+        },
+    ];
+    h.state_mut().studio.gradle_jdk_chosen = first.to_string();
+    h.state_mut().studio.gradle_jdk_open = true;
+    h.run();
+
+    // The selector marks the current installation and offers the other one.
+    h.get_by_label("Gradle JDK selector").click();
+    h.run();
+    assert!(
+        h.query_by_label(&format!("{first}  (current)")).is_some(),
+        "current JDK not marked"
+    );
+    h.get_by_label(second).click();
+    h.run();
+    assert_eq!(h.state().studio.gradle_jdk_chosen, second);
+
+    h.get_by_label("Apply").click();
+    h.run();
+    let properties = fs::read_to_string(root.join("gradle.properties")).unwrap();
+    assert!(
+        properties.contains(&format!("org.gradle.java.home={second}")),
+        "{properties}"
+    );
+    match &h.state().studio.banner {
+        Some(rstudio::studio::Banner::Info(message)) => {
+            assert!(message.contains(second), "{message}");
+        }
+        other => panic!("expected info banner, got {other:?}"),
+    }
+
+    // "Clear (use JAVA_HOME)" removes the pin again.
+    h.get_by_label("Gradle JDK selector").click();
+    h.run();
+    h.get_by_label("Clear (use JAVA_HOME)").click();
+    h.run();
+    h.get_by_label("Apply").click();
+    h.run();
+    let properties = fs::read_to_string(root.join("gradle.properties")).unwrap();
+    assert!(!properties.contains("org.gradle.java.home"), "{properties}");
+
+    let _ = fs::remove_dir_all(&root);
+}

@@ -4554,6 +4554,7 @@ fn gradle_jdk_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.gradle_jdk_open {
         return;
     }
+    let mut apply = false;
     let mut close = false;
     egui::Window::new("Gradle JDK")
         .collapsible(false)
@@ -4594,11 +4595,57 @@ fn gradle_jdk_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .color(MUTED),
                 );
             }
-            if ui.button("Close").clicked() {
-                close = true;
-            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Gradle JDK").size(11.0).color(MUTED));
+                let combo = egui::ComboBox::from_id_salt("gradle-jdk-choice")
+                    .width(400.0)
+                    .selected_text(if studio.gradle_jdk_chosen.is_empty() {
+                        "Clear (use JAVA_HOME)".to_string()
+                    } else {
+                        studio.gradle_jdk_chosen.clone()
+                    })
+                    .show_ui(ui, |ui| {
+                        for option in &studio.gradle_jdk_options {
+                            let label = if option.current {
+                                format!("{}  (current)", option.path)
+                            } else {
+                                option.path.clone()
+                            };
+                            ui.selectable_value(
+                                &mut studio.gradle_jdk_chosen,
+                                option.path.clone(),
+                                label,
+                            );
+                        }
+                        ui.selectable_value(
+                            &mut studio.gradle_jdk_chosen,
+                            String::new(),
+                            "Clear (use JAVA_HOME)",
+                        );
+                    });
+                combo.response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::accesskit::Role::ComboBox,
+                        true,
+                        "Gradle JDK selector",
+                    )
+                });
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
         });
-    if close {
+    if apply {
+        if let Err(message) = studio.apply_gradle_jdk() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    } else if close {
         studio.gradle_jdk_open = false;
     }
 }
