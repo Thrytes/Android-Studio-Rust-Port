@@ -369,6 +369,33 @@ fn kill_process_tree(pid: u32) -> bool {
     }
 }
 
+/// AGP's manifest-merger blame report for `variant`, when the build wrote one.
+///
+/// AGP nests it under `manifest_merge_blame_file/<variant>/<task>/`; the task
+/// directory name changes between AGP releases, so the file is found by name.
+fn manifest_blame_report(variant: &crate::sync::Variant) -> Option<PathBuf> {
+    let base = variant
+        .module_dir
+        .join("build")
+        .join("intermediates")
+        .join("manifest_merge_blame_file")
+        .join(&variant.name);
+    let mut found = None;
+    walk_android_files(&base, &mut |file| {
+        if found.is_some() {
+            return;
+        }
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if name.starts_with("manifest-merger-blame-") && name.ends_with("-report.txt") {
+            found = Some(file.to_path_buf());
+        }
+    });
+    found
+}
+
 fn walk_android_files(dir: &Path, visit: &mut dyn FnMut(&Path)) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -8109,11 +8136,26 @@ impl Studio {
     }
 
     /// Inspect the variant's merged manifest with per-attribute origins.
+    ///
+    /// AGP's own `manifest-merger-blame` report is the source of truth when
+    /// the build wrote one; the local manifest assembly is only a fallback.
     pub fn open_merged_manifest(&mut self) {
         let Some(variant) = self.active_variant().cloned() else {
             self.banner = Some(Banner::Error("Sync the project first.".to_string()));
             return;
         };
+        if let Some(path) = manifest_blame_report(&variant) {
+            if let Ok(text) = fs::read_to_string(&path) {
+                if let Some(merged) =
+                    crate::manifestmerge::parse_blame(&path.display().to_string(), &text)
+                {
+                    self.manifest_conflicts = crate::manifestmerge::conflicts(&merged);
+                    self.merged_manifest = Some(merged);
+                    self.manifest_merge_open = true;
+                    return;
+                }
+            }
+        }
         let manifests: Vec<(String, String)> = variant
             .manifests
             .iter()
@@ -16210,6 +16252,82 @@ fun main() {
         );
         assert!(studio.doc_mut().unwrap().undo().is_some());
         assert!(studio.doc().unwrap().text.contains("R.string.title"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manifest_merge_prefers_agp_blame_and_falls_back_locally() {
+        let root = scratch("merged-manifest-blame");
+        let local = root.join("app/src/main/AndroidManifest.xml");
+        fs::create_dir_all(local.parent().unwrap()).unwrap();
+        fs::write(
+            &local,
+            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example.local\">\n    <application android:label=\"FromLocal\" />\n</manifest>\n",
+        )
+        .unwrap();
+        let blame_dir = root.join(
+            "build/intermediates/manifest_merge_blame_file/debug/processDebugManifest",
+        );
+        fs::create_dir_all(&blame_dir).unwrap();
+        let blame = blame_dir.join("manifest-merger-blame-debug-report.txt");
+        fs::write(
+            &blame,
+            "\
+1<?xml version=\"1.0\" encoding=\"utf-8\"?>
+2<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
+3    package=\"com.example.app\">
+4    <application
+4-->lib/AndroidManifest.xml:2:5-30
+5        android:label=\"FromBlame\"
+5-->app/AndroidManifest.xml:3:9-41
+6        android:icon=\"@drawable/icon\" />
+7</manifest>
+",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "8.7".to_string(),
+            agp: None,
+            variants: vec![crate::sync::Variant {
+                module_path: ":app".to_string(),
+                module_name: "app".to_string(),
+                module_dir: root.clone(),
+                name: "debug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: Vec::new(),
+                application_id: "com.example.app".to_string(),
+                resource_dirs: Vec::new(),
+                java_dirs: Vec::new(),
+                manifests: vec![local.clone()],
+            }],
+            library_modules: Vec::new(),
+        });
+
+        studio.open_merged_manifest();
+        assert!(studio.manifest_merge_open);
+        let label = |studio: &Studio| {
+            let merged = studio.merged_manifest.as_ref().expect("merged manifest");
+            let application = crate::manifestmerge::find(merged, "application")[0];
+            application
+                .attributes
+                .iter()
+                .find(|attribute| attribute.name == "android:label")
+                .expect("label attribute")
+                .clone()
+        };
+        let from_blame = label(&studio);
+        assert_eq!(from_blame.value, "FromBlame");
+        assert_eq!(from_blame.origin, "app/AndroidManifest.xml:3:9-41");
+
+        // Without the report the local assembly still works.
+        fs::remove_file(&blame).unwrap();
+        studio.open_merged_manifest();
+        let from_local = label(&studio);
+        assert_eq!(from_local.value, "FromLocal");
+        assert_eq!(from_local.origin, local.display().to_string());
 
         let _ = fs::remove_dir_all(&root);
     }

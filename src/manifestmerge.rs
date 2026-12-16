@@ -121,6 +121,55 @@ pub fn final_merge_result(manifests: &[(String, &str)]) -> String {
     to_xml(&merge(manifests))
 }
 
+/// Parse AGP's `manifest-merger-blame-*.txt` report into the same tree.
+///
+/// The blame file is the final merged manifest where every line is prefixed
+/// with its line number and some lines are followed by `line-->origin`
+/// annotations. Attribute origins come from those annotations: the line that
+/// defines the attribute first, then the element's start line, then `path`.
+/// The result feeds `origins`, `conflicts`, `attribute_origin_trail` and the
+/// Merged Manifest dialog with the real AGP merge instead of a local assembly.
+pub fn parse_blame(path: &str, text: &str) -> Option<Element> {
+    let mut xml = String::with_capacity(text.len());
+    // Stripped XML byte offset -> the line number the report printed.
+    let mut line_starts: Vec<(usize, usize)> = Vec::new();
+    // Line number -> origins blamed on it, in report order.
+    let mut origins: Vec<(usize, Vec<String>)> = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let digits = raw.len() - raw.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let (number, rest) = if digits == 0 {
+            (index + 1, raw)
+        } else {
+            match raw[..digits].parse() {
+                Ok(number) => (number, &raw[digits..]),
+                Err(_) => (index + 1, raw),
+            }
+        };
+        if let Some(origin) = rest.strip_prefix("-->") {
+            let origin = origin.trim();
+            let list = match origins.iter_mut().find(|(line, _)| *line == number) {
+                Some((_, list)) => list,
+                None => {
+                    origins.push((number, Vec::new()));
+                    &mut origins.last_mut().expect("just pushed").1
+                }
+            };
+            if !origin.is_empty() && !list.iter().any(|known| known == origin) {
+                list.push(origin.to_string());
+            }
+            continue;
+        }
+        line_starts.push((xml.len(), number));
+        xml.push_str(rest);
+        xml.push('\n');
+    }
+    parse_with_origins(&xml, |tag_start, attribute_offset, _name| {
+        blame_origin(&origins, &line_starts, attribute_offset)
+            .or_else(|| blame_origin(&origins, &line_starts, tag_start))
+            .unwrap_or_else(|| path.to_string())
+    })
+}
+
 /// Trace `attribute` along `path` and report every element that defines it.
 ///
 /// `path` uses the same colon-qualified tags as `conflicts`
@@ -397,10 +446,20 @@ fn name_attribute(element: &Element) -> Option<&str> {
 }
 
 /// Parse one manifest into a tree, tagging every attribute with `path`.
-///
-/// This is deliberately a scanner, not a full XML parser: manifests only need
-/// start tags, attributes, the element stack and comments to be understood.
 fn parse_manifest(path: &str, xml: &str) -> Option<Element> {
+    parse_with_origins(xml, |_, _, _| path.to_string())
+}
+
+/// Parse one manifest into a tree, asking `origin` for each attribute's origin.
+///
+/// `origin` receives the byte offsets of the start tag and of the attribute
+/// name (both relative to `xml`) plus the attribute name. This is deliberately
+/// a scanner, not a full XML parser: manifests only need start tags,
+/// attributes, the element stack and comments to be understood.
+fn parse_with_origins(
+    xml: &str,
+    mut origin: impl FnMut(usize, usize, &str) -> String,
+) -> Option<Element> {
     let mut root: Option<Element> = None;
     let mut stack: Vec<Element> = Vec::new();
     let mut pos = 0;
@@ -437,6 +496,7 @@ fn parse_manifest(path: &str, xml: &str) -> Option<Element> {
 
         let Some(end) = find_tag_end(rest) else { break };
         let raw = &rest[..end];
+        let tag_start = pos;
         pos += end;
 
         if raw.starts_with("</") {
@@ -457,10 +517,10 @@ fn parse_manifest(path: &str, xml: &str) -> Option<Element> {
             tag,
             attributes: attributes
                 .into_iter()
-                .map(|(name, value)| Attribute {
+                .map(|(name, value, offset)| Attribute {
+                    origin: origin(tag_start, tag_start + 1 + offset, &name),
                     name,
                     value,
-                    origin: path.to_string(),
                 })
                 .collect(),
             children: Vec::new(),
@@ -490,22 +550,35 @@ fn attach(root: &mut Option<Element>, stack: &mut [Element], element: Element) {
 }
 
 /// Split a start-tag body into name, attributes and the self-closing flag.
-fn parse_start_tag(body: &str) -> (String, Vec<(String, String)>, bool) {
-    let body = body.trim();
-    let (body, self_closing) = match body.strip_suffix('/') {
+///
+/// Attribute offsets are byte positions of the attribute names inside `body`.
+fn parse_start_tag(body: &str) -> (String, Vec<(String, String, usize)>, bool) {
+    let trimmed = body.trim();
+    let leading = body.len() - body.trim_start().len();
+    let (body, self_closing) = match trimmed.strip_suffix('/') {
         Some(rest) => (rest.trim_end(), true),
-        None => (body, false),
+        None => (trimmed, false),
     };
     let name_end = body.find(char::is_whitespace).unwrap_or(body.len());
     let tag = body[..name_end].to_string();
-    (tag, parse_attributes(&body[name_end..]), self_closing)
+    let attributes = parse_attributes_at(&body[name_end..])
+        .into_iter()
+        .map(|(name, value, offset)| (name, value, leading + name_end + offset))
+        .collect();
+    (tag, attributes, self_closing)
 }
 
 /// Scan `name="value"` pairs, accepting single or double quotes.
-fn parse_attributes(mut rest: &str) -> Vec<(String, String)> {
+///
+/// Each entry also carries the byte offset of its name in `rest`, which the
+/// blame parser needs to know which source line defined the attribute.
+fn parse_attributes_at(mut rest: &str) -> Vec<(String, String, usize)> {
     let mut out = Vec::new();
+    let mut position = 0usize;
     loop {
-        rest = rest.trim_start();
+        let trimmed = rest.trim_start();
+        position += rest.len() - trimmed.len();
+        rest = trimmed;
         if rest.is_empty() {
             break;
         }
@@ -517,29 +590,42 @@ fn parse_attributes(mut rest: &str) -> Vec<(String, String)> {
             // A stray `=` has no attribute name; consume it so malformed input
             // cannot spin this loop forever.
             rest = &rest[1..];
+            position += 1;
             continue;
         }
         let name = &rest[..name_end];
-        rest = rest[name_end..].trim_start();
+        let name_position = position;
+        rest = &rest[name_end..];
+        position += name_end;
+
+        let trimmed = rest.trim_start();
+        position += rest.len() - trimmed.len();
+        rest = trimmed;
 
         let Some(after_eq) = rest.strip_prefix('=') else {
             // Boolean attribute: XML wants a value, but tolerate it.
-            out.push((name.to_string(), String::new()));
+            out.push((name.to_string(), String::new(), name_position));
             continue;
         };
-        rest = after_eq.trim_start();
+        rest = after_eq;
+        position += 1;
+
+        let trimmed = rest.trim_start();
+        position += rest.len() - trimmed.len();
+        rest = trimmed;
 
         match rest.chars().next() {
             Some(quote @ ('"' | '\'')) => {
                 let after_quote = &rest[quote.len_utf8()..];
                 match after_quote.find(quote) {
                     Some(end) => {
-                        out.push((name.to_string(), after_quote[..end].to_string()));
+                        out.push((name.to_string(), after_quote[..end].to_string(), name_position));
                         rest = &after_quote[end + quote.len_utf8()..];
+                        position += quote.len_utf8() + end + quote.len_utf8();
                     }
                     None => {
                         // Unterminated value: keep the text and stop.
-                        out.push((name.to_string(), after_quote.to_string()));
+                        out.push((name.to_string(), after_quote.to_string(), name_position));
                         break;
                     }
                 }
@@ -547,8 +633,9 @@ fn parse_attributes(mut rest: &str) -> Vec<(String, String)> {
             Some(_) => {
                 // Unquoted value, not valid XML but easy to tolerate.
                 let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                out.push((name.to_string(), rest[..end].to_string()));
+                out.push((name.to_string(), rest[..end].to_string(), name_position));
                 rest = &rest[end..];
+                position += end;
             }
             None => break,
         }
@@ -595,6 +682,29 @@ fn find_doctype_end(text: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// Printed line number for a byte offset in the stripped blame XML.
+fn line_at(starts: &[(usize, usize)], offset: usize) -> usize {
+    match starts.binary_search_by_key(&offset, |(start, _)| *start) {
+        Ok(index) => starts[index].1,
+        Err(0) => starts.first().map(|(_, line)| *line).unwrap_or(0),
+        Err(index) => starts[index - 1].1,
+    }
+}
+
+/// Joined origins blamed on the line at `offset`, if the report has any.
+fn blame_origin(
+    origins: &[(usize, Vec<String>)],
+    starts: &[(usize, usize)],
+    offset: usize,
+) -> Option<String> {
+    let line = line_at(starts, offset);
+    origins
+        .iter()
+        .find(|(target, _)| *target == line)
+        .map(|(_, list)| list.join(", "))
+        .filter(|text| !text.is_empty())
 }
 
 #[cfg(test)]
@@ -1067,5 +1177,105 @@ mod tests {
             summary_with_libraries(&[]),
             "0 manifest(s), 1 element(s), 0 conflict(s)"
         );
+    }
+
+    /// The real blame format: every line is prefixed with its line number and
+    /// annotated lines are followed by `line-->origin`.
+    const BLAME: &str = "\
+1<?xml version=\"1.0\" encoding=\"utf-8\"?>
+2<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"
+3    package=\"com.example.app\"
+3-->INJECTED
+4    android:versionCode=\"1\" >
+5
+6    <application
+6-->app/AndroidManifest.xml:2:5-20
+7        android:label=\"App\"
+7-->app/AndroidManifest.xml:3:9-41
+8        android:icon=\"@drawable/icon\" >
+9        <activity
+9-->lib/AndroidManifest.xml:5:9-12:20
+10            android:name=\".Main\"
+10-->lib/AndroidManifest.xml:6:13-41
+11            android:exported=\"true\" />
+12    </application>
+13</manifest>
+";
+
+    #[test]
+    fn parse_blame_reads_the_final_manifest_with_origins() {
+        let merged = parse_blame("blame.txt", BLAME).expect("blame report parses");
+
+        assert_eq!(merged.tag, "manifest");
+        assert_eq!(attribute(&merged, "package").value, "com.example.app");
+        assert_eq!(attribute(&merged, "package").origin, "INJECTED");
+        // No annotation on the attribute line: the element's origin is used.
+        assert_eq!(attribute(&merged, "android:versionCode").origin, "blame.txt");
+
+        let application = find(&merged, "application")[0];
+        assert_eq!(
+            attribute(application, "android:label").origin,
+            "app/AndroidManifest.xml:3:9-41"
+        );
+        assert_eq!(
+            attribute(application, "android:icon").origin,
+            "app/AndroidManifest.xml:2:5-20"
+        );
+
+        let activity = find(&merged, "activity")[0];
+        assert_eq!(
+            attribute(activity, "android:name").origin,
+            "lib/AndroidManifest.xml:6:13-41"
+        );
+        assert_eq!(
+            attribute(activity, "android:exported").origin,
+            "lib/AndroidManifest.xml:5:9-12:20"
+        );
+
+        // The existing tracing helpers work on AGP's result unchanged.
+        assert_eq!(
+            origins(&merged, "android:label"),
+            vec!["app/AndroidManifest.xml:3:9-41".to_string()]
+        );
+        assert_eq!(
+            attribute_origin_trail(&merged, "android:label", "manifest:application"),
+            vec!["manifest:application:android:label <- app/AndroidManifest.xml:3:9-41"
+                .to_string()]
+        );
+        // The line-number prefixes are gone from the rendered document.
+        let xml = to_xml(&merged);
+        assert!(xml.starts_with("<manifest"));
+        assert!(xml.contains("package=\"com.example.app\""));
+        assert!(!xml.contains("-->"));
+    }
+
+    #[test]
+    fn parse_blame_joins_multiple_origins_and_accepts_crlf() {
+        let text = "\
+1<manifest>
+2    <application
+2-->app
+2-->lib
+2-->app
+3        android:label=\"A\" />
+4</manifest>
+";
+        let merged = parse_blame("blame.txt", text).expect("blame report parses");
+        // Two annotations on the element line: de-duplicated and joined.
+        assert_eq!(
+            attribute(&merged.children[0], "android:label").origin,
+            "app, lib"
+        );
+
+        let crlf = BLAME.replace('\n', "\r\n");
+        assert_eq!(parse_blame("blame.txt", &crlf), parse_blame("blame.txt", BLAME));
+    }
+
+    #[test]
+    fn parse_blame_tolerates_empty_and_annotation_only_input() {
+        assert_eq!(parse_blame("blame.txt", ""), None);
+        assert_eq!(parse_blame("blame.txt", "1-->INJECTED\n2-->app\n"), None);
+        // A malformed prefix is kept as ordinary text, so nothing parses.
+        assert_eq!(parse_blame("blame.txt", "x-->INJECTED\n"), None);
     }
 }
