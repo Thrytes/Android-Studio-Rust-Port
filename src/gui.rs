@@ -6028,12 +6028,42 @@ fn compose_animations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
     let mut close = false;
+    let position_id = ui.make_persistent_id("compose-animation-position");
+    let easing_id = ui.make_persistent_id("compose-animation-easing");
+    // The scrub position and easing survive frames; Studio has no field for
+    // them and the dialog is the only consumer.
+    let mut position: f32 = ui
+        .ctx()
+        .data(|data| data.get_temp(position_id))
+        .unwrap_or(0.0);
+    let mut easing: String = ui
+        .ctx()
+        .data(|data| data.get_temp(easing_id))
+        .unwrap_or_else(|| "linear".to_string());
     egui::Window::new("Compose Animations")
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Slider::new(&mut position, 0.0..=1.0)
+                        .text("position")
+                        .fixed_decimals(2),
+                );
+                let easing_combo = egui::ComboBox::from_id_salt("compose-animation-easing")
+                    .selected_text(&easing)
+                    .show_ui(ui, |ui| {
+                        for option in ["linear", "easeIn", "easeOut", "easeInOut"] {
+                            ui.selectable_value(&mut easing, option.to_string(), option);
+                        }
+                    });
+                easing_combo.response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "easing")
+                });
+            });
+            ui.separator();
             if studio.compose_animations.is_empty() {
                 ui.label(
                     RichText::new("No animateFloatAsState calls in this file.")
@@ -6052,19 +6082,18 @@ fn compose_animations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .size(11.0),
                         );
                         ui.label(
-                            RichText::new(crate::composeanim::timeline(animation, 48))
-                                .monospace()
-                                .size(10.5),
+                            RichText::new(crate::composeanim::timeline_at(
+                                animation, 48, position,
+                            ))
+                            .monospace()
+                            .size(10.5),
                         );
-                        let samples = crate::composeanim::scrub(animation, 4);
+                        let frame = crate::composeanim::frame_at(animation, position, &easing);
                         ui.label(
-                            RichText::new(
-                                samples
-                                    .iter()
-                                    .map(|(ms, value)| format!("{ms}ms={value:.2}"))
-                                    .collect::<Vec<_>>()
-                                    .join("  "),
-                            )
+                            RichText::new(format!(
+                                "{} ms  linear {:.3}  {} {:.3}",
+                                frame.ms, frame.linear, easing, frame.eased
+                            ))
                             .monospace()
                             .size(10.0)
                             .color(MUTED),
@@ -6075,6 +6104,10 @@ fn compose_animations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 close = true;
             }
         });
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(position_id, position);
+        data.insert_temp(easing_id, easing);
+    });
     if close {
         studio.compose_animations_open = false;
     }

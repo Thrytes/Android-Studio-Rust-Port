@@ -1640,3 +1640,43 @@ fn resource_browser_previews_vector_drawables_and_falls_back() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn compose_animation_dialog_scrubs_with_the_position_slider() {
+    let root = project_with("compose-anim-scrub", &[("src/Anim.kt", "")]);
+    let mut h = harness(&root);
+    h.state_mut().studio.compose_animations = vec![rstudio::composeanim::Animation {
+        name: "alpha".to_string(),
+        duration_ms: 1000,
+        keyframes: vec![
+            rstudio::composeanim::Keyframe {
+                at_ms: 0,
+                value: 0.0,
+            },
+            rstudio::composeanim::Keyframe {
+                at_ms: 1000,
+                value: 1.0,
+            },
+        ],
+    }];
+    h.state_mut().studio.compose_animations_open = true;
+    h.run();
+
+    // Start: the marked timeline and the frame beside it.
+    assert!(h.query_by_label_contains("alpha 1000ms").is_some());
+    assert!(h.query_by_label_contains("0 ms  linear 0.000").is_some());
+
+    // Halfway through the 1 s animation.
+    h.get_by_role(egui::accesskit::Role::Slider)
+        .set_value_accesskit(0.5);
+    h.run();
+    assert!(h.query_by_label_contains("500 ms  linear 0.500").is_some());
+
+    // Positions past the end are clamped.
+    h.get_by_role(egui::accesskit::Role::Slider)
+        .set_value_accesskit(2.0);
+    h.run();
+    assert!(h.query_by_label_contains("1000 ms  linear 1.000").is_some());
+
+    let _ = fs::remove_dir_all(&root);
+}
