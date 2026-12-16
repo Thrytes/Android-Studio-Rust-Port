@@ -28,6 +28,15 @@ pub struct Element {
     pub end: usize,
 }
 
+/// A generated view id written to one element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssignedId {
+    /// Bare id without the `@+id/` prefix.
+    pub id: String,
+    /// Document with `android:id="@+id/<id>"` on the selected element.
+    pub xml: String,
+}
+
 /// Escape an attribute value so it cannot break the XML.
 pub fn escape_xml(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -227,6 +236,117 @@ pub fn set_attribute(xml: &str, tag_start: usize, name: &str, value: &str) -> Op
     Some(out)
 }
 
+/// True for an Android view id: a lowercase letter, then lowercase letters,
+/// digits or `_`.
+pub fn valid_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    matches!(chars.next(), Some(first) if first.is_ascii_lowercase())
+        && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+}
+
+/// Generate a unique, valid view id for the element at `tag_start`.
+///
+/// `hint` seeds the name when it is not empty; otherwise the tag name is used.
+/// CamelCase becomes `snake_case`, separators collapse to `_`, a leading digit
+/// gets a `view_` prefix, and `_2`, `_3`... is appended until no other element
+/// in the document uses the id. The selected element's own id is ignored
+/// because it is the one being replaced. Returns the bare id.
+pub fn generate_id(xml: &str, tag_start: usize, hint: &str) -> Option<String> {
+    let element = elements(xml)
+        .into_iter()
+        .find(|element| element.start == tag_start)?;
+    let hint = hint.trim();
+    let source = if hint.is_empty() {
+        element.tag.as_str()
+    } else {
+        bare_id(hint)
+    };
+    let base = id_base(source);
+    let used = existing_ids(xml, tag_start);
+    let free = |candidate: &str| !used.iter().any(|id| id.eq_ignore_ascii_case(candidate));
+    if free(&base) {
+        return Some(base);
+    }
+    let mut suffix = 2u32;
+    loop {
+        let candidate = format!("{base}_{suffix}");
+        if free(&candidate) {
+            return Some(candidate);
+        }
+        suffix = suffix.checked_add(1)?;
+    }
+}
+
+/// Generate an id and write it as `android:id="@+id/<id>"`.
+///
+/// `None` means `tag_start` is not a start tag. Existing ids elsewhere in the
+/// document are never duplicated.
+pub fn assign_id(xml: &str, tag_start: usize, hint: &str) -> Option<AssignedId> {
+    let id = generate_id(xml, tag_start, hint)?;
+    let xml = set_attribute(xml, tag_start, "android:id", &format!("@+id/{id}"))?;
+    Some(AssignedId { id, xml })
+}
+
+/// Ids already used by elements other than the one at `skip`, lowercased.
+fn existing_ids(xml: &str, skip: usize) -> Vec<String> {
+    let chars: Vec<char> = xml.chars().collect();
+    let mut ids = Vec::new();
+    for element in elements(xml) {
+        if element.start == skip {
+            continue;
+        }
+        for attribute in attributes(&chars, element.start) {
+            if attribute.name == "android:id" {
+                ids.push(bare_id(&attribute.value).to_ascii_lowercase());
+            }
+        }
+    }
+    ids
+}
+
+/// Strip an id reference prefix (`@+id/`, `@id/`, framework ids).
+fn bare_id(value: &str) -> &str {
+    let value = value.trim();
+    for prefix in ["@+android:id/", "@android:id/", "@+id/", "@id/"] {
+        if let Some(rest) = value.strip_prefix(prefix) {
+            return rest;
+        }
+    }
+    value
+}
+
+/// Fold arbitrary text into a lowercase Android resource name.
+fn id_base(source: &str) -> String {
+    let name = source
+        .rsplit(|ch| ch == '.' || ch == ':' || ch == '/')
+        .next()
+        .unwrap_or(source);
+    let mut out = String::new();
+    let mut previous_was_lower_or_digit = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if ch.is_ascii_uppercase() && previous_was_lower_or_digit && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+            previous_was_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        } else {
+            if !out.is_empty() && !out.ends_with('_') {
+                out.push('_');
+            }
+            previous_was_lower_or_digit = false;
+        }
+    }
+    let mut out = out.trim_matches('_').to_string();
+    if out.is_empty() {
+        out.push_str("view");
+    }
+    if !out.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+        out.insert_str(0, "view_");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,5 +444,116 @@ mod tests {
     fn bad_offsets_return_none() {
         assert!(set_attribute(LAYOUT, 0, "android:text", "x").is_none());
         assert!(attribute(LAYOUT, 0, "android:text").is_none());
+    }
+
+    #[test]
+    fn assign_id_generates_and_writes_a_valid_id() {
+        let found = elements(LAYOUT);
+        let assigned = assign_id(LAYOUT, found[2].start, "").unwrap();
+        assert_eq!(assigned.id, "button");
+        assert!(valid_id(&assigned.id));
+        assert!(assigned.xml.contains("android:id=\"@+id/button\""));
+        // Existing ids are untouched and no id is duplicated.
+        assert!(assigned.xml.contains("android:id=\"@+id/root\""));
+        assert!(assigned.xml.contains("android:id=\"@+id/first\""));
+        assert_eq!(assigned.xml.matches("android:id=").count(), 3);
+    }
+
+    #[test]
+    fn generated_ids_avoid_collisions() {
+        let xml = "<Button/><Button/>";
+        let found = elements(xml);
+        let first = assign_id(xml, found[0].start, "").unwrap();
+        let found = elements(&first.xml);
+        let second = assign_id(&first.xml, found[1].start, "").unwrap();
+        assert_eq!(second.id, "button_2");
+    }
+
+    #[test]
+    fn collision_sequence_skips_used_suffixes() {
+        let xml = "<a android:id=\"@+id/button\"/><a android:id=\"@+id/button_2\"/><a/>";
+        let found = elements(xml);
+        assert_eq!(
+            generate_id(xml, found[2].start, "button").as_deref(),
+            Some("button_3")
+        );
+    }
+
+    #[test]
+    fn existing_id_prefixes_are_normalized() {
+        let xml = "<a android:id=\"@id/button\"/><a android:id=\"@android:id/button\"/><a/>";
+        let found = elements(xml);
+        assert_eq!(
+            generate_id(xml, found[2].start, "button").as_deref(),
+            Some("button_2")
+        );
+    }
+
+    #[test]
+    fn selected_elements_own_id_is_replaceable() {
+        let xml = "<Button android:id=\"@+id/button\"/>";
+        let found = elements(xml);
+        let assigned = assign_id(xml, found[0].start, "button").unwrap();
+        assert_eq!(assigned.id, "button");
+        assert_eq!(assigned.xml, xml);
+    }
+
+    #[test]
+    fn hints_are_sanitized_to_valid_ids() {
+        assert_eq!(
+            generate_id("<View/>", 0, "Save Button!").as_deref(),
+            Some("save_button")
+        );
+        assert_eq!(
+            generate_id("<View/>", 0, "1st item").as_deref(),
+            Some("view_1st_item")
+        );
+        assert_eq!(
+            generate_id("<View/>", 0, "@+id/custom").as_deref(),
+            Some("custom")
+        );
+        assert_eq!(generate_id("<View/>", 0, "café").as_deref(), Some("caf"));
+    }
+
+    #[test]
+    fn custom_view_tags_become_snake_case() {
+        assert_eq!(
+            generate_id("<com.example.CustomView/>", 0, "").as_deref(),
+            Some("custom_view")
+        );
+    }
+
+    #[test]
+    fn typed_ids_are_validated() {
+        assert!(valid_id("button_2"));
+        assert!(!valid_id(""));
+        assert!(!valid_id("2button"));
+        assert!(!valid_id("Button"));
+        assert!(!valid_id("my-id"));
+        assert!(!valid_id("my id"));
+    }
+
+    #[test]
+    fn assign_id_rejects_non_element_offsets() {
+        assert!(assign_id(LAYOUT, 0, "").is_none());
+    }
+
+    #[test]
+    fn other_attribute_values_do_not_count_as_ids() {
+        let xml = "<a android:text=\"@+id/button\"/><a/>";
+        let found = elements(xml);
+        assert_eq!(
+            generate_id(xml, found[1].start, "button").as_deref(),
+            Some("button")
+        );
+    }
+
+    #[test]
+    fn assign_id_inserts_into_an_open_tag() {
+        let xml = "<LinearLayout android:orientation=\"vertical\">";
+        let found = elements(xml);
+        let assigned = assign_id(xml, found[0].start, "").unwrap();
+        assert_eq!(assigned.id, "linear_layout");
+        assert!(assigned.xml.contains("android:id=\"@+id/linear_layout\">"));
     }
 }

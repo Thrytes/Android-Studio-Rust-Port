@@ -12378,6 +12378,28 @@ impl Studio {
         reverted
     }
 
+    /// Assign a generated, collision-free id to the selected layout element.
+    ///
+    /// The id is seeded from the element's tag name and written through the
+    /// active-text path, so the change is one undo step. Returns the bare id.
+    pub fn assign_layout_id(&mut self) -> Result<String, String> {
+        let Some(element) = self.layout_editor.selected().cloned() else {
+            return Err("Select an element first.".to_string());
+        };
+        let Some(doc) = self.doc() else {
+            return Err("Open a layout first.".to_string());
+        };
+        let old = doc.text.clone();
+        let path = doc.path.clone();
+        let Some(assigned) = crate::xmlattr::assign_id(&old, element.start, &element.tag) else {
+            return Err("Could not assign an id to that element.".to_string());
+        };
+        self.replace_active_text(&path, &old, &assigned.xml);
+        self.refresh_layout_elements();
+        self.sync_layout_attributes();
+        Ok(assigned.id)
+    }
+
     /// Re-map the layout selection onto the current XML document.
     pub fn refresh_layout_elements(&mut self) {
         let Some(text) = self.doc().map(|doc| doc.text.clone()) else {
@@ -16693,6 +16715,49 @@ fun main() {
         let text = studio.doc().unwrap().text.clone();
         assert!(text.contains("Save"), "{text}");
         assert!(text.contains("android:layout_width=\"120dp\""), "{text}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn assign_id_for_layout_elements_is_collision_free_and_one_undo_step() {
+        let root = scratch("layout-assign-id");
+        let file = root.join("activity_main.xml");
+        fs::write(
+            &file,
+            "<LinearLayout>\n  <Button android:id=\"@+id/first_button\" android:text=\"A\" />\n  <Button android:text=\"B\" />\n  <Button android:text=\"C\" />\n</LinearLayout>\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.refresh_layout_elements();
+
+        // Elements: LinearLayout, first Button (id), second, third.
+        studio.select_layout_element(2);
+        let first = studio.assign_layout_id().unwrap();
+        assert!(crate::xmlattr::valid_id(&first), "{first}");
+        assert_eq!(first, "button");
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("@+id/first_button"), "{text}");
+
+        // The next same-tag view gets a collision-free suffix.
+        studio.select_layout_element(3);
+        let second = studio.assign_layout_id().unwrap();
+        assert!(crate::xmlattr::valid_id(&second), "{second}");
+        assert_ne!(second, first);
+        assert_eq!(second, "button_2");
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains(&format!("@+id/{first}")), "{text}");
+        assert!(text.contains(&format!("@+id/{second}")), "{text}");
+        assert!(text.contains("@+id/first_button"), "{text}");
+
+        // One undo reverts only the last assignment.
+        assert!(studio.undo());
+        let text = studio.doc().unwrap().text.clone();
+        assert!(!text.contains(&format!("@+id/{second}")), "{text}");
+        assert!(text.contains(&format!("@+id/{first}")), "{text}");
+        assert!(text.contains("@+id/first_button"), "{text}");
 
         let _ = fs::remove_dir_all(&root);
     }
