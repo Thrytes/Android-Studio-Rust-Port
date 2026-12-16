@@ -12400,6 +12400,42 @@ impl Studio {
         Ok(assigned.id)
     }
 
+    /// Set one margin side on the selected layout element.
+    ///
+    /// Only the requested side's attribute changes: a whole
+    /// `android:layout_margin` and the other sides keep their values. An empty
+    /// `value` removes the side. The tag is written through the active-text
+    /// path, so the change is one undo step.
+    pub fn set_layout_margin(&mut self, side: &str, value: &str) -> Result<(), String> {
+        self.refresh_layout_elements();
+        let Some(element) = self.layout_editor.selected().cloned() else {
+            return Err("Select an element first.".to_string());
+        };
+        let Some(doc) = self.doc() else {
+            return Err("Open a layout first.".to_string());
+        };
+        let old = doc.text.clone();
+        let path = doc.path.clone();
+        let tag: String = old
+            .chars()
+            .skip(element.start)
+            .take(element.end.saturating_sub(element.start))
+            .collect();
+        let updated = crate::layout_props::set_margin(&tag, side, value)?;
+        if updated == tag {
+            return Ok(());
+        }
+        let new: String = old
+            .chars()
+            .take(element.start)
+            .chain(updated.chars())
+            .chain(old.chars().skip(element.end))
+            .collect();
+        self.replace_active_text(&path, &old, &new);
+        self.sync_layout_attributes();
+        Ok(())
+    }
+
     /// Re-map the layout selection onto the current XML document.
     pub fn refresh_layout_elements(&mut self) {
         let Some(text) = self.doc().map(|doc| doc.text.clone()) else {
@@ -16758,6 +16794,47 @@ fun main() {
         assert!(!text.contains(&format!("@+id/{second}")), "{text}");
         assert!(text.contains(&format!("@+id/{first}")), "{text}");
         assert!(text.contains("@+id/first_button"), "{text}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn margin_side_edits_only_that_side_and_each_is_one_undo_step() {
+        let root = scratch("layout-margin-side");
+        let file = root.join("activity_main.xml");
+        let original = "<LinearLayout>\n  <Button android:layout_margin=\"8dp\" android:layout_marginTop=\"4dp\" android:text=\"A\" />\n</LinearLayout>\n";
+        fs::write(&file, original).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.refresh_layout_elements();
+        studio.select_layout_element(1);
+
+        studio.set_layout_margin("left", "16dp").unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("android:layout_margin=\"8dp\""), "{text}");
+        assert!(text.contains("android:layout_marginTop=\"4dp\""), "{text}");
+        assert!(text.contains("android:layout_marginLeft=\"16dp\""), "{text}");
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, original);
+
+        // Removing a side keeps the whole margin and the other sides.
+        studio.set_layout_margin("left", "16dp").unwrap();
+        studio.set_layout_margin("left", "").unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(!text.contains("android:layout_marginLeft"), "{text}");
+        assert!(text.contains("android:layout_margin=\"8dp\""), "{text}");
+        assert!(text.contains("android:layout_marginTop=\"4dp\""), "{text}");
+        assert!(studio.undo());
+        assert!(
+            studio
+                .doc()
+                .unwrap()
+                .text
+                .contains("android:layout_marginLeft=\"16dp\"")
+        );
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, original);
 
         let _ = fs::remove_dir_all(&root);
     }
