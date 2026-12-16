@@ -8752,26 +8752,17 @@ impl Studio {
     }
 
     /// Background colour of the selected preview theme, when it resolves.
+    ///
+    /// Follows the theme chain: an explicit `windowBackground` wins, then
+    /// `colorBackground`, and `?attr/...` references are resolved through the
+    /// parent chain with cycle protection.
     pub fn preview_background(&self) -> Option<String> {
         if self.preview_theme.is_empty() {
             return None;
         }
         let themes = self.project_themes();
         let colors = self.project_colors();
-        crate::previewtheme::resolve_color(
-            &themes,
-            &self.preview_theme,
-            "android:colorBackground",
-            &colors,
-        )
-        .or_else(|| {
-            crate::previewtheme::resolve_color(
-                &themes,
-                &self.preview_theme,
-                "colorBackground",
-                &colors,
-            )
-        })
+        crate::previewtheme::background_color(&themes, &self.preview_theme, &colors)
     }
 
     /// Open the guidelines dialog for the active layout.
@@ -9035,10 +9026,7 @@ impl Studio {
         self.compose_theme_background = theme.and_then(|theme| {
             let themes = self.project_themes();
             let colors = self.project_colors();
-            crate::previewtheme::resolve_color(&themes, &theme, "android:colorBackground", &colors)
-                .or_else(|| {
-                    crate::previewtheme::resolve_color(&themes, &theme, "colorBackground", &colors)
-                })
+            crate::previewtheme::background_color(&themes, &theme, &colors)
         });
 
         // Resolve the string resources the preview references for its locale.
@@ -16835,6 +16823,70 @@ fun main() {
         );
         assert!(studio.undo());
         assert_eq!(studio.doc().unwrap().text, original);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preview_theme_changes_resolve_through_the_chain() {
+        let root = scratch("preview-theme");
+        let values = root.join("res/values");
+        fs::create_dir_all(&values).unwrap();
+        fs::write(
+            values.join("colors.xml"),
+            "<resources>\n    <color name=\"brand\">#ABCDEF</color>\n</resources>\n",
+        )
+        .unwrap();
+        fs::write(
+            values.join("styles.xml"),
+            "<resources>\n    <style name=\"Theme.One\">\n        <item name=\"android:windowBackground\">#111111</item>\n    </style>\n    <style name=\"Theme.Two\">\n        <item name=\"android:windowBackground\">#222222</item>\n    </style>\n    <style name=\"Theme.Parent\">\n        <item name=\"colorPrimary\">@color/brand</item>\n    </style>\n    <style name=\"Theme.Chain\" parent=\"Theme.Parent\">\n        <item name=\"android:windowBackground\">?attr/colorPrimary</item>\n    </style>\n    <style name=\"Theme.Widget\" parent=\"Theme.Two\">\n        <item name=\"android:background\">#333333</item>\n    </style>\n</resources>\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.preview_theme = "Theme.One".to_string();
+        assert_eq!(studio.preview_background(), Some("#111111".to_string()));
+        studio.preview_theme = "Theme.Two".to_string();
+        assert_eq!(studio.preview_background(), Some("#222222".to_string()));
+
+        // An explicit widget background still wins over the window background.
+        let themes = studio.project_themes();
+        let colors = studio.project_colors();
+        assert_eq!(
+            crate::previewtheme::resolve_full(
+                &themes,
+                "Theme.Widget",
+                "TextView",
+                "background",
+                &colors
+            ),
+            ("#333333".to_string(), "theme".to_string())
+        );
+
+        // ?attr/colorPrimary follows the parent chain to the color resource.
+        studio.preview_theme = "Theme.Chain".to_string();
+        assert_eq!(studio.preview_background(), Some("#ABCDEF".to_string()));
+
+        // compose_config shows the theme-derived background too.
+        studio.compose_targets.push(crate::composepreview::PreviewTarget {
+            function: "Home".to_string(),
+            path: root.join("Home.kt").display().to_string(),
+            line: 1,
+            annotation: crate::composepreview::PreviewAnnotation {
+                name: "@Preview".to_string(),
+                params: vec![("theme".to_string(), "\"Theme.Two\"".to_string())],
+            },
+        });
+        studio.select_compose_target(0);
+        assert_eq!(studio.compose_theme_background.as_deref(), Some("#222222"));
+        assert!(
+            studio
+                .compose_config(0)
+                .iter()
+                .any(|line| line == "background: #222222"),
+            "{:?}",
+            studio.compose_config(0)
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

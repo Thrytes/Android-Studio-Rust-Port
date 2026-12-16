@@ -312,6 +312,13 @@ pub fn resolve_full(
     if let Some(value) = theme_value(themes, name, attribute, colors) {
         return (value, "theme".to_string());
     }
+    // A widget background is the theme's window background unless the
+    // attribute itself is defined, so another project theme re-renders it.
+    if bare_attribute(attribute) == "background" {
+        if let Some(value) = background_color(themes, name, colors) {
+            return (value, "theme".to_string());
+        }
+    }
     if let Some(value) = widget_default(widget, attribute) {
         return (value.to_string(), "default".to_string());
     }
@@ -375,6 +382,16 @@ fn theme_value(
     key: &str,
     colors: &[(String, String)],
 ) -> Option<String> {
+    theme_value_inner(themes, name, key, colors, &mut Vec::new())
+}
+
+fn theme_value_inner(
+    themes: &[Theme],
+    name: &str,
+    key: &str,
+    colors: &[(String, String)],
+    seen: &mut Vec<String>,
+) -> Option<String> {
     let key = key.trim();
     let bare = bare_attribute(key);
     let mut candidates = vec![key.to_string()];
@@ -385,18 +402,20 @@ fn theme_value(
     }
     candidates
         .iter()
-        .find_map(|candidate| resolve_value(themes, name, candidate, colors))
+        .find_map(|candidate| resolve_value(themes, name, candidate, colors, seen))
 }
 
-/// Resolve one theme item: `@color/name` through `colors`, literals as-is.
+/// Resolve one theme item: `@color/name` through `colors`, `?attr/name`
+/// through the same theme chain, literals as-is.
 ///
-/// Other references (`@dimen/...`, `?attr/...`) cannot be resolved without
-/// their resource tables and return `None`; empty values do too.
+/// Other references (`@dimen/...`) cannot be resolved without their resource
+/// tables and return `None`, as do empty values and reference cycles.
 fn resolve_value(
     themes: &[Theme],
     name: &str,
     key: &str,
     colors: &[(String, String)],
+    seen: &mut Vec<String>,
 ) -> Option<String> {
     let value = item(themes, name, key)?.trim();
     if value.is_empty() {
@@ -407,10 +426,30 @@ fn resolve_value(
             .iter()
             .find(|(color, _)| color == color_name)
             .map(|(_, hex)| hex.clone())
+    } else if let Some(reference) = theme_reference(value) {
+        if seen.iter().any(|entry| entry.as_str() == reference) {
+            return None;
+        }
+        seen.push(reference.to_string());
+        let resolved = theme_value_inner(themes, name, reference, colors, seen);
+        seen.pop();
+        resolved
     } else if value.starts_with('@') || value.starts_with('?') {
         None
     } else {
         Some(value.to_string())
+    }
+}
+
+/// Attribute named by a `?attr/name`, `?name` or `?android:attr/name` value.
+fn theme_reference(value: &str) -> Option<&str> {
+    let rest = value.strip_prefix('?')?;
+    let rest = rest.strip_prefix("android:").unwrap_or(rest);
+    let rest = rest.strip_prefix("attr/").unwrap_or(rest);
+    if rest.is_empty() {
+        None
+    } else {
+        Some(rest)
     }
 }
 
@@ -638,6 +677,79 @@ mod tests {
         assert_eq!(
             resolve_full(&themes, "T", "TextView", "textColor", &[]),
             ("#FF000000".to_string(), "default".to_string())
+        );
+    }
+
+    #[test]
+    fn full_resolution_uses_the_theme_background() {
+        let themes = parse_themes(
+            r#"
+            <style name="T">
+                <item name="android:windowBackground">@color/paper</item>
+            </style>
+            <style name="T.Alt" parent="T">
+                <item name="android:windowBackground">#FF101010</item>
+            </style>
+            "#,
+        );
+        let colors = vec![("paper".to_string(), "#FFFFFFFF".to_string())];
+        assert_eq!(
+            resolve_full(&themes, "T", "TextView", "background", &colors),
+            ("#FFFFFFFF".to_string(), "theme".to_string())
+        );
+        // Selecting another project theme re-renders the widget background.
+        assert_eq!(
+            resolve_full(&themes, "T.Alt", "TextView", "background", &colors),
+            ("#FF101010".to_string(), "theme".to_string())
+        );
+
+        // An explicit background item still wins over the window background.
+        let themes = parse_themes(
+            r#"<style name="T"><item name="windowBackground">#FFF</item><item name="background">#123</item></style>"#,
+        );
+        assert_eq!(
+            resolve_full(&themes, "T", "TextView", "background", &[]),
+            ("#123".to_string(), "theme".to_string())
+        );
+    }
+
+    #[test]
+    fn theme_attribute_references_resolve_along_the_chain() {
+        let themes = parse_themes(
+            r#"
+            <style name="Base">
+                <item name="colorPrimary">@color/brand</item>
+            </style>
+            <style name="App" parent="Base">
+                <item name="android:windowBackground">?attr/colorPrimary</item>
+                <item name="android:textColor">?android:attr/colorPrimary</item>
+            </style>
+            "#,
+        );
+        let colors = vec![("brand".to_string(), "#FF336699".to_string())];
+        assert_eq!(
+            background_color(&themes, "App", &colors),
+            Some("#FF336699".to_string())
+        );
+        assert_eq!(
+            resolve_full(&themes, "App", "TextView", "textColor", &colors),
+            ("#FF336699".to_string(), "theme".to_string())
+        );
+    }
+
+    #[test]
+    fn theme_reference_cycles_stop() {
+        let themes = parse_themes(
+            r#"
+            <style name="T">
+                <item name="a">?attr/b</item>
+                <item name="b">?attr/a</item>
+            </style>
+            "#,
+        );
+        assert_eq!(
+            resolve_full(&themes, "T", "TextView", "a", &[]),
+            ("unknown".to_string(), "unknown".to_string())
         );
     }
 
