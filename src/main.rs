@@ -395,12 +395,28 @@ fn sync_command(dir: &Path, json: bool) -> i32 {
             return 2;
         }
     };
-    match rstudio::sync::sync_project(&project) {
-        Ok(model) => {
+    match rstudio::sync::sync_project_report(&project) {
+        Ok(report) => {
             if json {
-                println!("{}", model_json(&project, &model));
+                let mut value = model_json(&project, &report.model);
+                value["dependencies"] = serde_json::json!(
+                    report
+                        .dependencies
+                        .iter()
+                        .map(|dependency| serde_json::json!({
+                            "owner": &dependency.owner,
+                            "target": &dependency.target,
+                            "project": dependency.project,
+                            "label": dependency.label(),
+                        }))
+                        .collect::<Vec<_>>()
+                );
+                println!("{value}");
             } else {
-                print!("{}", model_summary(&project, &model));
+                print!("{}", model_summary(&project, &report.model));
+                for dependency in &report.dependencies {
+                    println!("{}", dependency.label());
+                }
             }
             0
         }

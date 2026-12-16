@@ -10,6 +10,7 @@
 //! is added to the project). It prints a versioned JSON document between markers;
 //! Rust owns the project model, the process and the error reporting.
 
+use std::collections::{BTreeSet, HashSet};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -89,11 +90,50 @@ impl ProjectModel {
     }
 }
 
+/// One declared dependency of a synced module.
+///
+/// Project dependencies point at another module of the same build
+/// (`:shared`); external ones are Maven coordinates
+/// (`group:artifact:version`, version omitted when a platform manages it).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Dependency {
+    /// Module path that declares it, e.g. `:mobile`.
+    pub owner: String,
+    /// Project path (`:shared`) or Maven coordinate.
+    pub target: String,
+    /// `true` when `target` is a module of this build.
+    pub project: bool,
+}
+
+impl Dependency {
+    /// What a developer recognises, e.g. `:mobile -> :shared`.
+    pub fn label(&self) -> String {
+        format!("{} -> {}", self.owner, self.target)
+    }
+}
+
+/// One sync: the runnable project model plus the declared dependency graph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncReport {
+    pub model: ProjectModel,
+    pub dependencies: Vec<Dependency>,
+}
+
 fn capitalize_first(name: &str) -> String {
     let mut chars = name.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => String::new(),
+    }
+}
+
+/// Simple module name from a Gradle project path (`:a:b` -> `b`).
+fn module_name_of(path: &str) -> Option<&str> {
+    let name = path.rsplit(':').next().unwrap_or(path);
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
     }
 }
 
@@ -162,12 +202,32 @@ gradle.projectsEvaluated {
             errors.add(p.path + ': ' + props.get('rustStudioError'))
         }
         def variants = props.has('rustStudioVariants') ? props.get('rustStudioVariants') : []
+        def projectDeps = []
+        def externalDeps = []
+        try {
+            p.configurations.each { config ->
+                try {
+                    config.dependencies.each { dep ->
+                        if (dep instanceof org.gradle.api.artifacts.ProjectDependency) {
+                            projectDeps.add(dep.dependencyProject.path)
+                        } else if (dep instanceof org.gradle.api.artifacts.ExternalModuleDependency) {
+                            def parts = []
+                            if (dep.group != null) { parts.add(dep.group) }
+                            parts.add(dep.name)
+                            if (dep.version != null) { parts.add(dep.version) }
+                            externalDeps.add(parts.join(':'))
+                        }
+                    }
+                } catch (ignored) { }
+            }
+        } catch (ignored) { }
         def android = p.extensions.findByName('android')
         def sourceSets = null
         try { sourceSets = android?.sourceSets } catch (ignored) { }
         def withSources = []
         variants.each { v ->
             def order = []
+            if (v.name) { order.add(v.name) }
             if (v.buildType) { order.add(v.buildType) }
             v.flavors.each { order.add(it) }
             order.add('main')
@@ -180,6 +240,7 @@ gradle.projectsEvaluated {
                 if (ss != null) {
                     try { ss.res.srcDirs.each { f -> if (f != null) resDirs.add(f.absolutePath) } } catch (ignored) { }
                     try { ss.java.srcDirs.each { f -> if (f != null) javaDirs.add(f.absolutePath) } } catch (ignored) { }
+                    try { ss.kotlin.srcDirs.each { f -> if (f != null) javaDirs.add(f.absolutePath) } } catch (ignored) { }
                     try {
                         def m = ss.manifest.srcFile
                         if (m != null) { manifests.add(m.absolutePath) }
@@ -197,6 +258,8 @@ gradle.projectsEvaluated {
             name: p.name,
             dir: p.projectDir.absolutePath,
             kind: kind,
+            dependencies: projectDeps.unique(),
+            externalDependencies: externalDeps.unique(),
             variants: withSources
         ])
     }
@@ -215,6 +278,15 @@ gradle.projectsEvaluated {
 /// Run discovery synchronously. Call this from a worker thread; it can take as
 /// long as a Gradle configuration pass.
 pub fn sync_project(project: &Path) -> Result<ProjectModel, String> {
+    parse_model(&sync_json(project)?)
+}
+
+/// Like [`sync_project`], keeping the declared dependency graph as well.
+pub fn sync_project_report(project: &Path) -> Result<SyncReport, String> {
+    parse_report(&sync_json(project)?)
+}
+
+fn sync_json(project: &Path) -> Result<String, String> {
     if !project.is_dir() {
         return Err(format!("Not a directory: {}", project.display()));
     }
@@ -236,7 +308,7 @@ pub fn sync_project(project: &Path) -> Result<ProjectModel, String> {
     let _ = std::fs::remove_file(&script);
     let lines = output?;
 
-    let json = extract_json(&lines).ok_or_else(|| {
+    extract_json(&lines).ok_or_else(|| {
         let tail = lines
             .iter()
             .rev()
@@ -248,9 +320,7 @@ pub fn sync_project(project: &Path) -> Result<ProjectModel, String> {
             .collect::<Vec<_>>()
             .join("\n");
         format!("Gradle did not return a project model.\n{tail}")
-    })?;
-
-    parse_model(&json)
+    })
 }
 
 fn temp_script_path(project: &Path) -> PathBuf {
@@ -442,6 +512,8 @@ fn parse_model(json: &str) -> Result<ProjectModel, String> {
 
     let mut variants = Vec::new();
     let mut library_modules = Vec::new();
+    let mut known_modules = HashSet::new();
+    let mut project_dependencies = Vec::new();
     let modules = value
         .get("modules")
         .and_then(|v| v.as_array())
@@ -467,6 +539,17 @@ fn parse_model(json: &str) -> Result<ProjectModel, String> {
             .get("kind")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
+        known_modules.insert(name.clone());
+        for dependency in module
+            .get("dependencies")
+            .and_then(|v| v.as_array())
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            if let Some(target) = dependency.as_str().and_then(module_name_of) {
+                project_dependencies.push(target.to_string());
+            }
+        }
         if kind == "library" {
             library_modules.push(name);
             continue;
@@ -538,6 +621,14 @@ fn parse_model(json: &str) -> Result<ProjectModel, String> {
         }
     }
 
+    // Modules the Android modules depend on but that do not apply an Android
+    // plugin (pure Kotlin/Java libraries) still belong to the project model.
+    for module_name in project_dependencies {
+        if !known_modules.contains(&module_name) && !library_modules.contains(&module_name) {
+            library_modules.push(module_name);
+        }
+    }
+
     if variants.is_empty() {
         return Err(
             "No runnable Android application variants were found in this project.".to_string(),
@@ -552,6 +643,49 @@ fn parse_model(json: &str) -> Result<ProjectModel, String> {
         variants,
         library_modules,
     })
+}
+
+fn parse_report(json: &str) -> Result<SyncReport, String> {
+    let model = parse_model(json)?;
+    let dependencies = parse_dependencies(json)?;
+    Ok(SyncReport { model, dependencies })
+}
+
+/// Declared project and external dependencies, deduped and sorted.
+fn parse_dependencies(json: &str) -> Result<Vec<Dependency>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("Invalid sync JSON: {e}"))?;
+    let mut out = BTreeSet::new();
+    for module in value
+        .get("modules")
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let owner = module
+            .get("path")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        for (key, project) in [("dependencies", true), ("externalDependencies", false)] {
+            for target in module
+                .get(key)
+                .and_then(|v| v.as_array())
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|v| v.as_str())
+                .filter(|target| !target.is_empty())
+            {
+                out.insert(Dependency {
+                    owner: owner.clone(),
+                    target: target.to_string(),
+                    project,
+                });
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -641,5 +775,139 @@ mod tests {
             Some("{\"schema\":1}")
         );
         assert!(extract_json(&["nothing".to_string()]).is_none());
+    }
+
+    fn multi_module_json() -> String {
+        r#"{
+            "schema": 1,
+            "gradle": "9.5.0",
+            "agp": "9.3.1",
+            "errors": [],
+            "modules": [
+                {
+                    "path": ":mobile",
+                    "name": "mobile",
+                    "dir": "C:/fixture/products/android-client",
+                    "kind": "application",
+                    "dependencies": [":shared", ":core"],
+                    "externalDependencies": ["androidx.core:core:1.13.1", "com.example:no-version"],
+                    "variants": [
+                        {
+                            "name": "demoDebug",
+                            "applicationId": "com.example.demo",
+                            "buildType": "debug",
+                            "flavors": ["demo"],
+                            "resDirs": [
+                                "C:/fixture/mobile/src/demoDebug/res",
+                                "C:/fixture/mobile/src/main/res"
+                            ],
+                            "javaDirs": [
+                                "C:/fixture/mobile/src/main/java",
+                                "C:/fixture/mobile/src/main/kotlin"
+                            ],
+                            "manifests": [
+                                "C:/fixture/mobile/src/demoDebug/AndroidManifest.xml",
+                                "C:/fixture/mobile/src/main/AndroidManifest.xml"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "path": ":shared",
+                    "name": "shared",
+                    "dir": "C:/fixture/shared",
+                    "kind": "library",
+                    "dependencies": [":core"],
+                    "externalDependencies": [],
+                    "variants": []
+                }
+            ]
+        }"#
+        .to_string()
+    }
+
+    #[test]
+    fn imports_module_locations_source_sets_variants_and_dependencies() {
+        let report = parse_report(&multi_module_json()).unwrap();
+        let mobile = &report.model.variants[0];
+        assert_eq!(mobile.module_path, ":mobile");
+        assert_eq!(
+            mobile.module_dir,
+            PathBuf::from("C:/fixture/products/android-client")
+        );
+        // Overlay order is kept verbatim: highest priority first.
+        assert_eq!(
+            mobile.resource_dirs,
+            vec![
+                PathBuf::from("C:/fixture/mobile/src/demoDebug/res"),
+                PathBuf::from("C:/fixture/mobile/src/main/res"),
+            ]
+        );
+        assert!(
+            mobile
+                .java_dirs
+                .contains(&PathBuf::from("C:/fixture/mobile/src/main/kotlin")),
+            "Kotlin source roots are Java roots to the model"
+        );
+        assert_eq!(mobile.manifests.len(), 2);
+
+        // `:core` applies no Android plugin, so it only reaches the model
+        // through the dependency graph; `shared` is a real library module.
+        assert_eq!(report.model.library_modules, vec!["shared", "core"]);
+
+        let shared = Dependency {
+            owner: ":mobile".to_string(),
+            target: ":shared".to_string(),
+            project: true,
+        };
+        assert!(report.dependencies.contains(&shared));
+        assert_eq!(shared.label(), ":mobile -> :shared");
+        assert!(report.dependencies.iter().any(|dependency| {
+            dependency.owner == ":mobile"
+                && dependency.target == "androidx.core:core:1.13.1"
+                && !dependency.project
+        }));
+        // The same project dependency declared by two modules is two edges,
+        // and a repeated edge is collapsed.
+        assert_eq!(
+            report
+                .dependencies
+                .iter()
+                .filter(|dependency| dependency.target == ":core")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn missing_dependency_and_source_lists_are_empty() {
+        let json = r#"{"schema":1,"gradle":"9.5","modules":[
+            {"path":":app","name":"app","dir":"/tmp/app","kind":"application",
+             "variants":[{"name":"debug","applicationId":"a.b"}]}]}"#;
+        let report = parse_report(json).unwrap();
+        assert!(report.dependencies.is_empty());
+        assert!(report.model.library_modules.is_empty());
+        let variant = &report.model.variants[0];
+        assert!(variant.resource_dirs.is_empty());
+        assert!(variant.java_dirs.is_empty());
+        assert!(variant.manifests.is_empty());
+        assert_eq!(variant.task(), ":app:assembleDebug");
+    }
+
+    #[test]
+    fn root_project_dependency_is_not_a_module_name() {
+        let json = r#"{"schema":1,"gradle":"9.5","modules":[
+            {"path":":app","name":"app","dir":"/tmp/app","kind":"application",
+             "dependencies":[":"],
+             "variants":[{"name":"debug","applicationId":"a.b"}]}]}"#;
+        let model = parse_model(json).unwrap();
+        assert!(model.library_modules.is_empty());
+    }
+
+    #[test]
+    fn parse_report_keeps_model_errors() {
+        let json = r#"{"schema":99,"modules":[]}"#;
+        assert!(parse_report(json).unwrap_err().contains("schema 99"));
+        assert!(parse_report("not json").unwrap_err().contains("Invalid sync JSON"));
     }
 }

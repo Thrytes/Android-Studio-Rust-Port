@@ -1743,7 +1743,9 @@ pub struct Studio {
     pub welcome_more_actions: bool,
     /// On-demand Gradle project discovery.
     pub sync: SyncState,
-    sync_rx: Option<Receiver<Result<crate::sync::ProjectModel, String>>>,
+    sync_rx: Option<Receiver<Result<crate::sync::SyncReport, String>>>,
+    /// Declared dependency edges of the last successful sync.
+    pub sync_dependencies: Vec<crate::sync::Dependency>,
     /// Optional Kotlin LSP: IntelliJ language intelligence without the IDE
     /// shell. Opt-in through RUSTUDIO_KOTLIN_LSP.
     pub lsp: Option<crate::lsp::LspClient>,
@@ -2311,6 +2313,7 @@ impl Studio {
             welcome_more_actions: false,
             sync: SyncState::Never,
             sync_rx: None,
+            sync_dependencies: Vec::new(),
             lsp: None,
             lsp_enabled: crate::kotlin_lsp::enabled(),
             lsp_error: None,
@@ -2722,7 +2725,7 @@ impl Studio {
         };
         let (tx, rx) = channel();
         thread::spawn(move || {
-            let _ = tx.send(crate::sync::sync_project(&project));
+            let _ = tx.send(crate::sync::sync_project_report(&project));
         });
         self.sync_rx = Some(rx);
     }
@@ -2736,9 +2739,9 @@ impl Studio {
             _ => std::time::Duration::ZERO,
         };
         match rx.try_recv() {
-            Ok(Ok(model)) => {
+            Ok(Ok(report)) => {
                 self.sync_rx = None;
-                self.apply_sync_timed(model, elapsed);
+                self.apply_sync_report_timed(report, elapsed);
                 if let Some(name) = self.demo_variant.take() {
                     if let Some(position) = self.configs.iter().position(|c| c.variant == name) {
                         self.select_config(position);
@@ -2773,7 +2776,18 @@ impl Studio {
     }
 
     pub fn apply_sync(&mut self, model: crate::sync::ProjectModel) {
-        self.apply_sync_timed(model, std::time::Duration::ZERO);
+        self.apply_sync_report_timed(
+            crate::sync::SyncReport {
+                model,
+                dependencies: Vec::new(),
+            },
+            std::time::Duration::ZERO,
+        );
+    }
+
+    /// Apply one sync result, including its declared dependency edges.
+    pub fn apply_sync_report(&mut self, report: crate::sync::SyncReport) {
+        self.apply_sync_report_timed(report, std::time::Duration::ZERO);
     }
 
     /// Whether every module of `model` lives inside the open project.
@@ -2797,11 +2811,15 @@ impl Studio {
         })
     }
 
-    fn apply_sync_timed(
+    fn apply_sync_report_timed(
         &mut self,
-        model: crate::sync::ProjectModel,
+        report: crate::sync::SyncReport,
         elapsed: std::time::Duration,
     ) {
+        let crate::sync::SyncReport {
+            model,
+            dependencies,
+        } = report;
         // A sync result belongs to the project that started it. A worker from
         // the previous project can deliver after a switch; its configurations
         // must not replace the new project's.
@@ -2811,6 +2829,7 @@ impl Studio {
             ));
             return;
         }
+        self.sync_dependencies = dependencies;
         // Replace, never merge: a stale configuration must not survive a sync
         // that no longer produces it.
         self.configs = model
@@ -4092,6 +4111,7 @@ impl Studio {
         self.use_custom = false;
         self.sync = SyncState::Never;
         self.sync_rx = None;
+        self.sync_dependencies.clear();
         // Test results belong to the project that produced them.
         self.test_suites.clear();
         self.test_results_error = None;
@@ -5195,6 +5215,7 @@ impl Studio {
         self.use_custom = false;
         self.sync = SyncState::Never;
         self.sync_rx = None;
+        self.sync_dependencies.clear();
         self.lsp_analysis = None;
         self.lsp_last_refresh = None;
         self.test_suites.clear();
@@ -15741,6 +15762,61 @@ fun main() {
             }
             other => panic!("expected error banner, got {other:?}"),
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sync_report_keeps_dependency_edges() {
+        let root = scratch("sync-report");
+        let mut studio = studio_for(&root);
+
+        // Stub sync output: one module with a library project dependency and
+        // one external Maven dependency.
+        let report = crate::sync::SyncReport {
+            model: crate::sync::ProjectModel {
+                gradle: "8.7".to_string(),
+                agp: Some("8.1.0".to_string()),
+                variants: Vec::new(),
+                library_modules: vec![":shared".to_string()],
+            },
+            dependencies: vec![
+                crate::sync::Dependency {
+                    owner: ":app".to_string(),
+                    target: ":shared".to_string(),
+                    project: true,
+                },
+                crate::sync::Dependency {
+                    owner: ":app".to_string(),
+                    target: "androidx.core:core-ktx:1.12.0".to_string(),
+                    project: false,
+                },
+            ],
+        };
+
+        studio.apply_sync_report(report);
+
+        assert!(matches!(studio.sync, SyncState::Ready { .. }));
+        let summary = studio.synced_summary().unwrap();
+        assert!(summary.contains("Gradle 8.7"), "{summary}");
+        assert!(summary.contains("1 library module"), "{summary}");
+        assert_eq!(studio.sync_dependencies.len(), 2);
+        assert_eq!(studio.sync_dependencies[0].label(), ":app -> :shared");
+        assert!(studio.sync_dependencies[0].project);
+        assert_eq!(
+            studio.sync_dependencies[1].label(),
+            ":app -> androidx.core:core-ktx:1.12.0"
+        );
+        assert!(!studio.sync_dependencies[1].project);
+
+        // Applying a bare model (old callers) clears edges it cannot know.
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "8.7".to_string(),
+            agp: None,
+            variants: Vec::new(),
+            library_modules: Vec::new(),
+        });
+        assert!(studio.sync_dependencies.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }
