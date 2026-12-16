@@ -6619,12 +6619,29 @@ fn agp_upgrade_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 egui::ScrollArea::vertical()
                     .max_height(280.0)
                     .show(ui, |ui| {
-                        for edit in &studio.agp_plan {
-                            ui.label(
-                                RichText::new(format!("{}:{}", edit.path, edit.line))
+                        for index in 0..studio.agp_plan.len() {
+                            ui.horizontal(|ui| {
+                                if let Some(chosen) = studio.agp_upgrade_selected.get_mut(index) {
+                                    let response = ui.checkbox(chosen, "");
+                                    response.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::accesskit::Role::CheckBox,
+                                            true,
+                                            format!("edit {}", index + 1),
+                                        )
+                                    });
+                                }
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}:{}",
+                                        studio.agp_plan[index].path,
+                                        studio.agp_plan[index].line
+                                    ))
                                     .size(10.0)
                                     .color(MUTED),
-                            );
+                                );
+                            });
+                            let edit = &studio.agp_plan[index];
                             ui.label(
                                 RichText::new(format!("- {}", edit.before))
                                     .monospace()

@@ -1725,3 +1725,67 @@ fn translations_dialog_lists_missing_keys_for_the_filtered_locale() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn agp_upgrade_dialog_applies_only_checked_rows() {
+    let root = project_with(
+        "agp-upgrade-checkboxes",
+        &[
+            (
+                "app/build.gradle.kts",
+                "plugins {\n    id(\"com.android.application\") version \"8.2.0\"\n}\n",
+            ),
+            (
+                "feature/build.gradle.kts",
+                "plugins {\n    id(\"com.android.library\") version \"8.2.0\"\n}\n",
+            ),
+        ],
+    );
+    let app = root.join("app/build.gradle.kts");
+    let feature = root.join("feature/build.gradle.kts");
+
+    let mut h = harness(&root);
+    h.state_mut().studio.open_agp_upgrade();
+    h.run();
+
+    // Locate the two planned edits in the real plan.
+    let app_index = h
+        .state()
+        .studio
+        .agp_plan
+        .iter()
+        .position(|edit| std::path::Path::new(&edit.path) == app.as_path())
+        .expect("app edit in plan");
+    let feature_index = h
+        .state()
+        .studio
+        .agp_plan
+        .iter()
+        .position(|edit| std::path::Path::new(&edit.path) == feature.as_path())
+        .expect("feature edit in plan");
+    assert_ne!(app_index, feature_index);
+
+    // Uncheck the app row, then apply with the dialog's Upgrade action.
+    h.get_by_label(&format!("edit {}", app_index + 1)).click();
+    h.run();
+    assert!(!h.state().studio.agp_upgrade_selected[app_index]);
+    assert!(h.state().studio.agp_upgrade_selected[feature_index]);
+    h.get_by_label("Upgrade").click();
+    h.run();
+
+    assert!(
+        !h.state().studio.agp_upgrade_open,
+        "dialog still open, banner: {:?}",
+        h.state().studio.banner
+    );
+    let app_after = fs::read_to_string(&app).unwrap();
+    assert!(app_after.contains("8.2.0"), "unchecked row changed: {app_after}");
+    let latest = rstudio::agpupgrade::latest_known().raw;
+    let feature_after = fs::read_to_string(&feature).unwrap();
+    assert!(
+        feature_after.contains(&latest),
+        "checked row not applied ({latest}): {feature_after}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
