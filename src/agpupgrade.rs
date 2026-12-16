@@ -148,6 +148,76 @@ pub fn upgrade_plan(files: &[(String, &str)], latest: &AgpVersion) -> Vec<Edit> 
     edits
 }
 
+/// Plan edits the user selected, in plan order.
+///
+/// `selection` holds 0-based plan indices. Duplicates and indices past the end
+/// are ignored, so a stale checkbox list can never panic or reorder the plan.
+pub fn selected_edits(plan: &[Edit], selection: &[usize]) -> Vec<Edit> {
+    plan.iter()
+        .enumerate()
+        .filter(|(index, _)| selection.contains(index))
+        .map(|(_, edit)| edit.clone())
+        .collect()
+}
+
+/// Apply edits to file texts and return the changed `(path, text)` pairs.
+///
+/// An edit is applied only when its planned `before` line is still present at
+/// `line`; a file that moved on is left alone and `verify_after` reports the
+/// edit as missing. Files without an edit keep their original text and are not
+/// returned. Line endings and a missing final newline are preserved.
+pub fn apply_edits(plan: &[Edit], files: &[(String, String)]) -> Vec<(String, String)> {
+    let mut applied: Vec<(String, String)> = Vec::new();
+    for edit in plan {
+        let text = applied
+            .iter()
+            .find(|(path, _)| path == &edit.path)
+            .map(|(_, text)| text.clone())
+            .or_else(|| {
+                files
+                    .iter()
+                    .find(|(path, _)| path == &edit.path)
+                    .map(|(_, text)| text.clone())
+            });
+        let Some(text) = text else { continue };
+        let Some(updated) = replace_line(&text, edit.line, &edit.before, &edit.after) else {
+            continue;
+        };
+        match applied.iter_mut().find(|(path, _)| path == &edit.path) {
+            Some((_, slot)) => *slot = updated,
+            None => applied.push((edit.path.clone(), updated)),
+        }
+    }
+    applied
+}
+
+/// Replace one 1-based line when its content is exactly `before`.
+fn replace_line(text: &str, line: usize, before: &str, after: &str) -> Option<String> {
+    if line == 0 {
+        return None;
+    }
+    let mut result = String::with_capacity(text.len());
+    let mut replaced = false;
+    for (index, chunk) in text.split_inclusive('\n').enumerate() {
+        if index + 1 != line {
+            result.push_str(chunk);
+            continue;
+        }
+        let content = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let (body, ending) = match content.strip_suffix('\r') {
+            Some(body) => (body, "\r\n"),
+            None => (content, if chunk.ends_with('\n') { "\n" } else { "" }),
+        };
+        if body != before {
+            return None;
+        }
+        result.push_str(after);
+        result.push_str(ending);
+        replaced = true;
+    }
+    if replaced { Some(result) } else { None }
+}
+
 /// Human note for moving from one AGP version to another.
 pub fn compatibility_note(from: &AgpVersion, to: &AgpVersion) -> String {
     match compare(from, to) {
@@ -220,6 +290,22 @@ pub fn summary(verified: &[String]) -> String {
         .count();
     let failed = verified.len() - ok;
     format!("{} edit(s) verified, {} failed", ok, failed)
+}
+
+/// Re-sync verdict for the text after an upgrade was applied.
+///
+/// Empty of outdated declarations means the project can be re-synced; any
+/// leftover names how many declarations still need attention first.
+pub fn resync_state(files: &[(String, &str)], latest: &AgpVersion) -> String {
+    let remaining = upgrade_plan(files, latest);
+    if remaining.is_empty() {
+        format!("AGP {} is applied everywhere; re-sync the project.", latest.raw)
+    } else {
+        format!(
+            "{} AGP declaration(s) still outdated; fix them before re-syncing.",
+            remaining.len()
+        )
+    }
 }
 
 /// Newest AGP release this module knows about.
@@ -721,5 +807,126 @@ mod tests {
         ];
         assert_eq!(summary(&entries), "3 edit(s) verified, 1 failed");
         assert_eq!(summary(&[]), "0 edit(s) verified, 0 failed");
+    }
+
+    /// Replace the texts that `applied` changed, keeping every other file.
+    fn merged(files: &[(String, String)], applied: &[(String, String)]) -> Vec<(String, String)> {
+        files
+            .iter()
+            .map(|(path, text)| {
+                let text = applied
+                    .iter()
+                    .find(|(changed, _)| changed == path)
+                    .map(|(_, text)| text.clone())
+                    .unwrap_or_else(|| text.clone());
+                (path.clone(), text)
+            })
+            .collect()
+    }
+
+    fn borrowed(files: &[(String, String)]) -> Vec<(String, &str)> {
+        files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn selection_keeps_plan_order_and_ignores_bad_indices() {
+        let files = [
+            file(
+                "build.gradle",
+                "classpath 'com.android.tools.build:gradle:8.2.0'\n",
+            ),
+            file("libs.versions.toml", "[versions]\nagp = \"8.4.0\"\n"),
+            file(
+                "settings.gradle",
+                "id(\"com.android.application\") version \"8.1.0\"\n",
+            ),
+        ];
+        let plan = upgrade_plan(&files, &version("8.7.0"));
+        assert_eq!(plan.len(), 3);
+
+        let picked = selected_edits(&plan, &[2, 0, 2, 9]);
+        assert_eq!(picked.len(), 2);
+        assert_eq!(picked[0].path, "build.gradle");
+        assert_eq!(picked[1].path, "settings.gradle");
+        assert!(selected_edits(&plan, &[]).is_empty());
+    }
+
+    #[test]
+    fn apply_selected_changes_then_resync() {
+        let files = [
+            (
+                "build.gradle".to_string(),
+                "plugins {\n    id 'com.android.application' version '8.2.0'\n}\n".to_string(),
+            ),
+            (
+                "libs.versions.toml".to_string(),
+                "[versions]\nagp = \"8.4.0\"\n".to_string(),
+            ),
+        ];
+        let latest = version("8.7.0");
+        let plan = upgrade_plan(&borrowed(&files), &latest);
+        assert_eq!(plan.len(), 2);
+        // Preview first: nothing applied yet, both declarations are outdated.
+        assert_eq!(
+            resync_state(&borrowed(&files), &latest),
+            "2 AGP declaration(s) still outdated; fix them before re-syncing."
+        );
+
+        // Apply only the catalog edit the user ticked.
+        let applied = apply_edits(&selected_edits(&plan, &[1]), &files);
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].0, "libs.versions.toml");
+        assert_eq!(
+            verify_after(&plan, &applied),
+            ["missing edit at build.gradle:2", "ok libs.versions.toml"]
+        );
+        let files = merged(&files, &applied);
+        assert_eq!(
+            resync_state(&borrowed(&files), &latest),
+            "1 AGP declaration(s) still outdated; fix them before re-syncing."
+        );
+
+        // Apply the rest, verify, and only then is the project ready to sync.
+        let plan = upgrade_plan(&borrowed(&files), &latest);
+        assert_eq!(plan.len(), 1);
+        let applied = apply_edits(&plan, &files);
+        assert_eq!(verify_after(&plan, &applied), ["ok build.gradle"]);
+        let files = merged(&files, &applied);
+        assert_eq!(
+            resync_state(&borrowed(&files), &latest),
+            "AGP 8.7.0 is applied everywhere; re-sync the project."
+        );
+        assert!(upgrade_plan(&borrowed(&files), &latest).is_empty());
+    }
+
+    #[test]
+    fn apply_edits_skips_stale_lines_and_preserves_endings() {
+        let edit = |line, before: &str, after: &str| Edit {
+            path: "build.gradle".to_string(),
+            line,
+            before: before.to_string(),
+            after: after.to_string(),
+        };
+
+        // A line that changed since the preview is not overwritten.
+        let plan = [edit(2, "agp = 8.2.0", "agp = 8.7.0")];
+        let files = [("build.gradle".to_string(), "one\r\nagp = 8.3.0\r\n".to_string())];
+        assert!(apply_edits(&plan, &files).is_empty());
+
+        // CRLF and a missing final newline survive an apply.
+        let plan = [edit(2, "old", "new"), edit(3, "last", "done")];
+        let files = [("build.gradle".to_string(), "one\r\nold\r\nlast".to_string())];
+        assert_eq!(
+            apply_edits(&plan, &files),
+            [("build.gradle".to_string(), "one\r\nnew\r\ndone".to_string())]
+        );
+
+        // An edit for a file that is not open is skipped, not invented.
+        let plan = [edit(1, "old", "new")];
+        let files = [("other.gradle".to_string(), "old\n".to_string())];
+        assert!(apply_edits(&plan, &files).is_empty());
     }
 }

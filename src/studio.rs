@@ -1892,6 +1892,8 @@ pub struct Studio {
     pub agp_upgrade_open: bool,
     pub agp_current: Option<(String, usize, crate::agpupgrade::AgpVersion)>,
     pub agp_plan: Vec<crate::agpupgrade::Edit>,
+    /// Per-plan-row checkbox state; defaults to every edit selected.
+    pub agp_upgrade_selected: Vec<bool>,
     pub agp_note: String,
     /// Add Library Dependency dialog.
     pub add_dependency_open: bool,
@@ -2413,6 +2415,7 @@ impl Studio {
             agp_upgrade_open: false,
             agp_current: None,
             agp_plan: Vec::new(),
+            agp_upgrade_selected: Vec::new(),
             agp_note: String::new(),
             add_dependency_open: false,
             add_dependency_coordinate: String::new(),
@@ -7610,6 +7613,7 @@ impl Studio {
         self.agp_current = crate::agpupgrade::current(&borrowed);
         let latest = crate::agpupgrade::latest_known();
         self.agp_plan = crate::agpupgrade::upgrade_plan(&borrowed, &latest);
+        self.agp_upgrade_selected = vec![true; self.agp_plan.len()];
         self.agp_note = match &self.agp_current {
             Some((_, _, version)) => {
                 crate::agpupgrade::compatibility_note(version, &latest)
@@ -7619,27 +7623,50 @@ impl Studio {
         self.agp_upgrade_open = true;
     }
 
-    /// Apply the AGP upgrade plan.
+    /// Apply the selected AGP upgrade edits and report the resync verdict.
+    ///
+    /// Only rows checked in [`Self::agp_upgrade_selected`] are considered, and
+    /// an edit whose planned `before` line no longer matches the file is
+    /// skipped instead of overwriting newer text. Each changed file is written
+    /// as one undo step.
     pub fn apply_agp_upgrade(&mut self) -> Result<(), String> {
         if self.agp_plan.is_empty() {
             return Err("Nothing to upgrade.".to_string());
         }
-        let mut groups: Vec<(String, Vec<(usize, String, String)>)> = Vec::new();
-        for edit in &self.agp_plan {
-            let entry = (edit.line, edit.before.clone(), edit.after.clone());
-            match groups.iter_mut().find(|(path, _)| path == &edit.path) {
-                Some((_, edits)) => edits.push(entry),
-                None => groups.push((edit.path.clone(), vec![entry])),
+        let selection: Vec<usize> = self
+            .agp_upgrade_selected
+            .iter()
+            .enumerate()
+            .filter(|(_, chosen)| **chosen)
+            .map(|(index, _)| index)
+            .collect();
+        let plan = crate::agpupgrade::selected_edits(&self.agp_plan, &selection);
+        if plan.is_empty() {
+            return Err("Select at least one edit.".to_string());
+        }
+        let files = self.project_source_files();
+        let applied = crate::agpupgrade::apply_edits(&plan, &files);
+        if applied.is_empty() {
+            return Err("None of the selected edits still match the files.".to_string());
+        }
+        for (path, text) in &applied {
+            self.write_source_text(Path::new(path), text)?;
+        }
+
+        // Re-run the planner on the post-upgrade texts for the resync verdict.
+        let mut updated = files;
+        for (path, text) in &applied {
+            if let Some((_, slot)) = updated.iter_mut().find(|(current, _)| current == path) {
+                *slot = text.clone();
             }
         }
-        let mut changed = 0;
-        for (path, edits) in groups {
-            changed += self.apply_edits_to_file(&path, &edits)?;
-        }
+        let borrowed: Vec<(String, &str)> = updated
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let resync = crate::agpupgrade::resync_state(&borrowed, &crate::agpupgrade::latest_known());
         self.agp_upgrade_open = false;
-        self.banner = Some(Banner::Info(format!(
-            "Upgraded the Android Gradle Plugin in {changed} place(s). Re-sync the project."
-        )));
+        self.banner = Some(Banner::Info(resync));
         Ok(())
     }
 
@@ -15817,6 +15844,77 @@ fun main() {
             library_modules: Vec::new(),
         });
         assert!(studio.sync_dependencies.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn agp_upgrade_applies_only_selected_matching_edits() {
+        let root = scratch("agp-upgrade-selected");
+        let root_file = root.join("build.gradle");
+        fs::write(
+            &root_file,
+            "dependencies {\n    classpath 'com.android.tools.build:gradle:8.2.0'\n}\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("app")).unwrap();
+        let app_file = root.join("app/build.gradle.kts");
+        fs::write(
+            &app_file,
+            "plugins {\n    id(\"com.android.application\") version \"8.2.0\"\n}\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("feature")).unwrap();
+        let feature_file = root.join("feature/build.gradle.kts");
+        fs::write(
+            &feature_file,
+            "plugins {\n    id(\"com.android.library\") version \"8.2.0\"\n}\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_agp_upgrade();
+        assert_eq!(studio.agp_plan.len(), 3, "{:?}", studio.agp_plan);
+        assert!(studio.agp_upgrade_selected.iter().all(|chosen| *chosen));
+
+        // Deselect the feature edit and make the selected app edit stale.
+        let feature_index = studio
+            .agp_plan
+            .iter()
+            .position(|edit| {
+                edit.path
+                    .replace('\\', "/")
+                    .ends_with("feature/build.gradle.kts")
+            })
+            .unwrap();
+        studio.agp_upgrade_selected[feature_index] = false;
+        fs::write(
+            &app_file,
+            "plugins {\n    id(\"com.android.application\") version \"8.3.0\"\n}\n",
+        )
+        .unwrap();
+
+        studio.apply_agp_upgrade().unwrap();
+
+        let upgraded = fs::read_to_string(&root_file).unwrap();
+        assert!(upgraded.contains("8.7.0"), "{upgraded}");
+        let app = fs::read_to_string(&app_file).unwrap();
+        assert!(
+            app.contains("8.3.0"),
+            "stale edit must be skipped: {app}"
+        );
+        let feature = fs::read_to_string(&feature_file).unwrap();
+        assert!(
+            feature.contains("8.2.0"),
+            "deselected edit must stay: {feature}"
+        );
+        match &studio.banner {
+            Some(Banner::Info(message)) => {
+                assert!(message.contains("still outdated"), "{message}");
+                assert!(message.contains("2 AGP declaration"), "{message}");
+            }
+            other => panic!("expected info banner, got {other:?}"),
+        }
 
         let _ = fs::remove_dir_all(&root);
     }
