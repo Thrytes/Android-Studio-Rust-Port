@@ -7559,6 +7559,26 @@ impl Studio {
         Ok(count)
     }
 
+    /// Write whole-file `text` to `path`: buffer when open, disk otherwise.
+    fn write_source_text(&mut self, path: &Path, text: &str) -> Result<(), String> {
+        if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
+            if doc.text == text {
+                return Ok(());
+            }
+            let old = doc.text.clone();
+            let before = doc.caret_state();
+            doc.text = text.to_string();
+            let (caret, anchor) = (doc.caret, doc.anchor);
+            doc.set_caret(caret, anchor);
+            let after = doc.caret_state();
+            doc.record_command(&old, before, after);
+        } else {
+            write_atomically(path, text.as_bytes())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(())
+    }
+
     /// Open the AGP Upgrade Assistant with the current version and plan.
     pub fn open_agp_upgrade(&mut self) {
         let files = self.project_source_files();
@@ -7646,19 +7666,142 @@ impl Studio {
         }
     }
 
-    /// Write the previewed dependency line into the build file.
+    /// Write the previewed dependency line and verify it against the sync.
+    ///
+    /// The edit is written first so the dependency listing sees it. Only a
+    /// listing that resolves the exact coordinate keeps the edit; otherwise
+    /// the original build-file text is written back and the error is shown in
+    /// the banner, so no half-applied edit survives.
     pub fn apply_add_dependency(&mut self) -> Result<(), String> {
         let Some(edit) = self.add_dependency_edit.clone() else {
             return Err("Preview the dependency first.".to_string());
         };
-        let edits = vec![(edit.line, edit.before, edit.after)];
-        let path = edit.path;
-        self.apply_edits_to_file(&path, &edits)?;
-        self.add_dependency_open = false;
-        self.banner = Some(Banner::Info(
-            "Dependency added. Re-sync the project to confirm.".to_string(),
-        ));
-        Ok(())
+        let coordinate = self.add_dependency_coordinate.trim().to_string();
+        let Some(dependency) = crate::adddependency::parse_coordinate(&coordinate) else {
+            return Err("Use group:artifact:version.".to_string());
+        };
+        let module = self
+            .configs
+            .get(self.selected_config)
+            .map(|config| config.module.clone())
+            .unwrap_or_default();
+        if module.is_empty() {
+            return Err("Select a module first.".to_string());
+        }
+        let configuration = self.add_dependency_configuration.clone();
+        let files = self.project_source_files();
+        let Some((_, original)) = files.iter().find(|(path, _)| path == &edit.path) else {
+            return Err(format!("No text for {}.", edit.path));
+        };
+        let Some(inserted) =
+            crate::adddependency::insert(original, &dependency, &configuration)
+        else {
+            return Err(format!(
+                "{} is already a dependency of {module}.",
+                crate::adddependency::display(&dependency)
+            ));
+        };
+
+        // The sync must see the new line, so write it before asking Gradle.
+        self.write_source_text(Path::new(&edit.path), &inserted)?;
+
+        let sync_output = match self.dependency_sync_output(&module) {
+            Ok(output) => output,
+            Err(message) => {
+                self.write_source_text(Path::new(&edit.path), original)?;
+                self.banner = Some(Banner::Error(message.clone()));
+                return Err(message);
+            }
+        };
+
+        match crate::adddependency::apply_and_verify(
+            &files,
+            &module,
+            &dependency,
+            &configuration,
+            &sync_output,
+        ) {
+            Ok(applied) => {
+                self.write_source_text(Path::new(&applied.edit.path), &applied.text)?;
+                self.add_dependency_open = false;
+                self.add_dependency_edit = None;
+                self.banner = Some(Banner::Info(format!(
+                    "Added {}.",
+                    crate::adddependency::display(&dependency)
+                )));
+                Ok(())
+            }
+            Err(error) => {
+                let message = match &error {
+                    crate::adddependency::AddDependencyError::Rejected(message) => {
+                        message.clone()
+                    }
+                    crate::adddependency::AddDependencyError::SyncFailed { message, .. } => {
+                        message.clone()
+                    }
+                };
+                // The edit was already written, so restore the original text.
+                match error.rollback() {
+                    Some(text) => self.write_source_text(Path::new(&edit.path), &text)?,
+                    None => self.write_source_text(Path::new(&edit.path), original)?,
+                }
+                self.banner = Some(Banner::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
+    /// Dependency listing for `module`, running the Gradle sync if needed.
+    ///
+    /// A listing already loaded by the Dependencies window is reused; without
+    /// one the module's `dependencies` task runs synchronously (hidden window)
+    /// because the edit cannot be verified before the sync finishes.
+    fn dependency_sync_output(&mut self, module: &str) -> Result<String, String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let wrapper = if cfg!(windows) {
+            project.join("gradlew.bat")
+        } else {
+            project.join("gradlew")
+        };
+        if !wrapper.is_file() {
+            if !self.dependency_lines.is_empty() {
+                return Ok(self.dependency_lines.join("\n"));
+            }
+            return Err("No Gradle wrapper in this project.".to_string());
+        }
+        let command_line = crate::adddependency::sync_command(module);
+        let task = command_line
+            .strip_prefix("./gradlew")
+            .map(str::trim)
+            .unwrap_or("dependencies");
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd.exe");
+            command.arg("/C").arg(&wrapper);
+            command
+        } else {
+            Command::new(&wrapper)
+        };
+        command.arg(task);
+        if self.gradle_offline {
+            command.arg("--offline");
+        }
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .current_dir(&project)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Could not run the dependency sync: {e}"))?;
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        if !output.status.success() {
+            return Err(format!(
+                "Dependency sync failed: {}",
+                text.lines().last().unwrap_or("unknown error")
+            ));
+        }
+        Ok(text)
     }
 
     /// Locate the APKs for the active variant from AGP output metadata.
@@ -15549,6 +15692,55 @@ fun main() {
         assert!(studio
             .find_source_class_in("com.example.Shared", "release")
             .is_some());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn add_dependency_verifies_the_sync_and_rolls_back_on_failure() {
+        let root = scratch("add-dependency-verified");
+        fs::create_dir_all(root.join("app")).unwrap();
+        let build_file = root.join("app/build.gradle.kts");
+        fs::write(&build_file, "plugins {\n}\n\ndependencies {\n}\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.configs.push(RunConfig {
+            label: "app debug".to_string(),
+            task: ":app:assembleDebug".to_string(),
+            module: ":app".to_string(),
+            variant: "debug".to_string(),
+            module_dir: root.join("app"),
+            application_id: "com.example".to_string(),
+        });
+        studio.add_dependency_coordinate = "com.example:beta:2.0".to_string();
+        studio.add_dependency_configuration = "implementation".to_string();
+        studio.preview_add_dependency().unwrap();
+
+        // The listing resolves the coordinate: the edit stays, once.
+        studio.dependency_lines = vec!["+--- com.example:beta:2.0".to_string()];
+        studio.apply_add_dependency().unwrap();
+        let added = fs::read_to_string(&build_file).unwrap();
+        assert_eq!(added.matches("com.example:beta:2.0").count(), 1, "{added}");
+        assert!(
+            added.contains("implementation(\"com.example:beta:2.0\")"),
+            "{added}"
+        );
+        assert!(studio.add_dependency_edit.is_none());
+
+        // A listing without it restores the original text and reports why.
+        studio.add_dependency_coordinate = "com.example:gamma:3.0".to_string();
+        studio.preview_add_dependency().unwrap();
+        let before = fs::read_to_string(&build_file).unwrap();
+        studio.dependency_lines = vec!["+--- com.example:other:1.0".to_string()];
+        let error = studio.apply_add_dependency().unwrap_err();
+        assert!(error.contains("did not resolve"), "{error}");
+        assert_eq!(fs::read_to_string(&build_file).unwrap(), before);
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("did not resolve"), "{message}")
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
 
         let _ = fs::remove_dir_all(&root);
     }

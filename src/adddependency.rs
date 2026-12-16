@@ -132,11 +132,23 @@ pub fn plan(
 ) -> Option<Edit> {
     // Gradle module paths use ':' while project paths use '/' or '\'.
     let module_path = gradle_module(module).replace(':', "/");
+    let exact_kts = format!("{module_path}/build.gradle.kts");
+    let exact_gradle = format!("{module_path}/build.gradle");
 
+    // The module's own build file wins over a nested subproject's, and a
+    // Kotlin file wins over a Groovy one when both exist.
     let file = files
         .iter()
         .filter(|file| is_build_file(&file.0) && belongs_to_module(&file.0, &module_path))
-        .min_by_key(|file| usize::from(!file.0.ends_with(".kts")))?;
+        .min_by_key(|file| {
+            let path = normalize_path(&file.0);
+            let exact = if module_path.is_empty() {
+                path == "build.gradle.kts" || path == "build.gradle"
+            } else {
+                path == exact_kts || path == exact_gradle
+            };
+            (usize::from(!exact), usize::from(!file.0.ends_with(".kts")))
+        })?;
 
     let text = file.1;
     let placement = placement(text, dependency, configuration)?;
@@ -242,19 +254,7 @@ pub fn apply_with_sync_plan(
         .collect();
 
     let Some(edit) = plan(&borrowed, module, dependency, configuration) else {
-        let path = gradle_module(module).replace(':', "/");
-        let duplicate = files.iter().any(|(file, text)| {
-            is_build_file(file) && belongs_to_module(file, &path) && is_duplicate(text, dependency)
-        });
-        return Err(if duplicate {
-            format!(
-                "{} is already a dependency of {}.",
-                display(dependency),
-                module.trim()
-            )
-        } else {
-            format!("No build file found for module {}.", module.trim())
-        });
+        return Err(plan_error(files, module, dependency));
     };
 
     Ok(vec![
@@ -262,6 +262,136 @@ pub fn apply_with_sync_plan(
         sync_command(module),
         format!("verify {}", display(dependency)),
     ])
+}
+
+/// Message for a plan that produced no edit.
+fn plan_error(files: &[(String, String)], module: &str, dependency: &Dependency) -> String {
+    let path = gradle_module(module).replace(':', "/");
+    let duplicate = files.iter().any(|(file, text)| {
+        is_build_file(file) && belongs_to_module(file, &path) && is_duplicate(text, dependency)
+    });
+    if duplicate {
+        format!(
+            "{} is already a dependency of {}.",
+            display(dependency),
+            module.trim()
+        )
+    } else {
+        format!("No build file found for module {}.", module.trim())
+    }
+}
+
+/// One dependency insertion with both versions of the build file text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    /// The edit that was made.
+    pub edit: Edit,
+    /// Build file text before the edit.
+    pub original: String,
+    /// Build file text after the edit.
+    pub text: String,
+}
+
+impl Applied {
+    /// Build file text before the edit, ready to write back after a failed
+    /// sync.
+    pub fn rollback(&self) -> String {
+        rollback(&self.text, &self.edit.after)
+    }
+}
+
+/// Why adding a dependency did not finish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddDependencyError {
+    /// Nothing was edited: no module build file, or the artifact is already
+    /// declared.
+    Rejected(String),
+    /// The line was inserted but the sync output does not list it.
+    SyncFailed {
+        /// Message naming the module and the coordinate.
+        message: String,
+        /// The insertion that the caller must roll back.
+        applied: Applied,
+    },
+}
+
+impl AddDependencyError {
+    /// Build file text to write back, when an edit was made.
+    pub fn rollback(&self) -> Option<String> {
+        match self {
+            Self::Rejected(_) => None,
+            Self::SyncFailed { applied, .. } => Some(applied.rollback()),
+        }
+    }
+}
+
+/// Insert `dependency` into `module` and confirm `sync_output` resolved it.
+///
+/// `configuration` names the Gradle configuration, normally from
+/// [`configuration`]. The edit is planned for the module's own build file and
+/// the sync listing must contain the exact coordinate (a `FAILED` line does
+/// not count). Nothing is written to disk: on a failed sync the returned error
+/// carries the [`Applied`] edit and [`AddDependencyError::rollback`] yields the
+/// original text.
+pub fn apply_and_verify(
+    files: &[(String, String)],
+    module: &str,
+    dependency: &Dependency,
+    configuration: &str,
+    sync_output: &str,
+) -> Result<Applied, AddDependencyError> {
+    let borrowed: Vec<(String, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_str()))
+        .collect();
+
+    let Some(edit) = plan(&borrowed, module, dependency, configuration) else {
+        return Err(AddDependencyError::Rejected(plan_error(
+            files, module, dependency,
+        )));
+    };
+    let original = files
+        .iter()
+        .find(|(path, _)| path == &edit.path)
+        .map(|(_, text)| text.clone())
+        .ok_or_else(|| AddDependencyError::Rejected(format!("No text for {}.", edit.path)))?;
+    let Some(text) = insert(&original, dependency, configuration) else {
+        return Err(AddDependencyError::Rejected(plan_error(
+            files, module, dependency,
+        )));
+    };
+    let applied = Applied {
+        edit,
+        original,
+        text,
+    };
+    if !verify_resolved(sync_output, dependency) {
+        return Err(AddDependencyError::SyncFailed {
+            message: format!(
+                "Sync did not resolve {} in {}; roll the edit back.",
+                display(dependency),
+                module.trim()
+            ),
+            applied,
+        });
+    }
+    Ok(applied)
+}
+
+/// [`apply_and_verify`] with the configuration chosen from the action scope.
+///
+/// Test scopes win over the variant, as in [`configuration`].
+pub fn apply_for_scope(
+    files: &[(String, String)],
+    module: &str,
+    dependency: &Dependency,
+    variant: Option<&str>,
+    test: bool,
+    android_test: bool,
+    sync_output: &str,
+) -> Result<Applied, AddDependencyError> {
+    let configuration = configuration(variant, test, android_test);
+    apply_and_verify(files, module, dependency, configuration, sync_output)
 }
 
 /// One resolved insertion against a build file.
@@ -878,5 +1008,190 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("No build file"));
+    }
+
+    #[test]
+    fn plan_prefers_the_modules_own_build_file() {
+        let files = vec![
+            (
+                "app/sub/build.gradle.kts".to_string(),
+                "dependencies {\n}\n",
+            ),
+            ("app/build.gradle.kts".to_string(), "dependencies {\n}\n"),
+        ];
+        let edit = plan(
+            &files,
+            ":app",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+        )
+        .unwrap();
+        assert_eq!(edit.path, "app/build.gradle.kts");
+    }
+
+    #[test]
+    fn plan_prefers_the_root_build_file_for_the_root_module() {
+        let files = vec![
+            ("feature/build.gradle.kts".to_string(), "dependencies {\n}\n"),
+            ("build.gradle.kts".to_string(), "dependencies {\n}\n"),
+        ];
+        let edit = plan(
+            &files,
+            "",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+        )
+        .unwrap();
+        assert_eq!(edit.path, "build.gradle.kts");
+    }
+
+    #[test]
+    fn apply_and_verify_updates_the_module_and_confirms_the_sync() {
+        let files = vec![
+            ("lib/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string()),
+            ("app/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string()),
+        ];
+        let output = "+--- com.example:beta:2.0\n";
+        let applied = apply_for_scope(
+            &files,
+            ":app",
+            &dep("com.example", "beta", "2.0"),
+            Some("debug"),
+            false,
+            false,
+            output,
+        )
+        .unwrap();
+
+        assert_eq!(applied.edit.path, "app/build.gradle.kts");
+        assert!(
+            applied
+                .text
+                .contains("debugImplementation(\"com.example:beta:2.0\")"),
+            "{}",
+            applied.text
+        );
+        assert_eq!(applied.rollback(), files[1].1);
+    }
+
+    #[test]
+    fn apply_for_scope_gives_test_scopes_priority() {
+        let files = vec![("app/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string())];
+        let output = "+--- com.example:beta:2.0\n";
+        let applied = apply_for_scope(
+            &files,
+            "app",
+            &dep("com.example", "beta", "2.0"),
+            Some("debug"),
+            true,
+            false,
+            output,
+        )
+        .unwrap();
+        assert!(
+            applied
+                .text
+                .contains("testImplementation(\"com.example:beta:2.0\")"),
+            "{}",
+            applied.text
+        );
+    }
+
+    #[test]
+    fn apply_and_verify_rejects_a_failed_sync_entry() {
+        let files = vec![("app/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string())];
+        let error = apply_and_verify(
+            &files,
+            "app",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+            "+--- com.example:beta:2.0 FAILED\n",
+        )
+        .unwrap_err();
+
+        let AddDependencyError::SyncFailed { message, applied } = error else {
+            panic!("expected a sync failure");
+        };
+        assert!(message.contains("did not resolve"), "{message}");
+        assert_eq!(applied.rollback(), files[0].1);
+    }
+
+    #[test]
+    fn apply_and_verify_rejects_a_different_version() {
+        let files = vec![("app/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string())];
+        let error = apply_and_verify(
+            &files,
+            "app",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+            "+--- com.example:beta:1.9\n",
+        )
+        .unwrap_err();
+        assert!(matches!(error, AddDependencyError::SyncFailed { .. }));
+        assert!(error.rollback().is_some());
+    }
+
+    #[test]
+    fn apply_and_verify_rejects_a_duplicate_without_an_edit() {
+        let files = vec![(
+            "app/build.gradle.kts".to_string(),
+            "dependencies {\n    implementation(\"com.example:beta:1.0\")\n}\n".to_string(),
+        )];
+        let error = apply_and_verify(
+            &files,
+            "app",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+            "",
+        )
+        .unwrap_err();
+        let AddDependencyError::Rejected(message) = &error else {
+            panic!("expected a rejected plan");
+        };
+        assert!(message.contains("already a dependency"), "{message}");
+        assert_eq!(error.rollback(), None);
+    }
+
+    #[test]
+    fn apply_and_verify_needs_a_module_build_file() {
+        let files = vec![(
+            "settings.gradle.kts".to_string(),
+            "include(\":app\")".to_string(),
+        )];
+        let error = apply_and_verify(
+            &files,
+            "app",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+            "",
+        )
+        .unwrap_err();
+        let AddDependencyError::Rejected(message) = &error else {
+            panic!("expected a rejected plan");
+        };
+        assert!(message.contains("No build file"), "{message}");
+    }
+
+    #[test]
+    fn apply_and_verify_keeps_groovy_syntax() {
+        let files = vec![(
+            "app/build.gradle".to_string(),
+            "apply plugin: 'com.android.application'\ndependencies {\n}\n".to_string(),
+        )];
+        let applied = apply_and_verify(
+            &files,
+            "app",
+            &dep("com.example", "beta", "2.0"),
+            "implementation",
+            "+--- com.example:beta:2.0\n",
+        )
+        .unwrap();
+        assert!(
+            applied
+                .text
+                .contains("implementation 'com.example:beta:2.0'"),
+            "{}",
+            applied.text
+        );
     }
 }
