@@ -10302,10 +10302,24 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     let mut close = false;
+    let mut save = false;
+    let project_key = studio
+        .project
+        .as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    let store_id = ui.make_persistent_id(("run-configurations", project_key));
+    // Named configurations live in egui memory so edits survive frames; the
+    // serializer writes them to the project when the user saves.
+    let mut store: crate::runconfigurations::ConfigurationStore = ui
+        .ctx()
+        .data(|data| data.get_temp(store_id))
+        .unwrap_or_else(|| seed_run_configurations(studio));
+    store.selected = store.selected.min(store.configurations.len().saturating_sub(1));
     egui::Window::new("Run Configurations")
         .collapsible(false)
         .resizable(false)
-        .default_width(430.0)
+        .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .open(&mut open)
         .frame(
@@ -10328,6 +10342,7 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .clicked()
                 {
                     studio.select_config(index);
+                    store.selected = index.min(store.configurations.len().saturating_sub(1));
                 }
             }
             ui.add_space(8.0);
@@ -10338,12 +10353,19 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             {
                 studio.use_custom = true;
             }
-            ui.add_enabled(
+            let custom_task = ui.add_enabled(
                 studio.use_custom,
                 egui::TextEdit::singleline(&mut studio.custom_task)
                     .hint_text(":app:assembleDebug")
                     .desired_width(f32::INFINITY),
             );
+            custom_task.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::accesskit::Role::TextInput,
+                    true,
+                    "custom task",
+                )
+            });
             if studio.use_custom {
                 match crate::studio::validate_task(&studio.custom_task) {
                     Ok(()) => {
@@ -10354,16 +10376,217 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                 }
             }
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label(RichText::new("Named configurations").size(11.0).color(MUTED));
+            egui::ScrollArea::vertical()
+                .id_salt("run-configuration-names")
+                .max_height(90.0)
+                .show(ui, |ui| {
+                    for index in 0..store.configurations.len() {
+                        let name = store.configurations[index].name.clone();
+                        if ui.selectable_label(store.selected == index, name).clicked() {
+                            store.selected = index;
+                        }
+                    }
+                });
+            if let Some(config) = store.configurations.get_mut(store.selected) {
+                ui.add_space(4.0);
+                config_field(ui, "Name", &mut config.name);
+                config_field(ui, "Module", &mut config.module);
+                config_field(ui, "Task", &mut config.task);
+                let mut activity = config.activity.clone().unwrap_or_default();
+                if config_field(ui, "Activity", &mut activity).changed() {
+                    config.activity = non_empty(activity);
+                }
+                let mut device = config.device_serial.clone().unwrap_or_default();
+                if config_field(ui, "Device", &mut device).changed() {
+                    config.device_serial = non_empty(device);
+                }
+                let mut deploy = config.deploy_target.clone().unwrap_or_default();
+                if config_field(ui, "Deploy APK", &mut deploy).changed() {
+                    config.deploy_target = non_empty(deploy);
+                }
+                let mut arguments = config.arguments.join("\n");
+                if config_field_lines(ui, "Arguments", &mut arguments).changed() {
+                    config.arguments = config_lines(&arguments);
+                }
+                let mut env = config
+                    .env
+                    .iter()
+                    .map(|(key, value)| format!("{key}={value}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if config_field_lines(ui, "Env", &mut env).changed() {
+                    config.env = env_pairs(&env);
+                }
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut config.debug, "Wait for debugger");
+                    ui.checkbox(&mut config.cold_boot, "Cold boot");
+                });
+                let problems = config.validate();
+                if !problems.is_empty() {
+                    ui.label(RichText::new(problems.join("; ")).size(10.5).color(ERROR));
+                }
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
+                if ui.button("Save configurations").clicked() {
+                    save = true;
+                }
                 if ui.button("Close").clicked() {
                     close = true;
                 }
             });
         });
+    ui.ctx().data_mut(|data| data.insert_temp(store_id, store.clone()));
+    if save {
+        match save_run_configurations(studio, &store) {
+            Ok(message) => studio.banner = Some(Banner::Info(message)),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
     if close || !open {
         studio.edit_configs_open = false;
     }
+}
+
+/// Named configurations for the edit dialog, seeded from Studio's synced list.
+fn seed_run_configurations(studio: &Studio) -> crate::runconfigurations::ConfigurationStore {
+    use crate::runconfigurations::{ConfigurationStore, RunConfiguration};
+
+    let mut configurations: Vec<RunConfiguration> = studio
+        .configs
+        .iter()
+        .map(|config| {
+            let mut run = RunConfiguration::android_app(&config.label, &config.module);
+            run.task = config.task.clone();
+            if !studio.launch_activity_name.is_empty() {
+                run.activity = Some(studio.launch_activity_name.clone());
+            }
+            run.device_serial = studio.selected_device.clone();
+            run
+        })
+        .collect();
+    let mut selected = studio.selected_config;
+    if studio.use_custom {
+        let mut custom = RunConfiguration::android_app("Custom", "");
+        custom.task = studio.custom_task.clone();
+        selected = configurations.len();
+        configurations.push(custom);
+    }
+    ConfigurationStore {
+        selected: selected.min(configurations.len().saturating_sub(1)),
+        configurations,
+    }
+}
+
+/// Write the named configurations and make the selected one drive Run.
+fn save_run_configurations(
+    studio: &mut Studio,
+    store: &crate::runconfigurations::ConfigurationStore,
+) -> Result<String, String> {
+    let project = studio
+        .project
+        .clone()
+        .ok_or_else(|| "Open a project first.".to_string())?;
+    let path = project.join(".idea").join("runConfigurations.json");
+    let json = store.to_json();
+    // The serializer is the contract: never write a document the parser
+    // cannot read back (duplicate names, unroundtrippable env entries).
+    crate::runconfigurations::ConfigurationStore::from_json(&json)
+        .map_err(|error| format!("Run configurations did not round-trip: {error}"))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    std::fs::write(&path, &json).map_err(|error| format!("{}: {error}", path.display()))?;
+
+    if let Some(config) = store.configurations.get(store.selected) {
+        studio.launch_activity_name = config.activity.clone().unwrap_or_default();
+        studio.selected_device = config.device_serial.clone();
+        match studio.configs.iter().position(|current| current.label == config.name) {
+            Some(index) => {
+                studio.selected_config = index;
+                studio.use_custom = false;
+                if let Some(current) = studio.configs.get_mut(index) {
+                    current.task = config.task.clone();
+                    current.module = config.module.clone();
+                }
+            }
+            None => {
+                studio.custom_task = config.task.clone();
+                studio.use_custom = true;
+            }
+        }
+    }
+
+    Ok(format!(
+        "Saved {} run configuration(s) to {}.",
+        store.configurations.len(),
+        path.display()
+    ))
+}
+
+/// One labelled single-line field in the run-configuration editor.
+fn config_field(ui: &mut egui::Ui, label: &str, text: &mut String) -> egui::Response {
+    ui.horizontal(|ui| {
+        let caption = ui.add_sized(
+            [86.0, 20.0],
+            egui::Label::new(RichText::new(label).size(11.0)).truncate(),
+        );
+        ui.add(
+            egui::TextEdit::singleline(text)
+                .id(ui.make_persistent_id(("run-config-field", label)))
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(caption.id)
+    })
+    .inner
+}
+
+/// One labelled multi-line field (arguments, environment).
+fn config_field_lines(ui: &mut egui::Ui, label: &str, text: &mut String) -> egui::Response {
+    ui.horizontal(|ui| {
+        let caption = ui.add_sized(
+            [86.0, 20.0],
+            egui::Label::new(RichText::new(label).size(11.0)).truncate(),
+        );
+        ui.add(
+            egui::TextEdit::multiline(text)
+                .id(ui.make_persistent_id(("run-config-field", label)))
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(caption.id)
+    })
+    .inner
+}
+
+fn non_empty(text: String) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
+    }
+}
+
+fn config_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn env_pairs(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.trim().to_string(), value.to_string()))
+        .filter(|(key, _)| !key.is_empty())
+        .collect()
 }
 
 fn wizard_field(

@@ -1852,3 +1852,70 @@ fn gradle_jdk_dialog_applies_the_selected_installation() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn edit_configurations_persists_named_run_configurations() {
+    let root = project_with("run-configurations", &[("src/Main.kt", "")]);
+    let mut h = harness(&root);
+    h.state_mut().studio.configs = vec![
+        RunConfig {
+            label: "mobile · demoDebug".to_string(),
+            task: ":mobile:assembleDemoDebug".to_string(),
+            module: ":mobile".to_string(),
+            variant: "demoDebug".to_string(),
+            module_dir: PathBuf::from("mobile"),
+            application_id: "com.example.demo".to_string(),
+        },
+        RunConfig {
+            label: "wear · debug".to_string(),
+            task: ":wear:assembleDebug".to_string(),
+            module: ":wear".to_string(),
+            variant: "debug".to_string(),
+            module_dir: PathBuf::from("wear"),
+            application_id: "com.example.wear".to_string(),
+        },
+    ];
+    h.state_mut().studio.selected_config = 1;
+    h.state_mut().studio.launch_activity_name = ".MainActivity".to_string();
+    h.state_mut().studio.selected_device = Some("emulator-5554".to_string());
+    h.state_mut().studio.edit_configs_open = true;
+    h.run();
+
+    // Edit the selected (wear) configuration through the dialog fields.
+    h.get_by_label("Activity")
+        .set_text_value_accesskit("com.example.wear/.WearActivity");
+    h.run();
+    h.get_by_label("Wait for debugger").click();
+    h.run();
+    h.get_by_label("Save configurations").click();
+    h.run();
+
+    let path = root.join(".idea/runConfigurations.json");
+    let json = fs::read_to_string(&path).unwrap();
+    let store = rstudio::runconfigurations::ConfigurationStore::from_json(&json).unwrap();
+    assert_eq!(store.configurations.len(), 2);
+    let wear = &store.configurations[1];
+    assert_eq!(wear.name, "wear · debug");
+    assert_eq!(wear.module, ":wear");
+    assert_eq!(wear.task, ":wear:assembleDebug");
+    assert_eq!(wear.activity.as_deref(), Some("com.example.wear/.WearActivity"));
+    assert_eq!(wear.device_serial.as_deref(), Some("emulator-5554"));
+    assert!(wear.debug);
+    assert!(!wear.cold_boot);
+
+    // The selected configuration drives the existing run fields.
+    assert_eq!(
+        h.state().studio.launch_activity_name,
+        "com.example.wear/.WearActivity"
+    );
+    assert_eq!(h.state().studio.selected_config, 1);
+    assert!(!h.state().studio.use_custom);
+    match &h.state().studio.banner {
+        Some(rstudio::studio::Banner::Info(message)) => {
+            assert!(message.contains("runConfigurations.json"), "{message}");
+        }
+        other => panic!("expected info banner, got {other:?}"),
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
