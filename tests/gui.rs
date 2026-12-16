@@ -1919,3 +1919,45 @@ fn edit_configurations_persists_named_run_configurations() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn design_panel_previews_with_project_theme_and_device_density() {
+    let root = project_with(
+        "layout-preview-config",
+        &[
+            (
+                "app/src/main/res/values/styles.xml",
+                "<resources>\n  <style name=\"AppTheme\">\n    <item name=\"colorPrimary\">#336699</item>\n  </style>\n</resources>\n",
+            ),
+            (
+                "app/src/main/res/layout/activity_main.xml",
+                "<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    android:layout_width=\"match_parent\"\n    android:layout_height=\"match_parent\">\n    <TextView android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\" android:text=\"Hi\" />\n</LinearLayout>\n",
+            ),
+        ],
+    );
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("activity_main.xml").click();
+    h.run();
+    h.state_mut().studio.layout_mode = rstudio::studio::LayoutMode::Design;
+    h.state_mut().studio.preview_theme = "AppTheme".to_string();
+    h.run();
+
+    // The project theme turns on the configured preview: the device's pixel
+    // size and density plus the resolved theme values are named.
+    assert!(
+        h.query_by_label_contains("theme value(s)").is_some(),
+        "configured preview not used"
+    );
+    assert!(h.query_by_label_contains("420 dpi").is_some());
+    assert!(h.query_by_label_contains("1080x2400 px").is_some());
+
+    // No selected theme and no resolvable resources: fall back to the plain
+    // preview, which has no configuration line.
+    h.state_mut().studio.preview_theme = String::new();
+    h.run();
+    assert!(h.query_by_label_contains("theme value(s)").is_none());
+    assert!(h.query_by_label_contains("420 dpi").is_none());
+
+    let _ = fs::remove_dir_all(&root);
+}

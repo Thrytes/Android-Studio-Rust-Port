@@ -9542,7 +9542,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         }
         ui.separator();
         let theme_names = crate::previewtheme::available(&studio.project_themes());
-        egui::ComboBox::from_id_salt("preview-theme")
+        let theme_combo = egui::ComboBox::from_id_salt("preview-theme")
             .selected_text(if studio.preview_theme.is_empty() {
                 "Theme".to_string()
             } else {
@@ -9554,10 +9554,42 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.selectable_value(&mut studio.preview_theme, name.clone(), name);
                 }
             });
+        theme_combo.response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "preview theme")
+        });
         ui.checkbox(&mut studio.preview_night, "Night");
     });
 
-    let root = crate::layout_preview::parse_layout(&text);
+    let profile = crate::previewdevice::find(
+        &crate::previewdevice::profiles(),
+        &studio.preview_device,
+    );
+    let density = profile.as_ref().map(|profile| profile.dpi).unwrap_or(160);
+    let (base_width, base_height) = profile
+        .as_ref()
+        .map(|profile| {
+            let (width, height) = crate::previewdevice::dp(profile);
+            (width as u32, height as u32)
+        })
+        .unwrap_or((360, 640));
+    let (screen_width, screen_height) = crate::previewrotate::device_bounds(
+        base_width,
+        base_height,
+        studio.preview_orientation,
+    );
+    let (pixel_width, pixel_height) = profile
+        .as_ref()
+        .map(|profile| {
+            let (width, height) = crate::previewdevice::bounds(profile);
+            crate::previewrotate::device_bounds(width, height, studio.preview_orientation)
+        })
+        .unwrap_or((screen_width, screen_height));
+    let config = preview_config(studio, &text, pixel_width, pixel_height, density);
+
+    let root = match &config {
+        Some(config) => crate::layout_preview::parse_layout_with(&text, config),
+        None => crate::layout_preview::parse_layout(&text),
+    };
     let mut flat: Vec<(String, usize)> = Vec::new();
     flatten_view(&root, 0, &mut flat);
     let selected = studio.layout_editor.selected_index();
@@ -9583,40 +9615,45 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         });
 
     ui.separator();
-    let profile = crate::previewdevice::find(
-        &crate::previewdevice::profiles(),
-        &studio.preview_device,
-    );
-    let (base_width, base_height) = profile
-        .as_ref()
-        .map(|profile| {
-            let (width, height) = crate::previewdevice::dp(profile);
-            (width as u32, height as u32)
-        })
-        .unwrap_or((360, 640));
-    let (screen_width, screen_height) = crate::previewrotate::device_bounds(
-        base_width,
-        base_height,
-        studio.preview_orientation,
-    );
-    let placed = crate::layout_preview::layout(&root, screen_width, screen_height);
+    let placed = match &config {
+        Some(config) => crate::layout_preview::render(&text, config),
+        None => crate::layout_preview::layout(&root, screen_width, screen_height),
+    };
+    let (draw_width, draw_height) = match &config {
+        Some(config) => (config.width, config.height),
+        None => (screen_width, screen_height),
+    };
     let available = (ui.available_width(), 200.0);
     let scale = crate::zoomfit::fit(
         available,
-        (screen_width as f32, screen_height as f32),
+        (draw_width as f32, draw_height as f32),
         0.05,
         2.0,
     );
     ui.label(
         RichText::new(crate::zoomfit::zoom_to_fit_label(
             available,
-            (screen_width as f32, screen_height as f32),
+            (draw_width as f32, draw_height as f32),
         ))
         .size(9.5)
         .color(MUTED),
     );
+    if let Some(config) = &config {
+        ui.label(
+            RichText::new(format!(
+                "{}x{} px · {} dpi · {} theme value(s) · {} resource(s)",
+                config.width,
+                config.height,
+                config.density,
+                config.theme.len(),
+                config.resources.len()
+            ))
+            .size(9.5)
+            .color(MUTED),
+        );
+    }
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(screen_width as f32 * scale, screen_height as f32 * scale),
+        egui::vec2(draw_width as f32 * scale, draw_height as f32 * scale),
         egui::Sense::hover(),
     );
     let painter = ui.painter();
@@ -9751,6 +9788,95 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
     if let Some(index) = preview_choice {
         studio.select_layout_element(index);
     }
+}
+
+/// Preview configuration from the device size, project theme and resolved
+/// string references in `text`.
+///
+/// `None` when the project supplies neither theme values nor resources, so the
+/// caller keeps the plain, unconfigured preview.
+fn preview_config(
+    studio: &Studio,
+    text: &str,
+    width: u32,
+    height: u32,
+    density: u32,
+) -> Option<crate::layout_preview::PreviewConfig> {
+    let themes = studio.project_themes();
+    let mut theme = theme_values(&themes, &studio.preview_theme);
+    if let Some(background) = studio.preview_background() {
+        if !theme.iter().any(|(key, _)| key == "colorBackground") {
+            theme.push(("colorBackground".to_string(), background));
+        }
+    }
+    let resources = resolved_strings(studio, text);
+    if theme.is_empty() && resources.is_empty() {
+        return None;
+    }
+    let mut config = crate::layout_preview::PreviewConfig::new(width, height, density);
+    config.theme = theme;
+    config.resources = resources;
+    Some(config)
+}
+
+/// Nearest-wins item values along a theme's parent chain.
+fn theme_values(
+    themes: &[crate::previewtheme::Theme],
+    name: &str,
+) -> Vec<(String, String)> {
+    let mut values: Vec<(String, String)> = Vec::new();
+    for theme in crate::previewtheme::chain(themes, name) {
+        for (key, value) in &theme.items {
+            if !values.iter().any(|(existing, _)| existing == key) {
+                values.push((key.clone(), value.clone()));
+            }
+        }
+    }
+    values
+}
+
+/// `(@string/name, value)` for every reference the active variant resolves.
+fn resolved_strings(studio: &Studio, text: &str) -> Vec<(String, String)> {
+    let Some(variant) = studio.active_variant().cloned() else {
+        return Vec::new();
+    };
+    let crate::studio::SyncState::Ready { model, .. } = &studio.sync else {
+        return Vec::new();
+    };
+    string_references(text)
+        .into_iter()
+        .filter_map(|reference| {
+            let name = reference.strip_prefix("@string/")?;
+            match crate::resources::resolve_string(model, &variant, name) {
+                crate::resources::Resolution::Found(declaration) => {
+                    Some((reference, declaration.value))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// `@string/name` references in `text`, deduped in first-use order.
+fn string_references(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("@string/") {
+        let tail = &rest[start + "@string/".len()..];
+        let name: String = tail
+            .chars()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect();
+        rest = &tail[name.len()..];
+        if name.is_empty() {
+            continue;
+        }
+        let reference = format!("@string/{name}");
+        if !out.contains(&reference) {
+            out.push(reference);
+        }
+    }
+    out
 }
 
 /// Read-only hex view for binary files (they never enter the text editor).
@@ -11984,5 +12110,48 @@ mod tests {
         // Six digits have no alpha to preserve; embedded text is not a color.
         assert_eq!(argb_text("#123456", rgb), "#589DF6");
         assert_eq!(argb_text("color = #80123456", rgb), "#589DF6");
+    }
+
+    #[test]
+    fn theme_values_follow_the_parent_chain_nearest_first() {
+        let themes = vec![
+            crate::previewtheme::Theme {
+                name: "App".to_string(),
+                parent: Some("Base".to_string()),
+                items: vec![
+                    ("colorPrimary".to_string(), "#111111".to_string()),
+                    ("textColor".to_string(), "#222222".to_string()),
+                ],
+            },
+            crate::previewtheme::Theme {
+                name: "Base".to_string(),
+                parent: None,
+                items: vec![
+                    ("colorPrimary".to_string(), "#000000".to_string()),
+                    ("colorAccent".to_string(), "#333333".to_string()),
+                ],
+            },
+        ];
+        assert_eq!(
+            theme_values(&themes, "App"),
+            vec![
+                ("colorPrimary".to_string(), "#111111".to_string()),
+                ("textColor".to_string(), "#222222".to_string()),
+                ("colorAccent".to_string(), "#333333".to_string()),
+            ]
+        );
+        assert!(theme_values(&themes, "").is_empty());
+    }
+
+    #[test]
+    fn string_references_are_deduped_in_order() {
+        let text = "<TextView android:text=\"@string/title\" \
+                    android:hint=\"@string/hint\" \
+                    tools:text=\"@string/title\" />";
+        assert_eq!(
+            string_references(text),
+            vec!["@string/title".to_string(), "@string/hint".to_string()]
+        );
+        assert!(string_references("@string/ ").is_empty());
     }
 }
