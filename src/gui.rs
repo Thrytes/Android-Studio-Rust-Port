@@ -9527,6 +9527,11 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
     // Preview configuration: device profile, orientation and fit scale.
+    let system_ui_id = ui.make_persistent_id("layout-preview-system-ui");
+    let mut show_system_ui: bool = ui
+        .ctx()
+        .data(|data| data.get_temp(system_ui_id))
+        .unwrap_or(false);
     ui.horizontal(|ui| {
         let profiles = crate::previewdevice::profiles();
         if ui.small_button("<").clicked() {
@@ -9562,7 +9567,11 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "preview theme")
         });
         ui.checkbox(&mut studio.preview_night, "Night");
+        ui.separator();
+        ui.checkbox(&mut show_system_ui, "System UI");
     });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(system_ui_id, show_system_ui));
 
     let profile = crate::previewdevice::find(
         &crate::previewdevice::profiles(),
@@ -9588,7 +9597,35 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             crate::previewrotate::device_bounds(width, height, studio.preview_orientation)
         })
         .unwrap_or((screen_width, screen_height));
-    let config = preview_config(studio, &text, pixel_width, pixel_height, density);
+    let mut config = preview_config(studio, &text, pixel_width, pixel_height, density);
+    let (draw_width, draw_height) = match &config {
+        Some(_) => (pixel_width, pixel_height),
+        None => (screen_width, screen_height),
+    };
+    // dp -> draw units: a configured preview works in pixels.
+    let unit_scale = draw_width as f32 / screen_width as f32;
+    let orientation = match studio.preview_orientation {
+        crate::previewrotate::Orientation::Portrait => "portrait",
+        crate::previewrotate::Orientation::Landscape => "landscape",
+    };
+    let system_params: Vec<(String, String)> = if show_system_ui {
+        vec![("showSystemUi".to_string(), "true".to_string())]
+    } else {
+        Vec::new()
+    };
+    let (bars, content) = system_ui_layout(
+        (screen_width, screen_height),
+        &system_params,
+        orientation,
+        unit_scale,
+    );
+    if let Some(config) = config.as_mut() {
+        if show_system_ui {
+            // Layout measures the content region, not the bars.
+            config.width = content.width().round() as u32;
+            config.height = content.height().round() as u32;
+        }
+    }
 
     let root = match &config {
         Some(config) => crate::layout_preview::parse_layout_with(&text, config),
@@ -9621,11 +9658,11 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.separator();
     let placed = match &config {
         Some(config) => crate::layout_preview::render(&text, config),
-        None => crate::layout_preview::layout(&root, screen_width, screen_height),
-    };
-    let (draw_width, draw_height) = match &config {
-        Some(config) => (config.width, config.height),
-        None => (screen_width, screen_height),
+        None => crate::layout_preview::layout(
+            &root,
+            content.width().round() as u32,
+            content.height().round() as u32,
+        ),
     };
     let available = (ui.available_width(), 200.0);
     let scale = crate::zoomfit::fit(
@@ -9666,9 +9703,32 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         .and_then(|hex| egui_color(&hex))
         .unwrap_or(Color32::from_rgb(0x1E, 0x1E, 0x1E));
     painter.rect_filled(rect, 3.0, background);
+    for (kind, bar_rect) in &bars {
+        let bar_rect = egui::Rect::from_min_size(
+            rect.min + egui::vec2(bar_rect.min.x * scale, bar_rect.min.y * scale),
+            egui::vec2(bar_rect.width() * scale, bar_rect.height() * scale),
+        );
+        let fill = match kind {
+            crate::previewsystemui::BarKind::Status => Color32::from_rgb(0x20, 0x20, 0x20),
+            crate::previewsystemui::BarKind::Navigation => Color32::from_rgb(0x16, 0x16, 0x16),
+            crate::previewsystemui::BarKind::Cutout => Color32::BLACK,
+        };
+        painter.rect_filled(bar_rect, 0.0, fill);
+        painter.text(
+            bar_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            kind.label(),
+            egui::FontId::monospace(8.0),
+            MUTED,
+        );
+    }
     let mut preview_choice: Option<usize> = None;
     for (index, item) in placed.iter().enumerate() {
-        let min = rect.min + egui::vec2(item.rect.x as f32 * scale, item.rect.y as f32 * scale);
+        let min = rect.min
+            + egui::vec2(
+                (content.min.x + item.rect.x as f32) * scale,
+                (content.min.y + item.rect.y as f32) * scale,
+            );
         let box_rect = egui::Rect::from_min_size(
             min,
             egui::vec2(item.rect.width as f32 * scale, item.rect.height as f32 * scale),
@@ -9792,6 +9852,41 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
     if let Some(index) = preview_choice {
         studio.select_layout_element(index);
     }
+}
+
+/// Bars and content rectangle for a preview, in draw units.
+///
+/// `bounds` is the device screen in dp and `unit_scale` converts dp to the
+/// preview's draw units (1.0 for the plain dp preview, dpi/160 for a pixel
+/// preview). Without `showSystemUi` the bars are empty and the content keeps
+/// the whole screen.
+fn system_ui_layout(
+    bounds: (u32, u32),
+    params: &[(String, String)],
+    orientation: &str,
+    unit_scale: f32,
+) -> (
+    Vec<(crate::previewsystemui::BarKind, egui::Rect)>,
+    egui::Rect,
+) {
+    let bars = crate::previewsystemui::bars(bounds, params, orientation)
+        .into_iter()
+        .map(|bar| {
+            (
+                bar.kind,
+                egui::Rect::from_min_size(
+                    egui::pos2(bar.x * unit_scale, bar.y * unit_scale),
+                    egui::vec2(bar.width * unit_scale, bar.height * unit_scale),
+                ),
+            )
+        })
+        .collect();
+    let (x, y, width, height) = crate::previewsystemui::content_area(bounds, params, orientation);
+    let content = egui::Rect::from_min_size(
+        egui::pos2(x as f32 * unit_scale, y as f32 * unit_scale),
+        egui::vec2(width as f32 * unit_scale, height as f32 * unit_scale),
+    );
+    (bars, content)
 }
 
 /// Preview configuration from the device size, project theme and resolved
@@ -12157,5 +12252,32 @@ mod tests {
             vec!["@string/title".to_string(), "@string/hint".to_string()]
         );
         assert!(string_references("@string/ ").is_empty());
+    }
+
+    #[test]
+    fn system_ui_layout_scales_bars_and_content() {
+        let params = vec![("showSystemUi".to_string(), "true".to_string())];
+
+        // Portrait, plain dp preview: status on top, navigation at the bottom.
+        let (bars, content) = system_ui_layout((1080, 2400), &params, "portrait", 1.0);
+        assert_eq!(bars.len(), 2);
+        assert_eq!(bars[0].0, crate::previewsystemui::BarKind::Status);
+        assert_eq!(bars[0].1.min, egui::pos2(0.0, 0.0));
+        assert_eq!(bars[0].1.size(), egui::vec2(1080.0, 24.0));
+        assert_eq!(bars[1].0, crate::previewsystemui::BarKind::Navigation);
+        assert_eq!(bars[1].1.min, egui::pos2(0.0, 2400.0 - 48.0));
+        assert_eq!(content.min, egui::pos2(0.0, 24.0));
+        assert_eq!(content.size(), egui::vec2(1080.0, 2400.0 - 24.0 - 48.0));
+
+        // A pixel preview (dpi/160) scales every dp value.
+        let (bars, content) = system_ui_layout((1080, 2400), &params, "portrait", 2.0);
+        assert_eq!(bars[1].1.min, egui::pos2(0.0, (2400.0 - 48.0) * 2.0));
+        assert_eq!(content.min, egui::pos2(0.0, 48.0));
+
+        // No request: no bars, content keeps the whole screen.
+        let (bars, content) = system_ui_layout((1080, 2400), &[], "portrait", 1.0);
+        assert!(bars.is_empty());
+        assert_eq!(content.min, egui::pos2(0.0, 0.0));
+        assert_eq!(content.size(), egui::vec2(1080.0, 2400.0));
     }
 }
