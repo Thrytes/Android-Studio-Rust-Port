@@ -2064,6 +2064,9 @@ pub struct Studio {
     pub compose_group: String,
     /// Theme background resolved for the selected preview's theme.
     pub compose_theme_background: Option<String>,
+    /// Full render request (mode, size, night-resolved resources) for the
+    /// selected preview target.
+    pub compose_render_request: Option<crate::composepreview::RenderRequest>,
     /// `key=value` strings resolved for the selected preview's locale.
     pub compose_strings: Vec<String>,
     /// Text layout estimate at the selected preview's font scale.
@@ -2596,6 +2599,7 @@ impl Studio {
             compose_cases: Vec::new(),
             compose_group: String::new(),
             compose_theme_background: None,
+            compose_render_request: None,
             compose_strings: Vec::new(),
             compose_layout: String::new(),
             compose_animations_open: false,
@@ -9013,6 +9017,7 @@ impl Studio {
         self.compose_recompositions = 0;
         self.compose_samples.clear();
         self.compose_cases.clear();
+        self.compose_render_request = None;
         self.compose_preview_open = true;
     }
 
@@ -9084,16 +9089,10 @@ impl Studio {
     /// the first declaration of a name wins.
     fn preview_parameter_providers(&self) -> Vec<crate::previewparams::ParameterProvider> {
         let mut providers: Vec<crate::previewparams::ParameterProvider> = Vec::new();
-        for (path, disk_text) in self.project_source_files() {
+        for (path, text) in self.preview_project_files() {
             if !path.ends_with(".kt") {
                 continue;
             }
-            let text = self
-                .tabs
-                .iter()
-                .find(|doc| doc.path.display().to_string() == path)
-                .map(|doc| doc.text.clone())
-                .unwrap_or(disk_text);
             for provider in crate::previewparams::parse(&text) {
                 if !providers
                     .iter()
@@ -9104,6 +9103,22 @@ impl Studio {
             }
         }
         providers
+    }
+
+    /// Project files with open buffers winning over their disk copies.
+    fn preview_project_files(&self) -> Vec<(String, String)> {
+        self.project_source_files()
+            .into_iter()
+            .map(|(path, disk_text)| {
+                let text = self
+                    .tabs
+                    .iter()
+                    .find(|doc| doc.path.display().to_string() == path)
+                    .map(|doc| doc.text.clone())
+                    .unwrap_or(disk_text);
+                (path, text)
+            })
+            .collect()
     }
 
     /// The live text of a file: an opened buffer wins over the disk copy.
@@ -9124,14 +9139,13 @@ impl Studio {
     /// Select a preview target and load its remembered state and samples.
     pub fn select_compose_target(&mut self, index: usize) {
         let providers = self.preview_parameter_providers();
-        let Some(target) = self.compose_targets.get(index) else {
+        let Some(target) = self.compose_targets.get(index).cloned() else {
             return;
         };
         let path = target.path.clone();
         let line = target.line;
         let function = target.function.clone();
         let params = target.annotation.params.clone();
-        let mode = crate::composepreview::ui_mode(&target.annotation);
         let text = self.compose_target_text(&path);
         let states = crate::composeinteract::remembered_states(&text);
         self.compose_states_initial = crate::composeinteract::reset(&states);
@@ -9154,8 +9168,11 @@ impl Studio {
         self.compose_selected = Some(index);
 
         // The preview's uiMode drives the values-night overlays, so a night
-        // target resolves the dark theme instead of the light one.
-        self.preview_night = mode == "night";
+        // target resolves the dark theme and night strings. The render
+        // request is the single source for that mode.
+        let files = self.preview_project_files();
+        let request = crate::composepreview::render_request(&target, &files);
+        self.preview_night = request.ui_mode == "night";
 
         let theme = params
             .iter()
@@ -9179,6 +9196,27 @@ impl Studio {
                 format!("{key}={value}")
             })
             .collect();
+        // The render request resolves each referenced resource for this
+        // target's mode, so a night target shows the values-night string.
+        for resource in request
+            .resources
+            .iter()
+            .filter(|resource| resource.kind == "string")
+        {
+            let Some(value) = &resource.value else {
+                continue;
+            };
+            let entry = format!("{}={value}", resource.name);
+            match self
+                .compose_strings
+                .iter_mut()
+                .find(|line| line.split('=').next() == Some(resource.name.as_str()))
+            {
+                Some(slot) => *slot = entry,
+                None => self.compose_strings.push(entry),
+            }
+        }
+        self.compose_render_request = Some(request);
 
         // Show how the first text sample wraps at the requested font scale.
         self.compose_layout = match crate::fontscale::sample_text(&text) {
@@ -9497,7 +9535,13 @@ impl Studio {
         let insets = crate::previewsystemui::insets(params, orientation);
         let locale = crate::previewlocale::locale_of(params);
         let content = crate::previewsystemui::content_bounds((width, height), &insets);
-        let mode = crate::composepreview::ui_mode(&target.annotation);
+        // One render request per target: its uiMode is what the night half of
+        // @PreviewLightDark reports, even when the use site says "normal".
+        let request = match &self.compose_render_request {
+            Some(request) if self.compose_selected == Some(index) => request.clone(),
+            _ => crate::composepreview::render_request(target, &self.preview_project_files()),
+        };
+        let mode = request.ui_mode.clone();
         let background = self.compose_theme_background.clone().unwrap_or_else(|| match mode.as_str() {
             "night" => "dark surface (#121212)".to_string(),
             _ => "light surface (#FFFFFF)".to_string(),
@@ -17550,6 +17594,92 @@ fun Home() {
         studio.selected_device = None;
         let error = studio.apply_live_edit().unwrap_err();
         assert!(error.contains("Select a device"), "{error}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn night_preview_target_resolves_night_strings() {
+        let root = scratch("night-preview");
+        let values = root.join("res/values");
+        let night = root.join("res/values-night");
+        fs::create_dir_all(&values).unwrap();
+        fs::create_dir_all(&night).unwrap();
+        fs::write(
+            values.join("strings.xml"),
+            "<resources>\n    <string name=\"greeting\">Day</string>\n</resources>\n",
+        )
+        .unwrap();
+        fs::write(
+            night.join("strings.xml"),
+            "<resources>\n    <string name=\"greeting\">Night</string>\n</resources>\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Home.kt"),
+            "@PreviewLightDark(uiMode = \"normal\")\n@Composable\nfun Home() {\n    Text(R.string.greeting)\n}\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_compose_preview();
+        let light = studio
+            .compose_targets
+            .iter()
+            .position(|target| crate::composepreview::ui_mode(&target.annotation) == "normal")
+            .unwrap();
+        let dark = studio
+            .compose_targets
+            .iter()
+            .position(|target| crate::composepreview::ui_mode(&target.annotation) == "night")
+            .unwrap();
+
+        studio.select_compose_target(light);
+        let request = studio.compose_render_request.clone().unwrap();
+        assert_eq!(request.ui_mode, "normal");
+        let value = request
+            .resources
+            .iter()
+            .find(|resource| resource.kind == "string" && resource.name == "greeting")
+            .unwrap()
+            .value
+            .clone();
+        assert_eq!(value.as_deref(), Some("Day"));
+        assert!(
+            studio.compose_strings.iter().any(|line| line == "greeting=Day"),
+            "{:?}",
+            studio.compose_strings
+        );
+        assert!(studio
+            .compose_config(light)
+            .iter()
+            .any(|line| line == "ui mode: normal"));
+
+        // The dark half is night even though the use site says "normal".
+        studio.select_compose_target(dark);
+        let request = studio.compose_render_request.clone().unwrap();
+        assert_eq!(request.ui_mode, "night");
+        let value = request
+            .resources
+            .iter()
+            .find(|resource| resource.kind == "string" && resource.name == "greeting")
+            .unwrap()
+            .value
+            .clone();
+        assert_eq!(value.as_deref(), Some("Night"));
+        assert!(
+            studio.compose_strings.iter().any(|line| line == "greeting=Night"),
+            "{:?}",
+            studio.compose_strings
+        );
+        let config = studio.compose_config(dark);
+        assert!(config.iter().any(|line| line == "ui mode: night"), "{config:?}");
+        assert!(
+            config
+                .iter()
+                .any(|line| line == "background: dark surface (#121212)"),
+            "{config:?}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -138,8 +138,15 @@ pub fn targets(path: &str, text: &str) -> Vec<PreviewTarget> {
                     annotation,
                 });
                 if light_dark {
-                    dark.params
-                        .push(("uiMode".to_string(), "\"night\"".to_string()));
+                    // The dark half is night whatever the use site says: an
+                    // existing uiMode is replaced, not appended, because
+                    // `param` reads the first entry.
+                    match dark.params.iter_mut().find(|(key, _)| key == "uiMode") {
+                        Some(slot) => slot.1 = "\"night\"".to_string(),
+                        None => dark
+                            .params
+                            .push(("uiMode".to_string(), "\"night\"".to_string())),
+                    }
                     found.push(PreviewTarget {
                         function,
                         path: path.to_string(),
@@ -235,6 +242,105 @@ pub fn can_render(target: &PreviewTarget, project_files: &[(String, String)]) ->
         .all(|(_, state)| matches!(state, StepState::Ready))
 }
 
+/// One `R.kind.name` resource reference used by a preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewResource {
+    /// Resource kind, e.g. `string`, `color` or `dimen`.
+    pub kind: String,
+    /// Resource name without the `R.kind.` prefix.
+    pub name: String,
+    /// Value from the qualifying values file, `None` when none defines it.
+    pub value: Option<String>,
+    /// Path of the file the value came from.
+    pub origin: Option<String>,
+}
+
+/// Resource references used by the preview function, resolved for its mode.
+///
+/// The body of `target.function` is scanned for `R.<kind>.<name>` references
+/// (comments and strings are skipped), then each one is read from the
+/// project's values resources: a night preview prefers `values-night` (and
+/// `values-night-vNN`) and falls back to plain `values`, a normal preview only
+/// accepts non-night files. References keep first-use order; one that no file
+/// defines is returned with `value: None` so the preview can report it instead
+/// of drawing the wrong text.
+pub fn preview_resources(
+    target: &PreviewTarget,
+    project_files: &[(String, String)],
+) -> Vec<PreviewResource> {
+    let night = ui_mode(&target.annotation) == "night";
+    let mut references: Vec<(String, String)> = Vec::new();
+    for (_, text) in project_files {
+        let Some(body) = function_body(text, &target.function) else {
+            continue;
+        };
+        for reference in r_references(body) {
+            if !references.contains(&reference) {
+                references.push(reference);
+            }
+        }
+    }
+    references
+        .into_iter()
+        .map(|(kind, name)| {
+            let resolved = resource_value(&kind, &name, project_files, night);
+            PreviewResource {
+                value: resolved.as_ref().map(|(value, _)| value.clone()),
+                origin: resolved.map(|(_, path)| path),
+                kind,
+                name,
+            }
+        })
+        .collect()
+}
+
+/// Everything a host renderer needs for one preview, without drawing it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderRequest {
+    /// Stable one-line plan from [`render_plan`].
+    pub plan: String,
+    /// Surface width in dp.
+    pub width: u32,
+    /// Surface height in dp.
+    pub height: u32,
+    /// `normal` or `night`.
+    pub ui_mode: String,
+    /// Resources the function references, resolved for `ui_mode`.
+    pub resources: Vec<PreviewResource>,
+    /// `R.kind.name` references no values file defined.
+    pub unresolved: Vec<String>,
+    /// False while any pipeline stage or resource is missing.
+    pub ready: bool,
+}
+
+/// Assemble the render request for `target` from the project files.
+///
+/// This is the largest part of the host pipeline that can be built without a
+/// Kotlin compiler or the Compose runtime: size, mode, plan and resources are
+/// all resolved. `ready` stays false until [`can_render`] is true and every
+/// resource resolved.
+pub fn render_request(
+    target: &PreviewTarget,
+    project_files: &[(String, String)],
+) -> RenderRequest {
+    let (width, height) = device_spec(&target.annotation);
+    let resources = preview_resources(target, project_files);
+    let unresolved: Vec<String> = resources
+        .iter()
+        .filter(|resource| resource.value.is_none())
+        .map(|resource| format!("R.{}.{}", resource.kind, resource.name))
+        .collect();
+    RenderRequest {
+        plan: render_plan(target),
+        width,
+        height,
+        ui_mode: ui_mode(&target.annotation),
+        ready: can_render(target, project_files) && unresolved.is_empty(),
+        resources,
+        unresolved,
+    }
+}
+
 /// One line describing a preview target: function, surface, mode and source.
 ///
 /// The format is stable: `MainScreen (360x640, normal) from app/src/Main.kt:12`.
@@ -257,22 +363,273 @@ fn declares_function(text: &str, function: &str) -> bool {
         .any(|line| function_name(line).as_deref() == Some(function))
 }
 
+/// Source of `function` from its declaration line to its closing brace.
+///
+/// Strings and comments are skipped while matching braces, so a `}` in a
+/// string does not end the body early. An expression-bodied declaration has no
+/// brace and yields its declaration line only.
+fn function_body<'a>(text: &'a str, function: &str) -> Option<&'a str> {
+    let mut offset = 0usize;
+    let mut start = None;
+    for line in text.split_inclusive('\n') {
+        if function_name(line).as_deref() == Some(function) {
+            start = Some(offset);
+            break;
+        }
+        offset += line.len();
+    }
+    let body = &text[start?..];
+
+    let mut depth = 0i32;
+    let mut opened = false;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut line_comment = false;
+    let mut block_comment = false;
+    let mut chars = body.char_indices().peekable();
+    while let Some((index, ch)) = chars.next() {
+        let next = chars.peek().map(|(_, ch)| *ch);
+        if line_comment {
+            if ch == '\n' {
+                line_comment = false;
+            }
+            continue;
+        }
+        if block_comment {
+            if ch == '*' && next == Some('/') {
+                chars.next();
+                block_comment = false;
+            }
+            continue;
+        }
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '/' if next == Some('/') => {
+                chars.next();
+                line_comment = true;
+            }
+            '/' if next == Some('*') => {
+                chars.next();
+                block_comment = true;
+            }
+            '{' => {
+                depth += 1;
+                opened = true;
+            }
+            '}' => {
+                depth -= 1;
+                if opened && depth == 0 {
+                    return Some(&body[..index + ch.len_utf8()]);
+                }
+            }
+            _ => {}
+        }
+    }
+    if opened {
+        Some(body)
+    } else {
+        // Expression body: stop at the end of the declaration line.
+        Some(&body[..body.find('\n').map(|index| index + 1).unwrap_or(body.len())])
+    }
+}
+
+/// Identifier prefix of `text`: Kotlin names are letters, digits and `_`.
+fn take_identifier(text: &str) -> &str {
+    let end = text
+        .find(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .unwrap_or(text.len());
+    &text[..end]
+}
+
+/// `R.<kind>.<name>` references in `source`, de-duplicated, in first-use order.
+fn r_references(source: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut from = 0;
+    while let Some(found) = source[from..].find("R.") {
+        let at = from + found;
+        let boundary = source[..at]
+            .chars()
+            .next_back()
+            .map_or(true, |ch| !(ch.is_alphanumeric() || ch == '_'));
+        let after = &source[at + 2..];
+        let kind = take_identifier(after);
+        let rest = &after[kind.len()..];
+        if boundary && !kind.is_empty() && rest.starts_with('.') {
+            let name = take_identifier(&rest[1..]);
+            if !name.is_empty() && !out.iter().any(|(k, n)| k == kind && n == name) {
+                out.push((kind.to_string(), name.to_string()));
+            }
+        }
+        from = at + 2;
+    }
+    out
+}
+
+/// Resolve one resource for the preview mode: highest qualifier wins.
+fn resource_value(
+    kind: &str,
+    name: &str,
+    files: &[(String, String)],
+    night: bool,
+) -> Option<(String, String)> {
+    let mut best: Option<(usize, String, String)> = None;
+    for (path, text) in files {
+        let Some(priority) = values_priority(path, night) else {
+            continue;
+        };
+        for (entry_kind, entry_name, value) in values_entries(text) {
+            if entry_kind != kind || entry_name != name {
+                continue;
+            }
+            // Later files win a tie, matching Android's last-definition rule.
+            if best.as_ref().map_or(true, |(known, _, _)| priority >= *known) {
+                best = Some((priority, value.clone(), path.clone()));
+            }
+        }
+    }
+    best.map(|(_, value, path)| (value, path))
+}
+
+/// How well a values file fits the preview mode; `None` when it cannot.
+///
+/// Night previews prefer night-qualified directories, normal previews reject
+/// them. Plain `values` beats other qualifiers (`values-v31`, `values-land`)
+/// because the preview picks no API level, orientation or locale.
+fn values_priority(path: &str, night: bool) -> Option<usize> {
+    let normalized = path.replace('\\', "/");
+    let directory = normalized.rsplit_once('/')?.0;
+    let segment = directory.rsplit('/').next()?.to_ascii_lowercase();
+    if !segment.starts_with("values") {
+        return None;
+    }
+    let is_night = mentions_night(&segment);
+    if night {
+        Some(if is_night {
+            2
+        } else if segment == "values" {
+            1
+        } else {
+            0
+        })
+    } else if is_night {
+        None
+    } else if segment == "values" {
+        Some(2)
+    } else {
+        Some(1)
+    }
+}
+
+/// `(kind, name, value)` entries of one values XML file.
+///
+/// Handles `<string name="x">v</string>` and `<item type="string" name="x">v</item>`,
+/// self-closing entries and XML entities. Nested markup inside a value is kept
+/// as written; the preview only needs scalar values.
+fn values_entries(text: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        let after = &rest[start..];
+        if after.starts_with("</") || after.starts_with("<!") || after.starts_with("<?") {
+            let Some(end) = after.find('>') else { break };
+            rest = &after[end + 1..];
+            continue;
+        }
+        let Some(end) = tag_end(after) else { break };
+        let tag = &after[..=end];
+        let element = element_name(tag);
+        let kind = if element == "item" {
+            attr(tag, "type")
+        } else {
+            Some(element)
+        };
+        let (Some(name), Some(kind)) = (attr(tag, "name"), kind) else {
+            rest = &after[end + 1..];
+            continue;
+        };
+        if tag.trim_end().ends_with("/>") {
+            out.push((kind.to_string(), name.to_string(), String::new()));
+            rest = &after[end + 1..];
+            continue;
+        }
+        let close = format!("</{element}>");
+        let Some(offset) = after[end + 1..].find(&close) else {
+            rest = &after[end + 1..];
+            continue;
+        };
+        let content = &after[end + 1..end + 1 + offset];
+        out.push((
+            kind.to_string(),
+            name.to_string(),
+            unescape_xml(content.trim()),
+        ));
+        rest = &after[end + 1 + offset + close.len()..];
+    }
+    out
+}
+
+/// Index of the `>` closing a tag, ignoring `>` inside quoted values.
+fn tag_end(text: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    for (index, ch) in text.char_indices() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some(_) => {}
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '>' => return Some(index),
+                _ => {}
+            },
+        }
+    }
+    None
+}
+
+/// Element name at the start of a tag.
+fn element_name(tag: &str) -> &str {
+    let body = tag.trim_start_matches('<').trim_start();
+    let end = body
+        .find(|ch: char| ch.is_whitespace() || ch == '/' || ch == '>')
+        .unwrap_or(body.len());
+    &body[..end]
+}
+
+/// Value of a double-quoted attribute in a tag.
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let needle = format!("{name}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let rest = &tag[start..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+/// Undo the five predefined XML entities.
+fn unescape_xml(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
 /// The preview surface size in dp.
 ///
-/// `device = "spec:width=411dp,height=891dp"` wins when both dimensions can be
-/// read from it; otherwise `widthDp`/`heightDp` override the (360, 640) phone
-/// default one dimension at a time.
+/// Delegates to [`crate::previewdims::of`] so the preview panel, the annotation
+/// parser and the dimension helpers share one rule: the device spec (or the
+/// `(360, 640)` phone profile) supplies the base size, then explicit
+/// `widthDp`/`heightDp` override it one dimension at a time.
 pub fn device_spec(annotation: &PreviewAnnotation) -> (u32, u32) {
-    if let Some(size) = param(annotation, "device").and_then(spec_size) {
-        return size;
-    }
-    let width = param(annotation, "widthDp")
-        .and_then(parse_dp)
-        .unwrap_or(360);
-    let height = param(annotation, "heightDp")
-        .and_then(parse_dp)
-        .unwrap_or(640);
-    (width, height)
+    crate::previewdims::of(&annotation.params, (360, 640))
 }
 
 /// `"night"` when the annotation asks for night mode, `"normal"` otherwise.
@@ -281,9 +638,19 @@ pub fn device_spec(annotation: &PreviewAnnotation) -> (u32, u32) {
 /// framework constants such as `UI_MODE_NIGHT_YES` select the dark surface.
 pub fn ui_mode(annotation: &PreviewAnnotation) -> String {
     match param(annotation, "uiMode") {
-        Some(value) if unquote(value).to_ascii_lowercase().contains("night") => "night".to_string(),
+        Some(value) if mentions_night(unquote(value)) => "night".to_string(),
         _ => "normal".to_string(),
     }
+}
+
+/// Whether a uiMode value or resource qualifier selects night.
+///
+/// `UI_MODE_NIGHT_YES` and `night` do, while `UI_MODE_NIGHT_NO` and
+/// `notnight` explicitly select the day theme and must not be read as night
+/// just because they contain the word.
+fn mentions_night(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    text.contains("night") && !text.contains("notnight") && !text.contains("night_no")
 }
 
 /// The text inside the annotation parentheses, stopping at the matching `)`.
@@ -432,26 +799,6 @@ fn unquote(value: &str) -> &str {
     value
 }
 
-/// `spec:width=411dp,height=891dp` -> `(411, 891)`.
-fn spec_size(spec: &str) -> Option<(u32, u32)> {
-    let spec = unquote(spec);
-    Some((spec_value(spec, "width=")?, spec_value(spec, "height=")?))
-}
-
-/// The leading integer after `key` in a `k=v,k=v` spec string.
-fn spec_value(spec: &str, key: &str) -> Option<u32> {
-    let rest = spec.split(key).nth(1)?;
-    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
-    digits.parse().ok()
-}
-
-/// Parse a dp parameter, tolerating quotes and a trailing unit.
-fn parse_dp(value: &str) -> Option<u32> {
-    let value = unquote(value);
-    let digits: String = value.chars().take_while(|ch| ch.is_ascii_digit()).collect();
-    digits.parse().ok()
-}
-
 /// The annotation as written, with its parameters reconstructed.
 fn annotation_text(annotation: &PreviewAnnotation) -> String {
     if annotation.params.is_empty() {
@@ -593,6 +940,33 @@ fun NotComposable() {
     }
 
     #[test]
+    fn explicit_width_dp_overrides_only_the_device_width() {
+        let annotation = parse_annotation(
+            r#"@Preview(device = "spec:width=411dp,height=891dp", widthDp = 320)"#,
+        )
+        .unwrap();
+        assert_eq!(device_spec(&annotation), (320, 891));
+    }
+
+    #[test]
+    fn explicit_height_dp_overrides_only_the_device_height() {
+        let annotation = parse_annotation(
+            r#"@Preview(device = "spec:width=411dp,height=891dp", heightDp = 480)"#,
+        )
+        .unwrap();
+        assert_eq!(device_spec(&annotation), (411, 480));
+    }
+
+    #[test]
+    fn full_explicit_pair_wins_over_the_device_size() {
+        let annotation = parse_annotation(
+            r#"@Preview(device = "spec:width=411dp,height=891dp", widthDp = 320, heightDp = 480)"#,
+        )
+        .unwrap();
+        assert_eq!(device_spec(&annotation), (320, 480));
+    }
+
+    #[test]
     fn ui_mode_reads_night_and_normal() {
         let night = parse_annotation(r#"@Preview(uiMode = "night")"#).unwrap();
         assert_eq!(ui_mode(&night), "night");
@@ -712,5 +1086,203 @@ fun NotComposable() {
             summary(&target),
             "MainScreen (320x480, night) from app/src/Main.kt:12"
         );
+    }
+
+    fn preview_target(function: &str, annotation: &str) -> PreviewTarget {
+        PreviewTarget {
+            function: function.to_string(),
+            path: format!("app/src/{function}.kt"),
+            line: 1,
+            annotation: parse_annotation(annotation).unwrap(),
+        }
+    }
+
+    #[test]
+    fn preview_resources_resolve_for_the_preview_ui_mode() {
+        let night = preview_target("MainScreen", r#"@Preview(uiMode = "night")"#);
+        let files = vec![
+            (
+                "app/src/main/res/values/strings.xml".to_string(),
+                r#"<resources><string name="app_name">Day</string><string name="greeting">Hi &amp; bye</string></resources>"#.to_string(),
+            ),
+            (
+                "app/src/main/res/values-night/strings.xml".to_string(),
+                r#"<resources><string name="app_name">Night</string></resources>"#.to_string(),
+            ),
+            (
+                "app/src/Main.kt".to_string(),
+                "@Composable\nfun MainScreen() {\n    Text(stringResource(R.string.app_name))\n    Text(stringResource(R.string.greeting))\n    Text(stringResource(R.string.missing))\n}\n".to_string(),
+            ),
+        ];
+        let resources = preview_resources(&night, &files);
+        assert_eq!(resources.len(), 3);
+        assert_eq!(resources[0].name, "app_name");
+        assert_eq!(resources[0].value.as_deref(), Some("Night"));
+        assert_eq!(
+            resources[0].origin.as_deref(),
+            Some("app/src/main/res/values-night/strings.xml")
+        );
+        // No night override: plain values is the fallback.
+        assert_eq!(resources[1].value.as_deref(), Some("Hi & bye"));
+        // A missing resource is reported, not dropped.
+        assert_eq!(resources[2].value, None);
+        assert_eq!(resources[2].origin, None);
+    }
+
+    #[test]
+    fn preview_resources_use_day_values_and_only_the_target_function() {
+        let day = preview_target("MainScreen", "@Preview");
+        let files = vec![
+            (
+                "res/values/strings.xml".to_string(),
+                r#"<resources><string name="app_name">Day</string><string name="other">Other</string></resources>"#.to_string(),
+            ),
+            (
+                "res/values-night/strings.xml".to_string(),
+                r#"<resources><string name="app_name">Night</string></resources>"#.to_string(),
+            ),
+            (
+                "Main.kt".to_string(),
+                "fun Other() {\n    Text(stringResource(R.string.other))\n}\n\n@Composable\nfun MainScreen() {\n    Text(stringResource(R.string.app_name))\n}\n".to_string(),
+            ),
+        ];
+        let resources = preview_resources(&day, &files);
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].name, "app_name");
+        assert_eq!(resources[0].value.as_deref(), Some("Day"));
+
+        // A `}` inside a string does not end the function body early.
+        let tricky = vec![(
+            "Main.kt".to_string(),
+            "fun MainScreen() {\n    val s = \"}\"\n    Text(stringResource(R.string.app_name))\n}\nfun Later() {\n    Text(stringResource(R.string.other))\n}\n".to_string(),
+        )];
+        let resources = preview_resources(&day, &tricky);
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].name, "app_name");
+    }
+
+    #[test]
+    fn preview_resources_read_item_entries_and_night_qualified_dirs() {
+        let night = preview_target("MainScreen", r#"@Preview(uiMode = "night")"#);
+        let files = vec![
+            (
+                "res/values/colors.xml".to_string(),
+                r#"<resources><item type="color" name="brand">#336699</item></resources>"#.to_string(),
+            ),
+            (
+                "res/values-night-v31/colors.xml".to_string(),
+                r#"<resources><item type="color" name="brand">#000000</item></resources>"#.to_string(),
+            ),
+            (
+                "Main.kt".to_string(),
+                "fun MainScreen() {\n    Text(colorResource(R.color.brand))\n}\n".to_string(),
+            ),
+        ];
+        let resources = preview_resources(&night, &files);
+        assert_eq!(resources[0].value.as_deref(), Some("#000000"));
+        assert_eq!(
+            resources[0].origin.as_deref(),
+            Some("res/values-night-v31/colors.xml")
+        );
+    }
+
+    #[test]
+    fn render_request_bundles_the_resolved_surface_and_stays_not_ready() {
+        let target = preview_target(
+            "MainScreen",
+            r#"@Preview(uiMode = "night", device = "spec:width=411dp,height=891dp")"#,
+        );
+        let files = vec![
+            (
+                "res/values/strings.xml".to_string(),
+                r#"<resources><string name="app_name">Day</string></resources>"#.to_string(),
+            ),
+            (
+                "Main.kt".to_string(),
+                "fun MainScreen() {\n    Text(stringResource(R.string.app_name))\n    Text(stringResource(R.string.missing))\n}\n".to_string(),
+            ),
+        ];
+        let request = render_request(&target, &files);
+        assert_eq!(request.ui_mode, "night");
+        assert_eq!((request.width, request.height), (411, 891));
+        assert!(request.plan.contains("MainScreen"));
+        assert_eq!(request.resources.len(), 2);
+        assert_eq!(request.unresolved, vec!["R.string.missing".to_string()]);
+        // The external Kotlin/Compose host is still missing.
+        assert!(!request.ready);
+    }
+
+    #[test]
+    fn ui_mode_respects_night_no_and_notnight() {
+        for value in ["UI_MODE_NIGHT_YES", "\"night\"", "night_yes"] {
+            let annotation = parse_annotation(&format!("@Preview(uiMode = {value})")).unwrap();
+            assert_eq!(ui_mode(&annotation), "night", "{value}");
+        }
+        for value in ["UI_MODE_NIGHT_NO", "\"notnight\"", "normal"] {
+            let annotation = parse_annotation(&format!("@Preview(uiMode = {value})")).unwrap();
+            assert_eq!(ui_mode(&annotation), "normal", "{value}");
+        }
+    }
+
+    #[test]
+    fn notnight_values_file_is_a_day_resource() {
+        let day = preview_target("MainScreen", "@Preview");
+        let files = vec![
+            (
+                "res/values-notnight/strings.xml".to_string(),
+                r#"<resources><string name="app_name">Dayish</string></resources>"#.to_string(),
+            ),
+            (
+                "Main.kt".to_string(),
+                "fun MainScreen() {\n    Text(stringResource(R.string.app_name))\n}\n".to_string(),
+            ),
+        ];
+        let resources = preview_resources(&day, &files);
+        assert_eq!(resources[0].value.as_deref(), Some("Dayish"));
+    }
+
+    #[test]
+    fn light_dark_halves_resolve_different_themed_resources() {
+        let text = "\
+@PreviewLightDark
+@Composable
+fun Themed() {
+    Text(stringResource(R.string.app_name))
+}
+";
+        let found = targets("Theme.kt", text);
+        assert_eq!(found.len(), 2);
+        let files = vec![
+            (
+                "res/values/strings.xml".to_string(),
+                r#"<resources><string name="app_name">Day</string></resources>"#.to_string(),
+            ),
+            (
+                "res/values-night/strings.xml".to_string(),
+                r#"<resources><string name="app_name">Night</string></resources>"#.to_string(),
+            ),
+            ("Theme.kt".to_string(), text.to_string()),
+        ];
+        let day = render_request(&found[0], &files);
+        let night = render_request(&found[1], &files);
+        assert_eq!(day.ui_mode, "normal");
+        assert_eq!(night.ui_mode, "night");
+        assert_eq!(day.resources[0].value.as_deref(), Some("Day"));
+        assert_eq!(night.resources[0].value.as_deref(), Some("Night"));
+        assert_ne!(day.resources[0].origin, night.resources[0].origin);
+    }
+
+    #[test]
+    fn light_dark_forces_night_on_the_dark_half() {
+        let text = "\
+@PreviewLightDark(uiMode = \"normal\")
+@Composable
+fun Themed() {
+}
+";
+        let found = targets("Theme.kt", text);
+        assert_eq!(found.len(), 2);
+        assert_eq!(ui_mode(&found[0].annotation), "normal");
+        assert_eq!(ui_mode(&found[1].annotation), "night");
     }
 }
