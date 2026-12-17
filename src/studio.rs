@@ -2055,6 +2055,8 @@ pub struct Studio {
     pub compose_selected: Option<usize>,
     pub compose_states: Vec<crate::composeinteract::StateSnapshot>,
     pub compose_states_initial: Vec<crate::composeinteract::StateSnapshot>,
+    /// Recompositions delivered to the live preview composition.
+    pub compose_recompositions: u32,
     pub compose_samples: Vec<String>,
     /// Group filter for the preview list.
     pub compose_group: String,
@@ -2581,6 +2583,7 @@ impl Studio {
             compose_selected: None,
             compose_states: Vec::new(),
             compose_states_initial: Vec::new(),
+            compose_recompositions: 0,
             compose_samples: Vec::new(),
             compose_group: String::new(),
             compose_theme_background: None,
@@ -8985,6 +8988,7 @@ impl Studio {
         self.compose_selected = None;
         self.compose_states.clear();
         self.compose_states_initial.clear();
+        self.compose_recompositions = 0;
         self.compose_samples.clear();
         self.compose_preview_open = true;
     }
@@ -9017,6 +9021,7 @@ impl Studio {
         let states = crate::composeinteract::remembered_states(&text);
         self.compose_states_initial = crate::composeinteract::reset(&states);
         self.compose_states = states;
+        self.compose_recompositions = 0;
         // @PreviewParameter lives next to the function, not in @Preview.
         let around = text
             .lines()
@@ -9093,17 +9098,62 @@ impl Studio {
         table
     }
 
-    /// Toggle one remembered state, like clicking the interactive preview.
-    pub fn toggle_compose_state(&mut self, index: usize) {
-        if let Some(state) = self.compose_states.get(index) {
-            let toggled = crate::composeinteract::toggle(state);
-            self.compose_states[index] = toggled;
+    /// The live composition of the selected Compose preview.
+    pub fn compose_composition(&self) -> crate::composeinteract::Composition {
+        crate::composeinteract::Composition {
+            states: self.compose_states.clone(),
+            recompositions: self.compose_recompositions,
         }
     }
 
-    /// Reset every state to its initial value.
+    /// Store a composition returned by the interaction model.
+    fn store_compose_composition(&mut self, composition: crate::composeinteract::Composition) {
+        self.compose_states = composition.states;
+        self.compose_recompositions = composition.recompositions;
+    }
+
+    /// Deliver a click to one remembered state, like tapping the preview.
+    ///
+    /// Booleans flip and integers count up; text states ignore a click. Only a
+    /// delivered gesture counts as a recomposition.
+    pub fn toggle_compose_state(&mut self, index: usize) {
+        let Some(state) = self.compose_states.get(index).cloned() else {
+            return;
+        };
+        let composition = self.compose_composition();
+        let next = crate::composeinteract::dispatch(
+            &composition,
+            &crate::composeinteract::Gesture::Click(state.name),
+        );
+        self.store_compose_composition(next);
+    }
+
+    /// Write a value into one remembered state (typing, slider, switch).
+    ///
+    /// An equal value delivers nothing, matching Compose's invalidation.
+    pub fn set_compose_state_value(&mut self, index: usize, value: &str) {
+        let Some(state) = self.compose_states.get(index).cloned() else {
+            return;
+        };
+        let composition = self.compose_composition();
+        let next = crate::composeinteract::dispatch(
+            &composition,
+            &crate::composeinteract::Gesture::Set {
+                name: state.name,
+                value: value.to_string(),
+            },
+        );
+        self.store_compose_composition(next);
+    }
+
+    /// Reset every state to its pristine baseline as one recomposition.
     pub fn reset_compose_states(&mut self) {
-        self.compose_states = crate::composeinteract::reset(&self.compose_states_initial);
+        let composition = self.compose_composition();
+        let next = crate::composeinteract::reset_composition(
+            &composition,
+            &self.compose_states_initial,
+        );
+        self.store_compose_composition(next);
     }
 
     /// Open one preview target's source.
@@ -16981,6 +17031,71 @@ Binary XML file line #5: Couldn't resolve resource @string/app_name
         studio.open_render_failure(1).unwrap();
         assert!(studio.doc().unwrap().path.ends_with("strings.xml"));
         assert_eq!(studio.cursor.0, 2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compose_interact_handles_values_gestures_and_reset() {
+        let root = scratch("compose-interact");
+        let source = root.join("Home.kt");
+        fs::write(
+            &source,
+            "\
+@Composable
+fun Home() {
+    var checked by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf(\"\") }
+}
+",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio
+            .compose_targets
+            .push(crate::composepreview::PreviewTarget {
+                function: "Home".to_string(),
+                path: source.display().to_string(),
+                line: 1,
+                annotation: crate::composepreview::PreviewAnnotation {
+                    name: "@Preview".to_string(),
+                    params: Vec::new(),
+                },
+            });
+        studio.select_compose_target(0);
+        assert_eq!(studio.compose_recompositions, 0);
+
+        let index = |studio: &Studio, name: &str| {
+            studio
+                .compose_states
+                .iter()
+                .position(|state| state.name == name)
+                .unwrap()
+        };
+        let query = index(&studio, "query");
+        let checked = index(&studio, "checked");
+
+        // A text value is written once; an equal write is not a recomposition.
+        studio.set_compose_state_value(query, "hello");
+        assert_eq!(studio.compose_states[query].value, "hello");
+        assert_eq!(studio.compose_recompositions, 1);
+        studio.set_compose_state_value(query, "hello");
+        assert_eq!(studio.compose_recompositions, 1);
+
+        // A click toggles the boolean state.
+        studio.toggle_compose_state(checked);
+        assert_eq!(studio.compose_states[checked].value, "true");
+        assert_eq!(studio.compose_recompositions, 2);
+
+        // Reset restores the pristine baseline and counts its recomposition.
+        studio.reset_compose_states();
+        assert_eq!(studio.compose_states, studio.compose_states_initial);
+        assert_eq!(studio.compose_recompositions, 3);
+        assert!(studio
+            .compose_states
+            .iter()
+            .all(|state| state.value == "false" || state.value.is_empty()));
 
         let _ = fs::remove_dir_all(&root);
     }

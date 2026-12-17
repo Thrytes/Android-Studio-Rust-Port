@@ -143,6 +143,46 @@ pub fn apply(composition: &Composition, name: &str, action: &str) -> Composition
     next
 }
 
+/// Deliver a value-setting interaction (typing, a slider move) to `name`.
+///
+/// Unlike [`apply`], the value is written as given, so any state type can be
+/// driven, not only booleans and integers. A recomposition is counted only
+/// when the value actually changes: Compose invalidates on an equal write no
+/// more than it does here, and an unknown name delivers nothing.
+pub fn set_value(composition: &Composition, name: &str, value: &str) -> Composition {
+    let mut next = composition.clone();
+    let Some(state) = next.states.iter_mut().find(|state| state.name == name) else {
+        return next;
+    };
+    if state.value == value {
+        return next;
+    }
+    state.value = value.to_string();
+    next.recompositions = next.recompositions.saturating_add(1);
+    next
+}
+
+/// One interaction delivered to a running composition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    /// A click: booleans flip, integers count up.
+    Click(String),
+    /// Typing or a slider move: the state takes the given value.
+    Set { name: String, value: String },
+}
+
+/// Deliver `gesture` to `composition`.
+///
+/// The general form of [`apply`] and [`set_value`]: a click is `"toggle"` and
+/// a set writes the value. Returns the next composition without mutating the
+/// input.
+pub fn dispatch(composition: &Composition, gesture: &Gesture) -> Composition {
+    match gesture {
+        Gesture::Click(name) => apply(composition, name, "toggle"),
+        Gesture::Set { name, value } => set_value(composition, name, value),
+    }
+}
+
 /// Re-read the remembered states from `text`, as after an edit.
 ///
 /// The source text is authoritative for which states exist and in what order:
@@ -718,5 +758,61 @@ mod tests {
             summary(&composition(Vec::new(), 0)),
             "0 state(s), 0 recomposition(s)"
         );
+    }
+
+    #[test]
+    fn set_value_drives_any_state_type_once_per_change() {
+        let running = composition(vec![snapshot("label", "hi"), snapshot("count", "0")], 1);
+
+        let typed = set_value(&running, "label", "typed");
+        assert_eq!(typed.states[0], snapshot("label", "typed"));
+        assert_eq!(typed.recompositions, 2);
+
+        // Writing the same value again is not an invalidation.
+        let same = set_value(&typed, "label", "typed");
+        assert_eq!(same, typed);
+
+        let counted = set_value(&running, "count", "7");
+        assert_eq!(counted.states[1], snapshot("count", "7"));
+        assert_eq!(counted.recompositions, 2);
+
+        // Unknown names deliver nothing.
+        assert_eq!(set_value(&running, "missing", "x"), running);
+    }
+
+    #[test]
+    fn gestures_run_then_reset_restores_the_preview() {
+        let text = r#"
+            var enabled by remember { mutableStateOf(true) }
+            var count by remember { mutableStateOf(0) }
+            val label = remember { mutableStateOf("hi") }
+        "#;
+        let initial = remembered_states(text);
+        let mut running = composition(reset(&initial), 0);
+
+        running = dispatch(&running, &Gesture::Click("enabled".to_string()));
+        running = dispatch(
+            &running,
+            &Gesture::Set {
+                name: "label".to_string(),
+                value: "typed".to_string(),
+            },
+        );
+        running = dispatch(&running, &Gesture::Click("count".to_string()));
+        assert_eq!(
+            running.states,
+            vec![
+                snapshot("enabled", "false"),
+                snapshot("count", "1"),
+                snapshot("label", "typed"),
+            ]
+        );
+        assert_eq!(running.recompositions, 3);
+
+        let restored = reset_composition(&running, &initial);
+        assert_eq!(restored.states, initial);
+        assert_eq!(restored.recompositions, 4);
+        // The baseline stayed pristine, so a second reset is stable.
+        assert_eq!(reset_composition(&restored, &initial).states, initial);
     }
 }
