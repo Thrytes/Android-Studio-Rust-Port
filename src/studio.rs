@@ -9229,11 +9229,22 @@ impl Studio {
                 };
                 let insets = crate::previewsystemui::insets(&params, orientation);
                 let content = crate::previewsystemui::content_bounds((width, height), &insets);
-                let scale = crate::fontscale::of(&params);
-                let lines =
-                    crate::fontscale::line_count(&sample, content.0 as f32, 14.0, scale);
-                let base = crate::fontscale::line_count(&sample, content.0 as f32, 14.0, 1.0);
-                format!("\"{sample}\": {lines} lines at {scale}x, {base} at 1x")
+                // Bridge the annotation's fontScale to a real wrap estimate:
+                // the preview width in px, the preview font size, and the
+                // target's own parameters.
+                let block = crate::fontscale::preview_block(
+                    &sample,
+                    content.0 as f32,
+                    14.0,
+                    &params,
+                    1.2,
+                );
+                format!(
+                    "\"{sample}\": {} line(s), {:.0}px at {:.1}x",
+                    block.lines.len(),
+                    block.height_px,
+                    crate::fontscale::of(&params)
+                )
             }
             None => String::new(),
         };
@@ -17766,6 +17777,73 @@ fun Home() {
                 .iter()
                 .any(|line| line == "string missing_key = <missing>"),
             "{config:?}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn font_scale_changes_the_estimated_wrapping() {
+        let root = scratch("font-scale");
+        let sample = "The quick brown fox jumps over the lazy dog";
+        fs::write(
+            root.join("Home.kt"),
+            format!(
+                "@Preview(fontScale = 1f)\n@Composable\nfun One() {{\n    Text(\"{sample}\")\n}}\n\n@Preview(fontScale = 2f)\n@Composable\nfun Two() {{\n    Text(\"{sample}\")\n}}\n\n@Preview(fontScale = huge)\n@Composable\nfun Three() {{\n    Text(\"{sample}\")\n}}\n"
+            ),
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_compose_preview();
+        let index = |studio: &Studio, value: &str| {
+            studio
+                .compose_targets
+                .iter()
+                .position(|target| {
+                    target
+                        .annotation
+                        .params
+                        .iter()
+                        .any(|(key, raw)| key == "fontScale" && raw == value)
+                })
+                .unwrap()
+        };
+        let count = |layout: &str| {
+            layout
+                .split(':')
+                .nth(1)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+
+        studio.select_compose_target(index(&studio, "1f"));
+        let normal = studio.compose_layout.clone();
+        studio.select_compose_target(index(&studio, "2f"));
+        let doubled = studio.compose_layout.clone();
+        studio.select_compose_target(index(&studio, "huge"));
+        let malformed = studio.compose_layout.clone();
+
+        assert_eq!(count(&normal), 1, "{normal}");
+        // Twice the font scale on the same width wraps in twice the lines.
+        assert_eq!(count(&doubled), 2, "{doubled}");
+        assert!(doubled.contains("2.0x"), "{doubled}");
+        // A malformed scale behaves like 1.0.
+        assert_eq!(count(&malformed), count(&normal), "{malformed} vs {normal}");
+        assert!(malformed.contains("1.0x"), "{malformed}");
+
+        // Explicit line breaks are hard breaks, not spaces.
+        assert_eq!(
+            crate::fontscale::wrapped_lines("alpha beta gamma", 1000.0, 14.0, 1.0).len(),
+            1
+        );
+        assert_eq!(
+            crate::fontscale::wrapped_lines("alpha\nbeta\ngamma", 1000.0, 14.0, 1.0).len(),
+            3
         );
 
         let _ = fs::remove_dir_all(&root);

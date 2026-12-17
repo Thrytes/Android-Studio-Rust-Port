@@ -103,16 +103,26 @@ pub fn chars_per_line(width_px: f32, font_px: f32, scale: f32) -> usize {
 /// Greedy word wrap of `text` at the scaled font size.
 ///
 /// Words are added while they fit; a word longer than the whole line is kept
-/// whole on its own line, since splitting it would not be readable. Only the
-/// content matters: whitespace runs collapse, so blank lines do not survive.
-/// Empty (or whitespace-only) text yields no lines.
+/// whole on its own line, since splitting it would not be readable. Explicit
+/// line breaks are hard breaks: each paragraph wraps on its own, so a preview
+/// of multi-line text reports the lines it really shows. Blank paragraphs do
+/// not survive because only the content matters. Empty (or whitespace-only)
+/// text yields no lines.
 pub fn wrapped_lines(text: &str, width_px: f32, font_px: f32, scale: f32) -> Vec<String> {
     let capacity = chars_per_line(width_px, font_px, scale);
     let mut lines: Vec<String> = Vec::new();
+    for paragraph in text.split('\n') {
+        wrap_paragraph(paragraph, capacity, &mut lines);
+    }
+    lines
+}
+
+/// Wrap one paragraph into `lines`, appending greedily.
+fn wrap_paragraph(paragraph: &str, capacity: usize, lines: &mut Vec<String>) {
     let mut current = String::new();
     let mut current_len = 0;
 
-    for word in text.split_whitespace() {
+    for word in paragraph.split_whitespace() {
         let len = word.chars().count();
         if current_len == 0 {
             current.push_str(word);
@@ -130,7 +140,6 @@ pub fn wrapped_lines(text: &str, width_px: f32, font_px: f32, scale: f32) -> Vec
     if current_len > 0 {
         lines.push(current);
     }
-    lines
 }
 
 /// Number of wrapped lines.
@@ -171,6 +180,22 @@ pub fn block(
     let lines = wrapped_lines(text, width_px, font_px, scale);
     let height_px = lines.len() as f32 * scaled_sp(font_px, scale) * line_height;
     Block { lines, height_px }
+}
+
+/// Lay out `text` at the scale carried by preview `params`.
+///
+/// The bridge between the annotation parameter and the wrap estimate:
+/// `@Preview(fontScale = 2f)` lays out exactly like
+/// `block(..., 2.0, ...)`, and a missing or malformed parameter behaves like
+/// scale 1.0. Same average-character model as [`block`].
+pub fn preview_block(
+    text: &str,
+    width_px: f32,
+    font_px: f32,
+    params: &[(String, String)],
+    line_height: f32,
+) -> Block {
+    block(text, width_px, font_px, of(params), line_height)
 }
 
 /// First double-quoted literal in source, as a measuring sample.
@@ -327,5 +352,37 @@ mod tests {
         let long = "x".repeat(100);
         let source = format!("\"{long}\"");
         assert_eq!(sample_text(&source).unwrap().chars().count(), 40);
+    }
+
+    #[test]
+    fn explicit_line_breaks_are_kept() {
+        // Both words fit on one line, but the source has a hard break.
+        assert_eq!(
+            wrapped_lines("one\ntwo", 100.0, 16.0, 1.0),
+            vec!["one".to_string(), "two".to_string()]
+        );
+        // Each paragraph still wraps at the scaled capacity.
+        assert_eq!(
+            wrapped_lines("one two\nthree", 50.0, 16.0, 1.0),
+            vec!["one".to_string(), "two".to_string(), "three".to_string()]
+        );
+    }
+
+    #[test]
+    fn preview_block_lays_out_at_the_parameter_scale() {
+        let text = "the quick brown fox jumps over the lazy dog";
+        let normal = preview_block(text, 200.0, 16.0, &[], 1.2);
+        let large = preview_block(text, 200.0, 16.0, &params(&[("fontScale", "2f")]), 1.2);
+        assert!(large.lines.len() > normal.lines.len());
+        assert!(large.height_px > normal.height_px);
+        // Malformed values fall back to 1.0; out-of-range ones use the clamp.
+        assert_eq!(
+            preview_block(text, 200.0, 16.0, &params(&[("fontScale", "garbage")]), 1.2),
+            normal
+        );
+        assert_eq!(
+            preview_block(text, 200.0, 16.0, &params(&[("fontScale", "9f")]), 1.2),
+            block(text, 200.0, 16.0, 3.0, 1.2)
+        );
     }
 }
