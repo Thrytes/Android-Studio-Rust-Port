@@ -67,21 +67,42 @@ pub fn contrast_text(background: (u8, u8, u8)) -> &'static str {
 
 /// The colour actually painted behind the preview.
 ///
-/// An explicit literal `backgroundColor` wins. Otherwise the theme background
-/// shows through only when the annotation asked for a background; with no
-/// visible background there is nothing to paint.
+/// Nothing is painted unless the annotation asked for a background
+/// (`showBackground = true`), matching the Compose preview. Then an explicit
+/// literal `backgroundColor` wins and the theme background shows through
+/// otherwise.
 pub fn effective(
     params: &[(String, String)],
     theme_background: Option<(u8, u8, u8)>,
 ) -> Option<(u8, u8, u8)> {
-    if let Some(color) = of(params).and_then(|value| parse_color(&value)) {
-        return Some(color);
+    effective_with(params, &[], theme_background)
+}
+
+/// [`effective`] with `@color/...` references resolved from `colors`.
+///
+/// `colors` holds `(name, value)` pairs such as the entries of a values XML
+/// file. An unknown reference falls back to the theme background.
+pub fn effective_with(
+    params: &[(String, String)],
+    colors: &[(String, String)],
+    theme_background: Option<(u8, u8, u8)>,
+) -> Option<(u8, u8, u8)> {
+    if !visible(params) {
+        return None;
     }
-    if visible(params) {
-        theme_background
-    } else {
-        None
+    if let Some(value) = of(params) {
+        if let Some(color) = parse_color(&value) {
+            return Some(color);
+        }
+        if let Some(name) = value.strip_prefix("@color/") {
+            if let Some((_, value)) = colors.iter().find(|(color, _)| color == name) {
+                if let Some(color) = parse_color(value) {
+                    return Some(color);
+                }
+            }
+        }
     }
+    theme_background
 }
 
 /// One-line background summary: `background: #FF0000` when a colour is
@@ -248,8 +269,52 @@ mod tests {
 
     #[test]
     fn effective_prefers_the_explicit_colour() {
-        let declared = params(&[("backgroundColor", "\"#FF0000\"")]);
+        let declared = params(&[
+            ("showBackground", "true"),
+            ("backgroundColor", "\"#FF0000\""),
+        ]);
         assert_eq!(effective(&declared, Some((0, 0, 0))), Some((255, 0, 0)));
+    }
+
+    #[test]
+    fn effective_requires_the_background_flag() {
+        // A colour alone paints nothing: the Compose preview background is
+        // off unless showBackground is true.
+        assert_eq!(
+            effective(&params(&[("backgroundColor", "\"#FF0000\"")]), Some((1, 2, 3))),
+            None
+        );
+        assert_eq!(
+            effective(
+                &params(&[
+                    ("showBackground", "true"),
+                    ("backgroundColor", "\"#FF0000\"")
+                ]),
+                Some((1, 2, 3))
+            ),
+            Some((255, 0, 0))
+        );
+    }
+
+    #[test]
+    fn effective_with_resolves_color_references() {
+        let declared = params(&[
+            ("showBackground", "true"),
+            ("backgroundColor", "@color/brand"),
+        ]);
+        let colors = vec![("brand".to_string(), "#336699".to_string())];
+        assert_eq!(
+            effective_with(&declared, &colors, None),
+            Some((0x33, 0x66, 0x99))
+        );
+        // An unknown reference falls back to the theme background.
+        assert_eq!(
+            effective_with(&declared, &[], Some((1, 2, 3))),
+            Some((1, 2, 3))
+        );
+        // The flag still gates a resource reference.
+        let hidden = params(&[("backgroundColor", "@color/brand")]);
+        assert_eq!(effective_with(&hidden, &colors, Some((1, 2, 3))), None);
     }
 
     #[test]

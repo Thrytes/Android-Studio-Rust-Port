@@ -8742,29 +8742,53 @@ impl Studio {
 
     /// Colour table from the project's values files, for theme resolution.
     fn project_colors(&self) -> Vec<(String, String)> {
+        let files: Vec<(String, String)> = self
+            .project_source_files()
+            .into_iter()
+            .filter(|(path, _)| {
+                path.replace('\\', "/").contains("values-night") == self.preview_night
+            })
+            .collect();
+        Self::color_entries(&files)
+    }
+
+    /// Colour table for preview backgrounds: open buffers win over disk.
+    fn preview_color_table(&self) -> Vec<(String, String)> {
+        self.preview_values_files()
+            .iter()
+            .flat_map(|(_, text)| Self::color_text_entries(text))
+            .collect()
+    }
+
+    /// `(name, value)` colour entries in `files`' values XML.
+    fn color_entries(files: &[(String, String)]) -> Vec<(String, String)> {
         let mut colors = Vec::new();
-        for (path, text) in self.project_source_files() {
+        for (path, text) in files {
             let normalized = path.replace('\\', "/");
-            if normalized.contains("values-night") != self.preview_night {
-                continue;
-            }
             if !normalized.ends_with(".xml") || !normalized.contains("/res/values") {
                 continue;
             }
-            for line in text.lines() {
-                let trimmed = line.trim();
-                if !trimmed.starts_with("<color ") {
-                    continue;
-                }
-                let Some(name) = attribute_value(trimmed, "name") else {
-                    continue;
-                };
-                let (Some(start), Some(end)) = (trimmed.find('>'), trimmed.rfind("</color>")) else {
-                    continue;
-                };
-                if start < end {
-                    colors.push((name, trimmed[start + 1..end].trim().to_string()));
-                }
+            colors.extend(Self::color_text_entries(text));
+        }
+        colors
+    }
+
+    /// `(name, value)` colour entries in one values XML text.
+    fn color_text_entries(text: &str) -> Vec<(String, String)> {
+        let mut colors = Vec::new();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !trimmed.starts_with("<color ") {
+                continue;
+            }
+            let Some(name) = attribute_value(trimmed, "name") else {
+                continue;
+            };
+            let (Some(start), Some(end)) = (trimmed.find('>'), trimmed.rfind("</color>")) else {
+                continue;
+            };
+            if start < end {
+                colors.push((name, trimmed[start + 1..end].trim().to_string()));
             }
         }
         colors
@@ -8782,6 +8806,28 @@ impl Studio {
         let themes = self.project_themes();
         let colors = self.project_colors();
         crate::previewtheme::background_color(&themes, &self.preview_theme, &colors)
+    }
+
+    /// Background actually painted for `params`, or `None` when hidden.
+    ///
+    /// Honours `showBackground`, resolves `@color/...` against the project's
+    /// colour table (open buffers win) and falls back to the selected theme's
+    /// background. This is the parameter-aware companion of
+    /// [`Self::preview_background`], whose theme-only API stays unchanged.
+    pub fn preview_painted_background(
+        &self,
+        params: &[(String, String)],
+    ) -> Option<(u8, u8, u8)> {
+        let theme_background = self
+            .compose_theme_background
+            .clone()
+            .or_else(|| self.preview_background())
+            .and_then(|value| crate::previewbackground::parse_color(&value));
+        crate::previewbackground::effective_with(
+            params,
+            &self.preview_color_table(),
+            theme_background,
+        )
     }
 
     /// Open the guidelines dialog for the active layout.
@@ -9572,10 +9618,12 @@ impl Studio {
             _ => crate::composepreview::render_request(target, &self.preview_project_files()),
         };
         let mode = request.ui_mode.clone();
-        let background = self.compose_theme_background.clone().unwrap_or_else(|| match mode.as_str() {
-            "night" => "dark surface (#121212)".to_string(),
-            _ => "light surface (#FFFFFF)".to_string(),
-        });
+        let background = match self.preview_painted_background(params) {
+            Some((red, green, blue)) => {
+                format!("background: #{red:02X}{green:02X}{blue:02X}")
+            }
+            None => "background: hidden".to_string(),
+        };
         let mut lines = vec![
             format!("size: {}", crate::previewdims::label((width, height))),
             format!(
@@ -9585,8 +9633,7 @@ impl Studio {
             ),
             format!("font scale: {}", crate::fontscale::of(params)),
             format!("ui mode: {mode}"),
-            format!("background: {background}"),
-            crate::previewbackground::label(params),
+            background,
             crate::previewsystemui::describe(&insets),
             format!("content: {} x {} dp", content.0, content.1),
         ];
@@ -17256,7 +17303,10 @@ fun main() {
             line: 1,
             annotation: crate::composepreview::PreviewAnnotation {
                 name: "@Preview".to_string(),
-                params: vec![("theme".to_string(), "\"Theme.Two\"".to_string())],
+                params: vec![
+                    ("theme".to_string(), "\"Theme.Two\"".to_string()),
+                    ("showBackground".to_string(), "true".to_string()),
+                ],
             },
         });
         studio.select_compose_target(0);
@@ -17715,10 +17765,9 @@ fun Home() {
         );
         let config = studio.compose_config(dark);
         assert!(config.iter().any(|line| line == "ui mode: night"), "{config:?}");
+        // No showBackground in the annotation: nothing is painted (RS-158).
         assert!(
-            config
-                .iter()
-                .any(|line| line == "background: dark surface (#121212)"),
+            config.iter().any(|line| line == "background: hidden"),
             "{config:?}"
         );
 
@@ -17844,6 +17893,93 @@ fun Home() {
         assert_eq!(
             crate::fontscale::wrapped_lines("alpha\nbeta\ngamma", 1000.0, 14.0, 1.0).len(),
             3
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preview_background_honours_flag_and_resolves_colors() {
+        let root = scratch("preview-background");
+        let values = root.join("res").join("values");
+        fs::create_dir_all(&values).unwrap();
+        let colors_file = values.join("colors.xml");
+        fs::write(
+            &colors_file,
+            "<resources>\n    <color name=\"brand\">#336699</color>\n</resources>\n",
+        )
+        .unwrap();
+        let file = root.join("Home.kt");
+        fs::write(&file, "@Preview\n@Composable\nfun Home() {\n}\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        let params = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect()
+        };
+
+        // Flag off: a declared colour paints nothing.
+        assert_eq!(
+            studio.preview_painted_background(&params(&[
+                ("showBackground", "false"),
+                ("backgroundColor", "\"#FF0000\""),
+            ])),
+            None
+        );
+        // Flag on: @color/brand resolves from the project's values table.
+        assert_eq!(
+            studio.preview_painted_background(&params(&[
+                ("showBackground", "true"),
+                ("backgroundColor", "@color/brand"),
+            ])),
+            Some((0x33, 0x66, 0x99))
+        );
+        // Unknown reference falls back to the theme background.
+        studio.compose_theme_background = Some("#123456".to_string());
+        assert_eq!(
+            studio.preview_painted_background(&params(&[
+                ("showBackground", "true"),
+                ("backgroundColor", "@color/missing"),
+            ])),
+            Some((0x12, 0x34, 0x56))
+        );
+
+        // The config line shows the effective colour for the selected target.
+        studio
+            .compose_targets
+            .push(crate::composepreview::PreviewTarget {
+                function: "Home".to_string(),
+                path: file.display().to_string(),
+                line: 1,
+                annotation: crate::composepreview::PreviewAnnotation {
+                    name: "@Preview".to_string(),
+                    params: params(&[
+                        ("showBackground", "true"),
+                        ("backgroundColor", "@color/brand"),
+                    ]),
+                },
+            });
+        studio.select_compose_target(0);
+        // select_compose_target re-derives the theme background from @Preview.
+        studio.compose_theme_background = None;
+        let config = studio.compose_config(0);
+        assert!(
+            config.iter().any(|line| line == "background: #336699"),
+            "{config:?}"
+        );
+
+        // An open buffer wins over the values file on disk.
+        studio.request_file(&colors_file);
+        studio.doc_mut().unwrap().text =
+            "<resources>\n    <color name=\"brand\">#112233</color>\n</resources>\n".to_string();
+        assert_eq!(
+            studio.preview_painted_background(&params(&[
+                ("showBackground", "true"),
+                ("backgroundColor", "@color/brand"),
+            ])),
+            Some((0x11, 0x22, 0x33))
         );
 
         let _ = fs::remove_dir_all(&root);
