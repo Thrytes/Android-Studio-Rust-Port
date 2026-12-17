@@ -8947,21 +8947,30 @@ impl Studio {
     /// Collect @Preview targets from the project's Kotlin files. Multipreview
     /// annotations expand to one target per configuration.
     pub fn open_compose_preview(&mut self) {
+        let files: Vec<(String, String)> = self
+            .project_source_files()
+            .into_iter()
+            .filter(|(path, _)| path.ends_with(".kt"))
+            .map(|(path, disk_text)| {
+                // An unsaved buffer is the source the user sees: never discover
+                // previews from a stale disk copy.
+                let text = self
+                    .tabs
+                    .iter()
+                    .find(|doc| doc.path.display().to_string() == path)
+                    .map(|doc| doc.text.clone())
+                    .unwrap_or(disk_text);
+                (path, text)
+            })
+            .collect();
+        // Definitions from every project file: an imported multipreview
+        // annotation expands like one declared next to its use.
+        let customs = crate::multipreview::collect_customs(&files);
+        let variants = crate::multipreview::collect_variants(&files);
+
         let mut targets = Vec::new();
-        for (path, disk_text) in self.project_source_files() {
-            if !path.ends_with(".kt") {
-                continue;
-            }
-            // An unsaved buffer is the source the user sees: never discover
-            // previews from a stale disk copy.
-            let text = self
-                .tabs
-                .iter()
-                .find(|doc| doc.path.display().to_string() == path)
-                .map(|doc| doc.text.clone())
-                .unwrap_or(disk_text);
-            let customs = crate::multipreview::custom_annotations(&text);
-            for target in crate::composepreview::targets(&path, &text) {
+        for (path, text) in &files {
+            for target in crate::composepreview::targets(path, text) {
                 let configs = crate::multipreview::expand(
                     &target.annotation.name,
                     &target.annotation.params,
@@ -8983,6 +8992,7 @@ impl Studio {
                     }
                 }
             }
+            targets.extend(Self::custom_preview_targets(path, text, &variants));
         }
         self.compose_targets = targets;
         self.compose_selected = None;
@@ -8991,6 +9001,67 @@ impl Studio {
         self.compose_recompositions = 0;
         self.compose_samples.clear();
         self.compose_preview_open = true;
+    }
+
+    /// Targets for custom multipreview uses, expanded project-wide.
+    ///
+    /// The custom annotation is rewritten to `@Preview` so the existing
+    /// scanner finds the composable it decorates; the real name is then
+    /// expanded against every definition variant, keeping each preview.
+    fn custom_preview_targets(
+        path: &str,
+        text: &str,
+        variants: &[(String, Vec<(String, String)>)],
+    ) -> Vec<crate::composepreview::PreviewTarget> {
+        let names: Vec<&str> = variants.iter().map(|(name, _)| name.as_str()).collect();
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let mut rewritten = String::with_capacity(text.len());
+        let mut custom_by_line: Vec<Option<String>> = Vec::new();
+        for line in text.lines() {
+            let mut replaced = line.to_string();
+            let mut custom = None;
+            let trimmed = line.trim_start();
+            if let Some(rest) = trimmed.strip_prefix('@') {
+                let end = rest
+                    .find(|ch: char| ch == '(' || ch.is_whitespace())
+                    .unwrap_or(rest.len());
+                let name = &rest[..end];
+                if names.contains(&name) {
+                    if let Some(position) = line.find(&format!("@{name}")) {
+                        replaced.replace_range(position..position + name.len() + 1, "@Preview");
+                        custom = Some(name.to_string());
+                    }
+                }
+            }
+            custom_by_line.push(custom);
+            rewritten.push_str(&replaced);
+            rewritten.push('\n');
+        }
+        let mut targets = Vec::new();
+        for target in crate::composepreview::targets(path, &rewritten) {
+            let Some(custom) = custom_by_line
+                .get(target.line.saturating_sub(1))
+                .and_then(|name| name.clone())
+            else {
+                continue;
+            };
+            for config in
+                crate::multipreview::expand(&custom, &target.annotation.params, variants)
+            {
+                targets.push(crate::composepreview::PreviewTarget {
+                    function: target.function.clone(),
+                    path: target.path.clone(),
+                    line: target.line,
+                    annotation: crate::composepreview::PreviewAnnotation {
+                        name: config.name,
+                        params: config.params,
+                    },
+                });
+            }
+        }
+        targets
     }
 
     /// The live text of a file: an opened buffer wins over the disk copy.
@@ -17096,6 +17167,60 @@ fun Home() {
             .compose_states
             .iter()
             .all(|state| state.value == "false" || state.value.is_empty()));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn multi_preview_expands_custom_annotations_across_files() {
+        let root = scratch("multi-preview-project");
+        fs::write(
+            root.join("Home.kt"),
+            "@MyPreviews\n@Composable\nfun Home() {\n}\n",
+        )
+        .unwrap();
+        let definition = root.join("Previews.kt");
+        fs::write(
+            &definition,
+            "@Preview(uiMode = \"normal\")\n@Preview(uiMode = \"night\")\nannotation class MyPreviews\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_compose_preview();
+        let names: Vec<&str> = studio
+            .compose_targets
+            .iter()
+            .map(|target| target.annotation.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["MyPreviews#1", "MyPreviews#2"]);
+        assert!(studio
+            .compose_targets
+            .iter()
+            .all(|target| target.function == "Home"));
+        let modes: Vec<&str> = studio
+            .compose_targets
+            .iter()
+            .map(|target| {
+                target
+                    .annotation
+                    .params
+                    .iter()
+                    .find(|(key, _)| key == "uiMode")
+                    .map(|(_, value)| value.as_str())
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(modes, vec!["\"normal\"", "\"night\""]);
+
+        // A missing definition file expands nothing.
+        fs::remove_file(&definition).unwrap();
+        studio.open_compose_preview();
+        assert!(
+            studio.compose_targets.is_empty(),
+            "{:?}",
+            studio.compose_targets
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

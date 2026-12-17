@@ -122,6 +122,64 @@ pub fn custom_annotations(text: &str) -> Vec<(String, Vec<(String, String)>)> {
     customs
 }
 
+/// Every `@Preview` entry of each custom annotation, kept separate.
+///
+/// [`custom_annotations`] merges the entries into one configuration; a
+/// multipreview annotation is meant to draw several previews, so this form
+/// keeps one entry per `@Preview`. Duplicate `(name, params)` pairs are
+/// dropped. [`expand`] numbers repeated names (`Name#1`, `Name#2`).
+pub fn custom_variants(text: &str) -> Vec<(String, Vec<(String, String)>)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut variants: Vec<(String, Vec<(String, String)>)> = Vec::new();
+
+    for (index, line) in lines.iter().enumerate() {
+        let Some(position) = line.find("annotation class ") else {
+            continue;
+        };
+        let name: String = line[position + "annotation class ".len()..]
+            .trim_start()
+            .chars()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect();
+        if name.is_empty() {
+            continue;
+        }
+
+        let mut entries = preceding_previews(&lines, index);
+        let body = annotation_class_body(&lines, index, position);
+        entries.extend(
+            preview_annotations(&body)
+                .into_iter()
+                .map(|(_, params)| params),
+        );
+        for params in entries {
+            if !variants
+                .iter()
+                .any(|(known, known_params)| *known == name && *known_params == params)
+            {
+                variants.push((name.clone(), params));
+            }
+        }
+    }
+    variants
+}
+
+/// [`custom_variants`] across every file of a project, deduplicated.
+pub fn collect_variants(files: &[(String, String)]) -> Vec<(String, Vec<(String, String)>)> {
+    let mut all: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for (_, text) in files {
+        for (name, params) in custom_variants(text) {
+            if !all
+                .iter()
+                .any(|(known, known_params)| *known == name && *known_params == params)
+            {
+                all.push((name, params));
+            }
+        }
+    }
+    all
+}
+
 /// Expand one annotation to its configurations.
 ///
 /// A custom annotation wins over a predefined one with the same name. Its
@@ -171,20 +229,51 @@ pub fn expand(
 
 /// Expand every `@Preview...` annotation in `text`, in source order.
 ///
-/// Results are deduplicated by `(name, params)` because the same preview is
-/// often repeated across files or inside a custom annotation block.
+/// Custom annotation uses declared in the same text are expanded too. Results
+/// are deduplicated by `(name, params)` because the same preview is often
+/// repeated across files or inside a custom annotation block.
 pub fn expand_all(text: &str) -> Vec<PreviewConfig> {
     let customs = custom_annotations(text);
-    let mut expanded: Vec<PreviewConfig> = Vec::new();
+    let names: Vec<String> = customs.iter().map(|(name, _)| name.clone()).collect();
+    expand_annotations(text, &customs, &names)
+}
 
-    for (name, params) in preview_annotations(text) {
-        for config in expand(&name, &params, &customs) {
+/// Expand every preview annotation across a project's files.
+///
+/// Custom definitions are collected from all files with [`collect_customs`],
+/// so an annotation imported from another file expands like a local one.
+/// Results are deduplicated by `(name, params)` across the whole project.
+pub fn expand_all_across(files: &[(String, String)]) -> Vec<PreviewConfig> {
+    let customs = collect_customs(files);
+    let names: Vec<String> = customs.iter().map(|(name, _)| name.clone()).collect();
+    let mut expanded: Vec<PreviewConfig> = Vec::new();
+    for (_, text) in files {
+        for config in expand_annotations(text, &customs, &names) {
             if !expanded.contains(&config) {
                 expanded.push(config);
             }
         }
     }
+    expanded
+}
 
+/// Expand `@Preview...` plus every annotation named in `names` in one text.
+fn expand_annotations(
+    text: &str,
+    customs: &[(String, Vec<(String, String)>)],
+    names: &[String],
+) -> Vec<PreviewConfig> {
+    let mut expanded: Vec<PreviewConfig> = Vec::new();
+    let annotations = annotations_matching(text, |name| {
+        name.starts_with("Preview") || names.iter().any(|known| known == name)
+    });
+    for (name, params) in annotations {
+        for config in expand(&name, &params, customs) {
+            if !expanded.contains(&config) {
+                expanded.push(config);
+            }
+        }
+    }
     expanded
 }
 
@@ -287,17 +376,34 @@ fn merge_params(
 }
 
 /// Every `@Preview...` annotation in `text` as `(name, params)`.
+fn preview_annotations(text: &str) -> Vec<(String, Vec<(String, String)>)> {
+    annotations_matching(text, |name| name.starts_with("Preview"))
+}
+
+/// Every annotation in `text` whose name `wanted` accepts, as `(name, params)`.
 ///
 /// Lines are joined until the parentheses balance so a wrapped annotation is
-/// still parsed as one unit. The leading `@` is dropped from the name.
-fn preview_annotations(text: &str) -> Vec<(String, Vec<(String, String)>)> {
+/// still parsed as one unit. The leading `@` is dropped from the name. A line
+/// whose annotation name is not wanted is skipped without consuming the lines
+/// below it.
+fn annotations_matching(
+    text: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> Vec<(String, Vec<(String, String)>)> {
     let lines: Vec<&str> = text.lines().collect();
     let mut entries = Vec::new();
     let mut index = 0;
 
     while index < lines.len() {
         let line = lines[index].trim();
-        if !line.starts_with("@Preview") {
+        let Some(rest) = line.strip_prefix('@') else {
+            index += 1;
+            continue;
+        };
+        let name_end = rest
+            .find(|ch: char| ch == '(' || ch.is_whitespace())
+            .unwrap_or(rest.len());
+        if !wanted(&rest[..name_end]) {
             index += 1;
             continue;
         }
@@ -813,5 +919,81 @@ annotation class ThemePreviews
         assert_eq!(configs.len(), 2);
         assert_eq!(summary(&configs), "2 preview configuration(s)");
         assert_eq!(summary(&[]), "0 preview configuration(s)");
+    }
+
+    #[test]
+    fn expand_all_includes_custom_annotation_uses() {
+        let text = "\
+annotation class ThemePreviews {
+    @Preview(uiMode = \"night\")
+}
+@ThemePreviews(fontScale = 2.0)
+@Composable
+fun Screen() {}
+";
+        let all = expand_all(text);
+        assert!(all.iter().any(|config| config.name == "ThemePreviews"
+            && config.params == params(&[("uiMode", "\"night\""), ("fontScale", "2.0")])));
+        // Ordinary annotations are not previews.
+        assert!(!all.iter().any(|config| config.name == "Composable"));
+    }
+
+    #[test]
+    fn expand_all_across_uses_an_imported_definition() {
+        let files = vec![
+            file(
+                "Screen.kt",
+                "@ThemePreviews(fontScale = 2.0)\n@Composable\nfun Screen() {}\n",
+            ),
+            file(
+                "Theme.kt",
+                "annotation class ThemePreviews {\n    @Preview(uiMode = \"night\")\n}\n",
+            ),
+        ];
+        let all = expand_all_across(&files);
+        assert!(all.iter().any(|config| config.name == "ThemePreviews"
+            && config.params == params(&[("uiMode", "\"night\""), ("fontScale", "2.0")])));
+        // The definition file's @Preview expands once, not once per file.
+        assert_eq!(
+            all.iter().filter(|config| config.name == "Preview").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn expand_all_across_dedupes_across_files() {
+        let files = vec![
+            file("A.kt", "@Preview(showBackground = true)\n"),
+            file("B.kt", "@Preview(showBackground = true)\n"),
+        ];
+        assert_eq!(expand_all_across(&files).len(), 1);
+    }
+
+    #[test]
+    fn custom_variants_keep_each_preview() {
+        let text = "\
+annotation class ThemePreviews {
+    @Preview(uiMode = \"normal\")
+    @Preview(uiMode = \"night\")
+}
+";
+        let variants = custom_variants(text);
+        assert_eq!(variants.len(), 2);
+        assert!(variants.iter().all(|(name, _)| name == "ThemePreviews"));
+
+        // expand numbers the repeated name instead of merging the entries.
+        let configs = expand("ThemePreviews", &[], &variants);
+        assert_eq!(configs.len(), 2);
+        assert_eq!(configs[0].name, "ThemePreviews#1");
+        assert_eq!(configs[1].name, "ThemePreviews#2");
+        assert_eq!(configs[0].params, params(&[("uiMode", "\"normal\"")]));
+        assert_eq!(configs[1].params, params(&[("uiMode", "\"night\"")]));
+
+        // The project-wide form deduplicates identical entries.
+        let files = vec![
+            file("Theme.kt", text),
+            file("Copy.kt", text),
+        ];
+        assert_eq!(collect_variants(&files).len(), 2);
     }
 }
