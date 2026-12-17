@@ -221,6 +221,86 @@ pub fn is_running(sessions: &[MirrorSession], serial: &str) -> bool {
     })
 }
 
+/// One input event from the embedded mirror surface.
+///
+/// Coordinates are device pixels, so the caller first maps the pointer from
+/// the painted view with [`map_pointer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MirrorInput {
+    /// Finger down at device pixels.
+    Down { x: u32, y: u32 },
+    /// Finger moved while down.
+    Move { x: u32, y: u32 },
+    /// Finger lifted at device pixels.
+    Up { x: u32, y: u32 },
+    /// Key press by Android key code.
+    Key { code: u32 },
+}
+
+/// Map a pointer position from the painted view to device pixels.
+///
+/// `view` is the painted size of the mirror inside the panel and `device` the
+/// phone's screen size. `None` for an empty view or device. The result is
+/// clamped to the screen, so a drag past the edge cannot produce an
+/// off-screen coordinate.
+pub fn map_pointer(
+    position: (f32, f32),
+    view: (f32, f32),
+    device: (u32, u32),
+) -> Option<(u32, u32)> {
+    if !(view.0 > 0.0) || !(view.1 > 0.0) || device.0 == 0 || device.1 == 0 {
+        return None;
+    }
+    let x = (position.0.max(0.0) / view.0 * device.0 as f32).round() as u32;
+    let y = (position.1.max(0.0) / view.1 * device.1 as f32).round() as u32;
+    Some((
+        x.min(device.0.saturating_sub(1)),
+        y.min(device.1.saturating_sub(1)),
+    ))
+}
+
+/// adb command routing one input event to `serial`.
+///
+/// Touch events use `input motionevent`, which keeps a drag as separate
+/// down/move/up events instead of replaying it as one swipe. `None` when the
+/// serial is blank, since `adb -s` would otherwise target an empty selector.
+pub fn input_command(serial: &str, input: MirrorInput) -> Option<String> {
+    let serial = serial.trim();
+    if serial.is_empty() {
+        return None;
+    }
+    let shell = match input {
+        MirrorInput::Down { x, y } => format!("input motionevent DOWN {x} {y}"),
+        MirrorInput::Move { x, y } => format!("input motionevent MOVE {x} {y}"),
+        MirrorInput::Up { x, y } => format!("input motionevent UP {x} {y}"),
+        MirrorInput::Key { code } => format!("input keyevent {code}"),
+    };
+    Some(format!("adb -s {serial} shell {shell}"))
+}
+
+/// adb command for one finished gesture: a tap when the finger stayed put,
+/// a swipe of `duration_ms` otherwise.
+pub fn gesture_command(
+    serial: &str,
+    from: (u32, u32),
+    to: (u32, u32),
+    duration_ms: u32,
+) -> Option<String> {
+    let serial = serial.trim();
+    if serial.is_empty() {
+        return None;
+    }
+    let shell = if from == to {
+        format!("input tap {} {}", from.0, from.1)
+    } else {
+        format!(
+            "input swipe {} {} {} {} {}",
+            from.0, from.1, to.0, to.1, duration_ms
+        )
+    };
+    Some(format!("adb -s {serial} shell {shell}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,5 +490,71 @@ mod tests {
         assert!(!is_running(&sessions, "offline-3"));
         assert!(!is_running(&sessions, "unknown"));
         assert!(!is_running(&[], "emulator-5554"));
+    }
+
+    #[test]
+    fn pointer_mapping_scales_and_clamps() {
+        // A 540x1200 painted view of a 1080x2400 phone doubles coordinates.
+        assert_eq!(
+            map_pointer((100.0, 200.0), (540.0, 1200.0), (1080, 2400)),
+            Some((200, 400))
+        );
+        // Out-of-view pointers clamp to the last device pixel.
+        assert_eq!(
+            map_pointer((9999.0, 9999.0), (540.0, 1200.0), (1080, 2400)),
+            Some((1079, 2399))
+        );
+        assert_eq!(
+            map_pointer((-5.0, -5.0), (540.0, 1200.0), (1080, 2400)),
+            Some((0, 0))
+        );
+        // Degenerate surfaces have nothing to map.
+        assert_eq!(map_pointer((1.0, 1.0), (0.0, 100.0), (1080, 2400)), None);
+        assert_eq!(map_pointer((1.0, 1.0), (100.0, 100.0), (0, 0)), None);
+    }
+
+    #[test]
+    fn input_commands_route_to_the_serial() {
+        assert_eq!(
+            input_command("emulator-5554", MirrorInput::Down { x: 10, y: 20 }).as_deref(),
+            Some("adb -s emulator-5554 shell input motionevent DOWN 10 20")
+        );
+        assert_eq!(
+            input_command("emulator-5554", MirrorInput::Move { x: 11, y: 21 }).as_deref(),
+            Some("adb -s emulator-5554 shell input motionevent MOVE 11 21")
+        );
+        assert_eq!(
+            input_command("emulator-5554", MirrorInput::Up { x: 12, y: 22 }).as_deref(),
+            Some("adb -s emulator-5554 shell input motionevent UP 12 22")
+        );
+        // 4 is KEYCODE_BACK.
+        assert_eq!(
+            input_command("R58M1234", MirrorInput::Key { code: 4 }).as_deref(),
+            Some("adb -s R58M1234 shell input keyevent 4")
+        );
+        assert_eq!(input_command("  ", MirrorInput::Key { code: 4 }), None);
+    }
+
+    #[test]
+    fn gestures_collapse_to_tap_or_swipe() {
+        assert_eq!(
+            gesture_command("serial-1", (5, 6), (5, 6), 100).as_deref(),
+            Some("adb -s serial-1 shell input tap 5 6")
+        );
+        assert_eq!(
+            gesture_command("serial-1", (5, 6), (50, 60), 250).as_deref(),
+            Some("adb -s serial-1 shell input swipe 5 6 50 60 250")
+        );
+        assert_eq!(gesture_command("", (0, 0), (1, 1), 10), None);
+    }
+
+    #[test]
+    fn a_painted_pointer_routes_end_to_end() {
+        let (x, y) = map_pointer((360.0, 800.0), (720.0, 1600.0), (1080, 2400)).unwrap();
+        assert_eq!((x, y), (540, 1200));
+        assert_eq!(
+            input_command("emulator-5554", MirrorInput::Down { x, y }).as_deref(),
+            Some("adb -s emulator-5554 shell input motionevent DOWN 540 1200")
+        );
     }
 }

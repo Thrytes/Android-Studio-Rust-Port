@@ -1809,6 +1809,14 @@ pub enum LspRefresh {
     Restart(crate::kotlin_lsp::AnalysisConfig),
 }
 
+/// Pointer phase forwarded from the embedded mirror surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MirrorPointerPhase {
+    Down,
+    Move,
+    Up,
+}
+
 pub struct Studio {
     pub project: Option<PathBuf>,
     /// Projects opened before, most recent first (Welcome screen).
@@ -2415,6 +2423,12 @@ pub struct Studio {
     pub mirror_stream: Option<crate::device_stream::MirrorStream>,
     pub mirror_frame: Option<crate::video_decode::VideoFrame>,
     pub mirror_generation: u64,
+    /// Painted mirror size in pixels and the device screen it shows.
+    pub mirror_view: (f32, f32),
+    pub mirror_device: (u32, u32),
+    /// Start of the current drag, for the swipe sent on release.
+    mirror_drag_from: Option<(u32, u32)>,
+    mirror_drag_started: Option<std::time::Instant>,
     /// Running APK share server and what it is serving.
     share_server: Option<crate::apkshare::ShareServer>,
     pub share_info: Option<ShareInfo>,
@@ -2870,6 +2884,10 @@ impl Studio {
             mirror_stream: None,
             mirror_frame: None,
             mirror_generation: 0,
+            mirror_view: (0.0, 0.0),
+            mirror_device: (0, 0),
+            mirror_drag_from: None,
+            mirror_drag_started: None,
             share_server: None,
             share_info: None,
             avd_wizard_open: false,
@@ -11607,6 +11625,79 @@ impl Studio {
         self.mirror_frame = None;
     }
 
+    /// Forward one pointer event from the embedded mirror to the selected
+    /// serial.
+    ///
+    /// `position` is in painted-view pixels and is mapped through
+    /// [`crate::mirror::map_pointer`] with the stored view/device rects.
+    /// Down/Move send motion events; Up sends one tap or swipe for the drag.
+    /// Nothing is sent to a device that is not selected.
+    pub fn forward_mirror_input(
+        &mut self,
+        position: (f32, f32),
+        phase: MirrorPointerPhase,
+    ) -> Result<(), String> {
+        let command = self
+            .mirror_command(position, phase)
+            .ok_or_else(|| "No mirror geometry or serial to forward to.".to_string())?;
+        self.run_mirror_command(&command)
+    }
+
+    /// adb command for one mirror pointer event, without running it.
+    pub fn mirror_command(
+        &mut self,
+        position: (f32, f32),
+        phase: MirrorPointerPhase,
+    ) -> Option<String> {
+        let serial = self.selected_device.clone()?;
+        let (x, y) =
+            crate::mirror::map_pointer(position, self.mirror_view, self.mirror_device)?;
+        match phase {
+            MirrorPointerPhase::Down => {
+                self.mirror_drag_from = Some((x, y));
+                self.mirror_drag_started = Some(std::time::Instant::now());
+                crate::mirror::input_command(&serial, crate::mirror::MirrorInput::Down { x, y })
+            }
+            MirrorPointerPhase::Move => {
+                crate::mirror::input_command(&serial, crate::mirror::MirrorInput::Move { x, y })
+            }
+            MirrorPointerPhase::Up => {
+                let from = self.mirror_drag_from.take().unwrap_or((x, y));
+                let duration = self
+                    .mirror_drag_started
+                    .take()
+                    .map(|started| started.elapsed().as_millis() as u32)
+                    .unwrap_or(0);
+                crate::mirror::gesture_command(&serial, from, (x, y), duration)
+            }
+        }
+    }
+
+    /// Run one `adb -s <selected serial> ...` input command hidden.
+    fn run_mirror_command(&mut self, command: &str) -> Result<(), String> {
+        let adb = self
+            .sdk_location
+            .as_ref()
+            .and_then(|sdk| sdk.adb.clone())
+            .unwrap_or_else(|| PathBuf::from("adb"));
+        let args = command.strip_prefix("adb ").unwrap_or(command);
+        let mut process = Command::new(&adb);
+        process
+            .args(args.split_whitespace())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        crate::processext::hide_window(&mut process);
+        let status = process
+            .status()
+            .map_err(|error| format!("Could not run adb: {error}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("adb input failed ({status})"))
+        }
+    }
+
     /// Discover wireless debugging services through adb mDNS and prefill the
     /// pairing dialog when a pairing service is found.
     pub fn discover_wireless(&mut self) -> Result<(), String> {
@@ -18185,6 +18276,53 @@ fun Home() {
         let args = fs::read_to_string(&args_file).unwrap();
         assert!(args.contains("--install"), "{args}");
         assert!(args.contains("platforms;android-34"), "{args}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mirror_input_maps_click_and_drag_to_the_selected_serial() {
+        let root = scratch("mirror-input");
+        let mut studio = studio_for(&root);
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.mirror_view = (200.0, 400.0);
+        studio.mirror_device = (1080, 1920);
+
+        // A click inside the view maps 1:2 onto the device screen.
+        assert_eq!(
+            studio.mirror_command((100.0, 200.0), MirrorPointerPhase::Down).as_deref(),
+            Some("adb -s emulator-5554 shell input motionevent DOWN 540 960")
+        );
+        // Releasing at the same point is a tap, not a swipe.
+        assert_eq!(
+            studio.mirror_command((100.0, 200.0), MirrorPointerPhase::Up).as_deref(),
+            Some("adb -s emulator-5554 shell input tap 540 960")
+        );
+
+        // A degenerate view has nothing to map.
+        studio.mirror_view = (0.0, 0.0);
+        assert_eq!(
+            studio.mirror_command((10.0, 10.0), MirrorPointerPhase::Down),
+            None
+        );
+        studio.mirror_view = (200.0, 400.0);
+
+        // A finished drag becomes one swipe from the down point to the up point.
+        studio.mirror_command((10.0, 10.0), MirrorPointerPhase::Down);
+        let swipe = studio
+            .mirror_command((100.0, 200.0), MirrorPointerPhase::Up)
+            .unwrap();
+        assert!(
+            swipe.starts_with("adb -s emulator-5554 shell input swipe 54 48 540 960 "),
+            "{swipe}"
+        );
+
+        // Without a selected serial nothing is built, so nothing can be sent.
+        studio.selected_device = None;
+        let error = studio
+            .forward_mirror_input((100.0, 200.0), MirrorPointerPhase::Down)
+            .unwrap_err();
+        assert!(error.contains("serial"), "{error}");
 
         let _ = fs::remove_dir_all(&root);
     }
