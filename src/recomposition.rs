@@ -247,6 +247,72 @@ pub fn ordered(attribution: &Attribution) -> Vec<&Recomposition> {
         .collect()
 }
 
+/// One live-tree node with the counters attributed to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeRow {
+    /// Tree node, in pre-order.
+    pub node: TreeNode,
+    /// Counters for this node, or `None` when the log never mentioned it.
+    pub counters: Option<Recomposition>,
+}
+
+impl TreeRow {
+    /// Times this node actually recomposed.
+    pub fn recompositions(&self) -> u32 {
+        self.counters
+            .as_ref()
+            .map_or(0, |counters| counters.recompositions)
+    }
+
+    /// Times this node was skipped.
+    pub fn skips(&self) -> u32 {
+        self.counters.as_ref().map_or(0, |counters| counters.skips)
+    }
+
+    /// True when the node was skipped at least once.
+    pub fn skipped(&self) -> bool {
+        self.skips() > 0
+    }
+
+    /// Indented `name (n recomposed, m skipped)` line, or `no counters`.
+    pub fn label(&self) -> String {
+        let indent = "  ".repeat(self.node.depth);
+        match &self.counters {
+            Some(counters) => format!(
+                "{indent}{} ({} recomposed, {} skipped)",
+                self.node.name, counters.recompositions, counters.skips
+            ),
+            None => format!("{indent}{} (no counters)", self.node.name),
+        }
+    }
+}
+
+/// Attach counters to every node of `tree`, preserving tree order.
+///
+/// Matching is the same as [`attribute`]: exact name or an instance suffix,
+/// each node once. Nodes without a counter stay in the result with `None`, and
+/// counters outside the tree are dropped here (they remain available through
+/// [`attribute`]).
+pub fn annotate(tree: &[TreeNode], counters: &[Recomposition]) -> Vec<TreeRow> {
+    let attribution = attribute(counters, tree);
+    let mut by_index: Vec<Option<Recomposition>> = vec![None; tree.len()];
+    for (index, counter) in attribution.attributed {
+        if let Some(slot) = by_index.get_mut(index) {
+            *slot = Some(counter);
+        }
+    }
+    tree.iter()
+        .cloned()
+        .zip(by_index)
+        .map(|(node, counters)| TreeRow { node, counters })
+        .collect()
+}
+
+/// [`annotate`] over the source-derived tree from [`source_tree`].
+pub fn source_rows(source: &str, counters: &[Recomposition]) -> Vec<TreeRow> {
+    annotate(&source_tree(source), counters)
+}
+
 /// One-line tree coverage: `3/5 tree nodes attributed, 1 counter outside`.
 pub fn coverage(attribution: &Attribution) -> String {
     let total = attribution.attributed.len() + attribution.missing.len();
@@ -494,5 +560,61 @@ mod tests {
         assert_eq!(coverage(&attribution), "1/2 tree nodes attributed, 2 counters outside");
         let empty = attribute(&[], &tree);
         assert_eq!(coverage(&empty), "0/2 tree nodes attributed, 0 counters outside");
+    }
+
+    #[test]
+    fn annotate_attaches_counters_to_tree_rows() {
+        let tree = source_tree("fun App() {\n  Column {\n    Text()\n  }\n}");
+        let counters = vec![item("Text", 2, 1), item("App", 1, 0)];
+        let rows = annotate(&tree, &counters);
+
+        let names: Vec<&str> = rows.iter().map(|row| row.node.name.as_str()).collect();
+        assert_eq!(names, vec!["App", "Column", "Text"]);
+        assert_eq!(rows[0].recompositions(), 1);
+        assert_eq!(rows[1].counters, None);
+        assert_eq!(rows[2].skips(), 1);
+        assert!(rows[2].skipped());
+        assert!(!rows[0].skipped());
+        assert!(rows[1].label().contains("no counters"));
+    }
+
+    #[test]
+    fn source_rows_follow_the_tree_order_and_labels() {
+        let rows = source_rows("fun A() {\n  B()\n}", &[item("B", 1, 0), item("A", 1, 0)]);
+        let labels: Vec<String> = rows.iter().map(|row| row.label()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "A (1 recomposed, 0 skipped)",
+                "  B (1 recomposed, 0 skipped)"
+            ]
+        );
+    }
+
+    #[test]
+    fn annotate_uses_each_node_once_for_repeated_names() {
+        let tree = vec![
+            TreeNode {
+                name: "Row".to_string(),
+                depth: 0,
+            },
+            TreeNode {
+                name: "Row".to_string(),
+                depth: 1,
+            },
+        ];
+        let rows = annotate(&tree, &[item("Row", 2, 0)]);
+        assert_eq!(rows[0].recompositions(), 2);
+        assert_eq!(rows[1].counters, None);
+    }
+
+    #[test]
+    fn annotate_keeps_nodes_without_counters() {
+        let tree = source_tree("fun A() {}");
+        let rows = annotate(&tree, &[item("Ghost", 1, 0)]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].counters, None);
+        assert_eq!(rows[0].recompositions(), 0);
+        assert_eq!(rows[0].skips(), 0);
     }
 }

@@ -2077,6 +2077,8 @@ pub struct Studio {
     /// Recomposition inspection from the last run log.
     pub recomposition_open: bool,
     pub recompositions: Vec<crate::recomposition::Recomposition>,
+    /// Live-tree rows with per-node counters, in tree order.
+    pub recomposition_rows: Vec<crate::recomposition::TreeRow>,
     pub recomposition_summary: String,
     /// Run Preview deployment plan.
     pub preview_run_open: bool,
@@ -2597,6 +2599,7 @@ impl Studio {
             ui_check_summary: String::new(),
             recomposition_open: false,
             recompositions: Vec::new(),
+            recomposition_rows: Vec::new(),
             recomposition_summary: String::new(),
             preview_run_open: false,
             preview_run_plan: None,
@@ -9309,10 +9312,12 @@ impl Studio {
         let source = self.doc().map(|doc| doc.text.clone()).unwrap_or_default();
         let tree = crate::recomposition::source_tree(&source);
         let attribution = crate::recomposition::attribute(&counters, &tree);
+        // Flat list kept for existing callers; rows carry the tree order.
         self.recompositions = crate::recomposition::ordered(&attribution)
             .into_iter()
             .cloned()
             .collect();
+        self.recomposition_rows = crate::recomposition::source_rows(&source, &counters);
         self.recomposition_summary = format!(
             "{} - {}",
             crate::recomposition::summary(&self.recompositions),
@@ -9325,6 +9330,14 @@ impl Studio {
             return;
         }
         self.recomposition_open = true;
+    }
+
+    /// Tree-ordered `TreeRow` labels for the recomposition dialog.
+    pub fn recomposition_labels(&self) -> Vec<String> {
+        self.recomposition_rows
+            .iter()
+            .map(|row| row.label())
+            .collect()
     }
 
     /// Configuration lines of one preview target, as the renderer would see it.
@@ -17221,6 +17234,64 @@ fun Home() {
             "{:?}",
             studio.compose_targets
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recomposition_rows_keep_tree_order_and_counters() {
+        let root = scratch("recomposition-rows");
+        let file = root.join("Screen.kt");
+        fs::write(&file, "Header()\nBody()\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        let (_tx, rx) = channel();
+        let mut log = LogBuffer::new();
+        log.push("Header recomposed 3 times, skipped 2".to_string());
+        studio.run = Some(Run {
+            task: ":app:assembleDebug".to_string(),
+            phase: RunPhase::Running,
+            exit_code: None,
+            log,
+            started: None,
+            child: None,
+            pid: 0,
+            rx,
+        });
+
+        studio.open_recomposition();
+        assert!(studio.recomposition_open);
+        // The flat compatibility list still carries the counter.
+        assert_eq!(studio.recompositions.len(), 1);
+        let names: Vec<&str> = studio
+            .recomposition_rows
+            .iter()
+            .map(|row| row.node.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["Header", "Body"]);
+
+        let header = &studio.recomposition_rows[0];
+        assert_eq!(header.recompositions(), 3);
+        assert_eq!(header.skips(), 2);
+        assert!(header.skipped());
+        assert!(
+            header.label().contains("3 recomposed, 2 skipped"),
+            "{}",
+            header.label()
+        );
+
+        let body = &studio.recomposition_rows[1];
+        assert_eq!(body.counters, None);
+        assert_eq!(body.recompositions(), 0);
+        assert_eq!(body.skips(), 0);
+        assert!(!body.skipped());
+        assert!(body.label().contains("no counters"), "{}", body.label());
+
+        let labels = studio.recomposition_labels();
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[0], header.label());
+        assert_eq!(labels[1], body.label());
 
         let _ = fs::remove_dir_all(&root);
     }
