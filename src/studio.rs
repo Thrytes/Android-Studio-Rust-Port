@@ -8915,11 +8915,28 @@ impl Studio {
                         self.open_declaration(&declaration);
                         return Ok(());
                     }
-                    _ => {
-                        return Err(format!("{resource} is not declared in this variant."));
+                    crate::resources::Resolution::Ambiguous(candidates) => {
+                        let message = format!(
+                            "{resource} has {} matching declaration(s); open one from the resource browser.",
+                            candidates.len()
+                        );
+                        self.banner = Some(Banner::Error(message.clone()));
+                        return Err(message);
+                    }
+                    crate::resources::Resolution::Missing => {
+                        let message = format!("{resource} is not declared in this variant.");
+                        self.banner = Some(Banner::Error(message.clone()));
+                        return Err(message);
                     }
                 }
             }
+            let message = if resource.starts_with('@') {
+                format!("{resource} is not a string resource this variant can resolve.")
+            } else {
+                format!("Resource ID {resource} cannot be mapped to a source file.")
+            };
+            self.banner = Some(Banner::Error(message.clone()));
+            return Err(message);
         }
         Err("This failure has no jump target.".to_string())
     }
@@ -16887,6 +16904,83 @@ fun main() {
             "{:?}",
             studio.compose_config(0)
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn render_failure_resource_jumps_or_reports_missing() {
+        let root = scratch("render-failure-resource");
+        let res = root.join("res");
+        fs::create_dir_all(res.join("values")).unwrap();
+        fs::write(
+            res.join("values/strings.xml"),
+            "<resources>\n    <string name=\"app_name\">App</string>\n</resources>\n",
+        )
+        .unwrap();
+        let layout = root.join("layout.xml");
+        fs::write(&layout, "<TextView />\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "8.7".to_string(),
+            agp: None,
+            variants: vec![crate::sync::Variant {
+                module_path: ":app".to_string(),
+                module_name: "app".to_string(),
+                module_dir: root.clone(),
+                name: "debug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: Vec::new(),
+                application_id: "com.example.app".to_string(),
+                resource_dirs: vec![res.clone()],
+                java_dirs: Vec::new(),
+                manifests: Vec::new(),
+            }],
+            library_modules: Vec::new(),
+        });
+        studio.request_file(&layout);
+
+        // A chained failure naming a missing string, then a resolvable one.
+        let log_text = "\
+Binary XML file line #4: java.lang.RuntimeException
+Caused by: android.content.res.Resources$NotFoundException: Couldn't resolve resource @string/missing_title
+Binary XML file line #5: Couldn't resolve resource @string/app_name
+";
+        let (_tx, rx) = channel();
+        let mut log = LogBuffer::new();
+        for line in log_text.lines() {
+            log.push(line.to_string());
+        }
+        studio.run = Some(Run {
+            task: ":app:assembleDebug".to_string(),
+            phase: RunPhase::Running,
+            exit_code: None,
+            log,
+            started: None,
+            child: None,
+            pid: 0,
+            rx,
+        });
+        studio.open_render_failures();
+        assert_eq!(studio.render_failures.len(), 2);
+
+        // The chained, unresolved reference is reported and changes nothing.
+        let unchanged = studio.doc().unwrap().text.clone();
+        let error = studio.open_render_failure(0).unwrap_err();
+        assert!(error.contains("@string/missing_title"), "{error}");
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("@string/missing_title"), "{message}")
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
+        assert_eq!(studio.doc().unwrap().text, unchanged);
+
+        // The resolvable one opens strings.xml at the declaration line.
+        studio.open_render_failure(1).unwrap();
+        assert!(studio.doc().unwrap().path.ends_with("strings.xml"));
+        assert_eq!(studio.cursor.0, 2);
 
         let _ = fs::remove_dir_all(&root);
     }
