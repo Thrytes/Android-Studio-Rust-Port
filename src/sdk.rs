@@ -289,6 +289,96 @@ pub fn install_args(package: &str) -> Vec<String> {
     vec!["--install".to_string(), package.to_string()]
 }
 
+/// What an install request would do to the SDK.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallAction {
+    /// The package is not installed yet.
+    Install,
+    /// The package is installed at another revision.
+    Update,
+    /// The requested revision is already installed.
+    UpToDate,
+}
+
+/// Decision for one `sdkmanager` package request.
+///
+/// Combines the installed inventory, license acceptance and disk space so the
+/// Device Manager can explain why an install cannot run instead of starting it
+/// and failing halfway.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallPlan {
+    pub package: String,
+    pub action: InstallAction,
+    pub installed_version: Option<String>,
+    pub requested_version: Option<String>,
+    /// `sdkmanager` arguments; empty when the package is up to date.
+    pub args: Vec<String>,
+    pub licensed: bool,
+    pub disk_ok: bool,
+    /// Reasons the install cannot run, in check order.
+    pub blockers: Vec<String>,
+}
+
+/// Plan installing or updating `package`, e.g. `platforms;android-34`.
+///
+/// The package id uses `sdkmanager`'s semicolon form while the inventory uses
+/// slashes, so the two are matched after replacing `;` with `/`. A requested
+/// version that differs from the installed revision means an update. The
+/// license check needs the base `android-sdk-license` file; package-specific
+/// licenses are still prompted by `sdkmanager` itself. `available_bytes` is
+/// supplied by the caller because std cannot query free disk space portably.
+pub fn plan_install(
+    sdk: &Path,
+    package: &str,
+    requested_version: Option<&str>,
+    required_bytes: u64,
+    available_bytes: u64,
+) -> InstallPlan {
+    let installed_path = package.replace(';', "/");
+    let entry = installed(sdk)
+        .into_iter()
+        .find(|item| item.path == installed_path);
+    let installed_version = entry.as_ref().and_then(|item| item.version.clone());
+    let action = match &entry {
+        None => InstallAction::Install,
+        Some(_) => match requested_version {
+            Some(requested) if installed_version.as_deref() != Some(requested) => {
+                InstallAction::Update
+            }
+            _ => InstallAction::UpToDate,
+        },
+    };
+    let licensed = license_files(sdk)
+        .iter()
+        .any(|name| name == "android-sdk-license");
+    let disk_ok = disk_space_ok(required_bytes, available_bytes);
+    let mut blockers = Vec::new();
+    if action != InstallAction::UpToDate {
+        if !licensed {
+            blockers.push("license not accepted: run sdkmanager --licenses".to_string());
+        }
+        if !disk_ok {
+            blockers.push(format!(
+                "not enough disk space: {required_bytes} bytes required, {available_bytes} available"
+            ));
+        }
+    }
+    InstallPlan {
+        package: package.to_string(),
+        action,
+        installed_version,
+        requested_version: requested_version.map(str::to_string),
+        args: if action == InstallAction::UpToDate {
+            Vec::new()
+        } else {
+            install_args(package)
+        },
+        licensed,
+        disk_ok,
+        blockers,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -534,5 +624,96 @@ mod tests {
         assert!(args.iter().any(|arg| arg == "platforms;android-34"));
         assert!(!args.iter().any(|arg| arg == "--licenses"));
         assert!(!args.iter().any(|arg| arg == "yes" || arg == "--yes"));
+    }
+
+    #[test]
+    fn plan_installs_a_missing_package() {
+        let temp = TempDir::new("plan-install");
+        temp.file("licenses/android-sdk-license", "hash");
+
+        let plan = plan_install(
+            temp.path(),
+            "platforms;android-34",
+            Some("3"),
+            1_000,
+            10_000,
+        );
+
+        assert_eq!(plan.action, InstallAction::Install);
+        assert_eq!(plan.installed_version, None);
+        assert_eq!(
+            plan.args,
+            vec!["--install".to_string(), "platforms;android-34".to_string()]
+        );
+        assert!(plan.licensed);
+        assert!(plan.disk_ok);
+        assert!(plan.blockers.is_empty());
+    }
+
+    #[test]
+    fn plan_updates_an_older_revision_and_skips_up_to_date() {
+        let temp = TempDir::new("plan-update");
+        temp.file("licenses/android-sdk-license", "hash");
+        temp.file("platforms/android-34/source.properties", "Pkg.Revision=2\n");
+
+        let update = plan_install(
+            temp.path(),
+            "platforms;android-34",
+            Some("3"),
+            1_000,
+            10_000,
+        );
+        assert_eq!(update.action, InstallAction::Update);
+        assert_eq!(update.installed_version.as_deref(), Some("2"));
+        assert!(!update.args.is_empty());
+
+        let current = plan_install(
+            temp.path(),
+            "platforms;android-34",
+            Some("2"),
+            1_000,
+            10_000,
+        );
+        assert_eq!(current.action, InstallAction::UpToDate);
+        assert!(current.args.is_empty());
+        assert!(current.blockers.is_empty());
+    }
+
+    #[test]
+    fn plan_matches_system_image_ids_to_the_inventory() {
+        let temp = TempDir::new("plan-image");
+        temp.file("licenses/android-sdk-license", "hash");
+        temp.file(
+            "system-images/android-34/google_apis/x86_64/source.properties",
+            "Pkg.Revision=7\n",
+        );
+
+        let plan = plan_install(
+            temp.path(),
+            "system-images;android-34;google_apis;x86_64",
+            Some("8"),
+            1_000,
+            10_000,
+        );
+
+        assert_eq!(plan.action, InstallAction::Update);
+        assert_eq!(plan.installed_version.as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn plan_reports_license_and_disk_blockers_in_order() {
+        let temp = TempDir::new("plan-blocked");
+
+        let plan = plan_install(temp.path(), "platforms;android-34", None, 1_000, 1_000);
+
+        assert!(!plan.licensed);
+        assert!(!plan.disk_ok);
+        assert_eq!(plan.blockers.len(), 2);
+        assert!(plan.blockers[0].contains("license"), "{:?}", plan.blockers);
+        assert!(
+            plan.blockers[1].contains("disk space"),
+            "{:?}",
+            plan.blockers
+        );
     }
 }

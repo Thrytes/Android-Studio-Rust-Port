@@ -398,6 +398,61 @@ fn manifest_blame_report(variant: &crate::sync::Variant) -> Option<PathBuf> {
     found
 }
 
+/// Rough download-plus-unpack size for an SDK package, for the disk check.
+fn estimated_install_bytes(package: &str) -> u64 {
+    const MIB: u64 = 1024 * 1024;
+    if package.contains("system-images") {
+        2_048 * MIB
+    } else if package.contains("platforms") {
+        512 * MIB
+    } else if package.contains("build-tools") {
+        256 * MIB
+    } else {
+        128 * MIB
+    }
+}
+
+/// Free bytes on the volume containing `path`.
+#[cfg(windows)]
+fn free_disk_bytes(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            free_to_caller: *mut u64,
+            total: *mut u64,
+            free_total: *mut u64,
+        ) -> i32;
+    }
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut free = 0u64;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok != 0 {
+        Some(free)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+fn free_disk_bytes(_path: &Path) -> Option<u64> {
+    None
+}
+
 fn walk_android_files(dir: &Path, visit: &mut dyn FnMut(&Path)) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -2326,6 +2381,10 @@ pub struct Studio {
     pub device_manager_error: Option<String>,
     pub sdk_location: Option<crate::sdk::SdkLocation>,
     pub sdk_error: Option<String>,
+    /// Requested SDK package and the plan the Device Manager shows.
+    pub sdk_install_package: String,
+    pub sdk_install_version: Option<String>,
+    pub sdk_install_plan: Option<crate::sdk::InstallPlan>,
     /// AVDs installed in the SDK.
     pub avd_names: Vec<String>,
     /// Emulator launches owned by this session, with their processes.
@@ -2788,6 +2847,9 @@ impl Studio {
             device_manager_error: None,
             sdk_location: None,
             sdk_error: None,
+            sdk_install_package: String::new(),
+            sdk_install_version: None,
+            sdk_install_plan: None,
             avd_names: Vec::new(),
             emulator_processes: Vec::new(),
             emulator_checked: None,
@@ -12279,10 +12341,12 @@ impl Studio {
             Ok(location) => {
                 self.sdk_location = Some(location);
                 self.sdk_error = None;
+                self.refresh_sdk_install_plan();
             }
             Err(message) => {
                 self.sdk_location = None;
                 self.sdk_error = Some(message);
+                self.sdk_install_plan = None;
                 return;
             }
         }
@@ -12328,6 +12392,88 @@ impl Studio {
                 Err(message) => self.device_manager_error = Some(message),
             }
         }
+    }
+
+    /// Recompute the install plan for the requested SDK package.
+    ///
+    /// Uses the SDK discovered by the Device Manager, a rough download size for
+    /// the package and the free space on the SDK's drive. The plan carries the
+    /// license and disk blockers the dialog shows.
+    pub fn refresh_sdk_install_plan(&mut self) {
+        self.sdk_install_plan = self.build_sdk_install_plan();
+    }
+
+    fn build_sdk_install_plan(&self) -> Option<crate::sdk::InstallPlan> {
+        let sdk = self.sdk_location.as_ref()?;
+        let package = self.sdk_install_package.trim();
+        if package.is_empty() {
+            return None;
+        }
+        let required = estimated_install_bytes(package);
+        let available = free_disk_bytes(&sdk.root).unwrap_or(0);
+        Some(crate::sdk::plan_install(
+            &sdk.root,
+            package,
+            self.sdk_install_version.as_deref(),
+            required,
+            available,
+        ))
+    }
+
+    /// Run the planned `sdkmanager` install in a hidden process.
+    ///
+    /// Refuses while the plan has blockers: licenses are accepted by the user
+    /// in a terminal, never by this action.
+    pub fn run_sdk_install(&mut self) -> Result<(), String> {
+        let Some(plan) = self.sdk_install_plan.clone() else {
+            return Err("No SDK install plan; refresh the Device Manager first.".to_string());
+        };
+        if !plan.blockers.is_empty() {
+            return Err(plan.blockers.join("; "));
+        }
+        if plan.args.is_empty() {
+            return Err(format!("{} is already installed.", plan.package));
+        }
+        let Some(sdk) = self.sdk_location.as_ref() else {
+            return Err("No Android SDK configured".to_string());
+        };
+        let Some(sdkmanager) = sdk.sdkmanager.clone() else {
+            return Err("sdkmanager was not found in the SDK".to_string());
+        };
+        let mut command = if cfg!(windows)
+            && matches!(
+                sdkmanager
+                    .extension()
+                    .and_then(|extension| extension.to_str()),
+                Some("bat" | "cmd")
+            )
+        {
+            let mut command = Command::new("cmd.exe");
+            command.arg("/C").arg(&sdkmanager);
+            command
+        } else {
+            Command::new(&sdkmanager)
+        };
+        command
+            .args(&plan.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .output()
+            .map_err(|error| format!("Could not run sdkmanager: {error}"))?;
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        if !output.status.success() {
+            return Err(format!(
+                "sdkmanager failed: {}",
+                text.lines().last().unwrap_or("unknown error")
+            ));
+        }
+        self.refresh_sdk_install_plan();
+        self.banner = Some(Banner::Info(format!("Installed {}.", plan.package)));
+        Ok(())
     }
 
     /// Launch one AVD in an external emulator window.
@@ -17981,6 +18127,64 @@ fun Home() {
             ])),
             Some((0x11, 0x22, 0x33))
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sdk_install_gates_on_license_and_runs_the_planned_args() {
+        let root = scratch("sdk-install");
+        let sdk_root = root.join("sdk");
+        fs::create_dir_all(sdk_root.join("platform-tools")).unwrap();
+        let bin = sdk_root.join("cmdline-tools").join("latest").join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let args_file = bin.join("args.txt");
+        // Stub sdkmanager: records its arguments, never touches a real SDK.
+        fs::write(
+            bin.join("sdkmanager.bat"),
+            "@echo off\r\necho %* > \"%~dp0args.txt\"\r\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.sdk_location = Some(crate::sdk::discover(Some(&sdk_root)).unwrap());
+        studio.sdk_install_package = "platforms;android-34".to_string();
+        studio.sdk_install_version = Some("34".to_string());
+        studio.refresh_sdk_install_plan();
+
+        // No accepted license: the blocker is exposed and nothing spawns.
+        let plan = studio.sdk_install_plan.clone().unwrap();
+        assert!(!plan.licensed);
+        assert!(
+            plan.blockers
+                .iter()
+                .any(|blocker| blocker.contains("license")),
+            "{:?}",
+            plan.blockers
+        );
+        assert_eq!(
+            plan.args,
+            vec!["--install".to_string(), "platforms;android-34".to_string()]
+        );
+        let error = studio.run_sdk_install().unwrap_err();
+        assert!(error.contains("license"), "{error}");
+        assert!(
+            !args_file.exists(),
+            "sdkmanager must not run without a license"
+        );
+
+        // The user accepts the license elsewhere; then the plan may run.
+        fs::create_dir_all(sdk_root.join("licenses")).unwrap();
+        fs::write(sdk_root.join("licenses/android-sdk-license"), "").unwrap();
+        studio.refresh_sdk_install_plan();
+        let plan = studio.sdk_install_plan.clone().unwrap();
+        assert!(plan.licensed);
+        assert!(plan.disk_ok);
+        assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+        studio.run_sdk_install().unwrap();
+        let args = fs::read_to_string(&args_file).unwrap();
+        assert!(args.contains("--install"), "{args}");
+        assert!(args.contains("platforms;android-34"), "{args}");
 
         let _ = fs::remove_dir_all(&root);
     }
