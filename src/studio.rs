@@ -2072,6 +2072,10 @@ pub struct Studio {
     pub compose_animations: Vec<crate::composeanim::Animation>,
     /// Live Edit patch preview.
     pub live_edit_open: bool,
+    /// Planned adb commands for the current Live Edit diff.
+    pub live_edit_commands: Vec<String>,
+    /// Why the diff cannot be live-edited, when it cannot.
+    pub live_edit_error: Option<String>,
     /// UI Check results for the active layout.
     pub ui_check_open: bool,
     pub ui_check_issues: Vec<crate::uicheck::Issue>,
@@ -2597,6 +2601,8 @@ impl Studio {
             compose_animations_open: false,
             compose_animations: Vec::new(),
             live_edit_open: false,
+            live_edit_commands: Vec::new(),
+            live_edit_error: None,
             ui_check_open: false,
             ui_check_issues: Vec::new(),
             ui_check_summary: String::new(),
@@ -9287,14 +9293,117 @@ impl Studio {
     }
 
     /// Patches between the saved file and the buffer, for Live Edit.
-    pub fn live_edit_patches(&self) -> Vec<crate::liveedit::Patch> {
+    ///
+    /// Also plans the device commands for the selected target and stores them
+    /// on Studio. Nothing is spawned here: [`Self::apply_live_edit`] is the
+    /// explicit action. A declaration or import edit is refused with the
+    /// module's reason and leaves no commands behind.
+    pub fn live_edit_patches(&mut self) -> Vec<crate::liveedit::Patch> {
+        self.live_edit_commands.clear();
+        self.live_edit_error = None;
         let Some(doc) = self.doc() else {
             return Vec::new();
         };
         let path = doc.path.display().to_string();
         let new = doc.text.clone();
         let old = fs::read_to_string(&doc.path).unwrap_or_default();
-        crate::liveedit::diff(&path, &old, &new)
+        let patches = crate::liveedit::diff(&path, &old, &new);
+        if patches.is_empty() {
+            return patches;
+        }
+        let target = match self.live_edit_target() {
+            Ok(target) => target,
+            Err(message) => {
+                self.live_edit_error = Some(message);
+                return patches;
+            }
+        };
+        match crate::liveedit::plan_edit(&path, &old, &new, &target) {
+            Ok(commands) => self.live_edit_commands = commands,
+            Err(reason) => self.live_edit_error = Some(reason),
+        }
+        patches
+    }
+
+    /// Device target for Live Edit from the selected device and run config.
+    fn live_edit_target(&self) -> Result<crate::liveedit::DeviceTarget, String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        let config = self
+            .configs
+            .get(self.selected_config)
+            .ok_or_else(|| "No run configuration; sync the project.".to_string())?;
+        let process = if config.application_id.is_empty() {
+            config.module.trim_start_matches(':').to_string()
+        } else {
+            config.application_id.clone()
+        };
+        let debuggable = self
+            .active_variant()
+            .map(|variant| variant.build_type.eq_ignore_ascii_case("debug"))
+            .unwrap_or_else(|| config.variant.to_ascii_lowercase().contains("debug"));
+        Ok(crate::liveedit::DeviceTarget {
+            serial,
+            process,
+            debuggable,
+        })
+    }
+
+    /// Run the planned Live Edit commands on the selected device.
+    ///
+    /// This is the only place Live Edit spawns anything, and it refuses without
+    /// a selected device or a stored plan. Each command runs in a hidden
+    /// window; the device output is checked with [`crate::liveedit::verify`].
+    pub fn apply_live_edit(&mut self) -> Result<(), String> {
+        if self.selected_device.is_none() {
+            return Err("Select a device first.".to_string());
+        }
+        if self.live_edit_commands.is_empty() {
+            return Err(self
+                .live_edit_error
+                .clone()
+                .unwrap_or_else(|| "No Live Edit plan to run.".to_string()));
+        }
+        let commands = self.live_edit_commands.clone();
+        let mut log = String::new();
+        for command in &commands {
+            let mut process = if cfg!(windows) {
+                let mut process = Command::new("cmd.exe");
+                process.arg("/C").arg(command);
+                process
+            } else {
+                let mut process = Command::new("sh");
+                process.arg("-c").arg(command);
+                process
+            };
+            crate::processext::hide_window(&mut process);
+            let output = process
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| format!("Could not run `{command}`: {e}"))?;
+            log.push_str(&format!("$ {command}\n"));
+            log.push_str(&String::from_utf8_lossy(&output.stdout));
+            log.push_str(&String::from_utf8_lossy(&output.stderr));
+            if !output.status.success() {
+                log.push_str("error: command failed\n");
+            }
+        }
+        let verified = crate::liveedit::verify(&commands, &log);
+        if verified.len() == commands.len() {
+            self.banner = Some(Banner::Info(format!(
+                "Live Edit applied: {} command(s) verified.",
+                verified.len()
+            )));
+            Ok(())
+        } else {
+            Err(format!(
+                "Live Edit: {}/{} command(s) verified.",
+                verified.len(),
+                commands.len()
+            ))
+        }
     }
 
     /// Build the Run Preview deployment plan for one target. Executing it needs
@@ -17390,6 +17499,57 @@ fun Home() {
             .compose_cases
             .iter()
             .all(|case| !case.samples.contains(&"3".to_string())));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn live_edit_plan_is_gated_by_device_and_supported_edits() {
+        let root = scratch("live-edit-plan");
+        let file = root.join("Screen.kt");
+        let original = "@Composable\nfun Screen() {\n    Text(\"A\")\n}\n";
+        fs::write(&file, original).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.configs.push(RunConfig {
+            label: "app debug".to_string(),
+            task: ":app:assembleDebug".to_string(),
+            module: ":app".to_string(),
+            variant: "debug".to_string(),
+            module_dir: root.clone(),
+            application_id: "com.example.app".to_string(),
+        });
+        studio.selected_device = Some("emulator-5554".to_string());
+
+        // A supported body edit plans three commands for the selected serial.
+        studio.doc_mut().unwrap().text = original.replace("\"A\"", "\"B\"");
+        let patches = studio.live_edit_patches();
+        assert_eq!(patches.len(), 1);
+        assert_eq!(
+            studio.live_edit_commands.len(),
+            3,
+            "{:?}",
+            studio.live_edit_commands
+        );
+        assert!(studio
+            .live_edit_commands
+            .iter()
+            .all(|command| command.contains("emulator-5554")));
+        assert!(studio.live_edit_error.is_none());
+
+        // Deleting a declaration is refused with the reason, no commands.
+        studio.doc_mut().unwrap().text = "@Composable\nfun Other() {\n}\n".to_string();
+        let patches = studio.live_edit_patches();
+        assert!(!patches.is_empty());
+        assert!(studio.live_edit_commands.is_empty());
+        let reason = studio.live_edit_error.clone().unwrap();
+        assert!(reason.contains("declaration"), "{reason}");
+
+        // The explicit apply action refuses without a device.
+        studio.selected_device = None;
+        let error = studio.apply_live_edit().unwrap_err();
+        assert!(error.contains("Select a device"), "{error}");
 
         let _ = fs::remove_dir_all(&root);
     }

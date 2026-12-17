@@ -131,7 +131,40 @@ pub fn is_supported(patch: &Patch) -> bool {
 /// this inspects the lines the patch introduces. A patch that deletes a
 /// declaration has an empty replacement and cannot be recognised here.
 pub fn unsupported_reason(patch: &Patch) -> Option<String> {
-    for line in patch.replacement.lines() {
+    unsupported_lines(&patch.replacement)
+}
+
+/// Why `patch` cannot be applied, also inspecting the text it removes.
+///
+/// [`unsupported_reason`] only sees the replacement, so a patch that deletes a
+/// declaration or import looks supported. With the original document the
+/// removed lines are checked too. An out-of-range or reversed patch is
+/// rejected because it cannot be applied at all.
+pub fn unsupported_reason_in(patch: &Patch, old: &str) -> Option<String> {
+    if let Some(reason) = unsupported_reason(patch) {
+        return Some(reason);
+    }
+    let (Some(start), Some(end)) = (char_to_byte(old, patch.start), char_to_byte(old, patch.end))
+    else {
+        return Some("patch offsets are outside the document".to_string());
+    };
+    if start > end {
+        return Some("patch range is reversed".to_string());
+    }
+    unsupported_lines(&old[start..end])
+}
+
+/// Whether Live Edit can push `patch` given the document it was made from.
+///
+/// The deletion-aware form of [`is_supported`]; see
+/// [`unsupported_reason_in`].
+pub fn is_supported_in(patch: &Patch, old: &str) -> bool {
+    unsupported_reason_in(patch, old).is_none()
+}
+
+/// Why the lines in `text` cannot be a live edit.
+fn unsupported_lines(text: &str) -> Option<String> {
+    for line in text.lines() {
         let line = line.trim_start();
         if line.starts_with("fun ") {
             return Some("changes a function declaration".to_string());
@@ -230,6 +263,27 @@ pub fn apply_plan(patches: &[Patch], target: &DeviceTarget) -> Result<Vec<String
             target.serial, target.process
         ),
     ])
+}
+
+/// Diff one file and plan the device commands for the edit.
+///
+/// The end-to-end entry point: [`diff`] the two source texts, reject any patch
+/// that touches a declaration or import (checking both the added and the
+/// removed lines with [`unsupported_reason_in`]), then turn the rest into adb
+/// commands with [`apply_plan`]. An identical text produces no commands.
+pub fn plan_edit(
+    path: &str,
+    old: &str,
+    new: &str,
+    target: &DeviceTarget,
+) -> Result<Vec<String>, String> {
+    let patches = diff(path, old, new);
+    for patch in &patches {
+        if let Some(reason) = unsupported_reason_in(patch, old) {
+            return Err(format!("{}: {reason}", patch.path));
+        }
+    }
+    apply_plan(&patches, target)
 }
 
 /// Which of `applied` commands the device `log` reports as succeeded.
@@ -596,5 +650,61 @@ mod tests {
         let applied = vec!["adb -s emulator-5554 push liveedit.dex".to_string()];
         let log = "adb -s emulator-5554 push liveedit.dex\nerror: device offline\n";
         assert!(verify(&applied, log).is_empty());
+    }
+
+    #[test]
+    fn deleting_a_declaration_is_unsupported_with_the_old_text() {
+        let old = "class A {\n    fun greet() {\n    }\n}\n";
+        let new = "class A {\n}\n";
+        let patches = diff("A.kt", old, new);
+        assert_eq!(patches.len(), 1);
+        // The replacement alone looks harmless: it only removes text.
+        assert!(is_supported(&patches[0]));
+        let reason = unsupported_reason_in(&patches[0], old).unwrap();
+        assert!(reason.contains("function"), "{reason}");
+    }
+
+    #[test]
+    fn deleting_an_import_is_unsupported_with_the_old_text() {
+        let old = "import foo.Bar\n\nclass A\n";
+        let new = "class A\n";
+        let patches = diff("A.kt", old, new);
+        let reason = unsupported_reason_in(&patches[0], old).unwrap();
+        assert!(reason.contains("import"), "{reason}");
+    }
+
+    #[test]
+    fn deleting_a_body_line_stays_supported() {
+        let old = "class A {\n    Text(\"a\")\n    Text(\"b\")\n}\n";
+        let new = "class A {\n    Text(\"b\")\n}\n";
+        let patches = diff("A.kt", old, new);
+        assert!(!patches.is_empty());
+        assert!(patches.iter().all(|patch| is_supported_in(patch, old)));
+
+        // Offsets outside the document cannot be applied.
+        let bogus = Patch {
+            path: "A.kt".to_string(),
+            start: 99,
+            end: 100,
+            replacement: String::new(),
+        };
+        assert!(unsupported_reason_in(&bogus, old)
+            .unwrap()
+            .contains("outside"));
+    }
+
+    #[test]
+    fn plan_edit_goes_from_source_to_device_commands() {
+        let old = "class A {\n    Text(\"a\")\n}\n";
+        let new = "class A {\n    Text(\"b\")\n}\n";
+        let commands = plan_edit("A.kt", old, new, &target()).unwrap();
+        assert_eq!(commands.len(), 3);
+        assert!(commands[0].contains("push liveedit.dex"));
+
+        // A declaration edit needs a rebuild before any device command.
+        let error = plan_edit("A.kt", "fun greet() {\n}\n", "", &target()).unwrap_err();
+        assert!(error.contains("function"), "{error}");
+        // No change: nothing to send.
+        assert!(plan_edit("A.kt", old, old, &target()).unwrap().is_empty());
     }
 }
