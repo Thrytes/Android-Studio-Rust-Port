@@ -2168,6 +2168,8 @@ pub struct Studio {
     pub snapshot_output: String,
     pub snapshots: Vec<crate::emulatorsnapshot::Snapshot>,
     pub snapshot_name: String,
+    /// Visible outcome of the last snapshot save or restore.
+    pub snapshot_result: Option<crate::emulatorsnapshot::SnapshotResult>,
     pub location_route_text: String,
     pub location_route_points: Vec<crate::locationroute::GeoPoint>,
     pub posture_name: String,
@@ -2701,6 +2703,7 @@ impl Studio {
             snapshot_output: String::new(),
             snapshots: Vec::new(),
             snapshot_name: "quickboot".to_string(),
+            snapshot_result: None,
             location_route_text: String::new(),
             location_route_points: Vec::new(),
             posture_name: "Closed".to_string(),
@@ -9804,6 +9807,41 @@ impl Studio {
         }
     }
 
+    /// Save or restore the named snapshot on the selected emulator.
+    ///
+    /// Refuses a non-emulator serial or an empty name before running anything.
+    /// The emulator console answer is parsed so the dialog shows `OK` or the
+    /// `KO` reason.
+    pub fn run_snapshot_action(
+        &mut self,
+        action: crate::emulatorsnapshot::SnapshotAction,
+    ) -> Result<crate::emulatorsnapshot::SnapshotResult, String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select an emulator first.".to_string())?;
+        let is_emulator = self.device_infos.iter().any(|info| {
+            info.serial == serial && info.kind == crate::devices::DeviceKind::Emulator
+        }) || serial.starts_with("emulator-");
+        if !is_emulator {
+            return Err(format!("{serial} is not an emulator."));
+        }
+        let name = self.snapshot_name.trim().to_string();
+        if name.is_empty() {
+            return Err("Enter a snapshot name.".to_string());
+        }
+        let command = crate::emulatorsnapshot::action_command(&serial, action, &name)?;
+        let output = self.run_adb_command(&command)?;
+        let result = crate::emulatorsnapshot::parse_result(action, &name, &output);
+        self.banner = Some(if result.success {
+            Banner::Info(result.message.clone())
+        } else {
+            Banner::Error(result.message.clone())
+        });
+        self.snapshot_result = Some(result.clone());
+        Ok(result)
+    }
+
     /// Parse the pasted GPX/KML route.
     pub fn load_location_route(&mut self) {
         let text = self.location_route_text.clone();
@@ -11698,27 +11736,44 @@ impl Studio {
 
     /// Run one `adb -s <selected serial> ...` input command hidden.
     fn run_mirror_command(&mut self, command: &str) -> Result<(), String> {
+        self.run_adb_command(command).map(|_| ())
+    }
+
+    /// Run one `adb ...` command hidden and return its combined output.
+    fn run_adb_command(&mut self, command: &str) -> Result<String, String> {
         let adb = self
             .sdk_location
             .as_ref()
             .and_then(|sdk| sdk.adb.clone())
             .unwrap_or_else(|| PathBuf::from("adb"));
         let args = command.strip_prefix("adb ").unwrap_or(command);
-        let mut process = Command::new(&adb);
+        let mut process = if cfg!(windows)
+            && matches!(
+                adb.extension().and_then(|extension| extension.to_str()),
+                Some("bat" | "cmd")
+            )
+        {
+            let mut process = Command::new("cmd.exe");
+            process.arg("/C").arg(&adb);
+            process
+        } else {
+            Command::new(&adb)
+        };
         process
             .args(args.split_whitespace())
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         crate::processext::hide_window(&mut process);
-        let status = process
-            .status()
+        let output = process
+            .output()
             .map_err(|error| format!("Could not run adb: {error}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("adb input failed ({status})"))
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        if !output.status.success() {
+            return Err(format!("adb failed: {}", text.trim()));
         }
+        Ok(text)
     }
 
     /// Discover wireless debugging services through adb mDNS and prefill the
@@ -18395,6 +18450,61 @@ fun Home() {
         // After sign-out an empty ticket cannot reserve again.
         studio.remote_ticket.clear();
         assert!(studio.reserve_remote_device().is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn snapshot_action_runs_and_parses_the_console_answer() {
+        let root = scratch("snapshot-action");
+        let sdk_root = root.join("sdk");
+        fs::create_dir_all(sdk_root.join("platform-tools")).unwrap();
+        let adb = sdk_root.join("platform-tools").join("adb.bat");
+        // Stub adb: records the call, OK for save, KO for load.
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\" save \" >nul\r\nif errorlevel 1 goto fail\r\necho OK\r\nexit /b 0\r\n:fail\r\necho KO: disk full\r\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: sdk_root.clone(),
+            adb: Some(adb),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.snapshot_name = "quickboot".to_string();
+
+        let saved = studio
+            .run_snapshot_action(crate::emulatorsnapshot::SnapshotAction::Save)
+            .unwrap();
+        assert!(saved.success, "{}", saved.message);
+        assert!(saved.message.contains("quickboot saved"), "{}", saved.message);
+
+        let restored = studio
+            .run_snapshot_action(crate::emulatorsnapshot::SnapshotAction::Restore)
+            .unwrap();
+        assert!(!restored.success);
+        assert!(restored.message.contains("disk full"), "{}", restored.message);
+        assert!(matches!(studio.banner, Some(Banner::Error(_))));
+        assert_eq!(
+            studio.snapshot_result.as_ref().unwrap().message,
+            restored.message
+        );
+
+        // A non-emulator serial is refused before adb runs.
+        let calls = sdk_root.join("platform-tools").join("calls.txt");
+        let before = fs::read_to_string(&calls).unwrap().lines().count();
+        studio.selected_device = Some("R58M12345".to_string());
+        let error = studio
+            .run_snapshot_action(crate::emulatorsnapshot::SnapshotAction::Save)
+            .unwrap_err();
+        assert!(error.contains("not an emulator"), "{error}");
+        let after = fs::read_to_string(&calls).unwrap().lines().count();
+        assert_eq!(after, before, "non-emulator must not run adb");
 
         let _ = fs::remove_dir_all(&root);
     }

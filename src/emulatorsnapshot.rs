@@ -177,6 +177,102 @@ pub fn list_command(serial: &str) -> String {
     format!("adb -s {serial} emu avd snapshot list")
 }
 
+/// Action performed on a snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotAction {
+    Save,
+    Restore,
+}
+
+impl SnapshotAction {
+    /// Console verb: `save` or `load`.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Self::Save => "save",
+            Self::Restore => "load",
+        }
+    }
+
+    /// Past tense for the success message.
+    fn done(self) -> &'static str {
+        match self {
+            Self::Save => "saved",
+            Self::Restore => "restored",
+        }
+    }
+}
+
+/// Visible outcome of one save or restore command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotResult {
+    pub action: SnapshotAction,
+    pub name: String,
+    pub success: bool,
+    /// Message ready for the banner or the device tools log.
+    pub message: String,
+}
+
+/// Validate `name` and build the command for `action`.
+///
+/// Unlike the raw [`save_command`]/[`restore_command`] builders this refuses a
+/// name the emulator cannot store, so a button never copies an unusable line.
+pub fn action_command(serial: &str, action: SnapshotAction, name: &str) -> Result<String, String> {
+    validate_name(name)?;
+    Ok(match action {
+        SnapshotAction::Save => save_command(serial, name),
+        SnapshotAction::Restore => restore_command(serial, name),
+    })
+}
+
+/// Read the emulator console answer to a save/load command.
+///
+/// The console prints `OK` on success and `KO: <reason>` on failure; adb may
+/// add surrounding lines, so every line is inspected and the last status wins.
+/// Empty or unrecognised output becomes a failure that still shows the text,
+/// so the result is never silently swallowed.
+pub fn parse_result(action: SnapshotAction, name: &str, output: &str) -> SnapshotResult {
+    let mut status: Option<Result<(), String>> = None;
+    for line in output.lines() {
+        let line = line.trim();
+        if line.eq_ignore_ascii_case("OK") {
+            status = Some(Ok(()));
+        } else if line
+            .get(..3)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("KO:"))
+        {
+            status = Some(Err(line[3..].trim().to_string()));
+        }
+    }
+    match status {
+        Some(Ok(())) => SnapshotResult {
+            action,
+            name: name.to_string(),
+            success: true,
+            message: format!("{name} {}.", action.done()),
+        },
+        Some(Err(reason)) => SnapshotResult {
+            action,
+            name: name.to_string(),
+            success: false,
+            message: format!("Could not {} {name}: {reason}", action.verb()),
+        },
+        None => {
+            let text = output.trim();
+            let reason = if text.is_empty() {
+                "no response from the emulator".to_string()
+            } else {
+                text.to_string()
+            };
+            SnapshotResult {
+                action,
+                name: name.to_string(),
+                success: false,
+                message: format!("Could not {} {name}: {reason}", action.verb()),
+            }
+        }
+    }
+}
+
 /// Render one snapshot as `default_boot (Pixel 10a, 1.2 GB, 3 days old)`.
 pub fn display(snapshot: &Snapshot) -> String {
     format!(
@@ -389,5 +485,76 @@ frozen  800 B  0 days
             let text = format_size(bytes);
             assert_eq!(parse_size(&text), Some(bytes), "round trip {bytes} as {text}");
         }
+    }
+
+    #[test]
+    fn action_command_validates_and_targets_the_action() {
+        assert_eq!(
+            action_command("emulator-5554", SnapshotAction::Save, "quickboot").unwrap(),
+            save_command("emulator-5554", "quickboot")
+        );
+        assert_eq!(
+            action_command("emulator-5554", SnapshotAction::Restore, "quickboot").unwrap(),
+            restore_command("emulator-5554", "quickboot")
+        );
+        assert!(action_command("emulator-5554", SnapshotAction::Save, "bad name").is_err());
+    }
+
+    #[test]
+    fn parse_result_reports_ok_for_both_actions() {
+        assert_eq!(
+            parse_result(SnapshotAction::Save, "quickboot", "OK\n").message,
+            "quickboot saved."
+        );
+        assert_eq!(
+            parse_result(SnapshotAction::Restore, "quickboot", "ok").message,
+            "quickboot restored."
+        );
+        assert!(parse_result(SnapshotAction::Save, "quickboot", "OK").success);
+    }
+
+    #[test]
+    fn parse_result_surfaces_the_ko_reason() {
+        let result = parse_result(
+            SnapshotAction::Restore,
+            "quickboot",
+            "KO: snapshot not found\n",
+        );
+        assert!(!result.success);
+        assert_eq!(result.action, SnapshotAction::Restore);
+        assert_eq!(result.name, "quickboot");
+        assert_eq!(
+            result.message,
+            "Could not load quickboot: snapshot not found"
+        );
+    }
+
+    #[test]
+    fn parse_result_keeps_unexpected_text_visible() {
+        let result = parse_result(SnapshotAction::Save, "quickboot", "unknown command");
+        assert!(!result.success);
+        assert!(
+            result.message.contains("unknown command"),
+            "{}",
+            result.message
+        );
+
+        let empty = parse_result(SnapshotAction::Save, "quickboot", "");
+        assert!(!empty.success);
+        assert!(empty.message.contains("no response"), "{}", empty.message);
+    }
+
+    #[test]
+    fn last_console_status_wins() {
+        let result = parse_result(SnapshotAction::Save, "quickboot", "OK\nKO: disk full\n");
+        assert!(!result.success);
+        assert!(result.message.contains("disk full"), "{}", result.message);
+    }
+
+    #[test]
+    fn non_ascii_output_does_not_panic() {
+        let result = parse_result(SnapshotAction::Save, "quickboot", "échec inattendu");
+        assert!(!result.success);
+        assert!(result.message.contains("échec"), "{}", result.message);
     }
 }
