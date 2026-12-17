@@ -2162,6 +2162,8 @@ pub struct Studio {
     pub remote_model: String,
     pub remote_ticket: String,
     pub remote_devices: Vec<crate::remotedevice::RemoteDevice>,
+    /// Authenticated provider session behind the reservations.
+    pub remote_session: crate::remotedevice::Session,
     pub snapshot_avd: String,
     pub snapshot_output: String,
     pub snapshots: Vec<crate::emulatorsnapshot::Snapshot>,
@@ -2694,6 +2696,7 @@ impl Studio {
             remote_model: "Pixel 7".to_string(),
             remote_ticket: String::new(),
             remote_devices: Vec::new(),
+            remote_session: crate::remotedevice::Session::new(),
             snapshot_avd: "Pixel_10a".to_string(),
             snapshot_output: String::new(),
             snapshots: Vec::new(),
@@ -9742,34 +9745,54 @@ impl Studio {
         self.device_tools_open = true;
     }
 
+    /// Sign in to the provider with the dialog's ticket.
+    pub fn sign_in_remote_device(&mut self) -> Result<(), String> {
+        self.remote_session.sign_in(&self.remote_ticket)
+    }
+
     /// Reserve a remote device from the dialog fields.
+    ///
+    /// The ticket field is the sign-in credential: a reservation without a
+    /// signed-in session signs in first, so an empty ticket is refused before
+    /// any provider call. A repeated request returns the device already held.
     pub fn reserve_remote_device(&mut self) -> Result<(), String> {
-        let device = crate::remotedevice::reserve(
-            &self.remote_provider,
-            &self.remote_model,
-            &self.remote_ticket,
-        )?;
-        self.banner = Some(Banner::Info(crate::remotedevice::connect_hint(&device)));
-        if !self
-            .remote_devices
-            .iter()
-            .any(|existing| existing.id == device.id)
-        {
-            self.remote_devices.push(device);
+        if !self.remote_session.signed_in() {
+            self.remote_session.sign_in(&self.remote_ticket)?;
         }
+        let device = self
+            .remote_session
+            .reserve(&self.remote_provider, &self.remote_model)?;
+        self.remote_devices = self.remote_session.devices().to_vec();
+        self.banner = Some(Banner::Info(crate::remotedevice::connect_hint(&device)));
         Ok(())
     }
 
     /// Release one reserved remote device, returning its release command.
+    ///
+    /// A second release of the same row reports an error in the banner and
+    /// returns no command, so nothing is given back twice.
     pub fn release_remote_device(&mut self, index: usize) -> String {
-        match self.remote_devices.get(index) {
-            Some(device) => {
-                let command = crate::remotedevice::release_command(device);
-                self.remote_devices.remove(index);
-                command
+        let Some(device) = self.remote_devices.get(index).cloned() else {
+            self.banner = Some(Banner::Error(format!("No remote device at row {index}.")));
+            return String::new();
+        };
+        match self.remote_session.release(&device.id) {
+            Ok(released) => {
+                self.remote_devices = self.remote_session.devices().to_vec();
+                crate::remotedevice::release_command(&released)
             }
-            None => String::new(),
+            Err(message) => {
+                self.banner = Some(Banner::Error(message));
+                String::new()
+            }
         }
+    }
+
+    /// Sign out, returning every device the session still held.
+    pub fn sign_out_remote_device(&mut self) -> Vec<crate::remotedevice::RemoteDevice> {
+        let released = self.remote_session.sign_out();
+        self.remote_devices.clear();
+        released
     }
 
     /// Parse pasted `adb emu avd snapshot list` output.
@@ -18323,6 +18346,55 @@ fun Home() {
             .forward_mirror_input((100.0, 200.0), MirrorPointerPhase::Down)
             .unwrap_err();
         assert!(error.contains("serial"), "{error}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remote_device_session_requires_sign_in_and_releases_once() {
+        let root = scratch("remote-device-session");
+        let mut studio = studio_for(&root);
+
+        // No ticket and no session: reserving is refused.
+        assert!(studio.reserve_remote_device().is_err());
+        assert!(studio.remote_devices.is_empty());
+
+        studio.remote_ticket = "secret-ticket".to_string();
+        studio.reserve_remote_device().unwrap();
+        let first = studio.remote_devices[0].id.clone();
+        // The same request returns the same device, not a duplicate.
+        studio.reserve_remote_device().unwrap();
+        assert_eq!(studio.remote_devices.len(), 1);
+        assert_eq!(studio.remote_devices[0].id, first);
+        assert!(studio.remote_session.signed_in());
+
+        // Release gives it back once.
+        let command = studio.release_remote_device(0);
+        assert!(command.contains(&first), "{command}");
+        assert!(studio.remote_devices.is_empty());
+        // A second release reports an error instead of returning a command.
+        let second = studio.release_remote_device(0);
+        assert!(second.is_empty());
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("No remote device"), "{message}")
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
+
+        // Signing out returns every device the session held.
+        studio.reserve_remote_device().unwrap();
+        studio.remote_model = "Tablet".to_string();
+        studio.reserve_remote_device().unwrap();
+        assert_eq!(studio.remote_devices.len(), 2);
+        let released = studio.sign_out_remote_device();
+        assert_eq!(released.len(), 2);
+        assert!(studio.remote_devices.is_empty());
+        assert!(!studio.remote_session.signed_in());
+
+        // After sign-out an empty ticket cannot reserve again.
+        studio.remote_ticket.clear();
+        assert!(studio.reserve_remote_device().is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

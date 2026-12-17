@@ -112,6 +112,86 @@ pub fn account_required(ticket: &str) -> bool {
     ticket.trim().is_empty()
 }
 
+/// Signed-in provider session: the account ticket plus the devices it holds.
+///
+/// The free functions model one request each; this keeps the lifecycle
+/// together: nothing can be reserved before sign-in, a device is released at
+/// most once, and signing out gives every held device back. The ticket is
+/// never printed by `Debug` and never appears in a command.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Session {
+    ticket: String,
+    devices: Vec<RemoteDevice>,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sign in with an account ticket; blank tickets are rejected.
+    pub fn sign_in(&mut self, ticket: &str) -> Result<(), String> {
+        if account_required(ticket) {
+            return Err("ticket is empty".to_string());
+        }
+        self.ticket = ticket.trim().to_string();
+        Ok(())
+    }
+
+    /// Drop the account and every reserved device, returning what was held.
+    pub fn sign_out(&mut self) -> Vec<RemoteDevice> {
+        self.ticket.clear();
+        std::mem::take(&mut self.devices)
+    }
+
+    pub fn signed_in(&self) -> bool {
+        !self.ticket.is_empty()
+    }
+
+    /// Devices this session currently holds.
+    pub fn devices(&self) -> &[RemoteDevice] {
+        &self.devices
+    }
+
+    /// Reserve a device with the signed-in account.
+    ///
+    /// A retried reservation (same provider, model and ticket) returns the
+    /// device already held instead of adding a duplicate.
+    pub fn reserve(&mut self, provider: &str, model: &str) -> Result<RemoteDevice, String> {
+        if !self.signed_in() {
+            return Err("sign in first".to_string());
+        }
+        let device = reserve(provider, model, &self.ticket)?;
+        if let Some(existing) = self.devices.iter().find(|held| held.id == device.id) {
+            return Ok(existing.clone());
+        }
+        self.devices.push(device.clone());
+        Ok(device)
+    }
+
+    /// Release one held device, marking it `released`.
+    ///
+    /// An unknown or already released id is an error: the provider must not be
+    /// asked to give back a device this session does not hold.
+    pub fn release(&mut self, id: &str) -> Result<RemoteDevice, String> {
+        let Some(index) = self.devices.iter().position(|held| held.id == id) else {
+            return Err(format!("device not reserved: {id}"));
+        };
+        let mut device = self.devices.remove(index);
+        device.state = "released".to_string();
+        Ok(device)
+    }
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("signed_in", &self.signed_in())
+            .field("devices", &self.devices)
+            .finish()
+    }
+}
+
 /// One-line label for a device row.
 pub fn display(device: &RemoteDevice) -> String {
     format!("{} ({}) {}", device.model, device.provider, device.state)
@@ -275,5 +355,57 @@ only|three|fields";
     #[test]
     fn display_is_model_provider_state() {
         assert_eq!(display(&device()), "Pixel 7 (firebase) reserved");
+    }
+
+    #[test]
+    fn session_requires_sign_in_before_reserving() {
+        let mut session = Session::new();
+        assert!(!session.signed_in());
+        assert!(session.reserve("firebase", "Pixel 7").is_err());
+        assert!(session.sign_in("   ").is_err());
+
+        session.sign_in("ticket-123").unwrap();
+        assert!(session.signed_in());
+        let device = session.reserve("firebase", "Pixel 7").unwrap();
+        assert_eq!(session.devices().len(), 1);
+        assert_eq!(session.devices()[0], device);
+    }
+
+    #[test]
+    fn session_reserve_is_idempotent_and_release_is_single_use() {
+        let mut session = Session::new();
+        session.sign_in("ticket-123").unwrap();
+        let first = session.reserve("firebase", "Pixel 7").unwrap();
+        let again = session.reserve("firebase", "Pixel 7").unwrap();
+        assert_eq!(first, again);
+        assert_eq!(session.devices().len(), 1);
+
+        let released = session.release(&first.id).unwrap();
+        assert_eq!(released.state, "released");
+        assert!(session.devices().is_empty());
+        assert!(session.release(&first.id).is_err());
+    }
+
+    #[test]
+    fn session_sign_out_gives_every_device_back() {
+        let mut session = Session::new();
+        session.sign_in("ticket-123").unwrap();
+        let pixel = session.reserve("firebase", "Pixel 7").unwrap();
+        let other = session.reserve("awt", "Pixel 8").unwrap();
+
+        let held = session.sign_out();
+        assert_eq!(held, vec![pixel, other]);
+        assert!(!session.signed_in());
+        assert!(session.devices().is_empty());
+        assert!(session.reserve("firebase", "Pixel 7").is_err());
+    }
+
+    #[test]
+    fn session_debug_does_not_leak_the_ticket() {
+        let mut session = Session::new();
+        session.sign_in("secret-ticket").unwrap();
+        let text = format!("{session:?}");
+        assert!(text.contains("signed_in: true"), "{text}");
+        assert!(!text.contains("secret-ticket"), "{text}");
     }
 }
