@@ -117,6 +117,29 @@ pub fn parse(text: &str) -> Vec<ParameterProvider> {
 /// `u32::MAX` because the annotation omits it when every sample should render.
 /// `None` means the annotation does not name a provider.
 pub fn preview_parameter(annotation: &str) -> Option<(String, u32)> {
+    preview_parameters(annotation).into_iter().next()
+}
+
+/// Read every `@PreviewParameter(...)` annotation, in source order.
+///
+/// A composable can take several preview parameters; each annotation keeps its
+/// own provider and limit. Repeated occurrences are not deduplicated because
+/// two parameters may use the same provider.
+pub fn preview_parameters(annotation: &str) -> Vec<(String, u32)> {
+    let mut parameters = Vec::new();
+    let mut rest = annotation;
+    while let Some(start) = rest.find("@PreviewParameter") {
+        let slice = &rest[start..];
+        if let Some(parsed) = one_preview_parameter(slice) {
+            parameters.push(parsed);
+        }
+        rest = &slice["@PreviewParameter".len()..];
+    }
+    parameters
+}
+
+/// Parse the first `@PreviewParameter(...)` in `annotation`.
+fn one_preview_parameter(annotation: &str) -> Option<(String, u32)> {
     let start = annotation.find("@PreviewParameter")?;
     let rest = &annotation[start + "@PreviewParameter".len()..];
     let open = rest.find('(')?;
@@ -268,6 +291,17 @@ pub struct RenderJob {
     pub index: u32,
 }
 
+/// One preview render with one evaluated sample per preview parameter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewCase {
+    /// Preview function name.
+    pub preview: String,
+    /// Evaluated sample for each `@PreviewParameter`, in annotation order.
+    pub samples: Vec<String>,
+    /// Position in the expanded sequence.
+    pub index: u32,
+}
+
 /// Expand `annotation` into one render job per sample value.
 ///
 /// A preview without a provider still needs one render, so it gets a single
@@ -322,6 +356,67 @@ pub fn jobs_executed(
             }
         })
         .collect()
+}
+
+/// Expand every preview parameter into one case per sample combination.
+///
+/// The samples of each `@PreviewParameter` are evaluated like
+/// [`jobs_executed`] and combined as a cartesian product in annotation order.
+/// A preview without parameters still renders once with an empty sample list;
+/// a parameter whose provider is unknown renders once with an empty sample.
+pub fn cases(preview: &str, annotation: &str, providers: &[ParameterProvider]) -> Vec<PreviewCase> {
+    let parameters = preview_parameters(annotation);
+    if parameters.is_empty() {
+        return vec![PreviewCase {
+            preview: preview.to_string(),
+            samples: Vec::new(),
+            index: 0,
+        }];
+    }
+
+    let mut combinations: Vec<Vec<String>> = vec![Vec::new()];
+    for (name, limit) in parameters {
+        let mut values = execute(providers, &name, limit);
+        if values.is_empty() {
+            // The parameter exists but has no source sample: render it once.
+            values.push(String::new());
+        }
+        let mut next = Vec::new();
+        for prefix in &combinations {
+            for value in &values {
+                let mut combination = prefix.clone();
+                combination.push(value.clone());
+                next.push(combination);
+            }
+        }
+        combinations = next;
+    }
+
+    combinations
+        .into_iter()
+        .enumerate()
+        .map(|(index, samples)| PreviewCase {
+            preview: preview.to_string(),
+            samples,
+            index: index as u32,
+        })
+        .collect()
+}
+
+/// Short label for a case: its non-empty samples joined by ` / `, or
+/// `default` when it has none.
+pub fn case_label(case: &PreviewCase) -> String {
+    let samples: Vec<&str> = case
+        .samples
+        .iter()
+        .map(String::as_str)
+        .filter(|sample| !sample.is_empty())
+        .collect();
+    if samples.is_empty() {
+        "default".to_string()
+    } else {
+        samples.join(" / ")
+    }
 }
 
 /// One-line job count, e.g. `3 render jobs for MainScreen`.
@@ -878,5 +973,74 @@ class FooProvider : PreviewParameterProvider<Foo> {
         }];
         assert_eq!(summary_executed(&jobs), "1 job(s) with 0 evaluated sample(s)");
         assert_eq!(summary_executed(&[]), "0 job(s) with 0 evaluated sample(s)");
+    }
+
+    #[test]
+    fn preview_parameters_reads_each_annotation() {
+        let text = "@PreviewParameter(A::class) @PreviewParameter(B::class, limit = 3)";
+        assert_eq!(
+            preview_parameters(text),
+            vec![("A".to_string(), u32::MAX), ("B".to_string(), 3)]
+        );
+        // The single-parameter reader keeps its first-match behavior.
+        assert_eq!(preview_parameter(text), Some(("A".to_string(), u32::MAX)));
+        assert!(preview_parameters("@Preview(showBackground = true)").is_empty());
+    }
+
+    #[test]
+    fn several_parameters_expand_to_every_combination() {
+        let providers = vec![
+            ParameterProvider {
+                name: "Foos".to_string(),
+                values: vec!["Foo(1)".to_string(), "Foo(2)".to_string()],
+            },
+            ParameterProvider {
+                name: "Ints".to_string(),
+                values: vec!["1".to_string(), "2".to_string(), "3".to_string()],
+            },
+        ];
+        let annotation = "@PreviewParameter(Foos::class) @PreviewParameter(Ints::class, limit = 2)";
+        let cases = cases("Main", annotation, &providers);
+
+        assert_eq!(cases.len(), 4);
+        assert_eq!(cases[0].samples, vec!["Foo(1)", "1"]);
+        assert_eq!(cases[1].samples, vec!["Foo(1)", "2"]);
+        assert_eq!(cases[3].samples, vec!["Foo(2)", "2"]);
+        assert_eq!(cases[3].index, 3);
+        assert_eq!(case_label(&cases[0]), "Foo(1) / 1");
+    }
+
+    #[test]
+    fn cases_without_parameter_render_once() {
+        let cases = cases("Main", "@Preview", &[]);
+        assert_eq!(cases.len(), 1);
+        assert!(cases[0].samples.is_empty());
+        assert_eq!(case_label(&cases[0]), "default");
+    }
+
+    #[test]
+    fn unknown_provider_renders_one_empty_sample() {
+        let cases = cases("Main", "@PreviewParameter(Missing::class)", &[]);
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0].samples, vec![String::new()]);
+        assert_eq!(case_label(&cases[0]), "default");
+    }
+
+    #[test]
+    fn single_parameter_cases_match_executed_jobs() {
+        let providers = vec![ParameterProvider {
+            name: "Foos".to_string(),
+            values: vec!["Foo( 1 )".to_string(), "Foo(2)".to_string()],
+        }];
+        let annotation = "@PreviewParameter(Foos::class)";
+        let cases = cases("Main", annotation, &providers);
+        let jobs = jobs_executed("Main", annotation, &providers);
+
+        assert_eq!(cases.len(), jobs.len());
+        for (case, job) in cases.iter().zip(jobs) {
+            assert_eq!(case.samples, vec![job.sample]);
+            assert_eq!(case.index, job.index);
+            assert_eq!(case.preview, job.preview);
+        }
     }
 }

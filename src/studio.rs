@@ -2058,6 +2058,8 @@ pub struct Studio {
     /// Recompositions delivered to the live preview composition.
     pub compose_recompositions: u32,
     pub compose_samples: Vec<String>,
+    /// Expanded `@PreviewParameter` cases for the selected target.
+    pub compose_cases: Vec<crate::previewparams::PreviewCase>,
     /// Group filter for the preview list.
     pub compose_group: String,
     /// Theme background resolved for the selected preview's theme.
@@ -2587,6 +2589,7 @@ impl Studio {
             compose_states_initial: Vec::new(),
             compose_recompositions: 0,
             compose_samples: Vec::new(),
+            compose_cases: Vec::new(),
             compose_group: String::new(),
             compose_theme_background: None,
             compose_strings: Vec::new(),
@@ -9003,6 +9006,7 @@ impl Studio {
         self.compose_states_initial.clear();
         self.compose_recompositions = 0;
         self.compose_samples.clear();
+        self.compose_cases.clear();
         self.compose_preview_open = true;
     }
 
@@ -9067,6 +9071,35 @@ impl Studio {
         targets
     }
 
+    /// `@PreviewParameter` providers declared anywhere in the project.
+    ///
+    /// A provider is a top-level class, so it may live in another file than
+    /// the preview that uses it. Open buffers win over their disk copies and
+    /// the first declaration of a name wins.
+    fn preview_parameter_providers(&self) -> Vec<crate::previewparams::ParameterProvider> {
+        let mut providers: Vec<crate::previewparams::ParameterProvider> = Vec::new();
+        for (path, disk_text) in self.project_source_files() {
+            if !path.ends_with(".kt") {
+                continue;
+            }
+            let text = self
+                .tabs
+                .iter()
+                .find(|doc| doc.path.display().to_string() == path)
+                .map(|doc| doc.text.clone())
+                .unwrap_or(disk_text);
+            for provider in crate::previewparams::parse(&text) {
+                if !providers
+                    .iter()
+                    .any(|known| known.name == provider.name)
+                {
+                    providers.push(provider);
+                }
+            }
+        }
+        providers
+    }
+
     /// The live text of a file: an opened buffer wins over the disk copy.
     fn compose_target_text(&self, path: &str) -> String {
         self.tabs
@@ -9084,11 +9117,13 @@ impl Studio {
 
     /// Select a preview target and load its remembered state and samples.
     pub fn select_compose_target(&mut self, index: usize) {
+        let providers = self.preview_parameter_providers();
         let Some(target) = self.compose_targets.get(index) else {
             return;
         };
         let path = target.path.clone();
         let line = target.line;
+        let function = target.function.clone();
         let params = target.annotation.params.clone();
         let mode = crate::composepreview::ui_mode(&target.annotation);
         let text = self.compose_target_text(&path);
@@ -9103,11 +9138,13 @@ impl Studio {
             .take(12)
             .collect::<Vec<_>>()
             .join("\n");
-        let providers = crate::previewparams::parse(&text);
-        self.compose_samples = match crate::previewparams::preview_parameter(&around) {
-            Some((name, limit)) => crate::previewparams::samples(&providers, &name, limit),
-            None => Vec::new(),
-        };
+        self.compose_cases = crate::previewparams::cases(&function, &around, &providers);
+        // Compatibility mirror for the existing dialog field.
+        self.compose_samples = self
+            .compose_cases
+            .iter()
+            .map(crate::previewparams::case_label)
+            .collect();
         self.compose_selected = Some(index);
 
         // The preview's uiMode drives the values-night overlays, so a night
@@ -17292,6 +17329,67 @@ fun Home() {
         assert_eq!(labels.len(), 2);
         assert_eq!(labels[0], header.label());
         assert_eq!(labels[1], body.label());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preview_param_cases_are_the_cartesian_product() {
+        let root = scratch("preview-params");
+        let home = root.join("Home.kt");
+        fs::write(
+            &home,
+            "@Preview\n@Composable\nfun Home(\n    @PreviewParameter(FooProvider::class) foo: String,\n    @PreviewParameter(provider = BarProvider::class, limit = 2) bar: Int,\n) {\n}\n",
+        )
+        .unwrap();
+        // Providers live in another file, like a real project.
+        fs::write(
+            root.join("Providers.kt"),
+            "class FooProvider : PreviewParameterProvider<String> {\n    override val values = sequenceOf(\"a\", \"b\")\n}\nclass BarProvider : PreviewParameterProvider<Int> {\n    override val values = sequenceOf(1, 2, 3)\n}\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio
+            .compose_targets
+            .push(crate::composepreview::PreviewTarget {
+                function: "Home".to_string(),
+                path: home.display().to_string(),
+                line: 1,
+                annotation: crate::composepreview::PreviewAnnotation {
+                    name: "@Preview".to_string(),
+                    params: Vec::new(),
+                },
+            });
+        studio.select_compose_target(0);
+
+        // 2 x 2: the second provider is cut to two samples by limit = 2, and
+        // the first annotation varies slowest.
+        assert_eq!(studio.compose_cases.len(), 4);
+        let labels: Vec<String> = studio
+            .compose_cases
+            .iter()
+            .map(crate::previewparams::case_label)
+            .collect();
+        assert_eq!(
+            labels,
+            vec!["\"a\" / 1", "\"a\" / 2", "\"b\" / 1", "\"b\" / 2"]
+        );
+        // The flat compatibility list mirrors the labels.
+        assert_eq!(studio.compose_samples, labels);
+        assert_eq!(
+            studio.compose_cases[0].samples,
+            vec!["\"a\"".to_string(), "1".to_string()]
+        );
+        assert_eq!(
+            studio.compose_cases[3].samples,
+            vec!["\"b\"".to_string(), "2".to_string()]
+        );
+        // The third BarProvider sample never renders.
+        assert!(studio
+            .compose_cases
+            .iter()
+            .all(|case| !case.samples.contains(&"3".to_string())));
 
         let _ = fs::remove_dir_all(&root);
     }
