@@ -30,6 +30,15 @@ pub fn locale_of(params: &[(String, String)]) -> Option<String> {
 /// The language is lowercased and the region uppercased, so `fr-rCA`, `fr_CA`
 /// and `FR-ca` all become `fr-CA`.
 pub fn normalize(locale: &str) -> String {
+    // Gradle writes BCP 47 resource folders as `values-b+sr+Latn`.
+    let bcp47;
+    let locale = match locale.strip_prefix("b+") {
+        Some(rest) => {
+            bcp47 = rest.replace('+', "-");
+            bcp47.as_str()
+        }
+        None => locale,
+    };
     let mut parts = locale
         .split(|c| c == '-' || c == '_')
         .filter(|part| !part.is_empty());
@@ -126,6 +135,66 @@ pub fn resolve(key: &str, locale: &str, table: &[(String, String, String)]) -> S
     key.to_string()
 }
 
+/// One string reference resolved for a preview annotation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedString {
+    /// Resource key without the `R.string.` / `@string/` prefix.
+    pub key: String,
+    /// Text for the annotation locale, `None` when no resource defines it.
+    pub text: Option<String>,
+    /// Locale that supplied the text (`default`, `fr`, `fr-CA`), if any.
+    pub origin: Option<String>,
+}
+
+/// Resolve the source's string references for a preview's locale.
+///
+/// `params` is the parsed `@Preview` annotation, `source` the Kotlin/XML text
+/// using `R.string.x` or `@string/x`, and `values` the project's
+/// `(folder, strings.xml text)` pairs. Each reference is looked up through the
+/// same fallback chain as [`resolve`] (exact locale, language, default), but
+/// the result records which locale supplied the text and leaves a missing key
+/// as `None` instead of echoing the key back.
+pub fn resolve_for_preview(
+    params: &[(String, String)],
+    source: &str,
+    values: &[(String, String)],
+) -> Vec<ResolvedString> {
+    let tag = normalize(&locale_of(params).unwrap_or_default());
+    let language = tag.split('-').next().unwrap_or("").to_string();
+    let mut table: Vec<(String, String, String)> = Vec::new();
+    for (folder, text) in values {
+        table.extend(strings_from_values(folder, text));
+    }
+
+    string_references(source)
+        .into_iter()
+        .map(|key| {
+            let mut resolved: Option<(String, String)> = None;
+            for candidate in [tag.as_str(), language.as_str(), ""] {
+                let row = table
+                    .iter()
+                    .find(|(row_locale, row_key, _)| {
+                        row_key == &key && normalize(row_locale) == candidate
+                    });
+                if let Some((_, _, text)) = row {
+                    let origin = if candidate.is_empty() {
+                        "default".to_string()
+                    } else {
+                        candidate.to_string()
+                    };
+                    resolved = Some((text.clone(), origin));
+                    break;
+                }
+            }
+            ResolvedString {
+                key,
+                text: resolved.as_ref().map(|(text, _)| text.clone()),
+                origin: resolved.map(|(_, origin)| origin),
+            }
+        })
+        .collect()
+}
+
 /// Human-readable name for a preview locale: `Default` or the normalized tag.
 pub fn label(locale: Option<&str>) -> String {
     match locale {
@@ -138,9 +207,9 @@ pub fn label(locale: Option<&str>) -> String {
 ///
 /// `folder` is the resource folder name (`values`, `values-fr-rCA`). Plain
 /// `values` and non-locale qualifiers resolve as the default resources;
-/// locale folders are normalized. Only one-line
-/// `<string name="key">text</string>` elements are read; a string with child
-/// markup keeps the markup as text, which is what the preview would show.
+/// locale folders are normalized. Entries may span lines or share one, and
+/// commented-out entries are skipped. A string with child markup keeps the
+/// markup as text, which is what the preview would show.
 pub fn strings_from_values(folder: &str, text: &str) -> Vec<(String, String, String)> {
     let qualifier = folder.strip_prefix("values-").unwrap_or("");
     let normalized = normalize(qualifier);
@@ -153,24 +222,52 @@ pub fn strings_from_values(folder: &str, text: &str) -> Vec<(String, String, Str
     };
 
     let mut rows = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("<string ") else {
-            continue;
-        };
-        let Some(name) = xml_attribute(rest, "name") else {
-            continue;
-        };
-        let (Some(open), Some(close)) = (rest.find('>'), rest.rfind("</string>")) else {
-            continue;
-        };
-        if open < close {
-            rows.push((
-                locale.clone(),
-                name,
-                rest[open + 1..close].trim().to_string(),
-            ));
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        let after = &rest[start..];
+        if after.starts_with("<!--") {
+            match after.find("-->") {
+                Some(end) => {
+                    rest = &after[end + 3..];
+                    continue;
+                }
+                None => break,
+            }
         }
+        let Some(body) = after.strip_prefix("<string") else {
+            rest = &after[1..];
+            continue;
+        };
+        // `<string-array>` and friends are different elements.
+        let first = body.chars().next();
+        if !matches!(first, Some(ch) if ch.is_whitespace() || ch == '>' || ch == '/') {
+            rest = &after[1..];
+            continue;
+        }
+        let Some(open) = after.find('>') else {
+            break;
+        };
+        let header = &after["<string".len()..open];
+        let Some(name) = xml_attribute(header, "name") else {
+            rest = &after[open + 1..];
+            continue;
+        };
+        if header.trim_end().ends_with('/') {
+            rows.push((locale.clone(), name, String::new()));
+            rest = &after[open + 1..];
+            continue;
+        }
+        let content = &after[open + 1..];
+        let Some(close) = content.find("</string>") else {
+            rest = &after[open + 1..];
+            continue;
+        };
+        rows.push((
+            locale.clone(),
+            name,
+            content[..close].trim().to_string(),
+        ));
+        rest = &content[close + "</string>".len()..];
     }
     rows
 }
@@ -382,5 +479,96 @@ mod tests {
         ));
         assert_eq!(resolve("hello", "fr-CA", &table), "Bonjour");
         assert_eq!(resolve("hello", "de", &table), "Hello");
+    }
+
+    #[test]
+    fn strings_from_values_reads_multiline_and_shared_lines() {
+        let xml = "<resources>\n    <string name=\"multi\">Line one\n        line two</string>\n    <string name=\"one\">A</string><string name=\"two\">B</string>\n    <!-- <string name=\"old\">X</string> -->\n    <string-array name=\"items\"><item>I</item></string-array>\n</resources>";
+        assert_eq!(
+            strings_from_values("values", xml),
+            vec![
+                (
+                    String::new(),
+                    "multi".to_string(),
+                    "Line one\n        line two".to_string()
+                ),
+                (String::new(), "one".to_string(), "A".to_string()),
+                (String::new(), "two".to_string(), "B".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn bcp47_resource_folders_match_annotation_locales() {
+        let folders = dirs(&["values-b+sr+Latn", "values"]);
+        assert_eq!(supported_locales(&folders), vec!["default", "sr-LATN"]);
+
+        let mut table = strings_from_values("values", "<string name=\"hi\">Hello</string>");
+        table.extend(strings_from_values(
+            "values-b+sr+Latn",
+            "<string name=\"hi\">Zdravo</string>",
+        ));
+        assert_eq!(resolve("hi", "sr-Latn", &table), "Zdravo");
+    }
+
+    #[test]
+    fn resolve_for_preview_uses_the_annotation_locale_and_reports_origin() {
+        let values = vec![
+            (
+                "values".to_string(),
+                "<string name=\"hello\">Hello</string><string name=\"only_default\">D</string>"
+                    .to_string(),
+            ),
+            (
+                "values-fr".to_string(),
+                "<string name=\"hello\">Bonjour</string>".to_string(),
+            ),
+            (
+                "values-fr-rCA".to_string(),
+                "<string name=\"hello\">Allo</string>".to_string(),
+            ),
+        ];
+        let source = "Text(stringResource(R.string.hello))\nText(stringResource(R.string.only_default))\nText(stringResource(R.string.missing))";
+        let annotation = params(&[("locale", "\"fr-CA\"")]);
+        assert_eq!(
+            resolve_for_preview(&annotation, source, &values),
+            vec![
+                ResolvedString {
+                    key: "hello".to_string(),
+                    text: Some("Allo".to_string()),
+                    origin: Some("fr-CA".to_string()),
+                },
+                ResolvedString {
+                    key: "only_default".to_string(),
+                    text: Some("D".to_string()),
+                    origin: Some("default".to_string()),
+                },
+                ResolvedString {
+                    key: "missing".to_string(),
+                    text: None,
+                    origin: None,
+                },
+            ]
+        );
+
+        // Language fallback when the exact region has no row.
+        let values = vec![
+            (
+                "values".to_string(),
+                "<string name=\"hello\">Hello</string>".to_string(),
+            ),
+            (
+                "values-fr".to_string(),
+                "<string name=\"hello\">Bonjour</string>".to_string(),
+            ),
+        ];
+        assert_eq!(
+            resolve_for_preview(&annotation, source, &values)[0].origin.as_deref(),
+            Some("fr")
+        );
+        // Without a locale parameter the default resources answer.
+        let resolved = resolve_for_preview(&[], source, &values);
+        assert_eq!(resolved[0].text.as_deref(), Some("Hello"));
+        assert_eq!(resolved[0].origin.as_deref(), Some("default"));
     }
 }

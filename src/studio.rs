@@ -9239,6 +9239,24 @@ impl Studio {
         };
     }
 
+    /// Project `values*` resource files as `(folder, text)` pairs.
+    ///
+    /// Buffers win over disk, and the folder name keeps its locale qualifier
+    /// (`values-de`) so locale resolution can report the origin.
+    fn preview_values_files(&self) -> Vec<(String, String)> {
+        self.preview_project_files()
+            .into_iter()
+            .filter_map(|(path, text)| {
+                let normalized = path.replace('\\', "/");
+                if !normalized.ends_with(".xml") || !normalized.contains("/res/values") {
+                    return None;
+                }
+                let folder = normalized.rsplit('/').nth(1)?.to_string();
+                Some((folder, text))
+            })
+            .collect()
+    }
+
     /// Locale-aware string table from the project's values resources.
     fn preview_string_table(&self) -> Vec<(String, String, String)> {
         let mut table = Vec::new();
@@ -9530,6 +9548,7 @@ impl Studio {
             return Vec::new();
         };
         let params = &target.annotation.params;
+        let source = self.compose_target_text(&target.path);
         let (width, height) = crate::previewdims::of(params, (360, 640));
         let orientation = if width > height { "landscape" } else { "portrait" };
         let insets = crate::previewsystemui::insets(params, orientation);
@@ -9560,6 +9579,17 @@ impl Studio {
             crate::previewsystemui::describe(&insets),
             format!("content: {} x {} dp", content.0, content.1),
         ];
+        // Resolve the target's string references for the annotation locale,
+        // naming the locale that supplied each text.
+        let values = self.preview_values_files();
+        for resolved in crate::previewlocale::resolve_for_preview(&params, &source, &values) {
+            lines.push(match (&resolved.text, &resolved.origin) {
+                (Some(text), Some(origin)) => {
+                    format!("string {} = {text} ({origin})", resolved.key)
+                }
+                _ => format!("string {} = <missing>", resolved.key),
+            });
+        }
         if !self.compose_strings.is_empty() {
             lines.push(format!("strings: {}", self.compose_strings.join(", ")));
         }
@@ -17678,6 +17708,63 @@ fun Home() {
             config
                 .iter()
                 .any(|line| line == "background: dark surface (#121212)"),
+            "{config:?}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preview_locale_strings_resolve_with_origin() {
+        let root = scratch("preview-locale");
+        let values = root.join("res/values");
+        let german = root.join("res/values-de");
+        fs::create_dir_all(&values).unwrap();
+        fs::create_dir_all(&german).unwrap();
+        fs::write(
+            values.join("strings.xml"),
+            "<resources>\n    <string name=\"default_only\">Default</string>\n</resources>\n",
+        )
+        .unwrap();
+        fs::write(
+            german.join("strings.xml"),
+            "<resources>\n    <string name=\"localized\">Hallo</string>\n</resources>\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Home.kt"),
+            "@Preview(locale = \"de\")\n@Composable\nfun Home() {\n    Text(R.string.localized)\n    Text(R.string.default_only)\n    Text(R.string.missing_key)\n}\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_compose_preview();
+        let index = studio
+            .compose_targets
+            .iter()
+            .position(|target| target.function == "Home")
+            .unwrap();
+        studio.select_compose_target(index);
+
+        let config = studio.compose_config(index);
+        assert!(
+            config
+                .iter()
+                .any(|line| line == "string localized = Hallo (de)"),
+            "{config:?}"
+        );
+        // Present only in the default values: resolved with the default origin.
+        assert!(
+            config
+                .iter()
+                .any(|line| line == "string default_only = Default (default)"),
+            "{config:?}"
+        );
+        // No resource defines it: reported as missing, not echoed.
+        assert!(
+            config
+                .iter()
+                .any(|line| line == "string missing_key = <missing>"),
             "{config:?}"
         );
 
