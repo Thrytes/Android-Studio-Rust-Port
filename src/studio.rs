@@ -453,6 +453,36 @@ fn free_disk_bytes(_path: &Path) -> Option<u64> {
     None
 }
 
+/// Run one `adb ...` argument vector hidden.
+fn run_adb_args(adb: &Path, args: &[String]) -> Result<(), String> {
+    let mut process = if cfg!(windows)
+        && matches!(
+            adb.extension().and_then(|extension| extension.to_str()),
+            Some("bat" | "cmd")
+        )
+    {
+        let mut process = Command::new("cmd.exe");
+        process.arg("/C").arg(adb);
+        process
+    } else {
+        Command::new(adb)
+    };
+    process
+        .args(args.iter().skip(1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::processext::hide_window(&mut process);
+    let status = process
+        .status()
+        .map_err(|error| format!("Could not run adb: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("adb failed ({status})"))
+    }
+}
+
 fn walk_android_files(dir: &Path, visit: &mut dyn FnMut(&Path)) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -2179,6 +2209,11 @@ pub struct Studio {
     pub battery_level: u32,
     pub record_bitrate: String,
     pub record_time_limit: u32,
+    /// Recording workflow: live session, last phase, saved file and error.
+    pub record_session: Option<crate::sessionrecord::Session>,
+    pub record_phase: crate::sessionrecord::Phase,
+    pub record_saved_path: Option<String>,
+    pub record_error: Option<String>,
     pub rotation_name: String,
     pub avd_name: String,
     pub avd_new_name: String,
@@ -2719,6 +2754,10 @@ impl Studio {
             battery_level: 100,
             record_bitrate: "4M".to_string(),
             record_time_limit: 0,
+            record_session: None,
+            record_phase: crate::sessionrecord::Phase::Idle,
+            record_saved_path: None,
+            record_error: None,
             rotation_name: "Portrait".to_string(),
             avd_name: "Pixel_10a".to_string(),
             avd_new_name: "Pixel_10a_copy".to_string(),
@@ -13012,6 +13051,143 @@ impl Studio {
         }
     }
 
+    /// Record the selected device: start, stop, pull and save one MP4.
+    ///
+    /// Refuses without a device. The pulled file is re-checked as a playable
+    /// MP4; an unplayable pull keeps the session at
+    /// [`crate::sessionrecord::Phase::Pulled`] for [`Self::retry_recording_save`].
+    pub fn record_device_session(&mut self) -> Result<(), String> {
+        let Some(serial) = self.selected_device.clone() else {
+            return Err("Select a device first.".to_string());
+        };
+        let project = self.project.clone().unwrap_or_else(|| PathBuf::from("."));
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis().to_string())
+            .unwrap_or_else(|_| "session".to_string());
+        let local = project
+            .join("recordings")
+            .join(crate::sessionrecord::local_name(&stamp));
+        if let Some(parent) = local.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let mut session = crate::sessionrecord::Session::new(
+            &serial,
+            crate::sessionrecord::default_remote(),
+            &local.to_string_lossy(),
+        );
+        let adb = self
+            .sdk_location
+            .as_ref()
+            .and_then(|sdk| sdk.adb.clone())
+            .unwrap_or_else(|| PathBuf::from("adb"));
+        let bitrate = {
+            let value = self.record_bitrate.trim().to_string();
+            if value.is_empty() {
+                None
+            } else {
+                Some(value)
+            }
+        };
+        let time_limit = if self.record_time_limit > 0 {
+            Some(self.record_time_limit)
+        } else {
+            None
+        };
+        // The size gate only has to be non-zero here; the real pulled file is
+        // validated as an MP4 right after.
+        let result = crate::sessionrecord::run_session(
+            &mut session,
+            bitrate.as_deref(),
+            time_limit,
+            1,
+            |args| run_adb_args(&adb, args),
+        );
+        match result {
+            Ok(_) => {
+                // run_session accepted the placeholder size; re-open the same
+                // file through the byte check so a bad pull stays retryable.
+                session.phase = crate::sessionrecord::Phase::Pulled;
+                match session.save_file() {
+                    Ok(path) => {
+                        self.record_phase = session.phase;
+                        self.record_saved_path = Some(path.clone());
+                        self.record_error = None;
+                        self.record_session = Some(session);
+                        self.banner = Some(Banner::Info(format!("Recording saved: {path}")));
+                        Ok(())
+                    }
+                    Err(message) => {
+                        self.record_phase = session.phase;
+                        self.record_session = Some(session);
+                        self.record_error = Some(message.clone());
+                        self.banner = Some(Banner::Error(message.clone()));
+                        Err(message)
+                    }
+                }
+            }
+            Err(message) => {
+                self.record_phase = session.phase;
+                self.record_session = Some(session);
+                self.record_error = Some(message.clone());
+                self.banner = Some(Banner::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
+    /// Re-check the pulled recording and save it once it is a playable MP4.
+    pub fn retry_recording_save(&mut self) -> Result<(), String> {
+        let Some(mut session) = self.record_session.take() else {
+            return Err("No pulled recording to save.".to_string());
+        };
+        match session.save_file() {
+            Ok(path) => {
+                self.record_phase = session.phase;
+                self.record_saved_path = Some(path.clone());
+                self.record_error = None;
+                self.record_session = Some(session);
+                self.banner = Some(Banner::Info(format!("Recording saved: {path}")));
+                Ok(())
+            }
+            Err(message) => {
+                self.record_phase = session.phase;
+                self.record_session = Some(session);
+                self.record_error = Some(message.clone());
+                self.banner = Some(Banner::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
+    /// Playback arguments for the saved recording, without opening it.
+    pub fn recording_playback_args(&self) -> Option<Vec<String>> {
+        self.record_saved_path
+            .as_deref()
+            .map(crate::sessionrecord::playback_args)
+    }
+
+    /// Open the saved recording in the system player.
+    pub fn play_recording(&mut self) -> Result<(), String> {
+        let args = self
+            .recording_playback_args()
+            .ok_or_else(|| "No saved recording to play.".to_string())?;
+        let (program, rest) = args
+            .split_first()
+            .ok_or_else(|| "No player command.".to_string())?;
+        let mut process = Command::new(program);
+        process
+            .args(rest)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        crate::processext::hide_window(&mut process);
+        process
+            .status()
+            .map_err(|e| format!("Could not open the recording: {e}"))?;
+        Ok(())
+    }
+
     // --------------------------------------------------------- scratch files
 
     /// Create a scratch file outside the project and open it.
@@ -18829,6 +19005,76 @@ fun Home() {
             }
             other => panic!("expected info banner, got {other:?}"),
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn session_record_runs_to_saved_and_retries_unplayable() {
+        let root = scratch("session-record");
+        let sdk_root = root.join("sdk");
+        fs::create_dir_all(sdk_root.join("platform-tools")).unwrap();
+        let adb = sdk_root.join("platform-tools").join("adb.bat");
+        let bin = adb.parent().unwrap().to_path_buf();
+        // Stub adb: on pull, copy a good or bad MP4 to the requested target.
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\" pull \" >nul\r\nif errorlevel 1 exit /b 0\r\nfor %%a in (%*) do set \"target=%%a\"\r\nif exist \"%~dp0bad.flag\" goto bad\r\ncopy /Y \"%~dp0good.mp4\" \"%target%\" >nul\r\nexit /b 0\r\n:bad\r\ncopy /Y \"%~dp0bad.mp4\" \"%target%\" >nul\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        fs::write(bin.join("good.mp4"), b"\x00\x00\x00\x18ftypmp42").unwrap();
+        fs::write(bin.join("bad.mp4"), b"not-an-mp4").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.record_bitrate = "4M".to_string();
+
+        // No device: refused before adb runs.
+        let error = studio.record_device_session().unwrap_err();
+        assert!(error.contains("Select a device"), "{error}");
+        assert!(!bin.join("calls.txt").exists());
+
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: sdk_root.clone(),
+            adb: Some(adb),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+
+        // A complete run ends Saved with a playback target.
+        studio.record_device_session().unwrap();
+        assert_eq!(studio.record_phase, crate::sessionrecord::Phase::Saved);
+        let saved = studio.record_saved_path.clone().unwrap();
+        assert!(Path::new(&saved).is_file(), "{saved}");
+        assert_eq!(
+            studio.recording_playback_args().unwrap().last().map(String::as_str),
+            Some(saved.as_str())
+        );
+
+        // An unplayable pull stays Pulled and is retryable.
+        fs::write(bin.join("bad.flag"), "").unwrap();
+        let error = studio.record_device_session().unwrap_err();
+        assert!(error.contains("playable MP4"), "{error}");
+        assert_eq!(studio.record_phase, crate::sessionrecord::Phase::Pulled);
+        let pulled = studio
+            .record_session
+            .as_ref()
+            .unwrap()
+            .recording
+            .local
+            .clone();
+
+        // Still bad: the retry is refused and the phase stays Pulled.
+        let error = studio.retry_recording_save().unwrap_err();
+        assert!(!error.is_empty());
+        assert_eq!(studio.record_phase, crate::sessionrecord::Phase::Pulled);
+
+        // A playable file later saves on retry.
+        fs::write(&pulled, b"\x00\x00\x00\x18ftypmp42").unwrap();
+        studio.retry_recording_save().unwrap();
+        assert_eq!(studio.record_phase, crate::sessionrecord::Phase::Saved);
+        assert_eq!(studio.record_saved_path.as_deref(), Some(pulled.as_str()));
 
         let _ = fs::remove_dir_all(&root);
     }
