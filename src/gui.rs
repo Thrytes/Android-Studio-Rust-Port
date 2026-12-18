@@ -5899,16 +5899,21 @@ fn recomposition_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(RichText::new("Recomposed").strong().size(10.5));
                             ui.label(RichText::new("Skipped").strong().size(10.5));
                             ui.label(RichText::new("Skip ratio").strong().size(10.5));
+                            ui.label(RichText::new("State").strong().size(10.5));
                             ui.end_row();
-                            for item in crate::recomposition::hottest(&studio.recompositions, 100)
-                            {
-                                ui.label(RichText::new(&item.name).monospace().size(10.5));
-                                ui.label(item.recompositions.to_string());
-                                ui.label(item.skips.to_string());
-                                ui.label(format!(
-                                    "{:.0}%",
-                                    crate::recomposition::ratio(item) * 100.0
-                                ));
+                            for row in &studio.recomposition_rows {
+                                ui.label(RichText::new(row.label()).monospace().size(10.5));
+                                ui.label(row.recompositions().to_string());
+                                ui.label(row.skips().to_string());
+                                ui.label(skip_ratio_text(row));
+                                match skip_badge(row) {
+                                    Some(badge) => {
+                                        ui.label(RichText::new(badge).size(9.5).color(WARNING));
+                                    }
+                                    None => {
+                                        ui.label(RichText::new("-").size(9.5).color(MUTED));
+                                    }
+                                }
                                 ui.end_row();
                             }
                         });
@@ -5920,6 +5925,20 @@ fn recomposition_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if close {
         studio.recomposition_open = false;
     }
+}
+
+/// Skip share for one tree row, e.g. `50%`; `-` when it never appeared.
+fn skip_ratio_text(row: &crate::recomposition::TreeRow) -> String {
+    let total = row.recompositions() + row.skips();
+    if total == 0 {
+        return "-".to_string();
+    }
+    format!("{:.0}%", row.skips() as f32 / total as f32 * 100.0)
+}
+
+/// Badge for a tree row that was skipped at least once.
+fn skip_badge(row: &crate::recomposition::TreeRow) -> Option<&'static str> {
+    row.skipped().then_some("skipped")
 }
 
 /// UI Check: accessibility and layout issues in the active layout.
@@ -12609,5 +12628,39 @@ mod tests {
             ]
         );
         assert!(compose_resource_pairs(&[]).is_empty());
+    }
+
+    #[test]
+    fn recomposition_row_columns_show_counts_ratio_and_badge() {
+        let row = |recompositions, skips| crate::recomposition::TreeRow {
+            node: crate::recomposition::TreeNode {
+                name: "MainScreen".to_string(),
+                depth: 0,
+            },
+            counters: Some(crate::recomposition::Recomposition {
+                name: "MainScreen".to_string(),
+                recompositions,
+                skips,
+            }),
+        };
+        let half = row(2, 2);
+        assert_eq!(half.label(), "MainScreen (2 recomposed, 2 skipped)");
+        assert_eq!(skip_ratio_text(&half), "50%");
+        assert_eq!(skip_badge(&half), Some("skipped"));
+
+        let clean = row(3, 0);
+        assert_eq!(skip_ratio_text(&clean), "0%");
+        assert_eq!(skip_badge(&clean), None);
+
+        // A node the log never mentioned has no observations to report.
+        let unseen = crate::recomposition::TreeRow {
+            node: crate::recomposition::TreeNode {
+                name: "Unseen".to_string(),
+                depth: 1,
+            },
+            counters: None,
+        };
+        assert_eq!(skip_ratio_text(&unseen), "-");
+        assert_eq!(skip_badge(&unseen), None);
     }
 }
