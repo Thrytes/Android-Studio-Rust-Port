@@ -455,6 +455,11 @@ fn free_disk_bytes(_path: &Path) -> Option<u64> {
 
 /// Run one `adb ...` argument vector hidden.
 fn run_adb_args(adb: &Path, args: &[String]) -> Result<(), String> {
+    run_adb_args_output(adb, args).map(|_| ())
+}
+
+/// Run one `adb ...` argument vector hidden and return its combined output.
+fn run_adb_args_output(adb: &Path, args: &[String]) -> Result<String, String> {
     let mut process = if cfg!(windows)
         && matches!(
             adb.extension().and_then(|extension| extension.to_str()),
@@ -470,16 +475,30 @@ fn run_adb_args(adb: &Path, args: &[String]) -> Result<(), String> {
     process
         .args(args.iter().skip(1))
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     crate::processext::hide_window(&mut process);
-    let status = process
-        .status()
+    let output = process
+        .output()
         .map_err(|error| format!("Could not run adb: {error}"))?;
-    if status.success() {
-        Ok(())
+    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    if !output.status.success() {
+        return Err(format!("adb failed: {}", text.trim()));
+    }
+    Ok(text)
+}
+
+/// Run one shell command line hidden (Windows `cmd /C`, else `sh -c`).
+fn run_shell_line(command: &str) -> Result<(), String> {
+    if cfg!(windows) {
+        run_shell_args(&[
+            "cmd".to_string(),
+            "/C".to_string(),
+            command.to_string(),
+        ])
     } else {
-        Err(format!("adb failed ({status})"))
+        run_shell_args(&["sh".to_string(), "-c".to_string(), command.to_string()])
     }
 }
 
@@ -2403,6 +2422,18 @@ pub struct Studio {
     pub coverage_open: bool,
     pub coverage_title: String,
     pub coverage_report: Option<crate::coverage::Report>,
+    /// Raw JaCoCo XML, kept for per-line gutter coverage.
+    pub coverage_xml: Option<String>,
+    /// Custom file templates and the fields of the create dialog.
+    pub file_templates: Vec<crate::filetemplate::Template>,
+    pub file_template_name: String,
+    pub file_template_package: String,
+    pub file_template_class: String,
+    pub file_template_values: Vec<(String, String)>,
+    /// Streamed output of the last generic Gradle task.
+    pub gradle_run_output: String,
+    /// Why the last rotation could not be verified.
+    pub rotation_error: Option<String>,
     /// Layout editor: Code/Split/Design, the shared selection and the
     /// attribute panel's edit buffers.
     pub layout_mode: LayoutMode,
@@ -2461,7 +2492,7 @@ pub struct Studio {
     gradle_tasks_rx: Option<Receiver<Result<Vec<crate::gradletasks::GradleTask>, String>>>,
     /// Generic Gradle task run: any task, streamed into the banner, and it
     /// never deploys an APK.
-    gradle_run_rx: Option<Receiver<Result<String, String>>>,
+    gradle_run_rx: Option<Receiver<(Result<String, String>, String)>>,
     /// PID of the running generic Gradle task, so Cancel can stop it.
     gradle_run_pid: Option<u32>,
     /// VCS panel.
@@ -2930,6 +2961,14 @@ impl Studio {
             coverage_open: false,
             coverage_title: String::new(),
             coverage_report: None,
+            coverage_xml: None,
+            file_templates: Vec::new(),
+            file_template_name: String::new(),
+            file_template_package: String::new(),
+            file_template_class: String::new(),
+            file_template_values: Vec::new(),
+            gradle_run_output: String::new(),
+            rotation_error: None,
             layout_mode: LayoutMode::Code,
             editor_light_theme: false,
             theme_dirty: false,
@@ -5132,7 +5171,25 @@ impl Studio {
     /// task reruns every action but nothing is installed or launched.
     pub fn rebuild_active(&mut self) -> Result<(), String> {
         let task = self.task()?;
-        self.run_gradle_task_args(&task, &["--rerun-tasks"])
+        let extra = self.rebuild_args(&task);
+        let borrowed: Vec<&str> = extra.iter().map(String::as_str).collect();
+        self.run_gradle_task_args(&task, &borrowed)
+    }
+
+    /// Gradle flags for a rebuild of `task`, without the task name itself.
+    ///
+    /// `gradleflags::rerun_args` owns the rerun policy for any task, not only
+    /// assemble. Offline stays out because the runner adds it once.
+    pub fn rebuild_args(&self, task: &str) -> Vec<String> {
+        let mut args =
+            crate::gradleflags::rerun_args(std::slice::from_ref(&task.to_string()), self.gradle_offline);
+        args.retain(|arg| arg != task && arg != "--offline");
+        args
+    }
+
+    /// Output streamed by the last generic Gradle task.
+    pub fn gradle_output(&self) -> &str {
+        &self.gradle_run_output
     }
 
     /// Stop the active build (Ctrl+F2).
@@ -5186,12 +5243,14 @@ impl Studio {
         // Generic Gradle task result: report it, never deploy.
         let gradle_run = self.gradle_run_rx.as_ref().map(|rx| rx.try_recv());
         match gradle_run {
-            Some(Ok(Ok(message))) => {
+            Some(Ok((Ok(message), output))) => {
+                self.gradle_run_output = output;
                 self.banner = Some(Banner::Info(message));
                 self.gradle_run_rx = None;
                 self.gradle_run_pid = None;
             }
-            Some(Ok(Err(message))) => {
+            Some(Ok((Err(message), output))) => {
+                self.gradle_run_output = output;
                 self.banner = Some(Banner::Error(message));
                 self.gradle_run_rx = None;
                 self.gradle_run_pid = None;
@@ -12545,8 +12604,9 @@ impl Studio {
                 }
                 Err(e) => Err(format!("{task_for_thread}: {e}")),
             };
-            let _ = tx.send(message);
+            let _ = tx.send((message, text));
         });
+        self.gradle_run_output.clear();
         self.gradle_run_rx = Some(rx);
         self.banner = Some(Banner::Info(format!("Running {task}…")));
         Ok(())
@@ -13664,6 +13724,7 @@ impl Studio {
         match fs::read_to_string(path) {
             Ok(xml) => {
                 self.coverage_report = Some(crate::coverage::parse_jacoco(&xml));
+                self.coverage_xml = Some(xml);
                 self.coverage_title = path
                     .file_name()
                     .map(|name| name.to_string_lossy().to_string())
@@ -13676,6 +13737,185 @@ impl Studio {
                 )));
             }
         }
+    }
+
+    /// Per-line coverage for `path` from the loaded JaCoCo report.
+    ///
+    /// This is the gutter's source: `coverage::parse_lines` over the stored
+    /// XML, then `coverage::for_source` to match the file name. Empty when no
+    /// report is loaded or the report has no entry for the file.
+    pub fn coverage_lines_for(&self, path: &str) -> Vec<crate::coverage::LineCoverage> {
+        let Some(xml) = self.coverage_xml.as_deref() else {
+            return Vec::new();
+        };
+        let files = crate::coverage::parse_lines(xml);
+        crate::coverage::for_source(&files, path)
+            .map(|file| file.lines.clone())
+            .unwrap_or_default()
+    }
+
+    /// Add or replace a custom file template from editor text.
+    ///
+    /// Returns the number of templates known afterwards. A template with the
+    /// same name is replaced so the list cannot hold two rows that look alike.
+    pub fn add_file_template(&mut self, text: &str) -> usize {
+        let template = crate::filetemplate::parse(text);
+        let name = template.name.clone();
+        self.file_templates
+            .retain(|existing| !existing.name.eq_ignore_ascii_case(&name));
+        self.file_templates.push(template);
+        self.file_templates.len()
+    }
+
+    /// Create a file from the chosen template in the open project.
+    ///
+    /// Renders `filetemplate::generate` and writes its `path` and `content`.
+    /// Refuses an existing target instead of overwriting it.
+    pub fn create_from_template(&mut self) -> Result<String, String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let template = crate::filetemplate::find(&self.file_templates, &self.file_template_name)
+            .ok_or_else(|| format!("No template named {}.", self.file_template_name))?;
+        let generated = crate::filetemplate::generate(
+            template,
+            &self.file_template_package,
+            &self.file_template_class,
+            &self.file_template_values,
+            &project.display().to_string(),
+        )?;
+        let path = PathBuf::from(&generated.path);
+        if path.exists() {
+            return Err(format!("{} already exists.", path.display()));
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        fs::write(&path, generated.content).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.request_file(&path);
+        Ok(path.display().to_string())
+    }
+
+    /// Rename an AVD and refresh the local AVD list.
+    pub fn rename_avd(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let outcome = crate::avdrename::apply(
+            &self.avd_home.to_string_lossy(),
+            old,
+            new,
+        )?;
+        self.avd_names = avd_names_in(&self.avd_home);
+        self.banner = Some(Banner::Info(format!(
+            "Renamed AVD {old} to {new} ({} identity file(s) updated).",
+            outcome.updated.len()
+        )));
+        Ok(())
+    }
+
+    /// Apply the next rotation and verify the guest accepted it.
+    ///
+    /// Executes `devicerotate::command`, reads back the pinned rotation,
+    /// sensor state and display bounds, and keeps the new label only when
+    /// `devicerotate::applied` confirms them.
+    pub fn apply_rotation(&mut self) -> Result<(), String> {
+        let Some(serial) = self.selected_device.clone() else {
+            return Err("Select a device first.".to_string());
+        };
+        let rotation = crate::devicerotate::next(rotation_from_label(&self.rotation_name));
+        let command = crate::devicerotate::command(&serial, rotation);
+        if let Err(message) = self.run_device_shell(&command) {
+            self.rotation_error = Some(message.clone());
+            self.banner = Some(Banner::Error(message.clone()));
+            return Err(message);
+        }
+        let user = self.run_adb_command(&crate::devicerotate::query_command(&serial))?;
+        let sensor = self.run_adb_command(&crate::devicerotate::sensor_query_command(&serial))?;
+        let display = self.run_adb_command(&crate::devicerotate::display_query_command(&serial))?;
+        // The dump shows the rotated bounds; applied() wants the natural ones.
+        let reported = crate::devicerotate::parse_bounds(&display).unwrap_or((0, 0));
+        let bounds = match rotation {
+            crate::devicerotate::Rotation::Landscape
+            | crate::devicerotate::Rotation::ReverseLandscape => (reported.1, reported.0),
+            _ => reported,
+        };
+        let report = crate::devicerotate::GuestReport {
+            user_rotation: &user,
+            accelerometer: &sensor,
+            dumpsys: &display,
+        };
+        match crate::devicerotate::applied(&report, rotation, bounds) {
+            Ok(()) => {
+                self.rotation_name = crate::devicerotate::label(rotation).to_string();
+                self.rotation_error = None;
+                self.banner = Some(Banner::Info(format!(
+                    "Rotated {} to {}.",
+                    serial,
+                    self.rotation_name
+                )));
+                Ok(())
+            }
+            Err(message) => {
+                self.rotation_error = Some(message.clone());
+                self.banner = Some(Banner::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
+    /// Run one `adb ...` shell command line with the resolved adb path.
+    ///
+    /// The path is quoted only when it contains a space: `cmd /C` treats a
+    /// leading quoted token specially, so an unnecessary quote would break the
+    /// command.
+    fn run_device_shell(&mut self, command: &str) -> Result<(), String> {
+        let adb = self.adb_path();
+        let adb_text = adb.display().to_string();
+        let adb_text = if adb_text.contains(' ') {
+            format!("\"{adb_text}\"")
+        } else {
+            adb_text
+        };
+        let replaced = command.replace("adb ", &format!("{adb_text} "));
+        run_shell_line(&replaced)
+    }
+
+    /// Install a split APK set as one `install-multiple` operation.
+    ///
+    /// Splits are derived from the APK file names, filtered for this device by
+    /// `splitinstall::operation`, run hidden and confirmed from adb's output.
+    pub fn install_split_apks(&mut self, apks: &[String]) -> Result<(), String> {
+        let Some(serial) = self.selected_device.clone() else {
+            return Err("Select a device first.".to_string());
+        };
+        let splits: Vec<crate::splitinstall::SplitApk> = apks
+            .iter()
+            .map(|path| crate::splitinstall::SplitApk {
+                name: Path::new(path)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or(path)
+                    .to_string(),
+                path: path.clone(),
+                size: 0,
+            })
+            .collect();
+        let operation = crate::splitinstall::operation(
+            &splits,
+            &serial,
+            &self.split_abi,
+            &self.split_density,
+            &self.split_language,
+        )?;
+        let adb = self.adb_path();
+        let output = run_adb_args_output(&adb, &operation.args)?;
+        operation.confirm(&output).map_err(|message| {
+            self.banner = Some(Banner::Error(message.clone()));
+            message
+        })?;
+        self.banner = Some(Banner::Info(format!(
+            "Installed {} split(s) on {serial}.",
+            operation.splits.len()
+        )));
+        Ok(())
     }
 
     /// Keep or remove lines matching the filter query (selection or file).
@@ -14126,6 +14366,35 @@ const DEFAULT_HARDWARE_PROFILES: &str = r#"<devices>
   <device id="medium_phone" name="Medium Phone"><skin width="1080" height="2400" density="420"></skin></device>
   <device id="tablet" name="Tablet" width="1600" height="2560" density="320"></device>
 </devices>"#;
+
+/// AVD names in `home`, from `<name>.avd` directories, naturally sorted.
+fn avd_names_in(home: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(home)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .filter_map(|entry| {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    name.strip_suffix(".avd").map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    crate::sortnatural::sort(&mut names);
+    names
+}
+
+/// Rotation enum for the label the toolbar shows.
+fn rotation_from_label(label: &str) -> crate::devicerotate::Rotation {
+    use crate::devicerotate::Rotation;
+    match label {
+        "Landscape" => Rotation::Landscape,
+        "ReversePortrait" => Rotation::ReversePortrait,
+        "ReverseLandscape" => Rotation::ReverseLandscape,
+        _ => Rotation::Portrait,
+    }
+}
 
 /// Where AVDs live; `ANDROID_AVD_HOME` wins over the user default.
 fn avd_home() -> PathBuf {
@@ -20426,6 +20695,184 @@ fun Home() {
         assert!(studio.select_debug_frame(1));
         assert_eq!(studio.debug.selected_frame, 1);
         assert!(!studio.select_debug_frame(2));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn coverage_lines_are_kept_for_the_gutter() {
+        let root = scratch("coverage-lines");
+        let report = root.join("jacoco.xml");
+        fs::write(
+            &report,
+            "<report><package name=\"com/example\"><sourcefile name=\"Main.kt\"><line nr=\"12\" mi=\"0\" ci=\"5\"/><line nr=\"13\" mi=\"3\" ci=\"0\"/></sourcefile></package></report>",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.load_coverage(&report);
+        assert!(studio.coverage_xml.is_some());
+
+        let lines = studio.coverage_lines_for("app/src/main/java/com/example/Main.kt");
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].is_covered());
+        assert!(lines[1].is_missed());
+        assert!(studio.coverage_lines_for("Other.kt").is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn template_creation_writes_the_generated_file() {
+        let root = scratch("file-template");
+        let mut studio = studio_for(&root);
+        studio.add_file_template("# name = Screen\nclass ${NAME}Screen {\n    // ${NOTE}\n}\n");
+        studio.file_template_name = "Screen".to_string();
+        studio.file_template_package = "com.example".to_string();
+        studio.file_template_class = "Main".to_string();
+        studio.file_template_values = vec![("NOTE".to_string(), "hello".to_string())];
+
+        let created = studio.create_from_template().unwrap();
+        let path = PathBuf::from(&created);
+        assert!(path.is_file(), "{created}");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("package com.example"), "{text}");
+        assert!(text.contains("class MainScreen"), "{text}");
+        assert!(text.contains("// hello"), "{text}");
+        // The target is never overwritten.
+        assert!(studio.create_from_template().is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rebuild_args_rerun_any_task_and_output_is_exposed() {
+        let root = scratch("gradle-output");
+        let mut studio = studio_for(&root);
+        studio.gradle_offline = true;
+
+        // Any task, not only assemble, gets the rerun flag; offline is added
+        // once by the runner and the task name is passed separately.
+        let args = studio.rebuild_args(":app:testDebugUnitTest");
+        assert!(args.contains(&"--rerun-tasks".to_string()), "{args:?}");
+        assert!(!args.contains(&"--offline".to_string()), "{args:?}");
+        assert!(
+            !args.iter().any(|arg| arg == ":app:testDebugUnitTest"),
+            "{args:?}"
+        );
+
+        studio.gradle_run_output = "> Task :app:testDebugUnitTest\nBUILD SUCCESSFUL\n".to_string();
+        assert!(studio.gradle_output().contains("BUILD SUCCESSFUL"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn avd_rename_keeps_data_and_refreshes_the_list() {
+        let root = scratch("avd-rename");
+        let mut studio = studio_for(&root);
+        studio.avd_home = root.join("avd");
+        let avd_dir = studio.avd_home.join("Old.avd");
+        fs::create_dir_all(&avd_dir).unwrap();
+        fs::write(avd_dir.join("config.ini"), "AvdId=Old\n").unwrap();
+        fs::write(
+            studio.avd_home.join("Old.ini"),
+            format!("path={}\navd.ini.displayname=Old\n", avd_dir.display()),
+        )
+        .unwrap();
+
+        studio.rename_avd("Old", "New").unwrap();
+        assert!(!studio.avd_home.join("Old.avd").exists());
+        assert!(studio.avd_home.join("New.avd").join("config.ini").is_file());
+        assert!(studio.avd_home.join("New.ini").is_file());
+        assert!(studio.avd_names.contains(&"New".to_string()));
+        assert!(!studio.avd_names.contains(&"Old".to_string()));
+        let config = fs::read_to_string(studio.avd_home.join("New.avd/config.ini")).unwrap();
+        assert!(config.contains("AvdId=New"), "{config}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rotation_is_verified_against_the_guest() {
+        let root = scratch("rotation-verified");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\"put system accelerometer_rotation 0\" >nul\r\nif not errorlevel 1 goto pin\r\necho %* | findstr /C:\"put system user_rotation 1\" >nul\r\nif not errorlevel 1 goto setrot\r\necho %* | findstr /C:\"get accelerometer_rotation\" >nul\r\nif not errorlevel 1 goto getaccel\r\necho %* | findstr /C:\"get system user_rotation\" >nul\r\nif not errorlevel 1 goto getrot\r\necho %* | findstr /C:\"dumpsys display\" >nul\r\nif not errorlevel 1 goto bounds\r\nexit /b 0\r\n:pin\r\necho 0 > \"%~dp0accel.txt\"\r\nexit /b 0\r\n:setrot\r\necho 1 > \"%~dp0rot.txt\"\r\nexit /b 0\r\n:getaccel\r\necho 0\r\nexit /b 0\r\n:getrot\r\nif exist \"%~dp0wrong.txt\" goto wrongrot\r\nif exist \"%~dp0rot.txt\" goto showrot\r\necho 0\r\nexit /b 0\r\n:showrot\r\ntype \"%~dp0rot.txt\"\r\nexit /b 0\r\n:wrongrot\r\necho 0\r\nexit /b 0\r\n:bounds\r\nif exist \"%~dp0rot.txt\" goto showbounds\r\necho init=1080x2400\r\nexit /b 0\r\n:showbounds\r\necho init=2400x1080\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: root.clone(),
+            adb: Some(adb),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.rotation_name = "Portrait".to_string();
+
+        studio.apply_rotation().unwrap();
+        assert_eq!(studio.rotation_name, "Landscape");
+        assert!(studio.rotation_error.is_none());
+
+        // A guest that reports the old rotation is not accepted.
+        fs::write(root.join("wrong.txt"), "").unwrap();
+        studio.rotation_name = "Portrait".to_string();
+        assert!(studio.apply_rotation().is_err());
+        assert!(studio.rotation_error.is_some());
+        assert_eq!(studio.rotation_name, "Portrait");
+        assert!(matches!(studio.banner, Some(Banner::Error(_))));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn split_install_confirms_the_operation() {
+        let root = scratch("split-install");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\"install-multiple\" >nul\r\nif errorlevel 1 exit /b 0\r\nif exist \"%~dp0fail.txt\" goto fail\r\necho Success\r\nexit /b 0\r\n:fail\r\necho Failure [INSTALL_FAILED_TEST_ONLY]\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        let mut apks = Vec::new();
+        for name in [
+            "base.apk",
+            "config.arm64_v8a.apk",
+            "config.xxhdpi.apk",
+            "config.en.apk",
+        ] {
+            let path = root.join(name);
+            fs::write(&path, "apk").unwrap();
+            apks.push(path.display().to_string());
+        }
+
+        let mut studio = studio_for(&root);
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: root.clone(),
+            adb: Some(adb),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.split_abi = "arm64-v8a".to_string();
+        studio.split_density = "xxhdpi".to_string();
+        studio.split_language = "en".to_string();
+
+        studio.install_split_apks(&apks).unwrap();
+        let calls = fs::read_to_string(root.join("calls.txt")).unwrap();
+        assert!(calls.contains("install-multiple"), "{calls}");
+        for apk in &apks {
+            assert!(calls.contains(apk), "missing {apk}: {calls}");
+        }
+
+        // A rejected install is surfaced from adb's output.
+        fs::write(root.join("fail.txt"), "").unwrap();
+        let error = studio.install_split_apks(&apks).unwrap_err();
+        assert!(error.contains("INSTALL_FAILED_TEST_ONLY"), "{error}");
 
         let _ = fs::remove_dir_all(&root);
     }
