@@ -9867,6 +9867,31 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.add_space(8.0);
             ui.label(RichText::new("Keymap").size(12.0).strong().color(BRIGHT));
+            let chord_search_id = ui.make_persistent_id("keymap-chord-search");
+            let mut chord_search: String = ui
+                .ctx()
+                .data(|data| data.get_temp(chord_search_id))
+                .unwrap_or_default();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Find action by shortcut").size(10.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut chord_search)
+                        .hint_text("Ctrl+Shift+F")
+                        .desired_width(140.0),
+                );
+                let bound = actions_for_chord(&studio.keymap.bindings, &chord_search);
+                let (text, color) = if chord_search.trim().is_empty() {
+                    (String::new(), MUTED)
+                } else if bound.is_empty() {
+                    ("Unbound".to_string(), WARNING)
+                } else {
+                    (bound.join(", "), RUN_GREEN)
+                };
+                ui.label(RichText::new(text).size(9.5).color(color));
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(chord_search_id, chord_search.clone())
+                });
+            });
             let bindings: Vec<(String, String)> = studio
                 .keymap
                 .bindings
@@ -9879,6 +9904,10 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 })
                 .collect();
             for (action, chord) in &bindings {
+                // The Settings search also narrows the keymap list.
+                if !matches("Keymap") && !matches(action) && !matches(chord) {
+                    continue;
+                }
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{:<28} {}", action, chord))
@@ -11336,6 +11365,19 @@ fn zoom_percent(zoom: f32) -> String {
 fn settings_match(query: &str, label: &str) -> bool {
     let query = query.trim().to_lowercase();
     query.is_empty() || label.to_lowercase().contains(&query)
+}
+
+/// Actions bound to `chord` in the active keymap, in binding order.
+fn actions_for_chord(bindings: &[crate::keymap::Binding], chord: &str) -> Vec<String> {
+    let Some(parsed) = crate::keymap::parse_chord(chord) else {
+        return Vec::new();
+    };
+    let wanted = crate::keymap::format_chord(&parsed);
+    bindings
+        .iter()
+        .filter(|binding| crate::keymap::format_chord(&binding.chord) == wanted)
+        .map(|binding| binding.action.clone())
+        .collect()
 }
 
 /// Character ranges of the symbol under the caret, for usage painting.
@@ -15190,6 +15232,31 @@ mod tests {
         assert!(settings_match("FONT", "Font size"));
         assert!(settings_match("zoom", "Interface zoom"));
         assert!(!settings_match("keymap", "Font size"));
+    }
+
+    #[test]
+    fn actions_for_chord_lists_every_binding() {
+        let bindings = vec![
+            crate::keymap::Binding {
+                action: "save".to_string(),
+                chord: crate::keymap::parse_chord("Ctrl+S").unwrap(),
+            },
+            crate::keymap::Binding {
+                action: "saveAll".to_string(),
+                chord: crate::keymap::parse_chord("Ctrl+S").unwrap(),
+            },
+            crate::keymap::Binding {
+                action: "find".to_string(),
+                chord: crate::keymap::parse_chord("Ctrl+F").unwrap(),
+            },
+        ];
+        assert_eq!(
+            actions_for_chord(&bindings, "ctrl+s"),
+            vec!["save", "saveAll"]
+        );
+        assert_eq!(actions_for_chord(&bindings, "Ctrl+F"), vec!["find"]);
+        assert!(actions_for_chord(&bindings, "Alt+X").is_empty());
+        assert!(actions_for_chord(&bindings, "not a chord").is_empty());
     }
 
     #[test]
