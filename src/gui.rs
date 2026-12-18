@@ -9575,6 +9575,26 @@ fn flatten_view(
     }
 }
 
+/// Margin sides the one-side control offers, in `MARGIN_ATTRIBUTES` order.
+fn margin_sides() -> Vec<&'static str> {
+    crate::layout_props::MARGIN_ATTRIBUTES
+        .iter()
+        .filter_map(|attribute| attribute.strip_prefix("android:layout_margin"))
+        .filter_map(|suffix| match suffix {
+            "Start" => Some("start"),
+            "Top" => Some("top"),
+            "End" => Some("end"),
+            "Bottom" => Some("bottom"),
+            "Left" => Some("left"),
+            "Right" => Some("right"),
+            "Horizontal" => Some("horizontal"),
+            "Vertical" => Some("vertical"),
+            // The bare `android:layout_margin` is the whole-margin row.
+            _ => None,
+        })
+        .collect()
+}
+
 /// Design mode: component tree, clickable preview and the attribute panel.
 /// All three share one selection through `layout_editor`.
 fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -9877,6 +9897,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         };
         let properties = crate::layout_props::editable_for(&tag);
         let mut apply: Option<(&'static str, String)> = None;
+        let mut margin_apply: Option<(String, String)> = None;
         for property in properties {
             let buffer = match property.name {
                 "android:text" => &mut studio.layout_attr_text,
@@ -9901,6 +9922,50 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 if let Some(resolved) = resolved_text.as_ref() {
                     ui.label(RichText::new(format!("= {resolved}")).size(9.5).color(MUTED));
                 }
+            }
+        }
+        // One margin side at a time: the whole-margin row cannot express
+        // `layout_marginStart`-style overrides. Selector and value live in
+        // egui memory, so Studio needs no extra field.
+        let side_id = ui.make_persistent_id("layout-margin-side");
+        let value_id = ui.make_persistent_id("layout-margin-value");
+        let mut side: String = ui
+            .ctx()
+            .data(|data| data.get_temp(side_id))
+            .unwrap_or_else(|| "start".to_string());
+        let mut value: String = ui
+            .ctx()
+            .data(|data| data.get_temp(value_id))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Margin side").size(10.5).color(MUTED));
+            let side_combo = egui::ComboBox::from_id_salt("layout-margin-side-picker")
+                .selected_text(&side)
+                .width(110.0)
+                .show_ui(ui, |ui| {
+                    for option in margin_sides() {
+                        ui.selectable_value(&mut side, option.to_string(), option);
+                    }
+                });
+            side_combo.response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "margin side")
+            });
+            ui.add(
+                egui::TextEdit::singleline(&mut value)
+                    .hint_text("16dp")
+                    .desired_width(90.0),
+            );
+            if ui.small_button("Apply margin").clicked() {
+                margin_apply = Some((side.clone(), value.clone()));
+            }
+        });
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(side_id, side.clone());
+            data.insert_temp(value_id, value.clone());
+        });
+        if let Some((side, value)) = margin_apply {
+            if let Err(message) = studio.set_layout_margin(&side, &value) {
+                studio.banner = Some(Banner::Error(message));
             }
         }
         if let Some((name, value)) = apply {
@@ -12407,5 +12472,31 @@ mod tests {
             logcat_kept_lines(lines.iter(), &query, &processes),
             vec![&lines[0]]
         );
+    }
+
+    #[test]
+    fn margin_sides_cover_every_side_attribute() {
+        let sides = margin_sides();
+        assert_eq!(
+            sides,
+            vec![
+                "start",
+                "top",
+                "end",
+                "bottom",
+                "left",
+                "right",
+                "horizontal",
+                "vertical",
+            ]
+        );
+        for side in &sides {
+            assert!(
+                crate::layout_props::margin_attribute(side).is_some(),
+                "{side} has no attribute"
+            );
+        }
+        // The bare whole-margin attribute is not a side.
+        assert!(!sides.contains(&"margin"));
     }
 }
