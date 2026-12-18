@@ -799,8 +799,9 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F11)) {
         studio.open_bookmarks();
     }
-    // Editor zoom, like the IDE's view scaling. Ctrl+Alt+0 returns to the
-    // configured size after zooming.
+    // Workbench zoom: menus and tool panels scale, while the editor font is
+    // divided back out so it stays at its configured size (RS-771).
+    // Ctrl+Alt+0 returns to the configured size after zooming.
     if ctx.input_mut(|i| {
         i.consume_key(egui::Modifiers::COMMAND, egui::Key::Plus)
             || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Equals)
@@ -2092,6 +2093,26 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
     if let Some(error) = studio.logcat_error.clone() {
         ui.label(RichText::new(error).size(11.0).color(ERROR));
     }
+    // The filter box is the compound query language; the Tag field and the
+    // level selector stay as extra conditions in the same query.
+    let mut query_text = studio.logcat_filter.clone();
+    if !studio.logcat_tag.trim().is_empty() {
+        query_text.push_str(&format!(" tag:{}", studio.logcat_tag.trim()));
+    }
+    if studio.logcat_level != crate::adb::LogLevel::Verbose {
+        query_text.push_str(&format!(" level:{}", studio.logcat_level.label()));
+    }
+    let query = crate::logcatfilter::Query::parse(&query_text);
+    // Studio keeps no `adb ps` output, so process and package filters cannot
+    // resolve; pid, tag, level and text still do.
+    let processes = crate::logcatfilter::ProcessTable::new();
+    if !query.processes.is_empty() || !query.packages.is_empty() {
+        ui.label(
+            RichText::new("Process/package filters need adb ps output, which is not loaded.")
+                .size(9.5)
+                .color(MUTED),
+        );
+    }
     ui.separator();
 
     if studio.logcat.is_none() && studio.logcat_log.is_empty() {
@@ -2114,25 +2135,8 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(RichText::new("Waiting for log output…").size(11.0).color(MUTED));
                 return;
             }
-            for line in studio.logcat_log.iter() {
-                if !studio.logcat_visible(line) {
-                    continue;
-                }
+            for line in logcat_kept_lines(studio.logcat_log.iter(), &query, &processes) {
                 let entry = crate::logcatfilter::parse_threadtime(line);
-                // Tag filter on top of the existing text/level filter.
-                if !studio.logcat_tag.trim().is_empty() {
-                    let matches_tag = entry
-                        .as_ref()
-                        .map(|entry| {
-                            entry
-                                .tag
-                                .eq_ignore_ascii_case(studio.logcat_tag.trim())
-                        })
-                        .unwrap_or(false);
-                    if !matches_tag {
-                        continue;
-                    }
-                }
                 let level = crate::adb::LogLevel::of_line(line);
                 let color = match entry.as_ref().map(|entry| &entry.level) {
                     Some(crate::logcatfilter::Level::Error) |
@@ -2152,6 +2156,54 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 );
             }
         });
+}
+
+/// Raw log lines that survive the compound Logcat query.
+///
+/// Parsed threadtime lines are checked with the query's `apply`; lines that
+/// do not parse (adb separators) survive only an empty query.
+fn logcat_kept_lines<'a>(
+    lines: impl IntoIterator<Item = &'a String>,
+    query: &crate::logcatfilter::Query,
+    processes: &crate::logcatfilter::ProcessTable,
+) -> Vec<&'a String> {
+    let lines: Vec<&'a String> = lines.into_iter().collect();
+    let mut entries = Vec::new();
+    let mut parsed_at = Vec::new();
+    for line in &lines {
+        match crate::logcatfilter::parse_threadtime(line) {
+            Some(entry) => {
+                entries.push(entry);
+                parsed_at.push(true);
+            }
+            None => parsed_at.push(false),
+        }
+    }
+    // `apply` keeps entry order, so one forward walk maps each kept entry
+    // back to the line it came from.
+    let mut keep = vec![false; entries.len()];
+    let mut cursor = 0;
+    for entry in query.apply(&entries, processes) {
+        while &entries[cursor] != entry {
+            cursor += 1;
+        }
+        keep[cursor] = true;
+        cursor += 1;
+    }
+    let empty = query == &crate::logcatfilter::Query::new();
+    let mut out = Vec::new();
+    let mut entry_index = 0;
+    for (index, line) in lines.iter().enumerate() {
+        if parsed_at[index] {
+            if keep[entry_index] {
+                out.push(*line);
+            }
+            entry_index += 1;
+        } else if empty {
+            out.push(*line);
+        }
+    }
+    out
 }
 
 /// Compile errors located in the build log, deduplicated by file and line.
@@ -3853,8 +3905,20 @@ fn paint_underline(
     }
 }
 
+/// Source-text size in points after dividing out the workbench zoom, so
+/// enlarging menus and tool panels never changes the editor font (RS-771).
+fn editor_font_points(size: f32, workbench_zoom: f32) -> f32 {
+    if workbench_zoom > 0.0 {
+        size / workbench_zoom
+    } else {
+        size
+    }
+}
+
 fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
-    let editor_font = studio.editor_settings.font_size;
+    // Workbench zoom scales every point size in egui; dividing it back out
+    // keeps the source text at the size configured in the editor settings.
+    let editor_font = editor_font_points(studio.editor_settings.font_size, ui.ctx().zoom_factor());
     let soft_wrap = studio.editor_settings.soft_wrap;
     let font = FontId::monospace(editor_font);
     let row_height = ui.ctx().fonts_mut(|f| f.row_height(&font));
@@ -12168,6 +12232,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn editor_font_is_independent_of_workbench_zoom() {
+        for zoom in [0.5f32, 1.0, 1.25, 1.5, 2.0] {
+            let points = editor_font_points(13.0, zoom);
+            // Points times zoom is the pixel size: it must not change.
+            assert!((points * zoom - 13.0).abs() < 1e-4, "zoom {zoom}");
+        }
+        assert_eq!(editor_font_points(13.0, 1.0), 13.0);
+        // A degenerate zoom never divides by zero.
+        assert_eq!(editor_font_points(13.0, 0.0), 13.0);
+    }
+
+    #[test]
     fn build_output_selection_toggles_rows() {
         let mut selection = BTreeSet::new();
         toggle_row(&mut selection, 2);
@@ -12279,5 +12355,57 @@ mod tests {
         assert!(bars.is_empty());
         assert_eq!(content.min, egui::pos2(0.0, 0.0));
         assert_eq!(content.size(), egui::vec2(1080.0, 2400.0));
+    }
+
+    #[test]
+    fn logcat_compound_query_keeps_the_right_rows() {
+        let lines: Vec<String> = vec![
+            "12-06 10:00:00.000  1  1 I Foo: hello world".to_string(),
+            "12-06 10:00:01.000  2  2 W Foo: careful text".to_string(),
+            "12-06 10:00:02.000  3  3 E Bar: boom text".to_string(),
+            "12-06 10:00:03.000  4  4 I Foo: quiet".to_string(),
+            "--------- beginning of main".to_string(),
+        ];
+        let processes = crate::logcatfilter::ProcessTable::new();
+
+        // Tag, minimum severity and message text all have to hold.
+        let query = crate::logcatfilter::Query::parse("tag:Foo level:W text");
+        assert_eq!(
+            logcat_kept_lines(lines.iter(), &query, &processes),
+            vec![&lines[1]]
+        );
+
+        // No conditions: every line, including adb's separator.
+        let all = crate::logcatfilter::Query::parse("");
+        assert_eq!(logcat_kept_lines(lines.iter(), &all, &processes).len(), 5);
+
+        // Process filters need ps data; the empty table matches nothing.
+        let proc_query = crate::logcatfilter::Query::parse("proc:foo");
+        assert!(logcat_kept_lines(lines.iter(), &proc_query, &processes).is_empty());
+        let mut table = crate::logcatfilter::ProcessTable::new();
+        table.add(crate::logcatfilter::ProcessInfo {
+            pid: 1,
+            name: "foo".to_string(),
+            package: Some("com.example.foo".to_string()),
+        });
+        assert_eq!(
+            logcat_kept_lines(lines.iter(), &proc_query, &table),
+            vec![&lines[0]]
+        );
+    }
+
+    #[test]
+    fn logcat_malformed_token_falls_back_to_text() {
+        let lines: Vec<String> = vec![
+            "12-06 10:00:00.000  1  1 I Foo: level: retry".to_string(),
+            "12-06 10:00:01.000  2  2 I Foo: retry".to_string(),
+        ];
+        let processes = crate::logcatfilter::ProcessTable::new();
+        // `level:` has no value, so the token is message text instead.
+        let query = crate::logcatfilter::Query::parse("tag:Foo level:");
+        assert_eq!(
+            logcat_kept_lines(lines.iter(), &query, &processes),
+            vec![&lines[0]]
+        );
     }
 }

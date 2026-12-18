@@ -38,6 +38,48 @@ pub struct Entry {
     pub message: String,
 }
 
+/// One process as reported by the platform: its pid, its process name and,
+/// for app processes, the package it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub name: String,
+    pub package: Option<String>,
+}
+
+/// The processes known on the running device, used to resolve an entry's pid
+/// to a process name or package.
+#[derive(Debug, Clone, Default)]
+pub struct ProcessTable {
+    processes: Vec<ProcessInfo>,
+}
+
+impl ProcessTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record one process. Later entries for the same pid win, because a
+    /// restarted app reuses its pid with new details.
+    pub fn add(&mut self, info: ProcessInfo) {
+        self.processes.push(info);
+    }
+
+    fn find(&self, pid: u32) -> Option<&ProcessInfo> {
+        self.processes.iter().rev().find(|info| info.pid == pid)
+    }
+
+    /// Process name for `pid`, when it is known.
+    pub fn name_of(&self, pid: u32) -> Option<&str> {
+        self.find(pid).map(|info| info.name.as_str())
+    }
+
+    /// Package for `pid`, when the process belongs to an app.
+    pub fn package_of(&self, pid: u32) -> Option<&str> {
+        self.find(pid).and_then(|info| info.package.as_deref())
+    }
+}
+
 impl Level {
     /// Map logcat's single-letter code. Only the uppercase codes the format
     /// defines are accepted; a longer token such as `Info` is not a level
@@ -50,6 +92,20 @@ impl Level {
             "W" => Some(Self::Warn),
             "E" => Some(Self::Error),
             "F" => Some(Self::Fatal),
+            _ => None,
+        }
+    }
+
+    /// Parse a level letter (`V`..`F`) or a full name such as `warning`.
+    /// Case-insensitive; unknown text returns `None`.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "v" | "verbose" => Some(Self::Verbose),
+            "d" | "debug" => Some(Self::Debug),
+            "i" | "info" => Some(Self::Info),
+            "w" | "warn" | "warning" => Some(Self::Warn),
+            "e" | "error" => Some(Self::Error),
+            "f" | "fatal" => Some(Self::Fatal),
             _ => None,
         }
     }
@@ -144,6 +200,161 @@ pub fn filter<'a>(
                 && entry.message.to_lowercase().contains(&folded_query)
         })
         .collect()
+}
+
+/// A reusable compound Logcat filter.
+///
+/// A query string combines process and package conditions with the existing
+/// tag, severity and message filters:
+///
+/// ```text
+/// tag:Net pid:200 app:com.example.net level:W request done
+/// ```
+///
+/// - `tag:<text>` keeps entries whose tag equals `<text>` (case-insensitive).
+/// - `pid:<number>` keeps entries from that process id.
+/// - `proc:<text>` / `process:<text>` keeps entries whose process name equals
+///   `<text>` (case-insensitive), resolved through a [`ProcessTable`].
+/// - `app:<text>` / `package:<text>` / `pkg:<text>` keeps entries whose process
+///   belongs to that package (case-insensitive), resolved through the table.
+/// - `level:<code>` / `*:<code>` raises the minimum severity; a code is a
+///   letter such as `W` or a name such as `warning`.
+/// - Anything else, including a malformed condition, is free text. All free
+///   text is joined with spaces and matched as one case-insensitive substring
+///   of the message.
+///
+/// Conditions of different kinds must all hold; repeated values of one kind
+/// are alternatives. An empty query matches every entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Query {
+    pub minimum: Level,
+    pub tags: Vec<String>,
+    pub pids: Vec<u32>,
+    pub processes: Vec<String>,
+    pub packages: Vec<String>,
+    pub text: Option<String>,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            minimum: Level::Verbose,
+            tags: Vec::new(),
+            pids: Vec::new(),
+            processes: Vec::new(),
+            packages: Vec::new(),
+            text: None,
+        }
+    }
+}
+
+impl Query {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Parse a query string. Unrecognized tokens become message text instead
+    /// of being dropped, so a typo never silently widens the filter.
+    pub fn parse(input: &str) -> Self {
+        let mut query = Self::new();
+        let mut words: Vec<&str> = Vec::new();
+        for token in input.split_whitespace() {
+            let mut used = false;
+            if let Some((key, value)) = token.split_once(':') {
+                match key.to_ascii_lowercase().as_str() {
+                    "tag" if !value.is_empty() => {
+                        query.tags.push(value.to_string());
+                        used = true;
+                    }
+                    "pid" if is_digits(value) => {
+                        if let Ok(pid) = value.parse::<u32>() {
+                            query.pids.push(pid);
+                            used = true;
+                        }
+                    }
+                    "proc" | "process" if !value.is_empty() => {
+                        query.processes.push(value.to_string());
+                        used = true;
+                    }
+                    "app" | "package" | "pkg" if !value.is_empty() => {
+                        query.packages.push(value.to_string());
+                        used = true;
+                    }
+                    "level" | "*" => {
+                        if let Some(level) = Level::parse(value) {
+                            // Two level conditions are both minimums, so the
+                            // stricter request is the one that must hold.
+                            if severity(level) > severity(query.minimum) {
+                                query.minimum = level;
+                            }
+                            used = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !used {
+                words.push(token);
+            }
+        }
+        if !words.is_empty() {
+            query.text = Some(words.join(" "));
+        }
+        query
+    }
+
+    /// True when `entry` satisfies every condition in the query.
+    pub fn matches(&self, entry: &Entry, processes: &ProcessTable) -> bool {
+        if !level_at_least(entry.level, self.minimum) {
+            return false;
+        }
+        if !self.tags.is_empty()
+            && !self
+                .tags
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(&entry.tag))
+        {
+            return false;
+        }
+        if !self.pids.is_empty() && !entry.pid.is_some_and(|pid| self.pids.contains(&pid)) {
+            return false;
+        }
+        let process = entry.pid.and_then(|pid| processes.find(pid));
+        if !self.processes.is_empty()
+            && !process.is_some_and(|info| {
+                self.processes
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&info.name))
+            })
+        {
+            return false;
+        }
+        if !self.packages.is_empty()
+            && !process
+                .and_then(|info| info.package.as_deref())
+                .is_some_and(|package| {
+                    self.packages
+                        .iter()
+                        .any(|wanted| wanted.eq_ignore_ascii_case(package))
+                })
+        {
+            return false;
+        }
+        if let Some(text) = &self.text {
+            if !entry.message.to_lowercase().contains(&text.to_lowercase()) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Keep the entries that satisfy the query, preserving their order.
+    pub fn apply<'a>(&self, entries: &'a [Entry], processes: &ProcessTable) -> Vec<&'a Entry> {
+        entries
+            .iter()
+            .filter(|entry| self.matches(entry, processes))
+            .collect()
+    }
 }
 
 /// Take the next whitespace-delimited field, leaving `rest` after it.
@@ -338,5 +549,126 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].message, "Timeout failed");
         assert!(filter(&entries, Level::Fatal, Some("Error"), "timeout").is_empty());
+    }
+
+    fn process_table() -> ProcessTable {
+        let mut table = ProcessTable::new();
+        table.add(ProcessInfo {
+            pid: 100,
+            name: "com.example.app".to_string(),
+            package: Some("com.example.app".to_string()),
+        });
+        table.add(ProcessInfo {
+            pid: 200,
+            name: "NetService".to_string(),
+            package: Some("com.example.net".to_string()),
+        });
+        table
+    }
+
+    #[test]
+    fn query_parse_collects_compound_conditions() {
+        let query = Query::parse("tag:Net pid:200 app:com.example.net level:W request done");
+        assert_eq!(query.tags, vec!["Net"]);
+        assert_eq!(query.pids, vec![200]);
+        assert_eq!(query.packages, vec!["com.example.net"]);
+        assert_eq!(query.minimum, Level::Warn);
+        assert_eq!(query.text.as_deref(), Some("request done"));
+    }
+
+    #[test]
+    fn query_parse_keeps_malformed_conditions_as_text() {
+        let query = Query::parse("pid:not-a-pid level:Z tag:");
+        assert!(query.pids.is_empty());
+        assert!(query.tags.is_empty());
+        assert_eq!(query.minimum, Level::Verbose);
+        assert_eq!(query.text.as_deref(), Some("pid:not-a-pid level:Z tag:"));
+    }
+
+    #[test]
+    fn query_parse_takes_the_most_severe_level() {
+        assert_eq!(Query::parse("level:W level:E").minimum, Level::Error);
+        let query = Query::parse("*:I Error");
+        assert_eq!(query.minimum, Level::Info);
+        assert_eq!(query.text.as_deref(), Some("Error"));
+    }
+
+    #[test]
+    fn query_matches_all_condition_kinds_together() {
+        let entries = sample_entries();
+        let table = process_table();
+        let kept = Query::parse("tag:Net pid:200 app:com.example.net level:I request").apply(&entries, &table);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].tag, "Net");
+        // Every condition is required, not just one of them.
+        assert!(Query::parse("tag:Net pid:200 app:other level:I request")
+            .apply(&entries, &table)
+            .is_empty());
+        assert!(Query::parse("tag:Net pid:200 app:com.example.net level:E request")
+            .apply(&entries, &table)
+            .is_empty());
+        assert!(Query::parse("tag:Net pid:200 app:com.example.net level:I missing")
+            .apply(&entries, &table)
+            .is_empty());
+    }
+
+    #[test]
+    fn query_package_needs_a_known_process() {
+        let entries = sample_entries();
+        let table = process_table();
+        // pid 100 is known but has no package, and an empty table knows nothing.
+        assert!(Query::parse("app:com.example.net pid:100")
+            .apply(&entries, &table)
+            .is_empty());
+        assert!(Query::parse("app:com.example.net")
+            .apply(&entries, &ProcessTable::new())
+            .is_empty());
+    }
+
+    #[test]
+    fn query_lists_are_alternatives_within_one_kind() {
+        let entries = sample_entries();
+        let table = process_table();
+        let kept = Query::parse("tag:Net tag:Error pid:100 pid:200").apply(&entries, &table);
+        assert_eq!(kept.len(), 2);
+        assert!(kept
+            .iter()
+            .all(|entry| entry.tag == "Net" || entry.tag == "Error"));
+    }
+
+    #[test]
+    fn query_matches_process_name_case_insensitively() {
+        let entries = sample_entries();
+        let table = process_table();
+        let kept = Query::parse("proc:netservice").apply(&entries, &table);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].pid, Some(200));
+    }
+
+    #[test]
+    fn empty_query_matches_everything() {
+        let entries = sample_entries();
+        assert_eq!(
+            Query::new().apply(&entries, &ProcessTable::new()).len(),
+            entries.len()
+        );
+    }
+
+    #[test]
+    fn process_table_prefers_the_latest_entry_for_a_pid() {
+        let mut table = ProcessTable::new();
+        table.add(ProcessInfo {
+            pid: 7,
+            name: "old".to_string(),
+            package: Some("old.pkg".to_string()),
+        });
+        table.add(ProcessInfo {
+            pid: 7,
+            name: "new".to_string(),
+            package: None,
+        });
+        assert_eq!(table.name_of(7), Some("new"));
+        assert_eq!(table.package_of(7), None);
+        assert_eq!(table.name_of(8), None);
     }
 }
