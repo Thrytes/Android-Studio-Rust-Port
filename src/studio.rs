@@ -842,6 +842,10 @@ pub enum SyncState {
     Failed {
         message: String,
     },
+    /// The in-flight sync was canceled and its result discarded.
+    Canceled {
+        reason: String,
+    },
 }
 
 impl SyncState {
@@ -2207,7 +2211,9 @@ pub struct Studio {
     pub welcome_more_actions: bool,
     /// On-demand Gradle project discovery.
     pub sync: SyncState,
-    sync_rx: Option<Receiver<Result<crate::sync::SyncReport, String>>>,
+    sync_rx: Option<Receiver<(u64, Result<crate::sync::SyncReport, String>)>>,
+    /// Bumped whenever a sync is started or canceled; stale results are dropped.
+    sync_generation: u64,
     /// Declared dependency edges of the last successful sync.
     pub sync_dependencies: Vec<crate::sync::Dependency>,
     /// Optional Kotlin LSP: IntelliJ language intelligence without the IDE
@@ -2575,6 +2581,8 @@ pub struct Studio {
     /// Local Go to Class index and dialog (Ctrl+N).
     pub symbol_index: Vec<crate::symbolindex::Declaration>,
     pub symbol_index_scanned: bool,
+    /// True when a built index went stale; distinguishes it from never-built.
+    pub symbol_index_invalidated: bool,
     pub class_search_open: bool,
     pub class_search_query: String,
     pub class_search_focus: bool,
@@ -2870,6 +2878,7 @@ impl Studio {
             welcome_more_actions: false,
             sync: SyncState::Never,
             sync_rx: None,
+            sync_generation: 0,
             sync_dependencies: Vec::new(),
             lsp: None,
             lsp_enabled: crate::kotlin_lsp::enabled(),
@@ -3127,6 +3136,7 @@ impl Studio {
             diff_view: None,
             symbol_index: Vec::new(),
             symbol_index_scanned: false,
+            symbol_index_invalidated: false,
             class_search_open: false,
             class_search_query: String::new(),
             class_search_focus: false,
@@ -3335,14 +3345,35 @@ impl Studio {
         if self.sync.is_running() {
             return;
         }
+        self.sync_generation += 1;
+        let generation = self.sync_generation;
         self.sync = SyncState::Running {
             started: std::time::Instant::now(),
         };
         let (tx, rx) = channel();
         thread::spawn(move || {
-            let _ = tx.send(crate::sync::sync_project_report(&project));
+            let _ = tx.send((
+                generation,
+                crate::sync::sync_project_report(&project),
+            ));
         });
         self.sync_rx = Some(rx);
+    }
+
+    /// Cancel the in-flight sync and discard any late answer.
+    ///
+    /// Bumping the generation makes a result the worker already sent
+    /// unusable even if a receiver is polled again.
+    pub fn cancel_sync(&mut self, reason: &str) {
+        let active = self.sync_rx.is_some() || self.sync.is_running();
+        self.sync_generation += 1;
+        self.sync_rx = None;
+        if active {
+            self.sync = SyncState::Canceled {
+                reason: reason.to_string(),
+            };
+            self.banner = Some(Banner::Info(format!("Sync canceled: {reason}")));
+        }
     }
 
     pub fn poll_sync(&mut self) {
@@ -3354,31 +3385,42 @@ impl Studio {
             _ => std::time::Duration::ZERO,
         };
         match rx.try_recv() {
-            Ok(Ok(report)) => {
-                self.sync_rx = None;
-                self.apply_sync_report_timed(report, elapsed);
-                if let Some(name) = self.demo_variant.take() {
-                    if let Some(position) = self.configs.iter().position(|c| c.variant == name) {
-                        self.select_config(position);
-                    } else {
-                        self.banner = Some(Banner::Error(format!("No synced variant {name}")));
+            Ok((generation, result)) => {
+                if generation != self.sync_generation {
+                    // A late answer from a canceled sync: drop it.
+                    return;
+                }
+                match result {
+                    Ok(report) => {
+                        self.sync_rx = None;
+                        self.apply_sync_report_timed(report, elapsed);
+                        if let Some(name) = self.demo_variant.take() {
+                            if let Some(position) =
+                                self.configs.iter().position(|c| c.variant == name)
+                            {
+                                self.select_config(position);
+                            } else {
+                                self.banner =
+                                    Some(Banner::Error(format!("No synced variant {name}")));
+                            }
+                        }
+                        if self.demo_android_view {
+                            self.project_view = ProjectView::Android;
+                        }
+                        if let Some(name) = self.demo_goto.take() {
+                            if let Err(error) = self.open_resource_reference(&name) {
+                                self.banner = Some(Banner::Error(error));
+                            }
+                        }
+                    }
+                    Err(message) => {
+                        self.sync_rx = None;
+                        self.sync = SyncState::Failed {
+                            message: message.clone(),
+                        };
+                        self.banner = Some(Banner::Error(format!("Sync failed: {message}")));
                     }
                 }
-                if self.demo_android_view {
-                    self.project_view = ProjectView::Android;
-                }
-                if let Some(name) = self.demo_goto.take() {
-                    if let Err(error) = self.open_resource_reference(&name) {
-                        self.banner = Some(Banner::Error(error));
-                    }
-                }
-            }
-            Ok(Err(message)) => {
-                self.sync_rx = None;
-                self.sync = SyncState::Failed {
-                    message: message.clone(),
-                };
-                self.banner = Some(Banner::Error(format!("Sync failed: {message}")));
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
@@ -3500,6 +3542,7 @@ impl Studio {
                 ))
             }
             SyncState::Failed { message } => Some(format!("Sync failed: {message}")),
+            SyncState::Canceled { reason } => Some(format!("Sync canceled: {reason}")),
             SyncState::Running { .. } => Some("Syncing project…".into()),
             SyncState::Never => None,
         }
@@ -4756,8 +4799,10 @@ impl Studio {
         self.configs.clear();
         self.selected_config = 0;
         self.use_custom = false;
-        self.sync = SyncState::Never;
-        self.sync_rx = None;
+        self.cancel_sync("project switched");
+        if !matches!(self.sync, SyncState::Canceled { .. }) {
+            self.sync = SyncState::Never;
+        }
         self.sync_dependencies.clear();
         // A search still running belongs to the project being left; bump the
         // generation so its late answer can never land in the new project.
@@ -4809,6 +4854,7 @@ impl Studio {
         self.diff_view = None;
         self.symbol_index.clear();
         self.symbol_index_scanned = false;
+        self.symbol_index_invalidated = false;
         self.class_search_open = false;
         self.disk_stamps.clear();
         self.markdown_preview_open = false;
@@ -5641,7 +5687,7 @@ impl Studio {
                     self.project_stamps = after;
                     self.tree = scan_tree(&project);
                     // The symbol index no longer matches the tree; rescan lazily.
-                    self.symbol_index_scanned = false;
+                    self.invalidate_symbol_index();
                     self.banner = Some(Banner::Info(format!(
                         "{} project file(s) changed on disk; tree refreshed.",
                         changes.len()
@@ -5912,8 +5958,10 @@ impl Studio {
         self.configs.clear();
         self.selected_config = 0;
         self.use_custom = false;
-        self.sync = SyncState::Never;
-        self.sync_rx = None;
+        self.cancel_sync("project closed");
+        if !matches!(self.sync, SyncState::Canceled { .. }) {
+            self.sync = SyncState::Never;
+        }
         self.sync_dependencies.clear();
         self.lsp_analysis = None;
         self.lsp_last_refresh = None;
@@ -12085,6 +12133,7 @@ impl Studio {
         if !self.symbol_index_scanned {
             self.scan_symbols();
             self.symbol_index_scanned = true;
+            self.symbol_index_invalidated = false;
         }
         self.class_search_open = true;
         self.class_search_query.clear();
@@ -12117,8 +12166,32 @@ impl Studio {
     }
 
     /// Rebuild the index after files change.
+    ///
+    /// A built index that goes stale is marked invalidated; a never-built one
+    /// stays distinguishable from it.
     pub fn invalidate_symbol_index(&mut self) {
+        if self.symbol_index_scanned {
+            self.symbol_index_invalidated = true;
+        }
         self.symbol_index_scanned = false;
+    }
+
+    /// Readiness of the symbol index for the status bar.
+    ///
+    /// The label is `ready`, `stale` (built before an edit) or `empty` (never
+    /// built), so the GUI can tell an invalidated index from a missing one.
+    pub fn index_readiness(&self) -> (&'static str, String) {
+        if self.symbol_index_scanned {
+            return ("ready", format!("{} symbol(s)", self.symbol_index.len()));
+        }
+        if self.symbol_index_invalidated {
+            (
+                "stale",
+                "index invalidated by a change; rescan needed".to_string(),
+            )
+        } else {
+            ("empty", "no symbol index built".to_string())
+        }
     }
 
     /// Filtered hits for the current query, capped for the list view.
@@ -22285,6 +22358,69 @@ R100\told/Old.kt\tnew/New.kt
         studio.doc_mut().unwrap().set_caret(offset, offset);
         let error = studio.mark_nontranslatable().unwrap_err();
         assert!(error.contains("Malformed"), "{error}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sync_cancel_and_index_readiness_are_distinct() {
+        let root = scratch("sync-canceled");
+        let mut studio = studio_for(&root);
+
+        // Cancel during a running sync.
+        studio.sync = SyncState::Running {
+            started: std::time::Instant::now(),
+        };
+        let (_tx, rx) = channel();
+        studio.sync_rx = Some(rx);
+        studio.sync_generation = 5;
+        studio.cancel_sync("user");
+        assert!(matches!(studio.sync, SyncState::Canceled { .. }));
+        assert!(studio.sync_rx.is_none());
+        // The late answer has no receiver left.
+        let (late_tx, late_rx) = channel();
+        drop(late_rx);
+        assert!(late_tx
+            .send((5, Err::<crate::sync::SyncReport, String>("late".to_string())))
+            .is_err());
+
+        // A stale generation is ignored even if a receiver exists.
+        let (tx, rx) = channel();
+        studio.sync_rx = Some(rx);
+        studio.sync_generation = 7;
+        studio.sync = SyncState::Running {
+            started: std::time::Instant::now(),
+        };
+        tx.send((
+            6,
+            Ok(crate::sync::SyncReport {
+                model: crate::sync::ProjectModel {
+                    gradle: "8.7".to_string(),
+                    agp: None,
+                    variants: Vec::new(),
+                    library_modules: Vec::new(),
+                },
+                dependencies: Vec::new(),
+            }),
+        ))
+        .unwrap();
+        studio.poll_sync();
+        assert!(
+            matches!(studio.sync, SyncState::Running { .. }),
+            "stale result applied: {:?}",
+            studio.sync
+        );
+
+        // Index readiness distinguishes never-built from invalidated.
+        fs::write(root.join("A.kt"), "class Alpha\n").unwrap();
+        studio.load_project(&root);
+        assert_eq!(studio.index_readiness().0, "empty");
+        studio.open_class_search();
+        assert_eq!(studio.index_readiness().0, "ready");
+        studio.invalidate_symbol_index();
+        let (label, detail) = studio.index_readiness();
+        assert_eq!(label, "stale");
+        assert!(detail.contains("rescan"), "{detail}");
 
         let _ = fs::remove_dir_all(&root);
     }
