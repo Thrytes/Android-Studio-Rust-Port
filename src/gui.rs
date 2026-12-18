@@ -9666,44 +9666,98 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .inner_margin(Margin::same(12)),
         )
         .show(ui.ctx(), |ui| {
+            let search_id = ui.make_persistent_id("settings-search");
+            let seen_id = ui.make_persistent_id("settings-search-seen");
+            let mut search: String = ui
+                .ctx()
+                .data(|data| data.get_temp(search_id))
+                .unwrap_or_default();
+            let seen: String = ui
+                .ctx()
+                .data(|data| data.get_temp(seen_id))
+                .unwrap_or_default();
+            let changed = search != seen;
+            ui.horizontal(|ui| {
+                let caption = ui.label(RichText::new("Search").size(11.5));
+                ui.add(
+                    egui::TextEdit::singleline(&mut search)
+                        .hint_text("font size, zoom, wrap...")
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(caption.id);
+            });
+            ui.add_space(4.0);
+            let query = search.trim().to_lowercase();
+            let matches = |label: &str| settings_match(&query, label);
+            // Direct navigation: the first matching control takes focus and
+            // scrolls into view once per query change.
+            let mut landed = false;
+            let mut land = |response: egui::Response| {
+                if changed && !landed {
+                    response.request_focus();
+                    response.scroll_to_me(Some(egui::Align::Center));
+                    landed = true;
+                }
+            };
             ui.label(RichText::new("Editor").size(12.0).strong().color(BRIGHT));
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Font size").size(11.5));
-                ui.add(egui::Slider::new(&mut studio.editor_settings.font_size, 8.0..=28.0));
+            if matches("Font size") {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Font size").size(11.5));
+                    let response =
+                        ui.add(egui::Slider::new(&mut studio.editor_settings.font_size, 8.0..=28.0));
+                    land(response);
+                });
+            }
+            if matches("Interface zoom") {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Interface zoom").size(11.5));
+                    let mut zoom = ui.ctx().zoom_factor();
+                    let response =
+                        ui.add(egui::Slider::new(&mut zoom, 0.5..=2.0).step_by(0.1));
+                    if response.changed() {
+                        ui.ctx().set_zoom_factor(zoom);
+                    }
+                    land(response);
+                    ui.label(RichText::new(zoom_percent(zoom)).size(9.5).color(MUTED));
+                });
+                ui.label(
+                    RichText::new("Menus and tool panels scale; the editor font size stays as set.")
+                        .size(9.5)
+                        .color(MUTED),
+                );
+            }
+            if matches("Tab size") {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Tab size").size(11.5));
+                    let response =
+                        ui.add(egui::Slider::new(&mut studio.editor_settings.tab_size, 1..=8));
+                    land(response);
+                });
+            }
+            if matches("Soft wrap") {
+                let response = ui.checkbox(
+                    &mut studio.editor_settings.soft_wrap,
+                    RichText::new("Soft wrap").size(11.5),
+                );
+                land(response);
+            }
+            if matches("Trim trailing whitespace") {
+                ui.checkbox(
+                    &mut studio.save_actions.trim_trailing_whitespace,
+                    RichText::new("Trim trailing whitespace on save").size(11.5),
+                );
+            }
+            if matches("Ensure final newline") {
+                ui.checkbox(
+                    &mut studio.save_actions.ensure_final_newline,
+                    RichText::new("Ensure final newline on save").size(11.5),
+                );
+            }
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(search_id, search.clone());
+                data.insert_temp(seen_id, search);
             });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Interface zoom").size(11.5));
-                let mut zoom = ui.ctx().zoom_factor();
-                if ui
-                    .add(egui::Slider::new(&mut zoom, 0.5..=2.0).step_by(0.1))
-                    .changed()
-                {
-                    ui.ctx().set_zoom_factor(zoom);
-                }
-                ui.label(RichText::new(zoom_percent(zoom)).size(9.5).color(MUTED));
-            });
-            ui.label(
-                RichText::new("Menus and tool panels scale; the editor font size stays as set.")
-                    .size(9.5)
-                    .color(MUTED),
-            );
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Tab size").size(11.5));
-                ui.add(egui::Slider::new(&mut studio.editor_settings.tab_size, 1..=8));
-            });
-            ui.checkbox(
-                &mut studio.editor_settings.soft_wrap,
-                RichText::new("Soft wrap").size(11.5),
-            );
-            ui.checkbox(
-                &mut studio.save_actions.trim_trailing_whitespace,
-                RichText::new("Trim trailing whitespace on save").size(11.5),
-            );
-            ui.checkbox(
-                &mut studio.save_actions.ensure_final_newline,
-                RichText::new("Ensure final newline on save").size(11.5),
-            );
             ui.add_space(8.0);
             ui.label(RichText::new("Keymap").size(12.0).strong().color(BRIGHT));
             let bindings: Vec<(String, String)> = studio
@@ -11169,6 +11223,12 @@ fn density_line(text: &str, density: &str) -> Result<String, String> {
 /// Percentage label for the workbench zoom control.
 fn zoom_percent(zoom: f32) -> String {
     format!("{:.0}%", zoom * 100.0)
+}
+
+/// Whether a settings row matches the search query (empty matches all).
+fn settings_match(query: &str, label: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty() || label.to_lowercase().contains(&query)
 }
 
 /// Character ranges of the symbol under the caret, for usage painting.
@@ -15015,5 +15075,13 @@ mod tests {
             assert_eq!(program, "cmd.exe");
             assert_eq!(args, vec!["/Q".to_string()]);
         }
+    }
+
+    #[test]
+    fn settings_search_matches_option_wording() {
+        assert!(settings_match("", "Font size"));
+        assert!(settings_match("FONT", "Font size"));
+        assert!(settings_match("zoom", "Interface zoom"));
+        assert!(!settings_match("keymap", "Font size"));
     }
 }
