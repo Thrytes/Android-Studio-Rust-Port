@@ -1381,6 +1381,57 @@ fn parse_git_history(text: &str) -> Vec<crate::gitlog::CommitEntry> {
     entries
 }
 
+/// Parse a small extension manifest:
+/// `id`/`name`/`version`/`api`/`permissions`/`entry` key/value lines.
+fn parse_extension_manifest(text: &str) -> Result<crate::extsdk::Manifest, String> {
+    use crate::extsdk::{ApiVersion, Manifest};
+
+    let document = crate::tomlmini::parse(text);
+    let field = |key: &str| {
+        crate::tomlmini::get(&document, key)
+            .map(str::trim)
+            .unwrap_or("")
+    };
+    let api_text = field("api");
+    let api = ApiVersion::parse(api_text)
+        .ok_or_else(|| format!("invalid api {api_text:?}; use major.minor"))?;
+    let mut permissions = Vec::new();
+    for part in field("permissions").split([',', ';', ' ']) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let permission =
+            permission_from(part).ok_or_else(|| format!("unknown permission {part}"))?;
+        if !permissions.contains(&permission) {
+            permissions.push(permission);
+        }
+    }
+    Ok(Manifest {
+        id: field("id").to_string(),
+        name: field("name").to_string(),
+        version: field("version").to_string(),
+        api,
+        permissions,
+        entry: field("entry").to_string(),
+    })
+}
+
+/// Permission for a label or identifier, ignoring case and separators.
+fn permission_from(text: &str) -> Option<crate::extsdk::Permission> {
+    let key = |value: &str| {
+        value
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric())
+            .map(|ch| ch.to_ascii_lowercase())
+            .collect::<String>()
+    };
+    let wanted = key(text);
+    crate::extsdk::Permission::ALL
+        .into_iter()
+        .find(|permission| key(permission.label()) == wanted)
+}
+
 /// Name of the type enclosing a character offset, from the nearest
 /// declaration above it.
 fn enclosing_type_at(text: &str, caret: usize) -> Option<String> {
@@ -2362,6 +2413,10 @@ pub struct Studio {
     pub performance_settings: crate::perfmode::Settings,
     /// Background services paused by the mode or the user.
     pub suspended_services: Vec<crate::perfmode::Service>,
+    /// Extension SDK host (installed plugins, grants, lifecycle).
+    pub extension_host: crate::extsdk::Host,
+    /// Selected extension row.
+    pub extension_selected: usize,
     /// UI Check results for the active layout.
     pub ui_check_open: bool,
     pub ui_check_issues: Vec<crate::uicheck::Issue>,
@@ -2950,6 +3005,8 @@ impl Studio {
             performance_mode: crate::perfmode::Mode::default(),
             performance_settings: crate::perfmode::settings(crate::perfmode::Mode::default()),
             suspended_services: Vec::new(),
+            extension_host: crate::extsdk::Host::new(),
+            extension_selected: 0,
             ui_check_open: false,
             ui_check_issues: Vec::new(),
             ui_check_summary: String::new(),
@@ -12378,6 +12435,103 @@ impl Studio {
         }
     }
 
+    // ------------------------------------------------------------ extensions
+
+    /// Install an extension from its small key/value manifest text.
+    pub fn install_extension(&mut self, manifest_text: &str) -> Result<(), String> {
+        let manifest = parse_extension_manifest(manifest_text)?;
+        let id = manifest.id.clone();
+        self.extension_host
+            .install(manifest)
+            .map_err(|error| error.to_string())?;
+        self.extension_selected = self
+            .extension_host
+            .plugins
+            .keys()
+            .position(|known| known == &id)
+            .unwrap_or(0);
+        self.banner = Some(Banner::Info(format!("Installed extension {id}.")));
+        Ok(())
+    }
+
+    /// Enable an installed extension.
+    pub fn enable_extension(&mut self, id: &str) -> Result<(), String> {
+        self.extension_host
+            .enable(id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Disable an extension (it must be stopped first).
+    pub fn disable_extension(&mut self, id: &str) -> Result<(), String> {
+        self.extension_host
+            .disable(id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Start an enabled extension once its permissions are granted.
+    pub fn start_extension(&mut self, id: &str) -> Result<(), String> {
+        self.extension_host
+            .start(id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Stop a running extension.
+    pub fn stop_extension(&mut self, id: &str) -> Result<(), String> {
+        self.extension_host
+            .stop(id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Grant one permission (label or identifier) to an installed extension.
+    pub fn grant_extension_permission(
+        &mut self,
+        id: &str,
+        permission: &str,
+    ) -> Result<(), String> {
+        if !self.extension_host.plugins.contains_key(id) {
+            return Err(format!("unknown extension {id}"));
+        }
+        let permission = permission_from(permission)
+            .ok_or_else(|| format!("unknown permission {permission}"))?;
+        self.extension_host.grant(id, permission);
+        Ok(())
+    }
+
+    /// Rows for the extension list: id and lifecycle label plus permissions.
+    pub fn extension_rows(&self) -> Vec<(String, String)> {
+        self.extension_host
+            .plugins
+            .iter()
+            .map(|(id, plugin)| {
+                let grants = self
+                    .extension_host
+                    .grants
+                    .get(id)
+                    .map(|grants| {
+                        grants
+                            .iter()
+                            .map(|permission| permission.label())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                (id.clone(), format!("{} - {grants}", plugin.state.label()))
+            })
+            .collect()
+    }
+
+    /// Contain a crash in one extension; the others keep running.
+    pub fn extension_crashed(&mut self, id: &str, message: &str) -> Result<(), String> {
+        let Some(plugin) = self.extension_host.plugins.get_mut(id) else {
+            return Err(format!("unknown extension {id}"));
+        };
+        plugin.crash(message);
+        self.banner = Some(Banner::Error(format!(
+            "Extension {id} crashed: {message}"
+        )));
+        Ok(())
+    }
+
     /// Show `git diff` for one file in the diff viewer.
     pub fn open_git_diff(&mut self, relative: &str) -> Result<(), String> {
         let Some(project) = self.project.clone() else {
@@ -21756,6 +21910,55 @@ R100\told/Old.kt\tnew/New.kt
         // Performance keeps indexing hot, so it is not suspendable there.
         studio.set_performance_mode(Mode::Performance);
         assert!(!studio.suspendable_services().contains(&Service::Indexing));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extension_host_installs_gates_and_contains_crashes() {
+        let root = scratch("extension-host");
+        let mut studio = studio_for(&root);
+
+        studio
+            .install_extension(
+                "id = \"demo\"\nname = \"Demo\"\nversion = \"1.0.0\"\napi = \"1.0\"\npermissions = \"ProcessRun\"\nentry = \"com.example.Demo\"\n",
+            )
+            .unwrap();
+        studio.enable_extension("demo").unwrap();
+        // Refused until the permission is granted.
+        let error = studio.start_extension("demo").unwrap_err();
+        assert!(error.contains("Process run"), "{error}");
+        studio
+            .grant_extension_permission("demo", "Process run")
+            .unwrap();
+        studio.start_extension("demo").unwrap();
+
+        // A second extension keeps running when the first crashes.
+        studio
+            .install_extension(
+                "id = \"other\"\nname = \"Other\"\nversion = \"1.0.0\"\napi = \"1.0\"\nentry = \"com.example.Other\"\n",
+            )
+            .unwrap();
+        studio.enable_extension("other").unwrap();
+        studio.start_extension("other").unwrap();
+        studio.extension_crashed("demo", "boom").unwrap();
+        assert_eq!(studio.extension_host.crashed(), vec!["demo"]);
+        assert_eq!(studio.extension_host.running(), vec!["other"]);
+
+        // The failed extension stays listed with its permissions.
+        let rows = studio.extension_rows();
+        let demo = rows.iter().find(|(id, _)| id == "demo").unwrap();
+        assert!(demo.1.contains("Failed"), "{demo:?}");
+        assert!(demo.1.contains("Process run"), "{demo:?}");
+
+        // An API newer than the host is rejected.
+        let error = studio
+            .install_extension(
+                "id = \"future\"\nname = \"Future\"\nversion = \"1.0.0\"\napi = \"2.0\"\nentry = \"com.example.Future\"\n",
+            )
+            .unwrap_err();
+        assert!(error.contains("API"), "{error}");
+        assert!(!studio.extension_host.plugins.contains_key("future"));
 
         let _ = fs::remove_dir_all(&root);
     }

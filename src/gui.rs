@@ -2666,6 +2666,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let project = studio.project.clone();
     let mut open = None;
     let mut diff_request: Option<String> = None;
+    let mut untracked_diff: Option<String> = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -2692,7 +2693,12 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         open = Some(file.path.clone());
                     }
                     if ui.small_button("Diff").clicked() {
-                        diff_request = Some(file.path.clone());
+                        // `git diff` is empty for an untracked file.
+                        if file.status == crate::gitparse::GitStatus::Untracked {
+                            untracked_diff = Some(file.path.clone());
+                        } else {
+                            diff_request = Some(file.path.clone());
+                        }
                     }
                     // Owner hints come from CODEOWNERS, when the repo has one.
                     let owners = studio.codeowners_for(&file.path);
@@ -2829,6 +2835,23 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         data.insert_temp(filter_id, filter);
         data.insert_temp(selected_id, selected);
     });
+    if let Some(path) = untracked_diff {
+        let full = project
+            .clone()
+            .map(|project| project.join(&path))
+            .unwrap_or_else(|| PathBuf::from(&path));
+        match std::fs::read_to_string(&full) {
+            Ok(text) => {
+                studio.diff_view = Some(crate::studio::DiffView {
+                    title: format!("untracked - {path}"),
+                    lines: untracked_diff_lines(&text),
+                });
+            }
+            Err(error) => {
+                studio.banner = Some(Banner::Error(format!("{path}: {error}")));
+            }
+        }
+    }
     if let Some(path) = open {
         let full = project
             .map(|project| project.join(&path))
@@ -2935,6 +2958,19 @@ fn parse_commit_entries(text: &str) -> Vec<crate::gitlog::CommitEntry> {
         entries.push(entry);
     }
     entries
+}
+
+/// Diff lines for an untracked file: every line is an insertion.
+fn untracked_diff_lines(text: &str) -> Vec<crate::diff::DiffLine> {
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| crate::diff::DiffLine {
+            kind: crate::diff::DiffKind::Insert,
+            text: line.to_string(),
+            left_line: None,
+            right_line: Some(index + 1),
+        })
+        .collect()
 }
 
 /// Running Devices: the selected device plus Android navigation controls.
@@ -14751,5 +14787,19 @@ mod tests {
             device_readiness(true, 2, Some("gone"), false, Some("adb missing")).0,
             "Device: adb missing"
         );
+    }
+
+    #[test]
+    fn git_untracked_diff_lines_are_all_insertions() {
+        let lines = untracked_diff_lines("one\ntwo\n");
+        assert_eq!(lines.len(), 2);
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.kind == crate::diff::DiffKind::Insert)
+        );
+        assert_eq!(lines[1].text, "two");
+        assert_eq!(lines[1].right_line, Some(2));
+        assert!(untracked_diff_lines("").is_empty());
     }
 }
