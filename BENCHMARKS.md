@@ -4,6 +4,37 @@ No GUI benchmark numbers are published yet. The library micro-benchmarks below
 are measured; this file records the harness, the measurement rules and what is
 still unmeasured.
 
+All numbers are machine-specific micro-benchmarks - compare revisions, not machines - and GUI/startup memory metrics marked unmeasured stay unmeasured.
+
+## Latest results
+
+One row per bench case: its newest dated run, median/p95 in milliseconds, with
+that run's sample count. Every case has been measured once so far, so each row
+has exactly one source.
+
+| Bench | Median | p95 | Runs | Source |
+|---|---|---|---|---|
+| highlight_full | 5.303 | 6.837 | 5 | 2026-12-13 |
+| highlight_incremental_one_line | 2.873 | 3.108 | 5 | 2026-12-13 |
+| line_index_lookup_x1000 | 2.500 | 2.928 | 5 | 2026-12-13 |
+| bracket_match_nested_200 | 0.004 | 0.013 | 5 | 2026-12-13 |
+| livetemplate_fill_mirror | 0.001 | 0.001 | 5 | 2026-12-13 |
+| fuzzy_rank_10k | 9.285 | 10.304 | 5 | 2026-12-13 |
+| json_format_medium | 0.097 | 0.151 | 5 | 2026-12-13 |
+| line_index_build_10k | 0.254 | 0.276 | 3 | 2026-12-16 micro |
+| diff_large | 0.846 | 0.907 | 3 | 2026-12-16 micro |
+| find_in_files_generated | 1.268 | 1.395 | 3 | 2026-12-16 micro |
+| json_format_large | 7.033 | 7.273 | 3 | 2026-12-16 micro |
+| studio_open_fixture | 2.328 | 6.319 | 3 | 2026-12-16 startup |
+| project_index_fixture | 0.084 | 0.088 | 3 | 2026-12-16 startup |
+| workspace_restore_fixture | 0.003 | 0.003 | 3 | 2026-12-16 startup |
+| studio_open_stress | 3.698 | 6.041 | 3 | 2026-12-16 stress |
+| project_index_stress | 68.173 | 73.783 | 3 | 2026-12-16 stress |
+| large_file_open_10mb | 13.715 | 19.749 | 3 | 2026-12-16 large file |
+| large_file_full_highlight_10mb | 774.669 | 901.885 | 3 | 2026-12-16 large file |
+| tab_switch_fixture | 0.013 | 0.034 | 5 | 2026-12-16 interactive |
+| undo_100_edits | 0.004 | 0.011 | 5 | 2026-12-16 interactive |
+
 ## Targets (engineering goals, not measurements)
 
 | Metric | Target |
@@ -20,7 +51,7 @@ still unmeasured.
 | Scrolling | 60 FPS sustained, aim 120 |
 | Installer, excluding external SDKs | < 150 MB |
 
-## Measured: library hot paths
+## Run history
 
 Command (from the project root):
 
@@ -47,9 +78,79 @@ Results from 2026-12-13, median of 5 runs (milliseconds):
 | fuzzy_rank_10k | 9.285 | 10.304 |
 | json_format_medium | 0.097 | 0.151 |
 
+Micro-benchmarks added 2026-12-16, median of 3 runs (milliseconds), same
+hardware and release profile as above:
+
+| Bench | Median | p95 |
+|---|---|---|
+| line_index_build_10k (10k-line index + 1000 lookups) | 0.254 | 0.276 |
+| diff_large (5k lines vs 5k lines, 10 changed) | 0.846 | 0.907 |
+| find_in_files_generated (50 files, 5k lines searched) | 1.268 | 1.395 |
+| json_format_large (~500 KB document) | 7.033 | 7.273 |
+
+Startup-oriented cases added 2026-12-16 (headless, no window), median of 3
+runs (milliseconds), same hardware and release profile:
+
+| Bench | Median | p95 |
+|---|---|---|
+| studio_open_fixture (Studio::new + load_project on fixtures/variants-app, session restore off) | 2.328 | 6.319 |
+| project_index_fixture (ProjectIndex::build over the fixture's source files) | 0.084 | 0.088 |
+| workspace_restore_fixture (parse + restore of a seeded saved session) | 0.003 | 0.003 |
+
+Generated stress tier added 2026-12-16 (500 Kotlin files of ~40 lines plus
+Gradle files in a temp project, removed after the samples), median of 3 runs
+(milliseconds), same hardware and release profile:
+
+| Bench | Median | p95 |
+|---|---|---|
+| studio_open_stress (Studio::new + load_project on the generated project) | 3.698 | 6.041 |
+| project_index_stress (ProjectIndex::build over 502 generated files) | 68.173 | 73.783 |
+
+Large-file tier added 2026-12-16 (one 10,000,052-byte Kotlin file, 185,861
+lines, removed after the samples), median of 3 runs (milliseconds), same
+hardware and release profile:
+
+| Bench | Median | p95 |
+|---|---|---|
+| large_file_open_10mb (Document::open + first 200 lines tokenised) | 13.715 | 19.749 |
+| large_file_full_highlight_10mb (full-file tokenisation, separate cost) | 774.669 | 901.885 |
+
+Against the brief's target of opening a 10 MB source file to the first editable
+viewport in under 500 ms, `large_file_open_10mb` passes at a 13.715 ms median
+(19.749 ms p95); the full-file tokenisation cost is reported separately and is
+not part of that target.
+
+Interactive cases added 2026-12-16, median of 5 runs (milliseconds), same
+hardware and release profile. `undo_100_edits` measures the whole 100-undo
+run, so its per-undo cost is that median divided by 100:
+
+| Bench | Median | p95 |
+|---|---|---|
+| tab_switch_fixture (switch between two open tabs + refresh_highlight) | 0.013 | 0.034 |
+| undo_100_edits (100 recorded edits undone in a loop) | 0.004 | 0.011 |
+
+Both meet the brief's targets: the tab switch (0.013 ms) is far below 20 ms,
+and the per-undo cost (0.004 ms / 100 = 0.00004 ms) is far below 10 ms.
+
 These are micro-benchmarks of library calls, not end-to-end IDE latency. The
 editor-latency and memory targets above remain **unmeasured**: no GUI harness
 exists yet, so they are not claimed.
+
+## Payload size
+
+Measured 2026-12-16 with `Get-Item .Length` (1 MB = 1,048,576 bytes):
+
+| Artifact | Bytes | Size |
+|---|---|---|
+| rust-studio-0.1.0-portable.zip | 5,829,020 | 5.6 MB |
+| rust-studio.exe | 14,238,208 | 13.6 MB |
+| rstudio.exe | 1,091,584 | 1.0 MB |
+| release binaries total | 15,329,792 | 14.6 MB |
+
+Target: installer under 150 MB excluding external SDKs - **pass** for both the
+portable archive (5.6 MB) and the release binary payload (14.6 MB). The
+measurement excludes the Android SDK, JDK and Gradle cache, which come from the
+developer's toolchain rather than from Rust Studio.
 
 ## Rules
 

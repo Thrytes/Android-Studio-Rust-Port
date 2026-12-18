@@ -1,94 +1,67 @@
 # HANDOFF - start here
 
 You are picking up **Rust Studio**, a native Android IDE written in Rust
-(egui/eframe) at `D:\PROJECTS\ANDROID STUDIO RUST PORT`. This file is written for
-the next developer (human or AI). The human guide is `DEVELOPING.md`, the
-feature inventory is `FEATURES.md` and the per-ID status of the port catalog is
+(egui/eframe) at `D:\PROJECTS\ANDROID STUDIO RUST PORT`. This file is for the
+next developer (human or AI). The human guide is `DEVELOPING.md`, the feature
+inventory is `FEATURES.md`, and the per-ID port status is
 `docs/re/parity-ledger.md`.
 
-## Get the repo
+## Current head
 
-```powershell
-git clone https://github.com/Thrytes/Android-Studio-Rust-Port.git
-cd Android-Studio-Rust-Port
-git status -sb          # expect clean, main in sync with origin/main
-cargo build
-cargo test
-```
+- `git log -1 --oneline`: `5aaddd5 Persist named run configurations from the edit dialog (RS-185)`
+- The working tree has local, uncommitted changes (for example `BENCHMARKS.md`,
+  `CHANGELOG.md`). `.coding-progress/` (progress, claims, blockers) is local
+  working state only and is not committed. Check with `git status -sb`.
 
-Windows 10/11, Rust 1.99+ (edition 2021). Optional for device features:
-Android SDK (`%LOCALAPPDATA%\Android\Sdk` or `ANDROID_HOME`), `kotlin-lsp`
-(`RUSTUDIO_KOTLIN_LSP`), `scrcpy` (`RUSTUDIO_SCRCPY`).
+## Active workflow
+
+- 10 parallel workers, one file each; `src/studio.rs` and `src/gui.rs` are
+  single-owner shared files, so wiring waits for that owner.
+- Queue rows are claimed atomically under `.coding-progress/claims/<id>.lock`
+  (`New-Item -ItemType File -ErrorAction Stop`). Never delete a claim.
+- After claiming, **read the module first**. If the row's acceptance check is
+  already satisfied, write `already covered` into the claim and move on.
+- Module files stay std-only where possible and verify alone with
+  `rustc --test src\<module>.rs`. Shared-file wiring is tracked in
+  `docs/WIRING-QUEUE.md`.
 
 ## Where the work stands
 
-- Two port catalogs, 800 numbered targets in total:
-  - `Rust-Studio-400-Feature-Port-Catalog.md` (RS-001..RS-400)
-  - `Rust-Studio-Feature-Port-Catalog-401-800.md` (RS-401..RS-800)
-- Status of volume 1 is tracked ID by ID in `docs/re/parity-ledger.md`
-  (`implemented`, `partial`, `todo`). Volume 2 status is not in that file yet.
-- At the last handoff: about 123 IDs implemented, 38 partial in volume 1, and
-  roughly 100 further modules delivered for volume 2 - most of the first 500
-  IDs are covered, the rest is open.
-- 4000+ library tests and 34 GUI tests green at the last run.
-- Latest engineering notes: `docs/re/day-20` through `day-24`.
+- Module frontier drained: every catalog row has its standalone module; the
+  remaining work is wiring into `studio.rs`/`gui.rs`.
+- Wiring queues: `docs/WIRING-QUEUE.md` - 32 `studio.rs` rows and 11 `gui.rs`
+  rows (rows merged by function).
+- Benchmark harness: `benchmarks/ide.rs`, run with `cargo bench --bench ide`.
+  Numbers live in `BENCHMARKS.md` - do not quote them here.
+- CLI and read-only MCP server: `rstudio` with
+  open/sync/build/test/inspect/dependencies/profile/mcp subcommands.
+- Compatibility lab (`compatibility/`, `COMPATIBILITY.md`), packaging
+  (`packaging/`) and docs (`ARCHITECTURE.md`, `ROADMAP.md`, `BENCHMARKS.md`,
+  `CHANGELOG.md`, `docs/re/`).
 
-Run these first to see the true state:
+## Restart commands
 
 ```powershell
-git log --oneline -5
-cargo test --lib
-cargo test
+cargo test --locked --lib
+cargo test --locked --test gui
+cargo test --locked --test cli
+cargo test --locked --test workflow_e2e
+cargo bench --bench ide -- --runs 5
 ```
 
-## Architecture in one screen
+## Known limitations and blockers
 
-- `src/gui.rs` - every widget and dialog (egui). Big file, own it alone.
-- `src/studio.rs` - all state and behaviour, deliberately free of egui types
-  so it is headless-testable. **Keep it that way.**
-- `src/lib.rs` - the single module list. Every new module goes here.
-- `src/main.rs` - the `rstudio run` CLI: build -> resolve APK -> deploy.
-- `src/bin/` - the GUI binary plus test doubles (`fake_adb`, `fake_gradle`,
-  `fake_lsp`, `fake_terminal`).
-- Feature modules at `src/` root - one self-contained file per feature.
-- `tests/` - integration tests; `fixtures/` - Android fixture apps.
-
-## How this repository is worked on
-
-1. Pick the next `todo` ID from the catalog (in ID order) and read its row.
-2. One feature = one new standalone module `src/<feature>.rs`.
-3. Modules are **dependency-free** (std only, no `crate::` references) so they
-   verify alone:
-   `rustc --edition 2021 --test src\myfeature.rs -o $env:TEMP\myfeature_tests.exe; & $env:TEMP\myfeature_tests.exe`
-4. One integration owner wires the module into `lib.rs`, `studio.rs` and
-   `gui.rs` and runs the full suite. Shared files have exactly one editor at a
-   time - that is what makes parallel work conflict-free.
-5. Update the matching row in `docs/re/parity-ledger.md` with the honest status
-   (`implemented` only when it works end to end; `partial` when a foundation is
-   in place; never `verified` without a real acceptance run).
-6. Commit and push small, compilable slices.
-
-## Hard rules
-
-- Keep `studio.rs` free of egui types; use char offsets, never byte offsets.
-- Never fake verification: a button existing is not a passing acceptance check.
-- Every child process on Windows must go through
-  `crate::processext::hide_window(&mut command)` - no console windows may flash.
-- Never commit `target/`, fixture build output, `.freebuff/` or secrets
-  (`.env.local`, `api_keys.json`, `*.keystore`).
-- Do not launch the emulator or Gradle builds without asking; the machine also
-  runs other work.
-
-## Known blockers (need a real device/emulator)
-
-- Live emulator, debugger and trace verification needs `Pixel_10a` started.
-- The embedded mirror acceptance run needs a GUI session against the phone.
-- QR pairing needs an Android 11+ phone (the Redmi 6A is Android 9).
+- Kotlin/Compose host absent: the compiled Compose preview cannot render.
+  Discovery, planning, configuration and resource resolution are implemented.
+- Real device/emulator acceptance needs an authorized device; real Gradle
+  acceptance needs the Android SDK, JDK and a warm Gradle cache.
+- Packaging output is unsigned.
+- `cargo fmt --check` / `clippy -D warnings` fail on pre-existing files; see
+  `.coding-progress/blockers.md`.
 
 ## Where to look next
 
 1. `AGENTS.md` (repo rules)
-2. `FEATURES.md` (what exists)
-3. `DEVELOPING.md` (how to build and test)
-4. `docs/re/parity-ledger.md` (the honest per-ID state)
-5. The last two files in `docs/re/`
+2. `docs/WIRING-QUEUE.md` (what is waiting on shared files)
+3. `docs/re/parity-ledger.md` (honest per-ID state)
+4. `BENCHMARKS.md` (measured performance)

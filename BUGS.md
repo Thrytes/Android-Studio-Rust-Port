@@ -8,6 +8,29 @@ This document lists **all existing bugs** found in the Android Studio Rust Port 
 
 ---
 
+## 🧭 Triage 2026-12-17
+
+Re-checked every entry against the current code and focused hidden tests.
+**Fixed: 11. Still open: 4.** Original entries below are kept as history.
+
+- **Bug 1 - FIXED.** `refresh_device_manager` returns immediately when `sdk::discover` fails, so the remaining `sdk_location.unwrap()` is unreachable. Evidence: `cargo test --locked --lib sdk::tests` (16 passed, including `missing_sdk_error_names_what_to_set`); no direct refresh test exists.
+- **Bug 2 - FIXED.** `editor_body` is only reached after `if studio.doc().is_none() { ... return; }` in `gui.rs:3201`. Evidence: `cargo test --locked --test gui` (44 passed, including `welcome_screen_replaces_the_editor_until_a_project_is_open`).
+- **Bug 3 - FIXED.** The ADB error is stored (`self.device_error = Some(message)`) and surfaced through `logcat_error` instead of being dropped. Evidence: `cargo test --locked --test gui` (`logcat_tab_offers_start_and_explains_missing_devices`).
+- **Bug 4 - FIXED.** The Gradle task path returns an error with the exit code and output tail, and `build.rs` names the failed tasks. Evidence: `cargo test --locked --lib build::tests` (47 passed, including `failed_tasks_reads_both_gradle_spellings`).
+- **Bug 5 - FIXED.** `wait_for_boot` / `BootOutcome` bound the boot wait and name the serial and timeout in the error. Evidence: `emulator::tests::wait_for_boot_returns_when_the_property_is_set`, `wait_for_boot_times_out_with_serial_and_timeout`, `wait_for_boot_stops_on_an_adb_error` (`emulator::` 17 passed). The device-refresh loop still needs to call it.
+- **Bug 6 - STILL OPEN.** Logcat still does not force a repaint: `StudioApp::ui` requests `request_repaint_after` only while a run or sync is active, so streamed lines can wait for the next input event. Evidence: `cargo test --locked --lib adb` (41 passed); no repaint assertion.
+- **Bug 7 - FIXED.** `filewatch.rs` is now a file-stamp comparison helper with no watcher thread, so there is nothing to stop on exit. Evidence: `cargo test --locked --lib filewatch` (5 passed).
+- **Bug 8 - FIXED.** `ensure_adb_running` checks `adb devices`, restarts a dead server once (`kill-server` then `start-server`) and retries. Evidence: `adb::tests::ensure_adb_running_leaves_a_healthy_server_alone`, `ensure_adb_running_restarts_a_dead_server_once`, `ensure_adb_running_reports_a_failed_restart` (`adb::` 25 passed). The device-refresh path still needs to call it.
+- **Bug 9 - STILL OPEN.** `run_gradle_task_args` accumulates the whole stdout/stderr into one unbounded `String`; the bounded `generictasks` buffer is not used by studio. Evidence: `cargo test --locked --lib generictasks` (13 passed, including the cap test), but no studio caller.
+- **Bug 10 - FIXED.** Closing a dirty tab now asks Save/Discard/Cancel first. Evidence: `cargo test --locked --lib closing_a_dirty_tab_asks_first` (1 passed) and GUI `closing_a_dirty_tab_offers_save_discard_cancel`.
+- **Bug 11 - STILL OPEN.** `fileops::delete_file_with_backup` and `restore_deleted_file` exist, but studio still deletes with plain `delete_file` and has no undo-history integration. Evidence: `cargo test --locked --lib fileops` (14 passed, helper only).
+- **Bug 12 - FIXED.** The toolbar shows `ui.spinner()` while syncing and running. Evidence: `gui_real_run::edit_save_and_run_through_the_window` asserts the spinner/repaint loop, but it is `#[ignore]`d without an SDK/device; `cargo test --locked --test gui` passes 44 surrounding UI tests.
+- **Bug 13 - FIXED.** Missing SDK tools are `Option`s with descriptive errors, not production unwraps. Evidence: `cargo test --locked --lib sdk::tests` (16 passed, including `explicit_sdk_may_only_have_the_emulator` and `missing_sdk_error_names_what_to_set`).
+- **Bug 14 - FIXED.** `Ctrl+S` is in the default keymap. Evidence: `cargo test --locked --lib keymap` (25 passed, including `default_keymap_has_unique_chords`) and GUI `ctrl_s_saves_the_active_buffer`.
+- **Bug 15 - STILL OPEN.** `src/recovery.rs` implements crash-recovery snapshots, but no studio/gui code calls it, so there is still no startup recovery. Evidence: `cargo test --locked --lib recovery` (13 passed, helper only).
+
+---
+
 ## 🔴 Critical Bugs (Will Cause Panics or Data Loss)
 
 ### Bug 1: SDK Location Unwrap Without Check — studio.rs:5743

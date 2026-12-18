@@ -17,6 +17,19 @@ Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`, and
 - **Devices and logcat** - device listing and log streaming through the SDK's `adb.exe`.
 - **UTF-8-safe output** - build tools and logcat print localized text in the console code page; output reading survives undecodable bytes.
 
+## Documentation
+
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) - architecture overview.
+- [`ROADMAP.md`](ROADMAP.md) - roadmap.
+- [`BENCHMARKS.md`](BENCHMARKS.md) - benchmark harness and recorded numbers.
+- [`COMPATIBILITY.md`](COMPATIBILITY.md) - compatibility notes.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) - contributing guide.
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) - code of conduct.
+- [`SECURITY.md`](SECURITY.md) - security policy.
+- [`CHANGELOG.md`](CHANGELOG.md) - changelog.
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) - dependency inventory and licenses.
+- [`docs/WIRING-QUEUE.md`](docs/WIRING-QUEUE.md) - outstanding wiring work per feature.
+
 ## Requirements
 
 - Windows 10/11 (the CLI integration is written against `gradlew.bat` / `adb.exe`; the GUI crates are cross-platform but other platforms are untested).
@@ -47,6 +60,21 @@ CLI build-and-launch:
 cargo run --bin rstudio -- run --project "D:\path\to\project" --task :app:assembleFreeDebug [--device SERIAL] [--adb PATH] [--module-dir DIR]
 ```
 
+Headless subcommands (the same library services the GUI uses):
+
+| Command | What it does |
+|---|---|
+| `rstudio open --project <DIR> [--json]` | Open a project and print its synced Gradle model. |
+| `rstudio sync --project <DIR> [--json]` | Sync the project and print modules, variants and dependencies. |
+| `rstudio build --project <DIR> (--variant <NAME> \| --task <TASK>) [--offline] [--rerun]` | Run one wrapper build task without deploying. |
+| `rstudio test --project <DIR> (--variant <NAME> \| --task <TASK>) [--offline]` | Run one test task without deploying. |
+| `rstudio inspect --project <DIR> [--json]` | Run the source inspections over the project. |
+| `rstudio dependencies --project <DIR> [--module <PATH>]` | Print the parsed Gradle dependency tree. |
+| `rstudio profile --project <DIR> --memory [--file <HPROF>]` | Summarise a heap dump. |
+| `rstudio mcp` | Serve the read-only tools over MCP stdio. |
+
+`rstudio mcp` speaks MCP over stdio and exposes read-only tools: workspace sync, source inspections, symbol search, source reads, type hierarchy and change impact.
+
 `--help` on either binary prints the full option list.
 
 ## Tests
@@ -75,7 +103,7 @@ cargo test --test gui_real_run  -- --ignored --nocapture
 | `src/studio.rs` | State and behaviour behind the window, free of egui types so it can be tested headlessly. |
 | `src/sync.rs` | Gradle-wrapper project discovery. |
 | `src/resources.rs` | Variant-aware local Android resource resolution. |
-| `src/main.rs` | The `rstudio run` CLI: build -> resolve APK -> deploy. |
+| `src/main.rs` | The `rstudio` headless CLI: `run`/deploy plus `open`, `sync`, `build`, `test`, `inspect`, `dependencies`, `profile` and the MCP stdio server. |
 | `src/bin/rust_studio.rs` | The native window binary (`rust-studio`). |
 | `src/bin/fake_adb.rs`, `src/bin/fake_gradle.rs` | Test stand-ins for ADB and a build tool. |
 | `tests/` | Integration tests: fast CLI/GUI/subprocess tests and ignored real-Gradle proofs. |

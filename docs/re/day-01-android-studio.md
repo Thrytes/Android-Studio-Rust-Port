@@ -83,11 +83,11 @@ thing is inside the IDE or outside it.
 | **Android project support** | `plugins\android\lib\android.jar` (70,733,766 B), `sdk-tools.jar` (50,731,337 B), `android-apk`, `design-tools` | file sizes; plugin dirs | inside IDE (Java plugin) |
 | **Gradle integration (IDE side)** | `plugins\android\lib\android-gradle.jar` → `com/android/ide/gradle/model/builder/AndroidStudioToolingPlugin.class` + `META-INF/gradle-plugins/com.android.java.properties`; `plugins\gradle-plugin\lib\gradle-api-9.6.0.jar` (178,465,727 B), `gradle-tooling-proxy.jar` | `unzip -l` of the JARs, this pass | inside IDE — **Tooling API model builder**, not a CLI call |
 | **Gradle integration (build side, external)** | Project's own wrapper: `D:\PROJECTS\FINGROW MOBILE\android\gradlew.bat` → `gradle-9.5.0-all.zip` | `gradle-wrapper.properties` | **external, per-project** — located |
-| **Android SDK / build tools** | `C:\Users\ADMIN\AppData\Local\Android\Sdk` — `build-tools\{34.0.0,35.0.0,35.0.1,36.0.0}`, `platforms`, `ndk`, `cmake`, `cmdline-tools` | directory listing | **external** — located |
+| **Android SDK / build tools** | `C:\Users\<user>\AppData\Local\Android\Sdk` — `build-tools\{34.0.0,35.0.0,35.0.1,36.0.0}`, `platforms`, `ndk`, `cmake`, `cmdline-tools` | directory listing | **external** — located |
 | **Device integration (IDE side)** | ADB protocol/proto JARs inside `plugins\android\lib` (`libadb-server-proto.jar`, `logcat-proto.jar`, `emulator_java_proto.jar`) per prior `RE/04` | prior pass, not re-listed today | inside IDE |
-| **`adb.exe` (actual executable)** | `C:\Users\ADMIN\AppData\Local\Android\Sdk\platform-tools\adb.exe`, 8,485,016 B, dated 2025-07-26 | `ls -la` | **external — located** |
+| **`adb.exe` (actual executable)** | `C:\Users\<user>\AppData\Local\Android\Sdk\platform-tools\adb.exe`, 8,485,016 B, dated 2025-07-26 | `ls -la` | **external — located** |
 | **Emulator** | `…\Sdk\emulator\emulator.exe` | `ls` | **external — located** |
-| **AVD definition** | `C:\Users\ADMIN\.android\avd\Pixel_10a` — `abi.type=x86_64`, `target=android-37.0` | `config.ini` | external state — located |
+| **AVD definition** | `C:\Users\<user>\.android\avd\Pixel_10a` — `abi.type=x86_64`, `target=android-37.0` | `config.ini` | external state — located |
 | **Native debugger** | `plugins\android-ndk\resources\lldb\bin\lldb-dap.exe` | `ls` | inside IDE (bundled) — located |
 | **C/C++ language server** | `plugins\cidr-clangd\bin\clang\win\x64\bin\clangd.exe` per prior `RE/02` | prior pass | inside IDE |
 
@@ -123,14 +123,14 @@ Heaviest individual artifacts observed while mapping: `gradle-api-9.6.0.jar` 178
 
 **External locations, recorded separately (not included in the 3.4 GB):**
 
-- Android SDK: `C:\Users\ADMIN\AppData\Local\Android\Sdk` — size not measured (the recursive
+- Android SDK: `C:\Users\<user>\AppData\Local\Android\Sdk` — size not measured (the recursive
   scan exceeded the 5-minute budget; abandoned rather than re-run).
-- Gradle user home: `C:\Users\ADMIN\.gradle` — present, size not measured.
-- Studio caches/system: `C:\Users\ADMIN\AppData\Local\Google\AndroidStudio2026.2.2`
+- Gradle user home: `C:\Users\<user>\.gradle` — present, size not measured.
+- Studio caches/system: `C:\Users\<user>\AppData\Local\Google\AndroidStudio2026.2.2`
   (`caches`, `index`, `log`, `plugins`, …).
-- Studio config: `C:\Users\ADMIN\AppData\Roaming\Google\AndroidStudio2026.2.2`
+- Studio config: `C:\Users\<user>\AppData\Roaming\Google\AndroidStudio2026.2.2`
   (`options`, `plugins`, `bundled_plugins.txt`, …).
-- AVDs: `C:\Users\ADMIN\.android\avd`.
+- AVDs: `C:\Users\<user>\.android\avd`.
 
 **Disk headroom, measured now:** `D:` 59 GB free of 233 GB; `C:` 23 GB free of 233 GB.
 This differs from the ~90 GB assumed in the brief, which matters for anything that wants to
@@ -142,7 +142,7 @@ duplicate or stage the SDK — prefer the in-place installation, as instructed.
 
 | Earlier claim | What this install shows |
 |---|---|
-| SDK at `%LOCALAPPDATA%\Android\Sdk` (RE/04) | Correct in substance, but the profile is **`C:\Users\ADMIN`**, not `C:\Users\Subadeepan`. The literal `%LOCALAPPDATA%` for the *interactive* shell here resolves to `C:\Users\ADMIN\AppData\Local`. |
+| SDK at `%LOCALAPPDATA%\Android\Sdk` (RE/04) | Correct in substance, but the profile is **`C:\Users\<user>`**, not `C:\Users\<user>`. The literal `%LOCALAPPDATA%` for the *interactive* shell here resolves to `C:\Users\<user>\AppData\Local`. |
 | `3.32 GB` on disk (`PLAN.md`) | 3.4 GB measured today; `plugins\` alone is 2.5 GB. Same order, slightly larger. |
 | AGP `9.5.2`, Gradle `9.6.0` API | Confirmed: `libagp-version.jar` `buildVersion = 9.5.2`; `plugins\gradle-plugin\lib\gradle-api-9.6.0.jar` present. |
 

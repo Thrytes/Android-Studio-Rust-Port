@@ -41,6 +41,31 @@ The 800-target feature catalog is tracked in the port catalogs and in
 the acceptance check has evidence; a module declaration or a green aggregate
 test count is not proof.
 
+## AI-assisted development
+
+Agents work under the same rules as people: one catalog row or wiring item at a
+time, and one owner per shared file (`studio.rs`, `gui.rs`, `lib.rs`). Ownership
+is recorded by creating `.coding-progress/claims/<id>.lock`; a claim is never
+deleted. On Windows, every native process an agent starts runs with hidden
+windows.
+
+An agent's report is not evidence. A row moves to `wired` only when the call
+path exists and a regression test proves the user-visible behaviour; module
+tests alone never close a wiring row.
+
+Verify changes with the documented commands before review:
+
+```powershell
+cargo test --locked --lib
+cargo test --locked --test gui
+cargo test --locked --test cli
+cargo test --locked --test workflow_e2e
+```
+
+Review an AI-authored change as a normal diff before pushing. Check especially
+for scope creep in shared files, weakened or deleted assertions, features
+claimed but not wired, and secrets or machine-specific paths.
+
 ## Code of conduct
 
 Be respectful and specific; the full policy is in

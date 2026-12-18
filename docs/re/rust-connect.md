@@ -7,7 +7,7 @@ pending implementation.
 
 ## Environment facts (observed)
 
-- SDK: `C:\Users\ADMIN\AppData\Local\Android\Sdk`
+- SDK: `C:\Users\<user>\AppData\Local\Android\Sdk`
 - adb 1.0.41 (37.0.0), mDNS discovery supported
 - emulator, avdmanager, sdkmanager present
 - system image: `android-37.0/google_apis_playstore/x86_64`

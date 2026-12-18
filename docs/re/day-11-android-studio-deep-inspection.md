@@ -71,10 +71,10 @@ The working replacement was direct inspection, all read-only:
 
 Scripts and dumps left in the temp folder for reproduction:
 
-- `C:\Users\ADMIN\AppData\Local\Temp\as_re_scan.py` → `as_re.json`, log `/tmp/as_scan.log`
-- `C:\Users\ADMIN\AppData\Local\Temp\as_actions.py` → log `/tmp/as_actions.log`
-- `C:\Users\ADMIN\AppData\Local\Temp\as_classes.py` → `as_classes.txt`
-- `C:\Users\ADMIN\AppData\Local\Temp\as_default_keymap.xml` (extracted keymap)
+- `C:\Users\<user>\AppData\Local\Temp\as_re_scan.py` → `as_re.json`, log `/tmp/as_scan.log`
+- `C:\Users\<user>\AppData\Local\Temp\as_actions.py` → log `/tmp/as_actions.log`
+- `C:\Users\<user>\AppData\Local\Temp\as_classes.py` → `as_classes.txt`
+- `C:\Users\<user>\AppData\Local\Temp\as_default_keymap.xml` (extracted keymap)
 
 Confidence legend used throughout:
 

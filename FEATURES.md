@@ -4,6 +4,10 @@ Everything ported so far, by area. Status vocabulary: **done** (implemented and
 covered by automated tests), **partial** (working slice with a documented gap),
 **pending live** (implemented, needs a real device/emulator session to verify).
 
+Statuses taken from the `.coding-progress/features.json` ledger keep its words:
+**wired** (the call path exists) or **partial** (working slice with a documented
+gap). Neither means verified on a real device.
+
 ## IDE core
 
 | Feature | Status | Where |
@@ -48,6 +52,15 @@ covered by automated tests), **partial** (working slice with a documented gap),
 | Structured build errors in Problems | done | `builderror.rs` |
 | Structured logcat levels + tag filter | done | `logcatfilter.rs` |
 | Git diff viewer from the VCS panel | done | `patchparser.rs` |
+| Incremental syntax highlighting (only changed lines re-tokenised) | wired | `highlight.rs`, `gui.rs`, `studio.rs` |
+| Receiver-aware completion ranking | wired | `completionrank.rs`, `studio.rs` |
+| Selection-aware formatting (Java local, Java/Kotlin range) | wired | `javafmt.rs`, `lsp.rs`, `studio.rs` |
+| Replace in Files preview with per-line checkboxes | wired | `findinfiles.rs`, `studio.rs`, `gui.rs` |
+| Scope-aware Find Usages fallback when no Kotlin server runs | wired | `usagescope.rs`, `studio.rs` |
+| Type Hierarchy popup | wired | `typehierarchy.rs`, `gui.rs`, `studio.rs` |
+| Project Intelligence map | wired | `projectintel.rs`, `gui.rs`, `studio.rs` |
+| Change Impact analysis | wired | `impact.rs`, `gui.rs`, `studio.rs` |
+| Linked live-template editing (slot navigation, mirrored placeholders) | wired | `livetemplates.rs`, `studio.rs`, `gui.rs` |
 
 ## Android integration
 
@@ -64,6 +77,15 @@ covered by automated tests), **partial** (working slice with a documented gap),
 | Device File Explorer | done | `adbfiles.rs` |
 | APK Analyzer, APK sharing server | done | `apkentries.rs`, `apkshare.rs` |
 | Gradle task runner | done | `gradletasks.rs` |
+| Sync dependency graph through Studio and the CLI | wired | `sync.rs`, `studio.rs`, `main.rs` |
+| Composite build discovery from each build's settings | wired | `compositebuild.rs`, `studio.rs` |
+| Gradle JDK selector | wired | `gradlejdk.rs`, `studio.rs`, `gui.rs` |
+| AGP Upgrade Assistant with selectable edits | wired | `agpupgrade.rs`, `studio.rs`, `gui.rs` |
+| Adaptive + legacy launcher icon generation | partial | `launchericon.rs`, `studio.rs` |
+| Merged-manifest blame inspection | partial | `manifestmerge.rs`, `studio.rs` |
+| Manifest permission origins | partial | `manifestinfo.rs` |
+| Resource rename with undoable writes | partial | `resrename.rs`, `studio.rs` |
+| Build cancel of the process tree, verified stopped | wired | `studio.rs` |
 
 ## Rust Connect (device mirroring)
 
@@ -74,6 +96,14 @@ covered by automated tests), **partial** (working slice with a documented gap),
 | Touch/keyboard mapping for the embedded view | done (math), UI pending | `device_input.rs` |
 | Screenshot capture | done | `capture.rs` |
 | Screen recording | partial (args ready, UI pending) | `capture.rs` |
+
+## Headless CLI, MCP and benchmarks
+
+| Feature | Status | Where |
+|---|---|---|
+| Headless CLI subcommands (`run`, `open`, `sync`, `build`, `test`, `inspect`, `dependencies`, `profile`) | wired | `main.rs` |
+| Read-only MCP stdio server (`rstudio mcp`) | wired | `main.rs` |
+| Reproducible benchmark harness and micro-benchmarks | wired | `benchmarks/ide.rs`, `microbench.rs`, `macrobench.rs`, [BENCHMARKS.md](BENCHMARKS.md) |
 
 ## Language intelligence (Kotlin LSP)
 
@@ -132,7 +162,7 @@ Working through `Rust-Studio-400-Feature-Port-Catalog.md` in ID order. `docs/re/
 | RS-033 | Extend and shrink selection | S | implemented |
 | RS-041 | Search Everywhere | B | implemented |
 | RS-042 | Indexed symbol navigation | B | implemented |
-| RS-045 | Type hierarchy | M | partial |
+| RS-045 | Type hierarchy | M | wired |
 | RS-046 | Call hierarchy | M | partial |
 | RS-047 | Structure view | M | implemented |
 | RS-048 | Go to implementation | M | implemented |
@@ -150,7 +180,7 @@ Working through `Rust-Studio-400-Feature-Port-Catalog.md` in ID order. `docs/re/
 | RS-060 | Preview a definition | S | implemented |
 | RS-061 | Variant-aware Kotlin analysis | B | partial |
 | RS-062 | Java–Kotlin cross-language navigation | B | partial |
-| RS-063 | Typed code completion | B | partial |
+| RS-063 | Typed code completion | B | wired |
 | RS-064 | Cross-module rename | B | implemented |
 | RS-065 | Change method signature | B | partial |
 | RS-066 | Extract method | B | partial |
@@ -169,28 +199,28 @@ Working through `Rust-Studio-400-Feature-Port-Catalog.md` in ID order. `docs/re/
 | RS-079 | Surround with try/catch | S | implemented |
 | RS-080 | Highlight usages in file | S | implemented |
 | RS-085 | Build Analyzer | B | implemented |
-| RS-086 | AGP Upgrade Assistant | B | implemented |
+| RS-086 | AGP Upgrade Assistant | B | wired |
 | RS-087 | Version catalog navigation | M | implemented |
-| RS-088 | Composite build import | M | implemented |
+| RS-088 | Composite build import | M | wired |
 | RS-089 | Generated source roots | M | implemented |
 | RS-090 | Build script editor support | M | implemented |
 | RS-091 | Add a library dependency | M | implemented |
-| RS-092 | Gradle JDK selector | S | implemented |
+| RS-092 | Gradle JDK selector | S | wired |
 | RS-093 | Offline Gradle mode | S | implemented |
 | RS-094 | Resync action | S | implemented |
 | RS-095 | Rebuild project | S | implemented |
-| RS-096 | Cancel an active build | S | implemented |
+| RS-096 | Cancel an active build | S | wired |
 | RS-097 | Click a build error | S | implemented |
 | RS-098 | Expand a task's output | S | implemented |
 | RS-099 | Copy build output | S | implemented |
 | RS-100 | Locate built artifact | S | implemented |
 | RS-101 | Android resource browser | B | implemented |
 | RS-102 | Resource reference resolution | B | implemented |
-| RS-103 | Resource rename | B | implemented |
-| RS-104 | Merged manifest inspection | B | implemented |
+| RS-103 | Resource rename | B | partial |
+| RS-104 | Merged manifest inspection | B | partial |
 | RS-105 | Translations editor | B | implemented |
 | RS-106 | Vector Asset Studio | M | implemented |
-| RS-107 | Adaptive launcher icon generation | M | implemented |
+| RS-107 | Adaptive launcher icon generation | M | partial |
 | RS-108 | Extract string resource | M | implemented |
 | RS-109 | Resource qualifier creation | M | implemented |
 | RS-110 | New resource file | S | implemented |
@@ -202,7 +232,7 @@ Working through `Rust-Studio-400-Feature-Port-Catalog.md` in ID order. `docs/re/
 | RS-116 | Filter translations by locale | S | implemented |
 | RS-117 | Flag missing translations | S | implemented |
 | RS-118 | Mark string non-translatable | S | implemented |
-| RS-119 | Inspect manifest permissions | S | implemented |
+| RS-119 | Inspect manifest permissions | S | partial |
 | RS-120 | Jump from manifest to component | S | implemented |
 | RS-121 | Android layout rendering | B | partial |
 | RS-122 | Layout design surface | B | partial |

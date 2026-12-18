@@ -1,56 +1,69 @@
 # AGENTS.md - agent handoff
 
-Instructions for an AI agent (or a human) continuing work on this repository without
-the original session. Everything below was observed on the machine where the project
-was developed, not guessed.
+Instructions for an AI agent (or human) continuing this repository without the
+original session; everything below was observed on the development machine.
 
 ## What this project is
 
-Rust Studio: a native Android IDE written in Rust. GUI is `egui`/`eframe`; the
-Android integration drives the project's own `gradlew.bat` and the SDK's `adb.exe`.
-Windows-first, edition 2021, crate name `rstudio`.
+Rust Studio: a native Android IDE in Rust (GUI `egui`/`eframe`); Android integration
+drives the project's `gradlew.bat` and the SDK's `adb.exe`. Windows-first, edition
+2021, crate `rstudio`.
 
-## Current state (when this file was written)
+## Current state
 
-- Date: 2026-12-07
-- Default branch: `main`
-- Remote: `https://github.com/Thrytes/Android-Studio-Rust-Port.git`
-- Working history is linear; `main` tracks `origin/main`.
-- Windows 10/11, PowerShell, `git` 2.x, `rustc`/`cargo` 1.99.1.
-- No CI. Verification is local: `cargo build` + `cargo test`.
+- Date: 2026-12-16. Head: `ae512e5 Render layout previews with the project's resources, theme and density (RS-121)`.
+- Branch `main`, remote `https://github.com/Thrytes/Android-Studio-Rust-Port.git`, linear history; Windows 10/11, PowerShell, `git` 2.x, `rustc`/`cargo` 1.99.1.
+- CI workflow at `.github/workflows/ci.yml`; local verification is still the documented path.
+- `.coding-progress/` (progress, claims, blockers) is local working state, not committed.
 
 Check the real state instead of trusting this snapshot:
 
 ```powershell
 git status -sb
 git log --oneline -5
-git remote -v
-cargo --version
-rustc --version
 ```
 
-## Build, run, test
+## Parallel-worker protocol
+
+- One worker owns one file. `src/studio.rs`, `src/gui.rs` and `src/lib.rs` are
+  single-owner shared files, so wiring waits for that owner.
+- Claim a queue row atomically before editing:
+  `New-Item -ItemType File -Path ".coding-progress\claims\<id>.lock" -ErrorAction Stop`.
+  If it exists, move to the next row. Never delete a claim. Claim exactly one row
+  per turn; never batch rows.
+- After claiming, read the module first. If the row's acceptance check is already
+  satisfied, write `already covered` into the claim and move on.
+- The wiring queue is `docs/WIRING-QUEUE.md`.
+
+## Honest status rules
+
+- A row is `wired` only when the call path exists and a regression test proves the
+  user-visible behaviour. Module tests alone never close a wiring row.
+- Never weaken or delete assertions to make a check pass, and never claim a status
+  from an aggregate test count.
+
+## Verification
 
 ```powershell
-cargo build
-cargo build --release
-cargo run --bin rust-studio
-cargo run --bin rstudio -- run --project <DIR> --task :app:assembleFreeDebug
-cargo test
+cargo test --locked --lib
+cargo test --locked --test gui
+cargo test --locked --test cli
+cargo test --locked --test workflow_e2e
+cargo bench --bench ide -- --runs 5
 ```
 
-Real-Gradle tests are ignored by default (need Android SDK, JDK, warm Gradle cache):
-
-```powershell
-cargo test --test real_build      -- --ignored --nocapture
-cargo test --test real_sync       -- --ignored --nocapture
-cargo test --test real_variants   -- --ignored --nocapture
-cargo test --test real_new_project -- --ignored --nocapture
-cargo test --test gui_real_run    -- --ignored --nocapture
-```
+Real-Gradle tests stay `#[ignore]`d (need Android SDK, JDK, warm Gradle cache).
 
 `RustStudio.bat` builds release and launches the GUI; it refuses to start if
 `rust-studio.exe` is already running.
+
+## Known blockers
+
+- Kotlin/Compose host absent: the compiled Compose preview cannot render.
+- Real device/emulator acceptance needs an authorized device; real Gradle
+  acceptance needs the Android SDK, JDK and a warm Gradle cache. Packaging output is unsigned.
+- `cargo fmt --check` / `clippy -D warnings` fail on pre-existing files; see
+  `.coding-progress/blockers.md`.
 
 ## Push procedure
 
@@ -58,77 +71,51 @@ cargo test --test gui_real_run    -- --ignored --nocapture
 cd "D:\PROJECTS\ANDROID STUDIO RUST PORT"
 git fetch origin
 git rebase origin/main        # keep history linear
-# edit, build, test
 git add -A
 git commit -m "Describe the slice"
 git push origin main
-```
-
-PowerShell quirk: `git` writes progress to stderr, and PowerShell surfaces that as a
-red `NativeCommandError` even when the push succeeds. Judge the result by
-`$LASTEXITCODE` / `git status -sb` / `git ls-remote origin main`, not by the red text.
-
-```powershell
-git push origin main
 if ($LASTEXITCODE -ne 0) { throw "push failed" }
-git status -sb
 ```
 
-Authentication is machine-local through Git Credential Manager and/or the GitHub CLI.
-Never put a token in a file or commit. Before pushing:
+PowerShell surfaces `git` stderr as a red `NativeCommandError` even on success; judge by
+`$LASTEXITCODE` / `git status -sb` / `git ls-remote origin main`.
 
-```powershell
-gh auth status
-```
-
-`gh` may hold several accounts; the active one must have write access to the
-`Thrytes/Android-Studio-Rust-Port` repository. If a push is rejected, fix auth
-(`gh auth switch`, `gh auth login`) rather than rewriting the remote.
+Auth is machine-local (Git Credential Manager / GitHub CLI) - never a token in a file.
+`gh auth status` must show an account with write access to `Thrytes/Android-Studio-Rust-Port`;
+fix auth (`gh auth switch`, `gh auth login`) rather than rewriting the remote.
 
 ## Do not commit
 
-- `target/` (multi-GB Rust build output)
+- `target/` (multi-GB build output)
 - `.freebuff/` (local tool state, includes `project-id`)
 - Fixture build output: `build/`, `.gradle/`, `.idea/`, `local.properties`, `*.apk`, `*.aab`
-- Anything containing credentials or machine-specific paths
+- Anything with credentials or machine-specific paths
 
-`.gitignore` covers the above. If `git status` suddenly lists thousands of files,
-stop and fix the ignore rules before committing.
+`.gitignore` covers these. If `git status` lists thousands of files, fix ignore rules first.
 
 ## Architecture map
 
-- `src/gui.rs` - the egui window and widget tree.
+- `src/gui.rs` - egui window and widget tree.
 - `src/studio.rs` - state/behaviour behind the window, no egui types; headless-testable.
-- `src/startup.rs` - CLI routing for the window (`--open`, `--sync`, `--new-project`, demo helpers).
-- `src/sync.rs` - Gradle-wrapper project discovery.
-- `src/resources.rs` - variant-aware resource resolution.
-- `src/structure.rs` - line-oriented outline for the Structure tool window.
-- `src/findinfiles.rs` - worker-thread project search using open buffers.
-- `src/history.rs` - per-document undo/redo storing changed regions.
-- `src/lines.rs` - line reading that survives invalid UTF-8.
-- `src/build.rs` - runs the project's Gradle wrapper and streams output.
-- `src/apk.rs` - resolves APK + application ID from AGP `output-metadata.json`.
-- `src/adb.rs` - checked wrapper over `adb.exe` (devices, install, launch, logcat).
-- `src/main.rs` - `rstudio run` CLI: build -> identify output -> deploy, stop on first failure.
-- `src/bin/rust_studio.rs` - native window entry point.
-- `src/bin/fake_adb.rs`, `src/bin/fake_gradle.rs` - test stand-ins.
-- `tests/` - fast integration tests plus ignored real-Gradle proofs.
-- `fixtures/` - `demo-app` (two flavors), `modules-app`, `variants-app`.
-- `docs/re/` - day-by-day engineering notes and screenshots; read these for design rationale.
+- `src/startup.rs` - CLI routing for the window.
+- `src/main.rs` - headless `rstudio` CLI and read-only MCP stdio server (`rstudio mcp`).
+- `src/sync.rs`, `src/resources.rs`, `src/findinfiles.rs`, `src/structure.rs` - discovery, resources, search, outline.
+- `src/history.rs`, `src/lines.rs`, `src/build.rs`, `src/apk.rs`, `src/adb.rs` - history, lines, build, artifacts, adb.
+- `src/processext.rs` - process helpers, including `hide_window` for native children.
+- `src/bin/rust_studio.rs` - native window entry; `src/bin/fake_*.rs` - test stand-ins.
+- `tests/`, `fixtures/`, `docs/re/` - integration tests, sample apps, engineering notes.
 
 ## Conventions
 
-- Keep the layering: `studio.rs` must stay free of egui types so headless tests can drive it.
-- Windows subprocesses: `.bat` files cannot be executed directly by Rust; run them through `cmd.exe` (see `src/build.rs`).
-- Output from build tools/logcat is not guaranteed UTF-8; use `src/lines.rs` rather than `String::from_utf8`.
+- Keep the layering: `studio.rs` stays free of egui types so headless tests can drive it.
+- `.bat` files cannot be executed directly by Rust; run them through `cmd.exe` (see `src/build.rs`).
+- Every native process on Windows runs hidden: `processext::hide_window` in code, `Start-Process -WindowStyle Hidden` in scripts. Never spawn a visible window.
+- Build/logcat output is not guaranteed UTF-8; use `src/lines.rs`, not `String::from_utf8`.
 - Never trust a build step implicitly: check exit status and stop the chain on failure.
-- Tests that need a real SDK/Gradle stay `#[ignore]`d and are documented in their module header.
-- Commit messages: imperative summary of the slice, e.g. "Add project creation, synced Android view, variant navigation, and Find in Files."
+- Tests needing a real SDK/Gradle stay `#[ignore]`d and documented in their module header; commit messages are an imperative summary of the slice.
 
 ## Handoff checklist
 
-1. `git status -sb` - clean tree, `main` in sync or ahead of `origin/main`.
-2. `cargo build` - compiles.
-3. `cargo test` - fast suite passes.
-4. Update `docs/re/` with a short note if the change is non-trivial.
-5. Commit, push, then confirm `git ls-remote origin main` matches `git rev-parse HEAD`.
+1. `git status -sb` - know which files are yours; `.coding-progress/` stays local.
+2. Run the verification commands above for the area you touched.
+3. Update `docs/re/` if non-trivial, then commit, push, and confirm `git ls-remote origin main` matches `git rev-parse HEAD`.
