@@ -566,7 +566,13 @@ impl std::error::Error for SaveError {}
 #[derive(Clone, Debug)]
 pub struct Document {
     pub path: PathBuf,
+    /// Stable identity of this open buffer, unique for the process lifetime.
+    /// A save or reload keeps it; closing and reopening the path gets a new one.
+    pub id: u64,
     pub text: String,
+    /// Monotonic revision of `text`: bumped by every recorded edit, undo, redo,
+    /// reload and revert. Consumers can discard results older than this.
+    pub version: u64,
     /// Encoding the file was read with; saves use the same one.
     pub encoding: crate::encoding::Encoding,
     /// Exact bytes of the version last read or written successfully. Undo/redo
@@ -582,6 +588,12 @@ pub struct Document {
     pub anchor: usize,
 }
 
+/// Next stable document id, unique for the process lifetime.
+fn next_document_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Document {
     pub fn open(path: &Path) -> std::io::Result<Self> {
         let bytes = fs::read(path)?;
@@ -589,6 +601,8 @@ impl Document {
         let text = decoded.text;
         Ok(Self {
             path: path.to_path_buf(),
+            id: next_document_id(),
+            version: 0,
             encoding: decoded.encoding,
             saved_text: text.clone(),
             mirror: text.clone(),
@@ -638,6 +652,7 @@ impl Document {
             let before = self.caret_state();
             let old = self.text.clone();
             self.text = disk.clone();
+            self.version += 1;
             let max = self.text.chars().count();
             self.caret = self.caret.min(max);
             self.anchor = self.anchor.min(max);
@@ -675,6 +690,9 @@ impl Document {
     }
 
     pub fn revert(&mut self) {
+        if self.text != self.saved_text {
+            self.version += 1;
+        }
         self.text = self.saved_text.clone();
         self.history.clear();
         self.refresh_mirror();
@@ -703,6 +721,7 @@ impl Document {
         }
         self.history
             .record(&self.mirror, &self.text, EditKind::Typing, before, after);
+        self.version += 1;
         self.refresh_mirror();
         true
     }
@@ -712,17 +731,20 @@ impl Document {
     pub fn record_command(&mut self, old: &str, before: Caret, after: Caret) {
         self.history
             .record(old, &self.text, EditKind::Command, before, after);
+        self.version += 1;
         self.refresh_mirror();
     }
 
     pub fn undo(&mut self) -> Option<Caret> {
         let caret = self.history.undo(&mut self.text)?;
+        self.version += 1;
         self.refresh_mirror();
         Some(caret)
     }
 
     pub fn redo(&mut self) -> Option<Caret> {
         let caret = self.history.redo(&mut self.text)?;
+        self.version += 1;
         self.refresh_mirror();
         Some(caret)
     }
@@ -2412,6 +2434,10 @@ pub struct Studio {
     pub hex_view: Option<(PathBuf, String)>,
     /// On-disk stamps of open tabs, to notice outside edits.
     disk_stamps: HashMap<PathBuf, crate::filewatch::FileStamp>,
+    /// Last project-wide file snapshot, for external create/remove/rename.
+    project_stamps: Vec<crate::filewatch::TreeEntry>,
+    /// When the project tree was last polled; throttles the metadata walk.
+    project_poll_at: Option<std::time::Instant>,
     /// Markdown preview window.
     pub markdown_preview_open: bool,
     /// Editor settings (Settings dialog) and the clipboard ring.
@@ -2924,6 +2950,8 @@ impl Studio {
             debug: crate::debugger::DebugSession::new(),
             hex_view: None,
             disk_stamps: HashMap::new(),
+            project_stamps: Vec::new(),
+            project_poll_at: None,
             markdown_preview_open: false,
             editor_settings: load_editor_settings(),
             keymap: crate::keymap::default_keymap(),
@@ -4213,34 +4241,36 @@ impl Studio {
 
     /// Apply edits to every affected file: open buffers as undoable edits,
     /// closed files atomically on disk.
+    ///
+    /// The whole workspace edit is staged first. A target that is neither an
+    /// open buffer nor a readable file, or one edit range that does not fit
+    /// its document, refuses the batch with every file left untouched.
     fn apply_workspace_edit(&mut self, edit: &crate::lsp::WorkspaceEdit) -> Result<(), String> {
-        let mut changed = Vec::new();
-        for (path, edits) in &edit.changes {
-            if let Some(doc) = self.tabs.iter_mut().find(|doc| &doc.path == path) {
-                let old = doc.text.clone();
-                let Some(new) = crate::lsp::apply_text_edits(&old, edits) else {
-                    return Err(format!("Invalid edit range for {}", path.display()));
-                };
-                if new == old {
-                    continue;
+        let staged = {
+            let tabs = &self.tabs;
+            crate::lsp::stage_workspace_edit(edit, |path| {
+                if let Some(doc) = tabs.iter().find(|doc| doc.path.as_path() == path) {
+                    Some(doc.text.clone())
+                } else if path.is_file() {
+                    fs::read_to_string(path).ok()
+                } else {
+                    None
                 }
+            })?
+        };
+        let mut changed = Vec::new();
+        for (path, after) in staged {
+            if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
                 let before = doc.caret_state();
-                doc.text = new;
+                let old = std::mem::replace(&mut doc.text, after);
                 let (caret, anchor) = (doc.caret, doc.anchor);
                 doc.set_caret(caret, anchor);
                 let after = doc.caret_state();
                 doc.record_command(&old, before, after);
-                changed.push(path.clone());
-            } else if path.is_file() {
-                let old = fs::read_to_string(path)
+                changed.push(path);
+            } else {
+                write_atomically(&path, after.as_bytes())
                     .map_err(|e| format!("{}: {e}", path.display()))?;
-                let Some(new) = crate::lsp::apply_text_edits(&old, edits) else {
-                    return Err(format!("Invalid edit range for {}", path.display()));
-                };
-                if new != old {
-                    write_atomically(path, new.as_bytes())
-                        .map_err(|e| format!("{}: {e}", path.display()))?;
-                }
             }
         }
         for path in changed {
@@ -4483,6 +4513,8 @@ impl Studio {
         self.recent_projects.truncate(10);
         remember_recent_projects(&self.recent_projects);
         self.tree = scan_tree(dir);
+        self.project_stamps = crate::filewatch::snapshot(dir, SKIP_DIRS);
+        self.project_poll_at = None;
         // CODEOWNERS drives the owners shown next to changed files.
         self.codeowners = ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"]
             .iter()
@@ -5340,6 +5372,28 @@ impl Studio {
                 self.mirror_generation += 1;
             }
         }
+        // Project-wide outside changes: a throttled metadata snapshot catches
+        // files created, removed or renamed while the project is open.
+        let project_poll_due = self
+            .project_poll_at
+            .map_or(true, |at| at.elapsed() >= std::time::Duration::from_secs(2));
+        if project_poll_due {
+            if let Some(project) = self.project.clone() {
+                self.project_poll_at = Some(std::time::Instant::now());
+                let after = crate::filewatch::snapshot(&project, SKIP_DIRS);
+                let changes = crate::filewatch::compare_tree(&self.project_stamps, &after);
+                if !changes.is_empty() {
+                    self.project_stamps = after;
+                    self.tree = scan_tree(&project);
+                    // The symbol index no longer matches the tree; rescan lazily.
+                    self.symbol_index_scanned = false;
+                    self.banner = Some(Banner::Info(format!(
+                        "{} project file(s) changed on disk; tree refreshed.",
+                        changes.len()
+                    )));
+                }
+            }
+        }
         // Outside edits: reload clean tabs, warn about dirty ones.
         let mut outside_changes: Vec<(PathBuf, bool)> = Vec::new();
         for doc in &self.tabs {
@@ -5586,10 +5640,15 @@ impl Studio {
 
     /// Close the current project and return to the Welcome screen.
     pub fn close_project(&mut self) {
+        // Stop a running build first: dropping the handle alone would leave
+        // the Gradle process tree alive after its project state is gone.
+        self.cancel_run();
         // Save the layout of the project being left before clearing it.
         self.remember_layout();
         self.project = None;
         self.tree.clear();
+        self.project_stamps.clear();
+        self.project_poll_at = None;
         self.tabs.clear();
         self.active_tab = 0;
         self.run = None;
@@ -6362,16 +6421,29 @@ impl Studio {
     }
 
     /// Rebuild the symbol index used by Search Everywhere.
+    ///
+    /// The scan reports what it could not read, so a symbol that is missing
+    /// because of an unreadable or oversized file is disclosed instead of
+    /// looking like a deletion.
     pub fn refresh_search_index(&mut self) {
         if self.project.is_none() {
             return;
         }
-        let files = self.project_source_files();
-        let borrowed: Vec<(String, &str)> = files
+        let scan = self.project_scan_files();
+        let borrowed: Vec<(String, &str)> = scan
+            .readable
             .iter()
             .map(|(path, text)| (path.clone(), text.as_str()))
             .collect();
         self.search_index = Some(crate::project_index::ProjectIndex::build(&borrowed));
+        let skipped = scan.unreadable.len() + scan.oversized.len();
+        if skipped > 0 {
+            self.banner = Some(Banner::Info(format!(
+                "Search index: {skipped} file(s) excluded ({} unreadable, {} over the size limit).",
+                scan.unreadable.len(),
+                scan.oversized.len()
+            )));
+        }
     }
 
     /// Symbols as (name, path:line) for Search Everywhere.
@@ -6433,7 +6505,9 @@ impl Studio {
                 continue;
             }
             walk_android_files(&root, &mut |file| {
-                if files.readable.len() >= 2000 {
+                // Included builds are indexed like the main tree: no small
+                // fixed cap that would silently hide the last classes.
+                if files.readable.len() >= MAX_TREE_ENTRIES {
                     return;
                 }
                 let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -14550,6 +14624,125 @@ mod tests {
     }
 
     #[test]
+    fn workspace_edit_refusal_touches_nothing() {
+        let root = scratch("workspace-edit");
+        let open = root.join("Open.kt");
+        let closed = root.join("Closed.kt");
+        fs::write(&open, "class Open\n").unwrap();
+        fs::write(&closed, "class Closed\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&open);
+        let insert = |line: usize, text: &str| crate::lsp::TextEdit {
+            start_line: line,
+            start_col: 0,
+            end_line: line,
+            end_col: 0,
+            new_text: text.to_string(),
+        };
+        let edit = |changes: Vec<(PathBuf, Vec<crate::lsp::TextEdit>)>| crate::lsp::WorkspaceEdit {
+            changes,
+        };
+
+        // One valid open-buffer edit followed by an impossible range: the
+        // whole batch is refused before the buffer or the disk is touched.
+        let bad = edit(vec![
+            (open.clone(), vec![insert(0, "// ")]),
+            (
+                closed.clone(),
+                vec![crate::lsp::TextEdit {
+                    start_line: 1,
+                    start_col: 0,
+                    end_line: 0,
+                    end_col: 0,
+                    new_text: "x".to_string(),
+                }],
+            ),
+        ]);
+        assert!(studio.apply_workspace_edit(&bad).is_err());
+        assert_eq!(studio.doc().unwrap().text, "class Open\n");
+        assert_eq!(fs::read_to_string(&closed).unwrap(), "class Closed\n");
+
+        // A target that is neither open nor on disk is refused the same way.
+        let missing = edit(vec![
+            (open.clone(), vec![insert(0, "// ")]),
+            (root.join("Gone.kt"), vec![insert(0, "x")]),
+        ]);
+        assert!(studio.apply_workspace_edit(&missing).is_err());
+        assert_eq!(studio.doc().unwrap().text, "class Open\n");
+
+        // Every target resolves: the buffer becomes one undoable edit and the
+        // closed file is written.
+        let good = edit(vec![
+            (open.clone(), vec![insert(0, "// ")]),
+            (closed.clone(), vec![insert(0, "// ")]),
+        ]);
+        studio.apply_workspace_edit(&good).unwrap();
+        assert_eq!(studio.doc().unwrap().text, "// class Open\n");
+        assert_eq!(fs::read_to_string(&closed).unwrap(), "// class Closed\n");
+        assert!(studio.doc_mut().unwrap().undo().is_some());
+        assert_eq!(studio.doc().unwrap().text, "class Open\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn document_versions_are_stable_and_monotonic() {
+        let root = scratch("versions");
+        let file = root.join("Versioned.kt");
+        fs::write(&file, "val a = 1\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let id = studio.doc().unwrap().id;
+        assert_eq!(studio.doc().unwrap().version, 0);
+
+        // An edit through the command path is one new revision.
+        {
+            let doc = studio.doc_mut().unwrap();
+            let old = doc.text.clone();
+            let before = doc.caret_state();
+            doc.text.push_str("val b = 2\n");
+            let after = doc.caret_state();
+            doc.record_command(&old, before, after);
+        }
+        assert_eq!(studio.doc().unwrap().version, 1);
+
+        // Saving writes the bytes but does not change the revision.
+        studio.doc_mut().unwrap().save().unwrap();
+        assert_eq!(studio.doc().unwrap().version, 1);
+        assert!(!studio.doc().unwrap().dirty());
+        assert_eq!(studio.doc().unwrap().id, id);
+
+        // An external change is refused, not silently overwritten.
+        fs::write(&file, "val external = 3\n").unwrap();
+        assert!(matches!(
+            studio.doc_mut().unwrap().save(),
+            Err(SaveError::Conflict)
+        ));
+        assert_eq!(studio.doc().unwrap().version, 1);
+
+        // Reloading takes the disk text as the next revision, same id.
+        studio.doc_mut().unwrap().reload_from_disk().unwrap();
+        assert_eq!(studio.doc().unwrap().text, "val external = 3\n");
+        assert_eq!(studio.doc().unwrap().version, 2);
+        assert_eq!(studio.doc().unwrap().id, id);
+        assert!(!studio.doc().unwrap().dirty());
+
+        // Undo is a further revision, never a reuse of an old number.
+        assert!(studio.doc_mut().unwrap().undo().is_some());
+        assert_eq!(studio.doc().unwrap().version, 3);
+
+        // A different buffer gets a different id.
+        let other = root.join("Other.kt");
+        fs::write(&other, "val c = 4\n").unwrap();
+        studio.request_file(&other);
+        assert_ne!(studio.doc().unwrap().id, id);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn closing_a_dirty_tab_asks_first() {
         let root = scratch("close");
         let a = root.join("a.txt");
@@ -15626,6 +15819,22 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn search_index_discloses_excluded_files() {
+        let root = scratch("search-index");
+        fs::write(root.join("Ok.kt"), "class Ok\n").unwrap();
+        fs::write(root.join("Binary.kt"), [0xFFu8, 0xFE, 0x00]).unwrap();
+        let mut studio = studio_for(&root);
+        studio.refresh_search_index();
+        assert!(studio.search_symbols().iter().any(|(name, _)| name == "Ok"));
+        match studio.banner.as_ref() {
+            Some(Banner::Info(message)) => {
+                assert!(message.contains("1 file(s) excluded"), "{message}");
+            }
+            other => panic!("exclusions were not disclosed: {other:?}"),
+        }
+    }
+
+    #[test]
     fn class_search_indexes_project_declarations() {
         let root = scratch("symbols");
         let package = root.join("app/src/main/java/com/example");
@@ -15911,6 +16120,47 @@ val url = \"https://example.com/XXX\"
         assert!(root.join("Test_AVD.avd").join("config.ini").is_file());
         assert!(root.join("Test_AVD.ini").is_file());
         assert!(studio.create_avd().is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-057: regex mode finds only matches that satisfy the pattern.
+    #[test]
+    fn find_in_regex_mode_uses_the_pattern() {
+        let root = scratch("find-regex");
+        let file = root.join("a.txt");
+        fs::write(&file, "alpha 12 beta 345\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.find.open = true;
+        studio.find.regex = true;
+        studio.find.query = r"\d+".to_string();
+        studio.refresh_find();
+        assert_eq!(studio.find.matches, vec![6, 14]);
+
+        // An invalid pattern has no matches but must not poison the find bar.
+        studio.find.query = "(".to_string();
+        studio.refresh_find();
+        assert!(studio.find.matches.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-058: whole-word mode finds `name` but not `namespace`.
+    #[test]
+    fn find_in_whole_word_mode_skips_longer_identifiers() {
+        let root = scratch("find-words");
+        let file = root.join("a.txt");
+        fs::write(&file, "name namespace name\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.find.open = true;
+        studio.find.whole_words = true;
+        studio.find.query = "name".to_string();
+        studio.refresh_find();
+        assert_eq!(studio.find.matches, vec![0, 15]);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -16309,6 +16559,56 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// RS-051: Ctrl+Shift+Backspace returns to the exact location of the
+    /// previous edit, including its file and caret offset.
+    #[test]
+    fn go_to_last_edit_returns_to_the_edit_location() {
+        let root = scratch("last-edit");
+        let a = root.join("A.kt");
+        let b = root.join("B.kt");
+        fs::write(&a, "aaa\n").unwrap();
+        fs::write(&b, "bbb\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&a);
+        studio.doc_mut().unwrap().set_caret(2, 0);
+        studio.note_edit_location();
+        studio.request_file(&b);
+        studio.doc_mut().unwrap().set_caret(1, 0);
+        studio.note_edit_location();
+
+        studio.go_to_last_edit();
+        assert_eq!(studio.doc().unwrap().path, a);
+        assert_eq!(studio.doc().unwrap().caret, 2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-033: one expand then one shrink returns to the starting selection.
+    #[test]
+    fn extend_then_shrink_selection_round_trips() {
+        let root = scratch("extend-selection");
+        let file = root.join("A.kt");
+        let text = "((foo)) tail";
+        fs::write(&file, text).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.doc_mut().unwrap().set_caret(5, 2); // selection 2..5 = "foo"
+        let range = |studio: &Studio| {
+            let doc = studio.doc().unwrap();
+            (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor))
+        };
+        assert_eq!(range(&studio), (2, 5));
+
+        studio.extend_selection();
+        assert_eq!(range(&studio), (1, 6), "expands to the contents level");
+        studio.shrink_selection();
+        assert_eq!(range(&studio), (2, 5), "shrink reverses the expand");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn non_ascii_selection_replacement_undoes_in_one_step() {
         let root = scratch("unicode-selection");
@@ -16369,6 +16669,32 @@ val url = \"https://example.com/XXX\"
         assert!(studio.undo());
         assert_eq!(studio.doc().unwrap().text, "alpha\nbeta\n");
         assert!(!studio.doc().unwrap().dirty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn external_project_changes_refresh_the_tree() {
+        let root = scratch("project-watch");
+        fs::write(root.join("a.kt"), "val a = 1\n").unwrap();
+        let mut studio = studio_for(&root);
+        assert!(studio.tree.iter().any(|node| node.name == "a.kt"));
+
+        fs::write(root.join("b.kt"), "val b = 2\n").unwrap();
+        studio.symbol_index_scanned = true;
+        studio.project_poll_at = None; // the poll throttle has elapsed
+        studio.poll();
+        assert!(
+            studio.tree.iter().any(|node| node.name == "b.kt"),
+            "created file missing from the tree"
+        );
+        assert!(!studio.symbol_index_scanned, "the symbol index must rescan");
+        assert!(matches!(studio.banner.as_ref(), Some(Banner::Info(_))));
+
+        fs::remove_file(root.join("a.kt")).unwrap();
+        studio.project_poll_at = None;
+        studio.poll();
+        assert!(!studio.tree.iter().any(|node| node.name == "a.kt"));
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -17960,6 +18286,36 @@ fun main() {
         crate::processext::hide_window(&mut command);
         let output = command.output().expect("tasklist");
         String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn closing_a_project_stops_a_running_build() {
+        let root = scratch("close-cancels-run");
+        let mut studio = studio_for(&root);
+        let (_tx, rx) = channel();
+        let child = spawn_sleeper();
+        let pid = child.id();
+        studio.run = Some(Run {
+            task: ":app:assembleDebug".to_string(),
+            phase: RunPhase::Running,
+            exit_code: None,
+            log: LogBuffer::new(),
+            started: Some(std::time::Instant::now()),
+            child: Some(child),
+            pid,
+            rx,
+        });
+
+        studio.request_close_project();
+        assert!(studio.project.is_none(), "the project should close");
+        assert!(studio.run.is_none(), "the run handle should be dropped");
+        assert!(
+            !process_alive(pid),
+            "build process {pid} survived closing its project"
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]
