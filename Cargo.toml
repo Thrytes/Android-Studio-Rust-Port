@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 description = "Rust Studio - native Android IDE in Rust."
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/Thrytes/Android-Studio-Rust-Port"
+readme = "README.md"
+keywords = ["ide", "android", "editor"]
+categories = ["development-tools"]
 
 [lib]
 name = "rstudio"
@@ -61,4 +65,9 @@ egui_kittest = { version = "0.38", features = ["eframe"] }
 [[bench]]
 name = "ide"
 path = "benchmarks/ide.rs"
+harness = false
+
+[[bench]]
+name = "soak"
+path = "benchmarks/soak.rs"
 harness = false
