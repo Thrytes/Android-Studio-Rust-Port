@@ -12435,6 +12435,228 @@ impl Studio {
         }
     }
 
+    // ------------------------------------------------- portable workspaces
+
+    /// User-visible settings as portable `key=value` entries.
+    fn portable_settings(&self) -> Vec<crate::settingsexport::Setting> {
+        let bindings = self
+            .keymap
+            .bindings
+            .iter()
+            .map(|binding| {
+                format!(
+                    "{}={}",
+                    binding.action,
+                    crate::keymap::format_chord(&binding.chord)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";");
+        let pairs: Vec<(&str, String)> = vec![
+            ("editor.fontSize", self.editor_settings.font_size.to_string()),
+            ("editor.tabSize", self.editor_settings.tab_size.to_string()),
+            ("editor.softWrap", self.editor_settings.soft_wrap.to_string()),
+            (
+                "editor.formatOnSave",
+                self.editor_settings.format_on_save.to_string(),
+            ),
+            (
+                "editor.showLineNumbers",
+                self.editor_settings.show_line_numbers.to_string(),
+            ),
+            (
+                "editor.highlightCurrentLine",
+                self.editor_settings.highlight_current_line.to_string(),
+            ),
+            ("keymap.name", self.keymap.name.clone()),
+            ("keymap.bindings", bindings),
+            ("theme.light", self.editor_light_theme.to_string()),
+            ("preview.theme", self.preview_theme.clone()),
+            (
+                "performance.mode",
+                self.performance_mode.name().to_string(),
+            ),
+            ("layout.projectWidth", self.project_width.to_string()),
+            ("layout.buildHeight", self.build_height.to_string()),
+            (
+                "layout.structureHeight",
+                self.structure_height.to_string(),
+            ),
+            ("search.excludes", self.excluded_folders.join(";")),
+        ];
+        pairs
+            .into_iter()
+            .map(|(key, value)| crate::settingsexport::Setting {
+                key: key.to_string(),
+                value,
+                selected: true,
+            })
+            .collect()
+    }
+
+    /// Export the portable settings as JSON to `path`.
+    ///
+    /// Refuses to write when any entry is a machine-local path or a secret,
+    /// naming the offending key instead of silently dropping it.
+    pub fn export_portable_settings(&self, path: &Path) -> Result<(), String> {
+        let settings = self.portable_settings();
+        if let Some(private) = settings
+            .iter()
+            .find(|setting| crate::settingsexport::is_private(setting))
+        {
+            return Err(format!(
+                "{} is machine-local or secret and cannot be exported.",
+                private.key
+            ));
+        }
+        let mut object = serde_json::Map::new();
+        for line in crate::settingsexport::export_portable(&settings).lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                object.insert(
+                    key.to_string(),
+                    serde_json::Value::String(value.to_string()),
+                );
+            }
+        }
+        let json = serde_json::to_string_pretty(&serde_json::Value::Object(object))
+            .map_err(|error| error.to_string())?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        write_atomically(path, json.as_bytes())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(())
+    }
+
+    /// Import a portable settings JSON file, returning the applied keys.
+    ///
+    /// Every key must be a non-empty string entry; private paths and secrets
+    /// are refused by name, and unknown keys leave the receiver's value.
+    pub fn import_portable_settings(&mut self, path: &Path) -> Result<Vec<String>, String> {
+        let text =
+            fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let value: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let object = value
+            .as_object()
+            .ok_or_else(|| "Expected a JSON object of settings.".to_string())?;
+        let mut exported = String::new();
+        for (key, value) in object {
+            if key.trim().is_empty() {
+                return Err("Empty setting key.".to_string());
+            }
+            let Some(value) = value.as_str() else {
+                return Err(format!("{key} must be a string value."));
+            };
+            let setting = crate::settingsexport::Setting {
+                key: key.clone(),
+                value: value.to_string(),
+                selected: true,
+            };
+            if crate::settingsexport::is_private(&setting) {
+                return Err(format!(
+                    "{key} is machine-local or secret; keeping the receiver value."
+                ));
+            }
+            exported.push_str(key);
+            exported.push('=');
+            exported.push_str(value);
+            exported.push('\n');
+        }
+
+        let current = self.portable_settings();
+        let imported = crate::settingsexport::import(&current, &exported);
+        let mut applied = Vec::new();
+        for setting in imported {
+            if self.apply_portable_setting(&setting.key, &setting.value)? {
+                applied.push(setting.key);
+            }
+        }
+        self.banner = Some(Banner::Info(format!(
+            "Imported {} portable setting(s).",
+            applied.len()
+        )));
+        Ok(applied)
+    }
+
+    /// Apply one portable key; `false` for keys this build does not know.
+    fn apply_portable_setting(&mut self, key: &str, value: &str) -> Result<bool, String> {
+        let boolean = || match value {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            other => Err(format!("{key} must be true or false, got {other:?}")),
+        };
+        match key {
+            "editor.fontSize" => {
+                self.editor_settings.font_size = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid {key}: {value}"))?
+                    .clamp(8.0, 28.0);
+            }
+            "editor.tabSize" => {
+                self.editor_settings.tab_size = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid {key}: {value}"))?
+                    .clamp(1, 8);
+            }
+            "editor.softWrap" => self.editor_settings.soft_wrap = boolean()?,
+            "editor.formatOnSave" => self.editor_settings.format_on_save = boolean()?,
+            "editor.showLineNumbers" => self.editor_settings.show_line_numbers = boolean()?,
+            "editor.highlightCurrentLine" => {
+                self.editor_settings.highlight_current_line = boolean()?
+            }
+            "keymap.name" => self.keymap.name = value.to_string(),
+            "keymap.bindings" => {
+                let mut bindings = Vec::new();
+                for entry in value.split(';').filter(|entry| !entry.is_empty()) {
+                    let Some((action, chord)) = entry.split_once('=') else {
+                        return Err(format!("invalid keymap binding {entry:?}"));
+                    };
+                    let chord = crate::keymap::parse_chord(chord)
+                        .ok_or_else(|| format!("invalid chord {chord:?}"))?;
+                    bindings.push(crate::keymap::Binding {
+                        action: action.to_string(),
+                        chord,
+                    });
+                }
+                self.keymap.bindings = bindings;
+            }
+            "theme.light" => self.editor_light_theme = boolean()?,
+            "preview.theme" => self.preview_theme = value.to_string(),
+            "performance.mode" => {
+                let mode = crate::perfmode::Mode::parse(value)
+                    .ok_or_else(|| format!("unknown performance mode {value:?}"))?;
+                self.set_performance_mode(mode);
+            }
+            "layout.projectWidth" => {
+                self.project_width = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid {key}: {value}"))?;
+            }
+            "layout.buildHeight" => {
+                self.build_height = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid {key}: {value}"))?;
+            }
+            "layout.structureHeight" => {
+                self.structure_height = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid {key}: {value}"))?;
+            }
+            "search.excludes" => {
+                self.excluded_folders = value
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            }
+            // Unknown keys keep the receiver's value.
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
     // ------------------------------------------------------------ extensions
 
     /// Install an extension from its small key/value manifest text.
@@ -21959,6 +22181,110 @@ R100\told/Old.kt\tnew/New.kt
             .unwrap_err();
         assert!(error.contains("API"), "{error}");
         assert!(!studio.extension_host.plugins.contains_key("future"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn portable_settings_round_trip_and_refuse_private_values() {
+        let root = scratch("portable-settings");
+        let mut source = studio_for(&root);
+        source.editor_settings.font_size = 17.0;
+        source.editor_settings.tab_size = 2;
+        source.editor_settings.soft_wrap = true;
+        source.editor_light_theme = true;
+        source.preview_theme = "dark".to_string();
+        source.set_performance_mode(crate::perfmode::Mode::Lite);
+        source.project_width = 321.0;
+        source.build_height = 222.0;
+        source.structure_height = 111.0;
+        source.excluded_folders = vec!["build".to_string(), "generated".to_string()];
+        source
+            .keymap
+            .bind("save", crate::keymap::parse_chord("Ctrl+S").unwrap());
+
+        let path = root.join("settings.json");
+        source.export_portable_settings(&path).unwrap();
+        let json = fs::read_to_string(&path).unwrap();
+        assert!(json.contains("editor.fontSize"), "{json}");
+
+        let mut receiver = studio_for(&root);
+        let applied = receiver.import_portable_settings(&path).unwrap();
+        assert!(applied.contains(&"editor.fontSize".to_string()), "{applied:?}");
+        assert!(applied.contains(&"performance.mode".to_string()), "{applied:?}");
+        assert_eq!(receiver.editor_settings.font_size, 17.0);
+        assert_eq!(receiver.editor_settings.tab_size, 2);
+        assert!(receiver.editor_settings.soft_wrap);
+        assert!(receiver.editor_light_theme);
+        assert_eq!(receiver.preview_theme, "dark");
+        assert_eq!(receiver.performance_mode, crate::perfmode::Mode::Lite);
+        assert_eq!(receiver.project_width, 321.0);
+        assert_eq!(receiver.build_height, 222.0);
+        assert_eq!(receiver.structure_height, 111.0);
+        assert_eq!(
+            receiver.excluded_folders,
+            vec!["build".to_string(), "generated".to_string()]
+        );
+        assert!(receiver
+            .keymap
+            .bindings
+            .iter()
+            .any(|binding| binding.action == "save"));
+
+        // A private path or token is refused with its key named.
+        let private = root.join("private.json");
+        fs::write(
+            &private,
+            "{\n  \"editor.fontSize\": \"15\",\n  \"sdk.dir\": \"C:\\\\Users\\\\real-user\\\\Android\\\\Sdk\"\n}\n",
+        )
+        .unwrap();
+        let error = receiver.import_portable_settings(&private).unwrap_err();
+        assert!(error.contains("sdk.dir"), "{error}");
+        let secret = root.join("secret.json");
+        fs::write(&secret, "{\"api_key\": \"abc123\"}").unwrap();
+        let error = receiver.import_portable_settings(&secret).unwrap_err();
+        assert!(error.contains("api_key"), "{error}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mark_nontranslatable_inserts_once_and_validates() {
+        let root = scratch("nontranslatable");
+        let file = root.join("strings.xml");
+        let original = "<resources>\n    <string name=\"a\">Hi</string>\n</resources>\n";
+        fs::write(&file, original).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let offset = original.find("Hi").unwrap();
+        studio.doc_mut().unwrap().set_caret(offset, offset);
+
+        studio.mark_nontranslatable().unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(
+            text.contains("<string name=\"a\" translatable=\"false\">Hi</string>"),
+            "{text}"
+        );
+        // One undo step back to the original.
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, original);
+
+        // A second mark on the same entry is refused.
+        let offset = studio.doc().unwrap().text.find("Hi").unwrap();
+        studio.doc_mut().unwrap().set_caret(offset, offset);
+        studio.mark_nontranslatable().unwrap();
+        let offset = studio.doc().unwrap().text.find("Hi").unwrap();
+        studio.doc_mut().unwrap().set_caret(offset, offset);
+        let error = studio.mark_nontranslatable().unwrap_err();
+        assert!(error.contains("already"), "{error}");
+
+        // A malformed entry is refused.
+        let malformed = "<resources>\n    <string name=\"b\"\n</resources>\n";
+        studio.doc_mut().unwrap().text = malformed.to_string();
+        let offset = malformed.find("name").unwrap();
+        studio.doc_mut().unwrap().set_caret(offset, offset);
+        let error = studio.mark_nontranslatable().unwrap_err();
+        assert!(error.contains("Malformed"), "{error}");
 
         let _ = fs::remove_dir_all(&root);
     }
