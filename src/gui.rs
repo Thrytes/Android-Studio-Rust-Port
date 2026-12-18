@@ -9734,6 +9734,10 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
     let mut open = true;
+    let mut export_settings = false;
+    let mut import_settings = false;
+    let portable_path_id = ui.make_persistent_id("settings-portable-path");
+    let portable_imported_id = ui.make_persistent_id("settings-portable-imported");
     egui::Window::new("Settings")
         .collapsible(false)
         .resizable(false)
@@ -9955,6 +9959,41 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .color(ERROR),
                 );
             }
+            if matches("Portable settings") {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Portable settings").size(12.0).strong().color(BRIGHT));
+                let mut path: String = ui
+                    .ctx()
+                    .data(|data| data.get_temp(portable_path_id))
+                    .unwrap_or_default();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("File").size(10.5).color(MUTED));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut path)
+                            .hint_text("settings.txt")
+                            .desired_width(220.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Export").clicked() {
+                        export_settings = true;
+                    }
+                    if ui.button("Import").clicked() {
+                        import_settings = true;
+                    }
+                });
+                let imported: Option<Vec<String>> =
+                    ui.ctx().data(|data| data.get_temp(portable_imported_id));
+                if let Some(keys) = imported {
+                    ui.label(
+                        RichText::new(portable_import_text(&keys))
+                            .size(9.5)
+                            .color(MUTED),
+                    );
+                }
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(portable_path_id, path));
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("Apply").clicked() {
@@ -9966,6 +10005,34 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
         });
+    if export_settings || import_settings {
+        let path = ui
+            .ctx()
+            .data(|data| data.get_temp::<String>(portable_path_id))
+            .unwrap_or_default();
+        let path = PathBuf::from(path.trim());
+        if path.as_os_str().is_empty() {
+            studio.banner = Some(Banner::Error("Enter a settings file path.".to_string()));
+        } else if export_settings {
+            match studio.export_portable_settings(&path) {
+                Ok(()) => {
+                    studio.banner = Some(Banner::Info(format!(
+                        "Exported portable settings to {}.",
+                        path.display()
+                    )));
+                }
+                Err(message) => studio.banner = Some(Banner::Error(message)),
+            }
+        } else {
+            match studio.import_portable_settings(&path) {
+                Ok(keys) => {
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(portable_imported_id, keys));
+                }
+                Err(message) => studio.banner = Some(Banner::Error(message)),
+            }
+        }
+    }
     if !open {
         studio.apply_editor_settings();
         studio.settings_open = false;
@@ -11378,6 +11445,15 @@ fn actions_for_chord(bindings: &[crate::keymap::Binding], chord: &str) -> Vec<St
         .filter(|binding| crate::keymap::format_chord(&binding.chord) == wanted)
         .map(|binding| binding.action.clone())
         .collect()
+}
+
+/// One line naming the settings an import transferred.
+fn portable_import_text(keys: &[String]) -> String {
+    if keys.is_empty() {
+        "Imported no settings.".to_string()
+    } else {
+        format!("Imported {} setting(s): {}", keys.len(), keys.join(", "))
+    }
 }
 
 /// Character ranges of the symbol under the caret, for usage painting.
@@ -15257,6 +15333,15 @@ mod tests {
         assert_eq!(actions_for_chord(&bindings, "Ctrl+F"), vec!["find"]);
         assert!(actions_for_chord(&bindings, "Alt+X").is_empty());
         assert!(actions_for_chord(&bindings, "not a chord").is_empty());
+    }
+
+    #[test]
+    fn portable_import_text_lists_the_transferred_settings() {
+        assert_eq!(portable_import_text(&[]), "Imported no settings.");
+        assert_eq!(
+            portable_import_text(&["editor.font_size".to_string(), "keymap.save".to_string()]),
+            "Imported 2 setting(s): editor.font_size, keymap.save"
+        );
     }
 
     #[test]
