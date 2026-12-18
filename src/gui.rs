@@ -4332,6 +4332,17 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
         .doc()
         .map(|doc| studio.breakpoints_for(&doc.path))
         .unwrap_or_default();
+    // Per-line coverage of the active file, when a JaCoCo report is loaded.
+    let coverage_lines: std::collections::HashMap<usize, crate::coverage::LineCoverage> = studio
+        .doc()
+        .map(|doc| {
+            studio
+                .coverage_lines_for(&doc.path.display().to_string())
+                .into_iter()
+                .map(|line| (line.line, line))
+                .collect()
+        })
+        .unwrap_or_default();
 
     egui::ScrollArea::both()
         .auto_shrink([false, false])
@@ -4406,6 +4417,18 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .unwrap_or(GUTTER);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
+                                // Covered/missed lines get a thin left strip,
+                                // like the coverage view in Android Studio.
+                                if let Some(color) = coverage_lines
+                                    .get(&line)
+                                    .and_then(coverage_color)
+                                {
+                                    let strip = egui::Rect::from_min_size(
+                                        egui::pos2(ui.cursor().left(), ui.cursor().top()),
+                                        egui::vec2(3.0, row_height),
+                                    );
+                                    ui.painter().rect_filled(strip, 0.0, color);
+                                }
                                 if let Some(swatch) = color_swatches.get(&(line - 1)) {
                                     let response =
                                         ui.label(RichText::new("  ").background_color(*swatch));
@@ -5819,6 +5842,8 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut launch = false;
     let mut deliver = false;
     let mut install_only = false;
+    let mut rename_avd = false;
+    let mut install_splits: Option<Vec<String>> = None;
     let mut load_snapshots = false;
     let mut load_route = false;
     let mut next_posture = false;
@@ -6249,6 +6274,21 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             if ui.small_button("Copy install-multiple").clicked() {
                                 copy = Some(command);
                             }
+                            if ui
+                                .add_enabled(
+                                    !apks.is_empty() && studio.selected_device.is_some(),
+                                    egui::Button::new(split_install_text(apks.len())),
+                                )
+                                .on_hover_text("Install the selected splits as one operation")
+                                .clicked()
+                            {
+                                install_splits = Some(apks.clone());
+                            }
+                            if let Some((message, color)) =
+                                studio.banner.as_ref().and_then(banner_line)
+                            {
+                                ui.label(RichText::new(message).size(9.5).color(color));
+                            }
                         }
                     });
                     egui::CollapsingHeader::new(
@@ -6329,10 +6369,23 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&studio.rotation_name).size(11.0));
-                            if ui.button("Rotate").clicked() {
+                            if ui
+                                .button("Apply rotation")
+                                .on_hover_text("Rotate the guest and verify it accepted")
+                                .clicked()
+                            {
                                 rotate = true;
                             }
                         });
+                        let (rotation_text, rotation_ok) = rotation_line(
+                            &studio.rotation_name,
+                            studio.rotation_error.as_deref(),
+                        );
+                        ui.label(
+                            RichText::new(rotation_text)
+                                .size(9.5)
+                                .color(if rotation_ok { MUTED } else { ERROR }),
+                        );
                         let rotation = match studio.rotation_name.as_str() {
                             "Portrait" => crate::devicerotate::Rotation::Portrait,
                             "Landscape" => crate::devicerotate::Rotation::Landscape,
@@ -6521,6 +6574,29 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 crate::avdwipe::emulator_args(&studio.avd_name).join(" ")
                             ));
                         }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !studio.avd_name.trim().is_empty()
+                                        && !studio.avd_new_name.trim().is_empty(),
+                                    egui::Button::new("Rename"),
+                                )
+                                .on_hover_text("Persist the new AVD name and keep its data")
+                                .clicked()
+                            {
+                                rename_avd = true;
+                            }
+                            if let Some((message, color)) =
+                                studio.banner.as_ref().and_then(banner_line)
+                            {
+                                ui.label(RichText::new(message).size(9.5).color(color));
+                            }
+                        });
+                        ui.label(
+                            RichText::new(avd_list_text(&studio.avd_names))
+                                .size(9.5)
+                                .color(MUTED),
+                        );
                         ui.separator();
                         field_row(ui, "Wipe AVD", &mut studio.avd_wipe_name, "Pixel_10a");
                         ui.label(
@@ -6715,7 +6791,19 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.load_system_images();
     }
     if rotate {
-        studio.next_rotation();
+        let _ = studio.apply_rotation();
+    }
+    if rename_avd {
+        let old = studio.avd_name.clone();
+        let new = studio.avd_new_name.clone();
+        if let Err(message) = studio.rename_avd(&old, &new) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if let Some(apks) = install_splits {
+        if let Err(message) = studio.install_split_apks(&apks) {
+            studio.banner = Some(Banner::Error(message));
+        }
     }
     if let Some(text) = copy.filter(|text| !text.is_empty()) {
         ui.ctx().copy_text(text);
@@ -10800,6 +10888,43 @@ fn usage_ranges(text: &str, caret: usize) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// One-line AVD list for the maintenance section.
+fn avd_list_text(names: &[String]) -> String {
+    if names.is_empty() {
+        "AVDs: none".to_string()
+    } else {
+        format!("AVDs: {}", names.join(", "))
+    }
+}
+
+/// Rotation status line and whether it is a confirmed state.
+fn rotation_line(name: &str, error: Option<&str>) -> (String, bool) {
+    match error {
+        Some(error) => (error.to_string(), false),
+        None => (format!("Verified rotation: {name}"), true),
+    }
+}
+
+/// Button text for installing `count` selected splits.
+fn split_install_text(count: usize) -> String {
+    if count == 0 {
+        "No splits selected".to_string()
+    } else {
+        format!("Install {count} split(s)")
+    }
+}
+
+/// Gutter colour for one covered/missed source line.
+fn coverage_color(line: &crate::coverage::LineCoverage) -> Option<Color32> {
+    if line.is_covered() {
+        Some(RUN_GREEN)
+    } else if line.is_missed() {
+        Some(ERROR)
+    } else {
+        None
+    }
+}
+
 /// Margin sides the one-side control offers, in `MARGIN_ATTRIBUTES` order.
 fn margin_sides() -> Vec<&'static str> {
     crate::layout_props::MARGIN_ATTRIBUTES
@@ -14376,6 +14501,55 @@ mod tests {
         assert_eq!(zoom_percent(1.0), "100%");
         assert_eq!(zoom_percent(1.25), "125%");
         assert_eq!(zoom_percent(0.5), "50%");
+    }
+
+    #[test]
+    fn avd_list_text_lists_names_or_none() {
+        assert_eq!(avd_list_text(&[]), "AVDs: none");
+        assert_eq!(
+            avd_list_text(&["Pixel_10a".to_string(), "Tablet".to_string()]),
+            "AVDs: Pixel_10a, Tablet"
+        );
+    }
+
+    #[test]
+    fn rotation_line_reports_confirmed_or_failed() {
+        assert_eq!(
+            rotation_line("Portrait", None),
+            ("Verified rotation: Portrait".to_string(), true)
+        );
+        assert_eq!(
+            rotation_line("Portrait", Some("the sensor owns rotation")),
+            ("the sensor owns rotation".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn split_install_text_counts_the_selection() {
+        assert_eq!(split_install_text(0), "No splits selected");
+        assert_eq!(split_install_text(3), "Install 3 split(s)");
+    }
+
+    #[test]
+    fn coverage_color_marks_covered_and_missed_lines() {
+        let covered = crate::coverage::LineCoverage {
+            line: 4,
+            covered: 3,
+            missed: 0,
+        };
+        let missed = crate::coverage::LineCoverage {
+            line: 5,
+            covered: 0,
+            missed: 2,
+        };
+        let empty = crate::coverage::LineCoverage {
+            line: 6,
+            covered: 0,
+            missed: 0,
+        };
+        assert_eq!(coverage_color(&covered), Some(RUN_GREEN));
+        assert_eq!(coverage_color(&missed), Some(ERROR));
+        assert_eq!(coverage_color(&empty), None);
     }
 
     #[test]
