@@ -900,6 +900,21 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.color_picker_open = true;
     }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::C,
+        )
+    }) {
+        if let Some(doc) = studio.doc() {
+            let symbol = qualified_symbol_at(&doc.text, doc.caret);
+            if !symbol.is_empty() {
+                ctx.copy_text(symbol);
+            }
+        }
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         if studio.find_in_files.open {
             studio.close_find_in_files();
@@ -8919,10 +8934,15 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.markdown_preview_open {
         return;
     }
+    let document = studio
+        .doc()
+        .map(|doc| doc.path.display().to_string())
+        .unwrap_or_default();
     let blocks = studio
         .doc()
         .map(|doc| crate::markdown::blocks(&doc.text))
         .unwrap_or_default();
+    let mut open_local: Option<String> = None;
     let mut open = true;
     egui::Window::new("Markdown Preview")
         .collapsible(false)
@@ -9001,9 +9021,40 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 ui.add_space(4.0);
                             }
                         }
+                        // Inline links: a local target opens the project file,
+                        // an external one stays plain text.
+                        for link in crate::markdown::links(&block.text) {
+                            let local = crate::markdown::local_path(&document, &link.target);
+                            let text = markdown_link_text(&link, local.as_deref());
+                            match &local {
+                                Some(path) => {
+                                    if ui
+                                        .add(
+                                            egui::Label::new(
+                                                RichText::new(text)
+                                                    .size(10.0)
+                                                    .color(ACCENT)
+                                                    .underline(),
+                                            )
+                                            .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_text(path)
+                                        .clicked()
+                                    {
+                                        open_local = Some(path.clone());
+                                    }
+                                }
+                                None => {
+                                    ui.label(RichText::new(text).size(10.0).color(MUTED));
+                                }
+                            }
+                        }
                     }
                 });
         });
+    if let Some(path) = open_local {
+        studio.open_at_line(std::path::Path::new(&path), 1);
+    }
     if !open {
         studio.markdown_preview_open = false;
     }
@@ -10388,6 +10439,82 @@ fn flatten_view(
     }
 }
 
+/// Display text for one Markdown link: local targets show their resolved path.
+fn markdown_link_text(link: &crate::markdown::Link, local: Option<&str>) -> String {
+    match local {
+        Some(path) => format!("{} -> {path}", link.label),
+        None => format!("{} -> {} (external)", link.label, link.target),
+    }
+}
+
+/// Qualified symbol at `caret`: package + enclosing container + word.
+fn qualified_symbol_at(text: &str, caret: usize) -> String {
+    let package = text
+        .lines()
+        .find_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("package ")
+                .map(|rest| rest.trim_end_matches(';').trim().to_string())
+        })
+        .unwrap_or_default();
+    let container = enclosing_container(text, caret);
+    let symbol = word_at(text, caret).unwrap_or_default();
+    crate::pathactions::qualified_symbol(&package, &container, &symbol)
+}
+
+/// Identifier under, or immediately before, one char offset.
+fn word_at(text: &str, offset: usize) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mut index = offset.min(chars.len());
+    if index >= chars.len() || !is_word(chars[index]) {
+        if index == 0 || !is_word(chars[index - 1]) {
+            return None;
+        }
+        index -= 1;
+    }
+    let mut start = index;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = index;
+    while end < chars.len() && is_word(chars[end]) {
+        end += 1;
+    }
+    Some(chars[start..end].iter().collect())
+}
+
+/// Nearest `class` / `interface` / `object` / `enum` / `record` above the caret.
+fn enclosing_container(text: &str, caret: usize) -> String {
+    let prefix: String = text.chars().take(caret).collect();
+    for line in prefix.lines().rev() {
+        for keyword in ["class ", "interface ", "object ", "enum ", "record "] {
+            if let Some(position) = line.find(keyword) {
+                let rest = &line[position + keyword.len()..];
+                let name: String = rest
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                    .collect();
+                if !name.is_empty() {
+                    return name;
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// Density conversion line, or which field is malformed.
+fn density_line(text: &str, density: &str) -> Result<String, String> {
+    crate::density::describe(text, density).ok_or_else(|| {
+        if crate::density::parse_density(density).is_none() {
+            format!("Unknown density {density:?}")
+        } else {
+            format!("Unknown dimension {text:?}")
+        }
+    })
+}
+
 /// Margin sides the one-side control offers, in `MARGIN_ATTRIBUTES` order.
 fn margin_sides() -> Vec<&'static str> {
     crate::layout_props::MARGIN_ATTRIBUTES
@@ -10475,6 +10602,42 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         &studio.preview_device,
     );
     let density = profile.as_ref().map(|profile| profile.dpi).unwrap_or(160);
+    let density_value_id = ui.make_persistent_id("layout-density-value");
+    let density_dpi_id = ui.make_persistent_id("layout-density-dpi");
+    let mut density_value: String = ui
+        .ctx()
+        .data(|data| data.get_temp(density_value_id))
+        .unwrap_or_else(|| "16dp".to_string());
+    let mut density_dpi: String = ui
+        .ctx()
+        .data(|data| data.get_temp(density_dpi_id))
+        .unwrap_or_else(|| density.to_string());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Value").size(10.0).color(MUTED));
+        ui.add(
+            egui::TextEdit::singleline(&mut density_value)
+                .desired_width(70.0)
+                .hint_text("16dp"),
+        );
+        ui.label(RichText::new("Density").size(10.0).color(MUTED));
+        ui.add(
+            egui::TextEdit::singleline(&mut density_dpi)
+                .desired_width(60.0)
+                .hint_text("420"),
+        );
+        match density_line(&density_value, &density_dpi) {
+            Ok(line) => {
+                ui.label(RichText::new(line).size(10.0).color(TEXT));
+            }
+            Err(message) => {
+                ui.label(RichText::new(message).size(10.0).color(ERROR));
+            }
+        };
+    });
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(density_value_id, density_value.clone());
+        data.insert_temp(density_dpi_id, density_dpi.clone());
+    });
     let (base_width, base_height) = profile
         .as_ref()
         .map(|profile| {
@@ -13791,5 +13954,59 @@ mod tests {
         assert_eq!(entries[1].commit.author, "Bob");
         assert_eq!(entries[1].files[0].path, "new/C.kt");
         assert!(parse_commit_entries("").is_empty());
+    }
+
+    #[test]
+    fn markdown_link_text_marks_external_targets() {
+        let link = crate::markdown::Link {
+            label: "docs".to_string(),
+            target: "guide.md".to_string(),
+        };
+        let local = crate::markdown::local_path("C:/proj/README.md", &link.target);
+        assert_eq!(local.as_deref(), Some("C:/proj/guide.md"));
+        assert_eq!(
+            markdown_link_text(&link, local.as_deref()),
+            "docs -> C:/proj/guide.md"
+        );
+        let external = crate::markdown::Link {
+            label: "site".to_string(),
+            target: "https://example.com".to_string(),
+        };
+        assert_eq!(
+            markdown_link_text(&external, None),
+            "site -> https://example.com (external)"
+        );
+    }
+
+    #[test]
+    fn qualified_symbol_joins_package_container_and_caret_word() {
+        let source = "package com.example.app\n\nclass MainActivity {\n    fun onCreate() {}\n}\n";
+        let caret = source.find("onCreate").unwrap();
+        assert_eq!(
+            qualified_symbol_at(source, caret),
+            "com.example.app.MainActivity.onCreate"
+        );
+
+        // Outside a class only the package and the word remain.
+        let top = "package com.example\n\nfun topLevel() {}\n";
+        let caret = top.find("topLevel").unwrap();
+        assert_eq!(qualified_symbol_at(top, caret), "com.example.topLevel");
+    }
+
+    #[test]
+    fn density_line_describes_or_names_the_bad_field() {
+        assert_eq!(density_line("24dp", "xhdpi").unwrap(), "24dp at xhdpi = 48px");
+        assert_eq!(
+            density_line("16dp", "420").unwrap(),
+            "16dp at xxhdpi = 42px"
+        );
+        assert_eq!(
+            density_line("wide", "420").unwrap_err(),
+            "Unknown dimension \"wide\""
+        );
+        assert_eq!(
+            density_line("16dp", "nope").unwrap_err(),
+            "Unknown density \"nope\""
+        );
     }
 }
