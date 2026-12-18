@@ -4321,6 +4321,12 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
         })
         .unwrap_or_default();
 
+    // RS-080: occurrences of the symbol under the caret in this document.
+    let usage_marks: Vec<(usize, usize)> = studio
+        .doc()
+        .map(|doc| usage_ranges(&doc.text, doc.caret))
+        .unwrap_or_default();
+
     // Breakpoints for the active file, for the gutter dots.
     let breakpoints: Vec<usize> = studio
         .doc()
@@ -4488,6 +4494,16 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                             *mark,
                             *mark + 1,
                             crate::lsp::Severity::Info,
+                        );
+                    }
+                    for (start, end) in &usage_marks {
+                        paint_underline(
+                            ui,
+                            &output.galley,
+                            output.galley_pos,
+                            *start,
+                            *end,
+                            crate::lsp::Severity::Hint,
                         );
                     }
 
@@ -10691,6 +10707,14 @@ fn zoom_percent(zoom: f32) -> String {
     format!("{:.0}%", zoom * 100.0)
 }
 
+/// Character ranges of the symbol under the caret, for usage painting.
+fn usage_ranges(text: &str, caret: usize) -> Vec<(usize, usize)> {
+    crate::selectionhighlight::symbol_usages(text, caret)
+        .into_iter()
+        .map(|range| (range.start, range.end))
+        .collect()
+}
+
 /// Margin sides the one-side control offers, in `MARGIN_ATTRIBUTES` order.
 fn margin_sides() -> Vec<&'static str> {
     crate::layout_props::MARGIN_ATTRIBUTES
@@ -14245,5 +14269,21 @@ mod tests {
         assert_eq!(zoom_percent(1.0), "100%");
         assert_eq!(zoom_percent(1.25), "125%");
         assert_eq!(zoom_percent(0.5), "50%");
+    }
+
+    #[test]
+    fn usage_ranges_mark_every_occurrence_of_the_caret_symbol() {
+        let text = "fun main() {\n    val count = 1\n    println(count)\n    count += 1\n}\n";
+        let caret = text.find("count = 1").unwrap();
+        let ranges = usage_ranges(text, caret);
+        assert_eq!(ranges.len(), 3, "{ranges:?}");
+        let chars: Vec<char> = text.chars().collect();
+        for (start, end) in ranges {
+            assert_eq!(
+                chars[start..end].iter().collect::<String>(),
+                "count",
+                "range {start}..{end} is not the symbol"
+            );
+        }
     }
 }
