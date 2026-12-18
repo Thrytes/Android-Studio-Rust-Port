@@ -2354,6 +2354,9 @@ pub struct Studio {
     pub live_edit_error: Option<String>,
     /// Commit history with changed files and refs, from `git log`.
     pub git_history_entries: Vec<crate::gitlog::CommitEntry>,
+    /// Workspace time travel: bounded checkpoints and the last preview.
+    pub checkpoint_store: crate::checkpoint::Store,
+    pub checkpoint_preview: Vec<crate::checkpoint::Preview>,
     /// UI Check results for the active layout.
     pub ui_check_open: bool,
     pub ui_check_issues: Vec<crate::uicheck::Issue>,
@@ -2937,6 +2940,8 @@ impl Studio {
             live_edit_commands: Vec::new(),
             live_edit_error: None,
             git_history_entries: Vec::new(),
+            checkpoint_store: crate::checkpoint::Store::new(50),
+            checkpoint_preview: Vec::new(),
             ui_check_open: false,
             ui_check_issues: Vec::new(),
             ui_check_summary: String::new(),
@@ -12098,6 +12103,164 @@ impl Studio {
             ));
         }
         self.load_git_history(&String::from_utf8_lossy(&output.stdout));
+        Ok(())
+    }
+
+    // -------------------------------------------------- workspace time travel
+
+    /// Texts of the workspace: open tabs plus files the checkpoints know.
+    fn checkpoint_texts(&self) -> BTreeMap<String, String> {
+        let mut texts: BTreeMap<String, String> = self
+            .tabs
+            .iter()
+            .map(|doc| (doc.path.display().to_string(), doc.text.clone()))
+            .collect();
+        for snapshot in self.checkpoint_store.list() {
+            for path in snapshot.files.keys().chain(snapshot.deleted.iter()) {
+                if texts.contains_key(path) {
+                    continue;
+                }
+                if let Ok(text) = fs::read_to_string(path) {
+                    texts.insert(path.clone(), text);
+                }
+            }
+        }
+        texts
+    }
+
+    /// Record every open tab text as a checkpoint and return its id.
+    ///
+    /// Files the previous checkpoint knew are included while they still exist
+    /// on disk, so the store only marks genuinely deleted files.
+    pub fn save_checkpoint(&mut self, label: &str) -> u64 {
+        let mut files: BTreeMap<String, String> = self
+            .tabs
+            .iter()
+            .map(|doc| (doc.path.display().to_string(), doc.text.clone()))
+            .collect();
+        let known: Vec<String> = self
+            .checkpoint_store
+            .list()
+            .last()
+            .map(|snapshot| snapshot.files.keys().cloned().collect())
+            .unwrap_or_default();
+        for path in known {
+            if files.contains_key(&path) {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(&path) {
+                files.insert(path, text);
+            }
+        }
+        let id = self.checkpoint_store.record(&files, label);
+        self.banner = Some(Banner::Info(format!("Checkpoint {id} recorded: {label}")));
+        id
+    }
+
+    /// Fill the preview of what restoring `id` would change.
+    pub fn preview_checkpoint(&mut self, id: u64) {
+        let current = self.checkpoint_texts();
+        self.checkpoint_preview = self.checkpoint_store.preview(id, &current);
+        let conflicts = self
+            .checkpoint_preview
+            .iter()
+            .filter(|entry| entry.conflict)
+            .count();
+        self.banner = Some(Banner::Info(format!(
+            "Checkpoint {id}: {} change(s), {conflicts} conflict(s).",
+            self.checkpoint_preview.len()
+        )));
+    }
+
+    /// Restore only `selected` paths of checkpoint `id`.
+    ///
+    /// Conflicting paths are refused unless `force` is set. Changed files go
+    /// through [`Self::write_source_text`], so an open buffer is one undo step
+    /// and a closed file is written atomically.
+    pub fn restore_checkpoint(
+        &mut self,
+        id: u64,
+        selected: &[String],
+        force: bool,
+    ) -> Result<(), String> {
+        let current = self.checkpoint_texts();
+        let restored = match self.checkpoint_store.restore(id, &current, selected, force) {
+            Ok(restored) => restored,
+            Err(error) => {
+                self.banner = Some(Banner::Error(error.to_string()));
+                return Err(error.to_string());
+            }
+        };
+        for path in selected {
+            match restored.get(path) {
+                Some(text) => {
+                    if current.get(path) != Some(text) {
+                        self.write_source_text(Path::new(path), text)?;
+                    }
+                }
+                None => {
+                    if Path::new(path).exists() {
+                        fs::remove_file(path).map_err(|e| format!("{path}: {e}"))?;
+                    }
+                    if let Some(index) =
+                        self.tabs.iter().position(|doc| doc.path == Path::new(path))
+                    {
+                        self.close_tab_at(index);
+                    }
+                }
+            }
+        }
+        self.banner = Some(Banner::Info(format!("Restored checkpoint {id}.")));
+        Ok(())
+    }
+
+    /// Undo the last checkpoint restore.
+    pub fn undo_checkpoint_restore(&mut self) -> Result<(), String> {
+        let Some(texts) = self.checkpoint_store.undo() else {
+            return Err("Nothing to undo.".to_string());
+        };
+        self.write_checkpoint_texts(&texts)?;
+        self.banner = Some(Banner::Info("Checkpoint restore undone.".to_string()));
+        Ok(())
+    }
+
+    /// Redo the restore last undone.
+    pub fn redo_checkpoint_restore(&mut self) -> Result<(), String> {
+        let Some(texts) = self.checkpoint_store.redo() else {
+            return Err("Nothing to redo.".to_string());
+        };
+        self.write_checkpoint_texts(&texts)?;
+        self.banner = Some(Banner::Info("Checkpoint restore redone.".to_string()));
+        Ok(())
+    }
+
+    /// Write a whole checkpoint state through buffers or to disk.
+    fn write_checkpoint_texts(
+        &mut self,
+        texts: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        for (path, text) in texts {
+            self.write_source_text(Path::new(path), text)?;
+        }
+        Ok(())
+    }
+
+    /// Restore one method of `path` from checkpoint `id` into the workspace.
+    pub fn restore_checkpoint_method(
+        &mut self,
+        id: u64,
+        path: &str,
+        method: &str,
+    ) -> Result<(), String> {
+        let current = self.checkpoint_texts();
+        let Some(merged) = self
+            .checkpoint_store
+            .restore_method(id, path, method, &current)
+        else {
+            return Err(format!("Could not find method {method} in {path}."));
+        };
+        self.write_source_text(Path::new(path), &merged)?;
+        self.banner = Some(Banner::Info(format!("Restored {method} in {path}.")));
         Ok(())
     }
 
@@ -21292,6 +21455,87 @@ R100\told/Old.kt\tnew/New.kt
             crate::gitlog::filter(&studio.git_history_entries, &filter).len(),
             1
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn checkpoint_restore_previews_conflicts_and_undoes() {
+        let root = scratch("checkpoint-restore");
+        let a = root.join("A.kt");
+        let b = root.join("B.kt");
+        fs::write(&a, "class A {\n    fun one(): Int {\n        return 1\n    }\n}\n")
+            .unwrap();
+        fs::write(&b, "val b = 1\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_tab(&a);
+        studio.open_tab(&b);
+        let first = studio.save_checkpoint("base");
+        let second = studio.save_checkpoint("second");
+        assert_ne!(first, second);
+
+        // Close the tabs, then change A outside the editor.
+        for path in [&a, &b] {
+            let index = studio
+                .tabs
+                .iter()
+                .position(|doc| &doc.path == path)
+                .unwrap();
+            studio.close_tab_at(index);
+        }
+        fs::write(&a, "class A {\n    fun one(): Int {\n        return 99\n    }\n}\n")
+            .unwrap();
+
+        studio.preview_checkpoint(first);
+        let entry = studio
+            .checkpoint_preview
+            .iter()
+            .find(|entry| entry.path == a.display().to_string())
+            .unwrap();
+        assert!(entry.conflict, "{entry:?}");
+        assert_eq!(entry.change, crate::checkpoint::Change::Modified);
+
+        // A conflict is refused unless forced.
+        let selected = vec![a.display().to_string()];
+        let error = studio.restore_checkpoint(first, &selected, false).unwrap_err();
+        assert!(error.contains("force"), "{error}");
+        assert!(fs::read_to_string(&a).unwrap().contains("return 99"));
+
+        studio.restore_checkpoint(first, &selected, true).unwrap();
+        assert!(fs::read_to_string(&a).unwrap().contains("return 1"));
+        // Undo returns the pre-restore text; redo the checkpoint text.
+        studio.undo_checkpoint_restore().unwrap();
+        assert!(fs::read_to_string(&a).unwrap().contains("return 99"));
+        studio.redo_checkpoint_restore().unwrap();
+        assert!(fs::read_to_string(&a).unwrap().contains("return 1"));
+
+        // A file deleted after a checkpoint is recovered from an earlier one.
+        fs::remove_file(&b).unwrap();
+        studio.save_checkpoint("after delete");
+        studio.preview_checkpoint(first);
+        let deleted = studio
+            .checkpoint_preview
+            .iter()
+            .find(|entry| entry.path == b.display().to_string())
+            .unwrap();
+        assert!(!deleted.conflict, "{deleted:?}");
+        studio
+            .restore_checkpoint(first, &[b.display().to_string()], false)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&b).unwrap(), "val b = 1\n");
+
+        // Method-level restore merges one method and keeps the rest.
+        studio.open_tab(&a);
+        studio.doc_mut().unwrap().text =
+            "class A {\n    fun one(): Int {\n        return 99\n    }\n    fun two(): Int {\n        return 2\n    }\n}\n"
+                .to_string();
+        studio
+            .restore_checkpoint_method(first, &a.display().to_string(), "one")
+            .unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("return 1"), "{text}");
+        assert!(text.contains("return 2"), "{text}");
 
         let _ = fs::remove_dir_all(&root);
     }
