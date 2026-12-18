@@ -2207,6 +2207,9 @@ pub struct Studio {
     pub system_images: Vec<crate::imagefilter::SystemImage>,
     /// Battery simulation and session recording controls.
     pub battery_level: u32,
+    /// Guest battery state captured by the last verified simulation.
+    pub battery_captured: Option<crate::batterycontrol::Snapshot>,
+    pub battery_error: Option<String>,
     pub record_bitrate: String,
     pub record_time_limit: u32,
     /// Recording workflow: live session, last phase, saved file and error.
@@ -2752,6 +2755,8 @@ impl Studio {
             image_listing: String::new(),
             system_images: Vec::new(),
             battery_level: 100,
+            battery_captured: None,
+            battery_error: None,
             record_bitrate: "4M".to_string(),
             record_time_limit: 0,
             record_session: None,
@@ -13188,6 +13193,37 @@ impl Studio {
         Ok(())
     }
 
+    /// Simulate a low battery on the selected device and restore it.
+    ///
+    /// Captures the guest state, applies the override, verifies it, then
+    /// restores and verifies the original - even when applying failed, so a
+    /// device is never left at the simulated level. Refuses without a device.
+    pub fn simulate_low_battery(&mut self) -> Result<(), String> {
+        let Some(serial) = self.selected_device.clone() else {
+            return Err("Select a device first.".to_string());
+        };
+        self.battery_captured = None;
+        self.battery_error = None;
+        let level = self.battery_level;
+        match crate::batterycontrol::run_simulation(&serial, level, |command| {
+            self.run_adb_command(command)
+        }) {
+            Ok(original) => {
+                self.battery_captured = Some(original.clone());
+                self.banner = Some(Banner::Info(format!(
+                    "Battery override restored (original {}%).",
+                    original.battery.level
+                )));
+                Ok(())
+            }
+            Err(message) => {
+                self.battery_error = Some(message.clone());
+                self.banner = Some(Banner::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
     // --------------------------------------------------------- scratch files
 
     /// Create a scratch file outside the project and open it.
@@ -19075,6 +19111,62 @@ fun Home() {
         studio.retry_recording_save().unwrap();
         assert_eq!(studio.record_phase, crate::sessionrecord::Phase::Saved);
         assert_eq!(studio.record_saved_path.as_deref(), Some(pulled.as_str()));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn battery_simulation_applies_and_restores_verified() {
+        let root = scratch("battery-simulation");
+        let sdk_root = root.join("sdk");
+        fs::create_dir_all(sdk_root.join("platform-tools")).unwrap();
+        let adb = sdk_root.join("platform-tools").join("adb.bat");
+        let bin = adb.parent().unwrap().to_path_buf();
+        // Stub adb: keeps an override flag and answers dumpsys battery from it.
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\" set level \" >nul\r\nif not errorlevel 1 goto applied\r\necho %* | findstr /C:\" unplug\" >nul\r\nif not errorlevel 1 goto applied\r\necho %* | findstr /C:\" reset\" >nul\r\nif not errorlevel 1 goto reset\r\necho %* | findstr /C:\" dumpsys battery\" >nul\r\nif errorlevel 1 exit /b 0\r\nif exist \"%~dp0state.flag\" goto shown\r\necho   AC powered: true\r\necho   USB powered: false\r\necho   level: 87\r\nexit /b 0\r\n:shown\r\necho   AC powered: false\r\necho   USB powered: false\r\nif exist \"%~dp0wrong.flag\" goto wrong\r\necho   level: 5\r\nexit /b 0\r\n:wrong\r\necho   level: 4\r\nexit /b 0\r\n:applied\r\necho applied > \"%~dp0state.flag\"\r\nexit /b 0\r\n:reset\r\ndel \"%~dp0state.flag\" >nul 2>nul\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.battery_level = 5;
+
+        // No device: refused before adb runs.
+        let error = studio.simulate_low_battery().unwrap_err();
+        assert!(error.contains("Select a device"), "{error}");
+        assert!(!bin.join("calls.txt").exists());
+
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: sdk_root.clone(),
+            adb: Some(adb),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+
+        // Apply and restore are both verified against the guest dumps.
+        studio.simulate_low_battery().unwrap();
+        let original = studio.battery_captured.clone().unwrap();
+        assert_eq!(original.battery.level, 87);
+        assert!(original.battery.ac_powered);
+        let calls = fs::read_to_string(bin.join("calls.txt")).unwrap();
+        assert!(calls.contains("set level 5"), "{calls}");
+        assert!(calls.contains("unplug"), "{calls}");
+        assert!(calls.contains("reset"), "{calls}");
+
+        // A wrong applied value fails the check but still triggers the reset.
+        fs::write(bin.join("wrong.flag"), "").unwrap();
+        let before = calls.lines().count();
+        let error = studio.simulate_low_battery().unwrap_err();
+        assert!(error.contains("expected 5"), "{error}");
+        let calls = fs::read_to_string(bin.join("calls.txt")).unwrap();
+        let after: Vec<&str> = calls.lines().skip(before).collect();
+        assert!(
+            after.iter().any(|line| line.contains("reset")),
+            "{after:?}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
