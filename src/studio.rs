@@ -483,6 +483,41 @@ fn run_adb_args(adb: &Path, args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Run one before-launch command hidden.
+fn run_shell_args(command: &[String]) -> Result<(), String> {
+    let Some(program) = command.first() else {
+        return Err("empty before-launch command".to_string());
+    };
+    let is_script = cfg!(windows)
+        && matches!(
+            Path::new(program)
+                .extension()
+                .and_then(|extension| extension.to_str()),
+            Some("bat" | "cmd")
+        );
+    let mut process = if is_script {
+        let mut process = Command::new("cmd.exe");
+        process.arg("/C").arg(program);
+        process
+    } else {
+        Command::new(program)
+    };
+    process
+        .args(&command[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::processext::hide_window(&mut process);
+    let status = process
+        .status()
+        .map_err(|error| format!("Could not run the before-launch task: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("before-launch task failed ({status})"))
+    }
+}
+
 fn walk_android_files(dir: &Path, visit: &mut dyn FnMut(&Path)) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -2222,11 +2257,19 @@ pub struct Studio {
     pub avd_new_name: String,
     /// Deployment helpers: deep link, split install.
     pub deep_link_uri: String,
+    pub deep_link_delivery: Option<crate::deeplink::Delivery>,
+    pub deep_link_check: Option<crate::deeplink::DeliveryCheck>,
     pub split_metadata: String,
     pub split_abi: String,
     pub split_density: String,
     pub split_language: String,
     pub launch_activity_name: String,
+    pub launch_plan: Option<crate::launchactivity::LaunchPlan>,
+    pub deploy_only_result: Option<crate::deployonly::Deployed>,
+    pub multi_device_outcomes: Vec<crate::multidevice::Outcome>,
+    pub prelaunch_tasks: Vec<crate::prelaunch::BeforeLaunchTask>,
+    pub prelaunch_chosen: Vec<String>,
+    pub prelaunch_gate: Option<crate::prelaunch::Gate>,
     /// Built Artifact locator.
     pub artifact_open: bool,
     pub artifacts: Vec<crate::builtartifact::Artifact>,
@@ -2767,11 +2810,19 @@ impl Studio {
             avd_name: "Pixel_10a".to_string(),
             avd_new_name: "Pixel_10a_copy".to_string(),
             deep_link_uri: String::new(),
+            deep_link_delivery: None,
+            deep_link_check: None,
             split_metadata: String::new(),
             split_abi: "arm64-v8a".to_string(),
             split_density: "xxhdpi".to_string(),
             split_language: "en".to_string(),
             launch_activity_name: ".MainActivity".to_string(),
+            launch_plan: None,
+            deploy_only_result: None,
+            multi_device_outcomes: Vec::new(),
+            prelaunch_tasks: crate::prelaunch::default_tasks(),
+            prelaunch_chosen: Vec::new(),
+            prelaunch_gate: None,
             artifact_open: false,
             artifacts: Vec::new(),
             resource_browser_open: false,
@@ -13193,6 +13244,230 @@ impl Studio {
         Ok(())
     }
 
+    /// Package id of the active run configuration or variant.
+    fn app_package(&self) -> Result<String, String> {
+        self.configs
+            .get(self.selected_config)
+            .map(|config| config.application_id.clone())
+            .filter(|package| !package.trim().is_empty())
+            .or_else(|| {
+                self.active_variant()
+                    .map(|variant| variant.application_id.clone())
+                    .filter(|package| !package.is_empty())
+            })
+            .ok_or_else(|| "Sync the project first.".to_string())
+    }
+
+    /// Text of the app manifest, from the active variant or the project scan.
+    fn app_manifest_text(&self) -> Result<String, String> {
+        let text = self
+            .active_variant()
+            .and_then(|variant| {
+                variant
+                    .manifests
+                    .iter()
+                    .find(|path| path.to_string_lossy().ends_with("AndroidManifest.xml"))
+                    .and_then(|path| fs::read_to_string(path).ok())
+            })
+            .or_else(|| {
+                self.project_source_files()
+                    .into_iter()
+                    .find(|(path, _)| path.ends_with("AndroidManifest.xml"))
+                    .map(|(_, text)| text)
+            });
+        text.ok_or_else(|| "No AndroidManifest.xml found.".to_string())
+    }
+
+    /// The APK a deployment sends: the loaded one, else a built artifact.
+    fn apk_for_deploy(&self) -> Result<PathBuf, String> {
+        self.apk_path
+            .clone()
+            .or_else(|| {
+                self.artifacts
+                    .iter()
+                    .find(|artifact| artifact.path.to_ascii_lowercase().ends_with(".apk"))
+                    .map(|artifact| PathBuf::from(&artifact.path))
+            })
+            .ok_or_else(|| "Build an APK first.".to_string())
+    }
+
+    /// The SDK adb when discovered, else `adb` from PATH.
+    fn adb_path(&self) -> PathBuf {
+        self.sdk_location
+            .as_ref()
+            .and_then(|sdk| sdk.adb.clone())
+            .unwrap_or_else(|| PathBuf::from("adb"))
+    }
+
+    /// Install the built APK on the selected devices and record each outcome.
+    ///
+    /// Runs the before-launch gate first when tasks are selected. One device
+    /// failing does not stop the others; the banner summarises the rows.
+    pub fn deploy_to_devices(&mut self, serials: &[String]) -> Result<(), String> {
+        if !self.prelaunch_chosen.is_empty() {
+            self.run_prelaunch_gate()?;
+        }
+        let apk = self.apk_for_deploy()?;
+        let adb = self.adb_path();
+        let targets: Vec<crate::multidevice::DeviceTarget> = self
+            .device_infos
+            .iter()
+            .map(|info| crate::multidevice::DeviceTarget {
+                serial: info.serial.clone(),
+                api: info.api_level.unwrap_or(0),
+                abi: String::new(),
+            })
+            .collect();
+        let apk_text = apk.to_string_lossy().to_string();
+        let outcomes = crate::multidevice::deploy(
+            &targets,
+            serials,
+            0,
+            "",
+            &apk_text,
+            |serial, apk| {
+                let args = vec![
+                    "adb".to_string(),
+                    "-s".to_string(),
+                    serial.to_string(),
+                    "install".to_string(),
+                    "-r".to_string(),
+                    apk.to_string(),
+                ];
+                run_adb_args(&adb, &args)
+            },
+        );
+        if outcomes.is_empty() {
+            return Err("No compatible devices selected.".to_string());
+        }
+        let failed = outcomes
+            .iter()
+            .any(|outcome| outcome.status == "failed");
+        self.banner = Some(Banner::Info(crate::multidevice::summary(&outcomes)));
+        self.multi_device_outcomes = outcomes;
+        if failed {
+            Err("Some devices failed to install.".to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Run the selected before-launch tasks and gate deployment on them.
+    pub fn run_prelaunch_gate(&mut self) -> Result<(), String> {
+        let tasks = self.prelaunch_tasks.clone();
+        let chosen = self.prelaunch_chosen.clone();
+        let gate = crate::prelaunch::execute_gate(&tasks, &chosen, |task| {
+            run_shell_args(&task.command)
+        });
+        let message = gate.message();
+        self.banner = Some(if gate.allows() {
+            Banner::Info(message.clone())
+        } else {
+            Banner::Error(message.clone())
+        });
+        self.prelaunch_gate = Some(gate.clone());
+        if gate.allows() {
+            Ok(())
+        } else {
+            Err(message)
+        }
+    }
+
+    /// Resolve the configured activity in the manifest and launch it.
+    pub fn launch_configured_activity(&mut self) -> Result<(), String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        let package = self.app_package()?;
+        let manifest = self.app_manifest_text()?;
+        let plan = crate::launchactivity::launch_plan(
+            &serial,
+            &package,
+            &self.launch_activity_name,
+            &manifest,
+            &[],
+        )?;
+        let adb = self.adb_path();
+        let mut args = vec!["adb".to_string()];
+        args.extend(plan.args.clone());
+        run_adb_args(&adb, &args)?;
+        self.banner = Some(Banner::Info(format!("Launched {}", plan.component)));
+        self.launch_plan = Some(plan);
+        Ok(())
+    }
+
+    /// Deliver the configured deep link and verify the resumed activity.
+    pub fn deliver_deep_link(&mut self) -> Result<(), String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        let package = self.app_package()?;
+        let manifest = self.app_manifest_text()?;
+        let delivery = crate::deeplink::delivery(
+            &manifest,
+            &serial,
+            &self.deep_link_uri,
+            Some(&package),
+        )?;
+        self.run_adb_command(&delivery.command)?;
+        let dump = self.run_adb_command(&format!(
+            "adb -s {serial} shell dumpsys activity activities"
+        ))?;
+        let check = crate::deeplink::check_delivery(&delivery, &dump);
+        let handled = matches!(&check, crate::deeplink::DeliveryCheck::Handled);
+        let message = match &check {
+            crate::deeplink::DeliveryCheck::Handled => format!(
+                "{} handled by {}",
+                delivery.uri,
+                delivery.activity.clone().unwrap_or_default()
+            ),
+            crate::deeplink::DeliveryCheck::OtherActivity(activity) => format!(
+                "{} opened {activity} instead of the declared handler.",
+                delivery.uri
+            ),
+            crate::deeplink::DeliveryCheck::Unknown => format!(
+                "Could not verify which activity handled {}.",
+                delivery.uri
+            ),
+        };
+        self.banner = Some(if handled {
+            Banner::Info(message.clone())
+        } else {
+            Banner::Error(message.clone())
+        });
+        self.deep_link_delivery = Some(delivery);
+        self.deep_link_check = Some(check);
+        if handled {
+            Ok(())
+        } else {
+            Err(message)
+        }
+    }
+
+    /// Install the APK without launching the app.
+    pub fn deploy_only_to_device(&mut self) -> Result<(), String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        let apk = self.apk_for_deploy()?;
+        let package = self.app_package()?;
+        let deployed = crate::deployonly::deploy(
+            &serial,
+            &apk.to_string_lossy(),
+            &package,
+            |command| self.run_adb_command(command),
+        )?;
+        self.banner = Some(Banner::Info(format!(
+            "Installed {} ({}) - app left stopped.",
+            deployed.package, deployed.artifact
+        )));
+        self.deploy_only_result = Some(deployed);
+        Ok(())
+    }
+
     /// Simulate a low battery on the selected device and restore it.
     ///
     /// Captures the guest state, applies the override, verifies it, then
@@ -19167,6 +19442,215 @@ fun Home() {
             after.iter().any(|line| line.contains("reset")),
             "{after:?}"
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Studio with one synced app variant, a stub adb and a dummy APK.
+    fn batch_studio(root: &Path, adb: &Path, manifest: Option<&Path>) -> Studio {
+        let mut studio = studio_for(root);
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "8.7".to_string(),
+            agp: None,
+            variants: vec![crate::sync::Variant {
+                module_path: ":app".to_string(),
+                module_name: "app".to_string(),
+                module_dir: root.to_path_buf(),
+                name: "debug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: Vec::new(),
+                application_id: "com.example.app".to_string(),
+                resource_dirs: Vec::new(),
+                java_dirs: Vec::new(),
+                manifests: manifest
+                    .map(|path| vec![path.to_path_buf()])
+                    .unwrap_or_default(),
+            }],
+            library_modules: Vec::new(),
+        });
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: root.to_path_buf(),
+            adb: Some(adb.to_path_buf()),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+        studio.selected_device = Some("emulator-5554".to_string());
+        let apk = root.join("app.apk");
+        fs::write(&apk, "apk").unwrap();
+        studio.apk_path = Some(apk);
+        studio.device_infos.push(crate::devices::DeviceInfo {
+            serial: "emulator-5554".to_string(),
+            kind: crate::devices::DeviceKind::Emulator,
+            state: crate::devices::DeviceState::Online,
+            model: "Pixel".to_string(),
+            android_version: "14".to_string(),
+            api_level: Some(34),
+            avd: Some("Pixel_10a".to_string()),
+        });
+        studio
+    }
+
+    #[test]
+    fn multi_device_deploy_reports_each_device() {
+        let root = scratch("batch-multi-device");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        let mut studio = batch_studio(&root, &adb, None);
+        studio.device_infos.push(crate::devices::DeviceInfo {
+            serial: "emulator-5556".to_string(),
+            kind: crate::devices::DeviceKind::Emulator,
+            state: crate::devices::DeviceState::Online,
+            model: "Pixel".to_string(),
+            android_version: "14".to_string(),
+            api_level: Some(34),
+            avd: Some("Pixel_10a_b".to_string()),
+        });
+
+        studio
+            .deploy_to_devices(&["emulator-5554".to_string(), "emulator-5556".to_string()])
+            .unwrap();
+        assert_eq!(studio.multi_device_outcomes.len(), 2);
+        assert!(studio
+            .multi_device_outcomes
+            .iter()
+            .all(|outcome| outcome.status == "succeeded"));
+        let calls = fs::read_to_string(root.join("calls.txt")).unwrap();
+        assert!(calls.contains("-s emulator-5554 install -r"), "{calls}");
+        assert!(calls.contains("-s emulator-5556 install -r"), "{calls}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prelaunch_gate_blocks_deploy() {
+        let root = scratch("batch-prelaunch");
+        let adb = root.join("adb.bat");
+        fs::write(&adb, "@echo off\r\nexit /b 0\r\n").unwrap();
+        let failing = root.join("failing.bat");
+        fs::write(&failing, "@echo off\r\nexit /b 1\r\n").unwrap();
+        let passing = root.join("passing.bat");
+        fs::write(&passing, "@echo off\r\nexit /b 0\r\n").unwrap();
+
+        let mut studio = batch_studio(&root, &adb, None);
+        studio.prelaunch_tasks = vec![crate::prelaunch::BeforeLaunchTask {
+            name: "check".to_string(),
+            kind: crate::prelaunch::TaskKind::Shell,
+            command: vec![failing.to_string_lossy().to_string()],
+        }];
+        studio.prelaunch_chosen = vec!["check".to_string()];
+
+        // A failed chosen task blocks both the gate and deployment.
+        assert!(studio.run_prelaunch_gate().is_err());
+        assert!(matches!(
+            studio.prelaunch_gate,
+            Some(crate::prelaunch::Gate::Blocked { .. })
+        ));
+        assert!(studio
+            .deploy_to_devices(&["emulator-5554".to_string()])
+            .is_err());
+        assert!(studio.multi_device_outcomes.is_empty());
+
+        studio.prelaunch_tasks[0].command = vec![passing.to_string_lossy().to_string()];
+        studio.run_prelaunch_gate().unwrap();
+        assert!(matches!(
+            studio.prelaunch_gate,
+            Some(crate::prelaunch::Gate::Proceed)
+        ));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn launch_activity_executes_the_resolved_component() {
+        let root = scratch("batch-launch");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        let manifest = root.join("AndroidManifest.xml");
+        fs::write(
+            &manifest,
+            "<manifest package=\"com.example.app\"><application><activity android:name=\".MainActivity\" /></application></manifest>\n",
+        )
+        .unwrap();
+        let mut studio = batch_studio(&root, &adb, Some(&manifest));
+        studio.launch_activity_name = ".MainActivity".to_string();
+
+        studio.launch_configured_activity().unwrap();
+        let plan = studio.launch_plan.clone().unwrap();
+        assert_eq!(plan.component, "com.example.app/.MainActivity");
+        let calls = fs::read_to_string(root.join("calls.txt")).unwrap();
+        assert!(calls.contains("am start -n com.example.app/.MainActivity"), "{calls}");
+
+        // An activity the manifest does not declare is refused.
+        studio.launch_activity_name = ".MissingActivity".to_string();
+        assert!(studio.launch_configured_activity().is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deep_link_delivery_is_verified() {
+        let root = scratch("batch-deeplink");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\"dumpsys activity\" >nul\r\nif errorlevel 1 exit /b 0\r\necho mResumedActivity: ActivityRecord{1 u0 com.example.app/.LinkActivity t1}\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        let manifest = root.join("AndroidManifest.xml");
+        fs::write(
+            &manifest,
+            "<manifest package=\"com.example.app\"><application><activity android:name=\".LinkActivity\"><intent-filter><data android:scheme=\"myapp\" android:host=\"example.com\" /></intent-filter></activity></application></manifest>\n",
+        )
+        .unwrap();
+        let mut studio = batch_studio(&root, &adb, Some(&manifest));
+        studio.deep_link_uri = "myapp://example.com/open".to_string();
+
+        studio.deliver_deep_link().unwrap();
+        let delivery = studio.deep_link_delivery.clone().unwrap();
+        assert_eq!(
+            delivery.activity.as_deref(),
+            Some("com.example.app.LinkActivity")
+        );
+        assert_eq!(
+            studio.deep_link_check,
+            Some(crate::deeplink::DeliveryCheck::Handled)
+        );
+        let calls = fs::read_to_string(root.join("calls.txt")).unwrap();
+        assert!(calls.contains("am start -a android.intent.action.VIEW"), "{calls}");
+        assert!(calls.contains("dumpsys activity"), "{calls}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deploy_only_installs_without_launching() {
+        let root = scratch("batch-deploy-only");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\"install -r\" >nul\r\nif not errorlevel 1 (\r\n  echo Success\r\n  exit /b 0\r\n)\r\necho %* | findstr /C:\"pm list packages\" >nul\r\nif not errorlevel 1 (\r\n  echo package:com.example.app\r\n  exit /b 0\r\n)\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        let mut studio = batch_studio(&root, &adb, None);
+
+        studio.deploy_only_to_device().unwrap();
+        let deployed = studio.deploy_only_result.clone().unwrap();
+        assert_eq!(deployed.package, "com.example.app");
+        let calls = fs::read_to_string(root.join("calls.txt")).unwrap();
+        assert!(calls.contains("force-stop com.example.app"), "{calls}");
+        assert!(calls.contains("install -r"), "{calls}");
+        assert!(calls.contains("pm list packages"), "{calls}");
+        assert!(calls.contains("pidof com.example.app"), "{calls}");
+        assert!(!calls.contains("am start"), "install-only must not launch: {calls}");
 
         let _ = fs::remove_dir_all(&root);
     }
