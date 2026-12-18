@@ -85,6 +85,117 @@ pub fn summary(avd: &str, files: &[String]) -> String {
     format!("{avd}: {} file(s) will be deleted", files.len())
 }
 
+/// Check the typed confirmation against the chosen AVD.
+///
+/// A destructive wipe needs an explicit acknowledgement of the exact device:
+/// repeating the AVD name prevents wiping a different emulator that happened
+/// to become selected after the dialog opened. The name comparison is exact
+/// (apart from surrounding whitespace) because AVD directory names are
+/// case-sensitive.
+pub fn confirm(avd: &str, typed: &str) -> Result<(), String> {
+    validate(avd)?;
+    if typed.trim() != avd {
+        return Err(format!("Type {avd} to confirm the wipe."));
+    }
+    Ok(())
+}
+
+/// Preflight a wipe: valid name, stopped emulator, files at risk.
+///
+/// Combines the three checks the dialog needs before it may execute the
+/// command, so a caller cannot forget one of them.
+pub fn prepare(avd: &str, avd_dir: &str, running: bool) -> Result<Vec<String>, String> {
+    validate(avd)?;
+    requires_stopped(running)?;
+    Ok(userdata_files(avd_dir))
+}
+
+/// Wipe entries still present under `avd_dir`, sorted.
+///
+/// This is the post-wipe check: a completed wipe leaves none of the writable
+/// images or snapshots behind. A missing directory counts as nothing left.
+pub fn remaining_files(avd_dir: &Path) -> Vec<String> {
+    let mut remaining: Vec<String> = USERDATA_ENTRIES
+        .iter()
+        .map(|entry| avd_dir.join(entry))
+        .filter(|path| path.exists())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    remaining.sort();
+    remaining
+}
+
+/// Whether the wipe left no userdata behind; see [`remaining_files`].
+pub fn wipe_verified(avd_dir: &Path) -> bool {
+    remaining_files(avd_dir).is_empty()
+}
+
+/// Whether `avd_dir` is an AVD data directory (`*.avd`).
+///
+/// The wipe is destructive, so the one directory it may touch is checked by
+/// name; a plain folder that happens to contain `snapshots` is refused.
+fn is_avd_dir(avd_dir: &Path) -> bool {
+    avd_dir
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.eq_ignore_ascii_case("avd"))
+        .unwrap_or(false)
+}
+
+/// Delete the writable images and snapshots under `avd_dir`.
+///
+/// Only entries listed in `USERDATA_ENTRIES` are touched - never the
+/// directory itself, `config.ini` or anything else the AVD owns. Missing
+/// entries are skipped, so a wipe is idempotent. Returns how many entries were
+/// removed; an error names the path that could not be deleted.
+pub fn execute(avd_dir: &Path) -> Result<usize, String> {
+    if !is_avd_dir(avd_dir) {
+        return Err(format!(
+            "{} is not an AVD data directory.",
+            avd_dir.display()
+        ));
+    }
+    let mut removed = 0;
+    for entry in USERDATA_ENTRIES {
+        let path = avd_dir.join(entry);
+        if !path.exists() {
+            continue;
+        }
+        let result = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        result.map_err(|error| format!("{}: {error}", path.display()))?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+/// What a completed wipe did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WipeOutcome {
+    /// Entries actually deleted.
+    pub removed: usize,
+    /// True when the post-wipe check finds nothing left.
+    pub verified: bool,
+}
+
+/// Prepare, execute and verify one wipe.
+///
+/// Runs the same preflight as [`prepare`] (valid name, stopped emulator),
+/// deletes only the known writable state and re-checks the directory. A
+/// `verified: false` outcome means leftovers remain and the caller should
+/// show [`remaining_files`].
+pub fn wipe(avd: &str, avd_dir: &Path, running: bool) -> Result<WipeOutcome, String> {
+    prepare(avd, &avd_dir.to_string_lossy(), running)?;
+    let removed = execute(avd_dir)?;
+    Ok(WipeOutcome {
+        removed,
+        verified: wipe_verified(avd_dir),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +300,127 @@ mod tests {
             summary("Pixel_10a", &files),
             "Pixel_10a: 6 file(s) will be deleted"
         );
+    }
+
+    #[test]
+    fn confirm_requires_the_exact_avd_name() {
+        assert_eq!(confirm("Pixel_10a", " Pixel_10a "), Ok(()));
+        assert!(confirm("Pixel_10a", "").is_err());
+        assert!(confirm("Pixel_10a", "Pixel_10b").is_err());
+        assert!(confirm("Pixel_10a", "pixel_10a").is_err());
+        // Invalid AVD names fail before the confirmation is looked at.
+        assert!(confirm("../escape", "../escape").is_err());
+    }
+
+    #[test]
+    fn prepare_checks_name_and_running_state() {
+        let files = prepare("Pixel_10a", "C:\\avd\\Pixel_10a.avd", false).unwrap();
+        assert_eq!(files.len(), 6);
+        assert!(prepare("Pixel_10a", "C:\\avd\\Pixel_10a.avd", true).is_err());
+        assert!(prepare("", "C:\\avd\\x.avd", false).is_err());
+    }
+
+    #[test]
+    fn post_wipe_check_reports_leftovers_until_they_are_gone() {
+        let dir = std::env::temp_dir().join(format!(
+            "rstudio-wipe-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // An empty directory has nothing left.
+        assert!(wipe_verified(&dir));
+        std::fs::write(dir.join("userdata-qemu.img"), b"x").unwrap();
+        std::fs::create_dir_all(dir.join("snapshots")).unwrap();
+
+        let remaining = remaining_files(&dir);
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining[0].ends_with("snapshots"), "{remaining:?}");
+        assert!(remaining[1].ends_with("userdata-qemu.img"), "{remaining:?}");
+        assert!(!wipe_verified(&dir));
+
+        std::fs::remove_file(dir.join("userdata-qemu.img")).unwrap();
+        std::fs::remove_dir_all(dir.join("snapshots")).unwrap();
+        assert!(wipe_verified(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Unique `*.avd` directory under the system temp dir.
+    fn temp_avd(label: &str) -> std::path::PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "rstudio-wipe-{label}-{}-{unique}.avd",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn execute_removes_only_the_writable_state() {
+        let dir = temp_avd("execute");
+        std::fs::write(dir.join("userdata-qemu.img"), b"x").unwrap();
+        std::fs::write(dir.join("config.ini"), b"keep").unwrap();
+        std::fs::write(dir.join("unrelated.txt"), b"keep").unwrap();
+        std::fs::create_dir_all(dir.join("snapshots").join("default_boot")).unwrap();
+        std::fs::write(
+            dir.join("snapshots").join("default_boot").join("snap.pb"),
+            b"y",
+        )
+        .unwrap();
+
+        assert_eq!(execute(&dir), Ok(2));
+        assert!(!dir.join("userdata-qemu.img").exists());
+        assert!(!dir.join("snapshots").exists());
+        // The AVD itself survives: only user data is wiped.
+        assert!(dir.join("config.ini").exists());
+        assert!(dir.join("unrelated.txt").exists());
+        // Idempotent: nothing left to remove.
+        assert_eq!(execute(&dir), Ok(0));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn execute_refuses_a_directory_that_is_not_an_avd() {
+        let dir = temp_avd("refuse");
+        let plain = dir.with_extension("plain");
+        std::fs::rename(&dir, &plain).unwrap();
+        std::fs::write(plain.join("userdata.img"), b"x").unwrap();
+
+        assert!(execute(&plain).is_err());
+        assert!(plain.join("userdata.img").exists());
+
+        let _ = std::fs::remove_dir_all(&plain);
+    }
+
+    #[test]
+    fn wipe_prepares_executes_and_verifies() {
+        let dir = temp_avd("full");
+        std::fs::write(dir.join("cache.img"), b"x").unwrap();
+
+        assert_eq!(
+            wipe("Pixel_10a", &dir, false),
+            Ok(WipeOutcome {
+                removed: 1,
+                verified: true
+            })
+        );
+
+        // A running emulator blocks before anything is deleted.
+        std::fs::write(dir.join("cache.img"), b"x").unwrap();
+        assert!(wipe("Pixel_10a", &dir, true).is_err());
+        assert!(dir.join("cache.img").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

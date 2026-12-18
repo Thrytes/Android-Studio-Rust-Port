@@ -2449,6 +2449,10 @@ pub struct Studio {
     pub avd_wizard_profiles: Vec<crate::avd::HardwareProfile>,
     pub avd_wizard_profile: usize,
     pub avd_wizard_error: Option<String>,
+    /// Destructive AVD data wipe: target name, typed confirmation, last outcome.
+    pub avd_wipe_name: String,
+    pub avd_wipe_typed: String,
+    pub avd_wipe_outcome: Option<crate::avdwipe::WipeOutcome>,
     /// AVD home directory (injectable so tests never write the real one).
     avd_home: PathBuf,
 }
@@ -2910,6 +2914,9 @@ impl Studio {
             avd_wizard_profiles: Vec::new(),
             avd_wizard_profile: 0,
             avd_wizard_error: None,
+            avd_wipe_name: String::new(),
+            avd_wipe_typed: String::new(),
+            avd_wipe_outcome: None,
             avd_home: avd_home(),
         }
     }
@@ -12970,6 +12977,41 @@ impl Studio {
         Ok(())
     }
 
+    /// Wipe the named AVD's writable data after an explicit confirmation.
+    ///
+    /// Destructive: the typed text must equal the AVD name and the emulator
+    /// must be stopped. Only the AVD's known userdata images and snapshots are
+    /// removed (`config.ini` stays), and the banner reports how many entries
+    /// went away and whether the post-wipe check verified it.
+    pub fn wipe_avd(&mut self) -> Result<(), String> {
+        let avd = self.avd_wipe_name.trim().to_string();
+        if let Err(message) = crate::avdwipe::confirm(&avd, &self.avd_wipe_typed) {
+            self.banner = Some(Banner::Error(message.clone()));
+            return Err(message);
+        }
+        let avd_dir = self.avd_home.join(format!("{avd}.avd"));
+        let running = self.emulator_running(&avd);
+        match crate::avdwipe::wipe(&avd, &avd_dir, running) {
+            Ok(outcome) => {
+                self.banner = Some(Banner::Info(format!(
+                    "{avd}: {} file(s) removed, {}.",
+                    outcome.removed,
+                    if outcome.verified {
+                        "verified"
+                    } else {
+                        "leftovers remain"
+                    }
+                )));
+                self.avd_wipe_outcome = Some(outcome);
+                Ok(())
+            }
+            Err(message) => {
+                self.banner = Some(Banner::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
     // --------------------------------------------------------- scratch files
 
     /// Create a scratch file outside the project and open it.
@@ -18734,6 +18776,59 @@ fun Home() {
         let error = studio.create_avd().unwrap_err();
         assert!(error.contains("no system image"), "{error}");
         assert_eq!(fs::read_dir(&studio.avd_home).unwrap().count(), before);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn avd_wipe_requires_confirmation_and_a_stopped_emulator() {
+        let root = scratch("avd-wipe");
+        let mut studio = studio_for(&root);
+        studio.avd_home = root.join("avd");
+        let avd_dir = studio.avd_home.join("Test_AVD.avd");
+        fs::create_dir_all(avd_dir.join("snapshots")).unwrap();
+        fs::write(avd_dir.join("config.ini"), "AvdId=Test_AVD\n").unwrap();
+        fs::write(avd_dir.join("userdata-qemu.img"), "data").unwrap();
+        fs::write(avd_dir.join("cache.img"), "cache").unwrap();
+        studio.avd_wipe_name = "Test_AVD".to_string();
+
+        // Wrong typed name: refused before anything is deleted.
+        studio.avd_wipe_typed = "Wrong".to_string();
+        let error = studio.wipe_avd().unwrap_err();
+        assert!(error.contains("Type Test_AVD"), "{error}");
+        assert!(avd_dir.join("userdata-qemu.img").exists());
+
+        // A running emulator locks its images: refused.
+        studio.avd_wipe_typed = "Test_AVD".to_string();
+        studio.device_infos.push(crate::devices::DeviceInfo {
+            serial: "emulator-5554".to_string(),
+            kind: crate::devices::DeviceKind::Emulator,
+            state: crate::devices::DeviceState::Online,
+            model: "Pixel Fold".to_string(),
+            android_version: "14".to_string(),
+            api_level: Some(34),
+            avd: Some("Test_AVD".to_string()),
+        });
+        let error = studio.wipe_avd().unwrap_err();
+        assert!(error.contains("Stop the emulator"), "{error}");
+        assert!(avd_dir.join("userdata-qemu.img").exists());
+
+        // Confirmed on a stopped device: writable state goes, config stays.
+        studio.device_infos.clear();
+        studio.wipe_avd().unwrap();
+        let outcome = studio.avd_wipe_outcome.clone().unwrap();
+        assert_eq!(outcome.removed, 3, "two images and the snapshots dir");
+        assert!(outcome.verified);
+        assert!(avd_dir.join("config.ini").exists());
+        assert!(!avd_dir.join("userdata-qemu.img").exists());
+        assert!(!avd_dir.join("snapshots").exists());
+        match &studio.banner {
+            Some(Banner::Info(message)) => {
+                assert!(message.contains("3 file(s) removed"), "{message}");
+                assert!(message.contains("verified"), "{message}");
+            }
+            other => panic!("expected info banner, got {other:?}"),
+        }
 
         let _ = fs::remove_dir_all(&root);
     }
