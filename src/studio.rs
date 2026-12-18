@@ -2718,6 +2718,8 @@ pub struct Studio {
     emulator_processes: Vec<(crate::emulator::EmulatorLaunch, Child)>,
     /// Throttle for boot polling.
     emulator_checked: Option<std::time::Instant>,
+    /// Bounded boot wait running off the UI thread.
+    boot_wait_rx: Option<Receiver<(String, crate::emulator::BootOutcome)>>,
     /// Wireless pairing dialog.
     pub wireless_open: bool,
     pub wireless_host: String,
@@ -3230,6 +3232,7 @@ impl Studio {
             avd_names: Vec::new(),
             emulator_processes: Vec::new(),
             emulator_checked: None,
+            boot_wait_rx: None,
             wireless_open: false,
             wireless_host: String::new(),
             wireless_pair_port: String::new(),
@@ -5615,6 +5618,55 @@ impl Studio {
                 }
             }
         }
+        // One bounded boot wait, off the UI thread, once a serial is known.
+        if self.boot_wait_rx.is_none() {
+            let candidate = self
+                .emulator_processes
+                .iter()
+                .find(|(launch, _)| launch.state == crate::emulator::EmulatorState::Booting)
+                .and_then(|(launch, _)| Some((launch.avd.clone(), launch.serial.clone()?)));
+            if let Some((avd, serial)) = candidate {
+                if let Some(adb) = self.sdk_location.as_ref().and_then(|sdk| sdk.adb.clone()) {
+                    let (tx, rx) = channel();
+                    let wait_serial = serial.clone();
+                    thread::spawn(move || {
+                        let outcome = crate::emulator::wait_for_boot(
+                            &wait_serial,
+                            std::time::Duration::from_secs(180),
+                            std::time::Duration::from_millis(500),
+                            |serial| {
+                                let mut command = Command::new(&adb);
+                                command.args([
+                                    "-s",
+                                    serial,
+                                    "shell",
+                                    "getprop",
+                                    "sys.boot_completed",
+                                ]);
+                                crate::processext::hide_window(&mut command);
+                                let output = command.output().map_err(|error| {
+                                    format!("could not run adb: {error}")
+                                })?;
+                                Ok(String::from_utf8_lossy(&output.stdout).to_string())
+                            },
+                        );
+                        let _ = tx.send((avd, outcome));
+                    });
+                    self.boot_wait_rx = Some(rx);
+                }
+            }
+        }
+        if let Some(rx) = self.boot_wait_rx.as_ref() {
+            match rx.try_recv() {
+                Ok((avd, outcome)) => {
+                    self.boot_wait_rx = None;
+                    self.apply_boot_outcome(&avd, outcome);
+                }
+                Err(TryRecvError::Disconnected) => self.boot_wait_rx = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+
         // Confirm Android finished booting before calling an emulator ready.
         let boot_due = self
             .emulator_checked
@@ -5827,7 +5879,11 @@ impl Studio {
     /// Logcat is opened, never on every frame.
     pub fn refresh_devices(&mut self) {
         self.devices_loaded = true;
-        let listed = crate::adb::locate(None).and_then(|adb| crate::adb::list_devices(&adb));
+        let listed = crate::adb::locate(None).and_then(|adb| {
+            // A dead server is restarted once before the list is trusted.
+            crate::adb::ensure_adb_running(&adb)?;
+            crate::adb::list_devices(&adb)
+        });
         match listed {
             Ok(devices) => {
                 self.device_error = None;
@@ -13822,25 +13878,14 @@ impl Studio {
 
     // ------------------------------------------------------- device manager
 
-    /// Re-read SDK, devices and AVDs for the Device Manager.
-    pub fn refresh_device_manager(&mut self) {
-        self.device_manager_error = None;
-        match crate::sdk::discover(None) {
-            Ok(location) => {
-                self.sdk_location = Some(location);
-                self.sdk_error = None;
-                self.refresh_sdk_install_plan();
-            }
-            Err(message) => {
-                self.sdk_location = None;
-                self.sdk_error = Some(message);
-                self.sdk_install_plan = None;
-                return;
-            }
-        }
-        let sdk = self.sdk_location.clone().unwrap();
-        if let Some(adb) = sdk.adb.clone() {
-            match crate::adb::devices_long(&adb) {
+    /// Refresh device rows through `adb`, restarting a dead server once.
+    ///
+    /// A restart that fails is reported in `device_error`; an empty list
+    /// would otherwise look like "no devices attached" when the real problem
+    /// is a dead adb server.
+    pub fn refresh_devices_from_sdk(&mut self, adb: &Path) {
+        match crate::adb::ensure_adb_running(adb) {
+            Ok(_) => match crate::adb::devices_long(adb) {
                 Ok(output) => {
                     self.device_infos = crate::devices::parse_devices(&output);
                     self.devices = self
@@ -13861,7 +13906,33 @@ impl Studio {
                     self.device_error = None;
                 }
                 Err(message) => self.device_error = Some(message),
+            },
+            Err(message) => {
+                self.device_error = Some(message);
+                self.devices_loaded = false;
             }
+        }
+    }
+
+    /// Re-read SDK, devices and AVDs for the Device Manager.
+    pub fn refresh_device_manager(&mut self) {
+        self.device_manager_error = None;
+        match crate::sdk::discover(None) {
+            Ok(location) => {
+                self.sdk_location = Some(location);
+                self.sdk_error = None;
+                self.refresh_sdk_install_plan();
+            }
+            Err(message) => {
+                self.sdk_location = None;
+                self.sdk_error = Some(message);
+                self.sdk_install_plan = None;
+                return;
+            }
+        }
+        let sdk = self.sdk_location.clone().unwrap();
+        if let Some(adb) = sdk.adb.clone() {
+            self.refresh_devices_from_sdk(&adb);
             // Resolve the AVD behind each emulator serial instead of assuming
             // the first emulator is emulator-5554.
             for index in 0..self.device_infos.len() {
@@ -13997,6 +14068,51 @@ impl Studio {
         launch.apply(crate::emulator::EmulatorEvent::ProcessStarted);
         self.emulator_processes.push((launch, child));
         Ok(())
+    }
+
+    /// Apply one boot outcome to its launch and to the banner.
+    ///
+    /// A timeout or adb error becomes a `Failed` launch with the readable
+    /// `BootOutcome::error()` text, so the state never stays `Booting`.
+    pub fn apply_boot_outcome(&mut self, avd: &str, outcome: crate::emulator::BootOutcome) {
+        match outcome.error() {
+            Some(error) => {
+                self.banner = Some(Banner::Error(error.clone()));
+                if let Some((launch, _)) = self
+                    .emulator_processes
+                    .iter_mut()
+                    .find(|(launch, _)| launch.avd == avd)
+                {
+                    launch.apply(crate::emulator::EmulatorEvent::Error(error));
+                }
+            }
+            None => {
+                if let Some((launch, _)) = self
+                    .emulator_processes
+                    .iter_mut()
+                    .find(|(launch, _)| launch.avd == avd)
+                {
+                    launch.apply(crate::emulator::EmulatorEvent::BootCompleted);
+                }
+            }
+        }
+    }
+
+    /// Wait (bounded) for one emulator to boot with an injected poll.
+    ///
+    /// The poll receives the serial and returns `getprop sys.boot_completed`
+    /// output. The outcome is applied to the launch and banner.
+    pub fn wait_for_emulator_boot_with(
+        &mut self,
+        avd: &str,
+        serial: &str,
+        timeout: std::time::Duration,
+        poll_interval: std::time::Duration,
+        poll: impl FnMut(&str) -> Result<String, String>,
+    ) -> crate::emulator::BootOutcome {
+        let outcome = crate::emulator::wait_for_boot(serial, timeout, poll_interval, poll);
+        self.apply_boot_outcome(avd, outcome.clone());
+        outcome
     }
 
     /// Whether an AVD is running, launched here or already attached.
@@ -22421,6 +22537,72 @@ R100\told/Old.kt\tnew/New.kt
         let (label, detail) = studio.index_readiness();
         assert_eq!(label, "stale");
         assert!(detail.contains("rescan"), "{detail}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refresh_devices_restarts_a_dead_server() {
+        let root = scratch("refresh-devices");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\"kill-server\" >nul\r\nif not errorlevel 1 goto kill\r\necho %* | findstr /C:\"start-server\" >nul\r\nif not errorlevel 1 goto start\r\necho %* | findstr /C:\"devices\" >nul\r\nif errorlevel 1 exit /b 0\r\nif exist \"%~dp0state.flag\" goto list\r\necho cannot connect to daemon\r\nexit /b 0\r\n:list\r\necho List of devices attached\r\necho emulator-5554 device\r\nexit /b 0\r\n:start\r\nif exist \"%~dp0fail.flag\" exit /b 1\r\necho ok > \"%~dp0state.flag\"\r\nexit /b 0\r\n:kill\r\ndel \"%~dp0state.flag\" >nul 2>nul\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.refresh_devices_from_sdk(&adb);
+        assert_eq!(studio.device_error, None);
+        assert!(studio.devices_loaded);
+        assert_eq!(studio.device_infos.len(), 1);
+        assert_eq!(studio.device_infos[0].serial, "emulator-5554");
+
+        // A restart that fails is a readable error, not an empty list.
+        fs::write(root.join("fail.flag"), "").unwrap();
+        fs::remove_file(root.join("state.flag")).unwrap();
+        studio.device_infos.clear();
+        studio.refresh_devices_from_sdk(&adb);
+        assert!(studio
+            .device_error
+            .as_deref()
+            .is_some_and(|message| message.contains("start-server")));
+        assert!(!studio.devices_loaded);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn boot_wait_times_out_with_a_readable_error() {
+        let root = scratch("boot-wait");
+        let mut studio = studio_for(&root);
+        let outcome = studio.wait_for_emulator_boot_with(
+            "Pixel_10a",
+            "emulator-5554",
+            std::time::Duration::from_millis(5),
+            std::time::Duration::from_millis(1),
+            |_| Ok("0".to_string()),
+        );
+        assert!(matches!(
+            outcome,
+            crate::emulator::BootOutcome::TimedOut { .. }
+        ));
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("did not finish booting"), "{message}");
+                assert!(message.contains("emulator-5554"), "{message}");
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
+
+        let booted = studio.wait_for_emulator_boot_with(
+            "Pixel_10a",
+            "emulator-5554",
+            std::time::Duration::from_millis(5),
+            std::time::Duration::from_millis(1),
+            |_| Ok("sys.boot_completed=1".to_string()),
+        );
+        assert!(matches!(booted, crate::emulator::BootOutcome::Booted));
 
         let _ = fs::remove_dir_all(&root);
     }
