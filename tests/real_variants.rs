@@ -21,6 +21,69 @@ fn fixture() -> PathBuf {
         .join("variants-app")
 }
 
+/// Android SDK root from the environment, if one exists.
+fn sdk_root() -> Option<PathBuf> {
+    for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Ok(value) = std::env::var(var) {
+            let path = PathBuf::from(&value);
+            if !value.trim().is_empty() && path.is_dir() {
+                return Some(path);
+            }
+        }
+    }
+    let base = std::env::var("LOCALAPPDATA").ok()?;
+    let path = PathBuf::from(base).join("Android").join("Sdk");
+    path.is_dir().then_some(path)
+}
+
+/// Whether `java` can be started from PATH.
+fn java_available() -> bool {
+    Command::new("java")
+        .arg("-version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+/// Whether the SDK has a build-tools copy of `aapt2`.
+fn aapt2_available(sdk: &Path) -> bool {
+    fs::read_dir(sdk.join("build-tools"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.path().join("aapt2.exe").is_file())
+        })
+        .unwrap_or(false)
+}
+
+/// Fail fast with one readable line when the real-Gradle environment is absent.
+fn require_real_environment(fixture: &Path) {
+    let mut missing: Vec<String> = Vec::new();
+    match sdk_root() {
+        None => {
+            missing.push("Android SDK (ANDROID_HOME or %LOCALAPPDATA%\\Android\\Sdk)".to_string())
+        }
+        Some(sdk) if !aapt2_available(&sdk) => {
+            missing.push("SDK build-tools with aapt2.exe".to_string())
+        }
+        Some(_) => {}
+    }
+    if !java_available() {
+        missing.push("JDK (`java` on PATH)".to_string());
+    }
+    if !fixture.join("gradlew.bat").is_file() {
+        missing.push(format!(
+            "Gradle wrapper ({})",
+            fixture.join("gradlew.bat").display()
+        ));
+    }
+    if !missing.is_empty() {
+        panic!("real_variants requires {}", missing.join("; "));
+    }
+    let sdk = sdk_root().expect("checked above");
+    println!("real_variants environment ready: sdk={}", sdk.display());
+}
+
 fn build(project: &Path, task: &str) {
     use std::os::windows::process::CommandExt;
     let mut command = Command::new("cmd.exe");
@@ -41,8 +104,8 @@ fn build(project: &Path, task: &str) {
 }
 
 fn aapt2() -> PathBuf {
-    let sdk = std::env::var("LOCALAPPDATA").expect("LOCALAPPDATA");
-    let tools = PathBuf::from(sdk).join("Android").join("Sdk").join("build-tools");
+    let sdk = sdk_root().expect("the environment check found an SDK");
+    let tools = sdk.join("build-tools");
     let mut versions: Vec<PathBuf> = fs::read_dir(&tools)
         .expect("build-tools")
         .flatten()
@@ -92,8 +155,9 @@ fn selected(model: &ProjectModel, variant: &Variant, name: &str) -> (String, Str
 }
 
 #[test]
-#[ignore = "needs Android SDK + Gradle cache; run with --ignored"]
+#[ignore = "needs Android SDK (build-tools aapt2) + JDK + warm Gradle cache; run with --ignored"]
 fn packaged_resources_match_the_variant_aware_declarations() {
+    require_real_environment(&fixture());
     let project = fixture();
     let model = sync_project(&project).expect("sync should succeed");
     assert_eq!(model.variants.len(), 4, "free/pro debug/release");

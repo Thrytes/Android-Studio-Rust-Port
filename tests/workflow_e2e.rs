@@ -27,6 +27,7 @@ use rstudio::apk;
 use rstudio::builtartifact;
 use rstudio::deviceops;
 use rstudio::devices;
+use rstudio::findinfiles;
 use rstudio::generictasks::{self, Output, TaskKind};
 use rstudio::multidevice;
 use rstudio::stacktrace;
@@ -696,6 +697,173 @@ fn test_results_directory_uses_gradle_build_layout() {
         "expected <module>/build/test-results, got {}",
         directory.display()
     );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------- workflow 6
+
+#[test]
+fn replace_in_files_applies_only_checked_rows_and_undoes_as_one_step() {
+    let root = scratch("replace-in-files");
+    let edited = root.join("Edited.kt");
+    let written = root.join("Written.kt");
+    fs::write(&edited, "val token = 1\nval token = 2\n").unwrap();
+    fs::write(&written, "val token = 3\n").unwrap();
+
+    let mut studio = studio_for(&root);
+    studio.open_tab(&edited);
+    studio.find_in_files.query = "token".to_string();
+    studio.find_in_files.replace_with = "marker".to_string();
+    studio.find_in_files.case_sensitive = true;
+    // The search results normally come from the worker; the preview only
+    // needs the file entries.
+    studio.find_in_files.results = vec![
+        findinfiles::FileMatches {
+            path: edited.clone(),
+            relative: "Edited.kt".to_string(),
+            matches: Vec::new(),
+        },
+        findinfiles::FileMatches {
+            path: written.clone(),
+            relative: "Written.kt".to_string(),
+            matches: Vec::new(),
+        },
+    ];
+
+    studio.preview_replace_in_files();
+    assert_eq!(studio.find_in_files.replace_preview.len(), 2);
+    // Two changed lines in the open file, one in the other file.
+    assert_eq!(studio.find_in_files_checked, vec![true, true, true]);
+
+    // Uncheck the open file's second row, then apply.
+    studio.find_in_files_checked[1] = false;
+    assert_eq!(studio.apply_checked_replace_in_files(), Ok((2, 2)));
+
+    assert_eq!(studio.doc().unwrap().text, "val marker = 1\nval token = 2\n");
+    assert_eq!(fs::read_to_string(&written).unwrap(), "val marker = 3\n");
+
+    // The open buffer edit is one undo step, not one per replaced row.
+    assert!(studio.undo());
+    assert_eq!(studio.doc().unwrap().text, "val token = 1\nval token = 2\n");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------- workflow 7
+
+#[test]
+fn safe_delete_refuses_usages_and_needs_force_for_unreadable_files() {
+    let root = scratch("safe-delete");
+    let declaring = root.join("Decl.kt");
+    let user = root.join("Use.kt");
+    let orphan = root.join("Orphan.kt");
+    // Every file exists before the project is loaded: the file tree is a
+    // snapshot, so a file written later would not be scanned.
+    fs::write(&declaring, "package demo\n\nclass Widget\n").unwrap();
+    fs::write(&user, "package demo\n\nfun build(): Widget = Widget()\n").unwrap();
+    fs::write(&orphan, "package demo\n\nclass Orphan\n").unwrap();
+    fs::write(root.join("Broken.kt"), [0xFFu8, 0xFE, 0x00, 0x80]).unwrap();
+
+    let mut studio = studio_for(&root);
+    studio.open_tab(&declaring);
+    studio.cursor = (3, 7);
+    studio.safe_delete_at_caret().unwrap();
+
+    assert!(studio.safe_delete_open);
+    assert_eq!(studio.safe_delete_symbol, "Widget");
+    let scan = studio.safe_delete_scan.as_ref().expect("scan result");
+    assert!(!scan.allows_delete(false));
+    assert!(
+        scan.usages.iter().any(|usage| usage.path.ends_with("Use.kt")),
+        "the usage in the other file must be listed: {:?}",
+        scan.usages
+    );
+    // Force never overrides a found usage.
+    assert!(studio.safe_delete_force().is_err());
+    assert!(studio.doc().unwrap().text.contains("class Widget"));
+    studio.dismiss_safe_delete();
+
+    // The unreadable file makes the coverage incomplete even with no usages.
+    studio.open_tab(&orphan);
+    studio.cursor = (3, 7);
+    studio.safe_delete_at_caret().unwrap();
+
+    let scan = studio.safe_delete_scan.as_ref().expect("scan result");
+    assert!(scan.usages.is_empty());
+    assert!(!scan.allows_delete(false));
+    assert!(matches!(
+        scan.verdict(),
+        rstudio::safedelete::DeleteVerdict::Uncertain
+    ));
+    // Only coverage was incomplete, so force is allowed and deletes.
+    studio.safe_delete_force().unwrap();
+    assert!(!studio.doc().unwrap().text.contains("class Orphan"));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------- workflow 8
+
+#[test]
+fn change_impact_lists_dependents_module_and_test_then_jumps() {
+    let root = scratch("change-impact");
+    let module = root.join("app");
+    let declaration = module.join("src/main/java/com/example/User.kt");
+    let reference = module.join("src/main/java/com/example/Profile.kt");
+    let test_file = module.join("src/test/java/com/example/UserTest.kt");
+    fs::create_dir_all(declaration.parent().unwrap()).unwrap();
+    fs::create_dir_all(reference.parent().unwrap()).unwrap();
+    fs::create_dir_all(test_file.parent().unwrap()).unwrap();
+    fs::write(module.join("build.gradle.kts"), "plugins {}\n").unwrap();
+    fs::write(
+        &declaration,
+        "package com.example\n\nclass User(val name: String)\n",
+    )
+    .unwrap();
+    fs::write(
+        &reference,
+        "package com.example\n\nfun show(user: User) = user.name\n",
+    )
+    .unwrap();
+    fs::write(
+        &test_file,
+        "package com.example\n\nclass UserTest { fun renders() { User(\"a\") } }\n",
+    )
+    .unwrap();
+
+    let mut studio = studio_for(&root);
+    studio.open_tab(&declaration);
+    // Change Impact reads the document caret, not the cursor field.
+    let text = studio.doc().unwrap().text.clone();
+    let caret = rstudio::studio::offset_of(&text, 3, 7);
+    studio.doc_mut().unwrap().set_caret(caret, caret);
+    studio.open_change_impact();
+
+    assert!(studio.impact_open);
+    let impact = studio.impact.as_ref().expect("impact result");
+    assert_eq!(impact.symbol, "User");
+    let dependent = impact
+        .references
+        .iter()
+        .position(|entry| entry.path.ends_with("Profile.kt"))
+        .expect("the referencing file is a dependent");
+    assert_eq!(impact.references[dependent].kind, "reference");
+    assert!(
+        impact.modules.contains(&"app".to_string()),
+        "affected module missing: {:?}",
+        impact.modules
+    );
+    assert!(
+        impact.tests.iter().any(|path| path.ends_with("UserTest.kt")),
+        "probable test missing: {:?}",
+        impact.tests
+    );
+
+    // Jumping to the dependent opens its file at the referencing line.
+    studio.open_impact_reference(dependent);
+    assert_eq!(studio.doc().unwrap().path, reference);
+    assert_eq!(studio.cursor.0, 3);
 
     let _ = fs::remove_dir_all(&root);
 }

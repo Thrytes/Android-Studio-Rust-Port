@@ -14,6 +14,8 @@ fn main() {
     let mut out = stdout.lock();
     let mut texts: HashMap<String, String> = HashMap::new();
     let mut configuration = Value::Null;
+    // Last `textDocument/rangeFormatting` range, readable back by a test.
+    let mut last_range = Value::Null;
 
     while let Some(message) = read_message(&mut reader) {
         let method = message
@@ -31,7 +33,8 @@ fn main() {
                     "definitionProvider": true,
                     "hoverProvider": true,
                     "referencesProvider": true,
-                    "documentFormattingProvider": true
+                    "documentFormattingProvider": true,
+                    "rangeFormattingProvider": true
                 }}),
             ),
             "initialized" => {}
@@ -39,30 +42,17 @@ fn main() {
                 let text_document = &message["params"]["textDocument"];
                 let uri = text_document["uri"].as_str().unwrap_or("").to_string();
                 let text = text_document["text"].as_str().unwrap_or("").to_string();
-                let line = text
-                    .lines()
-                    .position(|line| line.contains("missing"))
-                    .unwrap_or(0);
-                texts.insert(uri.clone(), text);
-                notify(
-                    &mut out,
-                    "textDocument/publishDiagnostics",
-                    json!({
-                        "uri": uri,
-                        "diagnostics": [{
-                            "range": {"start": {"line": line, "character": 4}, "end": {"line": line, "character": 11}},
-                            "severity": 1,
-                            "source": "fake-lsp",
-                            "message": "unresolved reference: missing"
-                        }]
-                    }),
-                );
+                texts.insert(uri.clone(), text.clone());
+                publish_diagnostics(&mut out, &uri, &text);
             }
             "textDocument/didChange" => {
                 let text_document = &message["params"]["textDocument"];
                 let uri = text_document["uri"].as_str().unwrap_or("").to_string();
                 if let Some(text) = message["params"]["contentChanges"][0]["text"].as_str() {
-                    texts.insert(uri, text.to_string());
+                    texts.insert(uri.clone(), text.to_string());
+                    // Republish after every change: a fixed document clears
+                    // its old diagnostics, like a real server.
+                    publish_diagnostics(&mut out, &uri, text);
                 }
             }
             "textDocument/didClose" => {
@@ -129,6 +119,30 @@ fn main() {
                     ]}),
                 );
             }
+            "textDocument/rangeFormatting" => {
+                let uri = message["params"]["textDocument"]["uri"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                let range = message["params"]["range"].clone();
+                last_range = range.clone();
+                let line = range["start"]["line"].as_u64().unwrap_or(0) as usize;
+                let first_line = texts
+                    .get(&uri)
+                    .and_then(|text| text.lines().nth(line))
+                    .unwrap_or("");
+                let width: usize = first_line.chars().map(char::len_utf16).sum();
+                // One edit: the first line of the requested range, indented.
+                reply(
+                    &mut out,
+                    id,
+                    json!([{
+                        "range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": width}},
+                        "newText": format!("    {first_line}")
+                    }]),
+                );
+            }
+            "rustStudio/lastRangeFormatting" => reply(&mut out, id, last_range.clone()),
             "textDocument/codeAction" => {
                 let uri = message["params"]["textDocument"]["uri"]
                     .as_str()
@@ -218,6 +232,14 @@ fn main() {
             }
             "shutdown" => reply(&mut out, id, Value::Null),
             "exit" => break,
+            // Test hooks: die mid-request, and answer only after a delay so a
+            // client can time out while the reply is still in flight.
+            "rustStudio/crash" => std::process::exit(0),
+            "rustStudio/echoAfter" => {
+                let delay = message["params"]["delayMs"].as_u64().unwrap_or(0);
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                reply(&mut out, id, message["params"]["value"].clone());
+            }
             _ => {
                 if let Some(id) = id {
                     reply(&mut out, Some(id), Value::Null);
@@ -236,6 +258,29 @@ fn notify(out: &mut impl Write, method: &str, params: Value) {
     write_message(
         out,
         &json!({"jsonrpc": "2.0", "method": method, "params": params}),
+    );
+}
+
+/// One diagnostic while the text still has `missing`, none once it is fixed.
+fn publish_diagnostics(out: &mut impl Write, uri: &str, text: &str) {
+    let diagnostics = if text.contains("missing") {
+        let line = text
+            .lines()
+            .position(|line| line.contains("missing"))
+            .unwrap_or(0);
+        json!([{
+            "range": {"start": {"line": line, "character": 4}, "end": {"line": line, "character": 11}},
+            "severity": 1,
+            "source": "fake-lsp",
+            "message": "unresolved reference: missing"
+        }])
+    } else {
+        json!([])
+    };
+    notify(
+        out,
+        "textDocument/publishDiagnostics",
+        json!({"uri": uri, "diagnostics": diagnostics}),
     );
 }
 

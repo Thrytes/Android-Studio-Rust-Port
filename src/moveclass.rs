@@ -73,6 +73,19 @@ pub fn plan(files: &[(String, &str)], type_name: &str, target_package: &str) -> 
     Some(MovePlan { source, target, edits })
 }
 
+/// Every file that declares `type_name`, in input order.
+///
+/// [`plan`] takes the first declaration; a caller that needs a reliable
+/// identity (a move that must not touch an unrelated same-named type) refuses
+/// when this returns more than one path.
+pub fn declaring_files(files: &[(String, &str)], type_name: &str) -> Vec<String> {
+    files
+        .iter()
+        .filter(|(_, text)| declares_type(text, type_name))
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
 /// The moved file's new path: target package as directories, file name kept.
 pub fn moved_path(path: &str, target_package: &str) -> String {
     let name = path
@@ -474,6 +487,23 @@ mod tests {
         // Only the moved file's package line is edited.
         assert_eq!(plan.edits.len(), 1);
         assert_eq!(plan.edits[0].path, "src/main/kotlin/com/a/Foo.kt");
+    }
+
+    #[test]
+    fn declaring_files_reports_every_same_named_type() {
+        let files = [
+            file("src/main/kotlin/com/a/Foo.kt", "package com.a\nclass Foo\n"),
+            file("src/main/kotlin/com/b/Foo.kt", "package com.b\nclass Foo\n"),
+            file("src/main/kotlin/com/a/Bar.kt", "package com.a\nclass Bar\n"),
+        ];
+        assert_eq!(
+            declaring_files(&files, "Foo"),
+            vec![
+                "src/main/kotlin/com/a/Foo.kt".to_string(),
+                "src/main/kotlin/com/b/Foo.kt".to_string()
+            ]
+        );
+        assert!(declaring_files(&files, "Missing").is_empty());
     }
 
     #[test]

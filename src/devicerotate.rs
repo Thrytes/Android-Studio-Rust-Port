@@ -75,6 +75,21 @@ pub fn restore_command(serial: &str) -> String {
     format!("adb -s {serial} shell settings put system accelerometer_rotation 1")
 }
 
+/// adb command that prints the pinned rotation, as [`parse_user_rotation`] reads.
+pub fn query_command(serial: &str) -> String {
+    format!("adb -s {serial} shell settings get system user_rotation")
+}
+
+/// adb command that prints whether the orientation sensor owns rotation.
+pub fn sensor_query_command(serial: &str) -> String {
+    format!("adb -s {serial} shell settings get accelerometer_rotation")
+}
+
+/// adb command that prints display info for [`parse_bounds`].
+pub fn display_query_command(serial: &str) -> String {
+    format!("adb -s {serial} shell dumpsys display")
+}
+
 /// First `init=<w>x<h>` or `cur=<w>x<h>` size in `dumpsys display` output.
 ///
 /// Older releases print only `init=`, newer ones also print `cur=`, and the
@@ -136,6 +151,99 @@ pub fn rotated_bounds(bounds: (u32, u32), rotation: Rotation) -> (u32, u32) {
     match rotation {
         Rotation::Portrait | Rotation::ReversePortrait => bounds,
         Rotation::Landscape | Rotation::ReverseLandscape => (bounds.1, bounds.0),
+    }
+}
+
+/// The orientation stored in `user_rotation`.
+///
+/// `settings get system user_rotation` prints one number; anything else
+/// (empty, `null`, out of range) is `None`.
+pub fn parse_user_rotation(output: &str) -> Option<Rotation> {
+    match output.trim().parse::<u32>().ok()? {
+        0 => Some(Rotation::Portrait),
+        1 => Some(Rotation::Landscape),
+        2 => Some(Rotation::ReversePortrait),
+        3 => Some(Rotation::ReverseLandscape),
+        _ => None,
+    }
+}
+
+/// Whether the guest reports `rotation`, after [`command`] was sent.
+///
+/// `None` when the setting could not be read; `Some(false)` when the guest is
+/// still at another orientation.
+pub fn confirms(rotation: Rotation, user_rotation_output: &str) -> Option<bool> {
+    Some(parse_user_rotation(user_rotation_output)? == rotation)
+}
+
+/// Whether the accelerometer is disabled, as [`command`] requires.
+///
+/// `settings get system accelerometer_rotation` prints `0` when pinned and
+/// `1` when the sensor owns the orientation.
+pub fn sensor_pinned(accelerometer_output: &str) -> Option<bool> {
+    match accelerometer_output.trim() {
+        "0" => Some(true),
+        "1" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether `dumpsys` reports the bounds expected at `rotation`.
+///
+/// `bounds` is the natural (portrait) display size; landscape orientations
+/// swap it, so the guest's own report can be checked against [`rotated_bounds`].
+pub fn bounds_confirm(bounds: (u32, u32), rotation: Rotation, dumpsys: &str) -> Option<bool> {
+    Some(parse_bounds(dumpsys)? == rotated_bounds(bounds, rotation))
+}
+
+/// Guest output after [`command`] ran: the three reads that prove it took.
+#[derive(Debug, Clone, Copy)]
+pub struct GuestReport<'a> {
+    /// `settings get system user_rotation` output.
+    pub user_rotation: &'a str,
+    /// `settings get system accelerometer_rotation` output.
+    pub accelerometer: &'a str,
+    /// `dumpsys display` output.
+    pub dumpsys: &'a str,
+}
+
+/// Check a [`GuestReport`] against the requested `rotation` and the natural
+/// (portrait) `bounds`, so a change that was not accepted is reported instead
+/// of silently keeping the old orientation.
+pub fn applied(report: &GuestReport<'_>, rotation: Rotation, bounds: (u32, u32)) -> Result<(), String> {
+    match sensor_pinned(report.accelerometer) {
+        Some(true) => {}
+        Some(false) => {
+            return Err("The orientation sensor still owns rotation; pin it first.".to_string())
+        }
+        None => return Err("Could not read accelerometer_rotation.".to_string()),
+    }
+    match confirms(rotation, report.user_rotation) {
+        Some(true) => {}
+        Some(false) => {
+            let actual = parse_user_rotation(report.user_rotation)
+                .map(label)
+                .unwrap_or("an unknown rotation");
+            return Err(format!(
+                "The guest is at {actual} instead of {}.",
+                label(rotation)
+            ));
+        }
+        None => return Err("Could not read user_rotation.".to_string()),
+    }
+    match bounds_confirm(bounds, rotation, report.dumpsys) {
+        Some(true) => Ok(()),
+        Some(false) => {
+            let expected = rotated_bounds(bounds, rotation);
+            let shown = parse_bounds(report.dumpsys)
+                .map(|(width, height)| format!("{width}x{height}"))
+                .unwrap_or_else(|| "no size".to_string());
+            Err(format!(
+                "The display reports {shown} instead of {}x{}.",
+                expected.0, expected.1
+            ))
+        }
+        None => Err("Could not read display bounds.".to_string()),
     }
 }
 
@@ -221,5 +329,111 @@ mod tests {
             rotated_bounds((1080, 1920), Rotation::ReverseLandscape),
             (1920, 1080)
         );
+    }
+
+    #[test]
+    fn parse_user_rotation_reads_the_setting() {
+        assert_eq!(parse_user_rotation("0\n"), Some(Rotation::Portrait));
+        assert_eq!(parse_user_rotation(" 3 "), Some(Rotation::ReverseLandscape));
+        assert_eq!(parse_user_rotation("4"), None);
+        assert_eq!(parse_user_rotation("null"), None);
+        assert_eq!(parse_user_rotation(""), None);
+    }
+
+    #[test]
+    fn confirms_compares_the_requested_orientation() {
+        assert_eq!(confirms(Rotation::Landscape, "1"), Some(true));
+        assert_eq!(confirms(Rotation::Portrait, "1"), Some(false));
+        assert_eq!(confirms(Rotation::Landscape, "garbage"), None);
+    }
+
+    #[test]
+    fn sensor_pinned_reads_the_accelerometer_setting() {
+        assert_eq!(sensor_pinned("0"), Some(true));
+        assert_eq!(sensor_pinned("1"), Some(false));
+        assert_eq!(sensor_pinned("null"), None);
+    }
+
+    #[test]
+    fn bounds_confirm_matches_the_rotated_size() {
+        let portrait = "init=1080x1920 420dpi";
+        assert_eq!(
+            bounds_confirm((1080, 1920), Rotation::Portrait, portrait),
+            Some(true)
+        );
+        assert_eq!(
+            bounds_confirm((1080, 1920), Rotation::Landscape, portrait),
+            Some(false)
+        );
+        let landscape = "init=1920x1080 420dpi";
+        assert_eq!(
+            bounds_confirm((1080, 1920), Rotation::Landscape, landscape),
+            Some(true)
+        );
+        assert_eq!(
+            bounds_confirm((1080, 1920), Rotation::Landscape, "no display"),
+            None
+        );
+    }
+
+    #[test]
+    fn query_commands_read_back_the_three_settings() {
+        assert_eq!(
+            query_command("emulator-5554"),
+            "adb -s emulator-5554 shell settings get system user_rotation"
+        );
+        assert_eq!(
+            sensor_query_command("emulator-5554"),
+            "adb -s emulator-5554 shell settings get accelerometer_rotation"
+        );
+        assert_eq!(
+            display_query_command("emulator-5554"),
+            "adb -s emulator-5554 shell dumpsys display"
+        );
+    }
+
+    #[test]
+    fn applied_accepts_a_confirmed_rotation() {
+        let report = GuestReport {
+            user_rotation: "1\n",
+            accelerometer: "0\n",
+            dumpsys: "init=1920x1080 420dpi",
+        };
+        assert_eq!(applied(&report, Rotation::Landscape, (1080, 1920)), Ok(()));
+    }
+
+    #[test]
+    fn applied_reports_each_unconfirmed_part() {
+        let still_portrait = GuestReport {
+            user_rotation: "0",
+            accelerometer: "0",
+            dumpsys: "init=1080x1920",
+        };
+        let error = applied(&still_portrait, Rotation::Landscape, (1080, 1920)).unwrap_err();
+        assert!(error.contains("Portrait"), "{error}");
+
+        let sensor_on = GuestReport {
+            user_rotation: "1",
+            accelerometer: "1",
+            dumpsys: "init=1920x1080",
+        };
+        let error = applied(&sensor_on, Rotation::Landscape, (1080, 1920)).unwrap_err();
+        assert!(error.contains("sensor"), "{error}");
+
+        let wrong_bounds = GuestReport {
+            user_rotation: "1",
+            accelerometer: "0",
+            dumpsys: "init=1080x1920",
+        };
+        let error = applied(&wrong_bounds, Rotation::Landscape, (1080, 1920)).unwrap_err();
+        assert!(error.contains("1080x1920"), "{error}");
+        assert!(error.contains("1920x1080"), "{error}");
+
+        let unreadable = GuestReport {
+            user_rotation: "null",
+            accelerometer: "null",
+            dumpsys: "",
+        };
+        assert!(applied(&unreadable, Rotation::Portrait, (1080, 1920)).is_err());
     }
 }

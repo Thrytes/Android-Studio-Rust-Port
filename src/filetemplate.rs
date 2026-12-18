@@ -74,6 +74,60 @@ pub fn file_path(package: &str, name: &str, source_root: &str) -> String {
     }
 }
 
+/// The template called `name` from a library, ignoring ASCII case.
+pub fn find<'a>(templates: &'a [Template], name: &str) -> Option<&'a Template> {
+    templates
+        .iter()
+        .find(|template| template.name.eq_ignore_ascii_case(name.trim()))
+}
+
+/// Fields the template editor should prompt for.
+///
+/// `${PACKAGE}` and `${NAME}` come from the target location and file name, so
+/// the dialog only asks for the rest, in template order.
+pub fn prompted_fields(template: &Template) -> Vec<String> {
+    template
+        .fields
+        .iter()
+        .filter(|field| !matches!(field.as_str(), "PACKAGE" | "NAME"))
+        .cloned()
+        .collect()
+}
+
+/// A file produced from a custom template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedFile {
+    /// `<source root>/<package path>/<Name>.kt`.
+    pub path: String,
+    pub content: String,
+}
+
+/// Render a custom template into a Kotlin file for `package` and `name`.
+///
+/// `${PACKAGE}` and `${NAME}` are filled automatically when the caller did not
+/// supply them, user values win on conflicts, and `with_package` guarantees a
+/// package declaration even when the template has none. A field the template
+/// declares but nobody supplies is an error from [`render`].
+pub fn generate(
+    template: &Template,
+    package: &str,
+    name: &str,
+    values: &[(String, String)],
+    source_root: &str,
+) -> Result<GeneratedFile, String> {
+    let mut resolved = values.to_vec();
+    for (key, value) in [("PACKAGE", package), ("NAME", name)] {
+        if !resolved.iter().any(|(existing, _)| existing == key) {
+            resolved.push((key.to_string(), value.to_string()));
+        }
+    }
+    let content = render(template, &resolved)?;
+    Ok(GeneratedFile {
+        path: file_path(package, name, source_root),
+        content: with_package(&content, package),
+    })
+}
+
 /// Check that a template name is a PascalCase identifier (for example `Activity`).
 pub fn validate_name(name: &str) -> Result<(), String> {
     let first = match name.chars().next() {
@@ -300,6 +354,59 @@ mod tests {
             "src/main/kotlin/com/example/app/MainActivity.kt"
         );
         assert_eq!(file_path("", "MainActivity", "src/"), "src/MainActivity.kt");
+    }
+
+    #[test]
+    fn finds_a_template_by_name_ignoring_case() {
+        let library = vec![parse("# name = Activity\nA"), parse("# name = Fragment\nF")];
+        assert_eq!(
+            find(&library, "fragment").map(|template| template.text.as_str()),
+            Some("F")
+        );
+        assert!(find(&library, "missing").is_none());
+    }
+
+    #[test]
+    fn prompted_fields_skip_context_values() {
+        let template = parse("package ${PACKAGE}\nclass ${NAME} { ${BODY} ${TITLE} }");
+        assert_eq!(prompted_fields(&template), vec!["BODY", "TITLE"]);
+    }
+
+    #[test]
+    fn custom_template_generates_a_kotlin_file_with_package() {
+        let template =
+            parse("# name = Screen\npackage ${PACKAGE}\n\nclass ${NAME} {\n    // ${TITLE}\n}\n");
+        let generated = generate(
+            &template,
+            "com.example.ui",
+            "HomeScreen",
+            &[("TITLE".to_string(), "Home".to_string())],
+            "app/src/main/kotlin",
+        )
+        .unwrap();
+
+        assert_eq!(
+            generated.path,
+            "app/src/main/kotlin/com/example/ui/HomeScreen.kt"
+        );
+        assert!(generated.content.contains("class HomeScreen"));
+        assert!(generated.content.contains("// Home"));
+        // The template already declares the package; it is not duplicated.
+        assert_eq!(
+            generated.content.matches("package com.example.ui").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn generate_adds_a_missing_package_and_reports_missing_fields() {
+        let template = parse("class ${NAME}");
+        let generated = generate(&template, "com.example", "Main", &[], "src").unwrap();
+        assert_eq!(generated.content, "package com.example\n\nclass Main");
+
+        let needing_body = parse("class ${NAME} { ${BODY} }");
+        let error = generate(&needing_body, "com.example", "Main", &[], "src").unwrap_err();
+        assert!(error.contains("BODY"), "{error}");
     }
 
     #[test]

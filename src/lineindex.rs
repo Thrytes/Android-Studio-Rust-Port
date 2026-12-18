@@ -213,4 +213,44 @@ mod tests {
             assert_eq!(index.line_of(start), (line, 1), "line {line}");
         }
     }
+
+    /// POS: freeze the offset <-> line/column conversion on mixed scripts,
+    /// a tab, CRLF line endings and a combining mark. Columns are chars, not
+    /// bytes and not visible width: a tab and a combining acute each occupy
+    /// one column here; visual alignment belongs to the renderer.
+    #[test]
+    fn mixed_script_crlf_tab_and_combining_mark_round_trip() {
+        // Tamil (3-byte chars), an emoji outside the BMP, "e" + combining
+        // acute, a tab, and CRLF terminators.
+        let text = "fun f() {\r\n\tval t = \"தமிழ்\"\r\n\tval e = \"e\u{301}😀\"\r\n}\r\n";
+        let index = LineIndex::new(text);
+        let char_count = text.chars().count();
+        // Offsets inside the text round-trip exactly. The one-past-the-end
+        // offset is deliberately excluded: with a trailing newline it clamps
+        // to the last line's terminator (see the module header), so it maps
+        // back to `char_count - 1` by design.
+        for offset in 0..char_count {
+            let (line, column) = index.line_of(offset);
+            assert_eq!(
+                index.offset(line, column),
+                Some(offset),
+                "offset {offset} must round-trip through {line}:{column}"
+            );
+        }
+        assert_eq!(index.line_of(char_count), (4, 3));
+        assert_eq!(index.offset(4, 3), Some(char_count - 1));
+        // Line starts are still char offsets: line 2 begins after the CRLF,
+        // and the tab counts as one char.
+        assert_eq!(index.line_start(2), Some(11));
+        assert_eq!(index.line_of(11), (2, 1));
+        // The combining mark and the emoji are separate char columns even
+        // though they render narrower/wider than one cell.
+        let line3: Vec<char> = text.lines().nth(2).unwrap().chars().collect();
+        let mark = line3.iter().position(|&c| c == '\u{301}').unwrap();
+        let line3_start = index.line_start(3).unwrap();
+        assert_eq!(index.offset(3, mark + 1), Some(line3_start + mark));
+        // A CR is a normal column of its line, never a line of its own.
+        assert_eq!(index.line_of(10), (1, 11));
+        assert_eq!(index.line_count(), 4);
+    }
 }

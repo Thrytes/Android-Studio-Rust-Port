@@ -50,14 +50,24 @@ while ($argumentIndex -lt $args.Count) {
         }
         '^(--tier|-tier)$' {
             $argumentIndex++
-            if ($argumentIndex -ge $args.Count) { throw "--tier requires a value." }
-            $Tier = [int]$args[$argumentIndex]
+            if ($argumentIndex -ge $args.Count) {
+                Write-Host "Usage error: --tier requires a value. Usage: run.ps1 [--tier N] [--dry-run]" -ForegroundColor Red
+                exit 2
+            }
+            $value = [string]$args[$argumentIndex]
+            $parsedTier = 0
+            if (-not [int]::TryParse($value, [ref]$parsedTier)) {
+                Write-Host "Usage error: --tier expects a number, got '$value'. Usage: run.ps1 [--tier N] [--dry-run]" -ForegroundColor Red
+                exit 2
+            }
+            $Tier = $parsedTier
         }
         '^--tier=(\d+)$' {
             $Tier = [int]$Matches[1]
         }
         default {
-            throw "Unknown argument '$argument'. Usage: run.ps1 [--tier N] [--dry-run]"
+            Write-Host "Usage error: unknown argument '$argument'. Usage: run.ps1 [--tier N] [--dry-run]" -ForegroundColor Red
+            exit 2
         }
     }
     $argumentIndex++

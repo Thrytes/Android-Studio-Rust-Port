@@ -485,4 +485,39 @@ mod tests {
         assert_eq!(real[0].suffix, "class");
         assert_eq!(real[0].path, "X.kt");
     }
+
+    #[test]
+    fn resolves_the_last_of_two_thousand_five_classes() {
+        let files: Vec<(String, String)> = (0..2005)
+            .map(|number| {
+                (
+                    format!("module{}/src/Item{number}.kt", number % 7),
+                    format!("package p\n\nclass Item{number}\n"),
+                )
+            })
+            .collect();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let index = ProjectIndex::build(&borrowed);
+        assert_eq!(index.len(), 2005, "no class may be dropped");
+        let hits = index.query("Item2004");
+        assert_eq!(hits.len(), 1, "the last class must be findable");
+        assert_eq!(hits[0].name, "Item2004");
+        assert!(hits[0].path.ends_with("Item2004.kt"));
+    }
+
+    #[test]
+    fn a_large_file_is_scanned_to_its_end() {
+        // Well past half a megabyte of comments, then the only declaration.
+        let mut text = String::from("package big\n\n");
+        while text.len() < 1024 * 1024 {
+            text.push_str("// padding padding padding padding padding\n");
+        }
+        text.push_str("class LateInLargeFile\n");
+        let files = vec![("Big.kt".to_string(), text.as_str())];
+        let index = ProjectIndex::build(&files);
+        assert_eq!(index.query("LateInLargeFile").len(), 1);
+    }
 }

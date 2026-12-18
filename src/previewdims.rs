@@ -60,15 +60,15 @@ pub fn parse_spec(spec: &str) -> Option<(u32, u32)> {
 
 /// The final preview bounds in dp.
 ///
-/// Precedence mirrors the Android preview tooling: a complete device spec
-/// wins outright, then `widthDp`/`heightDp` override the profile one dimension
-/// at a time, and the profile fills whatever is left.
+/// Precedence mirrors the Android preview tooling: the device spec (or the
+/// profile) supplies the base size, then `widthDp`/`heightDp` override it one
+/// dimension at a time. Explicit dp values are applied last, so pinning a size
+/// works even when a device is also named.
 pub fn of(params: &[(String, String)], profile: (u32, u32)) -> (u32, u32) {
-    if let Some(size) = param(params, "device").and_then(parse_spec) {
-        return size;
-    }
+    let (mut width, mut height) = param(params, "device")
+        .and_then(parse_spec)
+        .unwrap_or(profile);
 
-    let (mut width, mut height) = profile;
     if let Some(dp) = param(params, "widthDp").and_then(parse_dp) {
         width = dp;
     }
@@ -194,11 +194,41 @@ mod tests {
     }
 
     #[test]
-    fn of_prefers_device_spec() {
+    fn of_applies_explicit_dp_over_the_device_spec() {
         let params = params(&[
             ("device", "spec:width=411dp,height=891dp"),
             ("widthDp", "320"),
             ("heightDp", "480"),
+        ]);
+        assert_eq!(of(&params, (360, 640)), (320, 480));
+    }
+
+    #[test]
+    fn of_uses_the_device_spec_without_explicit_dp() {
+        let params = params(&[("device", "spec:width=411dp,height=891dp")]);
+        assert_eq!(of(&params, (360, 640)), (411, 891));
+    }
+
+    #[test]
+    fn of_overrides_one_dimension_at_a_time() {
+        let pinned_width = params(&[
+            ("device", "spec:width=411dp,height=891dp"),
+            ("widthDp", "320"),
+        ]);
+        assert_eq!(of(&pinned_width, (360, 640)), (320, 891));
+
+        let pinned_height = params(&[
+            ("device", "spec:width=411dp,height=891dp"),
+            ("heightDp", "480"),
+        ]);
+        assert_eq!(of(&pinned_height, (360, 640)), (411, 480));
+    }
+
+    #[test]
+    fn of_ignores_an_invalid_explicit_dp() {
+        let params = params(&[
+            ("device", "spec:width=411dp,height=891dp"),
+            ("widthDp", "abc"),
         ]);
         assert_eq!(of(&params, (360, 640)), (411, 891));
     }

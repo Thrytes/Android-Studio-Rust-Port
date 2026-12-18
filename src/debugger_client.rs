@@ -46,6 +46,14 @@ const MODIFIER_LOCATION_ONLY: u8 = 7;
 const EVENT_REQUEST_SET: (u8, u8) = (15, 1);
 /// `EventRequest.Clear` (command set 15, command 2).
 const EVENT_REQUEST_CLEAR: (u8, u8) = (15, 2);
+/// `VirtualMachine.ClassesBySignature` (command set 1, command 2).
+const VM_CLASSES_BY_SIGNATURE: (u8, u8) = (1, 2);
+/// `ReferenceType.Methods` (command set 2, command 1).
+const REFERENCE_TYPE_METHODS: (u8, u8) = (2, 1);
+/// `ReferenceType.SourceFile` (command set 2, command 7).
+const REFERENCE_TYPE_SOURCE_FILE: (u8, u8) = (2, 7);
+/// `Method.LineTable` (command set 6, command 2).
+const METHOD_LINE_TABLE: (u8, u8) = (6, 2);
 /// `StackFrame.Evaluate` (command set 16, command 1).
 const STACK_FRAME_EVALUATE: (u8, u8) = (16, 1);
 
@@ -76,6 +84,15 @@ pub struct Location {
     pub method_id: u64,
     /// Bytecode index inside the method.
     pub index: u64,
+}
+
+/// One method declared by a runtime class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MethodInfo {
+    pub id: u64,
+    pub name: String,
+    /// JNI signature, e.g. `(Landroid/os/Bundle;)V`.
+    pub signature: String,
 }
 
 /// One decoded event from a composite event packet.
@@ -260,6 +277,125 @@ impl<T: Transport> DebuggerClient<T> {
         self.execute(STACK_FRAME_EVALUATE.0, STACK_FRAME_EVALUATE.1, &data)
     }
 
+    /// Runtime class ids whose JNI signature is `signature`.
+    ///
+    /// `signature` is the descriptor form, e.g. `Lcom/example/Main;`. Several
+    /// ids can come back when the class was loaded by more than one loader.
+    pub fn classes_by_signature(
+        &mut self,
+        signature: &str,
+        id_size: usize,
+    ) -> Result<Vec<u64>, String> {
+        let mut writer = Writer::new();
+        writer.string(signature);
+        let reply = self.execute(
+            VM_CLASSES_BY_SIGNATURE.0,
+            VM_CLASSES_BY_SIGNATURE.1,
+            &writer.into_bytes(),
+        )?;
+        let mut reader = Reader::new(&reply);
+        let count = reader
+            .u4()
+            .map_err(|_| "ClassesBySignature reply is missing its count".to_string())?;
+        let mut classes = Vec::new();
+        for _ in 0..count {
+            reader
+                .u1()
+                .map_err(|_| "ClassesBySignature reply is truncated".to_string())?;
+            classes.push(
+                reader
+                    .id(id_size)
+                    .map_err(|_| "ClassesBySignature reply is truncated".to_string())?,
+            );
+            reader
+                .u4()
+                .map_err(|_| "ClassesBySignature reply is truncated".to_string())?;
+        }
+        Ok(classes)
+    }
+
+    /// Methods declared by the runtime class `class_id`.
+    pub fn methods(&mut self, class_id: u64, id_size: usize) -> Result<Vec<MethodInfo>, String> {
+        let mut writer = Writer::new();
+        writer.id(class_id, id_size);
+        let reply = self.execute(
+            REFERENCE_TYPE_METHODS.0,
+            REFERENCE_TYPE_METHODS.1,
+            &writer.into_bytes(),
+        )?;
+        let mut reader = Reader::new(&reply);
+        let count = reader
+            .u4()
+            .map_err(|_| "Methods reply is missing its count".to_string())?;
+        let mut methods = Vec::new();
+        for _ in 0..count {
+            let truncated = || "Methods reply is truncated".to_string();
+            let id = reader.id(id_size).map_err(|_| truncated())?;
+            let name = reader.string().map_err(|_| truncated())?;
+            let signature = reader.string().map_err(|_| truncated())?;
+            reader.u4().map_err(|_| truncated())?;
+            methods.push(MethodInfo {
+                id,
+                name,
+                signature,
+            });
+        }
+        Ok(methods)
+    }
+
+    /// `(code index, source line)` pairs of one method, in VM order.
+    pub fn line_table(
+        &mut self,
+        class_id: u64,
+        method_id: u64,
+        id_size: usize,
+    ) -> Result<Vec<(u64, u32)>, String> {
+        let mut writer = Writer::new();
+        writer.id(class_id, id_size).id(method_id, id_size);
+        let reply = self.execute(
+            METHOD_LINE_TABLE.0,
+            METHOD_LINE_TABLE.1,
+            &writer.into_bytes(),
+        )?;
+        let mut reader = Reader::new(&reply);
+        let truncated = || "LineTable reply is truncated".to_string();
+        reader.u8().map_err(|_| truncated())?;
+        reader.u8().map_err(|_| truncated())?;
+        let count = reader.u4().map_err(|_| truncated())?;
+        let mut table = Vec::new();
+        for _ in 0..count {
+            let index = reader.u8().map_err(|_| truncated())?;
+            let line = reader.u4().map_err(|_| truncated())?;
+            table.push((index, line));
+        }
+        Ok(table)
+    }
+
+    /// Name of the source file that declared the runtime class `class_id`.
+    pub fn source_file(&mut self, class_id: u64, id_size: usize) -> Result<String, String> {
+        let mut writer = Writer::new();
+        writer.id(class_id, id_size);
+        let reply = self.execute(
+            REFERENCE_TYPE_SOURCE_FILE.0,
+            REFERENCE_TYPE_SOURCE_FILE.1,
+            &writer.into_bytes(),
+        )?;
+        let mut reader = Reader::new(&reply);
+        reader
+            .string()
+            .map_err(|_| "SourceFile reply is missing its name".to_string())
+    }
+
+    /// Source line of a runtime location, through the method's line table.
+    pub fn source_line(
+        &mut self,
+        location: &Location,
+        id_size: usize,
+    ) -> Result<Option<u32>, String> {
+        let table = self.line_table(location.class_id, location.method_id, id_size)?;
+        Ok(line_for_index(&table, location.index))
+    }
+
     /// Read exactly `count` bytes, pulling from the transport as needed.
     fn take(&mut self, count: usize) -> Result<Vec<u8>, String> {
         while self.incoming.len() < count {
@@ -318,6 +454,36 @@ pub fn evaluate_payload(
         .id(thread_id, id_size)
         .string(expression);
     writer.into_bytes()
+}
+
+/// Source line for a bytecode index: the closest line-table entry at or
+/// before it.
+///
+/// The VM's line table maps a code index to the line that starts there, so an
+/// index inside a statement belongs to the last entry not after it.
+pub fn line_for_index(table: &[(u64, u32)], index: u64) -> Option<u32> {
+    table
+        .iter()
+        .filter(|(code_index, _)| *code_index <= index)
+        .max_by_key(|(code_index, _)| *code_index)
+        .map(|(_, line)| *line)
+}
+
+/// Project-relative path of a runtime class's source file.
+///
+/// `signature` is the JNI descriptor (`Lcom/example/Main$Inner;`) and
+/// `source_file` the name the class reports (`Main.kt`). The package comes
+/// from the signature; nested classes share their outer file. `None` when the
+/// signature is not a class descriptor or the file name is empty.
+pub fn source_path(class_signature: &str, source_file: &str) -> Option<String> {
+    let inner = class_signature.strip_prefix('L')?.strip_suffix(';')?;
+    if source_file.is_empty() {
+        return None;
+    }
+    match inner.rsplit_once('/') {
+        Some((package, _)) => Some(format!("{package}/{source_file}")),
+        None => Some(source_file.to_string()),
+    }
 }
 
 /// Frame one command packet. The length field counts the whole packet.
@@ -816,5 +982,93 @@ mod tests {
         let payload = composite(&[event_entry(EVENT_VM_DEATH, 0, &[])]);
         let mut client = DebuggerClient::new(FakeTransport::new(&[event(0, 64, 100, &payload)]));
         assert_eq!(client.next_debug_event(4).expect("event"), DebugEvent::VmDeath);
+    }
+
+    #[test]
+    fn classes_by_signature_reads_runtime_ids() {
+        let mut data = Writer::new();
+        data.u4(2).u1(1).id(0x11, 4).u4(7).u1(1).id(0x22, 4).u4(7);
+        let mut client =
+            DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &data.into_bytes())]));
+        assert_eq!(
+            client
+                .classes_by_signature("Lcom/example/Main;", 4)
+                .unwrap(),
+            vec![0x11, 0x22]
+        );
+        let sent = &client.transport.sent;
+        assert_eq!((sent[9], sent[10]), (1, 2));
+    }
+
+    #[test]
+    fn methods_parse_id_name_and_signature() {
+        let mut data = Writer::new();
+        data.u4(1)
+            .id(0x0102_0304, 4)
+            .string("onCreate")
+            .string("(Landroid/os/Bundle;)V")
+            .u4(0x1);
+        let mut client =
+            DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &data.into_bytes())]));
+        assert_eq!(
+            client.methods(0xAA, 4).unwrap(),
+            vec![MethodInfo {
+                id: 0x0102_0304,
+                name: "onCreate".to_string(),
+                signature: "(Landroid/os/Bundle;)V".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn line_table_maps_runtime_locations_to_source_lines() {
+        let mut data = Writer::new();
+        data.u8(0)
+            .u8(40)
+            .u4(3)
+            .u8(0)
+            .u4(10)
+            .u8(12)
+            .u4(11)
+            .u8(30)
+            .u4(12);
+        let mut client =
+            DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &data.into_bytes())]));
+        let table = client.line_table(0xAA, 0xBB, 4).unwrap();
+        assert_eq!(table, vec![(0, 10), (12, 11), (30, 12)]);
+        assert_eq!(line_for_index(&table, 0), Some(10));
+        assert_eq!(line_for_index(&table, 20), Some(11));
+        assert_eq!(line_for_index(&table, 99), Some(12));
+        assert_eq!(line_for_index(&[], 0), None);
+    }
+
+    #[test]
+    fn source_file_is_a_jdwp_string() {
+        let mut data = Writer::new();
+        data.string("Main.kt");
+        let mut client =
+            DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &data.into_bytes())]));
+        assert_eq!(client.source_file(0xAA, 4).unwrap(), "Main.kt");
+    }
+
+    #[test]
+    fn source_path_joins_the_package_and_file() {
+        assert_eq!(
+            source_path("Lcom/example/Main;", "Main.kt"),
+            Some("com/example/Main.kt".to_string())
+        );
+        assert_eq!(
+            source_path("Lcom/example/Main$Inner;", "Main.kt"),
+            Some("com/example/Main.kt".to_string())
+        );
+        assert_eq!(source_path("LTop;", "Top.kt"), Some("Top.kt".to_string()));
+        assert_eq!(source_path("not-a-signature", "X.kt"), None);
+        assert_eq!(source_path("Lcom/example/Main;", ""), None);
+    }
+
+    #[test]
+    fn truncated_reference_replies_are_errors() {
+        let mut client = DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &[0, 0])]));
+        assert!(client.methods(0xAA, 4).is_err());
     }
 }

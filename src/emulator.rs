@@ -211,6 +211,92 @@ fn bracket_pair(line: &str) -> Option<(&str, &str)> {
     Some((key, value))
 }
 
+/// Result of a bounded wait for an emulator to finish booting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootOutcome {
+    /// `sys.boot_completed=1` was observed.
+    Booted,
+    /// The deadline passed while the device still reported an unfinished boot.
+    TimedOut {
+        serial: String,
+        timeout: std::time::Duration,
+    },
+    /// The poll itself failed; retrying would not help.
+    AdbError { serial: String, message: String },
+}
+
+impl BootOutcome {
+    /// True only when the device finished booting.
+    pub fn booted(&self) -> bool {
+        matches!(self, Self::Booted)
+    }
+
+    /// Human-readable error naming the serial and, for a timeout, the limit.
+    pub fn error(&self) -> Option<String> {
+        match self {
+            Self::Booted => None,
+            Self::TimedOut { serial, timeout } => Some(format!(
+                "emulator {serial} did not finish booting within {} ms",
+                timeout.as_millis()
+            )),
+            Self::AdbError { serial, message } => Some(format!(
+                "adb failed for {serial} while waiting for boot: {message}"
+            )),
+        }
+    }
+}
+
+/// Poll for boot completion, sleeping `poll_interval` between attempts.
+///
+/// `poll` returns the `getprop sys.boot_completed` output for the serial. The
+/// wait ends on the first booted result, an adb error, or when the logical
+/// elapsed time reaches `timeout`; a zero interval is treated as 1 ms so the
+/// loop is always bounded. This wrapper sleeps for real.
+pub fn wait_for_boot(
+    serial: &str,
+    timeout: std::time::Duration,
+    poll_interval: std::time::Duration,
+    poll: impl FnMut(&str) -> Result<String, String>,
+) -> BootOutcome {
+    wait_for_boot_with(serial, timeout, poll_interval, poll, std::thread::sleep)
+}
+
+/// [`wait_for_boot`] with an injected sleep, so tests stay instant.
+pub fn wait_for_boot_with(
+    serial: &str,
+    timeout: std::time::Duration,
+    poll_interval: std::time::Duration,
+    mut poll: impl FnMut(&str) -> Result<String, String>,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> BootOutcome {
+    let interval = if poll_interval.is_zero() {
+        std::time::Duration::from_millis(1)
+    } else {
+        poll_interval
+    };
+    let mut elapsed = std::time::Duration::ZERO;
+    loop {
+        match poll(serial) {
+            Ok(output) if boot_completed(&output) => return BootOutcome::Booted,
+            Ok(_) => {}
+            Err(message) => {
+                return BootOutcome::AdbError {
+                    serial: serial.to_string(),
+                    message,
+                }
+            }
+        }
+        elapsed = elapsed.saturating_add(interval);
+        if elapsed >= timeout {
+            return BootOutcome::TimedOut {
+                serial: serial.to_string(),
+                timeout,
+            };
+        }
+        sleep(interval);
+    }
+}
+
 /// Command-line arguments for `emulator.exe`.
 ///
 /// A cold boot ignores the saved snapshot so the AVD starts from a known disk
@@ -423,5 +509,98 @@ mod tests {
         assert!(!boot_completed("device\n"));
         assert!(!boot_completed("1\n"));
         assert!(!boot_completed(""));
+    }
+
+    #[test]
+    fn wait_for_boot_returns_when_the_property_is_set() {
+        let mut polls = 0;
+        let mut sleeps = 0;
+        let outcome = wait_for_boot_with(
+            "emulator-5554",
+            std::time::Duration::from_millis(100),
+            std::time::Duration::from_millis(10),
+            |_| {
+                polls += 1;
+                Ok("sys.boot_completed=1".to_string())
+            },
+            |_| sleeps += 1,
+        );
+        assert_eq!(outcome, BootOutcome::Booted);
+        assert!(outcome.booted());
+        assert_eq!(outcome.error(), None);
+        assert_eq!((polls, sleeps), (1, 0));
+    }
+
+    #[test]
+    fn wait_for_boot_times_out_with_serial_and_timeout() {
+        let mut polls = 0;
+        let mut sleeps = 0;
+        let outcome = wait_for_boot_with(
+            "emulator-5556",
+            std::time::Duration::from_millis(3),
+            std::time::Duration::from_millis(1),
+            |_| {
+                polls += 1;
+                Ok("sys.boot_completed=0".to_string())
+            },
+            |_| sleeps += 1,
+        );
+        assert_eq!(
+            outcome,
+            BootOutcome::TimedOut {
+                serial: "emulator-5556".to_string(),
+                timeout: std::time::Duration::from_millis(3),
+            }
+        );
+        assert_eq!((polls, sleeps), (3, 2));
+        let message = outcome.error().unwrap();
+        assert!(message.contains("emulator-5556"), "{message}");
+        assert!(message.contains("3 ms"), "{message}");
+    }
+
+    #[test]
+    fn wait_for_boot_stops_on_an_adb_error() {
+        let mut calls = 0;
+        let mut sleeps = 0;
+        let outcome = wait_for_boot_with(
+            "emulator-5554",
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(5),
+            |_| {
+                calls += 1;
+                if calls == 1 {
+                    Ok("sys.boot_completed=0".to_string())
+                } else {
+                    Err("device offline".to_string())
+                }
+            },
+            |_| sleeps += 1,
+        );
+        assert_eq!(
+            outcome,
+            BootOutcome::AdbError {
+                serial: "emulator-5554".to_string(),
+                message: "device offline".to_string(),
+            }
+        );
+        assert_eq!((calls, sleeps), (2, 1));
+        assert!(outcome.error().unwrap().contains("device offline"));
+    }
+
+    #[test]
+    fn wait_for_boot_zero_interval_and_timeout_are_bounded() {
+        let mut polls = 0;
+        let outcome = wait_for_boot_with(
+            "serial",
+            std::time::Duration::ZERO,
+            std::time::Duration::ZERO,
+            |_| {
+                polls += 1;
+                Ok(String::new())
+            },
+            |_| {},
+        );
+        assert!(matches!(outcome, BootOutcome::TimedOut { .. }));
+        assert_eq!(polls, 1);
     }
 }

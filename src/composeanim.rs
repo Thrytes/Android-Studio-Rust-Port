@@ -9,7 +9,9 @@
 //!
 //! `runtime_frames` and `frame_at_eased` sample the model as a runtime
 //! approximation with the named easing applied; they still do not observe a
-//! running Compose animation.
+//! running Compose animation. `frame_at`, `scrub_frames` and `timeline_at`
+//! drive an interactive scrubber over the same model: a normalised position
+//! maps to a time, a linear and an eased value, and a marked timeline cell.
 
 /// One point on an animation curve.
 pub struct Keyframe {
@@ -104,6 +106,50 @@ pub fn scrub(animation: &Animation, steps: u32) -> Vec<(u64, f32)> {
             (ms, value_at(animation, ms))
         })
         .collect()
+}
+
+/// One scrubbed frame: time, source-curve value and eased value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    /// Time inside the animation, in ms.
+    pub ms: u64,
+    /// Value from the source keyframe curve.
+    pub linear: f32,
+    /// Value after the named easing.
+    pub eased: f32,
+}
+
+/// Frame at a normalised scrub position.
+///
+/// `position` is clamped to `0..=1`; a non-finite position acts like `0`.
+/// The eased value uses the same mapping as [`frame_at_eased`].
+pub fn frame_at(animation: &Animation, position: f32, easing: &str) -> Frame {
+    let position = clamp_position(position);
+    let ms = (position as f64 * animation.duration_ms as f64).round() as u64;
+    Frame {
+        ms,
+        linear: value_at(animation, ms),
+        eased: frame_at_eased(animation, ms, easing),
+    }
+}
+
+/// `steps + 1` frames across the timeline, endpoints included.
+///
+/// `steps == 0` yields the first frame only.
+pub fn scrub_frames(animation: &Animation, steps: u32, easing: &str) -> Vec<Frame> {
+    let divisor = steps.max(1) as f32;
+    (0..=steps)
+        .map(|step| frame_at(animation, step as f32 / divisor, easing))
+        .collect()
+}
+
+/// Clamp a scrub position, treating NaN and infinities as the start.
+fn clamp_position(position: f32) -> f32 {
+    if position.is_finite() {
+        position.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// Easing named by an `animationSpec`, as one of `linear`, `easeIn`,
@@ -223,6 +269,28 @@ pub fn timeline(animation: &Animation, width: usize) -> String {
         bar.push(bucket(value_at(animation, ms)));
     }
     format!("{} {}ms [{}]", animation.name, animation.duration_ms, bar)
+}
+
+/// [`timeline`] with a `^` marker under the scrubbed cell.
+///
+/// `position` is clamped like [`frame_at`]; a zero-width timeline has no
+/// marker, so only the first line is returned.
+pub fn timeline_at(animation: &Animation, width: usize, position: f32) -> String {
+    let line = timeline(animation, width);
+    if width == 0 {
+        return line;
+    }
+    let position = clamp_position(position);
+    let cell = ((width - 1) as f32 * position).round() as usize;
+    let mut marker = String::with_capacity(width);
+    for index in 0..width {
+        marker.push(if index == cell { '^' } else { ' ' });
+    }
+    let bar_start = line
+        .find('[')
+        .map(|index| line[..index].chars().count() + 1)
+        .unwrap_or(0);
+    format!("{line}\n{}{}", " ".repeat(bar_start), marker.trim_end())
 }
 
 /// Ten-level character bucket for a value in `[0, 1]`.
@@ -655,5 +723,66 @@ mod tests {
             .collect();
         let differences = compare_simulated(&animation, &frames);
         assert_eq!(differences.len(), 3);
+    }
+
+    #[test]
+    fn frame_at_clamps_and_applies_easing() {
+        let animation = sample_animation();
+        let mid = frame_at(&animation, 0.5, "easeIn");
+        assert_eq!(mid.ms, 50);
+        assert_eq!(mid.linear, 0.5);
+        assert_eq!(mid.eased, 0.25);
+
+        assert_eq!(frame_at(&animation, -1.0, "linear").ms, 0);
+        let end = frame_at(&animation, 2.0, "linear");
+        assert_eq!(end.ms, 100);
+        assert_eq!(end.eased, 1.0);
+        // A non-finite position acts like the start instead of propagating.
+        assert_eq!(frame_at(&animation, f32::NAN, "linear").ms, 0);
+    }
+
+    #[test]
+    fn frame_at_follows_the_keyframe_curve() {
+        let animations = parse(KEYFRAMES);
+        let frame = frame_at(&animations[0], 0.5, "linear");
+        assert_eq!(frame.ms, 250);
+        assert_eq!(frame.linear, 0.25);
+        assert_eq!(frame.eased, 0.25);
+    }
+
+    #[test]
+    fn scrub_frames_sample_endpoints_and_length() {
+        let frames = scrub_frames(&sample_animation(), 4, "linear");
+        assert_eq!(frames.len(), 5);
+        assert_eq!(frames[0].ms, 0);
+        assert_eq!(frames[2].ms, 50);
+        assert_eq!(frames[4].ms, 100);
+        assert_eq!(frames[4].eased, 1.0);
+        assert_eq!(scrub_frames(&sample_animation(), 0, "linear").len(), 1);
+    }
+
+    #[test]
+    fn timeline_at_marks_the_scrub_cell() {
+        let line = timeline_at(&sample_animation(), 10, 0.0);
+        let mut lines = line.lines();
+        let bar = lines.next().unwrap();
+        let marker = lines.next().unwrap();
+        let bar_start = bar.find('[').unwrap() + 1;
+        assert_eq!(marker.len(), bar_start + 1);
+        assert!(marker.ends_with('^'));
+
+        let line = timeline_at(&sample_animation(), 10, 1.0);
+        let marker = line.lines().nth(1).unwrap();
+        assert_eq!(marker.chars().filter(|c| *c == '^').count(), 1);
+        assert_eq!(marker.chars().count(), bar_start + 10);
+        assert!(marker.ends_with('^'));
+
+        let line = timeline_at(&sample_animation(), 10, f32::NAN);
+        assert_eq!(line.lines().nth(1).unwrap().trim(), "^");
+    }
+
+    #[test]
+    fn timeline_at_without_cells_has_no_marker() {
+        assert_eq!(timeline_at(&sample_animation(), 0, 0.5), "x 100ms []");
     }
 }

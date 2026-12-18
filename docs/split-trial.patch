@@ -1,0 +1,111 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 1a1a1ee..23c2d7a 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2653,9 +2653,14 @@ dependencies = [
+  "openh264",
+  "qrcode",
+  "rfd",
++ "rstudio-text",
+  "serde_json",
+ ]
+ 
++[[package]]
++name = "rstudio-text"
++version = "0.1.0"
++
+ [[package]]
+ name = "rustc-hash"
+ version = "1.1.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index 54658b9..cb74356 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -71,3 +71,10 @@ harness = false
+ name = "soak"
+ path = "benchmarks/soak.rs"
+ harness = false
++
++[dependencies.rstudio-text]
++path = "crates/rstudio-text"
++
++[workspace]
++members = ["crates/rstudio-text"]
++
+diff --git a/crates/rstudio-text/Cargo.toml b/crates/rstudio-text/Cargo.toml
+new file mode 100644
+index 0000000..c77b31d
+--- /dev/null
++++ b/crates/rstudio-text/Cargo.toml
+@@ -0,0 +1,7 @@
++[package]
++name = "rstudio-text"
++version = "0.1.0"
++edition = "2021"
++description = "Text, offset and range utilities shared by Rust Studio."
++license = "MIT OR Apache-2.0"
++publish = false
+diff --git a/crates/rstudio-text/src/lib.rs b/crates/rstudio-text/src/lib.rs
+new file mode 100644
+index 0000000..7b227e5
+--- /dev/null
++++ b/crates/rstudio-text/src/lib.rs
+@@ -0,0 +1,6 @@
++//! Text, offset and range utilities extracted from Rust Studio.
++
++pub mod lineindex;
++pub mod lines;
++pub mod rangeset;
++pub mod utf8boundary;
+diff --git a/src/lineindex.rs b/crates/rstudio-text/src/lineindex.rs
+similarity index 100%
+rename from src/lineindex.rs
+rename to crates/rstudio-text/src/lineindex.rs
+diff --git a/src/lines.rs b/crates/rstudio-text/src/lines.rs
+similarity index 100%
+rename from src/lines.rs
+rename to crates/rstudio-text/src/lines.rs
+diff --git a/src/rangeset.rs b/crates/rstudio-text/src/rangeset.rs
+similarity index 100%
+rename from src/rangeset.rs
+rename to crates/rstudio-text/src/rangeset.rs
+diff --git a/src/utf8boundary.rs b/crates/rstudio-text/src/utf8boundary.rs
+similarity index 100%
+rename from src/utf8boundary.rs
+rename to crates/rstudio-text/src/utf8boundary.rs
+diff --git a/src/lib.rs b/src/lib.rs
+index 7f97a17..c3a5753 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,4 @@
++pub use rstudio_text::{lineindex, lines, rangeset, utf8boundary};
+ pub mod adb;
+ pub mod adbfiles;
+ pub mod apilevels;
+@@ -130,10 +131,8 @@ pub mod layout_editor;
+ pub mod layout_preview;
+ pub mod layout_props;
+ pub mod levenshtein;
+-pub mod lineindex;
+ pub mod lineops;
+ pub mod linefilter;
+-pub mod lines;
+ pub mod liveedit;
+ pub mod locationroute;
+ pub mod logcatclear;
+@@ -183,7 +182,6 @@ pub mod projectintel;
+ pub mod protobuf;
+ pub mod recent_locations;
+ pub mod recomposition;
+-pub mod rangeset;
+ pub mod recovery;
+ pub mod profilerdata;
+ pub mod sqlitefile;
+@@ -252,7 +250,6 @@ pub mod versioncatalog;
+ pub mod watchpoints;
+ pub mod wholewords;
+ pub mod widgetpalette;
+-pub mod utf8boundary;
+ pub mod uicheck;
+ pub mod uuidfmt;
+ pub mod versionrange;

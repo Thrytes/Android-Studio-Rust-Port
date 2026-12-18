@@ -105,6 +105,7 @@ fn parse_args(raw: Vec<String>) -> Result<Command, String> {
     let mut offline = false;
     let mut rerun = false;
     let mut json = false;
+    let mut memory = false;
 
     let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
@@ -119,7 +120,8 @@ fn parse_args(raw: Vec<String>) -> Result<Command, String> {
             "--offline" => offline = true,
             "--rerun" => rerun = true,
             "--json" => json = true,
-            "--graph" | "--problems" | "--memory" => {}
+            "--memory" => memory = true,
+            "--graph" | "--problems" => {}
             "--project" | "-p" => {
                 project = Some(PathBuf::from(
                     iter.next().ok_or("--project needs a directory")?,
@@ -177,10 +179,16 @@ fn parse_args(raw: Vec<String>) -> Result<Command, String> {
             project: need_project()?,
             module,
         }),
-        "profile" => Ok(Command::Profile {
-            project: need_project()?,
-            file,
-        }),
+        "profile" => {
+            let project = need_project()?;
+            if !memory {
+                // The usage text lists --memory as required; ignoring it made
+                // `profile --file dump` silently try to summarise a dump the
+                // user never asked to inspect.
+                return Err("profile needs --memory".to_string());
+            }
+            Ok(Command::Profile { project, file })
+        }
         _ => Ok(Command::Mcp),
     }
 }
@@ -308,7 +316,8 @@ fn run_deploy(args: RunArgs) -> i32 {
         Ok(serial) => serial,
         Err(message) => {
             eprintln!("rstudio: {message}");
-            return 1;
+            // The usage table reserves 3 for a missing environment (device).
+            return 3;
         }
     };
 
@@ -775,6 +784,56 @@ fn mcp_server() -> i32 {
                             "properties": { "project": { "type": "string" } },
                             "required": ["project"]
                         }
+                    },
+                    {
+                        "name": "find_symbol",
+                        "description": "Find declarations by name in an Android project.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "project": { "type": "string" },
+                                "query": { "type": "string" }
+                            },
+                            "required": ["project", "query"]
+                        }
+                    },
+                    {
+                        "name": "read_source",
+                        "description": "Read numbered source lines around a 1-based line, inside the project root.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "project": { "type": "string" },
+                                "path": { "type": "string" },
+                                "line": { "type": "integer", "minimum": 1 },
+                                "context": { "type": "integer", "minimum": 0 }
+                            },
+                            "required": ["project", "path", "line"]
+                        }
+                    },
+                    {
+                        "name": "type_hierarchy",
+                        "description": "Summarise the supertype/subtype tree of a declared type.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "project": { "type": "string" },
+                                "type": { "type": "string" }
+                            },
+                            "required": ["project", "type"]
+                        }
+                    },
+                    {
+                        "name": "change_impact",
+                        "description": "List the files and lines a symbol change can reach.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "project": { "type": "string" },
+                                "symbol": { "type": "string" }
+                            },
+                            "required": ["project", "symbol"]
+                        }
                     }
                 ]
             })),
@@ -808,20 +867,15 @@ fn mcp_call(params: &serde_json::Value) -> Result<serde_json::Value, (i32, Strin
         .and_then(|n| n.as_str())
         .ok_or((-32602, "missing tool name".to_string()))?;
     let arguments = params.get("arguments").cloned().unwrap_or_default();
-    let project = arguments
-        .get("project")
-        .and_then(|p| p.as_str())
-        .map(PathBuf::from)
-        .ok_or((-32602, "missing project argument".to_string()))?;
     let text = match name {
         "workspace_sync" => {
-            let project = resolve_project(&project).map_err(|m| (-32602, m))?;
-            let model =
-                rstudio::sync::sync_project(&project).map_err(|m| (-32603, format!("sync failed: {m}")))?;
+            let project = mcp_project(&arguments)?;
+            let model = rstudio::sync::sync_project(&project)
+                .map_err(|m| (-32603, format!("sync failed: {m}")))?;
             model_summary(&project, &model)
         }
         "inspect_problems" => {
-            let project = resolve_project(&project).map_err(|m| (-32602, m))?;
+            let project = mcp_project(&arguments)?;
             let findings = inspect_project(&project);
             let mut text = String::new();
             for (path, f) in &findings {
@@ -837,10 +891,459 @@ fn mcp_call(params: &serde_json::Value) -> Result<serde_json::Value, (i32, Strin
             text.push_str(&format!("{} finding(s)\n", findings.len()));
             text
         }
+        "find_symbol" => mcp_find_symbol(&arguments)?,
+        "read_source" => mcp_read_source(&arguments)?,
+        "type_hierarchy" => mcp_type_hierarchy(&arguments)?,
+        "change_impact" => mcp_change_impact(&arguments)?,
         other => return Err((-32602, format!("unknown tool: {other}"))),
     };
     Ok(serde_json::json!({
         "content": [ { "type": "text", "text": text } ],
         "isError": false
     }))
+}
+
+/// The validated project root argument shared by every MCP tool.
+fn mcp_project(arguments: &serde_json::Value) -> Result<PathBuf, (i32, String)> {
+    let project = arguments
+        .get("project")
+        .and_then(|p| p.as_str())
+        .map(PathBuf::from)
+        .ok_or((-32602, "missing project argument".to_string()))?;
+    resolve_project(&project).map_err(|message| (-32602, message))
+}
+
+/// A required string argument.
+fn mcp_string(arguments: &serde_json::Value, key: &str) -> Result<String, (i32, String)> {
+    arguments
+        .get(key)
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+        .ok_or((-32602, format!("missing {key} argument")))
+}
+
+/// Every source file under `project` as `(path, text)`, read-only.
+fn project_sources(project: &Path) -> Vec<(String, String)> {
+    let mut paths = Vec::new();
+    collect_sources(project, &mut paths);
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let bytes = std::fs::read(&path).ok()?;
+            Some((
+                path.display().to_string(),
+                String::from_utf8_lossy(&bytes).into_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// `find_symbol`: best project-index matches as `name [kind] path:line`.
+fn mcp_find_symbol(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
+    let project = mcp_project(arguments)?;
+    let query = mcp_string(arguments, "query")?;
+    let files = project_sources(&project);
+    let borrowed: Vec<(String, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_str()))
+        .collect();
+    let index = rstudio::project_index::ProjectIndex::build(&borrowed);
+    let matches = index.query(&query);
+
+    let mut out = String::new();
+    for entry in matches.iter().take(50) {
+        out.push_str(&format!(
+            "{} [{}] {}:{}\n",
+            entry.name, entry.suffix, entry.path, entry.line
+        ));
+    }
+    if matches.is_empty() {
+        out.push_str(&format!("no symbol matching {query}\n"));
+    } else if matches.len() > 50 {
+        out.push_str(&format!("... {} more\n", matches.len() - 50));
+    }
+    Ok(out)
+}
+
+/// `read_source`: numbered lines around a 1-based line, inside the project root.
+fn mcp_read_source(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
+    let project = mcp_project(arguments)?;
+    let requested = mcp_string(arguments, "path")?;
+    let line = arguments
+        .get("line")
+        .and_then(|value| value.as_u64())
+        .ok_or((-32602, "missing line argument".to_string()))?;
+    let line = usize::try_from(line).map_err(|_| (-32602, "line is too large".to_string()))?;
+    if line == 0 {
+        return Err((-32602, "line must be 1 or greater".to_string()));
+    }
+    let context = arguments
+        .get("context")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(3)
+        .min(1000) as usize;
+
+    let root = std::fs::canonicalize(&project)
+        .map_err(|e| (-32603, format!("could not resolve project root: {e}")))?;
+    let candidate = if Path::new(&requested).is_absolute() {
+        PathBuf::from(&requested)
+    } else {
+        project.join(&requested)
+    };
+    let resolved = std::fs::canonicalize(&candidate)
+        .map_err(|e| (-32603, format!("could not resolve {requested}: {e}")))?;
+    if !resolved.starts_with(&root) {
+        return Err((
+            -32602,
+            format!("path escapes the project root: {requested}"),
+        ));
+    }
+    let text = std::fs::read_to_string(&resolved).map_err(|e| {
+        (
+            -32603,
+            format!("could not read {}: {e}", resolved.display()),
+        )
+    })?;
+
+    let lines: Vec<&str> = text.lines().collect();
+    if line > lines.len() {
+        return Err((
+            -32602,
+            format!(
+                "line {line} is past the end of {requested} ({} lines)",
+                lines.len()
+            ),
+        ));
+    }
+    let start = line.saturating_sub(context).max(1);
+    let end = line.saturating_add(context).min(lines.len());
+    let shown = resolved
+        .strip_prefix(&root)
+        .unwrap_or(&resolved)
+        .display()
+        .to_string()
+        .replace('\\', "/");
+
+    let mut out = format!("{shown}:{line} (lines {start}-{end} of {})\n", lines.len());
+    for (index, content) in lines
+        .iter()
+        .enumerate()
+        .skip(start - 1)
+        .take(end - start + 1)
+    {
+        out.push_str(&format!("{}: {content}\n", index + 1));
+    }
+    Ok(out)
+}
+
+/// `type_hierarchy`: parsed type declarations as a summary plus tree nodes.
+fn mcp_type_hierarchy(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
+    let project = mcp_project(arguments)?;
+    let wanted = mcp_string(arguments, "type")?;
+    let files = project_sources(&project);
+    let mut declarations = Vec::new();
+    for (path, text) in &files {
+        declarations.extend(rstudio::typehierarchy::parse_declarations(path, text));
+    }
+
+    let mut out = rstudio::typehierarchy::summary(&declarations, &wanted);
+    for node in rstudio::typehierarchy::tree(&declarations, &wanted) {
+        out.push('\n');
+        out.push_str(&"  ".repeat(node.depth));
+        out.push_str(&node.name);
+        if let Some(parent) = &node.parent {
+            out.push_str(&format!(" <- {parent}"));
+        }
+    }
+    Ok(out)
+}
+
+/// `change_impact`: impact summary plus every dependent reference.
+fn mcp_change_impact(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
+    let project = mcp_project(arguments)?;
+    let symbol = mcp_string(arguments, "symbol")?;
+    let owned = project_sources(&project);
+    let files: Vec<(String, &str)> = owned
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_str()))
+        .collect();
+    let impact = rstudio::impact::analyze(&files, &symbol, None);
+
+    let mut out = impact.summary();
+    for reference in &impact.references {
+        out.push_str(&format!(
+            "\n{}:{} [{}] {}",
+            reference.path, reference.line, reference.kind, reference.text
+        ));
+    }
+    if !impact.tests.is_empty() {
+        out.push_str(&format!("\ntests: {}", impact.tests.join(", ")));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Fresh project directory under the system temp folder.
+    fn temp_project(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rstudio-mcp-{}-{label}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn text_of(result: &serde_json::Value) -> &str {
+        result["content"][0]["text"].as_str().unwrap()
+    }
+
+    #[test]
+    fn read_source_returns_a_numbered_window() {
+        let project = temp_project("read-window");
+        let file = project.join("src").join("Main.kt");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "a\nb\nc\nd\ne\n").unwrap();
+
+        let result = mcp_call(&json!({
+            "name": "read_source",
+            "arguments": {
+                "project": project.display().to_string(),
+                "path": "src/Main.kt",
+                "line": 3,
+                "context": 1
+            }
+        }))
+        .unwrap();
+        let text = text_of(&result);
+        assert!(text.contains("src/Main.kt:3"), "{text}");
+        assert!(text.contains("2: b"), "{text}");
+        assert!(text.contains("3: c"), "{text}");
+        assert!(text.contains("4: d"), "{text}");
+        assert!(!text.contains("1: a"), "{text}");
+        assert!(!text.contains("5: e"), "{text}");
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn read_source_refuses_paths_outside_the_project() {
+        let project = temp_project("read-scope");
+        let outside = project
+            .parent()
+            .unwrap()
+            .join(format!("outside-{}.txt", std::process::id()));
+        std::fs::write(&outside, "secret\n").unwrap();
+
+        let relative = mcp_call(&json!({
+            "name": "read_source",
+            "arguments": {
+                "project": project.display().to_string(),
+                "path": format!("../{}", outside.file_name().unwrap().to_string_lossy()),
+                "line": 1
+            }
+        }))
+        .unwrap_err();
+        assert_eq!(relative.0, -32602);
+        assert!(relative.1.contains("escapes"), "{relative:?}");
+
+        let absolute = mcp_call(&json!({
+            "name": "read_source",
+            "arguments": {
+                "project": project.display().to_string(),
+                "path": outside.display().to_string(),
+                "line": 1
+            }
+        }))
+        .unwrap_err();
+        assert_eq!(absolute.0, -32602);
+
+        let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn read_source_rejects_bad_lines_and_missing_arguments() {
+        let project = temp_project("read-lines");
+        std::fs::write(project.join("one.txt"), "only\n").unwrap();
+
+        for line in [0, 2] {
+            let error = mcp_call(&json!({
+                "name": "read_source",
+                "arguments": {
+                    "project": project.display().to_string(),
+                    "path": "one.txt",
+                    "line": line
+                }
+            }))
+            .unwrap_err();
+            assert_eq!(error.0, -32602, "{error:?}");
+        }
+
+        let error = mcp_call(&json!({
+            "name": "read_source",
+            "arguments": { "project": project.display().to_string(), "path": "one.txt" }
+        }))
+        .unwrap_err();
+        assert_eq!(error.0, -32602);
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn unknown_tool_and_missing_project_are_bad_arguments() {
+        let error = mcp_call(&json!({"name": "nope", "arguments": {}})).unwrap_err();
+        assert_eq!(error.0, -32602);
+        assert!(error.1.contains("unknown tool"), "{error:?}");
+
+        let error =
+            mcp_call(&json!({"name": "find_symbol", "arguments": {"query": "Foo"}})).unwrap_err();
+        assert_eq!(error.0, -32602);
+        assert!(error.1.contains("project"), "{error:?}");
+    }
+
+    #[test]
+    fn missing_project_directory_is_a_bad_argument() {
+        let missing = std::env::temp_dir().join("rstudio-mcp-does-not-exist");
+        let error = mcp_call(&json!({
+            "name": "find_symbol",
+            "arguments": { "project": missing.display().to_string(), "query": "Foo" }
+        }))
+        .unwrap_err();
+        assert_eq!(error.0, -32602);
+        assert!(error.1.contains("does not exist"), "{error:?}");
+    }
+
+    #[test]
+    fn find_symbol_returns_indexed_declarations() {
+        let project = temp_project("find-symbol");
+        std::fs::write(
+            project.join("App.kt"),
+            "package demo\nclass Foo\nfun bar() {}\n",
+        )
+        .unwrap();
+
+        let result = mcp_call(&json!({
+            "name": "find_symbol",
+            "arguments": { "project": project.display().to_string(), "query": "Foo" }
+        }))
+        .unwrap();
+        let text = text_of(&result);
+        assert!(text.contains("Foo [class]"), "{text}");
+        assert!(text.contains("App.kt:2"), "{text}");
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn type_hierarchy_returns_the_tree_summary() {
+        let project = temp_project("type-hierarchy");
+        std::fs::write(
+            project.join("Types.kt"),
+            "open class Base\nclass Child : Base()\n",
+        )
+        .unwrap();
+
+        let result = mcp_call(&json!({
+            "name": "type_hierarchy",
+            "arguments": { "project": project.display().to_string(), "type": "Base" }
+        }))
+        .unwrap();
+        let text = text_of(&result);
+        assert!(
+            text.contains("Base: 0 supertype(s), 1 subtype(s)"),
+            "{text}"
+        );
+        assert!(text.contains("Child"), "{text}");
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn change_impact_lists_dependents() {
+        let project = temp_project("change-impact");
+        std::fs::write(project.join("A.kt"), "class Foo\n").unwrap();
+        std::fs::write(project.join("B.kt"), "val x = Foo()\n").unwrap();
+
+        let result = mcp_call(&json!({
+            "name": "change_impact",
+            "arguments": { "project": project.display().to_string(), "symbol": "Foo" }
+        }))
+        .unwrap();
+        let text = text_of(&result);
+        assert!(text.contains("Foo:"), "{text}");
+        assert!(text.contains("B.kt"), "{text}");
+        assert!(text.contains("[reference]"), "{text}");
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn profile_requires_the_memory_flag() {
+        let project = temp_project("profile-flag");
+        let dir = project.display().to_string();
+
+        let error = match parse_args(vec![
+            "profile".to_string(),
+            "--project".to_string(),
+            dir.clone(),
+            "--file".to_string(),
+            "dump.hprof".to_string(),
+        ]) {
+            Err(message) => message,
+            Ok(_) => panic!("profile without --memory must be a usage error"),
+        };
+        assert!(error.contains("--memory"), "{error}");
+
+        let command = parse_args(vec![
+            "profile".to_string(),
+            "--project".to_string(),
+            dir,
+            "--memory".to_string(),
+            "--file".to_string(),
+            "dump.hprof".to_string(),
+        ])
+        .expect("profile with --memory parses");
+        assert!(matches!(command, Command::Profile { file: Some(_), .. }));
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// A deploy that cannot get a device is an environment problem (3), not a
+    /// failed step (1).
+    #[cfg(windows)]
+    #[test]
+    fn missing_device_is_an_environment_exit() {
+        let project = temp_project("deploy-no-device");
+        let output = project.join("app/build/outputs/apk/free/debug");
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(
+            output.join("output-metadata.json"),
+            r#"{"version":3,"artifactType":{"type":"APK","kind":"Directory"},"applicationId":"dev.rstudio.fixture.free","variantName":"freeDebug","elements":[{"type":"SINGLE","filters":[],"outputFile":"app-free-debug.apk"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(output.join("app-free-debug.apk"), "fake").unwrap();
+        std::fs::write(project.join("gradlew.bat"), "@echo off\r\nexit /b 0\r\n").unwrap();
+        // An adb stand-in that lists no attached devices.
+        let adb = project.join("noadb.bat");
+        std::fs::write(
+            &adb,
+            "@echo off\r\necho List of devices attached\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+
+        let code = run_deploy(RunArgs {
+            project: project.clone(),
+            task: ":app:assembleFreeDebug".to_string(),
+            module_dir: None,
+            device: None,
+            adb: Some(adb),
+            offline: false,
+            rerun: false,
+        });
+        assert_eq!(code, 3);
+
+        let _ = std::fs::remove_dir_all(&project);
+    }
 }

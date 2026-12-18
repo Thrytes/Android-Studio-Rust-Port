@@ -331,6 +331,134 @@ fn inspect_finds_source_problems_without_gradle() {
     let _ = fs::remove_dir_all(&project);
 }
 
+/// Run `inspect --json` and return its exit code with the parsed payload.
+fn inspect_json(project: &Path) -> (Option<i32>, serde_json::Value) {
+    let out = run({
+        let mut cmd = rstudio_cmd();
+        cmd.arg("inspect").arg("--project").arg(project).arg("--json");
+        cmd
+    });
+    let text = String::from_utf8_lossy(&out.stdout);
+    let value: serde_json::Value = serde_json::from_str(text.trim())
+        .unwrap_or_else(|error| panic!("inspect --json printed invalid JSON ({error}): {text}"));
+    (out.status.code(), value)
+}
+
+#[test]
+fn inspect_json_reports_hints_with_exit_zero() {
+    let project = scratch("inspect-hints-json");
+    let src = project.join("app/src/main/java/dev/rstudio");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("Main.kt"), "fun main() {   \n    // TODO: polish\n}\n").unwrap();
+
+    let (code, value) = inspect_json(&project);
+    assert_eq!(code, Some(0), "hints alone must exit 0: {value}");
+    assert_eq!(value["errors"], 0, "{value}");
+    let findings = value["findings"].as_array().expect("findings array");
+    assert!(!findings.is_empty(), "{value}");
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["file"].as_str().unwrap_or_default().ends_with("Main.kt")),
+        "{value}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["rule"].as_str().is_some_and(|rule| !rule.is_empty())),
+        "{value}"
+    );
+
+    let _ = fs::remove_dir_all(&project);
+}
+
+#[test]
+fn inspect_json_exits_one_for_xml_errors() {
+    let project = scratch("inspect-xml-json");
+    let layout = project.join("app/src/main/res/layout");
+    fs::create_dir_all(&layout).unwrap();
+    fs::write(
+        layout.join("broken.xml"),
+        "<LinearLayout>\n    <TextView>\n</LinearLayout>\n",
+    )
+    .unwrap();
+
+    let (code, value) = inspect_json(&project);
+    assert_eq!(code, Some(1), "an XML error must exit 1: {value}");
+    assert!(value["errors"].as_u64().unwrap_or(0) >= 1, "{value}");
+    let findings = value["findings"].as_array().expect("findings array");
+    assert!(
+        findings.iter().any(|f| {
+            f["file"].as_str().unwrap_or_default().ends_with("broken.xml")
+                && f["rule"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("xml-")
+        }),
+        "{value}"
+    );
+
+    let _ = fs::remove_dir_all(&project);
+}
+
+#[test]
+fn open_and_sync_without_a_wrapper_fail_readably() {
+    let project = scratch("no-wrapper-sync");
+    for command in ["open", "sync"] {
+        let out = run({
+            let mut cmd = rstudio_cmd();
+            cmd.arg(command).arg("--project").arg(&project);
+            cmd
+        });
+        assert_eq!(out.status.code(), Some(1), "{command} without a wrapper");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("Gradle wrapper"), "{command}: {stderr}");
+        assert!(stderr.contains("gradlew"), "{command}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{command} panicked: {stderr}");
+    }
+    let _ = fs::remove_dir_all(&project);
+}
+
+#[test]
+fn dependencies_without_a_wrapper_fails_readably() {
+    let project = scratch("no-wrapper-deps");
+    let out = run({
+        let mut cmd = rstudio_cmd();
+        cmd.arg("dependencies").arg("--project").arg(&project);
+        cmd
+    });
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no Gradle wrapper found"), "{stderr}");
+    assert!(stderr.contains("gradlew.bat"), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+
+    let _ = fs::remove_dir_all(&project);
+}
+
+#[test]
+fn build_and_test_need_a_variant_or_task() {
+    let project = scratch("missing-variant");
+    for command in ["build", "test"] {
+        let out = run({
+            let mut cmd = rstudio_cmd();
+            cmd.arg(command).arg("--project").arg(&project);
+            cmd
+        });
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{command} without --variant/--task"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("pass --variant <NAME> or --task <TASK>"),
+            "{command}: {stderr}"
+        );
+    }
+    let _ = fs::remove_dir_all(&project);
+}
+
 #[test]
 fn build_and_test_refuse_dangerous_tasks_before_gradle() {
     let project = stub_project();
@@ -392,4 +520,97 @@ fn mcp_lists_tools_and_reports_unknown_methods() {
     assert!(lines[1].contains("workspace_sync"), "{}", lines[1]);
     assert!(lines[1].contains("inspect_problems"), "{}", lines[1]);
     assert!(lines[2].contains("-32601"), "{}", lines[2]);
+}
+
+/// Run the read-only `find_symbol` MCP tool and return its text answer.
+fn find_symbol(project: &Path, query: &str) -> String {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = rstudio_cmd()
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start rstudio mcp");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        let call = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "find_symbol",
+                "arguments": {
+                    "project": project.display().to_string(),
+                    "query": query
+                }
+            }
+        });
+        writeln!(stdin, "{call}").unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let response: serde_json::Value = serde_json::from_str(
+        text.lines().next().expect("one MCP response"),
+    )
+    .expect("the MCP response is JSON");
+    response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text content")
+        .to_string()
+}
+
+#[test]
+fn find_symbol_agrees_between_the_cli_and_the_gui_index() {
+    let project = scratch("symbol-query");
+    let src = project.join("app/src/main/java/dev/rstudio");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        src.join("Widget.kt"),
+        "package dev.rstudio\n\nclass Widget {\n    fun render() {}\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("WidgetFactory.kt"),
+        "package dev.rstudio\n\nclass WidgetFactory\n",
+    )
+    .unwrap();
+    fs::write(src.join("Other.kt"), "package dev.rstudio\n\nclass Other\n").unwrap();
+
+    // GUI side: the project through the Studio symbol index.
+    let mut studio = rstudio::studio::Studio::new(PathBuf::from("rstudio-not-used.exe"));
+    studio.restore_session = false;
+    studio.load_project(&project);
+    studio.refresh_search_index();
+    let gui: Vec<String> = studio
+        .search_symbols()
+        .into_iter()
+        .map(|(name, detail)| format!("{name} {detail}"))
+        .collect();
+
+    // CLI side: the MCP find_symbol tool. An empty query keeps the whole
+    // index, so the two surfaces can be compared entry by entry. The CLI
+    // prints `name [kind] path:line`; drop the kind.
+    let cli: Vec<String> = find_symbol(&project, "")
+        .lines()
+        .filter(|line| !line.starts_with("..."))
+        .map(|line| {
+            let (name, rest) = line.split_once(" [").expect("name [kind]");
+            let location = rest.split_once("] ").expect("kind] path:line").1;
+            format!("{name} {location}")
+        })
+        .collect();
+
+    assert!(!gui.is_empty());
+    assert_eq!(
+        cli, gui,
+        "CLI and GUI disagree on symbols, their order or their locations"
+    );
+
+    // Both surfaces agree on errors too: an unknown query names itself.
+    assert_eq!(find_symbol(&project, "NoSuchSymbol").trim(), "no symbol matching NoSuchSymbol");
+
+    let _ = fs::remove_dir_all(&project);
 }

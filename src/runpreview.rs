@@ -69,21 +69,40 @@ pub fn plan(
 /// skip comments and prose that merely mention `fun`.
 pub fn function_from_line(line: &str) -> Option<String> {
     let index = line.find("fun ")?;
-    let rest = line[index + "fun ".len()..].trim_start();
-    let name: String = rest
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .collect();
+    let mut rest = line[index + "fun ".len()..].trim_start();
+    // Skip type parameters: `fun <T> name(`.
+    while rest.starts_with('<') {
+        let end = rest.find('>')?;
+        rest = rest[end + 1..].trim_start();
+    }
+    let mut name = take_name(rest);
     if name.is_empty() {
         return None;
     }
+    let mut after = rest[name.len()..].trim_start();
+    // An extension receiver is not part of the name: `fun RowScope.Counter(`.
+    while after.starts_with('.') {
+        rest = after[1..].trim_start();
+        name = take_name(rest);
+        if name.is_empty() {
+            return None;
+        }
+        after = rest[name.len()..].trim_start();
+    }
     // A declaration is followed by a parameter list or type parameters; anything
     // else (e.g. `fun interface`) is not a function we can preview.
-    let after = rest[name.len()..].trim_start();
     if !after.starts_with('(') && !after.starts_with('<') {
         return None;
     }
-    Some(name)
+    Some(name.to_string())
+}
+
+/// Identifier prefix of `text`: Kotlin names are letters, digits and `_`.
+fn take_name(text: &str) -> &str {
+    let end = text
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(text.len());
+    &text[..end]
 }
 
 /// The activity that hosts previews in the app: `<application_id>.MainActivity`.
@@ -199,6 +218,57 @@ pub fn summary(plan: &[Step], results: &[(usize, bool)]) -> String {
         .collect();
     lines.push(format!("outcome: {}", outcome(results, plan.len())));
     lines.join("\n")
+}
+
+/// Result of executing one step of a preview deployment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepResult {
+    /// 0-based index into the executed plan.
+    pub index: usize,
+    /// True when the executor reported success.
+    pub succeeded: bool,
+    /// Error text from the executor, empty on success.
+    pub message: String,
+}
+
+/// Execute a plan in order, stopping at the first failing step.
+///
+/// `execute` runs one step and returns `Ok(())` or an error message; the
+/// caller owns process spawning and hidden-window policy. Stopping at the
+/// first failure means a failed build never installs and a failed launch never
+/// verifies. The results feed [`outcome_pairs`], then [`outcome`] and
+/// [`summary`] unchanged.
+pub fn run_steps(
+    plan: &[Step],
+    mut execute: impl FnMut(&Step) -> Result<(), String>,
+) -> Vec<StepResult> {
+    let mut results = Vec::new();
+    for (index, step) in plan.iter().enumerate() {
+        match execute(step) {
+            Ok(()) => results.push(StepResult {
+                index,
+                succeeded: true,
+                message: String::new(),
+            }),
+            Err(message) => {
+                results.push(StepResult {
+                    index,
+                    succeeded: false,
+                    message,
+                });
+                break;
+            }
+        }
+    }
+    results
+}
+
+/// `(index, succeeded)` pairs for [`outcome`] and [`summary`].
+pub fn outcome_pairs(results: &[StepResult]) -> Vec<(usize, bool)> {
+    results
+        .iter()
+        .map(|result| (result.index, result.succeeded))
+        .collect()
 }
 
 /// Short kind name for a step, used in the run summary.
@@ -517,5 +587,63 @@ mod tests {
             ],
         };
         assert!(validate(&no_assemble).is_err());
+    }
+
+    #[test]
+    fn function_from_line_reads_extension_and_generic_declarations() {
+        assert_eq!(
+            function_from_line("fun RowScope.Counter("),
+            Some("Counter".to_string())
+        );
+        assert_eq!(
+            function_from_line("fun <T> previewList(items: List<T>) {"),
+            Some("previewList".to_string())
+        );
+        // A receiver without a function name is not a declaration.
+        assert_eq!(function_from_line("fun RowScope."), None);
+    }
+
+    #[test]
+    fn run_steps_executes_in_order_and_stops_at_failure() {
+        let plan = executable_plan(
+            ":app",
+            "debug",
+            "com.example.app",
+            ".MainActivity",
+            "MainScreen",
+            "serial-1",
+            "app-debug.apk",
+        );
+        let mut ran = Vec::new();
+        let results = run_steps(&plan, |step| {
+            ran.push(step_command(step));
+            if matches!(step, Step::Launch(_)) {
+                Err("Activity not found".to_string())
+            } else {
+                Ok(())
+            }
+        });
+
+        // Build and install ran; launch failed; verify never ran.
+        assert_eq!(ran.len(), 3);
+        assert_eq!(results.len(), 3);
+        assert!(results[0].succeeded && results[1].succeeded);
+        assert!(!results[2].succeeded);
+        assert_eq!(results[2].message, "Activity not found");
+        let pairs = outcome_pairs(&results);
+        assert_eq!(pairs, vec![(0, true), (1, true), (2, false)]);
+        assert_eq!(outcome(&pairs, plan.len()), "failed at step 3");
+    }
+
+    #[test]
+    fn run_steps_success_feeds_the_outcome() {
+        assert!(run_steps(&[], |_| Ok(())).is_empty());
+        let plan = vec![
+            Step::Build(":app:assembleDebug".to_string()),
+            Step::Install("adb install -r a.apk".to_string()),
+        ];
+        let results = run_steps(&plan, |_| Ok(()));
+        assert!(results.iter().all(|result| result.succeeded));
+        assert_eq!(outcome(&outcome_pairs(&results), plan.len()), "succeeded");
     }
 }

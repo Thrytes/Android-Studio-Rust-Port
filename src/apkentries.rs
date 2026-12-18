@@ -20,6 +20,58 @@ pub struct ApkEntry {
     pub uncompressed: u64,
 }
 
+impl ApkEntry {
+    /// Bytes saved by compression; negative when the stored form is larger.
+    ///
+    /// The APK holds `compressed` bytes, so this is the difference between
+    /// what the file is when inflated and what it costs in the package.
+    pub fn saved(&self) -> i64 {
+        self.uncompressed as i64 - self.compressed as i64
+    }
+
+    /// Compressed size as a percentage of the uncompressed size.
+    ///
+    /// `0.0` for an empty entry, where the ratio is undefined.
+    pub fn ratio(&self) -> f32 {
+        if self.uncompressed == 0 {
+            return 0.0;
+        }
+        (self.compressed as f64 / self.uncompressed as f64 * 100.0) as f32
+    }
+}
+
+/// Why an entry's APK contribution differs from its uncompressed size.
+///
+/// ZIP entries are either stored (both sizes equal) or deflated: usually
+/// smaller in the APK, but already-compressed payloads such as PNG or JAR
+/// entries can grow by a few framing bytes.
+pub fn size_explanation(entry: &ApkEntry) -> String {
+    if entry.compressed == entry.uncompressed {
+        return format!(
+            "{} is stored: {} bytes on disk and in memory",
+            entry.name, entry.compressed
+        );
+    }
+    if entry.compressed < entry.uncompressed {
+        let saved = entry.uncompressed - entry.compressed;
+        return format!(
+            "{}: {} bytes in the APK vs {} uncompressed ({} bytes saved, {:.1}%)",
+            entry.name,
+            entry.compressed,
+            entry.uncompressed,
+            saved,
+            entry.ratio()
+        );
+    }
+    format!(
+        "{}: {} bytes in the APK vs {} uncompressed ({} bytes larger - already-compressed data)",
+        entry.name,
+        entry.compressed,
+        entry.uncompressed,
+        entry.compressed - entry.uncompressed
+    )
+}
+
 /// Read every entry from the ZIP central directory of `bytes`.
 ///
 /// The central directory is authoritative for names and sizes, and it is the
@@ -126,6 +178,88 @@ pub fn largest(entries: &[ApkEntry], count: usize) -> Vec<ApkEntry> {
     sorted.sort_by(|a, b| b.uncompressed.cmp(&a.uncompressed));
     sorted.truncate(count);
     sorted
+}
+
+/// One APK component and the sizes of the entries that belong to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComponentSize {
+    /// Component name: `dex`, `resources`, `native`, `assets`, `manifest`,
+    /// `signing`, `kotlin` or `other`.
+    pub component: String,
+    pub entries: usize,
+    pub compressed: u64,
+    pub uncompressed: u64,
+}
+
+impl ComponentSize {
+    /// This component's share of `total` uncompressed bytes, as a percentage.
+    pub fn share(&self, total: u64) -> f32 {
+        if total == 0 {
+            return 0.0;
+        }
+        (self.uncompressed as f64 / total as f64 * 100.0) as f32
+    }
+}
+
+/// The Analyzer component an APK entry belongs to.
+///
+/// Follows the APK layout Android packages use: code, resources, native
+/// libraries, assets, the manifest, signing metadata and the Kotlin builtins,
+/// with anything unrecognised kept as `other` instead of being dropped.
+pub fn component_of(name: &str) -> &'static str {
+    let normalized = name.replace('\\', "/");
+    if normalized == "AndroidManifest.xml" {
+        return "manifest";
+    }
+    if normalized == "resources.arsc" || normalized.starts_with("res/") {
+        return "resources";
+    }
+    if normalized.starts_with("lib/") {
+        return "native";
+    }
+    if normalized.starts_with("assets/") {
+        return "assets";
+    }
+    if normalized.starts_with("META-INF/") {
+        return "signing";
+    }
+    if normalized.starts_with("kotlin/") {
+        return "kotlin";
+    }
+    if normalized.ends_with(".dex") {
+        return "dex";
+    }
+    "other"
+}
+
+/// Aggregate entries per component, largest uncompressed first.
+///
+/// Sums saturate like [`total_uncompressed`], and equal sizes fall back to the
+/// component name so the table order is deterministic.
+pub fn by_component(entries: &[ApkEntry]) -> Vec<ComponentSize> {
+    let mut groups: Vec<ComponentSize> = Vec::new();
+    for entry in entries {
+        let component = component_of(&entry.name);
+        match groups.iter_mut().find(|group| group.component == component) {
+            Some(group) => {
+                group.entries += 1;
+                group.compressed = group.compressed.saturating_add(entry.compressed);
+                group.uncompressed = group.uncompressed.saturating_add(entry.uncompressed);
+            }
+            None => groups.push(ComponentSize {
+                component: component.to_string(),
+                entries: 1,
+                compressed: entry.compressed,
+                uncompressed: entry.uncompressed,
+            }),
+        }
+    }
+    groups.sort_by(|a, b| {
+        b.uncompressed
+            .cmp(&a.uncompressed)
+            .then_with(|| a.component.cmp(&b.component))
+    });
+    groups
 }
 
 /// Locate the end of central directory record by scanning backwards.
@@ -357,5 +491,107 @@ mod tests {
         assert_eq!(largest(&list, 10).len(), 3);
         // The input keeps its own order.
         assert_eq!(list[0].name, "small");
+    }
+
+    #[test]
+    fn components_attribute_entries_by_apk_layout() {
+        assert_eq!(component_of("classes.dex"), "dex");
+        assert_eq!(component_of("classes2.dex"), "dex");
+        assert_eq!(component_of("AndroidManifest.xml"), "manifest");
+        assert_eq!(component_of("resources.arsc"), "resources");
+        assert_eq!(component_of("res/drawable/icon.png"), "resources");
+        assert_eq!(component_of("lib/x86_64/libfoo.so"), "native");
+        assert_eq!(component_of("assets/data.json"), "assets");
+        assert_eq!(component_of("META-INF/CERT.RSA"), "signing");
+        assert_eq!(component_of("kotlin/kotlin.kotlin_builtins"), "kotlin");
+        assert_eq!(component_of("unknown.bin"), "other");
+    }
+
+    #[test]
+    fn by_component_sums_and_sorts_sizes() {
+        let entries = vec![
+            ApkEntry {
+                name: "classes.dex".into(),
+                compressed: 10,
+                uncompressed: 100,
+            },
+            ApkEntry {
+                name: "classes2.dex".into(),
+                compressed: 5,
+                uncompressed: 50,
+            },
+            ApkEntry {
+                name: "res/layout/main.xml".into(),
+                compressed: 4,
+                uncompressed: 20,
+            },
+            ApkEntry {
+                name: "AndroidManifest.xml".into(),
+                compressed: 1,
+                uncompressed: 8,
+            },
+        ];
+
+        let groups = by_component(&entries);
+
+        assert_eq!(groups[0].component, "dex");
+        assert_eq!(groups[0].entries, 2);
+        assert_eq!(groups[0].compressed, 15);
+        assert_eq!(groups[0].uncompressed, 150);
+        assert_eq!(groups[1].component, "resources");
+        assert_eq!(groups[2].component, "manifest");
+
+        // The attribution accounts for every byte and every share.
+        let total: u64 = groups.iter().map(|group| group.uncompressed).sum();
+        assert_eq!(total, total_uncompressed(&entries));
+        let share: f32 = groups.iter().map(|group| group.share(total)).sum();
+        assert!((share - 100.0).abs() < 0.01, "{share}");
+
+        assert!(by_component(&[]).is_empty());
+        assert_eq!(
+            ComponentSize {
+                component: "empty".to_string(),
+                entries: 0,
+                compressed: 0,
+                uncompressed: 0,
+            }
+            .share(0),
+            0.0
+        );
+    }
+
+    #[test]
+    fn explains_compressed_and_stored_sizes() {
+        let deflated = ApkEntry {
+            name: "res/x.xml".into(),
+            compressed: 40,
+            uncompressed: 100,
+        };
+        assert_eq!(deflated.saved(), 60);
+        assert_eq!(deflated.ratio(), 40.0);
+        assert!(size_explanation(&deflated).contains("60 bytes saved"));
+
+        let stored = ApkEntry {
+            name: "resources.arsc".into(),
+            compressed: 100,
+            uncompressed: 100,
+        };
+        assert_eq!(stored.saved(), 0);
+        assert!(size_explanation(&stored).contains("stored"));
+
+        let larger = ApkEntry {
+            name: "assets/photo.png".into(),
+            compressed: 105,
+            uncompressed: 100,
+        };
+        assert_eq!(larger.saved(), -5);
+        assert!(size_explanation(&larger).contains("larger"));
+
+        let empty = ApkEntry {
+            name: "empty".into(),
+            compressed: 0,
+            uncompressed: 0,
+        };
+        assert_eq!(empty.ratio(), 0.0);
     }
 }

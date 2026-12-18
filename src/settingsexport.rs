@@ -85,6 +85,60 @@ pub fn import(settings: &[Setting], exported: &str) -> Vec<Setting> {
     imported
 }
 
+/// Whether one setting is machine-local or secret and must not leave the
+/// machine in an exported file.
+///
+/// The key decides for secrets (`token`, `password`, `secret`, ...) and for
+/// locations (`sdk`, `jdk`, `home`, `path`, `dir`, ...); a value that is an
+/// absolute path is private whatever its key. A relative value such as
+/// `editor.fontSize=13` stays portable.
+pub fn is_private(setting: &Setting) -> bool {
+    const KEY_MARKERS: &[&str] = &[
+        "token",
+        "password",
+        "secret",
+        "credential",
+        "api_key",
+        "apikey",
+        "sdk",
+        "jdk",
+        "home",
+        "path",
+        "dir",
+        "location",
+    ];
+    let key = setting.key.to_lowercase();
+    KEY_MARKERS.iter().any(|marker| key.contains(marker)) || is_absolute_path(&setting.value)
+}
+
+/// Whether a value names a location on this machine: a drive path, a UNC
+/// share, a POSIX root or a home-relative path.
+fn is_absolute_path(value: &str) -> bool {
+    let value = value.trim();
+    let bytes = value.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    drive
+        || value.starts_with("\\\\")
+        || value.starts_with("~/")
+        || (value.starts_with('/') && !value.starts_with("//"))
+}
+
+/// Export the selected settings without the machine-local and secret ones.
+///
+/// The receiving profile keeps its own value for every dropped key, so a path
+/// or token from this machine never overwrites a working one elsewhere.
+pub fn export_portable(settings: &[Setting]) -> String {
+    let portable: Vec<Setting> = settings
+        .iter()
+        .filter(|setting| !is_private(setting))
+        .cloned()
+        .collect();
+    export(&portable)
+}
+
 /// Keys whose current value matches the exported file, sorted.
 ///
 /// This answers "which settings actually landed in the new profile": a key is
@@ -263,5 +317,51 @@ mod tests {
             setting("c", "3", true),
         ];
         assert_eq!(summary(&settings), "3 setting(s): 2 selected");
+    }
+
+    #[test]
+    fn portable_export_drops_paths_sdk_locations_and_tokens() {
+        let settings = vec![
+            setting("editor.fontSize", "14", true),
+            setting("sdk.dir", r"C:\Users\someone\AppData\Local\Android\Sdk", true),
+            setting("gradle.jdkHome", r"C:\Program Files\Java\jdk-21", true),
+            setting("mcp.token", "s3cr3t", true),
+            setting("last.project", r"D:\work\app", true),
+            setting("notes.file", "todo.txt", true),
+            setting("theme", "dark", false),
+        ];
+        assert_eq!(
+            export_portable(&settings),
+            "editor.fontSize=14\nnotes.file=todo.txt"
+        );
+    }
+
+    #[test]
+    fn portable_export_keeps_relative_values_and_recognises_absolute_shapes() {
+        assert!(is_private(&setting("cache", r"\\server\share", true)));
+        assert!(is_private(&setting("cache", "/home/me/.cache", true)));
+        assert!(is_private(&setting("cache", "~/.gradle", true)));
+        assert!(!is_private(&setting("cache", "build/cache", true)));
+        assert!(!is_private(&setting("editor.tabSize", "4", true)));
+    }
+
+    #[test]
+    fn portable_import_keeps_the_receiving_machine_paths() {
+        let sender = vec![
+            setting("editor.fontSize", "14", true),
+            setting("sdk.dir", r"C:\Users\sender\Android\Sdk", true),
+        ];
+        let receiver = vec![
+            setting("editor.fontSize", "12", false),
+            setting("sdk.dir", r"D:\Android\Sdk", false),
+        ];
+        let imported = import(&receiver, &export_portable(&sender));
+        assert_eq!(
+            imported,
+            vec![
+                setting("editor.fontSize", "14", false),
+                setting("sdk.dir", r"D:\Android\Sdk", false),
+            ]
+        );
     }
 }

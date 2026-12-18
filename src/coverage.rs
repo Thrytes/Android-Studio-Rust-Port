@@ -146,6 +146,153 @@ pub fn percent(counter: &Counter) -> f32 {
     (u128::from(counter.covered) as f32 / total as f32) * 100.0
 }
 
+/// Execution state of one source line in a JaCoCo report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineCoverage {
+    /// 1-based source line.
+    pub line: usize,
+    /// Instructions covered on this line (`ci`).
+    pub covered: u64,
+    /// Instructions missed on this line (`mi`).
+    pub missed: u64,
+}
+
+impl LineCoverage {
+    /// Whether any instruction on the line ran.
+    pub fn is_covered(&self) -> bool {
+        self.covered > 0
+    }
+
+    /// Whether the line has instructions but none ran.
+    pub fn is_missed(&self) -> bool {
+        self.covered == 0 && self.missed > 0
+    }
+}
+
+/// Per-line execution data for one `<sourcefile>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFileCoverage {
+    pub name: String,
+    pub lines: Vec<LineCoverage>,
+}
+
+/// Parse per-line execution data from JaCoCo XML.
+///
+/// `<sourcefile name="Main.kt"><line nr="12" mi="0" ci="5"/></sourcefile>`
+/// entries are what highlights covered and missed lines in the editor;
+/// [`parse_jacoco`] only keeps class totals. A line with `ci > 0` is covered,
+/// `ci = 0, mi > 0` is missed. Invalid numbers count as zero and `nr="0"` is
+/// dropped, matching the tolerant class parser.
+pub fn parse_lines(xml: &str) -> Vec<SourceFileCoverage> {
+    let mut files: Vec<SourceFileCoverage> = Vec::new();
+    let mut current: Option<usize> = None;
+    let mut pos = 0;
+
+    while pos < xml.len() {
+        let Some(offset) = xml[pos..].find('<') else {
+            break;
+        };
+        pos += offset;
+        let rest = &xml[pos..];
+
+        if rest.starts_with("<!--") {
+            let Some(end) = rest.find("-->") else { break };
+            pos += end + 3;
+            continue;
+        }
+        if rest.starts_with("<![CDATA[") {
+            let Some(end) = rest.find("]]>") else { break };
+            pos += end + 3;
+            continue;
+        }
+        if rest.starts_with("<?") {
+            let Some(end) = rest.find("?>") else { break };
+            pos += end + 2;
+            continue;
+        }
+        if rest.starts_with("<!") {
+            let Some(end) = find_doctype_end(rest) else { break };
+            pos += end;
+            continue;
+        }
+
+        let Some(end) = find_tag_end(rest) else { break };
+        let raw = &rest[..end];
+        pos += end;
+
+        if let Some(body) = raw
+            .strip_prefix("</")
+            .and_then(|body| body.strip_suffix('>'))
+        {
+            if tag_name(body) == "sourcefile" {
+                current = None;
+            }
+            continue;
+        }
+
+        let Some(body) = raw
+            .strip_prefix('<')
+            .and_then(|body| body.strip_suffix('>'))
+        else {
+            continue;
+        };
+        let self_closing = body.trim_end().ends_with('/');
+        let content = if self_closing {
+            body.trim_end().strip_suffix('/').unwrap_or(body)
+        } else {
+            body
+        };
+        match tag_name(content) {
+            "sourcefile" => {
+                files.push(SourceFileCoverage {
+                    name: attr_value(content, "name").unwrap_or("").to_string(),
+                    lines: Vec::new(),
+                });
+                if !self_closing {
+                    current = Some(files.len() - 1);
+                }
+            }
+            "line" => {
+                let Some(index) = current else { continue };
+                let line = attr_value(content, "nr")
+                    .map(parse_count)
+                    .unwrap_or(0) as usize;
+                if line == 0 {
+                    continue;
+                }
+                let covered = attr_value(content, "ci").map(parse_count).unwrap_or(0);
+                let missed = attr_value(content, "mi").map(parse_count).unwrap_or(0);
+                if let Some(file) = files.get_mut(index) {
+                    file.lines.push(LineCoverage {
+                        line,
+                        covered,
+                        missed,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    files
+}
+
+/// The coverage entry for a project source path, matched by file name.
+///
+/// JaCoCo records only the file name (`Main.kt`), not a revision or full path,
+/// so a project path is matched by its last segment (case-insensitively, as
+/// Windows does). Nothing here proves the report belongs to the same revision:
+/// the caller must pair it with the build that produced it.
+pub fn for_source<'a>(
+    files: &'a [SourceFileCoverage],
+    path: &str,
+) -> Option<&'a SourceFileCoverage> {
+    let name = path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path);
+    files
+        .iter()
+        .find(|file| file.name.eq_ignore_ascii_case(name))
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     Report,
@@ -448,6 +595,77 @@ mod tests {
             // The contract is only that a partial report is returned, never a
             // panic; individual fields of malformed input are unspecified.
             let _ = parse_jacoco(input);
+        }
+    }
+
+    const LINES: &str = r#"<report name="demo">
+  <package name="com/example">
+    <sourcefile name="Main.kt">
+      <line nr="3" mi="0" ci="4" mb="0" cb="0"/>
+      <line nr="4" mi="2" ci="0" mb="0" cb="0"/>
+      <line nr="5" mi="1" ci="3" mb="1" cb="1"/>
+    </sourcefile>
+    <sourcefile name="Util.kt"/>
+    <sourcefile name="Broken.kt">
+      <line nr="0" mi="1" ci="1"/>
+      <line nr="7" mi="x" ci="2"/>
+  </package>
+</report>"#;
+
+    #[test]
+    fn parses_per_line_execution_data() {
+        let files = parse_lines(LINES);
+
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0].name, "Main.kt");
+        assert_eq!(files[0].lines.len(), 3);
+        assert_eq!(
+            files[0].lines[0],
+            LineCoverage {
+                line: 3,
+                covered: 4,
+                missed: 0
+            }
+        );
+        assert!(files[0].lines[0].is_covered());
+        assert!(files[0].lines[1].is_missed());
+        assert!(!files[0].lines[1].is_covered());
+
+        // An empty sourcefile keeps its name; nr=0 is dropped and invalid
+        // numbers count as zero.
+        assert!(files[1].lines.is_empty());
+        assert_eq!(files[2].lines.len(), 1);
+        assert_eq!(files[2].lines[0].line, 7);
+        assert_eq!(files[2].lines[0].covered, 2);
+        assert_eq!(files[2].lines[0].missed, 0);
+    }
+
+    #[test]
+    fn finds_the_entry_for_a_project_source_path() {
+        let files = parse_lines(LINES);
+        assert_eq!(
+            for_source(&files, "app/src/main/java/com/example/Main.kt")
+                .map(|file| file.name.as_str()),
+            Some("Main.kt")
+        );
+        // Windows separators and case differences still match.
+        assert_eq!(
+            for_source(&files, r"app\src\main\java\com\example\main.KT")
+                .map(|file| file.name.as_str()),
+            Some("Main.kt")
+        );
+        assert!(for_source(&files, "Other.kt").is_none());
+    }
+
+    #[test]
+    fn line_parsing_tolerates_malformed_input() {
+        for input in [
+            "",
+            "<sourcefile name='X'><line nr='1' ci='2'",
+            "not xml < >",
+            "<sourcefile name='Y'><line nr='2' mi='1' ci='1'/></sourcefile>",
+        ] {
+            let _ = parse_lines(input);
         }
     }
 }

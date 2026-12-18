@@ -6,6 +6,8 @@
 //! tags and keeps whatever it has seen, so a truncated file still yields the
 //! tests that completed. Attribute order and quote style do not matter.
 
+use std::path::{Path, PathBuf};
+
 /// Outcome of one test case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestStatus {
@@ -103,6 +105,142 @@ pub fn is_fresh(path: &std::path::Path, build_started: u64) -> bool {
         return false;
     };
     age.as_secs() >= build_started
+}
+
+/// One exported JUnit run reopened from disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReopenedRun {
+    pub suites: Vec<TestSuite>,
+    pub passed: usize,
+    pub failed: usize,
+    pub skipped: usize,
+    /// `Class.method` identities of failed cases, in report order.
+    pub failures: Vec<String>,
+}
+
+/// Read and parse one JUnit report file.
+///
+/// An exported run is a file the user chose, not necessarily under the build
+/// directory, so nothing here requires a build: the failure text of every case
+/// is available from the parsed suites.
+pub fn load(path: &Path) -> Result<Vec<TestSuite>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    Ok(parse_junit(&text))
+}
+
+/// JUnit XML files directly under `directory`, sorted, for a report chooser.
+///
+/// Only `.xml` files are candidates; a missing or unreadable directory is
+/// empty, matching the rest of the module's tolerance.
+pub fn reports_in(directory: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .map_or(false, |extension| extension.eq_ignore_ascii_case("xml"))
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// Load an exported run and summarize it without executing any test.
+pub fn reopen(path: &Path) -> Result<ReopenedRun, String> {
+    let suites = load(path)?;
+    let (passed, failed_cases, skipped) = totals(&suites);
+    Ok(ReopenedRun {
+        failures: failed(&suites),
+        suites,
+        passed,
+        failed: failed_cases,
+        skipped,
+    })
+}
+
+/// One source declaration a result node can navigate to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declaration {
+    pub path: String,
+    /// 1-based line of the declaration.
+    pub line: usize,
+}
+
+/// Find the source declaration of a test case in `files`.
+///
+/// The JUnit identity gives `Class.method`, so a file whose name or declared
+/// class matches is preferred; Kotlin `fun name(` and Java method
+/// declarations are recognised. Works for passed, failed and skipped cases
+/// alike - the failure text is not needed for navigation. A parameterized
+/// name such as `adds[0]` is reduced to `adds`.
+pub fn declaration(case: &TestCase, files: &[(String, String)]) -> Option<Declaration> {
+    let class = case.class.rsplit(['.', '/']).next().unwrap_or("");
+    let method = case.name.split(['[', '(']).next().unwrap_or("").trim();
+    if method.is_empty() {
+        return None;
+    }
+
+    for (path, text) in files {
+        let class_hint = class.is_empty()
+            || path.ends_with(&format!("{class}.kt"))
+            || path.ends_with(&format!("{class}.java"))
+            || text.contains(&format!("class {class}"));
+        if !class_hint {
+            continue;
+        }
+        for (index, line) in text.lines().enumerate() {
+            if declares_method(line, method) {
+                return Some(Declaration {
+                    path: path.clone(),
+                    line: index + 1,
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Whether `line` declares a method named `method`.
+///
+/// A declaration has the name followed by `(`, bounded on the left, and either
+/// a Kotlin `fun` or a Java-style return type/modifier before it. Calls such as
+/// `calc.adds()` or `assert(adds())` are rejected by the prefix shape.
+fn declares_method(line: &str, method: &str) -> bool {
+    let mut from = 0;
+    while let Some(at) = line[from..].find(method) {
+        let pos = from + at;
+        let bounded = line[..pos]
+            .chars()
+            .next_back()
+            .map_or(true, |ch| !(ch.is_alphanumeric() || ch == '_'));
+        let after = line[pos + method.len()..].trim_start();
+        if bounded && after.starts_with('(') {
+            let prefix = line[..pos].trim_end();
+            if prefix.split_whitespace().any(|token| token == "fun") {
+                return true;
+            }
+            let java_like = !prefix.ends_with('.')
+                && prefix.split_whitespace().last().map_or(false, |token| {
+                    !matches!(
+                        token,
+                        "return" | "if" | "else" | "while" | "for" | "when" | "assert"
+                    ) && token.chars().all(|ch| {
+                        ch.is_alphanumeric() || matches!(ch, '_' | '<' | '>' | '[' | ']' | '.')
+                    })
+                });
+            if java_like {
+                return true;
+            }
+        }
+        from = pos + method.len();
+    }
+    false
 }
 
 /// Location of a case inside `Parser::suites`.
@@ -875,5 +1013,104 @@ mod tests {
             "testreport_{label}_{}_{nanos}.xml",
             std::process::id()
         ))
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("testreport_dir_{label}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn reopens_an_exported_run_without_executing_it() {
+        let dir = temp_dir("exported");
+        std::fs::write(dir.join("TEST-Calc.xml"), SAMPLE).expect("write report");
+        std::fs::write(dir.join("notes.txt"), "ignore").expect("write noise");
+
+        // The chooser only offers report files.
+        assert_eq!(reports_in(&dir), vec![dir.join("TEST-Calc.xml")]);
+
+        let run = reopen(&dir.join("TEST-Calc.xml")).expect("reopen exported run");
+        assert_eq!((run.passed, run.failed, run.skipped), (1, 1, 1));
+        assert_eq!(run.failures, vec!["PlainTest.fails".to_string()]);
+        // The failure text is available for inspection without rerunning.
+        let failure = run.suites[0].cases[1].failure.as_deref().unwrap_or("");
+        assert!(failure.contains("expected 2"), "{failure}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_exported_run_reports_the_path() {
+        let path = temp_report_path("missing-export");
+        let error = reopen(&path).expect_err("file does not exist");
+        assert!(error.contains("could not read"), "{error}");
+        assert!(error.contains("missing-export"), "{error}");
+        assert!(reports_in(&path).is_empty());
+    }
+
+    #[test]
+    fn finds_declarations_for_every_case_status() {
+        let files = vec![
+            (
+                "app/src/test/java/com/example/CalcTest.kt".to_string(),
+                "class CalcTest {\n    @Test\n    fun adds() {\n    }\n\n    @Test\n    fun skips() {\n    }\n}\n".to_string(),
+            ),
+            (
+                "app/src/test/java/com/example/Other.kt".to_string(),
+                "class Other {\n    fun adds() {\n    }\n}\n".to_string(),
+            ),
+        ];
+        let suites = parse_junit(
+            "<testsuite name='CalcTest'>\
+             <testcase classname='com.example.CalcTest' name='adds'/>\
+             <testcase classname='com.example.CalcTest' name='skips'><skipped/></testcase>\
+             <testcase classname='com.example.CalcTest' name='adds[0]'/>\
+             <testcase classname='com.example.CalcTest' name='gone'/>\
+             </testsuite>",
+        );
+        let cases = &suites[0].cases;
+
+        // Passed and skipped methods are as navigable as failures.
+        let adds = declaration(&cases[0], &files).expect("adds declaration");
+        assert_eq!(adds.path, files[0].0);
+        assert_eq!(adds.line, 3);
+        let skips = declaration(&cases[1], &files).expect("skips declaration");
+        assert_eq!(skips.line, 7);
+        // Parameterized names reduce to the method.
+        assert_eq!(
+            declaration(&cases[2], &files),
+            Some(Declaration {
+                path: files[0].0.clone(),
+                line: 3
+            })
+        );
+        // Unknown method.
+        assert_eq!(declaration(&cases[3], &files), None);
+    }
+
+    #[test]
+    fn finds_java_method_declarations_but_not_calls() {
+        let suites = parse_junit(
+            "<testsuite><testcase classname='com.example.JavaTest' name='works'/></testsuite>",
+        );
+        let files = vec![(
+            "app/src/test/java/com/example/JavaTest.java".to_string(),
+            "class JavaTest {\n    @Test\n    public void works() {\n        helper();\n    }\n}\n"
+                .to_string(),
+        )];
+        assert_eq!(
+            declaration(&suites[0].cases[0], &files).map(|found| found.line),
+            Some(3)
+        );
+
+        // A call with the same name is not a declaration.
+        let call_only = vec![(
+            "app/src/test/java/com/example/JavaTest.java".to_string(),
+            "class JavaTest {\n    void run() {\n        works();\n    }\n}\n".to_string(),
+        )];
+        assert_eq!(declaration(&suites[0].cases[0], &call_only), None);
     }
 }

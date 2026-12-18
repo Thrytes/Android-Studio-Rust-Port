@@ -215,3 +215,79 @@ pub fn start(
     crate::lsp::LspClient::start_with_options(command, project, options)
         .map_err(|e| format!("kotlin-lsp ({}) failed: {e}", binary.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn variant(name: &str, module_dir: PathBuf, java_dirs: Vec<PathBuf>) -> crate::sync::Variant {
+        crate::sync::Variant {
+            module_path: ":app".to_string(),
+            module_name: "app".to_string(),
+            module_dir,
+            name: name.to_string(),
+            build_type: "debug".to_string(),
+            flavors: Vec::new(),
+            application_id: "com.example.app".to_string(),
+            resource_dirs: Vec::new(),
+            java_dirs,
+            manifests: Vec::new(),
+        }
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rstudio-kotlin-lsp-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_missing_build_directory_leaves_only_source_roots() {
+        let root = scratch("missing");
+        let source = root.join("src/main/java");
+        let config = AnalysisConfig::from_variant(&variant(
+            "debug",
+            root.join("no-such-module"),
+            vec![source.clone()],
+        ));
+        assert_eq!(config.source_roots, vec![source.clone()]);
+        assert_eq!(config.classpath, vec![source]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_the_active_variants_outputs_are_on_the_classpath() {
+        let root = scratch("variant");
+        let debug_classes = root.join("build/intermediates/javac/freeDebug/classes");
+        let release_classes = root.join("build/intermediates/javac/freeRelease/classes");
+        let dex_dir = root.join("build/intermediates/dex/freeDebug");
+        fs::create_dir_all(&debug_classes).unwrap();
+        fs::create_dir_all(&release_classes).unwrap();
+        fs::create_dir_all(&dex_dir).unwrap();
+        fs::write(dex_dir.join("classes.dex"), b"dex").unwrap();
+        assert_eq!(variant_classpath(&root, "freeDebug"), vec![debug_classes]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn settings_carry_the_variant_and_file_uris() {
+        let config = AnalysisConfig {
+            variant: "freeDebug".to_string(),
+            module: ":app".to_string(),
+            source_roots: vec![PathBuf::from("C:/project/app/src/main/java")],
+            classpath: vec![PathBuf::from("C:/project/app/build/classes")],
+        };
+        let settings = config.settings();
+        assert_eq!(settings["kotlin"]["variant"], "freeDebug");
+        assert_eq!(settings["kotlin"]["module"], ":app");
+        let roots = settings["kotlin"]["sourceRoots"].as_array().unwrap();
+        assert!(roots[0].as_str().unwrap().starts_with("file://"));
+        assert!(roots[0].as_str().unwrap().ends_with("/src/main/java"));
+        let classpath = settings["kotlin"]["classpath"].as_array().unwrap();
+        assert!(classpath[0].as_str().unwrap().ends_with("/build/classes"));
+    }
+}

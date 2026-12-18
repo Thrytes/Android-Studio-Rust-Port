@@ -207,7 +207,25 @@ pub struct SemanticsNode {
 /// literal content descriptions and the `contentDescription(...)`,
 /// `clickable` and `size(...)` entries of its modifier chain.
 pub fn parse_compose_tree(text: &str) -> Vec<SemanticsNode> {
+    parse_compose_tree_located(text)
+        .into_iter()
+        .map(|(_, node)| node)
+        .collect()
+}
+
+/// Like [`parse_compose_tree`], keeping each node's 1-based source line.
+///
+/// The line is where the composable name starts, so an editor can jump to a
+/// finding even though the tree itself is not rendered.
+pub fn parse_compose_tree_located(text: &str) -> Vec<(usize, SemanticsNode)> {
     let chars: Vec<char> = text.chars().collect();
+    // Prefix count of newlines: the line of an index is 1 + newlines[index].
+    let mut newlines: Vec<usize> = Vec::with_capacity(chars.len() + 1);
+    newlines.push(0);
+    for ch in &chars {
+        let count = newlines.last().copied().unwrap_or(0) + usize::from(*ch == '\n');
+        newlines.push(count);
+    }
     let mut nodes = Vec::new();
     let mut index = 0;
 
@@ -279,7 +297,7 @@ pub fn parse_compose_tree(text: &str) -> Vec<SemanticsNode> {
             }
         }
 
-        nodes.push(build_node(&name, &args, &body));
+        nodes.push((1 + newlines[start], build_node(&name, &args, &body)));
         // Continue inside the argument list so nested composables are found.
         index = open + 1;
     }
@@ -294,37 +312,46 @@ pub fn parse_compose_tree(text: &str) -> Vec<SemanticsNode> {
 /// under 48dp gets a touch-target warning. Findings carry line 0 because a
 /// source-derived tree has no source position.
 pub fn check_tree(nodes: &[SemanticsNode]) -> Vec<Issue> {
+    nodes
+        .iter()
+        .flat_map(|node| node_issues(node, 0))
+        .collect()
+}
+
+/// Rules for one node, anchored at `line` (0 when the tree has no positions).
+fn node_issues(node: &SemanticsNode, line: usize) -> Vec<Issue> {
     let mut issues = Vec::new();
 
-    for node in nodes {
-        if matches!(node.tag.as_str(), "Image" | "Icon") && !has_description(node) {
-            issues.push(tree_issue(
-                "error",
-                "missing-content-description",
-                format!("{} has no content description", node.tag),
-                node,
-            ));
-        }
+    if matches!(node.tag.as_str(), "Image" | "Icon") && !has_description(node) {
+        issues.push(tree_issue(
+            "error",
+            "missing-content-description",
+            format!("{} has no content description", node.tag),
+            node,
+            line,
+        ));
+    }
 
-        let clickable = is_clickable_node(node);
-        if clickable && !has_label(node) {
-            issues.push(tree_issue(
-                "error",
-                "clickable-without-label",
-                format!("clickable {} has no text or content description", node.tag),
-                node,
-            ));
-        }
+    let clickable = is_clickable_node(node);
+    if clickable && !has_label(node) {
+        issues.push(tree_issue(
+            "error",
+            "clickable-without-label",
+            format!("clickable {} has no text or content description", node.tag),
+            node,
+            line,
+        ));
+    }
 
-        if clickable {
-            if let Some(modifier) = small_touch_size(&node.modifiers) {
-                issues.push(tree_issue(
-                    "warning",
-                    "touch-target",
-                    format!("clickable {} has {modifier} under 48dp", node.tag),
-                    node,
-                ));
-            }
+    if clickable {
+        if let Some(modifier) = small_touch_size(&node.modifiers) {
+            issues.push(tree_issue(
+                "warning",
+                "touch-target",
+                format!("clickable {} has {modifier} under 48dp", node.tag),
+                node,
+                line,
+            ));
         }
     }
 
@@ -341,13 +368,132 @@ pub fn summary_tree(nodes: &[SemanticsNode]) -> String {
     )
 }
 
+/// Settings of the rendered preview a Compose check runs against.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewConfig {
+    /// Surface width in dp.
+    pub width_dp: u32,
+    /// Surface height in dp.
+    pub height_dp: u32,
+    /// Android font scale; 1.0 is the default.
+    pub font_scale: f32,
+}
+
+impl Default for PreviewConfig {
+    fn default() -> Self {
+        Self {
+            width_dp: 360,
+            height_dp: 640,
+            font_scale: 1.0,
+        }
+    }
+}
+
+/// Check Compose source as it would appear in a rendered preview.
+///
+/// Runs the tree rules with real source lines, resolves `@string/...` labels
+/// against `resources` (reporting references the preview cannot resolve),
+/// scales `fontSize(...)` by the preview font scale and flags fixed sizes that
+/// do not fit the surface. Without a Compose runtime this is the closest the
+/// checker gets: every finding is something the render would show.
+pub fn check_preview(
+    source: &str,
+    resources: &[(String, String)],
+    config: &PreviewConfig,
+) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    for (line, node) in parse_compose_tree_located(source) {
+        issues.extend(node_issues(&node, line));
+
+        for modifier in &node.modifiers {
+            if let Some(inner) = modifier
+                .strip_prefix("fontSize(")
+                .and_then(|rest| rest.strip_suffix(')'))
+            {
+                if let Some(sp) = compose_sp(inner) {
+                    let scaled = sp * config.font_scale;
+                    if scaled < MIN_TEXT_SP {
+                        issues.push(Issue {
+                            severity: "warning".to_string(),
+                            rule: "small-text".to_string(),
+                            message: format!(
+                                "fontSize {inner} is {scaled}sp at font scale {}",
+                                config.font_scale
+                            ),
+                            element: node.tag.clone(),
+                            line,
+                        });
+                    }
+                }
+            }
+            if let Some((axis, dp)) = oversized(modifier, config) {
+                issues.push(Issue {
+                    severity: "warning".to_string(),
+                    rule: "widget-too-large".to_string(),
+                    message: format!(
+                        "{modifier} puts {dp}dp on {axis}, larger than the {}x{}dp preview",
+                        config.width_dp, config.height_dp
+                    ),
+                    element: node.tag.clone(),
+                    line,
+                });
+            }
+        }
+
+        for label in [&node.text, &node.content_description].into_iter().flatten() {
+            let Some(name) = label.strip_prefix("@string/") else {
+                continue;
+            };
+            if !resources.iter().any(|(key, _)| key == name) {
+                issues.push(Issue {
+                    severity: "info".to_string(),
+                    rule: "missing-resource".to_string(),
+                    message: format!("@string/{name} is not in the preview resources"),
+                    element: node.tag.clone(),
+                    line,
+                });
+            }
+        }
+    }
+    issues
+}
+
+/// The first fixed dimension in `modifier` that exceeds the preview surface.
+fn oversized(modifier: &str, config: &PreviewConfig) -> Option<(String, f32)> {
+    let (name, inner) = modifier.split_once('(')?;
+    let inner = inner.strip_suffix(')')?;
+    let limit = match name {
+        "size" => config.width_dp.max(config.height_dp),
+        "width" => config.width_dp,
+        "height" => config.height_dp,
+        _ => return None,
+    };
+    for part in split_top_level(inner, ',') {
+        let value = part.rsplit_once('=').map(|(_, value)| value).unwrap_or(&part);
+        if let Some(dp) = compose_dp(value) {
+            if dp > limit as f32 {
+                return Some((name.to_string(), dp));
+            }
+        }
+    }
+    None
+}
+
+/// Numeric part of a Compose `12.sp` font size.
+fn compose_sp(value: &str) -> Option<f32> {
+    let value = value.trim();
+    let value = value.strip_suffix("sp")?.trim();
+    let value = value.strip_suffix('.').unwrap_or(value);
+    value.trim().parse().ok()
+}
+
 /// Turn one composable call into a node.
 fn build_node(tag: &str, args: &str, body: &str) -> SemanticsNode {
     let parts = split_top_level(args, ',');
     let text = match tag {
-        "Text" => positional_literal(&parts).or_else(|| named_literal(&parts, "text")),
-        "TextField" => named_literal(&parts, "value").or_else(|| positional_literal(&parts)),
-        "Button" => named_literal(&parts, "text")
+        "Text" => positional_label(&parts).or_else(|| named_label(&parts, "text")),
+        "TextField" => named_label(&parts, "value").or_else(|| positional_label(&parts)),
+        "Button" => named_label(&parts, "text")
             .or_else(|| nested_text(body))
             .or_else(|| nested_text(args)),
         _ => None,
@@ -358,6 +504,43 @@ fn build_node(tag: &str, args: &str, body: &str) -> SemanticsNode {
         text,
         content_description: description_in(args).or_else(|| description_in(body)),
     }
+}
+
+/// Readable label of a Compose expression.
+///
+/// Literals are unquoted, `stringResource(R.string.x)` becomes the marker
+/// `@string/x` so a preview can resolve it, and any other non-empty
+/// expression is kept as written: the checker cannot prove such a label is
+/// missing, so it must not report one.
+fn label_expression(expr: &str) -> Option<String> {
+    let expr = expr.trim();
+    if expr.is_empty() {
+        return None;
+    }
+    if let Some(literal) = as_string_literal(expr) {
+        return Some(literal);
+    }
+    if let Some(reference) = string_resource(expr) {
+        return Some(reference);
+    }
+    Some(expr.to_string())
+}
+
+/// `@string/name` for a `stringResource(R.string.name)` call.
+fn string_resource(expr: &str) -> Option<String> {
+    let inner = expr.strip_prefix("stringResource(")?.strip_suffix(')')?;
+    let reference = inner.split(',').next()?.trim();
+    let name = reference.strip_prefix("R.string.")?;
+    Some(format!("@string/{name}"))
+}
+
+/// Readable content description: `null` or an empty value means none.
+fn description_value(expr: &str) -> Option<String> {
+    let expr = expr.trim();
+    if expr.is_empty() || expr == "null" {
+        return None;
+    }
+    label_expression(expr)
 }
 
 /// Keep the modifier entries the tree checker cares about, in source order.
@@ -397,7 +580,11 @@ fn modifier_items(expr: &str) -> Vec<String> {
         while open < chars.len() && chars[open].is_whitespace() {
             open += 1;
         }
-        if !matches!(name.as_str(), "contentDescription" | "size") || chars.get(open) != Some(&'(') {
+        if !matches!(
+            name.as_str(),
+            "contentDescription" | "size" | "fontSize" | "width" | "height"
+        ) || chars.get(open) != Some(&'(')
+        {
             continue;
         }
         if let Some(close) = matching_delimiter(&chars, open) {
@@ -475,15 +662,14 @@ fn has_label(node: &SemanticsNode) -> bool {
             .unwrap_or(false)
 }
 
-/// Build one issue for a tree node. The tree carries no source line, so line 0
-/// marks a finding that has no editor position.
-fn tree_issue(severity: &str, rule: &str, message: String, node: &SemanticsNode) -> Issue {
+/// Build one issue for a tree node at `line` (0 = no editor position).
+fn tree_issue(severity: &str, rule: &str, message: String, node: &SemanticsNode, line: usize) -> Issue {
     Issue {
         severity: severity.to_string(),
         rule: rule.to_string(),
         message,
         element: node.tag.clone(),
-        line: 0,
+        line,
     }
 }
 
@@ -549,24 +735,24 @@ fn named_arg(part: &str) -> Option<(&str, &str)> {
     Some((name, value))
 }
 
-/// Literal value of the named argument `key`, if it is a string literal.
-fn named_literal(parts: &[String], key: &str) -> Option<String> {
+/// Readable label of the named argument `key`.
+fn named_label(parts: &[String], key: &str) -> Option<String> {
     parts.iter().find_map(|part| {
         let (name, value) = named_arg(part)?;
         if name == key {
-            as_string_literal(value)
+            label_expression(value)
         } else {
             None
         }
     })
 }
 
-/// First positional string literal in `parts`.
-fn positional_literal(parts: &[String]) -> Option<String> {
+/// First positional argument that has a readable label.
+fn positional_label(parts: &[String]) -> Option<String> {
     parts
         .iter()
         .filter(|part| named_arg(part).is_none())
-        .find_map(|part| as_string_literal(part))
+        .find_map(|part| label_expression(part))
 }
 
 /// Text of the first nested `Text(...)` call in a lambda body.
@@ -607,9 +793,7 @@ fn nested_text(region: &str) -> Option<String> {
         if let Some(close) = matching_delimiter(&chars, open) {
             let args: String = chars[open + 1..close].iter().collect();
             let parts = split_top_level(&args, ',');
-            if let Some(text) =
-                positional_literal(&parts).or_else(|| named_literal(&parts, "text"))
-            {
+            if let Some(text) = positional_label(&parts).or_else(|| named_label(&parts, "text")) {
                 return Some(text);
             }
             index = close + 1;
@@ -654,12 +838,12 @@ fn description_in(text: &str) -> Option<String> {
         let found = match chars.get(cursor) {
             Some('=') => {
                 let rest: String = chars[cursor + 1..].iter().collect();
-                as_string_literal(&first_expression(&rest))
+                description_value(&first_expression(&rest))
             }
             Some('(') => matching_delimiter(&chars, cursor).and_then(|close| {
                 let inner: String = chars[cursor + 1..close].iter().collect();
                 let parts = split_top_level(&inner, ',');
-                parts.first().and_then(|part| as_string_literal(part))
+                parts.first().and_then(|part| description_value(part))
             }),
             _ => None,
         };
@@ -1499,5 +1683,88 @@ mod tree_tests {
         );
         assert_eq!(summary_tree(&nodes), "3 nodes: 2 errors, 0 warnings, 0 info");
         assert_eq!(summary_tree(&[]), "0 nodes: 0 errors, 0 warnings, 0 info");
+    }
+
+    #[test]
+    fn located_parse_keeps_source_lines() {
+        let source = "Text(\"One\")\n\nButton(onClick = { }) {\n    Text(\"Two\")\n}\n";
+        let located = parse_compose_tree_located(source);
+        assert_eq!(
+            located.iter().map(|(line, _)| *line).collect::<Vec<_>>(),
+            vec![1, 3, 4]
+        );
+        assert_eq!(
+            parse_compose_tree(source),
+            located.into_iter().map(|(_, node)| node).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn string_resource_labels_are_kept_and_resolved_by_the_preview() {
+        let source = r#"
+            Text(stringResource(R.string.title))
+            Image(painter = p, contentDescription = stringResource(R.string.photo))
+        "#;
+        let nodes = parse_compose_tree(source);
+        assert_eq!(nodes[0].text.as_deref(), Some("@string/title"));
+        assert_eq!(
+            nodes[1].content_description.as_deref(),
+            Some("@string/photo")
+        );
+        // A resource-backed description is not a missing one.
+        assert!(check_tree(&nodes).is_empty());
+
+        let resources = vec![
+            ("title".to_string(), "Hello".to_string()),
+            ("photo".to_string(), "Photo".to_string()),
+        ];
+        let config = PreviewConfig::default();
+        assert!(check_preview(source, &resources, &config).is_empty());
+
+        // Unresolved references are reported against the preview resources.
+        let issues = check_preview(source, &[], &config);
+        assert_eq!(issues.len(), 2);
+        assert!(issues.iter().all(|issue| issue.rule == "missing-resource"));
+        assert_eq!(issues[0].line, 2);
+    }
+
+    #[test]
+    fn unreadable_labels_are_not_reported_missing() {
+        let nodes = parse_compose_tree("Button(onClick = { }) { Text(title) }");
+        assert!(!check_tree(&nodes)
+            .iter()
+            .any(|issue| issue.rule == "clickable-without-label"));
+
+        // An explicit null description is still a real finding.
+        let nulled =
+            parse_compose_tree(r#"Icon(Icons.Default.Close, contentDescription = null)"#);
+        assert!(check_tree(&nulled)
+            .iter()
+            .any(|issue| issue.rule == "missing-content-description"));
+    }
+
+    #[test]
+    fn preview_applies_font_scale_and_surface_size() {
+        let small = r#"Text("Tiny", modifier = Modifier.fontSize(10.sp))"#;
+        let config = PreviewConfig::default();
+        let issues = check_preview(small, &[], &config);
+        assert!(issues.iter().any(|issue| issue.rule == "small-text"));
+        assert_eq!(issues[0].line, 1);
+
+        // A larger font scale makes 10sp readable, so the finding goes away.
+        let scaled = PreviewConfig {
+            font_scale: 1.5,
+            ..PreviewConfig::default()
+        };
+        assert!(!check_preview(small, &[], &scaled)
+            .iter()
+            .any(|issue| issue.rule == "small-text"));
+
+        // A fixed width wider than the surface cannot fit the preview.
+        let wide =
+            "Button(onClick = { }, modifier = Modifier.width(400.dp)) { Text(\"Save\") }";
+        assert!(check_preview(wide, &[], &config)
+            .iter()
+            .any(|issue| issue.rule == "widget-too-large"));
     }
 }

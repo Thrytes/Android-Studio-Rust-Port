@@ -52,6 +52,28 @@ pub enum SessionState {
     Failed,
 }
 
+/// Which way a single step moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepKind {
+    /// Into the next call.
+    Into,
+    /// Over the next call.
+    Over,
+    /// Out of the current method.
+    Out,
+}
+
+impl StepKind {
+    /// `JDWP.StepDepth` value for this kind.
+    fn depth(self) -> u32 {
+        match self {
+            Self::Into => STEP_INTO,
+            Self::Over => STEP_OVER,
+            Self::Out => STEP_OUT,
+        }
+    }
+}
+
 /// One Java thread reported by the VM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadInfo {
@@ -146,6 +168,11 @@ impl DebugSession {
         matches!(self.state, SessionState::Paused | SessionState::Suspended)
     }
 
+    /// True after a step was sent and before its completion event arrives.
+    pub fn is_stepping(&self) -> bool {
+        self.state == SessionState::Running && self.paused_thread.is_some()
+    }
+
     /// Apply a VM suspension event.
     ///
     /// A suspend event only makes sense while the VM is live; in any other
@@ -164,6 +191,14 @@ impl DebugSession {
         if matches!(self.state, SessionState::Suspended | SessionState::Paused) {
             self.state = SessionState::Running;
             self.paused_thread = None;
+            self.clear_thread_suspension();
+        }
+    }
+
+    /// Clear the suspended flag on every known thread.
+    fn clear_thread_suspension(&mut self) {
+        for thread in &mut self.threads {
+            thread.suspended = false;
         }
     }
 
@@ -184,6 +219,9 @@ impl DebugSession {
         }
         self.state = SessionState::Paused;
         self.paused_thread = Some(thread_id);
+        for thread in &mut self.threads {
+            thread.suspended = thread.id == thread_id;
+        }
         self.frames.clear();
         self.variables.clear();
         self.evaluation = None;
@@ -199,8 +237,16 @@ impl DebugSession {
     /// the model does not act on produce no commands.
     pub fn on_event(&mut self, event: &DebugEvent, id_size: usize) -> Vec<JdwpCommand> {
         match event {
-            DebugEvent::BreakpointHit { thread, .. } | DebugEvent::StepCompleted { thread } => {
+            DebugEvent::BreakpointHit { thread, .. } => {
                 if !self.on_paused(*thread) {
+                    return Vec::new();
+                }
+                vec![frames(*thread, 0, u32::MAX, id_size)]
+            }
+            DebugEvent::StepCompleted { thread } => {
+                // Only the thread a step was sent for can finish it; a stale
+                // event from an old connection must not move the session.
+                if self.paused_thread != Some(*thread) || !self.on_paused(*thread) {
                     return Vec::new();
                 }
                 vec![frames(*thread, 0, u32::MAX, id_size)]
@@ -212,6 +258,7 @@ impl DebugSession {
                 self.variables.clear();
                 self.evaluation = None;
                 self.selected_frame = 0;
+                self.clear_thread_suspension();
                 Vec::new()
             }
             DebugEvent::VmStarted => {
@@ -247,6 +294,49 @@ impl DebugSession {
         self.variables.clear();
         self.evaluation = None;
         true
+    }
+
+    /// Store the thread list from an `AllThreads` reply.
+    ///
+    /// Keeps the selected thread by id when it still exists, otherwise clamps
+    /// to the list. The suspended flag follows the paused thread, so the
+    /// selector is backed by the live session. Returns the thread count.
+    pub fn apply_threads(&mut self, payload: &[u8], id_size: usize) -> usize {
+        let selected_id = self.threads.get(self.selected_thread).map(|thread| thread.id);
+        let mut threads = parse_threads(payload, id_size);
+        for thread in &mut threads {
+            thread.suspended = self.paused_thread == Some(thread.id);
+        }
+        self.selected_thread = selected_id
+            .and_then(|id| threads.iter().position(|thread| thread.id == id))
+            .unwrap_or(0);
+        self.threads = threads;
+        self.threads.len()
+    }
+
+    /// Select a thread by index, clearing the stack shown for the old one.
+    ///
+    /// Returns `false` (and changes nothing) when the index is out of range.
+    pub fn select_thread(&mut self, index: usize) -> bool {
+        if index >= self.threads.len() {
+            return false;
+        }
+        self.selected_thread = index;
+        self.frames.clear();
+        self.variables.clear();
+        self.evaluation = None;
+        self.selected_frame = 0;
+        true
+    }
+
+    /// `ThreadReference.Frames` for the selected thread.
+    ///
+    /// The stack of any listed thread can be shown, not only the paused one,
+    /// which is what switching the suspended-thread selector needs. `None`
+    /// when no thread is selected.
+    pub fn request_selected_thread_frames(&self, id_size: usize) -> Option<JdwpCommand> {
+        let thread = self.threads.get(self.selected_thread)?;
+        Some(frames(thread.id, 0, u32::MAX, id_size))
     }
 
     /// `StackFrame.GetValues` for the selected frame and paused thread.
@@ -320,6 +410,21 @@ impl DebugSession {
         Some(step_thread(self.paused_thread?, depth, id_size))
     }
 
+    /// Send a single step and start waiting for its completion event.
+    ///
+    /// The session must be paused on a thread. The returned command resumes
+    /// the VM, so the state moves to `Running` while the thread id stays for
+    /// the matching [`DebugEvent::StepCompleted`]. Returns `None` (and changes
+    /// nothing) otherwise.
+    pub fn begin_step(&mut self, kind: StepKind, id_size: usize) -> Option<JdwpCommand> {
+        if !self.is_paused() {
+            return None;
+        }
+        let thread = self.paused_thread?;
+        self.state = SessionState::Running;
+        Some(step_thread(thread, kind.depth(), id_size))
+    }
+
     /// Resume the paused thread and return the session to `Running`.
     ///
     /// Returns `None` when no thread is paused.
@@ -331,6 +436,7 @@ impl DebugSession {
         self.variables.clear();
         self.evaluation = None;
         self.selected_frame = 0;
+        self.clear_thread_suspension();
         Some(resume_thread(thread, id_size))
     }
 
@@ -397,6 +503,137 @@ impl DebugSession {
         }
         commands
     }
+
+    /// True when a prepared class could satisfy a pending breakpoint.
+    ///
+    /// `signature` is the JNI name from a `ClassPrepare` event. Only the
+    /// simple class name is compared, and `$` inner classes map to their
+    /// outer source file (`Main.kt` holds `Main$Inner`), because the VM
+    /// reports the real source file later with the line table. This is the
+    /// cheap filter that decides whether a later-loaded class is worth
+    /// resolving with [`Self::bind_class`].
+    pub fn wants_class(&self, signature: &str) -> bool {
+        let name = signature.trim_start_matches('L').trim_end_matches(';');
+        let simple = name.rsplit('/').next().unwrap_or(name);
+        let outer = simple.split('$').next().unwrap_or(simple);
+        self.breakpoints.iter().any(|breakpoint| {
+            breakpoint.state == BreakpointState::Pending
+                && breakpoint.path.file_stem().and_then(|stem| stem.to_str()) == Some(outer)
+        })
+    }
+
+    /// Bind pending breakpoints to a class the VM has prepared.
+    ///
+    /// The caller resolves `class` from the VM (source file, methods and line
+    /// table) and may call this for classes loaded after the user set the
+    /// breakpoint, or for classes already loaded when attaching. Every pending
+    /// breakpoint whose file matches and whose line is executable yields one
+    /// `EventRequest.Set`; it is then marked verified on that line, so a
+    /// repeated call never duplicates a request. Lines the class does not
+    /// report stay pending for another class with the same source file.
+    pub fn bind_class(&mut self, class: &LoadedClass, id_size: usize) -> Vec<BoundBreakpoint> {
+        let mut bound = Vec::new();
+        for breakpoint in &mut self.breakpoints {
+            if breakpoint.state != BreakpointState::Pending {
+                continue;
+            }
+            if !same_source(&breakpoint.path, &class.source) {
+                continue;
+            }
+            let Some(executable) = class
+                .lines
+                .iter()
+                .find(|executable| executable.line == breakpoint.line)
+            else {
+                continue;
+            };
+            bound.push(BoundBreakpoint {
+                path: breakpoint.path.clone(),
+                line: breakpoint.line,
+                command: breakpoint_request(
+                    0,
+                    class.class_id,
+                    executable.method_id,
+                    executable.index,
+                    id_size,
+                ),
+            });
+            breakpoint.state = BreakpointState::Verified {
+                line: executable.line,
+            };
+        }
+        bound
+    }
+
+    /// Bind against every class resolved so far.
+    ///
+    /// Call it again after each later `ClassPrepare`: already-bound
+    /// breakpoints are skipped, and a breakpoint set after its class loaded
+    /// binds on the next call. This is what makes breakpoint binding survive
+    /// classes that load after the breakpoint was set.
+    pub fn bind_classes(
+        &mut self,
+        classes: &[LoadedClass],
+        id_size: usize,
+    ) -> Vec<BoundBreakpoint> {
+        let mut bound = Vec::new();
+        for class in classes {
+            bound.extend(self.bind_class(class, id_size));
+        }
+        bound
+    }
+}
+
+/// One executable source line from a prepared class's method line table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecutableLine {
+    pub method_id: u64,
+    /// Bytecode index of the line's first instruction.
+    pub index: u64,
+    pub line: usize,
+}
+
+/// A class the VM has prepared, with the source lines that are executable.
+///
+/// `source` is the path the project knows (`app/src/main/java/.../Main.kt`);
+/// matching against a breakpoint tolerates a relative class path such as
+/// `com/example/Main.kt` and Windows separators.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedClass {
+    pub class_id: u64,
+    /// JNI signature, e.g. `Lcom/example/Main;`.
+    pub signature: String,
+    pub source: PathBuf,
+    pub lines: Vec<ExecutableLine>,
+}
+
+/// One breakpoint request produced by [`DebugSession::bind_class`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundBreakpoint {
+    pub path: PathBuf,
+    pub line: usize,
+    /// `EventRequest.Set` to send; the reply id goes to
+    /// [`DebugSession::record_breakpoint_request`].
+    pub command: JdwpCommand,
+}
+
+/// Compare a breakpoint path with the source path a class reports.
+///
+/// Both sides are normalised to forward slashes, and a relative class path is
+/// accepted as a suffix of an absolute project path. Windows paths are
+/// compared case-insensitively, matching the file system.
+fn same_source(breakpoint: &Path, class_source: &Path) -> bool {
+    fn normalize(path: &Path) -> String {
+        path.to_string_lossy()
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+    }
+    let breakpoint = normalize(breakpoint);
+    let class_source = normalize(class_source);
+    !class_source.is_empty()
+        && (breakpoint == class_source || breakpoint.ends_with(&format!("/{class_source}")))
 }
 
 /// One JDWP command ready for the transport to frame.
@@ -489,6 +726,11 @@ pub fn frames(thread_id: u64, start: u32, length: u32, id_size: usize) -> JdwpCo
     push_u32(&mut data, start);
     push_u32(&mut data, length);
     command(11, 6, data)
+}
+
+/// `VirtualMachine.AllThreads` (command set 1, command 4).
+pub fn all_threads() -> JdwpCommand {
+    command(1, 4, Vec::new())
 }
 
 /// `ThreadReference.Resume` (command set 11, command 3).
@@ -647,6 +889,33 @@ pub fn parse_frames(payload: &[u8], id_size: usize) -> Vec<StackFrame> {
         });
     }
     frames
+}
+
+/// Parse a `VirtualMachine.AllThreads` reply into thread infos.
+///
+/// Layout: `threads (4)`, then per thread the `threadID` and its name as a
+/// JDWP string. The suspended flag starts false; the session fills it from the
+/// paused thread. Truncation keeps the threads that were read completely.
+pub fn parse_threads(payload: &[u8], id_size: usize) -> Vec<ThreadInfo> {
+    let mut reader = Reader::new(payload);
+    let Some(count) = reader.u4() else {
+        return Vec::new();
+    };
+    let mut threads = Vec::new();
+    for _ in 0..count {
+        let Some(id) = reader.id(id_size) else {
+            break;
+        };
+        let Some(name) = reader.string() else {
+            break;
+        };
+        threads.push(ThreadInfo {
+            id,
+            name,
+            suspended: false,
+        });
+    }
+    threads
 }
 
 /// Parse a `StackFrame.Evaluate` reply into display text.
@@ -1068,6 +1337,8 @@ mod tests {
     fn step_event_pauses_on_its_thread() {
         let mut session = DebugSession::new();
         session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(9), 4);
+        assert!(session.begin_step(StepKind::Into, 4).is_some());
 
         let commands = session.on_event(&DebugEvent::StepCompleted { thread: 9 }, 4);
 
@@ -1317,6 +1588,82 @@ mod tests {
     }
 
     #[test]
+    fn begin_step_requires_pause_and_keeps_the_thread() {
+        let mut session = DebugSession::new();
+        assert_eq!(session.begin_step(StepKind::Over, 4), None);
+
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(42), 4);
+        let command = session.begin_step(StepKind::Over, 4).expect("step");
+
+        assert_eq!(command, step_thread(42, STEP_OVER, 4));
+        assert_eq!(session.state, SessionState::Running);
+        assert_eq!(session.paused_thread, Some(42));
+        assert!(session.is_stepping());
+        // The next step waits for the completion event.
+        assert_eq!(session.begin_step(StepKind::Into, 4), None);
+    }
+
+    #[test]
+    fn begin_step_selects_the_depth_for_each_kind() {
+        for (kind, depth) in [
+            (StepKind::Into, STEP_INTO),
+            (StepKind::Over, STEP_OVER),
+            (StepKind::Out, STEP_OUT),
+        ] {
+            let mut session = DebugSession::new();
+            session.set_state(SessionState::Running);
+            session.on_event(&breakpoint_hit(7), 4);
+            let command = session.begin_step(kind, 4).unwrap();
+            assert_eq!(command, step_thread(7, depth, 4));
+        }
+    }
+
+    #[test]
+    fn step_completion_for_another_thread_is_ignored() {
+        let mut session = DebugSession::new();
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(42), 4);
+        session.begin_step(StepKind::Over, 4).unwrap();
+
+        let commands = session.on_event(&DebugEvent::StepCompleted { thread: 7 }, 4);
+
+        assert!(commands.is_empty());
+        assert_eq!(session.state, SessionState::Running);
+        assert_eq!(session.paused_thread, Some(42));
+    }
+
+    #[test]
+    fn step_completion_advances_to_the_new_top_frame() {
+        let mut session = DebugSession::new();
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(42), 4);
+        session.load_frames(&frames_reply(&[(1, 2, 3)], 4), 4);
+        session.begin_step(StepKind::Into, 4).unwrap();
+
+        let commands = session.on_event(&DebugEvent::StepCompleted { thread: 42 }, 4);
+        assert_eq!(commands, vec![frames(42, 0, u32::MAX, 4)]);
+
+        session.load_frames(&frames_reply(&[(9, 2, 3)], 4), 4);
+        assert_eq!(session.selected_frame, 0);
+        assert_eq!(session.frames[0].id, 9);
+    }
+
+    #[test]
+    fn resume_during_a_step_drops_the_late_completion() {
+        let mut session = DebugSession::new();
+        session.set_state(SessionState::Running);
+        session.on_event(&breakpoint_hit(42), 4);
+        session.begin_step(StepKind::Over, 4).unwrap();
+
+        assert!(session.resume(4).is_some());
+        assert_eq!(session.paused_thread, None);
+        assert!(session
+            .on_event(&DebugEvent::StepCompleted { thread: 42 }, 4)
+            .is_empty());
+    }
+
+    #[test]
     fn resume_targets_the_paused_thread_and_returns_to_running() {
         let mut session = DebugSession::new();
         assert_eq!(session.resume(4), None);
@@ -1390,5 +1737,192 @@ mod tests {
         session.load_frames(&frames_reply(&[(1, 2, 3)], 4), 4);
         assert!(session.select_frame(0));
         assert!(!session.select_frame(1));
+    }
+
+    // ---------------------------------------------------- breakpoint binding
+
+    fn loaded(source: &str, lines: &[(usize, u64, u64)]) -> LoadedClass {
+        LoadedClass {
+            class_id: 0xAA,
+            signature: "Lcom/example/Main;".to_string(),
+            source: PathBuf::from(source),
+            lines: lines
+                .iter()
+                .map(|&(line, method_id, index)| ExecutableLine {
+                    method_id,
+                    index,
+                    line,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn bind_class_resolves_a_pending_breakpoint_to_an_executable_line() {
+        let mut session = DebugSession::new();
+        let path = Path::new("app/src/main/java/com/example/Main.kt");
+        session.toggle_breakpoint(path, 12);
+
+        let class = loaded("com/example/Main.kt", &[(12, 0xBB, 5)]);
+        let bound = session.bind_class(&class, 4);
+
+        assert_eq!(bound.len(), 1);
+        assert_eq!(bound[0].path, PathBuf::from(path));
+        assert_eq!(bound[0].line, 12);
+        assert_eq!(bound[0].command, breakpoint_request(0, 0xAA, 0xBB, 5, 4));
+        assert_eq!(
+            session.breakpoints[0].state,
+            BreakpointState::Verified { line: 12 }
+        );
+
+        // A repeated preparation of the same class must not duplicate it.
+        assert!(session.bind_class(&class, 4).is_empty());
+    }
+
+    #[test]
+    fn bind_class_skips_other_files_and_non_executable_lines() {
+        let mut session = DebugSession::new();
+        session.toggle_breakpoint(Path::new("app/src/main/java/com/example/Main.kt"), 99);
+        session.toggle_breakpoint(Path::new("app/src/main/java/com/example/Other.kt"), 12);
+
+        let class = loaded("com/example/Main.kt", &[(12, 1, 0)]);
+
+        assert!(session.bind_class(&class, 4).is_empty());
+        assert!(session
+            .breakpoints
+            .iter()
+            .all(|breakpoint| breakpoint.state == BreakpointState::Pending));
+    }
+
+    #[test]
+    fn bind_class_matches_windows_paths_and_relative_class_sources() {
+        let mut session = DebugSession::new();
+        session.toggle_breakpoint(
+            Path::new("D:\\work\\app\\src\\main\\java\\com\\example\\Main.kt"),
+            3,
+        );
+
+        let class = loaded("com/example/Main.kt", &[(3, 7, 0)]);
+
+        assert_eq!(session.bind_class(&class, 8).len(), 1);
+    }
+
+    #[test]
+    fn wants_class_matches_pending_breakpoints_by_outer_name() {
+        let mut session = DebugSession::new();
+        session.toggle_breakpoint(Path::new("Main.kt"), 1);
+
+        assert!(session.wants_class("Lcom/example/Main;"));
+        assert!(session.wants_class("Lcom/example/Main$Inner;"));
+        assert!(!session.wants_class("Lcom/example/Other;"));
+
+        session.bind_class(&loaded("Main.kt", &[(1, 1, 0)]), 4);
+        assert!(!session.wants_class("Lcom/example/Main;"));
+    }
+
+    #[test]
+    fn bind_classes_binds_a_breakpoint_set_after_its_class_loaded() {
+        let class = loaded("com/example/Main.kt", &[(4, 9, 2)]);
+        let mut session = DebugSession::new();
+
+        // The class is already loaded before the user clicks the gutter.
+        assert!(session
+            .bind_classes(std::slice::from_ref(&class), 4)
+            .is_empty());
+        session.toggle_breakpoint(Path::new("app/src/main/java/com/example/Main.kt"), 4);
+
+        // The next pass over the known classes binds it.
+        let bound = session.bind_classes(std::slice::from_ref(&class), 4);
+        assert_eq!(bound.len(), 1);
+        assert_eq!(bound[0].command, breakpoint_request(0, 0xAA, 9, 2, 4));
+    }
+
+    // ------------------------------------------------- thread selection
+
+    /// `VirtualMachine.AllThreads` reply for `(id, name)` pairs.
+    fn threads_reply(threads: &[(u64, &str)], id_size: usize) -> Vec<u8> {
+        let mut payload = Vec::new();
+        push_u32(&mut payload, threads.len() as u32);
+        for &(id, name) in threads {
+            push_test_id(&mut payload, id, id_size);
+            push_string(&mut payload, name);
+        }
+        payload
+    }
+
+    #[test]
+    fn all_threads_command_uses_the_vm_opcode() {
+        let command = all_threads();
+        assert_eq!((command.command_set, command.command), (1, 4));
+        assert!(command.data.is_empty());
+    }
+
+    #[test]
+    fn parse_threads_reads_ids_names_and_truncation() {
+        assert_eq!(
+            parse_threads(&threads_reply(&[(0x11, "main"), (0x22, "worker")], 4), 4),
+            vec![
+                ThreadInfo {
+                    id: 0x11,
+                    name: "main".to_string(),
+                    suspended: false,
+                },
+                ThreadInfo {
+                    id: 0x22,
+                    name: "worker".to_string(),
+                    suspended: false,
+                },
+            ]
+        );
+
+        // The second entry is missing its name.
+        let mut truncated = Vec::new();
+        push_u32(&mut truncated, 2);
+        push_test_id(&mut truncated, 1, 4);
+        push_string(&mut truncated, "main");
+        push_test_id(&mut truncated, 2, 4);
+        assert_eq!(parse_threads(&truncated, 4).len(), 1);
+        assert!(parse_threads(&[], 4).is_empty());
+    }
+
+    #[test]
+    fn thread_selection_drives_the_stack_request() {
+        let mut session = DebugSession::new();
+        assert_eq!(session.request_selected_thread_frames(4), None);
+
+        let payload = threads_reply(&[(0x11, "main"), (0x22, "worker")], 4);
+        assert_eq!(session.apply_threads(&payload, 4), 2);
+
+        session.load_frames(&frames_reply(&[(1, 2, 3)], 4), 4);
+        assert!(session.select_thread(1));
+        assert_eq!(session.selected_thread, 1);
+        // The old stack must not be shown for the newly selected thread.
+        assert!(session.frames.is_empty());
+        assert_eq!(
+            session.request_selected_thread_frames(4),
+            Some(frames(0x22, 0, u32::MAX, 4))
+        );
+        assert!(!session.select_thread(2));
+        assert_eq!(session.selected_thread, 1);
+    }
+
+    #[test]
+    fn thread_selection_survives_a_refresh_and_marks_the_paused_thread() {
+        let mut session = DebugSession::new();
+        let payload = threads_reply(&[(0x11, "main"), (0x22, "worker")], 4);
+        session.apply_threads(&payload, 4);
+        assert!(session.select_thread(1));
+
+        // The same thread stays selected when the list is reloaded.
+        session.apply_threads(&payload, 4);
+        assert_eq!(session.selected_thread, 1);
+
+        // A pause marks exactly the thread the VM suspended.
+        session.set_state(SessionState::Running);
+        assert!(session.on_paused(0x11));
+        assert!(session.threads[0].suspended);
+        assert!(!session.threads[1].suspended);
+        session.on_resumed();
+        assert!(session.threads.iter().all(|thread| !thread.suspended));
     }
 }

@@ -224,3 +224,187 @@ fn document_and_workspace_symbols() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn range_formatting_sends_utf16_selection() {
+    let root = unique_dir();
+    let client = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)
+        .expect("fake-lsp should start");
+
+    let file = root.join("Sample.kt");
+    // The emoji is one character but two UTF-16 code units, so character
+    // offsets after it differ from the LSP positions the server must receive.
+    let text = "val e = \"😀\"; val first = 1\nval second = 2\n";
+    client.did_open(&file, "kotlin", text).unwrap();
+
+    let char_offset = |needle: &str| -> usize {
+        let byte = text.find(needle).expect("needle in text");
+        text[..byte].chars().count()
+    };
+    let start = char_offset("first");
+    let end = text.chars().count() - 1; // just before the final newline
+    assert_eq!(start, 17, "character offset of the selection");
+
+    let edits = client.range_formatting(&file, text, start, end).unwrap();
+    assert_eq!(edits.len(), 1);
+
+    let first_line = text.lines().next().unwrap();
+    let width: usize = first_line.chars().map(char::len_utf16).sum();
+    assert_eq!((edits[0].start_line, edits[0].start_col), (0, 0));
+    assert_eq!((edits[0].end_line, edits[0].end_col), (0, width));
+    assert_eq!(edits[0].new_text, format!("    {first_line}"));
+    assert_eq!(
+        rstudio::lsp::apply_text_edits(text, &edits).unwrap(),
+        text.replacen(first_line, &format!("    {first_line}"), 1)
+    );
+
+    // The server saw UTF-16 columns (18 = 17 characters + the emoji's extra
+    // unit), not the raw character offsets.
+    let seen = client
+        .request(
+            "rustStudio/lastRangeFormatting",
+            serde_json::json!({}),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(seen["start"]["line"], 0);
+    assert_eq!(seen["start"]["character"], 18);
+    assert_eq!(seen["end"]["line"], 1);
+    assert_eq!(seen["end"]["character"], 14);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn stale_diagnostics_disappear_after_the_fix() {
+    let root = unique_dir();
+    let client = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)
+        .expect("fake-lsp should start");
+
+    let file = root.join("Sample.kt");
+    client
+        .did_open(&file, "kotlin", "fun main() {\n    missing()\n}\n")
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.diagnostics_for(&file).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.diagnostics_for(&file).len(), 1);
+
+    // Repair the call: the server republishes an empty list and the old
+    // error must not survive.
+    client
+        .did_change(&file, "fun main() {\n    1 + 1\n}\n")
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !client.diagnostics_for(&file).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        client.diagnostics_for(&file).is_empty(),
+        "the fixed file still shows the old error"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn capabilities_reflect_the_server_advertisement() {
+    let root = unique_dir();
+    let client = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)
+        .expect("fake-lsp should start");
+
+    let capabilities = client.capabilities();
+    assert_eq!(capabilities.sync_kind(), 1);
+    for advertised in [
+        "hover",
+        "definition",
+        "references",
+        "document formatting",
+        "range formatting",
+    ] {
+        assert!(
+            capabilities.supports(advertised),
+            "fake-lsp advertised {advertised}"
+        );
+    }
+    // fake-lsp answers these but never advertised them, so the provider
+    // display must not promise them.
+    for unadvertised in ["rename", "completion", "code action"] {
+        assert!(
+            !capabilities.supports(unadvertised),
+            "fake-lsp did not advertise {unadvertised}"
+        );
+    }
+    assert_eq!(
+        client.capability_summary(),
+        "definition, document formatting, full sync, hover, range formatting, references"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn killed_server_wakes_a_pending_request_and_a_restart_works() {
+    let root = unique_dir();
+    let mut client = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)
+        .expect("fake-lsp should start");
+
+    // The request is in flight when the helper dies: it must fail on the
+    // exit, not sit in the timeout.
+    let started = Instant::now();
+    let result = client.request(
+        "rustStudio/crash",
+        serde_json::json!({}),
+        Duration::from_secs(10),
+    );
+    assert!(result.is_err(), "a dead server cannot answer");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the pending request wakes on exit instead of waiting for its timeout"
+    );
+    // The pipe closes slightly before the process is reaped; poll briefly.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.is_running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!client.is_running(), "the killed server is reported as gone");
+
+    // Resume: a fresh client for the same root answers again.
+    let restarted = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)
+        .expect("fake-lsp should restart");
+    let file = root.join("Sample.kt");
+    restarted.did_open(&file, "kotlin", "fun main()\n").unwrap();
+    let hover = restarted.hover(&file, 0, 4).unwrap().expect("hover contents");
+    assert!(hover.contains("fun main()"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_late_reply_cannot_corrupt_the_next_request() {
+    let root = unique_dir();
+    let client = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)
+        .expect("fake-lsp should start");
+
+    // The reply arrives long after this request gave up.
+    let timed_out = client.request(
+        "rustStudio/echoAfter",
+        serde_json::json!({"delayMs": 300, "value": "stale"}),
+        Duration::from_millis(50),
+    );
+    assert!(timed_out.is_err(), "the request times out");
+
+    // The server is still busy with the stale request; the next one must get
+    // its own reply, never the late one.
+    let fresh = client
+        .request(
+            "rustStudio/echoAfter",
+            serde_json::json!({"delayMs": 0, "value": "fresh"}),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(fresh, serde_json::json!("fresh"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

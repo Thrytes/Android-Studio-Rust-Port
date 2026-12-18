@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -17,6 +18,74 @@ use std::time::{Duration, Instant};
 use rstudio::studio::{RunPhase, Studio, SyncState};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+/// Android SDK root from the environment, if one exists.
+fn sdk_root() -> Option<PathBuf> {
+    for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Ok(value) = std::env::var(var) {
+            let path = PathBuf::from(&value);
+            if !value.trim().is_empty() && path.is_dir() {
+                return Some(path);
+            }
+        }
+    }
+    let base = std::env::var("LOCALAPPDATA").ok()?;
+    let path = PathBuf::from(base).join("Android").join("Sdk");
+    path.is_dir().then_some(path)
+}
+
+/// Whether `java` can be started from PATH.
+fn java_available() -> bool {
+    Command::new("java")
+        .arg("-version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+/// Serial of an authorized device from `adb devices`, when one is attached.
+fn attached_device(sdk: &std::path::Path) -> Option<String> {
+    let adb = sdk.join("platform-tools").join("adb.exe");
+    if !adb.is_file() {
+        return None;
+    }
+    let output = Command::new(adb).arg("devices").output().ok()?;
+    let listing = String::from_utf8_lossy(&output.stdout);
+    listing.lines().skip(1).find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let serial = fields.next()?;
+        (fields.next() == Some("device")).then(|| serial.to_string())
+    })
+}
+
+/// Fail fast with one readable line when the real-Gradle environment is absent.
+///
+/// The wizard generates the wrapper, so only the SDK and JDK are required. A
+/// device is reported but not required: without one the run is expected to
+/// stop after the build, which the test asserts.
+fn require_real_environment() {
+    let mut missing: Vec<String> = Vec::new();
+    if sdk_root().is_none() {
+        missing.push("Android SDK (ANDROID_HOME or %LOCALAPPDATA%\\Android\\Sdk)".to_string());
+    }
+    if !java_available() {
+        missing.push("JDK (`java` on PATH)".to_string());
+    }
+    if !missing.is_empty() {
+        panic!("real_new_project requires {}", missing.join("; "));
+    }
+    let sdk = sdk_root().expect("checked above");
+    match attached_device(&sdk) {
+        Some(serial) => println!(
+            "real_new_project environment ready: sdk={} java=yes device={serial}",
+            sdk.display()
+        ),
+        None => println!(
+            "real_new_project environment ready: sdk={} java=yes device=none (deployment will stop after the build)",
+            sdk.display()
+        ),
+    }
+}
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -44,8 +113,9 @@ fn pump(studio: &mut Studio, timeout: Duration, mut done: impl FnMut(&Studio) ->
 }
 
 #[test]
-#[ignore = "needs Android SDK + Gradle cache; run with --ignored"]
+#[ignore = "needs Android SDK + JDK + warm Gradle cache; an authorized device serial is needed for launch (run with --ignored)"]
 fn create_sync_edit_and_build_a_fresh_app() {
+    require_real_environment();
     let root = scratch("fresh");
     let mut studio = Studio::new(PathBuf::from(env!("CARGO_BIN_EXE_rstudio")));
     studio.restore_session = false;

@@ -94,6 +94,47 @@ pub fn direction(from: &str, to: &str, modules: &[Module]) -> Option<&'static st
     }
 }
 
+/// One dependency edge with its direction and resolution state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edge {
+    /// Module that declared the dependency.
+    pub from: String,
+    /// The declared dependency.
+    pub to: String,
+    /// Direction text from [`direction`], or `None` when an end is unknown.
+    pub direction: Option<&'static str>,
+    /// Why the edge is unresolved, or `None` when both ends are known.
+    pub missing: Option<String>,
+}
+
+/// Edges of one module, or of every module when `name` is `None`.
+///
+/// The graph is expanded lazily: only the requested module's dependency lines
+/// are walked instead of building the whole graph up front. Every edge keeps
+/// the declaring module as its source, the known direction when both ends are
+/// in the model, and the reason when a target is missing from it. Sorted by
+/// `from`, then `to`.
+pub fn edges(modules: &[Module], name: Option<&str>) -> Vec<Edge> {
+    let mut edges = Vec::new();
+    for module in modules
+        .iter()
+        .filter(|module| name.map_or(true, |wanted| module.name == wanted))
+    {
+        for dependency in &module.dependencies {
+            edges.push(Edge {
+                from: module.name.clone(),
+                to: dependency.clone(),
+                direction: direction(&module.name, dependency, modules),
+                missing: find(modules, dependency)
+                    .is_none()
+                    .then(|| format!("{dependency} is not a known module")),
+            });
+        }
+    }
+    edges.sort_by(|a, b| a.from.cmp(&b.from).then_with(|| a.to.cmp(&b.to)));
+    edges
+}
+
 /// Base modules that depend on a feature, as sorted display lines.
 pub fn invalid_edges(modules: &[Module]) -> Vec<String> {
     let mut edges = Vec::new();
@@ -232,6 +273,45 @@ mod tests {
         let modules = sample();
         assert_eq!(direction(":missing", ":app", &modules), None);
         assert_eq!(direction(":app", ":missing", &modules), None);
+    }
+
+    #[test]
+    fn edges_keep_source_direction_and_missing_state() {
+        let modules = parse(":app base -> :feature-a, :core\n:feature-a feature -> :app, :gone\n:core library");
+        let all = edges(&modules, None);
+        assert_eq!(all.len(), 4);
+        let app_to_feature = all
+            .iter()
+            .find(|edge| edge.from == ":app" && edge.to == ":feature-a")
+            .unwrap();
+        assert_eq!(
+            app_to_feature.direction,
+            Some("base depends on feature (invalid)")
+        );
+        assert_eq!(app_to_feature.missing, None);
+        let feature_to_gone = all
+            .iter()
+            .find(|edge| edge.from == ":feature-a" && edge.to == ":gone")
+            .unwrap();
+        assert_eq!(feature_to_gone.direction, None);
+        assert!(feature_to_gone
+            .missing
+            .as_deref()
+            .unwrap()
+            .contains(":gone"));
+        let app_to_core = all
+            .iter()
+            .find(|edge| edge.from == ":app" && edge.to == ":core")
+            .unwrap();
+        assert_eq!(app_to_core.direction, Some("unrelated"));
+    }
+
+    #[test]
+    fn edges_expand_only_the_requested_module() {
+        let modules = parse(":app base -> :feature-a\n:feature-a feature -> :app");
+        assert_eq!(edges(&modules, Some(":app")).len(), 1);
+        assert_eq!(edges(&modules, Some(":feature-a")).len(), 1);
+        assert!(edges(&modules, Some(":nope")).is_empty());
     }
 
     #[test]

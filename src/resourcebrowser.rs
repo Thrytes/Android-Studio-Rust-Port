@@ -4,6 +4,10 @@
 //! The browser only needs a path and, for `values/` files, the XML text. That
 //! keeps it usable for a whole project index as well as for one file opened in
 //! the editor, without depending on the project model.
+//!
+//! Drawable rows can also be inspected: [`preview`] reads a bitmap header or a
+//! vector drawable through the preview helper and returns a renderable label
+//! plus the vector path data.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -312,6 +316,42 @@ fn attribute_value(tag: &str, wanted: &str) -> Option<String> {
     }
 }
 
+/// What the resource list can show for one drawable row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+    /// One-line description, such as `icon.png: 24x24 PNG (8-bit RGBA)`.
+    pub summary: String,
+    /// Vector path lines; empty for bitmaps.
+    pub paths: Vec<String>,
+}
+
+/// Inspect a drawable or mipmap resource from its file bytes.
+///
+/// Bitmaps are identified from their header and described with their pixel
+/// size; vector XML is described and its viewport/path lines are returned so
+/// the caller can render them. Non-drawable rows and unreadable content yield
+/// `None`, which keeps the list's open-source action as the fallback.
+pub fn preview(resource: &Resource, bytes: &[u8]) -> Option<Preview> {
+    if resource.kind != "drawable" && resource.kind != "mipmap" {
+        return None;
+    }
+    if crate::drawablepreview::image_info(&resource.path, bytes).is_some() {
+        return Some(Preview {
+            summary: crate::drawablepreview::describe(&resource.path, bytes),
+            paths: Vec::new(),
+        });
+    }
+    let xml = std::str::from_utf8(bytes).ok()?;
+    let paths = crate::drawablepreview::vector_preview(xml);
+    if paths.is_empty() {
+        return None;
+    }
+    Some(Preview {
+        summary: crate::drawablepreview::describe(&resource.path, bytes),
+        paths,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,5 +489,82 @@ mod tests {
             summary(&resources),
             "6 resources: 3 color, 2 string, 1 drawable"
         );
+    }
+
+    fn png_fixture(width: u32, height: u32, bits: u8, color_type: u8) -> Vec<u8> {
+        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.push(bits);
+        bytes.push(color_type);
+        bytes.extend_from_slice(&[0, 0, 0]); // compression, filter and interlace
+        bytes.extend_from_slice(&[0, 0, 0, 0]); // CRC
+        bytes
+    }
+
+    #[test]
+    fn preview_reads_bitmap_dimensions() {
+        let icon = resource("drawable", "icon", "hdpi", "res/drawable-hdpi/icon.png");
+        let preview = preview(&icon, &png_fixture(24, 16, 8, 6)).unwrap();
+        assert!(preview.paths.is_empty());
+        assert!(preview.summary.contains("24x16 PNG"), "{}", preview.summary);
+        assert!(preview.summary.contains("RGBA"), "{}", preview.summary);
+    }
+
+    #[test]
+    fn preview_reads_vector_paths() {
+        let icon = resource("drawable", "ic", "", "res/drawable/ic.xml");
+        let xml = br#"<vector xmlns:android="http://schemas.android.com/apk/res/android"
+            android:viewportWidth="24" android:viewportHeight="24">
+            <path android:pathData="M0,0 L10,10"/>
+            <path android:pathData="M10,10 L20,20"/>
+        </vector>"#;
+        let preview = preview(&icon, xml).unwrap();
+        assert_eq!(
+            preview.paths,
+            vec![
+                "viewport: 24x24",
+                "path 1: M0,0 L10,10",
+                "path 2: M10,10 L20,20"
+            ]
+        );
+        assert!(
+            preview.summary.contains("vector 24x24"),
+            "{}",
+            preview.summary
+        );
+        assert!(preview.summary.contains("2 path(s)"), "{}", preview.summary);
+    }
+
+    #[test]
+    fn preview_accepts_mipmap_rows() {
+        let icon = resource(
+            "mipmap",
+            "ic_launcher",
+            "anydpi-v26",
+            "res/mipmap-anydpi-v26/ic_launcher.xml",
+        );
+        let xml = br#"<vector android:viewportWidth="108" android:viewportHeight="108">
+            <path android:pathData="M0,0 L1,1"/>
+        </vector>"#;
+        let preview = preview(&icon, xml).unwrap();
+        assert_eq!(
+            preview.paths,
+            vec!["viewport: 108x108", "path 1: M0,0 L1,1"]
+        );
+    }
+
+    #[test]
+    fn preview_ignores_non_drawables_and_unreadable_content() {
+        let title = resource("string", "title", "", "res/values/strings.xml");
+        assert!(preview(&title, &png_fixture(1, 1, 8, 6)).is_none());
+
+        let notes = resource("drawable", "notes", "", "res/drawable/notes.txt");
+        assert!(preview(&notes, b"hello").is_none());
+
+        let broken = resource("drawable", "broken", "", "res/drawable/broken.xml");
+        assert!(preview(&broken, b"<vector><path").is_none());
     }
 }

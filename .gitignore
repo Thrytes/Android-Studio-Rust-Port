@@ -4,6 +4,12 @@
 # Freebuff local state
 /.freebuff/
 
+# Local agent/session state (progress, claims, blockers)
+/.coding-progress/
+
+# Local tool/build logs
+*.log
+
 # Gradle/Android fixture build artifacts
 .gradle/
 build/
@@ -11,3 +17,9 @@ build/
 local.properties
 *.apk
 *.aab
+
+# Secrets (never commit)
+.env
+.env.*
+*.keystore
+*.jks

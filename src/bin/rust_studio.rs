@@ -1,18 +1,64 @@
 //! Rust Studio - native window.
 
+// The GUI never needs a console window. `--help` and argument errors still
+// reach the terminal that started it through `attach_parent_console`.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use rstudio::gui::{apply_theme, StudioApp};
 use rstudio::startup::{self, USAGE};
 use rstudio::studio::{find_cli, Studio};
+
+/// Attach this GUI process to the console that started it, when there is one.
+///
+/// A `windows` subsystem binary has no console of its own, so `--help` and
+/// argument errors would be invisible when run from a terminal. Attaching to
+/// the parent console and pointing the standard handles at `CONOUT$` lets the
+/// text reach that terminal. Launched from Explorer nothing is attached and
+/// the GUI simply starts.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use std::os::windows::io::AsRawHandle;
+
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX; // (DWORD)-1
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+        fn SetStdHandle(handle: u32, value: *mut std::ffi::c_void) -> i32;
+    }
+
+    // SAFETY: both calls are plain Win32 handle operations with no aliasing or
+    // lifetime requirements. The console handle stays valid because the file
+    // is leaked for the lifetime of the process.
+    unsafe {
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            return;
+        }
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            let handle = file.as_raw_handle() as *mut std::ffi::c_void;
+            SetStdHandle(STD_OUTPUT_HANDLE, handle);
+            SetStdHandle(STD_ERROR_HANDLE, handle);
+            std::mem::forget(file);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console() {}
 
 fn main() -> eframe::Result<()> {
     let startup = match startup::parse(std::env::args().skip(1)) {
         Ok(startup) => startup,
         Err(message) => {
+            attach_parent_console();
             eprintln!("{message}\n\n{USAGE}");
             std::process::exit(2);
         }
     };
     if startup.help {
+        attach_parent_console();
         print!("{USAGE}");
         return Ok(());
     }

@@ -49,10 +49,15 @@ pub fn parse_diagnostic(line: &str) -> Option<Diagnostic> {
         let Some((line, column, tail)) = split_location(&rest[idx + 1..]) else {
             continue;
         };
-        let Some((word, message)) = tail.split_once(": ") else {
-            continue;
-        };
-        let Some(severity) = severity_name(word).or(prefix_severity) else {
+        let explicit = tail
+            .split_once(": ")
+            .and_then(|(word, message)| severity_name(word).map(|severity| (severity, message)));
+        // A `e:` / `w:` tag already named the severity, so a message without
+        // its own `error:` word (Kotlin's `Unresolved reference: foo`) is kept
+        // whole instead of losing its first segment.
+        let Some((severity, message)) = explicit.or_else(|| {
+            prefix_severity.map(|severity| (severity, tail))
+        }) else {
             continue;
         };
         let path = rest[..idx].trim();
@@ -89,27 +94,38 @@ pub fn copy_text(text: &str) -> String {
             .collect::<Vec<_>>()
             .join("\n");
     }
-    parsed
+    copy_diagnostics(&parsed)
+}
+
+/// Clipboard shape for an arbitrary subset of parsed diagnostics.
+///
+/// The subset keeps its given order and every entry keeps its path, so a
+/// grouped build panel can copy exactly the rows the user checked.
+pub fn copy_diagnostics(diagnostics: &[Diagnostic]) -> String {
+    diagnostics
         .iter()
         .map(normalized)
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// Copy only the selected 1-based lines that parse as diagnostics.
+/// Copy an arbitrary subset of displayed build-output rows.
 ///
-/// Selected lines keep their text order. If none of them parses, the raw
-/// selected lines are returned instead, so a selection of ordinary output is
-/// still copied verbatim.
-pub fn selected_copy(text: &str, selected: &[usize]) -> String {
+/// `rows` is what the panel shows (a scrolled slice is fine), and `selected`
+/// holds 0-based indexes into it. Selected diagnostic rows are normalized to
+/// `path:line:column: severity: message`; when none of them parses, the
+/// selected plain rows are copied verbatim. Output follows row order;
+/// duplicates and out-of-range indexes are ignored.
+pub fn copy_rows<T: AsRef<str>>(rows: &[T], selected: &[usize]) -> String {
     let mut raw = Vec::new();
     let mut parsed = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        if !selected.contains(&(index + 1)) {
+    for (index, row) in rows.iter().enumerate() {
+        if !selected.contains(&index) {
             continue;
         }
-        raw.push(line);
-        if let Some(diagnostic) = parse_diagnostic(line) {
+        let row = row.as_ref();
+        raw.push(row);
+        if let Some(diagnostic) = parse_diagnostic(row) {
             parsed.push(normalized(&diagnostic));
         }
     }
@@ -118,6 +134,20 @@ pub fn selected_copy(text: &str, selected: &[usize]) -> String {
     } else {
         parsed.join("\n")
     }
+}
+
+/// Copy only the selected 1-based lines that parse as diagnostics.
+///
+/// Selected lines keep their text order. If none of them parses, the raw
+/// selected lines are returned instead, so a selection of ordinary output is
+/// still copied verbatim.
+pub fn selected_copy(text: &str, selected: &[usize]) -> String {
+    let rows: Vec<&str> = text.lines().collect();
+    let zero_based: Vec<usize> = selected
+        .iter()
+        .filter_map(|line| line.checked_sub(1))
+        .collect();
+    copy_rows(&rows, &zero_based)
 }
 
 /// Copy only the selected 1-based lines that parse as diagnostics.
@@ -517,5 +547,76 @@ mod tests {
             summary_lines(text, &[1, 1, 9]),
             "1 selected: 1 diagnostic, 0 plain"
         );
+    }
+
+    #[test]
+    fn prefix_severity_keeps_the_whole_message() {
+        // Kotlin prints the message without repeating an `error:` word.
+        let d = parse_diagnostic("e: file:///C:/A.kt:12:5: Unresolved reference: foo").unwrap();
+        assert_eq!(d.path, "/C:/A.kt");
+        assert_eq!(d.severity, "error");
+        assert_eq!(d.message, "Unresolved reference: foo");
+
+        let w = parse_diagnostic("w: C:\\A.kt:3: Deprecated: use B").unwrap();
+        assert_eq!(w.severity, "warning");
+        assert_eq!(w.message, "Deprecated: use B");
+
+        // An explicit severity word still wins over the tag.
+        let mixed = parse_diagnostic("e: A.kt:1: warning: careful").unwrap();
+        assert_eq!(mixed.severity, "warning");
+        assert_eq!(mixed.message, "careful");
+    }
+
+    #[test]
+    fn copy_diagnostics_keeps_paths_and_order() {
+        let all = diagnostics("w: B.kt:2: warning: b\ne: A.kt:1:5: error: a");
+        assert_eq!(all.len(), 2);
+        assert_eq!(copy_diagnostics(&all[1..]), "A.kt:1:5: error: a");
+        assert_eq!(copy_diagnostics(&[]), "");
+        assert_eq!(
+            copy_diagnostics(&all),
+            copy_text("w: B.kt:2: warning: b\ne: A.kt:1:5: error: a")
+        );
+    }
+
+    #[test]
+    fn copy_rows_copies_an_arbitrary_subset() {
+        let rows = [
+            "BUILD FAILED",
+            "e: file:///C:/A.kt:12:5: error: bad",
+            "note",
+            "w: /h/B.kt:7: warning: unused",
+        ];
+        // Out of order, duplicated and out of range: output follows row order.
+        assert_eq!(
+            copy_rows(&rows, &[3, 1, 1, 99]),
+            "/C:/A.kt:12:5: error: bad\n/h/B.kt:7:1: warning: unused"
+        );
+        // No diagnostic selected: the plain rows are kept verbatim.
+        assert_eq!(copy_rows(&rows, &[2, 0]), "BUILD FAILED\nnote");
+        assert_eq!(copy_rows(&rows, &[]), "");
+    }
+
+    #[test]
+    fn selected_copy_is_the_one_based_view_of_copy_rows() {
+        let text = "e: /C:/A.kt:1:1: error: bad\nBUILD FAILED\nw: /h/B.kt:7: warning: unused";
+        let rows: Vec<&str> = text.lines().collect();
+        for selected in [
+            Vec::<usize>::new(),
+            vec![1],
+            vec![2, 1],
+            vec![3, 1],
+            vec![0, 4],
+        ] {
+            let zero_based: Vec<usize> = selected
+                .iter()
+                .filter_map(|line| line.checked_sub(1))
+                .collect();
+            assert_eq!(
+                selected_copy(text, &selected),
+                copy_rows(&rows, &zero_based),
+                "selection {selected:?}"
+            );
+        }
     }
 }

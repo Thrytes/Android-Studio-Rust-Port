@@ -201,7 +201,17 @@ fn code(text: &str, extension: &str) -> Vec<Item> {
 
     for (index, raw) in text.lines().enumerate() {
         let line_number = index + 1;
-        let code = code_part(raw);
+        // A line that starts inside a block comment declares nothing until
+        // the comment closes; only the text after `*/` is code.
+        let visible = if in_comment {
+            match raw.find("*/") {
+                Some(end) => &raw[end + 2..],
+                None => "",
+            }
+        } else {
+            raw
+        };
+        let code = code_part(visible);
         let trimmed = code.trim();
 
         if !trimmed.is_empty() && !trimmed.starts_with('@') {
@@ -482,6 +492,136 @@ public class MainActivity extends Activity {
     #[test]
     fn unknown_files_have_no_outline() {
         assert!(parse("hello", "txt").is_empty());
+    }
+
+    #[test]
+    fn invalid_kotlin_keeps_surrounding_declarations_and_recovers() {
+        // An unterminated call is what typing looks like mid-edit.
+        let broken = "\
+class Kept {
+    fun before() {}
+
+    fun half(   // missing close paren and body
+
+    fun after() {}
+}
+";
+        let items = parse(broken, "kt");
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"Kept"), "{labels:?}");
+        assert!(labels.contains(&"before()"), "{labels:?}");
+        assert!(labels.contains(&"half()"), "{labels:?}");
+        assert!(labels.contains(&"after()"), "{labels:?}");
+
+        // After the repair the outline still holds every declaration.
+        let repaired = broken.replace(
+            "fun half(   // missing close paren and body",
+            "fun half() {}",
+        );
+        let items = parse(&repaired, "kt");
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"Kept"), "{labels:?}");
+        assert!(labels.contains(&"before()"), "{labels:?}");
+        assert!(labels.contains(&"half()"), "{labels:?}");
+        assert!(labels.contains(&"after()"), "{labels:?}");
+    }
+
+    #[test]
+    fn an_unterminated_comment_hides_its_span_and_recovers() {
+        let broken = "\
+class Outer {
+    /* note without an end
+    fun hidden() {}
+}
+fun after() {}
+";
+        let items = parse(broken, "kt");
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"Outer"), "{labels:?}");
+        assert!(!labels.contains(&"hidden()"), "inside the comment: {labels:?}");
+        assert!(
+            !labels.contains(&"after()"),
+            "an open comment runs to the end: {labels:?}"
+        );
+
+        // Repair: close the comment before the class brace.
+        let repaired = broken.replace("}\nfun after", "*/\n}\nfun after");
+        let items = parse(&repaired, "kt");
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"Outer"), "{labels:?}");
+        assert!(!labels.contains(&"hidden()"), "still commented: {labels:?}");
+        assert!(labels.contains(&"after()"), "{labels:?}");
+    }
+
+    #[test]
+    fn pathological_kotlin_never_panics() {
+        for source in [
+            "class {\n",
+            "fun \n",
+            "}\n}\n}\n",
+            "class A { val s = \"\"\"\n{\n",
+            "/*\nclass Hidden\n",
+            "\u{0}\u{1}class B {\n",
+            "class É { fun ü() {} }\n",
+            "class A { fun b( \n class C {\n",
+            "class A<T {\n class B {\n",
+            "import static a.b.;\nclass D {\n",
+        ] {
+            let _ = parse(source, "kt");
+            let _ = parse(source, "java");
+        }
+    }
+
+    #[test]
+    fn incomplete_java_generics_nested_classes_and_a_bad_import_survive() {
+        // Mid-edit Java: an unclosed generic, an incomplete call, a half-typed
+        // static import, and a nested class.
+        let broken = "\
+package demo;
+import static java.util.Collections.;
+public class Box<T {
+    void before() {}
+    List<String> broken(
+    class Nested {
+        void inner() {}
+    }
+    void after() {}
+}
+";
+        let items = parse(broken, "java");
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"Box"), "{labels:?}");
+        assert!(labels.contains(&"before()"), "{labels:?}");
+        assert!(labels.contains(&"Nested"), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label.starts_with("inner")),
+            "{labels:?}"
+        );
+        assert!(labels.contains(&"after()"), "{labels:?}");
+
+        let nested = items.iter().find(|i| i.label == "Nested").expect("Nested");
+        let inner = items
+            .iter()
+            .find(|i| i.label.starts_with("inner"))
+            .expect("inner");
+        assert_eq!(nested.depth, 1, "nested class one level down");
+        assert_eq!(inner.depth, 2, "method inside the nested class");
+
+        // Repair the generic and the call: the outline keeps the old
+        // declarations and gains the fixed one.
+        let repaired = broken
+            .replace("Box<T {", "Box<T> {")
+            .replace("List<String> broken(", "List<String> broken() {");
+        let items = parse(&repaired, "java");
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"Box"), "{labels:?}");
+        assert!(labels.contains(&"before()"), "{labels:?}");
+        assert!(labels.contains(&"Nested"), "{labels:?}");
+        assert!(labels.contains(&"after()"), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label.starts_with("broken")),
+            "{labels:?}"
+        );
     }
 
     #[test]

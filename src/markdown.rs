@@ -180,6 +180,90 @@ fn paragraph(lines: &[&str], start: usize) -> (String, usize) {
     (parts.join(" "), i)
 }
 
+/// One inline link: its label and destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub label: String,
+    pub target: String,
+}
+
+/// Inline links `[label](target)` in `text`, in source order.
+///
+/// The first `](` after a `[` closes the label, so simple documents parse
+/// exactly; nested brackets and escapes stay inside the label text.
+pub fn links(text: &str) -> Vec<Link> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find("](") else {
+            break;
+        };
+        let label = &after[..close];
+        let tail = &after[close + 2..];
+        let Some(end) = tail.find(')') else {
+            break;
+        };
+        let target = tail[..end].trim();
+        if !label.is_empty() && !target.is_empty() {
+            found.push(Link {
+                label: label.to_string(),
+                target: target.to_string(),
+            });
+        }
+        rest = &tail[end + 1..];
+    }
+    found
+}
+
+/// Whether `target` points at a document instead of a URL or anchor.
+pub fn is_local(target: &str) -> bool {
+    let target = target.trim();
+    !target.is_empty()
+        && !target.starts_with('#')
+        && !target.contains("://")
+        && !target.starts_with("mailto:")
+        && !target.starts_with("tel:")
+}
+
+/// Path of a local link target, resolved against the document's directory.
+///
+/// An `#anchor` or `?query` is dropped, separators are normalized and `.`/`..`
+/// segments are collapsed. Absolute targets (leading `/` or a drive) are kept
+/// as given. `None` for URLs, pure anchors and empty targets.
+pub fn local_path(document: &str, target: &str) -> Option<String> {
+    if !is_local(target) {
+        return None;
+    }
+    let target = target.split(['#', '?']).next().unwrap_or("").trim();
+    if target.is_empty() {
+        return None;
+    }
+    let normalized = target.replace('\\', "/");
+    let is_absolute =
+        normalized.starts_with('/') || (normalized.len() >= 2 && normalized.as_bytes()[1] == b':');
+    if is_absolute {
+        return Some(normalized);
+    }
+
+    let document = document.replace('\\', "/");
+    let directory = document.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut parts: Vec<&str> = directory
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    for segment in normalized.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +435,56 @@ second line.
                 text: "text".to_string(),
             }
         );
+    }
+
+    #[test]
+    fn finds_inline_links_in_order() {
+        let found = links("See [guide](docs/guide.md) and [site](https://example.com).");
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            found[0],
+            Link {
+                label: "guide".to_string(),
+                target: "docs/guide.md".to_string(),
+            }
+        );
+        assert_eq!(found[1].target, "https://example.com");
+        assert!(links("no links here").is_empty());
+    }
+
+    #[test]
+    fn local_path_resolves_against_the_document() {
+        assert_eq!(
+            local_path("app/README.md", "docs/guide.md").as_deref(),
+            Some("app/docs/guide.md")
+        );
+        assert_eq!(
+            local_path("README.md", "./src/../docs/a.md").as_deref(),
+            Some("docs/a.md")
+        );
+        assert_eq!(
+            local_path("app/README.md", "other.md#part").as_deref(),
+            Some("app/other.md")
+        );
+        // Windows separators normalize before resolution.
+        assert_eq!(
+            local_path("app\\README.md", "docs\\guide.md").as_deref(),
+            Some("app/docs/guide.md")
+        );
+        assert_eq!(
+            local_path("app/README.md", "/abs/x.md").as_deref(),
+            Some("/abs/x.md")
+        );
+        assert_eq!(local_path("app/README.md", "https://example.com"), None);
+        assert_eq!(local_path("app/README.md", "#section"), None);
+    }
+
+    #[test]
+    fn external_and_anchor_targets_are_not_local() {
+        assert!(is_local("docs/a.md"));
+        assert!(!is_local("https://example.com"));
+        assert!(!is_local("#anchor"));
+        assert!(!is_local("mailto:a@b.c"));
+        assert!(!is_local(""));
     }
 }

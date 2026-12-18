@@ -33,6 +33,23 @@ pub fn absolute_reference(path: &Path, line: usize, column: usize) -> String {
     format!("{}:{line}:{column}", path.display())
 }
 
+/// Qualified symbol name such as `com.example.MainActivity.onCreate`.
+///
+/// `package`, `container` (a class, object or nested chain) and `symbol` are
+/// joined with dots; empty parts are skipped and stray edge dots are trimmed,
+/// so a top-level function stays `com.example.topLevel`. This is the name a
+/// developer can paste into chat or a search field.
+pub fn qualified_symbol(package: &str, container: &str, symbol: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in [package, container, symbol] {
+        let part = part.trim().trim_matches('.');
+        if !part.is_empty() {
+            parts.push(part);
+        }
+    }
+    parts.join(".")
+}
+
 /// Forward slashes with duplicate separators collapsed.
 pub fn normalize(path: &Path) -> String {
     let text = path.to_string_lossy();
@@ -134,6 +151,31 @@ mod tests {
             absolute_reference(&path, 12, 5),
             format!("{}:12:5", path.display())
         );
+    }
+
+    #[test]
+    fn qualified_symbol_joins_package_container_and_name() {
+        assert_eq!(
+            qualified_symbol("com.example.app", "MainActivity", "onCreate"),
+            "com.example.app.MainActivity.onCreate"
+        );
+        // Stray edge dots from IDE-style inputs are trimmed.
+        assert_eq!(
+            qualified_symbol("com.example.", ".MainActivity", "onCreate"),
+            "com.example.MainActivity.onCreate"
+        );
+        // Empty parts are skipped.
+        assert_eq!(
+            qualified_symbol("com.example", "", "topLevel"),
+            "com.example.topLevel"
+        );
+        assert_eq!(qualified_symbol("", "", "alone"), "alone");
+        // Nested containers stay as written.
+        assert_eq!(
+            qualified_symbol("com.example", "Outer.Inner", "run"),
+            "com.example.Outer.Inner.run"
+        );
+        assert_eq!(qualified_symbol("", " ", ""), "");
     }
 
     #[cfg(windows)]

@@ -13,11 +13,60 @@
 #![cfg(windows)]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+/// Android SDK root from the environment, if one exists.
+fn sdk_root() -> Option<PathBuf> {
+    for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Ok(value) = std::env::var(var) {
+            let path = PathBuf::from(&value);
+            if !value.trim().is_empty() && path.is_dir() {
+                return Some(path);
+            }
+        }
+    }
+    let base = std::env::var("LOCALAPPDATA").ok()?;
+    let path = PathBuf::from(base).join("Android").join("Sdk");
+    path.is_dir().then_some(path)
+}
+
+/// Whether `java` can be started from PATH.
+fn java_available() -> bool {
+    Command::new("java")
+        .arg("-version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+/// Fail fast with one readable line when the real-Gradle environment is absent.
+///
+/// `--ignored` runs the test for real, so every requirement is named up front
+/// instead of surfacing later as a cryptic panic from Gradle or a missing file.
+fn require_real_environment(fixture: &Path) {
+    let mut missing: Vec<String> = Vec::new();
+    if sdk_root().is_none() {
+        missing.push("Android SDK (ANDROID_HOME or %LOCALAPPDATA%\\Android\\Sdk)".to_string());
+    }
+    if !java_available() {
+        missing.push("JDK (`java` on PATH)".to_string());
+    }
+    if !fixture.join("gradlew.bat").is_file() {
+        missing.push(format!(
+            "Gradle wrapper ({})",
+            fixture.join("gradlew.bat").display()
+        ));
+    }
+    if !missing.is_empty() {
+        panic!("real_build requires {}", missing.join("; "));
+    }
+    let sdk = sdk_root().expect("checked above");
+    println!("real_build environment ready: sdk={}", sdk.display());
+}
 
 fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
@@ -37,9 +86,10 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 #[test]
-#[ignore = "needs Android SDK + Gradle cache; run with --ignored"]
+#[ignore = "needs Android SDK + JDK + warm Gradle cache; run with --ignored"]
 fn failed_real_rebuild_never_reaches_adb() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/demo-app");
+    require_real_environment(&fixture);
     assert!(fixture.is_dir(), "fixture missing at {}", fixture.display());
 
     let work = std::env::temp_dir().join(format!(

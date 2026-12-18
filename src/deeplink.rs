@@ -135,6 +135,145 @@ pub fn handling_activity(manifest: &str, uri: &str) -> Option<String> {
     })
 }
 
+/// `package` attribute of the manifest root, when declared.
+pub fn manifest_package(manifest: &str) -> Option<String> {
+    let mut pos = 0;
+    while pos < manifest.len() {
+        let offset = manifest[pos..].find('<')?;
+        pos += offset;
+        let rest = &manifest[pos..];
+        if rest.starts_with("<!--") {
+            let end = rest.find("-->")?;
+            pos += end + 3;
+            continue;
+        }
+        if rest.starts_with("<?") || rest.starts_with("<!") {
+            let end = find_tag_end(rest)?;
+            pos += end;
+            continue;
+        }
+        let end = find_tag_end(rest)?;
+        let raw = &rest[..end];
+        pos += end;
+        if raw.starts_with("</") {
+            continue;
+        }
+        let body = raw.trim_start_matches('<').trim_end_matches('>');
+        let body = body.trim_end().trim_end_matches('/');
+        if tag_name(body) == "manifest" {
+            return attr_value(&attributes(body), "package").map(str::to_string);
+        }
+    }
+    None
+}
+
+/// One planned deep-link delivery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delivery {
+    /// URI as configured, trimmed.
+    pub uri: String,
+    /// adb command that delivers it.
+    pub command: String,
+    /// Fully qualified activity the manifest says handles it, when one does.
+    pub activity: Option<String>,
+    /// True when the command names the target package.
+    pub explicit: bool,
+}
+
+/// Plan a delivery and resolve the activity the manifest expects.
+///
+/// Fails only for an invalid URI; a URI with no matching activity still plans
+/// (with `activity: None`) so the dialog can warn instead of refusing.
+pub fn delivery(
+    manifest: &str,
+    serial: &str,
+    uri: &str,
+    package: Option<&str>,
+) -> Result<Delivery, String> {
+    validate(uri)?;
+    let uri = uri.trim();
+    let activity = handling_activity(manifest, uri).map(|activity| match manifest_package(manifest)
+    {
+        Some(package) => resolve_component(&package, &activity),
+        None => activity,
+    });
+    Ok(Delivery {
+        uri: uri.to_string(),
+        command: am_command(serial, uri, package),
+        activity,
+        explicit: package.is_some(),
+    })
+}
+
+/// Result of comparing a delivery with the activity actually resumed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeliveryCheck {
+    /// The manifest's handler is the resumed activity.
+    Handled,
+    /// A different activity resumed; the link went elsewhere.
+    OtherActivity(String),
+    /// The dump had no resumed activity to compare.
+    Unknown,
+}
+
+/// Component of the resumed (front) activity in `dumpsys activity` output.
+///
+/// Reads `mResumedActivity`, `topResumedActivity` or the older
+/// `mFocusedActivity` line and returns its first `package/activity` token.
+pub fn resumed_activity(dumpsys: &str) -> Option<String> {
+    for line in dumpsys.lines() {
+        let trimmed = line.trim();
+        if !(trimmed.contains("mResumedActivity")
+            || trimmed.contains("topResumedActivity")
+            || trimmed.contains("mFocusedActivity"))
+        {
+            continue;
+        }
+        for token in trimmed.split_whitespace() {
+            if token.contains('/') && !token.starts_with('{') {
+                return Some(
+                    token
+                        .trim_matches(|ch| matches!(ch, '{' | '}' | ',' | ';'))
+                        .to_string(),
+                );
+            }
+        }
+    }
+    None
+}
+
+/// Compare a planned delivery with a `dumpsys activity` dump.
+///
+/// Without a predicted handler any resumed activity is `OtherActivity`, and
+/// an unreadable dump is `Unknown`.
+pub fn check_delivery(delivery: &Delivery, dumpsys: &str) -> DeliveryCheck {
+    let Some(resumed) = resumed_activity(dumpsys) else {
+        return DeliveryCheck::Unknown;
+    };
+    match &delivery.activity {
+        Some(expected) if component_class(expected) == component_class(&resumed) => {
+            DeliveryCheck::Handled
+        }
+        _ => DeliveryCheck::OtherActivity(resumed),
+    }
+}
+
+/// Resolve a leading `.` in an activity name against its package.
+fn resolve_component(package: &str, activity: &str) -> String {
+    match activity.strip_prefix('.') {
+        Some(rest) => format!("{package}.{rest}"),
+        None => activity.to_string(),
+    }
+}
+
+/// Class name of a component token: `p/.Main` and `p.Main` both mean `p.Main`.
+fn component_class(component: &str) -> String {
+    match component.split_once('/') {
+        Some((package, activity)) => resolve_component(package, activity),
+        None => component.to_string(),
+    }
+}
+
 /// An intent filter together with the activity that declared it.
 struct ManifestFilter {
     activity: Option<String>,
@@ -460,5 +599,81 @@ mod tests {
     fn no_handler_returns_none() {
         assert_eq!(handling_activity(MANIFEST, "otherapp://example.com/open"), None);
         assert_eq!(handling_activity(MANIFEST, "not a uri"), None);
+    }
+
+    #[test]
+    fn delivery_resolves_the_expected_activity() {
+        let plan = delivery(
+            MANIFEST,
+            "emulator-5554",
+            "myapp://example.com/open/item",
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.activity.as_deref(), Some("com.example.app.LinkActivity"));
+        assert_eq!(
+            plan.command,
+            am_command("emulator-5554", "myapp://example.com/open/item", None)
+        );
+        assert!(!plan.explicit);
+        assert_eq!(manifest_package(MANIFEST).as_deref(), Some("com.example.app"));
+
+        let explicit = delivery(
+            MANIFEST,
+            "serial",
+            "myapp://example.com/open",
+            Some("com.example.app"),
+        )
+        .unwrap();
+        assert!(explicit.explicit);
+        assert!(delivery(MANIFEST, "serial", "not a uri", None).is_err());
+        // No matching filter still plans, so the dialog can warn.
+        let unhandled = delivery(MANIFEST, "serial", "otherapp://x/y", None).unwrap();
+        assert_eq!(unhandled.activity, None);
+    }
+
+    #[test]
+    fn resumed_activity_reads_dumpsys_lines() {
+        assert_eq!(
+            resumed_activity(
+                "  topResumedActivity=ActivityRecord{abc u0 com.example.app/.LinkActivity t5}"
+            )
+            .as_deref(),
+            Some("com.example.app/.LinkActivity")
+        );
+        assert_eq!(
+            resumed_activity(
+                "    mResumedActivity: ActivityRecord{8f1a u0 com.example.app/com.example.app.MainActivity t123}"
+            )
+            .as_deref(),
+            Some("com.example.app/com.example.app.MainActivity")
+        );
+        assert_eq!(resumed_activity("nothing here"), None);
+    }
+
+    #[test]
+    fn check_delivery_compares_with_the_resumed_activity() {
+        let plan = delivery(
+            MANIFEST,
+            "serial",
+            "myapp://example.com/open/item",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            check_delivery(
+                &plan,
+                "mResumedActivity: ActivityRecord{x u0 com.example.app/.LinkActivity t1}"
+            ),
+            DeliveryCheck::Handled
+        );
+        assert_eq!(
+            check_delivery(
+                &plan,
+                "mResumedActivity: ActivityRecord{x u0 com.example.app/.MainActivity t1}"
+            ),
+            DeliveryCheck::OtherActivity("com.example.app/.MainActivity".to_string())
+        );
+        assert_eq!(check_delivery(&plan, ""), DeliveryCheck::Unknown);
     }
 }

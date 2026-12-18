@@ -157,9 +157,9 @@ struct Plan {
 }
 
 /// A parsed declaration line.
-struct Declaration<'a> {
+struct Declaration {
     is_var: bool,
-    expr: &'a str,
+    expr: String,
     /// Byte offset of the first expression character within the line.
     expr_start: usize,
 }
@@ -373,7 +373,7 @@ fn find_declaration(lines: &[(&str, &str)], name: &str) -> Option<FoundDeclarati
         return Some(FoundDeclaration {
             line,
             is_var: declaration.is_var,
-            expr: declaration.expr.to_string(),
+            expr: declaration.expr,
             expr_start: declaration.expr_start,
         });
     }
@@ -381,7 +381,7 @@ fn find_declaration(lines: &[(&str, &str)], name: &str) -> Option<FoundDeclarati
 }
 
 /// Parse `val name = ...` or `val name: Type = ...` from one line.
-fn parse_declaration<'a>(line: &'a str, name: &str) -> Option<Declaration<'a>> {
+fn parse_declaration(line: &str, name: &str) -> Option<Declaration> {
     if name.is_empty() {
         return None;
     }
@@ -416,10 +416,7 @@ fn parse_declaration<'a>(line: &'a str, name: &str) -> Option<Declaration<'a>> {
     } else {
         return None;
     };
-    let expr = initializer.trim();
-    if expr.is_empty() {
-        return None;
-    }
+    let expr = complete_initializer(initializer)?;
     // `trim_start` keeps the suffix relation, so this offset is exact.
     let expr_start = line.len() - initializer.trim_start().len();
     Some(Declaration {
@@ -427,6 +424,123 @@ fn parse_declaration<'a>(line: &'a str, name: &str) -> Option<Declaration<'a>> {
         expr,
         expr_start,
     })
+}
+
+/// The initializer when it is one complete expression on this line.
+///
+/// A trailing `//` comment is dropped, but a dangling operator, an unbalanced
+/// bracket, an unterminated string or block comment, or a `;` statement
+/// separator means the line does not hold the whole value: pasting it at a use
+/// site would produce broken code, so it is refused instead.
+fn complete_initializer(initializer: &str) -> Option<String> {
+    let chars: Vec<char> = initializer.chars().collect();
+    let mut stack: Vec<char> = Vec::new();
+    let mut end = 0;
+    let mut index = 0;
+    while index < chars.len() {
+        let current = chars[index];
+        match current {
+            '"' => {
+                let close = string_end(&chars, index)?;
+                index = close;
+                end = close;
+            }
+            '\'' => {
+                let close = char_literal_end(&chars, index)?;
+                index = close;
+                end = close;
+            }
+            '/' if chars.get(index + 1) == Some(&'/') => break,
+            '/' if chars.get(index + 1) == Some(&'*') => {
+                let mut close = index + 2;
+                while close + 1 < chars.len()
+                    && !(chars[close] == '*' && chars[close + 1] == '/')
+                {
+                    close += 1;
+                }
+                if close + 1 >= chars.len() {
+                    return None;
+                }
+                // A comment is not part of the value; do not extend `end`.
+                index = close + 2;
+            }
+            '(' | '[' | '{' => {
+                stack.push(current);
+                index += 1;
+                end = index;
+            }
+            ')' | ']' | '}' => {
+                let expected = match current {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
+                if stack.pop() != Some(expected) {
+                    return None;
+                }
+                index += 1;
+                end = index;
+            }
+            // `val x = 1; other()` would inline the second statement too.
+            ';' => return None,
+            ch if ch.is_whitespace() => index += 1,
+            _ => {
+                index += 1;
+                end = index;
+            }
+        }
+    }
+    if !stack.is_empty() {
+        return None;
+    }
+    let expression: String = chars[..end].iter().collect();
+    let expression = expression.trim().to_string();
+    let last = expression.chars().next_back()?;
+    if matches!(
+        last,
+        '+' | '-' | '*' | '/' | '%' | '=' | '!' | '&' | '|' | '<' | '>' | '?' | ':' | ',' | '.'
+    ) {
+        return None;
+    }
+    Some(expression)
+}
+
+/// Index just past a complete string literal at `start`, or `None` when it
+/// does not close on this line.
+fn string_end(chars: &[char], start: usize) -> Option<usize> {
+    if chars[start..].starts_with(&['"', '"', '"']) {
+        let mut index = start + 3;
+        while index < chars.len() {
+            if chars[index..].starts_with(&['"', '"', '"']) {
+                return Some(index + 3);
+            }
+            index += 1;
+        }
+        return None;
+    }
+    let mut index = start + 1;
+    while index < chars.len() {
+        match chars[index] {
+            '\\' => index += 2,
+            '"' => return Some(index + 1),
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// Index just past a complete character literal at `start`.
+fn char_literal_end(chars: &[char], start: usize) -> Option<usize> {
+    let mut index = start + 1;
+    while index < chars.len() {
+        match chars[index] {
+            '\\' => index += 2,
+            '\'' => return Some(index + 1),
+            '\n' => return None,
+            _ => index += 1,
+        }
+    }
+    None
 }
 
 /// First `=` that is a plain assignment, not part of `==`, `!=`, `<=` or `>=`.
@@ -1012,5 +1126,46 @@ mod tests {
         assert!(safe_to_inline("println(x)\n", "x").is_err());
         assert!(safe_to_inline("var x = 1\nprintln(x)\n", "x").is_err());
         assert!(safe_to_inline("val x = 1\n", "x").is_err());
+    }
+
+    #[test]
+    fn multiline_initializer_is_refused() {
+        let text = "val x = foo(\n    1,\n)\nprintln(x)\n";
+        assert!(inline(text, "x").is_none());
+        assert!(!is_safe(text, "x"));
+        assert_eq!(declaration_line(text, "x"), None);
+    }
+
+    #[test]
+    fn trailing_comment_is_not_part_of_the_initializer() {
+        let text = "val x = 1 // note\nprintln(x)\n";
+        let result = inline(text, "x").expect("safe inline");
+        assert_eq!(result.text, "println(1)\n");
+        assert_eq!(result.inlined, "1");
+    }
+
+    #[test]
+    fn dangling_operator_is_refused() {
+        assert!(inline("val x = a +\nprintln(x)\n", "x").is_none());
+        assert!(inline("val x = a &&\nprintln(x)\n", "x").is_none());
+    }
+
+    #[test]
+    fn unterminated_string_is_refused() {
+        assert!(inline("val x = \"abc\nprintln(x)\n", "x").is_none());
+        assert!(inline("val x = a /* open\nprintln(x)\n", "x").is_none());
+    }
+
+    #[test]
+    fn semicolon_statement_is_refused() {
+        assert!(inline("val x = 1; doSomething()\nprintln(x)\n", "x").is_none());
+    }
+
+    #[test]
+    fn balanced_multiline_shapes_on_one_line_still_inline() {
+        let text = "val x = listOf(1, 2) /* kept */\nprintln(x)\n";
+        let result = inline(text, "x").expect("safe inline");
+        assert_eq!(result.inlined, "(listOf(1, 2))");
+        assert_eq!(result.text, "println((listOf(1, 2)))\n");
     }
 }

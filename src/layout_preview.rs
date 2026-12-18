@@ -110,6 +110,84 @@ fn blank_node(tag: &str) -> ViewNode {
     }
 }
 
+/// Resources, theme values and the device used for one preview render.
+///
+/// References are resolved textually: `@string/title` and `@dimen/button`
+/// look in [`resources`](Self::resources), `?attr/colorPrimary` and
+/// `?colorPrimary` in [`theme`](Self::theme). Keys may be stored with their
+/// full reference or as the short name after the slash. Dimensions are
+/// interpreted as `dp` (a bare number counts as `dp`) and scaled by
+/// [`density`](Self::density); `px` values are never scaled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewConfig {
+    /// `(reference, value)` pairs such as `("@string/title", "Hello")`.
+    pub resources: Vec<(String, String)>,
+    /// `(attribute, value)` pairs such as `("colorPrimary", "#336699")`.
+    pub theme: Vec<(String, String)>,
+    /// Screen width in pixels.
+    pub width: u32,
+    /// Screen height in pixels.
+    pub height: u32,
+    /// Screen density in dpi; 160 is the mdpi baseline.
+    pub density: u32,
+}
+
+impl Default for PreviewConfig {
+    fn default() -> Self {
+        Self::new(360, 640, 160)
+    }
+}
+
+impl PreviewConfig {
+    /// A configuration for a `width` x `height` screen at `density` dpi.
+    pub fn new(width: u32, height: u32, density: u32) -> Self {
+        Self {
+            resources: Vec::new(),
+            theme: Vec::new(),
+            width,
+            height,
+            density,
+        }
+    }
+
+    /// Add one resource reference and its value.
+    pub fn with_resource(mut self, reference: &str, value: &str) -> Self {
+        self.resources
+            .push((reference.to_string(), value.to_string()));
+        self
+    }
+
+    /// Add one theme attribute and its value.
+    pub fn with_theme(mut self, attribute: &str, value: &str) -> Self {
+        self.theme.push((attribute.to_string(), value.to_string()));
+        self
+    }
+
+    /// The same device with width and height swapped.
+    pub fn landscape(mut self) -> Self {
+        std::mem::swap(&mut self.width, &mut self.height);
+        self
+    }
+}
+
+/// Render `xml` for `config` and flatten it into placed boxes.
+///
+/// This is [`parse_layout_with`] followed by [`layout`] on the configured
+/// screen, so resources, theme values, density and the device size all reach
+/// the same box model as the unconfigured preview.
+pub fn render(xml: &str, config: &PreviewConfig) -> Vec<Placed> {
+    let root = parse_layout_with(xml, config);
+    layout(&root, config.width, config.height)
+}
+
+/// Parse a layout, resolving references and scaling dimensions for `config`.
+pub fn parse_layout_with(xml: &str, config: &PreviewConfig) -> ViewNode {
+    match parse_elements(xml).first() {
+        Some(element) => view_node(element, 0, config),
+        None => blank_node("root"),
+    }
+}
+
 /// Parse an Android layout XML subset into a [`ViewNode`] tree.
 ///
 /// The parser accepts malformed input instead of rejecting it: attributes may
@@ -118,22 +196,19 @@ fn blank_node(tag: &str) -> ViewNode {
 /// attributes are kept as generic nodes or ignored. The first root element
 /// wins; an empty document yields a generic `root` node.
 pub fn parse_layout(xml: &str) -> ViewNode {
-    match parse_elements(xml).first() {
-        Some(element) => view_node(element, 0),
-        None => blank_node("root"),
-    }
+    parse_layout_with(xml, &PreviewConfig::default())
 }
 
 /// Map one parsed element (and its children, within the depth cap) to a view.
-fn view_node(element: &Element, depth: usize) -> ViewNode {
+fn view_node(element: &Element, depth: usize, config: &PreviewConfig) -> ViewNode {
     let mut node = blank_node(&element.tag);
     for (key, value) in &element.attributes {
         match key.as_str() {
             "android:layout_width" => {
-                node.width = parse_dimension(value, Dimension::WrapContent)
+                node.width = configured_dimension(value, config, Dimension::WrapContent)
             }
             "android:layout_height" => {
-                node.height = parse_dimension(value, Dimension::WrapContent)
+                node.height = configured_dimension(value, config, Dimension::WrapContent)
             }
             "android:orientation" => node.orientation = parse_orientation(value),
             "android:id" => {
@@ -143,9 +218,9 @@ fn view_node(element: &Element, depth: usize) -> ViewNode {
                     node.id = Some(id.to_string());
                 }
             }
-            "android:text" => node.text = Some(value.clone()),
-            "android:padding" => node.padding = parse_size(value),
-            "android:layout_margin" => node.margin = parse_size(value),
+            "android:text" => node.text = Some(resolve_value(value, config)),
+            "android:padding" => node.padding = configured_size(value, config),
+            "android:layout_margin" => node.margin = configured_size(value, config),
             "android:layout_weight" => node.weight = parse_weight(value),
             "android:gravity" => node.gravity = parse_gravity(value),
             "android:layout_gravity" => node.layout_gravity = Some(parse_gravity(value)),
@@ -160,10 +235,88 @@ fn view_node(element: &Element, depth: usize) -> ViewNode {
         node.children = element
             .children
             .iter()
-            .map(|child| view_node(child, depth + 1))
+            // A gone view is not measured or laid out at all in Android, so it
+            // must not take space from its siblings here either.
+            .filter(|child| !is_gone(child))
+            .map(|child| view_node(child, depth + 1, config))
             .collect();
     }
     node
+}
+
+/// Whether one raw element asks to be `android:visibility="gone"`.
+///
+/// `invisible` still occupies its measured space in Android, so only `gone`
+/// is dropped.
+fn is_gone(element: &Element) -> bool {
+    element.attributes.iter().any(|(key, value)| {
+        key == "android:visibility" && value.trim().eq_ignore_ascii_case("gone")
+    })
+}
+
+/// Resolve a reference, then parse and density-scale a dimension.
+fn configured_dimension(value: &str, config: &PreviewConfig, fallback: Dimension) -> Dimension {
+    let resolved = resolve_value(value, config);
+    match parse_dimension(&resolved, fallback) {
+        Dimension::Fixed(size) => Dimension::Fixed(density_scale(&resolved, size, config.density)),
+        other => other,
+    }
+}
+
+/// Resolve a reference, then parse and density-scale a padding/margin size.
+fn configured_size(value: &str, config: &PreviewConfig) -> u32 {
+    match configured_dimension(value, config, Dimension::Fixed(0)) {
+        Dimension::Fixed(size) => size,
+        _ => 0,
+    }
+}
+
+/// Scale a dp value to pixels for `density`; `px` values pass through.
+fn density_scale(raw: &str, size: u32, density: u32) -> u32 {
+    if raw.trim().to_ascii_lowercase().ends_with("px") {
+        return size;
+    }
+    let scaled = u64::from(size).saturating_mul(u64::from(density.max(1))) / 160;
+    u32::try_from(scaled).unwrap_or(u32::MAX)
+}
+
+/// Resolve one `@resource` or `?attr` value against `config`.
+///
+/// Unknown references are returned unchanged, so the preview still shows the
+/// literal text instead of dropping it. Chains are followed with a depth cap
+/// so a resource cycle cannot recurse forever.
+pub fn resolve_value(value: &str, config: &PreviewConfig) -> String {
+    resolve_reference(value.trim(), config, 0)
+}
+
+fn resolve_reference(value: &str, config: &PreviewConfig, depth: usize) -> String {
+    if depth >= 8 {
+        return value.to_string();
+    }
+    let found = if let Some(attribute) = value.strip_prefix('?') {
+        let attribute = attribute.strip_prefix("attr/").unwrap_or(attribute);
+        lookup(&config.theme, attribute)
+    } else if value.starts_with('@') {
+        lookup(&config.resources, value)
+    } else {
+        None
+    };
+    match found {
+        Some(next) => resolve_reference(next.trim(), config, depth + 1),
+        None => value.to_string(),
+    }
+}
+
+/// Exact key first, then a table key without a slash matching the short name.
+fn lookup<'a>(table: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    if let Some((_, value)) = table.iter().find(|(name, _)| name == key) {
+        return Some(value);
+    }
+    let short = key.rsplit('/').next().unwrap_or(key);
+    table
+        .iter()
+        .find(|(name, _)| !name.contains('/') && name == short)
+        .map(|(_, value)| value.as_str())
 }
 
 fn parse_orientation(value: &str) -> Orientation {
@@ -217,15 +370,6 @@ fn strip_id_prefix(value: &str) -> &str {
         .strip_prefix("@+id/")
         .or_else(|| value.strip_prefix("@id/"))
         .unwrap_or(value)
-}
-
-/// Padding and margin are plain pixel counts; `match_parent` and friends are
-/// meaningless there, so they collapse to zero.
-fn parse_size(value: &str) -> u32 {
-    match parse_dimension(value, Dimension::Fixed(0)) {
-        Dimension::Fixed(size) => size,
-        _ => 0,
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1451,5 +1595,203 @@ mod tests {
         assert_eq!(root.gravity, Gravity::Center);
         assert_eq!(root.children[0].weight, 1500);
         assert_eq!(root.children[0].layout_gravity, Some(Gravity::End));
+    }
+
+    #[test]
+    fn render_resolves_a_string_resource_for_text_measurement() {
+        let xml = r#"
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
+              <TextView android:id="@+id/title"
+                  android:text="@string/title"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"/>
+            </FrameLayout>
+        "#;
+        let config = PreviewConfig::new(200, 100, 160).with_resource("@string/title", "Hello");
+        let placed = render(xml, &config);
+        // Five characters at 7 px each, one 18 px text line.
+        assert_eq!(
+            rect_of(&placed, "TextView#title"),
+            Rect { x: 0, y: 0, width: 35, height: 18 }
+        );
+    }
+
+    #[test]
+    fn render_resolves_theme_attributes() {
+        let xml = r#"
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
+              <TextView android:id="@+id/title"
+                  android:text="?attr/titleText"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"/>
+            </FrameLayout>
+        "#;
+        let config = PreviewConfig::new(100, 50, 160).with_theme("titleText", "Hi");
+        assert_eq!(
+            rect_of(&render(xml, &config), "TextView#title"),
+            Rect { x: 0, y: 0, width: 14, height: 18 }
+        );
+
+        let bare = PreviewConfig::new(100, 50, 160).with_theme("titleText", "Hi");
+        let node = parse_layout_with(
+            "<TextView android:text=\"?titleText\" android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\"/>",
+            &bare,
+        );
+        assert_eq!(node.text.as_deref(), Some("Hi"));
+    }
+
+    #[test]
+    fn density_scales_dp_but_not_px() {
+        let xml = r#"
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
+              <View android:id="@+id/dp"
+                  android:layout_width="10dp"
+                  android:layout_height="@dimen/box_height"/>
+              <View android:id="@+id/px"
+                  android:layout_width="10px"
+                  android:layout_height="10dp"/>
+            </FrameLayout>
+        "#;
+        let config = PreviewConfig::new(300, 200, 320).with_resource("@dimen/box_height", "48dp");
+        let placed = render(xml, &config);
+        // 10dp and 48dp double at 320 dpi; 10px and 10dp-at-160 stay put.
+        assert_eq!(
+            rect_of(&placed, "View#dp"),
+            Rect { x: 0, y: 0, width: 20, height: 96 }
+        );
+        assert_eq!(
+            rect_of(&placed, "View#px"),
+            Rect { x: 0, y: 0, width: 10, height: 20 }
+        );
+    }
+
+    #[test]
+    fn padding_and_margin_resolve_dimension_resources() {
+        let xml = r#"
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="@dimen/pad">
+              <View android:layout_margin="@dimen/pad"
+                  android:layout_width="10dp"
+                  android:layout_height="10dp"/>
+            </FrameLayout>
+        "#;
+        let config = PreviewConfig::new(100, 100, 320).with_resource("@dimen/pad", "8dp");
+        let root = parse_layout_with(xml, &config);
+        assert_eq!(root.padding, 16);
+        assert_eq!(root.children[0].margin, 16);
+    }
+
+    #[test]
+    fn configured_render_matches_the_plain_preview_at_mdpi() {
+        let xml = r#"
+            <LinearLayout android:orientation="vertical"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="8dp">
+              <TextView android:text="abc"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"/>
+              <View android:layout_width="match_parent"
+                  android:layout_height="24dp"/>
+            </LinearLayout>
+        "#;
+        let config = PreviewConfig::default();
+        assert_eq!(
+            render(xml, &config),
+            layout(&parse_layout(xml), config.width, config.height)
+        );
+    }
+
+    #[test]
+    fn landscape_swaps_the_device_size() {
+        let config = PreviewConfig::new(200, 100, 160).landscape();
+        let placed = render("<FrameLayout/>", &config);
+        assert_eq!(
+            placed[0].rect,
+            Rect { x: 0, y: 0, width: 100, height: 200 }
+        );
+    }
+
+    #[test]
+    fn unknown_references_stay_literal() {
+        let config = PreviewConfig::default();
+        assert_eq!(resolve_value("@string/missing", &config), "@string/missing");
+        assert_eq!(resolve_value("?attr/missing", &config), "?attr/missing");
+        let node = parse_layout_with("<TextView android:text=\"@string/missing\"/>", &config);
+        assert_eq!(node.text.as_deref(), Some("@string/missing"));
+    }
+
+    #[test]
+    fn resource_cycles_terminate() {
+        let config = PreviewConfig::default()
+            .with_resource("@string/a", "@string/b")
+            .with_resource("@string/b", "@string/a");
+        // The depth cap returns the value reached at the limit, not a hang.
+        assert_eq!(resolve_value("@string/a", &config), "@string/a");
+    }
+
+    #[test]
+    fn short_name_fallback_does_not_cross_resource_kinds() {
+        let config = PreviewConfig::default().with_resource("@dimen/title", "48dp");
+        assert_eq!(resolve_value("@string/title", &config), "@string/title");
+    }
+
+    #[test]
+    fn gone_children_take_no_space() {
+        let xml = r#"
+            <LinearLayout android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="match_parent">
+              <View android:id="@+id/first" android:layout_width="match_parent" android:layout_height="20dp"/>
+              <View android:id="@+id/gone" android:visibility="gone"
+                    android:layout_width="match_parent" android:layout_height="30dp"
+                    android:layout_margin="5dp"/>
+              <View android:id="@+id/last" android:layout_width="match_parent" android:layout_height="20dp"/>
+            </LinearLayout>
+        "#;
+        let placed = layout(&parse_layout(xml), 100, 200);
+        assert_eq!(
+            rect_of(&placed, "View#first"),
+            Rect { x: 0, y: 0, width: 100, height: 20 }
+        );
+        // The gone view's height and margin are skipped entirely.
+        assert_eq!(
+            rect_of(&placed, "View#last"),
+            Rect { x: 0, y: 20, width: 100, height: 20 }
+        );
+        assert!(placed.iter().all(|item| item.label != "View#gone"));
+    }
+
+    #[test]
+    fn gone_children_do_not_grow_a_wrap_content_parent() {
+        let xml = r#"
+            <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+              <LinearLayout android:id="@+id/column" android:orientation="vertical"
+                  android:layout_width="wrap_content" android:layout_height="wrap_content">
+                <View android:layout_width="10dp" android:layout_height="10dp"/>
+                <View android:visibility="gone" android:layout_width="50dp" android:layout_height="50dp"/>
+              </LinearLayout>
+            </FrameLayout>
+        "#;
+        let placed = layout(&parse_layout(xml), 200, 200);
+        assert_eq!(
+            rect_of(&placed, "LinearLayout#column"),
+            Rect { x: 0, y: 0, width: 10, height: 10 }
+        );
+
+        // `invisible` keeps its measured space; only `gone` is dropped.
+        let invisible = xml.replace("gone", "invisible");
+        let placed = layout(&parse_layout(&invisible), 200, 200);
+        assert_eq!(
+            rect_of(&placed, "LinearLayout#column"),
+            Rect { x: 0, y: 0, width: 50, height: 60 }
+        );
     }
 }

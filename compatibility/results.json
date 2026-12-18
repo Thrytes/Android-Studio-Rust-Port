@@ -1,11 +1,11 @@
 {
     "schemaVersion":  1,
-    "generatedAt":  "2026-12-13T16:45:29Z",
+    "generatedAt":  "2026-12-17T15:47:02Z",
     "tier":  0,
     "tierName":  "fixtures",
     "environment":  {
                         "os":  "Microsoft Windows NT 10.0.26300.0",
-                        "powershell":  "5.1.26100.9818",
+                        "powershell":  "5.1.26100.10248",
                         "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
                         "javaHome":  "C:\\Program Files\\Eclipse Adoptium\\jdk-17.0.20.101-hotspot",
                         "adb":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
@@ -21,9 +21,9 @@
                        "outcome":  "pass",
                        "reason":  null,
                        "exitCode":  0,
-                       "durationMs":  1189,
-                       "summary":  "test result: ok. 9 passed; 0 failed; 0 ignored",
-                       "outputTail":  "running 9 tests\ntest generic_test_task_plan_never_deploys ... ok\ntest run_adapter_streams_fake_process_output_and_cancels ... ok\ntest test_results_directory_uses_gradle_build_layout ... ok\ntest late_sync_result_from_previous_project_is_rejected ... ok\ntest test_results_follow_failure_rerun_and_reject_stale_report ... ok\ntest switching_projects_clears_previous_test_results ... ok\ntest workspace_close_reopen_keeps_saved_edits_and_rejects_late_old_results ... ok\ntest variant_apk_resolution_and_disconnected_device_gets_no_command ... ok\ntest unsaved_kotlin_edit_survives_variant_switch_and_resolves_variant_resource ... ok\n\ntest result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s"
+                       "durationMs":  26479,
+                       "summary":  "test result: ok. 12 passed; 0 failed; 0 ignored",
+                       "outputTail":  "running 12 tests\ntest generic_test_task_plan_never_deploys ... ok\ntest replace_in_files_applies_only_checked_rows_and_undoes_as_one_step ... ok\ntest safe_delete_refuses_usages_and_needs_force_for_unreadable_files ... ok\ntest change_impact_lists_dependents_module_and_test_then_jumps ... ok\ntest test_results_directory_uses_gradle_build_layout ... ok\ntest late_sync_result_from_previous_project_is_rejected ... ok\ntest switching_projects_clears_previous_test_results ... ok\ntest test_results_follow_failure_rerun_and_reject_stale_report ... ok\ntest workspace_close_reopen_keeps_saved_edits_and_rejects_late_old_results ... ok\ntest run_adapter_streams_fake_process_output_and_cancels ... ok\ntest variant_apk_resolution_and_disconnected_device_gets_no_command ... ok\ntest unsaved_kotlin_edit_survives_variant_switch_and_resolves_variant_resource ... ok\n\ntest result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s"
                    },
                    {
                        "name":  "gui",
@@ -31,9 +31,9 @@
                        "outcome":  "pass",
                        "reason":  null,
                        "exitCode":  0,
-                       "durationMs":  1484,
-                       "summary":  "test result: ok. 34 passed; 0 failed; 0 ignored",
-                       "outputTail":  "running 34 tests\ntest alt_1_toggles_the_project_tool_window ... ok\ntest build_toolbar_toggle_reopens_the_collapsed_output ... ok\ntest ctrl_d_duplicates_the_caret_line ... ok\ntest ctrl_s_saves_the_active_buffer ... ok\ntest ctrl_e_recent_files_reopens_the_last_edited_file ... ok\ntest ctrl_f_finds_and_steps_through_matches ... ok\ntest back_returns_to_the_caret_remembered_for_that_tab ... ok\ntest ctrl_f12_file_structure_filters_and_jumps ... ok\ntest closing_a_dirty_tab_offers_save_discard_cancel ... ok\ntest launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one ... ok\ntest ambiguous_declarations_show_a_chooser_that_opens_the_picked_file ... ok\ntest generated_directories_are_not_in_the_tree ... ok\ntest close_project_asks_about_dirty_tabs_and_returns_to_welcome ... ok\ntest invalid_task_is_refused_by_the_window ... ok\ntest editor_shows_a_line_number_gutter ... ok\ntest ctrl_z_in_the_find_field_does_not_undo_the_file ... ok\ntest logcat_tab_offers_start_and_explains_missing_devices ... ok\ntest synced_model_populates_configurations_and_the_run_target ... ok\ntest problems_tab_reports_no_problems_when_idle ... ok\ntest edit_save_through_the_widgets_writes_the_file ... ok\ntest go_to_file_searches_the_project_and_opens_the_choice ... ok\ntest redo_after_undo_marks_the_saved_buffer_dirty_again ... ok\ntest run_without_a_project_is_refused ... ok\ntest welcome_screen_replaces_the_editor_until_a_project_is_open ... ok\ntest run_configuration_dropdown_lists_variants_and_opens_the_dialog ... ok\ntest switching_project_with_unsaved_edits_asks_first ... ok\ntest window_shows_the_android_studio_layout ... ok\ntest tabs_keep_independent_buffers_and_mark_the_active_one ... ok\ntest toolbar_back_and_forward_walk_the_edit_history ... ok\ntest find_in_files_groups_results_and_enter_opens_the_exact_match ... ok\ntest android_view_and_ctrl_b_follow_the_selected_variant ... ok\ntest structure_tool_window_lists_methods_and_jumps ... ok\ntest welcome_new_project_wizard_keeps_values_when_going_back ... ok\ntest undo_in_one_tab_leaves_the_saved_file_clean_and_the_other_dirty ... ok\n\ntest result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s"
+                       "durationMs":  74060,
+                       "summary":  "test result: ok. 44 passed; 0 failed; 0 ignored",
+                       "outputTail":  "running 44 tests\ntest alt_1_toggles_the_project_tool_window ... ok\ntest build_toolbar_toggle_reopens_the_collapsed_output ... ok\ntest compose_animation_dialog_scrubs_with_the_position_slider ... ok\ntest back_returns_to_the_caret_remembered_for_that_tab ... ok\ntest ctrl_d_duplicates_the_caret_line ... ok\ntest color_picker_apply_writes_the_color_as_one_undo_step ... ok\ntest closing_a_dirty_tab_offers_save_discard_cancel ... ok\ntest class_search_offers_generated_classes ... ok\ntest agp_upgrade_dialog_applies_only_checked_rows ... ok\ntest ambiguous_declarations_show_a_chooser_that_opens_the_picked_file ... ok\ntest ctrl_s_saves_the_active_buffer ... ok\ntest close_project_asks_about_dirty_tabs_and_returns_to_welcome ... ok\ntest ctrl_e_recent_files_reopens_the_last_edited_file ... ok\ntest ctrl_z_in_the_find_field_does_not_undo_the_file ... ok\ntest generated_directories_are_not_in_the_tree ... ok\ntest launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one ... ok\ntest editor_shows_a_line_number_gutter ... ok\ntest ctrl_f_finds_and_steps_through_matches ... ok\ntest ctrl_f12_file_structure_filters_and_jumps ... ok\ntest invalid_task_is_refused_by_the_window ... ok\ntest edit_configurations_persists_named_run_configurations ... ok\ntest logcat_tab_offers_start_and_explains_missing_devices ... ok\ntest go_to_file_searches_the_project_and_opens_the_choice ... ok\ntest edit_save_through_the_widgets_writes_the_file ... ok\ntest design_panel_previews_with_project_theme_and_device_density ... ok\ntest synced_model_populates_configurations_and_the_run_target ... ok\ntest problems_tab_reports_no_problems_when_idle ... ok\ntest occurrence_counter_highlights_only_the_caret_symbol ... ok\ntest android_view_and_ctrl_b_follow_the_selected_variant ... ok\ntest run_without_a_project_is_refused ... ok\ntest gradle_jdk_dialog_applies_the_selected_installation ... ok\ntest find_in_files_groups_results_and_enter_opens_the_exact_match ... ok\ntest redo_after_undo_marks_the_saved_buffer_dirty_again ... ok\ntest run_configuration_dropdown_lists_variants_and_opens_the_dialog ... ok\ntest welcome_screen_replaces_the_editor_until_a_project_is_open ... ok\ntest translations_dialog_lists_missing_keys_for_the_filtered_locale ... ok\ntest toolbar_back_and_forward_walk_the_edit_history ... ok\ntest tabs_keep_independent_buffers_and_mark_the_active_one ... ok\ntest switching_project_with_unsaved_edits_asks_first ... ok\ntest window_shows_the_android_studio_layout ... ok\ntest resource_browser_previews_vector_drawables_and_falls_back ... ok\ntest structure_tool_window_lists_methods_and_jumps ... ok\ntest welcome_new_project_wizard_keeps_values_when_going_back ... ok\ntest undo_in_one_tab_leaves_the_saved_file_clean_and_the_other_dirty ... ok\n\ntest result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s"
                    }
                ],
     "projects":  [
@@ -61,7 +61,7 @@
                                                                                "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
                                                                                "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\demo-app\\gradlew.bat --quiet projects",
                                                                                "exitCode":  0,
-                                                                               "durationMs":  1265,
+                                                                               "durationMs":  2830,
                                                                                "timedOut":  false,
                                                                                "stdoutTail":  "Projects:\r\n\r\n------------------------------------------------------------\r\nRoot project \u0027rstudio-fixture\u0027\r\n------------------------------------------------------------\r\n\r\nLocation: D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\demo-app\r\n\r\nProject hierarchy:\r\n\r\nRoot project \u0027rstudio-fixture\u0027\r\n\\--- Project \u0027:app\u0027\r\n\r\nProject locations:\r\n\r\nproject \u0027:app\u0027 - \\app\r\n\r\nTo see a list of the tasks of a project, run gradlew \u003cproject-path\u003e:tasks\r\nFor example, try running gradlew :app:tasks",
                                                                                "stderrTail":  ""
@@ -114,7 +114,7 @@
                                                                                "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
                                                                                "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\\gradlew.bat --quiet projects",
                                                                                "exitCode":  0,
-                                                                               "durationMs":  2539,
+                                                                               "durationMs":  12871,
                                                                                "timedOut":  false,
                                                                                "stdoutTail":  "Projects:\r\n\r\n------------------------------------------------------------\r\nRoot project \u0027modules-fixture\u0027\r\n------------------------------------------------------------\r\n\r\nLocation: D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\r\n\r\nProject hierarchy:\r\n\r\nRoot project \u0027modules-fixture\u0027\r\n+--- Project \u0027:mobile\u0027\r\n\\--- Project \u0027:shared\u0027\r\n\r\nProject locations:\r\n\r\nproject \u0027:mobile\u0027 - \\products\\android-client\r\nproject \u0027:shared\u0027 - \\shared\r\n\r\nTo see a list of the tasks of a project, run gradlew \u003cproject-path\u003e:tasks\r\nFor example, try running gradlew :mobile:tasks",
                                                                                "stderrTail":  ""
@@ -167,7 +167,7 @@
                                                                                "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
                                                                                "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\variants-app\\gradlew.bat --quiet projects",
                                                                                "exitCode":  0,
-                                                                               "durationMs":  1182,
+                                                                               "durationMs":  1873,
                                                                                "timedOut":  false,
                                                                                "stdoutTail":  "Projects:\r\n\r\n------------------------------------------------------------\r\nRoot project \u0027variants-fixture\u0027\r\n------------------------------------------------------------\r\n\r\nLocation: D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\variants-app\r\n\r\nProject hierarchy:\r\n\r\nRoot project \u0027variants-fixture\u0027\r\n\\--- Project \u0027:mobile\u0027\r\n\r\nProject locations:\r\n\r\nproject \u0027:mobile\u0027 - \\products\\client\r\n\r\nTo see a list of the tasks of a project, run gradlew \u003cproject-path\u003e:tasks\r\nFor example, try running gradlew :mobile:tasks",
                                                                                "stderrTail":  ""

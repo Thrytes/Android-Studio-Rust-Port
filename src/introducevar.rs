@@ -107,9 +107,19 @@ fn introduce_checked(
         }
     }
 
+    // An occurrence that is written or declared, not just read, cannot become
+    // the new name: `x = 1`, `x++`, `x ->` and `x: Type` would break or rename.
+    for &offset in &occurrences {
+        if writes_or_binds(&chars, line_start + offset + needle.len()) {
+            return Err(format!(
+                "`{expression}` is written or declared here, not only read; introducing a variable would retarget it"
+            ));
+        }
+    }
+
     // Insert before the first use, but never above a guard that would make the
     // expression run earlier or when it used to be skipped (short circuit,
-    // condition, branch arrow, earlier call).
+    // condition, branch arrow, loop header, earlier call).
     let first_use = line_start + occurrences[0];
     let insert_at = statement_start(&chars, line_start, first_use);
     if let Some(guard) = hoist_guard(&chars, insert_at, first_use) {
@@ -118,11 +128,17 @@ fn introduce_checked(
         ));
     }
 
-    // A later occurrence must not observe a mutation that happened between the
-    // first use and itself, or one value would be reused across the change.
+    // Every later occurrence gets the same checks: no guard between it and the
+    // previous use (a branch, short circuit or elvis would now run earlier),
+    // and no mutation in between (one value would be reused).
     let mut previous_end = first_use + needle.len();
     for &offset in &occurrences[1..] {
         let occurrence = line_start + offset;
+        if let Some(guard) = hoist_guard(&chars, previous_end, occurrence) {
+            return Err(format!(
+                "`{expression}` is used after {guard}; introducing it earlier would change evaluation order"
+            ));
+        }
         if mutates_between(&chars, previous_end, occurrence) {
             return Err(format!(
                 "`{expression}` is separated by an assignment or call; one value would be reused"
@@ -562,19 +578,42 @@ fn occurrences(line: &[char], needle: &[char], protected: &[(usize, usize)]) -> 
 }
 
 /// Start of the statement containing the first use: just after the last `;`
-/// or `{` before it, so the declaration is not hoisted above an earlier
-/// statement on the same line.
+/// at that statement's own brace depth or the innermost `{` still open there,
+/// so the declaration is not hoisted above an earlier statement on the same
+/// line and not pushed into a lambda that already closed before the use.
 fn statement_start(chars: &[char], line_start: usize, first_use: usize) -> usize {
     let prefix: Vec<char> = chars[line_start..first_use].to_vec();
     let protected = protected_ranges(&prefix);
-    let boundary = prefix
+    let mut open: Vec<usize> = Vec::new();
+    let mut semicolons: Vec<(usize, usize)> = Vec::new();
+    let mut depth = 0usize;
+    for (index, ch) in prefix.iter().enumerate() {
+        if starts_inside_protected(index, &protected) {
+            continue;
+        }
+        match ch {
+            '{' => {
+                open.push(index);
+                depth += 1;
+            }
+            '}' => {
+                open.pop();
+                depth = depth.saturating_sub(1);
+            }
+            ';' => semicolons.push((index, depth)),
+            _ => {}
+        }
+    }
+    let brace = open.last().copied();
+    let semicolon = semicolons
         .iter()
-        .enumerate()
-        .filter(|(index, ch)| {
-            (**ch == ';' || **ch == '{') && !starts_inside_protected(*index, &protected)
-        })
-        .map(|(index, _)| index)
-        .last();
+        .rev()
+        .find(|&&(_, at_depth)| at_depth == depth)
+        .map(|&(index, _)| index);
+    let boundary = match (brace, semicolon) {
+        (Some(brace), Some(semicolon)) => Some(brace.max(semicolon)),
+        (brace, semicolon) => brace.or(semicolon),
+    };
     match boundary {
         Some(index) => {
             let mut at = line_start + index + 1;
@@ -642,8 +681,10 @@ fn hoist_guard(chars: &[char], insert: usize, use_at: usize) -> Option<&'static 
                 index += 1;
             }
             let word: String = chars[start..index].iter().collect();
-            if word == "if" || word == "while" || word == "when" {
-                return Some("a condition");
+            match word.as_str() {
+                "if" | "while" | "when" => return Some("a condition"),
+                "for" => return Some("a loop header"),
+                _ => {}
             }
             continue;
         }
@@ -733,6 +774,35 @@ fn mutates_between(chars: &[char], from: usize, to: usize) -> bool {
         index += 1;
     }
     false
+}
+
+/// Whether the text right after an occurrence turns it into a target rather
+/// than a read: `x =`, `x +=`, `x++`, `x--`, a lambda parameter `x ->` or a
+/// typed declaration `x: Type`. `x == y`, `x != y` and `x::ref` stay reads.
+fn writes_or_binds(chars: &[char], after: usize) -> bool {
+    let mut index = after;
+    while index < chars.len() && (chars[index] == ' ' || chars[index] == '\t') {
+        index += 1;
+    }
+    let next = chars.get(index).copied();
+    let following = chars.get(index + 1).copied();
+    match next {
+        Some('+') => following == Some('+') || following == Some('='),
+        Some('-') => {
+            following == Some('-') || following == Some('=') || following == Some('>')
+        }
+        Some('*') | Some('/') | Some('%') => following == Some('='),
+        Some('=') => {
+            let previous = if index > 0 { chars[index - 1] } else { ' ' };
+            following != Some('=')
+                && previous != '='
+                && previous != '!'
+                && previous != '<'
+                && previous != '>'
+        }
+        Some(':') => following != Some(':'),
+        _ => false,
+    }
 }
 
 /// Whether the `=` at `equals` belongs to a `val`/`var` declaration rather
@@ -1057,5 +1127,72 @@ mod tests {
         let (start, end) = span(text, "x + x");
         let intro = introduce(text, start, end, "sum").expect("introduction should succeed");
         assert_eq!(intro.text, "val sum = x + x\nval a = sum; val b = sum");
+    }
+
+    #[test]
+    fn declaration_lands_in_the_block_that_contains_the_use() {
+        // The brace and its semicolon close before the use, so neither is a
+        // statement boundary: the declaration must stay at the outer level.
+        let text = "val a = { it } + x + x";
+        let (start, end) = span(text, "x + x");
+        let intro = introduce(text, start, end, "v").expect("introduction should succeed");
+        assert_eq!(intro.text, "val v = x + x\nval a = { it } + v");
+
+        let text = "val a = { val y = 1; 1 } + x + x";
+        let (start, end) = span(text, "x + x");
+        let intro = introduce(text, start, end, "v").expect("introduction should succeed");
+        assert_eq!(intro.text, "val v = x + x\nval a = { val y = 1; 1 } + v");
+    }
+
+    #[test]
+    fn written_or_declared_occurrences_are_refused() {
+        // A postfix increment on the last occurrence would become `v++`.
+        let text = "val a = x + x++";
+        let (start, end) = span(text, "x");
+        assert_eq!(introduce(text, start, end, "v"), None);
+        assert_eq!(introduce("val a = x++", 8, 9, "v"), None);
+        // Assignment and compound assignment targets.
+        let text = "val a = x; x = 1";
+        let (start, end) = span(text, "x");
+        assert_eq!(introduce(text, start, end, "v"), None);
+        let text = "val a = x; x += 1";
+        let (start, end) = span(text, "x");
+        assert_eq!(introduce(text, start, end, "v"), None);
+        // A lambda parameter and a typed declaration name.
+        let lambda = "val a = list.map { x -> 1 }";
+        let (start, end) = span(lambda, "x");
+        assert_eq!(introduce(lambda, start, end, "v"), None);
+        let caught = "try { 1 } catch (e: Exception) { }";
+        let (start, _) = span(caught, "e:");
+        assert_eq!(introduce(caught, start, start + 1, "v"), None);
+        // Equality and method references stay reads.
+        let text = "val a = x == 1";
+        let (start, end) = span(text, "x");
+        assert!(introduce(text, start, end, "v").is_some());
+    }
+
+    #[test]
+    fn guard_between_occurrences_is_refused() {
+        // The second `x.length` only ran when the first comparison failed.
+        let text = "val ok = x.length > 0 || x.length > 5";
+        let (start, end) = span(text, "x.length");
+        assert_eq!(introduce(text, start, end, "len"), None);
+        // The second `x` only ran inside the branch.
+        let text = "val a = x + if (c) x else 0";
+        let (start, end) = span(text, "x");
+        assert_eq!(introduce(text, start, end, "v"), None);
+        // Both uses inside one braced branch stay extractable.
+        let text = "if (c) {\n    x + x\n}";
+        let (start, end) = span(text, "x + x");
+        assert!(introduce(text, start, end, "v").is_some());
+    }
+
+    #[test]
+    fn loop_header_variable_is_refused_but_loop_body_is_not() {
+        assert_eq!(introduce("for (x in list) { }", 5, 6, "v"), None);
+        let text = "for (i in 0..n) { x + x }";
+        let (start, end) = span(text, "x + x");
+        let intro = introduce(text, start, end, "v").expect("introduction should succeed");
+        assert_eq!(intro.text, "for (i in 0..n) { val v = x + x\nv }");
     }
 }

@@ -23,6 +23,9 @@
 //! and written to or read back from the XML with [`persist_xml`] and [`load`].
 //! All offsets remain character offsets.
 
+/// One nesting level for widgets inserted by [`insert_widget`].
+const INDENT: &str = "    ";
+
 /// One XML element as the three views see it: a tag, an optional id and the
 /// `[start, end)` character offsets of the whole element in the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +106,34 @@ impl EditorState {
 
     pub fn elements(&self) -> &[ElementRef] {
         &self.elements
+    }
+
+    /// Select the innermost element containing an XML caret offset.
+    ///
+    /// This is the code editor -> tree/canvas direction. An offset outside
+    /// every element clears the selection (and the stale warning) and returns
+    /// `None`, matching [`xml_to_tree`].
+    pub fn select_at_xml(&mut self, offset: usize) -> Option<usize> {
+        let index = xml_to_tree(&self.elements, offset);
+        self.selected = index;
+        self.stale = false;
+        index
+    }
+
+    /// Select the element a canvas placement belongs to.
+    ///
+    /// A placement stores the element's XML start offset, so this is the
+    /// canvas -> tree/code direction of the same innermost-element rule.
+    pub fn select_at_canvas(&mut self, placement: &Placement) -> Option<usize> {
+        self.select_at_xml(placement.element)
+    }
+
+    /// `[start, end)` of the selected element in XML.
+    ///
+    /// The code editor focuses this range when the tree or canvas picked the
+    /// element, so all three views point at the same text.
+    pub fn selected_xml_range(&self) -> Option<(usize, usize)> {
+        self.selected().map(|element| (element.start, element.end))
     }
 
     /// Resolve the current selection in `next`, if there is one.
@@ -290,6 +321,217 @@ pub fn load(xml: &str, element_start: usize) -> Option<Placement> {
         width: parse_dp(&attribute_value(xml, element_start, "android:layout_width")?)?,
         height: parse_dp(&attribute_value(xml, element_start, "android:layout_height")?)?,
     })
+}
+
+/// Whether `tag` is a plain XML element name.
+///
+/// Insertion only accepts these, so a widget name can never inject markup.
+pub fn is_valid_tag(tag: &str) -> bool {
+    let mut chars = tag.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Place a widget as the last child of the element at `parent_start`.
+///
+/// The new `<tag />` carries the placement attributes written by
+/// [`persist_xml`], and the returned offset is its start tag, so [`load`]
+/// reads the rectangle back. A self-closing parent (`<FrameLayout />`) is
+/// expanded to hold the child, and the document's own line ending is used.
+/// `None` when `tag` is not a valid element name, `parent_start` is not a
+/// start tag, or the parent has no closing tag.
+pub fn insert_widget(
+    xml: &str,
+    parent_start: usize,
+    tag: &str,
+    placement: &Placement,
+) -> Option<(String, usize)> {
+    if !is_valid_tag(tag) {
+        return None;
+    }
+    let chars: Vec<char> = xml.chars().collect();
+    let (start, end) = start_tag_range(&chars, parent_start)?;
+    let parent_tag = tag_name_at(&chars, start)?;
+    let parent_indent = line_indent(&chars, start);
+    let child_indent = format!("{parent_indent}{INDENT}");
+    let newline = if xml.contains("\r\n") { "\r\n" } else { "\n" };
+    let child = format!("<{tag} />");
+
+    let (document, child_start) = if tag_is_self_closing(&chars, start, end) {
+        // Expand `<Parent />` into `<Parent> child </Parent>`.
+        let mut slash = end - 1;
+        while slash > start && chars[slash] != '/' {
+            slash -= 1;
+        }
+        let mut head_end = slash;
+        while head_end > start && chars[head_end - 1].is_whitespace() {
+            head_end -= 1;
+        }
+        let mut out: String = chars[..head_end].iter().collect();
+        out.push('>');
+        out.push_str(newline);
+        out.push_str(&child_indent);
+        let child_start = out.chars().count();
+        out.push_str(&child);
+        out.push_str(newline);
+        out.push_str(&parent_indent);
+        out.push_str(&format!("</{parent_tag}>"));
+        out.extend(chars[end..].iter());
+        (out, child_start)
+    } else {
+        let close = matching_close(&chars, end, &parent_tag)?;
+        let line_start = chars[..close]
+            .iter()
+            .rposition(|c| *c == '\n')
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        let before_close: String = chars[line_start..close].iter().collect();
+        let at_line_start = before_close.chars().all(char::is_whitespace);
+        let insert_at = if at_line_start { line_start } else { close };
+
+        let mut inserted = String::new();
+        if !at_line_start {
+            inserted.push_str(newline);
+        }
+        inserted.push_str(&child_indent);
+        let child_start = insert_at + inserted.chars().count();
+        inserted.push_str(&child);
+        inserted.push_str(newline);
+        if !at_line_start {
+            inserted.push_str(&parent_indent);
+        }
+
+        let mut out: String = chars[..insert_at].iter().collect();
+        out.push_str(&inserted);
+        out.extend(chars[insert_at..].iter());
+        (out, child_start)
+    };
+
+    let xml = persist_xml(&document, child_start, placement)?;
+    Some((xml, child_start))
+}
+
+/// Drag a placed widget and write its new rectangle back into the XML.
+///
+/// Returns the updated document and the moved placement. `None` when the
+/// element has no complete rectangle yet (place it with [`insert_widget`]
+/// first) or is not a start tag.
+pub fn move_and_persist(
+    xml: &str,
+    element_start: usize,
+    dx: f32,
+    dy: f32,
+) -> Option<(String, Placement)> {
+    let moved = drag(&load(xml, element_start)?, dx, dy);
+    let updated = persist_xml(xml, element_start, &moved)?;
+    Some((updated, moved))
+}
+
+/// Element name of the start tag at `tag_start`.
+fn tag_name_at(chars: &[char], tag_start: usize) -> Option<String> {
+    let (start, end) = start_tag_range(chars, tag_start)?;
+    let mut index = start + 1;
+    while index < end && !chars[index].is_whitespace() && !matches!(chars[index], '>' | '/') {
+        index += 1;
+    }
+    Some(chars[start + 1..index].iter().collect())
+}
+
+/// True when the start tag spanning `[start, end)` ends in `/>`.
+fn tag_is_self_closing(chars: &[char], start: usize, end: usize) -> bool {
+    let mut index = end.saturating_sub(2);
+    while index > start && chars[index].is_whitespace() {
+        index -= 1;
+    }
+    chars.get(index) == Some(&'/')
+}
+
+/// Leading whitespace of the line that contains `position`.
+fn line_indent(chars: &[char], position: usize) -> String {
+    let line_start = chars[..position]
+        .iter()
+        .rposition(|c| *c == '\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    chars[line_start..position]
+        .iter()
+        .take_while(|c| c.is_whitespace())
+        .collect()
+}
+
+/// Offset of the `</tag>` that closes the start tag ending at `from`.
+///
+/// Nested elements with the same name are counted, so the outer close is
+/// found for the outer layout; comments are skipped as a whole.
+fn matching_close(chars: &[char], from: usize, tag: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut index = from;
+    while index < chars.len() {
+        if chars[index] != '<' {
+            index += 1;
+            continue;
+        }
+        if chars.get(index + 1) == Some(&'!') {
+            if chars.get(index + 2..index + 4) == Some(&['-', '-'][..]) {
+                let mut end = index + 4;
+                while end + 2 < chars.len()
+                    && !(chars[end] == '-' && chars[end + 1] == '-' && chars[end + 2] == '>')
+                {
+                    end += 1;
+                }
+                index = (end + 3).min(chars.len());
+                continue;
+            }
+            while index < chars.len() && chars[index] != '>' {
+                index += 1;
+            }
+            index += 1;
+            continue;
+        }
+
+        let closing = chars.get(index + 1) == Some(&'/');
+        let mut quote: Option<char> = None;
+        let mut end = index + 1;
+        while end < chars.len() {
+            let ch = chars[end];
+            match quote {
+                Some(q) if ch == q => quote = None,
+                Some(_) => {}
+                None if ch == '"' || ch == '\'' => quote = Some(ch),
+                None if ch == '>' => {
+                    end += 1;
+                    break;
+                }
+                None => {}
+            }
+            end += 1;
+        }
+
+        let name_start = index + if closing { 2 } else { 1 };
+        let mut name_end = name_start;
+        while name_end < end
+            && !chars[name_end].is_whitespace()
+            && !matches!(chars[name_end], '>' | '/')
+        {
+            name_end += 1;
+        }
+        let name: String = chars[name_start..name_end.min(end)].iter().collect();
+        if name == tag {
+            if closing {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            } else if !tag_is_self_closing(chars, index, end) {
+                depth += 1;
+            }
+        }
+        index = end;
+    }
+    None
 }
 
 /// Format a dp length, trimming float noise from accumulated drags.
@@ -682,6 +924,93 @@ mod tests {
         assert_eq!(load(&xml, start), Some(placed));
     }
 
+    // --- widget placement ---------------------------------------------------
+
+    #[test]
+    fn insert_widget_appends_a_child_with_its_placement() {
+        let xml = "<LinearLayout>\n    <Button />\n</LinearLayout>\n";
+        let parent = char_offset(xml, "<LinearLayout");
+        let placed = placement(parent, 12.0, 8.0, 96.0, 40.0);
+        let (updated, child) =
+            insert_widget(xml, parent, "TextView", &placed).expect("widget inserts");
+        assert_eq!(
+            updated,
+            "<LinearLayout>\n    <Button />\n    <TextView android:layout_marginStart=\"12dp\" android:layout_marginTop=\"8dp\" android:layout_width=\"96dp\" android:layout_height=\"40dp\" />\n</LinearLayout>\n"
+        );
+        let read_back = load(&updated, child).expect("placement reads back");
+        assert_eq!(
+            (read_back.x, read_back.y, read_back.width, read_back.height),
+            (12.0, 8.0, 96.0, 40.0)
+        );
+
+        // The document's own line ending is used for inserted lines.
+        let crlf = "<LinearLayout>\r\n</LinearLayout>\r\n";
+        let (updated, _) =
+            insert_widget(crlf, 0, "Button", &placement(0, 0.0, 0.0, 1.0, 1.0)).unwrap();
+        assert!(updated.contains("    <Button "));
+        assert!(updated.contains("\r\n</LinearLayout>"));
+        assert!(!updated.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn insert_widget_finds_the_matching_close_tag() {
+        let xml = "<LinearLayout>\n    <LinearLayout>\n        <Button />\n    </LinearLayout>\n</LinearLayout>";
+        let parent = char_offset(xml, "<LinearLayout");
+        let placed = placement(parent, 0.0, 0.0, 10.0, 10.0);
+        let (updated, child) = insert_widget(xml, parent, "TextView", &placed).unwrap();
+        let inner_close = updated.find("</LinearLayout>").unwrap();
+        let outer_close = updated.rfind("</LinearLayout>").unwrap();
+        // ASCII fixture, so character and byte offsets agree.
+        assert!(child > inner_close && child < outer_close, "{updated}");
+    }
+
+    #[test]
+    fn insert_widget_expands_a_self_closing_parent() {
+        let xml = "<LinearLayout>\n  <FrameLayout android:id=\"@+id/canvas\" />\n</LinearLayout>";
+        let parent = char_offset(xml, "<FrameLayout");
+        let placed = placement(parent, 1.0, 2.0, 3.0, 4.0);
+        let (updated, child) = insert_widget(xml, parent, "Button", &placed).unwrap();
+        assert!(
+            updated.contains("<FrameLayout android:id=\"@+id/canvas\">"),
+            "{updated}"
+        );
+        assert!(updated.contains("</FrameLayout>"), "{updated}");
+        assert_eq!(updated.matches("<Button").count(), 1);
+        let read_back = load(&updated, child).unwrap();
+        assert_eq!((read_back.x, read_back.width), (1.0, 3.0));
+    }
+
+    #[test]
+    fn insert_widget_rejects_bad_input() {
+        let placed = placement(0, 0.0, 0.0, 1.0, 1.0);
+        let xml = "<LinearLayout>\n</LinearLayout>";
+        assert_eq!(insert_widget(xml, 0, "1Bad", &placed), None);
+        assert_eq!(insert_widget(xml, 0, "Bad Tag", &placed), None);
+        assert_eq!(insert_widget(xml, 0, "", &placed), None);
+        // A closing-tag offset is not a parent.
+        let close = char_offset(xml, "</LinearLayout>");
+        assert_eq!(insert_widget(xml, close, "Button", &placed), None);
+        // An unclosed parent has nowhere to insert.
+        assert_eq!(insert_widget("<LinearLayout>", 0, "Button", &placed), None);
+
+        assert!(is_valid_tag("Button"));
+        assert!(is_valid_tag("androidx.constraintlayout.ConstraintLayout"));
+        assert!(!is_valid_tag("-leading"));
+        assert!(!is_valid_tag("with space"));
+    }
+
+    #[test]
+    fn move_and_persist_updates_the_canvas_position() {
+        let start = char_offset(LAYOUT, "<Button");
+        let placed = placement(start, 10.0, 20.0, 50.0, 30.0);
+        let xml = persist_xml(LAYOUT, start, &placed).unwrap();
+        let (moved_xml, moved) = move_and_persist(&xml, start, 5.0, -4.0).expect("moves");
+        assert_eq!((moved.x, moved.y), (15.0, 16.0));
+        assert_eq!(load(&moved_xml, start), Some(moved));
+        // Without a stored rectangle there is nothing to move.
+        assert_eq!(move_and_persist(LAYOUT, start, 1.0, 1.0), None);
+    }
+
     // --- bidirectional tree <-> XML sync -----------------------------------
 
     /// Nested rows: the layouts wrap the button and the text view.
@@ -741,5 +1070,50 @@ mod tests {
             assert!(round_trip(&elements, index), "row {index} did not round-trip");
         }
         assert!(!round_trip(&elements, elements.len()));
+    }
+
+    #[test]
+    fn xml_caret_selects_the_innermost_row_and_reports_its_range() {
+        let mut state = EditorState::new();
+        state.refresh(nested_elements());
+        assert_eq!(state.select_at_xml(45), Some(2)); // inside the button
+        assert_eq!(state.selected_index(), Some(2));
+        assert_eq!(state.selected_xml_range(), Some((40, 70)));
+        // Half-open: offset 70 is the surrounding layout again.
+        assert_eq!(state.select_at_xml(70), Some(1));
+        assert_eq!(state.selected_xml_range(), Some((20, 120)));
+        // Whitespace between siblings belongs to the surrounding layout.
+        assert_eq!(state.select_at_xml(130), Some(0));
+        assert_eq!(state.selected_xml_range(), Some((0, 200)));
+        // Outside every element: nothing selected.
+        assert_eq!(state.select_at_xml(500), None);
+        assert_eq!(state.selected(), None);
+        assert!(!state.is_stale());
+    }
+
+    #[test]
+    fn canvas_placement_selects_the_same_element_in_xml() {
+        let mut state = EditorState::new();
+        state.refresh(nested_elements());
+        let placed = placement(140, 1.0, 2.0, 10.0, 10.0);
+        assert_eq!(state.select_at_canvas(&placed), Some(3));
+        assert_eq!(state.selected_xml_range(), Some((140, 170)));
+        // A placement whose element is gone clears the selection.
+        assert_eq!(
+            state.select_at_canvas(&placement(999, 0.0, 0.0, 1.0, 1.0)),
+            None
+        );
+        assert_eq!(state.selected_index(), None);
+    }
+
+    #[test]
+    fn xml_selection_clears_the_stale_warning() {
+        let mut state = EditorState::new();
+        state.refresh(vec![element("Button", None, 10, 20)]);
+        state.select(0);
+        state.after_edit(vec![element("TextView", None, 10, 20)]);
+        assert!(state.is_stale());
+        assert_eq!(state.select_at_xml(12), Some(0));
+        assert!(!state.is_stale());
     }
 }

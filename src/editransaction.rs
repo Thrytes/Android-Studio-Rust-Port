@@ -217,6 +217,197 @@ fn byte_offset(text: &str, char_offset: usize) -> usize {
         .unwrap_or(text.len())
 }
 
+/// One document a multi-file transaction may rewrite.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentState {
+    pub path: String,
+    pub text: String,
+    /// Caret character offset into `text`.
+    pub caret: usize,
+    /// Whether the buffer held unsaved changes.
+    pub dirty: bool,
+}
+
+/// Persists a file transaction's files. Injectable so a failed write can be
+/// tested without a real disk.
+pub trait FileWriter {
+    /// Replace the file at `path` with `text`.
+    fn write(&mut self, path: &str, text: &str) -> Result<(), String>;
+}
+
+/// One committed batch: the document states before and after it.
+#[derive(Clone, Debug)]
+struct Record {
+    before: Vec<DocumentState>,
+    after: Vec<DocumentState>,
+}
+
+/// Multi-file write transaction: all files or none, with one-step undo.
+///
+/// A batch is validated against the current document text before the first
+/// write. A write that fails restores every file already written, so the
+/// workspace never stays half-applied, and keeps the documents' text, caret
+/// and dirty flag as they were.
+#[derive(Clone, Debug, Default)]
+pub struct FileTransaction {
+    undo: Vec<Record>,
+    redo: Vec<Record>,
+}
+
+impl FileTransaction {
+    /// Create an empty transaction history.
+    pub fn new() -> FileTransaction {
+        FileTransaction::default()
+    }
+
+    /// Apply `edits` to `documents` and persist every changed file.
+    ///
+    /// The returned error names the file whose write failed; files written
+    /// before it are restored to their previous text and no undo step is
+    /// recorded.
+    pub fn commit(
+        &mut self,
+        documents: &mut [DocumentState],
+        edits: &[FileEdit],
+        writer: &mut impl FileWriter,
+    ) -> Result<(), String> {
+        let files: Vec<(String, String)> = documents
+            .iter()
+            .map(|document| (document.path.clone(), document.text.clone()))
+            .collect();
+        // Validate every edit against the live text before touching a file.
+        let applied = apply(edits, &files)?;
+
+        let mut changes: Vec<(DocumentState, DocumentState)> = Vec::new();
+        for document in documents.iter() {
+            let Some((_, text)) = applied.iter().find(|(path, _)| path == &document.path) else {
+                continue;
+            };
+            if text == &document.text {
+                continue;
+            }
+            let mut next = document.clone();
+            next.text = text.clone();
+            next.caret = next.caret.min(next.text.chars().count());
+            next.dirty = true;
+            changes.push((document.clone(), next));
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+
+        // Write in manifest order; a failure rolls the earlier writes back.
+        for position in 0..changes.len() {
+            let new = &changes[position].1;
+            if let Err(error) = writer.write(&new.path, &new.text) {
+                let mut failure = format!("{}: {error}", new.path);
+                for (old, _) in changes[..position].iter().rev() {
+                    if let Err(restore) = writer.write(&old.path, &old.text) {
+                        failure.push_str(&format!("; rollback of {} failed: {restore}", old.path));
+                    }
+                }
+                return Err(failure);
+            }
+        }
+
+        for (old, new) in &changes {
+            if let Some(document) = documents.iter_mut().find(|document| document.path == old.path)
+            {
+                *document = new.clone();
+            }
+        }
+        self.undo.push(Record {
+            before: changes.iter().map(|(old, _)| old.clone()).collect(),
+            after: changes.iter().map(|(_, new)| new.clone()).collect(),
+        });
+        self.redo.clear();
+        Ok(())
+    }
+
+    /// Undo the last commit as one step, writing every file back.
+    ///
+    /// Returns `Ok(false)` when there is nothing to undo. A failed write keeps
+    /// the record for a retry and puts the files already reverted back.
+    pub fn undo(
+        &mut self,
+        documents: &mut [DocumentState],
+        writer: &mut impl FileWriter,
+    ) -> Result<bool, String> {
+        let Some(record) = self.undo.pop() else {
+            return Ok(false);
+        };
+        if let Err(error) = write_back(writer, &record.before, &record.after) {
+            self.undo.push(record);
+            return Err(error);
+        }
+        for state in &record.before {
+            if let Some(document) = documents
+                .iter_mut()
+                .find(|document| document.path == state.path)
+            {
+                *document = state.clone();
+            }
+        }
+        self.redo.push(record);
+        Ok(true)
+    }
+
+    /// Replay the last undone commit.
+    pub fn redo(
+        &mut self,
+        documents: &mut [DocumentState],
+        writer: &mut impl FileWriter,
+    ) -> Result<bool, String> {
+        let Some(record) = self.redo.pop() else {
+            return Ok(false);
+        };
+        if let Err(error) = write_back(writer, &record.after, &record.before) {
+            self.redo.push(record);
+            return Err(error);
+        }
+        for state in &record.after {
+            if let Some(document) = documents
+                .iter_mut()
+                .find(|document| document.path == state.path)
+            {
+                *document = state.clone();
+            }
+        }
+        self.undo.push(record);
+        Ok(true)
+    }
+
+    /// Whether [`Self::undo`] would restore a batch.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Whether [`Self::redo`] would replay a batch.
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+}
+
+/// Write `states` in order; on failure, write `rollback` texts for the files
+/// already written so the disk matches the documents the caller still has.
+fn write_back(
+    writer: &mut impl FileWriter,
+    states: &[DocumentState],
+    rollback: &[DocumentState],
+) -> Result<(), String> {
+    for (position, state) in states.iter().enumerate() {
+        if let Err(error) = writer.write(&state.path, &state.text) {
+            for done in states[..position].iter().rev() {
+                if let Some(after) = rollback.iter().find(|after| after.path == done.path) {
+                    let _ = writer.write(&after.path, &after.text);
+                }
+            }
+            return Err(format!("{}: {error}", state.path));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,5 +598,144 @@ mod tests {
         assert!(transaction.commit(&[]).is_ok());
         assert!(!transaction.undo());
         assert_eq!(transaction.current(), &files[..]);
+    }
+
+    /// In-memory disk for a file transaction. `fail_at` is the 1-based write
+    /// call that fails, so "the second write" is exact and repeatable.
+    #[derive(Default)]
+    struct FakeDisk {
+        files: Vec<(String, String)>,
+        fail_at: Option<usize>,
+        writes: usize,
+    }
+
+    impl FakeDisk {
+        fn with(files: &[(&str, &str)]) -> FakeDisk {
+            FakeDisk {
+                files: files
+                    .iter()
+                    .map(|(path, text)| (path.to_string(), text.to_string()))
+                    .collect(),
+                fail_at: None,
+                writes: 0,
+            }
+        }
+
+        fn text(&self, path: &str) -> String {
+            self.files
+                .iter()
+                .find(|(file, _)| file == path)
+                .map(|(_, text)| text.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    impl FileWriter for FakeDisk {
+        fn write(&mut self, path: &str, text: &str) -> Result<(), String> {
+            self.writes += 1;
+            if Some(self.writes) == self.fail_at {
+                return Err("disk full".to_string());
+            }
+            match self.files.iter_mut().find(|(file, _)| file == path) {
+                Some((_, slot)) => {
+                    *slot = text.to_string();
+                    Ok(())
+                }
+                None => Err(format!("{path}: missing")),
+            }
+        }
+    }
+
+    fn document(path: &str, text: &str, caret: usize, dirty: bool) -> DocumentState {
+        DocumentState {
+            path: path.to_string(),
+            text: text.to_string(),
+            caret,
+            dirty,
+        }
+    }
+
+    #[test]
+    fn file_transaction_writes_all_then_undoes_as_one_step() {
+        let mut documents = vec![
+            document("A.kt", "aaa", 2, false),
+            document("B.kt", "bbb", 1, true),
+        ];
+        let original = documents.clone();
+        let mut disk = FakeDisk::with(&[("A.kt", "aaa"), ("B.kt", "bbb")]);
+        let edits = vec![edit("A.kt", 0, 1, "A"), edit("B.kt", 0, 1, "B")];
+        let mut transaction = FileTransaction::new();
+
+        transaction.commit(&mut documents, &edits, &mut disk).unwrap();
+        assert_eq!(disk.text("A.kt"), "Aaa");
+        assert_eq!(disk.text("B.kt"), "Bbb");
+        assert_eq!(documents[0].text, "Aaa");
+        assert!(documents.iter().all(|document| document.dirty));
+        assert!(transaction.can_undo());
+
+        assert!(transaction.undo(&mut documents, &mut disk).unwrap());
+        assert_eq!(disk.text("A.kt"), "aaa");
+        assert_eq!(disk.text("B.kt"), "bbb");
+        assert_eq!(documents, original, "text, caret and dirty flag must come back");
+        assert!(!transaction.can_undo());
+        assert!(transaction.can_redo());
+
+        assert!(transaction.redo(&mut documents, &mut disk).unwrap());
+        assert_eq!(disk.text("A.kt"), "Aaa");
+        assert_eq!(documents[0].text, "Aaa");
+    }
+
+    #[test]
+    fn failed_second_write_restores_the_first_file_and_keeps_documents() {
+        let mut documents = vec![
+            document("A.kt", "aaa", 2, false),
+            document("B.kt", "bbb", 1, false),
+        ];
+        let original = documents.clone();
+        let mut disk = FakeDisk::with(&[("A.kt", "aaa"), ("B.kt", "bbb")]);
+        disk.fail_at = Some(2);
+        let edits = vec![edit("A.kt", 0, 1, "A"), edit("B.kt", 0, 1, "B")];
+        let mut transaction = FileTransaction::new();
+
+        let error = transaction
+            .commit(&mut documents, &edits, &mut disk)
+            .unwrap_err();
+        assert!(error.contains("B.kt"), "{error}");
+        assert_eq!(disk.text("A.kt"), "aaa", "the first write was not rolled back");
+        assert_eq!(disk.text("B.kt"), "bbb");
+        assert_eq!(documents, original, "selection and dirty flag must not move");
+        assert!(!transaction.can_undo(), "a refused batch records no undo step");
+    }
+
+    #[test]
+    fn file_transaction_refuses_invalid_edits_before_writing() {
+        let mut documents = vec![document("A.kt", "abc", 0, false)];
+        let mut disk = FakeDisk::with(&[("A.kt", "abc")]);
+        let edits = vec![edit("A.kt", 0, 9, "x")];
+        let mut transaction = FileTransaction::new();
+
+        assert!(transaction.commit(&mut documents, &edits, &mut disk).is_err());
+        assert_eq!(disk.writes, 0, "nothing may be written for an invalid batch");
+        assert_eq!(disk.text("A.kt"), "abc");
+        assert_eq!(documents[0].text, "abc");
+        assert!(!transaction.can_undo());
+    }
+
+    #[test]
+    fn failed_undo_keeps_the_record_and_the_disk_consistent() {
+        let mut documents = vec![document("A.kt", "aaa", 0, false), document("B.kt", "bbb", 0, false)];
+        let mut disk = FakeDisk::with(&[("A.kt", "aaa"), ("B.kt", "bbb")]);
+        let edits = vec![edit("A.kt", 0, 1, "A"), edit("B.kt", 0, 1, "B")];
+        let mut transaction = FileTransaction::new();
+        transaction.commit(&mut documents, &edits, &mut disk).unwrap();
+
+        // The second write of the undo fails.
+        disk.fail_at = Some(disk.writes + 2);
+        let error = transaction.undo(&mut documents, &mut disk).unwrap_err();
+        assert!(error.contains("B.kt"), "{error}");
+        assert!(transaction.can_undo(), "the undo step must stay for a retry");
+        assert_eq!(disk.text("A.kt"), "Aaa", "the reverted file was put back");
+        assert_eq!(disk.text("B.kt"), "Bbb");
+        assert_eq!(documents[0].text, "Aaa");
     }
 }

@@ -212,6 +212,178 @@ pub fn replay_commands(serial: &str, points: &[GeoPoint], delay_ms: u64) -> Vec<
     commands
 }
 
+/// One fix on a replay schedule.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScheduledFix {
+    /// Milliseconds since the replay started.
+    pub at_ms: u64,
+    pub point: GeoPoint,
+}
+
+/// Schedule a track at `speed_mps`, never sending fixes closer than
+/// `min_interval_ms` apart.
+///
+/// The first point is due immediately and each later one after its leg's
+/// great-circle travel time, so the schedule matches [`duration`]. A
+/// non-positive speed has no meaningful pace and falls back to one fix per
+/// `min_interval_ms`; the interval also prevents flooding the emulator console
+/// on very short legs.
+pub fn schedule(points: &[GeoPoint], speed_mps: f64, min_interval_ms: u64) -> Vec<ScheduledFix> {
+    let mut out = Vec::with_capacity(points.len());
+    let Some(first) = points.first() else {
+        return out;
+    };
+    out.push(ScheduledFix {
+        at_ms: 0,
+        point: *first,
+    });
+    let mut at = 0u64;
+    for pair in points.windows(2) {
+        let leg_ms = if speed_mps > 0.0 {
+            (haversine(&pair[0], &pair[1]) / speed_mps * 1000.0).round() as u64
+        } else {
+            0
+        };
+        at = at.saturating_add(leg_ms.max(min_interval_ms));
+        out.push(ScheduledFix {
+            at_ms: at,
+            point: pair[1],
+        });
+    }
+    out
+}
+
+/// Verdict for the location the guest reports after a fix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixState {
+    /// Guest is within tolerance of the expected fix.
+    Applied,
+    /// Guest still reports the previous fix: the update did not land.
+    Unchanged,
+    /// Guest reports some other location.
+    Elsewhere,
+}
+
+/// Check a reported guest location against the fix just sent.
+///
+/// `previous` is the last confirmed point. Within `tolerance_m` counts as
+/// applied; a report still at the previous point is `Unchanged`; anything
+/// else is `Elsewhere`, which a caller should treat as a wrong emulator.
+pub fn check_fix(
+    expected: &GeoPoint,
+    previous: &GeoPoint,
+    reported: &GeoPoint,
+    tolerance_m: f64,
+) -> FixState {
+    if haversine(expected, reported) <= tolerance_m {
+        FixState::Applied
+    } else if haversine(previous, reported) <= tolerance_m {
+        FixState::Unchanged
+    } else {
+        FixState::Elsewhere
+    }
+}
+
+/// Paces one stored track into the emulator and checks its confirmations.
+///
+/// A fix must be confirmed before the next command is handed out, so a stuck
+/// guest is detected instead of silently racing ahead of the schedule.
+#[derive(Debug, Clone)]
+pub struct Replay {
+    serial: String,
+    fixes: Vec<ScheduledFix>,
+    next: usize,
+    pending: Option<GeoPoint>,
+    last: GeoPoint,
+    tolerance_m: f64,
+    applied: usize,
+}
+
+impl Replay {
+    /// Build a replay for an already prepared track.
+    pub fn new(
+        serial: &str,
+        points: &[GeoPoint],
+        speed_mps: f64,
+        min_interval_ms: u64,
+        tolerance_m: f64,
+    ) -> Self {
+        let last = points.first().copied().unwrap_or(GeoPoint { lat: 0.0, lon: 0.0 });
+        Self {
+            serial: serial.to_string(),
+            fixes: schedule(points, speed_mps, min_interval_ms),
+            next: 0,
+            pending: None,
+            last,
+            tolerance_m,
+            applied: 0,
+        }
+    }
+
+    /// The `adb emu geo fix` command due at `elapsed_ms`, if one is.
+    ///
+    /// `None` while the previous fix is still unconfirmed or before the next
+    /// fix's time, so the caller can poll this every frame.
+    pub fn next_command(&mut self, elapsed_ms: u64) -> Option<String> {
+        if self.pending.is_some() {
+            return None;
+        }
+        let fix = *self.fixes.get(self.next)?;
+        if elapsed_ms < fix.at_ms {
+            return None;
+        }
+        self.next += 1;
+        self.pending = Some(fix.point);
+        Some(geo_fix_command(&self.serial, &fix.point))
+    }
+
+    /// The fix sent and not yet confirmed.
+    pub fn pending(&self) -> Option<GeoPoint> {
+        self.pending
+    }
+
+    /// Check the location the guest reports against the pending fix.
+    ///
+    /// `Applied` confirms it and advances the baseline; `Unchanged` and
+    /// `Elsewhere` keep it pending so the caller can retry or stop. `None`
+    /// when nothing is pending.
+    pub fn check(&mut self, reported: &GeoPoint) -> Option<FixState> {
+        let expected = self.pending?;
+        let state = check_fix(&expected, &self.last, reported, self.tolerance_m);
+        if state == FixState::Applied {
+            self.pending = None;
+            self.last = expected;
+            self.applied += 1;
+        }
+        Some(state)
+    }
+
+    /// Commands handed out so far.
+    pub fn sent(&self) -> usize {
+        self.next
+    }
+
+    /// Fixes confirmed by the guest.
+    pub fn applied(&self) -> usize {
+        self.applied
+    }
+
+    /// Fixes on the schedule.
+    pub fn total(&self) -> usize {
+        self.fixes.len()
+    }
+
+    /// True when every scheduled fix was sent and confirmed.
+    pub fn is_done(&self) -> bool {
+        self.pending.is_none() && self.next == self.fixes.len() && self.applied == self.fixes.len()
+    }
+
+    /// One-line progress, e.g. `2 of 3 fixes applied`.
+    pub fn summary(&self) -> String {
+        format!("{} of {} fixes applied", self.applied, self.fixes.len())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,5 +499,84 @@ mod tests {
         assert!(interpolate(&[], 3).is_empty());
         assert_eq!(duration(&[], 5.0), 0.0);
         assert!(replay_commands("serial", &[], 100).is_empty());
+    }
+
+    #[test]
+    fn schedule_paces_by_distance_with_a_floor() {
+        let track = [point(0.0, 0.0), point(0.0, 0.001)];
+        let paced = schedule(&track, 100.0, 0);
+        assert_eq!(paced.len(), 2);
+        assert_eq!(paced[0].at_ms, 0);
+        // ~111 m at 100 m/s is about 1.1 s.
+        assert!((1100..=1120).contains(&paced[1].at_ms), "{:?}", paced[1]);
+
+        // A floor keeps very short legs from flooding the console.
+        let tiny = [point(0.0, 0.0), point(0.0, 0.000001)];
+        assert_eq!(schedule(&tiny, 100.0, 500)[1].at_ms, 500);
+        // Zero speed falls back to the floor for every leg.
+        assert_eq!(schedule(&track, 0.0, 250)[1].at_ms, 250);
+        assert!(schedule(&[], 10.0, 10).is_empty());
+    }
+
+    #[test]
+    fn check_fix_classifies_reports() {
+        let expected = point(1.0, 1.0);
+        let previous = point(1.0, 0.0);
+        assert_eq!(
+            check_fix(&expected, &previous, &point(1.0, 1.000001), 5.0),
+            FixState::Applied
+        );
+        assert_eq!(
+            check_fix(&expected, &previous, &point(1.0, 0.0), 5.0),
+            FixState::Unchanged
+        );
+        assert_eq!(
+            check_fix(&expected, &previous, &point(5.0, 5.0), 5.0),
+            FixState::Elsewhere
+        );
+    }
+
+    #[test]
+    fn replay_waits_for_confirmation_before_the_next_fix() {
+        let track = [point(0.0, 0.0), point(0.0, 0.001), point(0.0, 0.002)];
+        let mut replay = Replay::new("emulator-5554", &track, 100.0, 0, 1.0);
+        assert_eq!(replay.total(), 3);
+
+        assert_eq!(
+            replay.next_command(0).expect("first fix"),
+            "adb -s emulator-5554 emu geo fix 0.000000 0.000000"
+        );
+        assert_eq!(replay.pending(), Some(point(0.0, 0.0)));
+        // Unconfirmed: no second command even long after its time.
+        assert_eq!(replay.next_command(60_000), None);
+        assert_eq!(replay.check(&point(0.0, 0.0)), Some(FixState::Applied));
+        assert_eq!(replay.pending(), None);
+
+        let second = replay.next_command(60_000).expect("second fix");
+        assert!(second.ends_with("0.001000 0.000000"), "{second}");
+        // Guest still at the old place: unchanged and still pending.
+        assert_eq!(replay.check(&point(0.0, 0.0)), Some(FixState::Unchanged));
+        assert_eq!(replay.pending(), Some(point(0.0, 0.001)));
+        assert_eq!(replay.next_command(120_000), None);
+        assert_eq!(replay.check(&point(0.0, 0.001)), Some(FixState::Applied));
+
+        assert_eq!(replay.applied(), 2);
+        assert_eq!(replay.sent(), 2);
+        assert_eq!(replay.summary(), "2 of 3 fixes applied");
+        assert!(!replay.is_done());
+
+        replay.next_command(120_000).expect("third fix");
+        assert_eq!(replay.check(&point(0.0, 0.002)), Some(FixState::Applied));
+        assert!(replay.is_done());
+        assert_eq!(replay.summary(), "3 of 3 fixes applied");
+    }
+
+    #[test]
+    fn replay_without_points_is_done() {
+        let mut replay = Replay::new("serial", &[], 10.0, 10, 1.0);
+        assert_eq!(replay.total(), 0);
+        assert_eq!(replay.next_command(0), None);
+        assert!(replay.is_done());
+        assert_eq!(replay.summary(), "0 of 0 fixes applied");
     }
 }

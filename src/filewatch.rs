@@ -6,7 +6,7 @@
 //! (length + modification time), which is cheap enough to poll and never reads
 //! file contents.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// Metadata snapshot of a file at one point in time.
@@ -63,6 +63,114 @@ pub fn compare(stamp: &FileStamp, path: &Path) -> DiskChange {
     }
 }
 
+/// One file in a directory snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeEntry {
+    pub path: PathBuf,
+    pub stamp: FileStamp,
+}
+
+/// One change between two directory snapshots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeChange {
+    Created(PathBuf),
+    Removed(PathBuf),
+    Modified(PathBuf),
+    /// A removed path reappeared under a new name with the same stamp.
+    Renamed { from: PathBuf, to: PathBuf },
+}
+
+/// Snapshot every file under `root`, sorted by path.
+///
+/// `excluded` holds directory names to skip (`build`, `.gradle`, `.git`, ...)
+/// so generated output does not look like a user edit. Unreadable
+/// directories are skipped, matching the rest of the module's tolerance.
+pub fn snapshot(root: &Path, excluded: &[&str]) -> Vec<TreeEntry> {
+    let mut entries = Vec::new();
+    walk(root, excluded, &mut entries);
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    entries
+}
+
+fn walk(directory: &Path, excluded: &[&str], entries: &mut Vec<TreeEntry>) {
+    let Ok(read) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if excluded.iter().any(|skip| *skip == name) {
+                continue;
+            }
+            walk(&path, excluded, entries);
+        } else if let Some(stamp) = FileStamp::read(&path) {
+            entries.push(TreeEntry { path, stamp });
+        }
+    }
+}
+
+/// Compare two snapshots into project-wide changes.
+///
+/// A removed path and a created path with the identical stamp are reported as
+/// one rename: the metadata is unchanged when a file is moved. Anything else
+/// becomes Created, Removed or Modified. Results are sorted by the affected
+/// path so a poll produces a stable list.
+pub fn compare_tree(before: &[TreeEntry], after: &[TreeEntry]) -> Vec<TreeChange> {
+    let mut changes = Vec::new();
+
+    let mut removed: Vec<&TreeEntry> = before
+        .iter()
+        .filter(|old| !after.iter().any(|new| new.path == old.path))
+        .collect();
+    let mut created: Vec<&TreeEntry> = after
+        .iter()
+        .filter(|new| !before.iter().any(|old| old.path == new.path))
+        .collect();
+    removed.sort_by(|a, b| a.path.cmp(&b.path));
+    created.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut used = vec![false; created.len()];
+    for old in &removed {
+        let pair = created
+            .iter()
+            .enumerate()
+            .find(|(index, new)| !used[*index] && new.stamp == old.stamp)
+            .map(|(index, _)| index);
+        match pair {
+            Some(index) => {
+                used[index] = true;
+                changes.push(TreeChange::Renamed {
+                    from: old.path.clone(),
+                    to: created[index].path.clone(),
+                });
+            }
+            None => changes.push(TreeChange::Removed(old.path.clone())),
+        }
+    }
+    for (index, new) in created.iter().enumerate() {
+        if !used[index] {
+            changes.push(TreeChange::Created(new.path.clone()));
+        }
+    }
+
+    for old in before {
+        if let Some(new) = after.iter().find(|new| new.path == old.path) {
+            if new.stamp != old.stamp {
+                changes.push(TreeChange::Modified(old.path.clone()));
+            }
+        }
+    }
+
+    changes.sort_by_key(|change| match change {
+        TreeChange::Renamed { to, .. } => to.clone(),
+        TreeChange::Created(path) | TreeChange::Removed(path) | TreeChange::Modified(path) => {
+            path.clone()
+        }
+    });
+    changes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +219,51 @@ mod tests {
     impl Drop for TempFile {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    /// Temp directory that removes itself on drop.
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(tag: &str) -> TempDir {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0);
+            let path = std::env::temp_dir().join(format!(
+                "filewatch_dir_{}_{}_{}_{}",
+                tag,
+                std::process::id(),
+                nanos,
+                count
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create temp dir");
+            TempDir { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+
+        fn write(&self, relative: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.path.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("create parent");
+            }
+            fs::write(&path, bytes).expect("write temp file");
+            path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
         }
     }
 
@@ -163,5 +316,65 @@ mod tests {
         // Longer content guarantees a length difference on recreate too.
         file.write(b"second version");
         assert_eq!(compare(&stamp, file.path()), DiskChange::Changed);
+    }
+
+    #[test]
+    fn snapshot_walks_recursively_and_skips_excluded_dirs() {
+        let dir = TempDir::new("snapshot");
+        dir.write("app/Main.kt", b"a");
+        dir.write("app/res/strings.xml", b"<resources/>");
+        dir.write("build/generated.kt", b"ignored");
+        dir.write(".git/HEAD", b"ignored");
+
+        let entries = snapshot(dir.path(), &["build", ".git"]);
+        let names: Vec<String> = entries
+            .iter()
+            .map(|entry| {
+                entry
+                    .path
+                    .strip_prefix(dir.path())
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        assert_eq!(names, vec!["app/Main.kt", "app/res/strings.xml"]);
+    }
+
+    #[test]
+    fn compare_tree_reports_created_removed_and_modified() {
+        let dir = TempDir::new("tree-compare");
+        let kept = dir.write("kept.txt", b"one");
+        let gone = dir.write("gone.txt", b"bye");
+        let before = snapshot(dir.path(), &[]);
+
+        fs::write(&kept, b"one changed").expect("edit kept");
+        fs::remove_file(&gone).expect("remove gone");
+        dir.write("new.txt", b"brand new content");
+
+        let after = snapshot(dir.path(), &[]);
+        let changes = compare_tree(&before, &after);
+
+        assert!(changes.contains(&TreeChange::Modified(kept)));
+        assert!(changes.contains(&TreeChange::Removed(gone)));
+        assert!(changes.iter().any(
+            |change| matches!(change, TreeChange::Created(path) if path.ends_with("new.txt"))
+        ));
+    }
+
+    #[test]
+    fn compare_tree_pairs_a_rename() {
+        let dir = TempDir::new("rename");
+        let old = dir.write("old.txt", b"content");
+        let before = snapshot(dir.path(), &[]);
+
+        let new = dir.path().join("new.txt");
+        fs::rename(&old, &new).expect("rename");
+        let after = snapshot(dir.path(), &[]);
+
+        assert_eq!(
+            compare_tree(&before, &after),
+            vec![TreeChange::Renamed { from: old, to: new }]
+        );
     }
 }

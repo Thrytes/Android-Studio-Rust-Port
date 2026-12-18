@@ -5,6 +5,9 @@
 //! ini files. The `.avd` directory is moved, never recreated, so snapshots,
 //! saved state and SD card images survive.
 
+use std::fs;
+use std::path::Path;
+
 /// Check that a name is safe to use as an AVD directory name.
 pub fn validate_name(name: &str) -> Result<(), String> {
     let name = name.trim();
@@ -109,6 +112,99 @@ pub fn update_config(text: &str, new: &str) -> String {
 /// One-line explanation shown before a rename is confirmed.
 pub fn retain_data_note() -> &'static str {
     "The .avd directory is moved, not recreated, so snapshots, saved state and SD card images survive the rename."
+}
+
+/// Result of a rename that was written to disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameOutcome {
+    /// The moved `<new>.ini` pointer file.
+    pub ini_path: String,
+    /// The moved `<new>.avd` data directory.
+    pub avd_path: String,
+    /// Identity files rewritten with the new name.
+    pub updated: Vec<String>,
+}
+
+/// Apply a rename to disk, keeping the AVD's data directory.
+///
+/// Both names must pass [`rename_plan`] and neither target may exist yet.
+/// The `.avd` directory is moved first (never recreated), then the `.ini`
+/// pointer, then the identity keys are rewritten. If any step fails the moves
+/// already made are undone and the original ini texts are restored, so the AVD
+/// stays usable under its old name.
+pub fn apply(avd_home: &str, old: &str, new: &str) -> Result<RenameOutcome, String> {
+    let plan = rename_plan(avd_home, old, new)?;
+    let old = old.trim();
+    let new = new.trim();
+    let (old_ini, new_ini) = (&plan[0].0, &plan[0].1);
+    let (old_avd, new_avd) = (&plan[1].0, &plan[1].1);
+
+    for target in [new_ini.as_str(), new_avd.as_str()] {
+        if Path::new(target).exists() {
+            return Err(format!("{target} already exists"));
+        }
+    }
+
+    let ini_text = fs::read_to_string(old_ini).map_err(|error| format!("{old_ini}: {error}"))?;
+    let config_path = join_path(old_avd, "config.ini");
+    let config_text = fs::read_to_string(&config_path).ok();
+
+    fs::rename(old_avd, new_avd)
+        .map_err(|error| format!("move {old_avd} -> {new_avd}: {error}"))?;
+    if let Err(error) = fs::rename(old_ini, new_ini) {
+        let _ = fs::rename(new_avd, old_avd);
+        return Err(format!("move {old_ini} -> {new_ini}: {error}"));
+    }
+
+    let restore_config = config_text
+        .as_deref()
+        .map(|text| (config_path.as_str(), text));
+    let mut updated = Vec::new();
+
+    let rewritten = update_ini(&ini_text, old, new);
+    if let Err(error) = fs::write(new_ini, &rewritten) {
+        rollback(old_ini, new_ini, old_avd, new_avd, &ini_text, restore_config);
+        return Err(format!("write {new_ini}: {error}"));
+    }
+    updated.push(new_ini.clone());
+
+    if let Some(text) = &config_text {
+        let new_config = join_path(new_avd, "config.ini");
+        let rewritten = update_config(text, new);
+        if let Err(error) = fs::write(&new_config, rewritten) {
+            rollback(old_ini, new_ini, old_avd, new_avd, &ini_text, restore_config);
+            return Err(format!("write {new_config}: {error}"));
+        }
+        updated.push(new_config);
+    }
+
+    Ok(RenameOutcome {
+        ini_path: new_ini.clone(),
+        avd_path: new_avd.clone(),
+        updated,
+    })
+}
+
+/// Undo the moves of a failed [`apply`] and restore the original ini texts.
+fn rollback(
+    old_ini: &str,
+    new_ini: &str,
+    old_avd: &str,
+    new_avd: &str,
+    ini_text: &str,
+    config: Option<(&str, &str)>,
+) {
+    if Path::new(new_ini).exists() {
+        let _ = fs::rename(new_ini, old_ini);
+    }
+    if Path::new(new_avd).exists() {
+        let _ = fs::rename(new_avd, old_avd);
+    }
+    // A failed write may have truncated the file, so restore the known text.
+    let _ = fs::write(old_ini, ini_text);
+    if let Some((path, text)) = config {
+        let _ = fs::write(path, text);
+    }
 }
 
 /// Split a line into its content and its original line ending.
@@ -257,5 +353,94 @@ mod tests {
         assert!(!note.is_empty());
         assert!(!note.contains('\n'));
         assert!(note.contains("moved"));
+    }
+
+    /// Unique directory under the system temp dir, removed by the caller.
+    fn temp_home(label: &str) -> String {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let home = std::env::temp_dir().join(format!(
+            "rustudio-avdrename-{label}-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&home).unwrap();
+        home.display().to_string()
+    }
+
+    #[test]
+    fn apply_moves_the_avd_and_persists_the_display_name() {
+        let home = temp_home("apply");
+        let home_path = std::path::PathBuf::from(&home);
+        let old_avd = home_path.join("Pixel_7.avd");
+        let old_ini = home_path.join("Pixel_7.ini");
+        fs::create_dir_all(old_avd.join("snapshots")).unwrap();
+        fs::write(old_avd.join("snapshots").join("default_boot.pb"), b"snapshot-data").unwrap();
+        fs::write(
+            old_avd.join("config.ini"),
+            "AvdId=Pixel_7\navd.ini.displayname=Pixel_7\nhw.ramSize=2048\n",
+        )
+        .unwrap();
+        fs::write(
+            &old_ini,
+            format!("path={}\navd.ini.displayname=Pixel_7\n", old_avd.display()),
+        )
+        .unwrap();
+
+        let outcome = apply(&home, "Pixel_7", "Pixel 8").expect("rename applies");
+        assert!(!old_avd.exists());
+        assert!(!old_ini.exists());
+        let new_avd = home_path.join("Pixel 8.avd");
+        let new_ini = home_path.join("Pixel 8.ini");
+        assert!(new_avd.is_dir() && new_ini.is_file());
+        assert_eq!(outcome.avd_path, new_avd.display().to_string());
+        assert_eq!(outcome.ini_path, new_ini.display().to_string());
+        assert_eq!(outcome.updated.len(), 2);
+
+        // The data directory was moved, not recreated.
+        assert_eq!(
+            fs::read(new_avd.join("snapshots").join("default_boot.pb")).unwrap(),
+            b"snapshot-data"
+        );
+        // Identity keys point at the new name in both files.
+        let ini = fs::read_to_string(&new_ini).unwrap();
+        assert!(ini.contains("avd.ini.displayname=Pixel 8"), "{ini}");
+        assert!(ini.contains(&new_avd.display().to_string()), "{ini}");
+        let config = fs::read_to_string(new_avd.join("config.ini")).unwrap();
+        assert!(config.contains("AvdId=Pixel 8"), "{config}");
+        assert!(config.contains("hw.ramSize=2048"), "{config}");
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn apply_refuses_an_existing_target_and_leaves_the_old_avd() {
+        let home = temp_home("target");
+        let home_path = std::path::PathBuf::from(&home);
+        fs::create_dir_all(home_path.join("Pixel_7.avd")).unwrap();
+        fs::write(home_path.join("Pixel_7.ini"), "path=x\n").unwrap();
+        fs::write(home_path.join("Pixel 8.ini"), "keep").unwrap();
+
+        assert!(apply(&home, "Pixel_7", "Pixel 8").is_err());
+        assert!(home_path.join("Pixel_7.avd").is_dir());
+        assert_eq!(
+            fs::read_to_string(home_path.join("Pixel 8.ini")).unwrap(),
+            "keep"
+        );
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn apply_rejects_a_bad_name_before_touching_disk() {
+        let home = temp_home("bad");
+        let home_path = std::path::PathBuf::from(&home);
+        fs::create_dir_all(home_path.join("Pixel_7.avd")).unwrap();
+        fs::write(home_path.join("Pixel_7.ini"), "path=x\n").unwrap();
+
+        assert!(apply(&home, "Pixel_7", "bad/name").is_err());
+        assert!(home_path.join("Pixel_7.avd").is_dir());
+        assert!(home_path.join("Pixel_7.ini").is_file());
+        let _ = fs::remove_dir_all(&home);
     }
 }

@@ -27,6 +27,43 @@ pub fn invocation_args(tasks: &[String], offline: bool, extra: &[String]) -> Vec
     args
 }
 
+/// Arguments that force Gradle to re-execute tasks instead of skipping them.
+///
+/// `--rerun-tasks` is a Gradle option, so it goes before the task names with
+/// the other extras. Nothing here restricts it to `assemble`: the ordinary
+/// task path can request a rerun for any task.
+pub fn rerun_args(tasks: &[String], offline: bool) -> Vec<String> {
+    invocation_args(tasks, offline, &["--rerun-tasks".to_string()])
+}
+
+/// The `> Task <name> ...` line Gradle printed for `task`, if any.
+fn task_line<'a>(output: &'a str, task: &str) -> Option<&'a str> {
+    let wanted = task.trim().trim_start_matches(':');
+    output.lines().find(|line| {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("> Task ") else {
+            return false;
+        };
+        let name = rest.split_whitespace().next().unwrap_or("");
+        name.trim_start_matches(':') == wanted
+    })
+}
+
+/// Whether Gradle reported `task` as up to date, i.e. skipped it.
+pub fn was_up_to_date(output: &str, task: &str) -> bool {
+    task_line(output, task).map_or(false, |line| line.contains("UP-TO-DATE"))
+}
+
+/// Whether Gradle actually executed `task` in `output`.
+///
+/// A task that was up to date, restored from cache or had no sources did not
+/// produce a fresh output, so only a plain `> Task <name>` line counts.
+pub fn task_executed(output: &str, task: &str) -> bool {
+    task_line(output, task).map_or(false, |line| {
+        !line.contains("UP-TO-DATE") && !line.contains("FROM-CACHE") && !line.contains("NO-SOURCE")
+    })
+}
+
 /// Markers Gradle uses when a dependency cannot be resolved.
 const NO_CACHED: &str = "No cached version of ";
 const NO_CACHED_END: &str = " available for offline mode";
@@ -249,5 +286,35 @@ Offline mode is enabled.
     fn unrelated_output_is_not_an_offline_failure() {
         assert!(!is_offline_failure("BUILD SUCCESSFUL in 3s\n"));
         assert!(!is_offline_failure("> Could not resolve com.example:demo:1.0.\n"));
+    }
+
+    #[test]
+    fn rerun_args_force_any_task_to_run_again() {
+        let tasks = strings(&[":app:testDebugUnitTest"]);
+        assert_eq!(
+            rerun_args(&tasks, false),
+            strings(&["--rerun-tasks", ":app:testDebugUnitTest"])
+        );
+        assert_eq!(
+            rerun_args(&tasks, true),
+            strings(&["--offline", "--rerun-tasks", ":app:testDebugUnitTest"])
+        );
+    }
+
+    #[test]
+    fn rerun_marks_a_previously_up_to_date_task_as_executed() {
+        let skipped = "> Task :app:testDebugUnitTest UP-TO-DATE\n";
+        assert!(was_up_to_date(skipped, ":app:testDebugUnitTest"));
+        assert!(!task_executed(skipped, ":app:testDebugUnitTest"));
+
+        // A rerun drops the marker and prints the task again.
+        let fresh = "> Task :app:testDebugUnitTest\n";
+        assert!(!was_up_to_date(fresh, ":app:testDebugUnitTest"));
+        assert!(task_executed(fresh, ":app:testDebugUnitTest"));
+
+        // Cached and empty tasks did not really re-run.
+        assert!(!task_executed("> Task :app:x FROM-CACHE\n", "x"));
+        assert!(!task_executed("> Task :app:y NO-SOURCE\n", "y"));
+        assert!(!was_up_to_date("", "z"));
     }
 }

@@ -110,6 +110,114 @@ pub fn blocks_deployment(results: &[(String, bool)]) -> Option<String> {
         .map(|(name, _)| name.clone())
 }
 
+/// Deployment decision after before-launch tasks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gate {
+    /// Every chosen task ran and succeeded.
+    Proceed,
+    /// Deployment must stop at this task.
+    Blocked { task: String, reason: String },
+}
+
+impl Gate {
+    /// True when deployment may continue.
+    pub fn allows(&self) -> bool {
+        matches!(self, Self::Proceed)
+    }
+
+    /// One-line status for the panel or a banner.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Proceed => "before-launch tasks passed".to_string(),
+            Self::Blocked { task, reason } => {
+                format!("{task} {reason}; deployment blocked")
+            }
+        }
+    }
+}
+
+/// The chosen tasks in configured order.
+///
+/// `chosen` is matched by task name and unknown names are ignored. An empty
+/// list selects nothing, so the caller must opt in rather than accidentally
+/// running every task.
+pub fn selected(tasks: &[BeforeLaunchTask], chosen: &[String]) -> Vec<BeforeLaunchTask> {
+    tasks
+        .iter()
+        .filter(|task| chosen.iter().any(|name| name == &task.name))
+        .cloned()
+        .collect()
+}
+
+/// Decide deployment from the tasks that must run and their results.
+///
+/// Unlike [`blocks_deployment`], a task with no result blocks too: a chosen
+/// task that never ran is not a success. The first problem in task order is
+/// returned.
+pub fn gate(tasks: &[BeforeLaunchTask], results: &[(String, bool)]) -> Gate {
+    for task in tasks {
+        match results.iter().find(|(name, _)| name == &task.name) {
+            Some((_, true)) => {}
+            Some((_, false)) => {
+                return Gate::Blocked {
+                    task: task.name.clone(),
+                    reason: "failed".to_string(),
+                }
+            }
+            None => {
+                return Gate::Blocked {
+                    task: task.name.clone(),
+                    reason: "did not run".to_string(),
+                }
+            }
+        }
+    }
+    Gate::Proceed
+}
+
+/// [`gate`] over the tasks selected by `chosen`.
+pub fn gate_selected(
+    tasks: &[BeforeLaunchTask],
+    chosen: &[String],
+    results: &[(String, bool)],
+) -> Gate {
+    gate(&selected(tasks, chosen), results)
+}
+
+/// Execute the chosen tasks in configured order with `run`.
+///
+/// `run` executes one task and reports success or an error message (the
+/// caller logs the message). The returned `(name, succeeded)` pairs are in
+/// execution order and feed [`gate`] directly. Execution stops at the first
+/// failure, so a later task is absent from the results and the gate blocks on
+/// the failed one instead of pretending the rest passed.
+pub fn execute(
+    tasks: &[BeforeLaunchTask],
+    chosen: &[String],
+    mut run: impl FnMut(&BeforeLaunchTask) -> Result<(), String>,
+) -> Vec<(String, bool)> {
+    let mut results = Vec::new();
+    for task in selected(tasks, chosen) {
+        match run(&task) {
+            Ok(()) => results.push((task.name.clone(), true)),
+            Err(_) => {
+                results.push((task.name.clone(), false));
+                break;
+            }
+        }
+    }
+    results
+}
+
+/// Execute the chosen tasks and decide deployment in one call.
+pub fn execute_gate(
+    tasks: &[BeforeLaunchTask],
+    chosen: &[String],
+    run: impl FnMut(&BeforeLaunchTask) -> Result<(), String>,
+) -> Gate {
+    gate_selected(tasks, chosen, &execute(tasks, chosen, run))
+}
+
 /// One-line description of the configured task list.
 pub fn summary(tasks: &[BeforeLaunchTask]) -> String {
     let names: Vec<&str> = tasks.iter().map(|task| task.name.as_str()).collect();
@@ -255,5 +363,148 @@ mod tests {
             summary(&tasks),
             "2 before-launch task(s): Gradle-aware Make, lint"
         );
+    }
+
+    #[test]
+    fn selected_keeps_configured_order_and_ignores_unknown_names() {
+        let tasks = vec![
+            task("build", TaskKind::Build, &["assembleDebug"]),
+            task("lint", TaskKind::Gradle, &["lint"]),
+            task("test", TaskKind::Test, &[]),
+        ];
+        let chosen = vec![
+            "test".to_string(),
+            "build".to_string(),
+            "missing".to_string(),
+        ];
+        let picked = selected(&tasks, &chosen);
+        let names: Vec<&str> = picked.iter().map(|task| task.name.as_str()).collect();
+        assert_eq!(names, ["build", "test"]);
+        assert!(selected(&tasks, &[]).is_empty());
+    }
+
+    #[test]
+    fn gate_proceeds_when_every_chosen_task_passed() {
+        let tasks = vec![task("build", TaskKind::Build, &["assembleDebug"])];
+        let results = vec![("build".to_string(), true)];
+        let gate = gate(&tasks, &results);
+        assert_eq!(gate, Gate::Proceed);
+        assert!(gate.allows());
+        assert_eq!(gate.message(), "before-launch tasks passed");
+    }
+
+    #[test]
+    fn gate_blocks_on_a_failed_chosen_task() {
+        let tasks = vec![task("lint", TaskKind::Gradle, &["lint"])];
+        let results = vec![("lint".to_string(), false)];
+        let gate = gate(&tasks, &results);
+        assert_eq!(
+            gate,
+            Gate::Blocked {
+                task: "lint".to_string(),
+                reason: "failed".to_string()
+            }
+        );
+        assert!(!gate.allows());
+        assert_eq!(gate.message(), "lint failed; deployment blocked");
+    }
+
+    #[test]
+    fn gate_blocks_when_a_chosen_task_never_ran() {
+        let tasks = vec![task("test", TaskKind::Test, &[])];
+        let gate = gate(&tasks, &[]);
+        assert_eq!(
+            gate,
+            Gate::Blocked {
+                task: "test".to_string(),
+                reason: "did not run".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn gate_selected_ignores_unchosen_failures() {
+        let tasks = vec![
+            task("build", TaskKind::Build, &["assembleDebug"]),
+            task("lint", TaskKind::Gradle, &["lint"]),
+        ];
+        let results = vec![("build".to_string(), true), ("lint".to_string(), false)];
+        assert_eq!(
+            gate_selected(&tasks, &["build".to_string()], &results),
+            Gate::Proceed
+        );
+        assert!(!gate_selected(&tasks, &["lint".to_string()], &results).allows());
+    }
+
+    #[test]
+    fn gate_reports_the_first_problem_in_task_order() {
+        let tasks = vec![
+            task("first", TaskKind::Test, &[]),
+            task("second", TaskKind::Test, &[]),
+        ];
+        let results = vec![("second".to_string(), false)];
+        let gate = gate(&tasks, &results);
+        assert_eq!(
+            gate,
+            Gate::Blocked {
+                task: "first".to_string(),
+                reason: "did not run".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn execute_runs_chosen_tasks_in_configured_order_and_stops_at_failure() {
+        let tasks = vec![
+            task("build", TaskKind::Build, &["assembleDebug"]),
+            task("lint", TaskKind::Gradle, &["lint"]),
+            task("test", TaskKind::Test, &[]),
+        ];
+        // Selection order is ignored: configured order wins.
+        let chosen = vec!["test".to_string(), "lint".to_string()];
+        let mut ran = Vec::new();
+        let results = execute(&tasks, &chosen, |task| {
+            ran.push(task.name.clone());
+            if task.name == "lint" {
+                Err("lint failed".to_string())
+            } else {
+                Ok(())
+            }
+        });
+        // The failure stops the run, so `test` never executes.
+        assert_eq!(ran, ["lint"]);
+        assert_eq!(results, vec![("lint".to_string(), false)]);
+        assert_eq!(
+            gate_selected(&tasks, &chosen, &results),
+            Gate::Blocked {
+                task: "lint".to_string(),
+                reason: "failed".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn execute_gate_proceeds_only_when_every_chosen_task_passes() {
+        let tasks = vec![
+            task("build", TaskKind::Build, &["assembleDebug"]),
+            task("test", TaskKind::Test, &[]),
+        ];
+        let chosen = vec!["build".to_string(), "test".to_string()];
+        let ran = std::cell::RefCell::new(Vec::new());
+        let gate = execute_gate(&tasks, &chosen, |task| {
+            ran.borrow_mut().push(task.name.clone());
+            Ok(())
+        });
+        assert_eq!(gate, Gate::Proceed);
+        assert_eq!(*ran.borrow(), ["build", "test"]);
+
+        let blocked = execute_gate(&tasks, &chosen, |task| {
+            if task.name == "build" {
+                Err("compile error".to_string())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(!blocked.allows());
     }
 }

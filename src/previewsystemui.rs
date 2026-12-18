@@ -86,6 +86,131 @@ pub fn describe(insets: &Insets) -> String {
     )
 }
 
+/// Which system surface a [`Bar`] describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarKind {
+    Status,
+    Navigation,
+    Cutout,
+}
+
+impl BarKind {
+    /// Stable lowercase name for the inspector.
+    pub fn label(self) -> &'static str {
+        match self {
+            BarKind::Status => "status",
+            BarKind::Navigation => "navigation",
+            BarKind::Cutout => "cutout",
+        }
+    }
+}
+
+/// One system-UI rectangle in dp, relative to the device screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bar {
+    pub kind: BarKind,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Bar {
+    /// Whether the rectangle lies inside a screen of `bounds` px.
+    pub fn fits(self, bounds: (u32, u32)) -> bool {
+        let (width, height) = (bounds.0 as f32, bounds.1 as f32);
+        self.x >= 0.0
+            && self.y >= 0.0
+            && self.x + self.width <= width
+            && self.y + self.height <= height
+    }
+}
+
+/// The system bars a renderer must draw for this preview, in dp.
+///
+/// Empty when `showSystemUi` is not requested. The status bar spans the top;
+/// the navigation bar is at the bottom in portrait and on the right in
+/// landscape; a positive `cutout` parameter adds a top-center notch.
+/// Rectangles are clamped to the screen so they never leave it.
+pub fn bars(bounds: (u32, u32), params: &[(String, String)], orientation: &str) -> Vec<Bar> {
+    if !requested(params) {
+        return Vec::new();
+    }
+    let (screen_width, screen_height) = (bounds.0 as f32, bounds.1 as f32);
+    let insets = insets(params, orientation);
+    let mut out = vec![Bar {
+        kind: BarKind::Status,
+        x: 0.0,
+        y: 0.0,
+        width: screen_width,
+        height: insets.status_bar.min(screen_height),
+    }];
+    if is_landscape(orientation) {
+        out.push(Bar {
+            kind: BarKind::Navigation,
+            x: (screen_width - insets.navigation_bar).max(0.0),
+            y: 0.0,
+            width: insets.navigation_bar.min(screen_width),
+            height: screen_height,
+        });
+    } else {
+        out.push(Bar {
+            kind: BarKind::Navigation,
+            x: 0.0,
+            y: (screen_height - insets.navigation_bar).max(0.0),
+            width: screen_width,
+            height: insets.navigation_bar.min(screen_height),
+        });
+    }
+    if insets.display_cutout > 0.0 {
+        let size = insets
+            .display_cutout
+            .min(screen_width)
+            .min(screen_height);
+        out.push(Bar {
+            kind: BarKind::Cutout,
+            x: (screen_width - size) / 2.0,
+            y: 0.0,
+            width: size,
+            height: size,
+        });
+    }
+    out
+}
+
+/// Usable preview rectangle `(x, y, width, height)` in px after the bars.
+///
+/// Unlike [`content_bounds`], which only knows vertical thickness, this keeps
+/// the landscape navigation bar on the side: it shortens the width there and
+/// the height in portrait. Values saturate at zero on tiny screens.
+pub fn content_area(
+    bounds: (u32, u32),
+    params: &[(String, String)],
+    orientation: &str,
+) -> (u32, u32, u32, u32) {
+    let insets = insets(params, orientation);
+    let top = (insets.status_bar + insets.display_cutout).round() as u32;
+    let top = top.min(bounds.1);
+    let navigation = (insets.navigation_bar.round() as u32).min(bounds.0);
+    if is_landscape(orientation) {
+        (
+            0,
+            top,
+            bounds.0.saturating_sub(navigation),
+            bounds.1.saturating_sub(top),
+        )
+    } else {
+        (
+            0,
+            top,
+            bounds.0,
+            bounds.1
+                .saturating_sub(top)
+                .saturating_sub(insets.navigation_bar.round() as u32),
+        )
+    }
+}
+
 /// Value of the first parameter named `name`.
 ///
 /// Names are matched exactly: preview parameters are camelCase annotation
@@ -237,5 +362,71 @@ mod tests {
             describe(&value),
             "system bars: 24 status, 48 navigation, 0 cutout"
         );
+    }
+
+    #[test]
+    fn bars_follow_the_request_and_the_orientation() {
+        assert!(bars((1080, 2400), &[], "portrait").is_empty());
+
+        let portrait = bars((1080, 2400), &shown(), "portrait");
+        assert_eq!(portrait.len(), 2);
+        assert_eq!(portrait[0].kind, BarKind::Status);
+        assert_eq!((portrait[0].x, portrait[0].y), (0.0, 0.0));
+        assert_eq!((portrait[0].width, portrait[0].height), (1080.0, 24.0));
+        assert_eq!(portrait[1].kind, BarKind::Navigation);
+        assert_eq!(portrait[1].y, 2400.0 - 48.0);
+        assert_eq!(portrait[1].width, 1080.0);
+
+        let landscape = bars((2400, 1080), &shown(), "landscape");
+        assert_eq!(landscape[1].kind, BarKind::Navigation);
+        assert_eq!(landscape[1].x, 2400.0 - 42.0);
+        assert_eq!(landscape[1].height, 1080.0);
+        assert!(landscape.iter().all(|bar| bar.fits((2400, 1080))));
+        assert_eq!(BarKind::Navigation.label(), "navigation");
+    }
+
+    #[test]
+    fn cutout_is_a_top_center_notch() {
+        let with_cutout = params(&[("showSystemUi", "true"), ("cutout", "32")]);
+        let list = bars((1080, 2400), &with_cutout, "portrait");
+        let cutout = list
+            .iter()
+            .find(|bar| bar.kind == BarKind::Cutout)
+            .expect("cutout bar");
+        assert_eq!(
+            (cutout.x, cutout.y, cutout.width, cutout.height),
+            ((1080.0 - 32.0) / 2.0, 0.0, 32.0, 32.0)
+        );
+        assert!(cutout.fits((1080, 2400)));
+        // A bad cutout value adds no bar.
+        let bad = params(&[("showSystemUi", "true"), ("cutout", "-8")]);
+        assert!(!bars((1080, 2400), &bad, "portrait")
+            .iter()
+            .any(|bar| bar.kind == BarKind::Cutout));
+    }
+
+    #[test]
+    fn content_area_keeps_the_landscape_navigation_bar_on_the_side() {
+        let portrait = content_area((1080, 2400), &shown(), "portrait");
+        assert_eq!(portrait, (0, 24, 1080, 2400 - 24 - 48));
+        // In portrait it agrees with the older vertical-only helper.
+        let value = insets(&shown(), "portrait");
+        assert_eq!(
+            (portrait.2, portrait.3),
+            content_bounds((1080, 2400), &value)
+        );
+
+        // Landscape shortens the width instead of the height.
+        assert_eq!(
+            content_area((2400, 1080), &shown(), "landscape"),
+            (0, 24, 2400 - 42, 1080 - 24)
+        );
+        // No bars: the whole screen.
+        assert_eq!(
+            content_area((1080, 2400), &[], "portrait"),
+            (0, 0, 1080, 2400)
+        );
+        // Tiny screens saturate at zero.
+        assert_eq!(content_area((320, 50), &shown(), "portrait"), (0, 24, 320, 0));
     }
 }

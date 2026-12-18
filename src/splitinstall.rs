@@ -243,6 +243,84 @@ pub fn install_args(serial: &str, apks: &[String]) -> Vec<String> {
     args
 }
 
+/// A compatible split set and the single install command for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallOperation {
+    /// Splits selected for this device, base first.
+    pub splits: Vec<SplitApk>,
+    /// Full `adb install-multiple` argument vector.
+    pub args: Vec<String>,
+}
+
+/// Select splits for the device and prepare one `install-multiple` command.
+///
+/// Fails when the selected set has no base APK: config splits alone are never
+/// installable.
+pub fn operation(
+    splits: &[SplitApk],
+    serial: &str,
+    abi: &str,
+    density: &str,
+    language: &str,
+) -> Result<InstallOperation, String> {
+    let chosen = select(splits, abi, density, language);
+    if !chosen.iter().any(|split| is_base(&split.name)) {
+        return Err("the split set has no base APK".to_string());
+    }
+    let apks: Vec<String> = chosen.iter().map(|split| split.path.clone()).collect();
+    Ok(InstallOperation {
+        args: install_args(serial, &apks),
+        splits: chosen,
+    })
+}
+
+impl InstallOperation {
+    /// Check the `adb install-multiple` output for this operation.
+    pub fn confirm(&self, output: &str) -> Result<(), String> {
+        parse_install_output(output)
+    }
+}
+
+/// Check the output of `adb install-multiple`.
+///
+/// Requires a `Success` line. `Failure [CODE]` lines contribute the code and
+/// `adb: failed to install ...` lines the adb text; empty or unrelated output
+/// is returned as-is so the caller can show what the device said.
+pub fn parse_install_output(output: &str) -> Result<(), String> {
+    let mut failure: Option<String> = None;
+    for line in output.lines() {
+        let line = line.trim();
+        if line.eq_ignore_ascii_case("Success") {
+            return Ok(());
+        }
+        if failure.is_some() {
+            continue;
+        }
+        if let Some(index) = line.find("Failure") {
+            let reason = line[index + "Failure".len()..]
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim();
+            failure = Some(if reason.is_empty() {
+                "adb install failed".to_string()
+            } else {
+                reason.to_string()
+            });
+        } else if line.to_ascii_lowercase().contains("failed to install") {
+            failure = Some(line.to_string());
+        }
+    }
+    Err(failure.unwrap_or_else(|| {
+        let text = output.trim();
+        if text.is_empty() {
+            "empty adb install output".to_string()
+        } else {
+            text.to_string()
+        }
+    }))
+}
+
 /// Sum of the APK sizes, saturating instead of overflowing on absurd input.
 pub fn total_size(splits: &[SplitApk]) -> u64 {
     splits
@@ -422,5 +500,92 @@ mod tests {
     fn empty_metadata_yields_no_splits() {
         assert!(parse_metadata("").is_empty());
         assert_eq!(summary(&[]), "0 split(s), 0 B");
+    }
+
+    #[test]
+    fn operation_selects_compatible_splits_and_one_command() {
+        let splits = vec![
+            split("base", 1),
+            split("config.arm64-v8a", 1),
+            split("config.x86", 1),
+            split("config.xxhdpi", 1),
+            split("config.hdpi", 1),
+            split("config.en", 1),
+        ];
+        let operation = operation(&splits, "emulator-5554", "arm64-v8a", "xxhdpi", "en").unwrap();
+        let names: Vec<&str> = operation
+            .splits
+            .iter()
+            .map(|split| split.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["base", "config.arm64-v8a", "config.en", "config.xxhdpi"]
+        );
+        let paths: Vec<String> = operation
+            .splits
+            .iter()
+            .map(|split| split.path.clone())
+            .collect();
+        assert_eq!(operation.args, install_args("emulator-5554", &paths));
+        assert_eq!(operation.args[3], "install-multiple");
+    }
+
+    #[test]
+    fn operation_needs_a_base_split() {
+        let error = operation(
+            &[split("config.en", 1)],
+            "emulator-5554",
+            "x86",
+            "hdpi",
+            "en",
+        )
+        .unwrap_err();
+        assert!(error.contains("base"), "{error}");
+        assert!(operation(&[], "serial", "x86", "hdpi", "en").is_err());
+    }
+
+    #[test]
+    fn confirm_accepts_a_success_line() {
+        let splits = vec![split("base", 1)];
+        let operation = operation(&splits, "serial", "x86", "hdpi", "en").unwrap();
+        assert_eq!(
+            operation.confirm("Performing Streamed Install\nSuccess\n"),
+            Ok(())
+        );
+        assert_eq!(operation.confirm("success"), Ok(()));
+    }
+
+    #[test]
+    fn confirm_surfaces_failure_codes_and_adb_text() {
+        assert_eq!(
+            parse_install_output(
+                "Performing Streamed Install\nFailure [INSTALL_FAILED_INSUFFICIENT_STORAGE]\n"
+            ),
+            Err("INSTALL_FAILED_INSUFFICIENT_STORAGE".to_string())
+        );
+        let adb = "adb: failed to install base.apk: closed";
+        assert_eq!(parse_install_output(adb), Err(adb.to_string()));
+    }
+
+    #[test]
+    fn confirm_rejects_empty_and_unrelated_output() {
+        assert!(parse_install_output("")
+            .unwrap_err()
+            .contains("empty adb install output"));
+        assert_eq!(
+            parse_install_output("Performing Streamed Install"),
+            Err("Performing Streamed Install".to_string())
+        );
+    }
+
+    #[test]
+    fn install_args_keep_a_path_with_spaces_whole() {
+        let args = install_args("serial", &["dir with space/base.apk".to_string()]);
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("dir with space/base.apk")
+        );
+        assert_eq!(args.len(), 6);
     }
 }

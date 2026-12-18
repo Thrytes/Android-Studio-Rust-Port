@@ -96,11 +96,16 @@ fn start_command(
 
 /// Quote one value for the POSIX shell used by `adb shell`.
 ///
-/// Only values that need it are quoted, so ordinary extras remain easy to
-/// read. A single quote cannot live inside single quotes, hence the close,
-/// escape and reopen sequence.
+/// Only values made of characters the shell cannot interpret stay bare, so
+/// ordinary extras remain easy to read. Everything else is single-quoted: a
+/// single quote cannot live inside single quotes, hence the close, escape and
+/// reopen sequence.
 fn shell_quote(value: &str) -> String {
-    if !value.chars().any(char::is_whitespace) {
+    let safe = !value.is_empty()
+        && value.chars().all(|ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | ':' | '@' | '+')
+        });
+    if safe {
         return value.to_string();
     }
 
@@ -115,6 +120,141 @@ fn shell_quote(value: &str) -> String {
     }
     quoted.push('\'');
     quoted
+}
+
+/// Fully qualified class name for an activity written relative to `package`.
+///
+/// A leading dot is joined to the package, a bare class is placed below it and
+/// a dotted name is already qualified.
+fn qualified_class(package: &str, activity: &str) -> String {
+    let package = package.trim_end_matches('.');
+    if activity.starts_with('.') {
+        format!("{package}{activity}")
+    } else if activity.contains('.') {
+        activity.to_string()
+    } else {
+        format!("{package}.{activity}")
+    }
+}
+
+/// The activity declared in `manifest` that `activity` names, if any.
+///
+/// Android resolves a leading dot against the package and a bare class below
+/// it; a fully qualified name matches as-is. The declared spelling is returned
+/// so the dialog can show what the manifest actually contains.
+pub fn resolve_activity(package: &str, activity: &str, manifest: &str) -> Option<String> {
+    let wanted = qualified_class(package, activity);
+    parse_activities(manifest)
+        .into_iter()
+        .find(|declared| qualified_class(package, declared) == wanted)
+}
+
+/// Validate, resolve and build the launch command for a configured activity.
+///
+/// The component is qualified against `package` exactly like [`component`],
+/// then turned into an `am start` command. A malformed activity is an error
+/// instead of a command the device would reject.
+pub fn launch_command(
+    serial: &str,
+    package: &str,
+    activity: &str,
+    extras: &[(String, String)],
+) -> Result<String, String> {
+    validate_activity(activity)?;
+    Ok(am_start(serial, &component(package, activity), extras))
+}
+
+/// A validated, manifest-checked launch that is ready to execute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchPlan {
+    /// The activity spelling found in the manifest, e.g. `.MainActivity`.
+    pub declared: String,
+    /// Android component name, e.g. `com.example.app/.MainActivity`.
+    pub component: String,
+    /// Arguments for `adb`; the executable itself is not included, so a
+    /// caller can hand these straight to `std::process::Command`.
+    pub args: Vec<String>,
+}
+
+impl LaunchPlan {
+    /// The equivalent command line, for logs and the copy button.
+    pub fn command(&self) -> String {
+        let mut command = String::from("adb");
+        for arg in &self.args {
+            command.push(' ');
+            command.push_str(arg);
+        }
+        command
+    }
+}
+
+/// Resolve a configured activity against the manifest and prepare its launch.
+///
+/// Unlike [`launch_command`], the activity must actually be declared by the
+/// manifest, so a typo is reported before anything touches a device. The plan
+/// keeps both the resolved component and the exact `adb` arguments, which is
+/// what lets the dialog run the chosen component instead of only copying text.
+pub fn launch_plan(
+    serial: &str,
+    package: &str,
+    activity: &str,
+    manifest: &str,
+    extras: &[(String, String)],
+) -> Result<LaunchPlan, String> {
+    build_plan(serial, package, activity, manifest, false, extras)
+}
+
+/// Like [`launch_plan`] with `am start -W`, which waits for the launch result.
+pub fn wait_plan(
+    serial: &str,
+    package: &str,
+    activity: &str,
+    manifest: &str,
+) -> Result<LaunchPlan, String> {
+    build_plan(serial, package, activity, manifest, true, &[])
+}
+
+fn build_plan(
+    serial: &str,
+    package: &str,
+    activity: &str,
+    manifest: &str,
+    wait: bool,
+    extras: &[(String, String)],
+) -> Result<LaunchPlan, String> {
+    if package.trim().is_empty() {
+        return Err("application id is empty".to_string());
+    }
+    validate_activity(activity)?;
+    let declared = resolve_activity(package, activity, manifest)
+        .ok_or_else(|| format!("activity `{activity}` is not declared in the manifest"))?;
+    let component = component(package, &declared);
+
+    let mut args = vec![
+        "-s".to_string(),
+        serial.to_string(),
+        "shell".to_string(),
+        "am".to_string(),
+        "start".to_string(),
+    ];
+    if wait {
+        args.push("-W".to_string());
+    }
+    args.push("-n".to_string());
+    args.push(component.clone());
+    for (key, value) in extras {
+        args.push("--es".to_string());
+        args.push(key.clone());
+        // adb joins the arguments and the device shell re-parses them, so the
+        // value still needs the same quoting as the copied command.
+        args.push(shell_quote(value));
+    }
+
+    Ok(LaunchPlan {
+        declared,
+        component,
+        args,
+    })
 }
 
 /// Every activity and activity-alias name in the manifest, in document order.
@@ -510,5 +650,128 @@ mod tests {
     #[test]
     fn no_launcher_filter_returns_none() {
         assert_eq!(launcher_activity(NO_LAUNCHER), None);
+    }
+
+    #[test]
+    fn am_start_quotes_shell_metacharacters() {
+        let extras = vec![
+            ("semi".to_string(), "a;b".to_string()),
+            ("dollar".to_string(), "$HOME".to_string()),
+            ("empty".to_string(), String::new()),
+        ];
+        let command = am_start("emulator-5554", "com.app/.MainActivity", &extras);
+        assert!(command.contains("--es semi 'a;b'"), "{command}");
+        assert!(command.contains("--es dollar '$HOME'"), "{command}");
+        assert!(command.contains("--es empty ''"), "{command}");
+    }
+
+    #[test]
+    fn resolve_activity_matches_manifest_spellings() {
+        assert_eq!(
+            resolve_activity("com.example.app", "MainActivity", MANIFEST),
+            Some(".MainActivity".to_string())
+        );
+        assert_eq!(
+            resolve_activity("com.example.app", ".MainActivity", MANIFEST),
+            Some(".MainActivity".to_string())
+        );
+        assert_eq!(
+            resolve_activity("com.example.app", "com.example.app.MainActivity", MANIFEST),
+            Some(".MainActivity".to_string())
+        );
+        assert_eq!(
+            resolve_activity("com.example.app", "Missing", MANIFEST),
+            None
+        );
+    }
+
+    #[test]
+    fn launch_command_validates_and_builds() {
+        assert_eq!(
+            launch_command("emulator-5554", "com.app", ".MainActivity", &[]).unwrap(),
+            "adb -s emulator-5554 shell am start -n com.app/.MainActivity"
+        );
+        assert!(launch_command("emulator-5554", "com.app", "bad name", &[]).is_err());
+    }
+
+    #[test]
+    fn launch_plan_resolves_the_manifest_spelling() {
+        let plan = launch_plan(
+            "emulator-5554",
+            "com.example.app",
+            "MainActivity",
+            MANIFEST,
+            &[],
+        )
+        .expect("declared activity");
+        assert_eq!(plan.declared, ".MainActivity");
+        assert_eq!(plan.component, "com.example.app/.MainActivity");
+        assert_eq!(
+            plan.command(),
+            am_start("emulator-5554", "com.example.app/.MainActivity", &[])
+        );
+    }
+
+    #[test]
+    fn launch_plan_rejects_an_undeclared_activity() {
+        let error = launch_plan(
+            "emulator-5554",
+            "com.example.app",
+            "MissingActivity",
+            MANIFEST,
+            &[],
+        )
+        .expect_err("undeclared activity");
+        assert!(error.contains("not declared"), "{error}");
+    }
+
+    #[test]
+    fn launch_plan_rejects_a_malformed_activity_and_empty_package() {
+        assert!(
+            launch_plan("emulator-5554", "com.example.app", "bad name", MANIFEST, &[]).is_err()
+        );
+        assert!(launch_plan("emulator-5554", " ", ".MainActivity", MANIFEST, &[]).is_err());
+    }
+
+    #[test]
+    fn launch_plan_args_are_ready_to_execute() {
+        let extras = vec![("message".to_string(), "hello world".to_string())];
+        let plan = launch_plan(
+            "emulator-5554",
+            "com.example.app",
+            ".MainActivity",
+            MANIFEST,
+            &extras,
+        )
+        .expect("declared activity");
+        let args: Vec<&str> = plan.args.iter().map(String::as_str).collect();
+        assert_eq!(
+            args,
+            vec![
+                "-s",
+                "emulator-5554",
+                "shell",
+                "am",
+                "start",
+                "-n",
+                "com.example.app/.MainActivity",
+                "--es",
+                "message",
+                "'hello world'",
+            ]
+        );
+    }
+
+    #[test]
+    fn wait_plan_adds_the_wait_flag() {
+        let plan = wait_plan("emulator-5554", "com.example.app", ".MainActivity", MANIFEST)
+            .expect("declared activity");
+        assert_eq!(
+            plan.command(),
+            wait_command("emulator-5554", "com.example.app/.MainActivity")
+        );
+        let args: Vec<&str> = plan.args.iter().map(String::as_str).collect();
+        assert_eq!(args[5], "-W");
+        assert_eq!(args[6], "-n");
     }
 }

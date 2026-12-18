@@ -154,6 +154,11 @@ fn chars_equal_fold(left: char, right: char) -> bool {
     if left == right {
         return true;
     }
+    // A user typing a Windows path and a tree entry stored with `/` (or the
+    // reverse) mean the same directory separator.
+    if matches!(left, '/' | '\\') && matches!(right, '/' | '\\') {
+        return true;
+    }
     if left.is_ascii() && right.is_ascii() {
         return left.eq_ignore_ascii_case(&right);
     }
@@ -237,5 +242,22 @@ mod tests {
         assert!(score("日本語ファイル.kt", "語フ").is_some());
         assert_eq!(score("日本語ファイル.kt", "語日"), None);
         assert!(score("Éclair.kt", "éc").is_some());
+    }
+
+    /// RS-049: Go to File feeds the whole relative path, so a query may name
+    /// a directory, a file, or both.
+    #[test]
+    fn path_queries_match_directories_and_file_names() {
+        assert!(score("src/ui/MainActivity.kt", "ui").is_some());
+        assert!(score("src/ui/MainActivity.kt", "ui/main").is_some());
+        // Windows separators reach the matcher unchanged from the tree.
+        assert!(score(r"src\ui\MainActivity.kt", "ui/main").is_some());
+        // ...and a user typing a Windows separator still matches a `/` path.
+        assert!(score("src/ui/MainActivity.kt", r"ui\main").is_some());
+        assert!(score("src/ui/MainActivity.kt", "srcmain").is_some());
+        // The file name alone still matches from any directory...
+        assert!(score("test/ui/MainActivity.kt", "main").is_some());
+        // ...while a directory that is not on the path does not.
+        assert_eq!(score("src/ui/MainActivity.kt", "network/main"), None);
     }
 }

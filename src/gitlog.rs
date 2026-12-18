@@ -91,6 +91,120 @@ pub fn recent(commits: &[Commit], count: usize) -> Vec<&Commit> {
     commits.iter().take(count).collect()
 }
 
+/// One file a commit changed, from `git show --name-status`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedFile {
+    /// Git status: `A`, `M`, `D`, `R100`, ...
+    pub status: String,
+    pub path: String,
+}
+
+/// A commit row plus the details the history inspector shows for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitEntry {
+    pub commit: Commit,
+    pub files: Vec<ChangedFile>,
+    pub refs: Vec<String>,
+}
+
+/// Parse `git show --name-status` output.
+///
+/// Lines are `<status>\t<path>`; a rename or copy (`R100`, `C75`) carries the
+/// old and new path, and the new path is kept because that is where the file
+/// is now. Malformed lines are skipped.
+pub fn parse_name_status(text: &str) -> Vec<ChangedFile> {
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            let status = fields.next()?.trim();
+            if status.is_empty() {
+                return None;
+            }
+            let paths: Vec<&str> = fields.map(str::trim).filter(|path| !path.is_empty()).collect();
+            let path = paths.last()?;
+            Some(ChangedFile {
+                status: status.to_string(),
+                path: path.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Refs named in a decorated log line, e.g. `(HEAD -> main, origin/main)`.
+///
+/// The `HEAD -> ` pointer is reduced to the branch it points at; tags keep
+/// their `tag: ` prefix. A line without a parenthesized decoration has none.
+pub fn parse_refs(line: &str) -> Vec<String> {
+    let Some(open) = line.find('(') else {
+        return Vec::new();
+    };
+    let Some(close) = line[open..].find(')') else {
+        return Vec::new();
+    };
+    line[open + 1..open + close]
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| part.strip_prefix("HEAD -> ").unwrap_or(part).to_string())
+        .collect()
+}
+
+/// Commit filter for the history browser: an unset field matches everything.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filter {
+    pub path: Option<String>,
+    pub author: Option<String>,
+    pub branch: Option<String>,
+}
+
+impl Filter {
+    /// Whether `entry` passes every set field.
+    ///
+    /// Paths match the file itself or anything below it, with either slash
+    /// style; branches match exactly or as the remote suffix (`origin/main`).
+    pub fn matches(&self, entry: &CommitEntry) -> bool {
+        if let Some(author) = non_empty(&self.author) {
+            if !same_author(&entry.commit.author, author) {
+                return false;
+            }
+        }
+        if let Some(branch) = non_empty(&self.branch) {
+            if !entry.refs.iter().any(|reference| same_branch(reference, branch)) {
+                return false;
+            }
+        }
+        if let Some(path) = non_empty(&self.path) {
+            if !entry.files.iter().any(|file| path_matches(&file.path, path)) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Entries passing `filter`, in log order.
+pub fn filter<'a>(entries: &'a [CommitEntry], filter: &Filter) -> Vec<&'a CommitEntry> {
+    entries
+        .iter()
+        .filter(|entry| filter.matches(entry))
+        .collect()
+}
+
+fn non_empty(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|text| !text.is_empty())
+}
+
+fn same_branch(reference: &str, branch: &str) -> bool {
+    reference == branch || reference.ends_with(&format!("/{branch}"))
+}
+
+fn path_matches(file: &str, wanted: &str) -> bool {
+    let file = file.replace('\\', "/");
+    let wanted = wanted.replace('\\', "/");
+    let wanted = wanted.trim_end_matches('/');
+    file == wanted || file.starts_with(&format!("{wanted}/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +298,114 @@ eeeeeeee|eeeeeee|Eve|2026-01-06|Valid
 
         let none = recent(&commits, 0);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn name_status_keeps_the_new_path_of_a_rename() {
+        let text = "M\tapp/src/Main.kt\nA\tapp/src/New.kt\nR100\tapp/src/Old.kt\tapp/src/Renamed.kt\nD\tapp/src/Gone.kt\nbroken line\n";
+
+        let files = parse_name_status(text);
+
+        assert_eq!(files.len(), 4);
+        assert_eq!(
+            files[0],
+            ChangedFile {
+                status: "M".to_string(),
+                path: "app/src/Main.kt".to_string()
+            }
+        );
+        assert_eq!(files[2].status, "R100");
+        assert_eq!(files[2].path, "app/src/Renamed.kt");
+    }
+
+    #[test]
+    fn refs_parse_from_a_decorated_line() {
+        assert_eq!(
+            parse_refs("abc1234 (HEAD -> main, origin/main, tag: v1) Fix"),
+            vec![
+                "main".to_string(),
+                "origin/main".to_string(),
+                "tag: v1".to_string()
+            ]
+        );
+        assert!(parse_refs("abc1234 plain subject").is_empty());
+    }
+
+    fn entry(hash: &str, author: &str, files: &[&str], refs: &[&str]) -> CommitEntry {
+        CommitEntry {
+            commit: commit(hash, author),
+            files: files
+                .iter()
+                .map(|path| ChangedFile {
+                    status: "M".to_string(),
+                    path: path.to_string(),
+                })
+                .collect(),
+            refs: refs.iter().map(|reference| reference.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn filter_narrows_by_path_author_and_branch() {
+        let entries = vec![
+            entry("a", "Alice", &["app/src/main/Main.kt"], &["main"]),
+            entry("b", "Bob", &["shared/Util.kt"], &["feature/x"]),
+            entry("c", "Alice", &["app/src/main/Other.kt"], &["origin/main"]),
+        ];
+
+        let by_author = filter(
+            &entries,
+            &Filter {
+                author: Some("alice".to_string()),
+                ..Filter::default()
+            },
+        );
+        assert_eq!(
+            by_author
+                .iter()
+                .map(|e| e.commit.hash.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c"]
+        );
+
+        let by_branch = filter(
+            &entries,
+            &Filter {
+                branch: Some("main".to_string()),
+                ..Filter::default()
+            },
+        );
+        assert_eq!(
+            by_branch
+                .iter()
+                .map(|e| e.commit.hash.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c"]
+        );
+
+        let by_path = filter(
+            &entries,
+            &Filter {
+                path: Some("app/src/main".to_string()),
+                ..Filter::default()
+            },
+        );
+        assert_eq!(
+            by_path
+                .iter()
+                .map(|e| e.commit.hash.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c"]
+        );
+
+        let combined = filter(
+            &entries,
+            &Filter {
+                path: Some("app/src/main".to_string()),
+                author: Some("Bob".to_string()),
+                branch: None,
+            },
+        );
+        assert!(combined.is_empty());
     }
 }

@@ -1,13 +1,17 @@
 //! Reproducible micro-benchmarks for Rust Studio's hot paths.
 //!
 //! Runs as `cargo bench --bench ide -- [--runs N] [--json]`. Every case is a
-//! pure library call, so numbers are comparable across revisions on the same
-//! machine. Startup, memory and input latency of the GUI are not measured here
-//! and stay `unmeasured` in BENCHMARKS.md until a harness for them exists.
+//! pure library call (plus headless `Studio` startup cases), so numbers are
+//! comparable across revisions on the same machine. GUI startup, memory and
+//! input latency are not measured here and stay `unmeasured` in BENCHMARKS.md
+//! until a harness for them exists.
 
 use std::time::Instant;
 
-use rstudio::{bracketmatch, fuzzy, highlight, jsonformat, lineindex, livetemplates};
+use rstudio::{
+    bracketmatch, diff, findinfiles, fuzzy, highlight, jsonformat, lineindex, livetemplates,
+    project_index, studio, workspacesession,
+};
 
 /// One measured case: sample count and the raw millisecond samples.
 struct Row {
@@ -60,6 +64,26 @@ fn measure(name: &'static str, runs: usize, mut f: impl FnMut()) -> Row {
     Row { name, samples }
 }
 
+/// Like [`measure`], but a fresh value is prepared outside the timed region
+/// for every sample, so setup cost never lands in the sample.
+fn measure_with_setup<T>(
+    name: &'static str,
+    runs: usize,
+    mut setup: impl FnMut() -> T,
+    mut f: impl FnMut(&mut T),
+) -> Row {
+    let mut state = setup();
+    f(&mut state); // warm up caches and allocator
+    let mut samples = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        let mut state = setup();
+        let start = Instant::now();
+        f(&mut state);
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    Row { name, samples }
+}
+
 /// A Kotlin-shaped source file of `lines` lines.
 fn big_source(lines: usize) -> String {
     let mut text = String::new();
@@ -69,6 +93,93 @@ fn big_source(lines: usize) -> String {
         ));
     }
     text
+}
+
+/// Source files under `root`, skipping generated directories, sorted by path.
+fn source_files(root: &std::path::Path) -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(|entry| entry.path());
+        for entry in entries {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if path.is_dir() {
+                if matches!(name.as_ref(), "build" | ".gradle" | ".idea" | "target") {
+                    continue;
+                }
+                walk(&path, out);
+            } else if matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("kt" | "java" | "kts" | "gradle" | "xml")
+            ) {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    out.push((path.to_string_lossy().into_owned(), text));
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, &mut files);
+    files
+}
+
+/// Write a generated stress project to a temp directory: 500 Kotlin files of
+/// about 40 lines, plus the Gradle files a project root needs.
+///
+/// The directory is recreated from scratch and returned; the caller removes it
+/// once the cases are done (never between samples).
+fn write_stress_project() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("rstudio-bench-stress-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let sources = dir
+        .join("app")
+        .join("src")
+        .join("main")
+        .join("java")
+        .join("com")
+        .join("example")
+        .join("stress");
+    std::fs::create_dir_all(&sources).expect("stress source directory");
+    for i in 0..500 {
+        let mut text = format!("package com.example.stress\n\nclass Screen{i} {{\n");
+        for line in 0..30 {
+            text.push_str(&format!(
+                "    fun item{line}(value: Int): Int {{ return value + {line} }}\n"
+            ));
+        }
+        text.push_str("}\n");
+        std::fs::write(sources.join(format!("Screen{i}.kt")), text).expect("stress source file");
+    }
+    std::fs::write(dir.join("settings.gradle.kts"), "include(\":app\")\n").expect("settings file");
+    std::fs::write(
+        dir.join("app").join("build.gradle.kts"),
+        "plugins { id(\"com.android.application\") }\n",
+    )
+    .expect("module build file");
+    dir
+}
+
+/// Write a ~10 MB Kotlin source file to a temp path and return it.
+///
+/// Lines are appended until the file passes 10 MB, so the metric name and the
+/// real file agree. Written once, outside every timed section.
+fn write_large_kotlin_file() -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("rstudio-bench-large-{}.kt", std::process::id()));
+    let mut text = String::with_capacity(10_500_000);
+    text.push_str("package com.example.large\n\n");
+    let mut i = 0usize;
+    while text.len() < 10_000_000 {
+        text.push_str(&format!(
+            "fun f{i}(a: Int): Int {{ return a + {i} }} // note\n"
+        ));
+        i += 1;
+    }
+    std::fs::write(&path, text).expect("large source file");
+    path
 }
 
 fn main() {
@@ -161,6 +272,205 @@ fn main() {
     rows.push(measure("json_format_medium", runs, || {
         std::hint::black_box(jsonformat::format(&json_text).unwrap_or_default());
     }));
+
+    // A 10k-line document indexed from scratch, then 1000 binary-search
+    // lookups against that fresh index.
+    let large_source = big_source(5000); // 10_000 lines
+    rows.push(measure("line_index_build_10k", runs, || {
+        let index = lineindex::LineIndex::new(&large_source);
+        let chars = large_source.chars().count().max(1);
+        let mut checksum = 0usize;
+        for i in 0..1000 {
+            let (line, column) = index.line_of(i * 13 % chars);
+            checksum += line + column;
+        }
+        std::hint::black_box((index.line_count(), checksum));
+    }));
+
+    // Two 5k-line texts with ten changed lines: the diff has real work to do
+    // but most of both inputs is shared.
+    let left = big_source(2500); // 5000 lines
+    let mut right = left.clone();
+    for i in 0..10 {
+        let needle = format!("val value_{i}: Int = {i}");
+        let replacement = format!("val value_{i}: Int = {}", i + 100);
+        right = right.replacen(&needle, &replacement, 1);
+    }
+    rows.push(measure("diff_large", runs, || {
+        std::hint::black_box(diff::diff_lines(&left, &right));
+    }));
+
+    // Project-wide search over an in-memory generated project (50 files,
+    // 100 lines each). `occurrences` is the pure search behind the worker.
+    let files: Vec<(String, String)> = (0..50)
+        .map(|i| {
+            (
+                format!("app/src/main/java/com/example/Feature{i}.kt"),
+                big_source(50),
+            )
+        })
+        .collect();
+    rows.push(measure("find_in_files_generated", runs, || {
+        std::hint::black_box(findinfiles::occurrences(&files, "return a +"));
+    }));
+
+    // ~500 KB of generated JSON: 5000 records formatted in one pass.
+    let large_json = serde_json::to_string(&serde_json::json!({
+        "users": (0..5000).map(|i| serde_json::json!({
+            "id": i,
+            "name": format!("user number {i}"),
+            "email": format!("user{i}@example.com"),
+            "active": i % 2 == 0,
+            "score": i as f64 * 1.5,
+        })).collect::<Vec<_>>(),
+    }))
+    .unwrap();
+    rows.push(measure("json_format_large", runs, || {
+        std::hint::black_box(jsonformat::format(&large_json).unwrap_or_default());
+    }));
+
+    // --- startup-oriented cases (headless, no window) -----------------------
+
+    // Studio::new reads settings, recent projects and Local History from
+    // APPDATA. Tests disable the private `local_history_root` directly; a
+    // separate crate cannot, so the whole bench process points APPDATA at a
+    // temp directory instead. `restore_session` is public and stays off.
+    let appdata = std::env::temp_dir().join("rstudio-bench-appdata");
+    let _ = std::fs::create_dir_all(&appdata);
+    std::env::set_var("APPDATA", &appdata);
+
+    let cli = std::path::PathBuf::from("does-not-exist-rstudio.exe");
+    let fixture = std::path::Path::new("fixtures/variants-app");
+    rows.push(measure("studio_open_fixture", runs, || {
+        let mut studio = studio::Studio::new(cli.clone());
+        studio.restore_session = false;
+        studio.load_project(fixture);
+        std::hint::black_box((studio.tabs.len(), studio.active_tab));
+    }));
+
+    // Read the fixture once; only the index build is timed.
+    let fixture_files = source_files(fixture);
+    let index_inputs: Vec<(String, &str)> = fixture_files
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_str()))
+        .collect();
+    rows.push(measure("project_index_fixture", runs, || {
+        std::hint::black_box(project_index::ProjectIndex::build(&index_inputs));
+    }));
+
+    // Seed a saved session from the fixture, then time reading it back and
+    // restoring it against a disk list where every third tab is gone.
+    let mut session_tabs: Vec<String> = fixture_files
+        .iter()
+        .take(8)
+        .map(|(path, _)| path.clone())
+        .collect();
+    if session_tabs.is_empty() {
+        session_tabs.push(fixture.to_string_lossy().into_owned());
+    }
+    let existing: Vec<String> = session_tabs
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| index % 3 != 0)
+        .map(|(_, path)| path.clone())
+        .collect();
+    let saved_session = workspacesession::serialize(&workspacesession::Session {
+        root: fixture.to_string_lossy().into_owned(),
+        tabs: session_tabs,
+        active: 3,
+        panes: vec![
+            ("Project".to_string(), true),
+            ("Build".to_string(), false),
+        ],
+    });
+    rows.push(measure("workspace_restore_fixture", runs, || {
+        let session = workspacesession::parse(&saved_session).expect("seeded session parses");
+        std::hint::black_box(workspacesession::restore(&session, &existing));
+    }));
+
+    // Generated stress tier: a throwaway project with 500 Kotlin files,
+    // opened and indexed like the fixture above. Removed after the samples.
+    let stress_dir = write_stress_project();
+    rows.push(measure("studio_open_stress", runs, || {
+        let mut studio = studio::Studio::new(cli.clone());
+        studio.restore_session = false;
+        studio.load_project(&stress_dir);
+        std::hint::black_box((studio.tabs.len(), studio.active_tab));
+    }));
+
+    let stress_files = source_files(&stress_dir);
+    let stress_inputs: Vec<(String, &str)> = stress_files
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_str()))
+        .collect();
+    rows.push(measure("project_index_stress", runs, || {
+        std::hint::black_box(project_index::ProjectIndex::build(&stress_inputs));
+    }));
+
+    // Large-file tier: one ~10 MB Kotlin file, opened and tokenised. The open
+    // case includes the first visible viewport (200 lines); the full pass is
+    // a separate row so the two costs stay distinguishable.
+    let large_path = write_large_kotlin_file();
+    rows.push(measure("large_file_open_10mb", runs, || {
+        let document = studio::Document::open(&large_path).expect("large document opens");
+        std::hint::black_box(highlight::tokens_for_lines(&document.text, 1, 200));
+    }));
+    let large_text = std::fs::read_to_string(&large_path).expect("large source reread");
+    let large_lines = large_text.split('\n').count();
+    rows.push(measure("large_file_full_highlight_10mb", runs, || {
+        std::hint::black_box(highlight::tokens_for_lines(&large_text, 1, large_lines));
+    }));
+
+    let _ = std::fs::remove_dir_all(&stress_dir);
+    let _ = std::fs::remove_file(&large_path);
+
+    // Tab switch: ~20 fixture files are open in one Studio; each sample moves
+    // between two neighbouring tabs and refreshes the active buffer through
+    // the real `Studio::refresh_highlight` path.
+    let mut tab_studio = studio::Studio::new(cli.clone());
+    tab_studio.restore_session = false;
+    tab_studio.load_project(fixture);
+    for (path, _) in fixture_files.iter().take(20) {
+        tab_studio.request_file(std::path::Path::new(path));
+    }
+    if tab_studio.tabs.len() >= 2 {
+        tab_studio.active_tab = 0;
+        rows.push(measure("tab_switch_fixture", runs, || {
+            tab_studio.active_tab = if tab_studio.active_tab == 0 { 1 } else { 0 };
+            tab_studio.refresh_highlight();
+            std::hint::black_box(tab_studio.active_tab);
+        }));
+    }
+
+    // Undo: a fresh document is prepared with 100 recorded command edits
+    // outside the timed region; the sample is the whole undo run, so the
+    // per-undo cost is this median divided by 100.
+    if let Some((undo_path, _)) = fixture_files.first() {
+        rows.push(measure_with_setup(
+            "undo_100_edits",
+            runs,
+            || {
+                let mut document = studio::Document::open(std::path::Path::new(undo_path))
+                    .expect("undo document opens");
+                for i in 0..100 {
+                    let old = document.text.clone();
+                    let before = document.caret_state();
+                    document.text.push_str(&format!("// edit {i}\n"));
+                    let end = document.text.chars().count();
+                    document.set_caret(end, end);
+                    document.record_command(&old, before, document.caret_state());
+                }
+                document
+            },
+            |document| {
+                let mut undos = 0;
+                while document.undo().is_some() {
+                    undos += 1;
+                }
+                std::hint::black_box(undos);
+            },
+        ));
+    }
 
     if json {
         for row in &rows {

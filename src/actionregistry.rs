@@ -145,6 +145,149 @@ impl Registry {
     }
 }
 
+/// Where one command invocation came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Invocation {
+    /// A key press, carrying the chord as normalized by [`normalize_chord`].
+    Shortcut(String),
+    /// A non-UI caller: the CLI, an MCP client or another headless caller.
+    Headless,
+}
+
+/// Typed arguments one handler receives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    /// Stable action id that was invoked.
+    pub id: String,
+    /// Free-form arguments after the command id.
+    pub arguments: Vec<String>,
+    /// Which entry point ran the command.
+    pub invocation: Invocation,
+}
+
+/// Callback that runs one action.
+pub type Handler = Box<dyn FnMut(&Command) -> Result<(), String>>;
+
+/// The registry plus the handler that runs each action.
+///
+/// A shortcut and a headless caller both go through [`Self::dispatch`], so a
+/// command behaves the same from the keymap, the command palette and the CLI.
+pub struct Commands {
+    registry: Registry,
+    handlers: BTreeMap<String, Handler>,
+}
+
+impl Commands {
+    /// Create an empty command registry.
+    pub fn new() -> Commands {
+        Commands {
+            registry: Registry::new(),
+            handlers: BTreeMap::new(),
+        }
+    }
+
+    /// The action metadata registered so far.
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// Register an action. A duplicate id is rejected by [`Registry`].
+    pub fn register(&mut self, action: Action) -> Result<(), String> {
+        self.registry.register(action)
+    }
+
+    /// Attach the handler that runs `id`.
+    ///
+    /// The action must be registered first, and one action has exactly one
+    /// handler: binding either an unknown id or an already bound one fails.
+    pub fn bind(
+        &mut self,
+        id: &str,
+        handler: impl FnMut(&Command) -> Result<(), String> + 'static,
+    ) -> Result<(), String> {
+        if self.registry.get(id).is_none() {
+            return Err(format!("unknown action: {id}"));
+        }
+        if self.handlers.contains_key(id) {
+            return Err(format!("duplicate handler: {id}"));
+        }
+        self.handlers.insert(id.to_string(), Box::new(handler));
+        Ok(())
+    }
+
+    /// Registered actions that have no handler, sorted by id.
+    ///
+    /// These can be shown in a menu but cannot run yet; an empty result means
+    /// every registered action is dispatchable.
+    pub fn missing_handlers(&self) -> Vec<String> {
+        let mut missing: Vec<String> = self
+            .registry
+            .all()
+            .into_iter()
+            .filter(|action| !self.handlers.contains_key(&action.id))
+            .map(|action| action.id.clone())
+            .collect();
+        missing.sort();
+        missing
+    }
+
+    /// Run one action by id.
+    ///
+    /// This is the single entry point behind both a shortcut and a headless
+    /// caller. An unknown id, a disabled action and an action without a
+    /// handler all fail instead of silently doing nothing.
+    pub fn dispatch(
+        &mut self,
+        id: &str,
+        arguments: &[&str],
+        invocation: Invocation,
+    ) -> Result<(), String> {
+        let Some(action) = self.registry.get(id) else {
+            return Err(format!("unknown action: {id}"));
+        };
+        if !action.enabled {
+            return Err(action
+                .disabled_reason
+                .clone()
+                .filter(|reason| !reason.is_empty())
+                .unwrap_or_else(|| format!("{id} is disabled")));
+        }
+        let Some(handler) = self.handlers.get_mut(id) else {
+            return Err(format!("no handler for {id}"));
+        };
+        handler(&Command {
+            id: id.to_string(),
+            arguments: arguments.iter().map(|argument| argument.to_string()).collect(),
+            invocation,
+        })
+    }
+
+    /// Run every action bound to `chord` through [`Self::dispatch`].
+    ///
+    /// Returns one `(action id, result)` row per binding in registration
+    /// order. An unbound chord returns an empty vector; a chord bound twice
+    /// runs both actions and the results show which failed.
+    pub fn dispatch_shortcut(
+        &mut self,
+        chord: &str,
+        arguments: &[&str],
+    ) -> Vec<(String, Result<(), String>)> {
+        let normalized = normalize_chord(chord);
+        let ids: Vec<String> = self
+            .registry
+            .by_shortcut(chord)
+            .into_iter()
+            .map(|action| action.id.clone())
+            .collect();
+        ids.into_iter()
+            .map(|id| {
+                let result = self.dispatch(&id, arguments, Invocation::Shortcut(normalized.clone()));
+                (id, result)
+            })
+            .collect()
+    }
+}
+
 /// Canonicalize a chord to `Ctrl+Alt+Shift+Meta+Key` order.
 ///
 /// Modifier aliases are folded together (`control`, `cmd`, `win`, `super`),
@@ -423,6 +566,95 @@ mod tests {
 
         let unexplained = disabled(action("save", "Save", "File", None), None);
         assert_eq!(availability(&unexplained), "disabled");
+    }
+
+    #[test]
+    fn shortcut_and_headless_run_the_same_handler() {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut commands = Commands::new();
+        commands
+            .register(action("save", "Save", "File", Some("Ctrl+S")))
+            .unwrap();
+        let log = seen.clone();
+        commands
+            .bind("save", move |command| {
+                log.borrow_mut().push(command.clone());
+                Ok(())
+            })
+            .unwrap();
+
+        commands
+            .dispatch("save", &["a.kt"], Invocation::Headless)
+            .unwrap();
+        let rows = commands.dispatch_shortcut("ctrl+s", &[]);
+        assert_eq!(rows, vec![("save".to_string(), Ok(()))]);
+        assert!(commands.dispatch_shortcut("Ctrl+Q", &[]).is_empty());
+
+        let log = seen.borrow();
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0].invocation, Invocation::Headless);
+        assert_eq!(log[0].arguments, vec!["a.kt".to_string()]);
+        assert_eq!(log[1].invocation, Invocation::Shortcut("Ctrl+S".to_string()));
+        assert!(log[1].arguments.is_empty());
+    }
+
+    #[test]
+    fn duplicate_and_unknown_handlers_are_rejected() {
+        let mut commands = Commands::new();
+        commands
+            .register(action("save", "Save", "File", None))
+            .unwrap();
+        commands.bind("save", |_| Ok(())).unwrap();
+        let error = commands.bind("save", |_| Ok(())).unwrap_err();
+        assert!(error.contains("duplicate handler"), "{error}");
+        let error = commands.bind("missing", |_| Ok(())).unwrap_err();
+        assert!(error.contains("unknown action"), "{error}");
+    }
+
+    #[test]
+    fn missing_handlers_are_reported_and_dispatch_fails() {
+        let mut commands = Commands::new();
+        commands
+            .register(action("save", "Save", "File", None))
+            .unwrap();
+        commands
+            .register(action("open", "Open", "File", None))
+            .unwrap();
+        commands.bind("open", |_| Ok(())).unwrap();
+        assert_eq!(commands.missing_handlers(), vec!["save".to_string()]);
+        let error = commands
+            .dispatch("save", &[], Invocation::Headless)
+            .unwrap_err();
+        assert!(error.contains("no handler"), "{error}");
+    }
+
+    #[test]
+    fn dispatch_refuses_unknown_and_disabled_actions() {
+        let mut commands = Commands::new();
+        commands
+            .register(disabled(
+                action("paste", "Paste", "Edit", None),
+                Some("Clipboard is empty"),
+            ))
+            .unwrap();
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = ran.clone();
+        commands
+            .bind("paste", move |_| {
+                flag.set(true);
+                Ok(())
+            })
+            .unwrap();
+
+        let error = commands
+            .dispatch("paste", &[], Invocation::Headless)
+            .unwrap_err();
+        assert_eq!(error, "Clipboard is empty");
+        assert!(!ran.get(), "a disabled action must not run");
+        let error = commands
+            .dispatch("nope", &[], Invocation::Headless)
+            .unwrap_err();
+        assert!(error.contains("unknown action"), "{error}");
     }
 
     #[test]

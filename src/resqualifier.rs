@@ -25,6 +25,15 @@ const KINDS: &[&str] = &[
     "navigation",
 ];
 
+/// Extensions aapt accepts for a resource file.
+const EXTENSIONS: &[&str] = &["xml", "png", "webp", "jpg", "json", "txt"];
+
+/// Names aapt reserves for other meanings.
+const RESERVED_NAMES: &[&str] = &["class", "default", "null", "void"];
+
+/// Longest resource file name aapt accepts.
+const MAX_NAME_LEN: usize = 64;
+
 // Canonical qualifier ranks, low sorts first. The numbering mirrors `aapt2`'s
 // priority list and leaves gaps for categories without a known qualifier here:
 // locale (language, region), layout direction, smallest width, width, height,
@@ -128,14 +137,62 @@ pub fn create_dir(kind: &str, qualifiers: &[&str]) -> Result<String, String> {
 /// File path for a resource inside a qualified directory.
 ///
 /// `target_file("values-night", "colors", "xml")` is
-/// `values-night/colors.xml`. Android resource paths always use `/`.
+/// `values-night/colors.xml`. Android resource paths always use `/`, and the
+/// extension is written lowercase because aapt keys resource files off its
+/// exact spelling. Validate the inputs with [`validate_file`] first.
 pub fn target_file(dir: &str, name: &str, extension: &str) -> String {
-    let extension = extension.strip_prefix('.').unwrap_or(extension);
+    let extension = extension
+        .strip_prefix('.')
+        .unwrap_or(extension)
+        .to_ascii_lowercase();
     if extension.is_empty() {
         format!("{dir}/{name}")
     } else {
         format!("{dir}/{name}.{extension}")
     }
+}
+
+/// Validate the file name and extension of a resource inside a qualified
+/// directory.
+///
+/// The name becomes a field of the generated `R` class, so it is a lowercase
+/// identifier: `a-z`, `0-9` and `_`, not starting with a digit, at most 64
+/// characters and not one of the words aapt reserves. The extension must be
+/// one aapt can package. Called before writing so the dialog can explain the
+/// problem instead of creating a file Android cannot index.
+pub fn validate_file(name: &str, extension: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("resource file name is empty".to_string());
+    }
+    if name.chars().count() > MAX_NAME_LEN {
+        return Err(format!(
+            "resource file name is longer than {MAX_NAME_LEN} characters"
+        ));
+    }
+    if RESERVED_NAMES.contains(&name) {
+        return Err(format!("'{name}' is a reserved resource name"));
+    }
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        return Err(format!(
+            "resource file name '{name}' must not start with a digit"
+        ));
+    }
+    if let Some(bad) = name
+        .chars()
+        .find(|c| !c.is_ascii_lowercase() && !c.is_ascii_digit() && *c != '_')
+    {
+        return Err(format!(
+            "resource file name '{name}' contains '{bad}'; only a-z, 0-9 and _ are allowed"
+        ));
+    }
+    let extension = extension.trim_start_matches('.').to_ascii_lowercase();
+    if !EXTENSIONS.contains(&extension.as_str()) {
+        return Err(format!(
+            "unsupported resource extension '{extension}'; expected one of {}",
+            EXTENSIONS.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// Starter content for a resource file in `dir`.
@@ -314,6 +371,36 @@ mod tests {
             target_file("drawable-hdpi", "icon", "png"),
             "drawable-hdpi/icon.png"
         );
+        // Windows dialogs hand out uppercase extensions; aapt needs lowercase.
+        assert_eq!(
+            target_file("drawable-hdpi", "icon", ".PNG"),
+            "drawable-hdpi/icon.png"
+        );
+    }
+
+    #[test]
+    fn validate_file_accepts_android_names() {
+        assert!(validate_file("colors", "xml").is_ok());
+        assert!(validate_file("icon_2x", "webp").is_ok());
+        assert!(validate_file("_private", ".json").is_ok());
+        assert!(validate_file(&"a".repeat(MAX_NAME_LEN), "xml").is_ok());
+    }
+
+    #[test]
+    fn validate_file_explains_bad_names() {
+        assert!(validate_file("", "xml").is_err());
+        assert!(validate_file("Main", "xml").is_err());
+        assert!(validate_file("2fast", "xml").is_err());
+        assert!(validate_file("with-dash", "xml").is_err());
+        assert!(validate_file("with space", "xml").is_err());
+        assert!(validate_file("class", "xml").is_err());
+        assert!(validate_file(&"a".repeat(MAX_NAME_LEN + 1), "xml").is_err());
+    }
+
+    #[test]
+    fn validate_file_explains_bad_extensions() {
+        assert!(validate_file("colors", "exe").is_err());
+        assert!(validate_file("colors", "").is_err());
     }
 
     #[test]

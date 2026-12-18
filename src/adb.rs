@@ -191,6 +191,78 @@ pub fn devices_long(adb: &Path) -> Result<String, String> {
     Ok(text(&output))
 }
 
+/// One adb invocation's outcome for the server-reconnect check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdbReply {
+    pub success: bool,
+    pub output: String,
+}
+
+impl AdbReply {
+    /// Convenience constructor for injected runners and tests.
+    pub fn new(success: bool, output: &str) -> Self {
+        Self {
+            success,
+            output: output.to_string(),
+        }
+    }
+}
+
+/// Make sure the adb server answers, restarting it once if needed.
+///
+/// Runs `adb devices`; when the server is dead or unreachable it runs
+/// `adb kill-server`, then `adb start-server`, and retries `adb devices` once.
+/// Returns `true` when a restart was required. Every process is spawned hidden
+/// by [`run`]. Errors carry the adb output so the caller can show it.
+pub fn ensure_adb_running(adb: &Path) -> Result<bool, String> {
+    ensure_adb_running_with(|args| {
+        let output = run(adb, args)?;
+        Ok(AdbReply {
+            success: output.status.success(),
+            output: text(&output),
+        })
+    })
+}
+
+/// [`ensure_adb_running`] with an injected runner, so tests need no adb.
+pub fn ensure_adb_running_with(
+    mut run: impl FnMut(&[&str]) -> Result<AdbReply, String>,
+) -> Result<bool, String> {
+    let first = run(&["devices"])?;
+    if !server_failed(&first) {
+        return Ok(false);
+    }
+
+    let kill = run(&["kill-server"])?;
+    if !kill.success {
+        return Err(format!("adb kill-server failed: {}", kill.output.trim()));
+    }
+    let start = run(&["start-server"])?;
+    if !start.success {
+        return Err(format!("adb start-server failed: {}", start.output.trim()));
+    }
+    let retry = run(&["devices"])?;
+    if server_failed(&retry) {
+        return Err(format!(
+            "adb is still unavailable after restart: {}",
+            retry.output.trim()
+        ));
+    }
+    Ok(true)
+}
+
+/// Whether a reply shows a dead or unreachable adb server.
+fn server_failed(reply: &AdbReply) -> bool {
+    if !reply.success {
+        return true;
+    }
+    let lower = reply.output.to_ascii_lowercase();
+    lower.contains("cannot connect to daemon")
+        || lower.contains("failed to start daemon")
+        || lower.contains("adb server didn't ack")
+        || lower.contains("could not connect to adb")
+}
+
 /// The AVD name behind an emulator serial (`adb -s <serial> emu avd name`).
 pub fn avd_name(adb: &Path, serial: &str) -> Result<String, String> {
     let output = run(adb, &["-s", serial, "emu", "avd", "name"])?;
@@ -613,6 +685,12 @@ impl LogcatStream {
         lines
     }
 
+    /// Like [`Self::poll`], but each line is parsed into a [`LogRow`] that
+    /// carries its priority and source link. The same `limit` bounds the batch.
+    pub fn poll_rows(&mut self, limit: usize) -> Vec<LogRow> {
+        self.poll(limit).into_iter().map(LogRow::parse).collect()
+    }
+
     pub fn exited(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(Some(_)))
     }
@@ -627,6 +705,189 @@ impl Drop for LogcatStream {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+// ------------------------------------------------------- logcat source links
+
+/// A source position extracted from a logcat stack frame.
+///
+/// `at com.example.MainActivity.onCreate(MainActivity.kt:42)` becomes a link
+/// to `MainActivity.kt` line 42, keeping the owning class and method so the row
+/// can be shown and navigated. Frames without a real position (`Native Method`,
+/// `Unknown Source`) give `None` instead of a bogus line 0.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceLink {
+    /// Source file exactly as the frame prints it, e.g. `MainActivity.kt`.
+    pub file: String,
+    /// 1-based line number.
+    pub line: usize,
+    /// 1-based column, when the frame prints one (`File.kt:42:7`).
+    pub column: Option<usize>,
+    /// Dotted class name, e.g. `com.example.MainActivity`.
+    pub class: String,
+    /// Method name, including `<init>` for constructors.
+    pub method: String,
+}
+
+impl SourceLink {
+    /// Parse one `at class.method(File.kt:42[:7])` frame.
+    pub fn from_frame(line: &str) -> Option<Self> {
+        let frame = line.trim().strip_prefix("at ")?.trim_start();
+        let open = frame.find('(')?;
+        let close = frame[open..].find(')')? + open;
+        let head = frame[..open].trim();
+        let (class, method) = head.rsplit_once('.')?;
+        if class.is_empty() || method.is_empty() {
+            return None;
+        }
+        let (file, line, column) = parse_location(&frame[open + 1..close])?;
+        Some(Self {
+            file,
+            line,
+            column,
+            class: class.to_string(),
+            method: method.to_string(),
+        })
+    }
+
+    /// The first source position in a log row, if any.
+    ///
+    /// The row prefix (`threadtime`, brief or none) is not stripped: the scan
+    /// accepts any `at ` token and, failing that, a parenthesised
+    /// `file.ext:line` location with a known source extension.
+    pub fn of_row(line: &str) -> Option<Self> {
+        let mut rest = line;
+        while let Some(position) = rest.find("at ") {
+            let boundary = rest[..position]
+                .chars()
+                .next_back()
+                .map_or(true, char::is_whitespace);
+            if boundary {
+                if let Some(link) = Self::from_frame(&rest[position..]) {
+                    return Some(link);
+                }
+            }
+            rest = &rest[position + 3..];
+        }
+        let mut rest = line;
+        while let Some(open) = rest.find('(') {
+            let after = &rest[open + 1..];
+            let Some(close) = after.find(')') else {
+                break;
+            };
+            if let Some((file, line, column)) = parse_location(&after[..close]) {
+                if looks_like_source_file(&file) {
+                    return Some(Self {
+                        file,
+                        line,
+                        column,
+                        class: String::new(),
+                        method: String::new(),
+                    });
+                }
+            }
+            rest = &after[close + 1..];
+        }
+        None
+    }
+
+    /// `File.kt:42` or `File.kt:42:7`, the text an editor jump needs.
+    pub fn location(&self) -> String {
+        match self.column {
+            Some(column) => format!("{}:{}:{}", self.file, self.line, column),
+            None => format!("{}:{}", self.file, self.line),
+        }
+    }
+}
+
+/// Split `File.kt:42[:7]` into its file, line and optional column.
+fn parse_location(location: &str) -> Option<(String, usize, Option<usize>)> {
+    let mut parts = location.split(':');
+    let file = parts.next()?.trim();
+    if file.is_empty() || file.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let line = parts.next()?;
+    if line.is_empty() || !line.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let line: usize = line.parse().ok()?;
+    if line == 0 {
+        return None;
+    }
+    let column = match parts.next() {
+        Some(column) => {
+            if column.is_empty() || !column.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            Some(column.parse().ok()?)
+        }
+        None => None,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((file.to_string(), line, column))
+}
+
+/// Source-file extensions accepted for a bare `(file:line)` location, so an
+/// address such as `(192.168.1.5:5555)` is not mistaken for a source link.
+fn looks_like_source_file(file: &str) -> bool {
+    const EXTENSIONS: [&str; 17] = [
+        "kt", "kts", "java", "xml", "c", "h", "cc", "cpp", "cxx", "hpp", "rs", "py", "js",
+        "ts", "cs", "go", "smali",
+    ];
+    file.rsplit_once('.')
+        .map(|(_, extension)| {
+            EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+        .unwrap_or(false)
+}
+
+/// One logcat row kept for display and navigation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogRow {
+    /// The raw line, unchanged; the view renders exactly this text.
+    pub line: String,
+    /// Priority parsed from the row prefix, when the row is a log entry.
+    pub level: Option<LogLevel>,
+    /// First source position in the row, for click-to-open and next/previous.
+    pub source: Option<SourceLink>,
+}
+
+impl LogRow {
+    pub fn parse(line: impl Into<String>) -> Self {
+        let line = line.into();
+        Self {
+            level: LogLevel::of_line(&line),
+            source: SourceLink::of_row(&line),
+            line,
+        }
+    }
+
+    /// Whether the row can navigate somewhere.
+    pub fn navigable(&self) -> bool {
+        self.source.is_some()
+    }
+}
+
+/// First navigable row at or after `from`, with its index.
+pub fn next_source(rows: &[LogRow], from: usize) -> Option<(usize, SourceLink)> {
+    rows.iter()
+        .enumerate()
+        .skip(from)
+        .find_map(|(index, row)| row.source.clone().map(|source| (index, source)))
+}
+
+/// Last navigable row at or before `from`, with its index.
+pub fn previous_source(rows: &[LogRow], from: usize) -> Option<(usize, SourceLink)> {
+    rows.iter()
+        .enumerate()
+        .take(from.saturating_add(1))
+        .rev()
+        .find_map(|(index, row)| row.source.clone().map(|source| (index, source)))
 }
 
 #[cfg(test)]
@@ -742,5 +1003,205 @@ mod tests {
         );
         assert_eq!(LogLevel::of_line("plain text"), None);
         assert_eq!(LogLevel::of_line(""), None);
+    }
+
+    #[test]
+    fn source_link_parses_a_frame() {
+        let link =
+            SourceLink::from_frame("    at com.example.MainActivity.onCreate(MainActivity.kt:42)")
+                .expect("frame carries a source position");
+        assert_eq!(link.file, "MainActivity.kt");
+        assert_eq!(link.line, 42);
+        assert_eq!(link.column, None);
+        assert_eq!(link.class, "com.example.MainActivity");
+        assert_eq!(link.method, "onCreate");
+        assert_eq!(link.location(), "MainActivity.kt:42");
+    }
+
+    #[test]
+    fn source_link_parses_a_column_and_a_constructor() {
+        let link = SourceLink::from_frame("at a.b.Foo.<init>(File.kt:7:19)").expect("frame");
+        assert_eq!(link.line, 7);
+        assert_eq!(link.column, Some(19));
+        assert_eq!(link.method, "<init>");
+        assert_eq!(link.location(), "File.kt:7:19");
+    }
+
+    #[test]
+    fn frames_without_a_position_are_not_links() {
+        for line in [
+            "at java.lang.reflect.Method.invoke(Native Method)",
+            "at com.example.Foo.run(Unknown Source)",
+            "at com.example.Foo.run(Foo.kt)",
+            "at com.example.Foo.run(Foo.kt:0)",
+            "at com.example.Foo.run(Foo.kt:x)",
+            "plain text",
+            "",
+        ] {
+            assert!(
+                SourceLink::from_frame(line).is_none(),
+                "should reject: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn row_keeps_the_raw_line_and_parses_its_level() {
+        let line = "12-06 10:31:06.001  1234  1250 E AndroidRuntime: boom";
+        let row = LogRow::parse(line);
+        assert_eq!(row.line, line);
+        assert_eq!(row.level, Some(LogLevel::Error));
+        assert!(!row.navigable());
+    }
+
+    #[test]
+    fn row_finds_a_frame_inside_a_threadtime_message() {
+        let row = LogRow::parse(
+            "12-06 10:31:06.002  1234  1250 E AndroidRuntime: \tat com.example.MainActivity.onCreate(MainActivity.kt:42)",
+        );
+        let source = row.source.clone().expect("row carries a frame");
+        assert_eq!(source.location(), "MainActivity.kt:42");
+        assert!(row.navigable());
+    }
+
+    #[test]
+    fn row_falls_back_to_an_inline_location() {
+        let row = LogRow::parse(
+            "12-06 10:31:06.002  1234  1250 E ActivityManager: crash (MainActivity.kt:42)",
+        );
+        assert_eq!(
+            row.source.map(|source| source.location()),
+            Some("MainActivity.kt:42".to_string())
+        );
+        // An address in parentheses is not a source file.
+        let address =
+            LogRow::parse("12-06 10:31:06.003  1234  1250 I adb: disconnected (192.168.1.5:5555)");
+        assert_eq!(address.source, None);
+    }
+
+    fn rows(lines: &[&str]) -> Vec<LogRow> {
+        lines.iter().map(|line| LogRow::parse(*line)).collect()
+    }
+
+    #[test]
+    fn navigation_skips_rows_without_a_source() {
+        let rows = rows(&[
+            "12-06 10:31:05.000  1  1 I ActivityManager: start",
+            "12-06 10:31:05.001  1  1 E AndroidRuntime: \tat com.example.One.a(One.kt:10)",
+            "12-06 10:31:05.002  1  1 E AndroidRuntime: \tat com.example.Two.b(Two.kt:20)",
+            "12-06 10:31:05.003  1  1 I ActivityManager: done",
+        ]);
+        assert_eq!(next_source(&rows, 0).map(|(index, _)| index), Some(1));
+        assert_eq!(next_source(&rows, 1).map(|(index, _)| index), Some(1));
+        assert_eq!(next_source(&rows, 2).map(|(index, _)| index), Some(2));
+        assert_eq!(next_source(&rows, 3), None);
+        assert_eq!(next_source(&rows, 99), None);
+        assert_eq!(previous_source(&rows, 99).map(|(index, _)| index), Some(2));
+        assert_eq!(previous_source(&rows, 2).map(|(index, _)| index), Some(2));
+        assert_eq!(previous_source(&rows, 1).map(|(index, _)| index), Some(1));
+        assert_eq!(previous_source(&rows, 0), None);
+    }
+
+    #[test]
+    fn navigation_returns_the_link_to_open() {
+        let rows = rows(&[
+            "12-06 10:31:05.001  1  1 E AndroidRuntime: \tat com.example.One.a(One.kt:10)",
+        ]);
+        let (index, link) = next_source(&rows, 0).expect("navigable row");
+        assert_eq!(index, 0);
+        assert_eq!(link.location(), "One.kt:10");
+    }
+
+    #[test]
+    fn ensure_adb_running_leaves_a_healthy_server_alone() {
+        let mut calls: Vec<String> = Vec::new();
+        let restarted = ensure_adb_running_with(|args| {
+            calls.push(args.join(" "));
+            Ok(AdbReply::new(
+                true,
+                "List of devices attached\nemulator-5554\tdevice",
+            ))
+        })
+        .unwrap();
+        assert!(!restarted);
+        assert_eq!(calls, vec!["devices"]);
+    }
+
+    #[test]
+    fn ensure_adb_running_restarts_a_dead_server_once() {
+        let mut calls: Vec<String> = Vec::new();
+        let mut replies = vec![
+            AdbReply::new(false, "cannot connect to daemon at tcp:5037"),
+            AdbReply::new(true, ""),
+            AdbReply::new(true, "daemon started"),
+            AdbReply::new(true, "List of devices attached"),
+        ]
+        .into_iter();
+        let restarted = ensure_adb_running_with(|args| {
+            calls.push(args.join(" "));
+            Ok(replies.next().unwrap())
+        })
+        .unwrap();
+        assert!(restarted);
+        assert_eq!(
+            calls,
+            vec!["devices", "kill-server", "start-server", "devices"]
+        );
+    }
+
+    #[test]
+    fn ensure_adb_running_reports_a_failed_restart() {
+        let mut replies = vec![
+            AdbReply::new(false, "cannot connect to daemon"),
+            AdbReply::new(true, ""),
+            AdbReply::new(false, "could not start server"),
+        ]
+        .into_iter();
+        let error = ensure_adb_running_with(|_| Ok(replies.next().unwrap())).unwrap_err();
+        assert!(error.contains("start-server"), "{error}");
+        assert!(error.contains("could not start server"), "{error}");
+    }
+
+    #[test]
+    fn ensure_adb_running_reports_a_retry_that_still_fails() {
+        let mut replies = vec![
+            AdbReply::new(false, "cannot connect to daemon"),
+            AdbReply::new(true, ""),
+            AdbReply::new(true, ""),
+            AdbReply::new(false, "cannot connect to daemon"),
+        ]
+        .into_iter();
+        let error = ensure_adb_running_with(|_| Ok(replies.next().unwrap())).unwrap_err();
+        assert!(error.contains("still unavailable"), "{error}");
+    }
+
+    #[test]
+    fn ensure_adb_running_reports_a_failed_kill() {
+        let mut replies = vec![
+            AdbReply::new(false, "cannot connect to daemon"),
+            AdbReply::new(false, "permission denied"),
+        ]
+        .into_iter();
+        let error = ensure_adb_running_with(|_| Ok(replies.next().unwrap())).unwrap_err();
+        assert!(error.contains("kill-server"), "{error}");
+        assert!(error.contains("permission denied"), "{error}");
+    }
+
+    #[test]
+    fn ensure_adb_running_propagates_the_runner_error() {
+        let error = ensure_adb_running_with(|_| Err("adb.exe missing".to_string())).unwrap_err();
+        assert!(error.contains("adb.exe missing"), "{error}");
+    }
+
+    #[test]
+    fn ensure_adb_running_accepts_an_auto_started_daemon() {
+        let restarted = ensure_adb_running_with(|_| {
+            Ok(AdbReply::new(
+                true,
+                "daemon not running; starting now at tcp:5037\nList of devices attached",
+            ))
+        })
+        .unwrap();
+        assert!(!restarted);
     }
 }

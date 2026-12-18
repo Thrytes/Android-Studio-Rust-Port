@@ -96,6 +96,44 @@ pub fn barrier(id: &str, direction: &str, views: &[String]) -> String {
     )
 }
 
+/// Insert a Guideline as the last child of the layout in `text`.
+///
+/// The element goes before the document's last closing tag (the root's), one
+/// indent level deeper than it, using the document's own line ending. Text
+/// without a closing tag is returned unchanged.
+pub fn insert_guideline(text: &str, guideline: &Guideline) -> String {
+    let element = xml(guideline);
+    let Some(close) = text.rfind("</") else {
+        return text.to_string();
+    };
+    let line_start = text[..close]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let indent: String = text[line_start..close]
+        .chars()
+        .take_while(|ch| ch.is_whitespace())
+        .collect();
+
+    let mut out = String::with_capacity(text.len() + element.len() + indent.len() + 8);
+    if text[line_start..close].chars().all(char::is_whitespace) {
+        // Closing tag on its own line: add a sibling line above it.
+        out.push_str(&text[..line_start]);
+        out.push_str(&indent);
+        out.push_str("    ");
+        out.push_str(&element);
+        out.push_str(newline);
+        out.push_str(&text[line_start..]);
+    } else {
+        // Closing tag shares a line with content: insert inline.
+        out.push_str(&text[..close]);
+        out.push_str(&element);
+        out.push_str(&text[close..]);
+    }
+    out
+}
+
 /// Resolve a barrier edge from `(id, start_or_top, end_or_bottom)` tuples.
 ///
 /// A start/left barrier hugs the smallest leading edge, an end/right barrier
@@ -135,6 +173,36 @@ pub fn constrain(anchor_side: &str, guideline_id: &str, margin: Option<f32>) -> 
         ));
     }
     out
+}
+
+/// Anchor a live child view to a guideline by editing its start tag.
+///
+/// Both ids accept `@id/`, `@+id/` or a bare name, and the guideline must exist
+/// (and not be commented out), so a child can never be constrained to a helper
+/// that is not in the document. The attributes from [`constrain`] are set on
+/// the view, replacing an existing anchor on the same side; every other byte
+/// of the document is preserved. `None` when either element is missing.
+pub fn constrain_view(
+    xml: &str,
+    view_id: &str,
+    anchor_side: &str,
+    guideline_id: &str,
+    margin: Option<f32>,
+) -> Option<String> {
+    let view = clean_id(view_id);
+    let guideline = clean_id(guideline_id);
+    element_span(
+        xml,
+        "androidx.constraintlayout.widget.Guideline",
+        &guideline,
+    )?;
+    let (start, end) = element_span_by_id(xml, &view)?;
+    let attributes = constrain(anchor_side, &guideline, margin);
+    let mut tag = xml[start..end].to_string();
+    for (name, value) in attrs(&attributes) {
+        tag = set_attr(&tag, name, value);
+    }
+    Some(splice(xml, start, end, &tag))
 }
 
 /// Rewrite a Barrier's direction and referenced views in place.
@@ -340,9 +408,33 @@ fn element_span(text: &str, tag: &str, id: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// Byte span of the start tag of the first live element with `id`.
+fn element_span_by_id(text: &str, id: &str) -> Option<(usize, usize)> {
+    for (from, to) in live_ranges(text) {
+        let chunk = &text[from..to];
+        let mut cursor = 0;
+        while let Some(found) = chunk[cursor..].find('<') {
+            let start = cursor + found;
+            let after = &chunk[start..];
+            if after.starts_with("</") || after.starts_with("<!") || after.starts_with("<?") {
+                cursor = start + 2;
+                continue;
+            }
+            let Some(end) = tag_end(after) else {
+                break;
+            };
+            let tag = &after[..=end];
+            if attr(tag, "android:id").map(clean_id).as_deref() == Some(id) {
+                return Some((from + start, from + start + end + 1));
+            }
+            cursor = start + end + 1;
+        }
+    }
+    None
+}
+
 /// All `name="value"` pairs in a start tag, in order.
-fn attrs(tag: &str) -> Vec<(&str, &str)> {
-    let mut out = Vec::new();
+fn attrs(tag: &str) -> Vec<(&str, &str)> {    let mut out = Vec::new();
     let mut rest = tag;
     while let Some(eq) = rest.find('=') {
         let name = rest[..eq]
@@ -712,5 +804,67 @@ mod tests {
         assert_eq!(sync_after_move(LAYOUT, "missing", "20%"), LAYOUT);
         let commented = r#"<!-- <androidx.constraintlayout.widget.Guideline android:id="@+id/guide" app:layout_constraintGuide_percent="0.5"/> -->"#;
         assert_eq!(sync_after_move(commented, "guide", "20%"), commented);
+    }
+
+    #[test]
+    fn insert_guideline_places_the_helper_in_the_root() {
+        let layout = "<androidx.constraintlayout.widget.ConstraintLayout>\n    <Button android:id=\"@+id/a\" />\n</androidx.constraintlayout.widget.ConstraintLayout>\n";
+        let updated = insert_guideline(layout, &guide("50%"));
+        assert_eq!(
+            updated,
+            "<androidx.constraintlayout.widget.ConstraintLayout>\n    <Button android:id=\"@+id/a\" />\n    <androidx.constraintlayout.widget.Guideline android:id=\"@+id/g\" android:orientation=\"vertical\" app:layout_constraintGuide_percent=\"0.5\"/>\n</androidx.constraintlayout.widget.ConstraintLayout>\n"
+        );
+        assert_eq!(parse(&updated).len(), 1);
+
+        // CRLF documents keep their line ending; text without a root is identity.
+        let crlf = "<Root>\r\n</Root>\r\n";
+        assert!(insert_guideline(crlf, &guide("50%")).contains("/>\r\n</Root>"));
+        assert_eq!(insert_guideline("no tags", &guide("50%")), "no tags");
+    }
+
+    #[test]
+    fn constrain_view_anchors_a_real_child_to_the_guideline() {
+        let updated =
+            constrain_view(LAYOUT, "@+id/save", "start", "guide", Some(8.0)).expect("both exist");
+        assert!(updated.contains("app:layout_marginStart=\"8dp\""), "{updated}");
+        assert_eq!(
+            live_constraints(&updated, "guide"),
+            pairs(&[
+                ("save", "app:layout_constraintStart_toStartOf"),
+                ("label", "app:layout_constraintEnd_toEndOf"),
+            ])
+        );
+        // Only the Button's tag gained the margin attribute.
+        assert_eq!(updated.matches("app:layout_marginStart").count(), 1);
+        assert_eq!(updated.matches("@+id/guide").count(), LAYOUT.matches("@+id/guide").count());
+    }
+
+    #[test]
+    fn constrain_view_replaces_the_same_anchor_and_needs_both_elements() {
+        let updated =
+            constrain_view(LAYOUT, "label", "end", "guide", None).expect("both exist");
+        assert!(updated.contains("app:layout_constraintEnd_toEndOf=\"@id/guide\""));
+        assert!(!updated.contains("app:layout_constraintEnd_toEndOf=\"@+id/guide\""));
+
+        assert_eq!(constrain_view(LAYOUT, "missing", "start", "guide", None), None);
+        assert_eq!(constrain_view(LAYOUT, "save", "start", "missing", None), None);
+        let commented = r#"<!-- <androidx.constraintlayout.widget.Guideline android:id="@+id/guide" app:layout_constraintGuide_percent="0.5"/> -->"#;
+        assert_eq!(constrain_view(commented, "save", "start", "guide", None), None);
+    }
+
+    #[test]
+    fn place_helper_then_constrain_children_to_it() {
+        let layout = "<androidx.constraintlayout.widget.ConstraintLayout>\n    <Button android:id=\"@+id/save\" />\n</androidx.constraintlayout.widget.ConstraintLayout>";
+        let with_guide = insert_guideline(layout, &guide("30%"));
+        let constrained =
+            constrain_view(&with_guide, "save", "start", "g", Some(16.0)).expect("helper exists");
+        assert!(constrained.contains("app:layout_constraintStart_toStartOf=\"@id/g\""));
+        assert!(constrained.contains("app:layout_marginStart=\"16dp\""));
+        assert_eq!(
+            live_constraints(&constrained, "g"),
+            pairs(&[("save", "app:layout_constraintStart_toStartOf")])
+        );
+        // The helper is real XML, so it parses back with its position.
+        assert_eq!(parse(&constrained)[0].position, "30%");
     }
 }

@@ -40,6 +40,8 @@ impl Severity {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub line: usize,
+    /// Last line of the range; equal to `line` for a single-line diagnostic.
+    pub end_line: usize,
     pub start_col: usize,
     pub end_col: usize,
     pub severity: Severity,
@@ -124,6 +126,88 @@ pub struct SymbolInfo {
     pub location: Location,
 }
 
+/// Provider capabilities advertised in the initialize result.
+///
+/// Only what the server actually said is recorded: a provider it did not
+/// advertise is never listed, so the status line cannot promise a feature the
+/// server will not answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerCapabilities {
+    /// Advertised capabilities as stable, human-readable labels.
+    labels: Vec<String>,
+    /// textDocumentSync change kind: 1 full, 2 incremental.
+    sync_kind: u8,
+}
+
+impl ServerCapabilities {
+    /// Read the capabilities object of an initialize result.
+    pub fn parse(initialized: &Value) -> Self {
+        let sync_kind = server_sync_kind(initialized);
+        let mut labels = Vec::new();
+        if let Some(map) = initialized["capabilities"].as_object() {
+            for (key, value) in map {
+                if key == "textDocumentSync" {
+                    labels.push(
+                        if sync_kind == 2 {
+                            "incremental sync"
+                        } else {
+                            "full sync"
+                        }
+                        .to_string(),
+                    );
+                    continue;
+                }
+                // Booleans say yes/no; an object carries options and still
+                // means the provider exists. Strings/numbers are not providers.
+                let supported = value.as_bool().unwrap_or_else(|| value.is_object());
+                if !supported {
+                    continue;
+                }
+                let base = key.strip_suffix("Provider").unwrap_or(key);
+                labels.push(spaced_words(base));
+            }
+        }
+        labels.sort();
+        Self { labels, sync_kind }
+    }
+
+    /// Advertised capability labels, sorted.
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
+    /// Whether the server advertised one label.
+    pub fn supports(&self, label: &str) -> bool {
+        self.labels.iter().any(|known| known == label)
+    }
+
+    /// The server's textDocumentSync change kind: 1 full, 2 incremental.
+    pub fn sync_kind(&self) -> u8 {
+        self.sync_kind
+    }
+
+    /// One-line list for the status bar.
+    pub fn summary(&self) -> String {
+        self.labels.join(", ")
+    }
+}
+
+/// `rangeFormatting` -> `range formatting`, `hover` -> `hover`.
+fn spaced_words(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    for (index, c) in name.chars().enumerate() {
+        if c.is_uppercase() {
+            if index > 0 {
+                out.push(' ');
+            }
+            out.extend(c.to_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// A running language server plus the shared state its reader thread fills.
 pub struct LspClient {
     child: Child,
@@ -133,8 +217,8 @@ pub struct LspClient {
     versions: Mutex<HashMap<PathBuf, i32>>,
     /// Text last sent per document, for minimal incremental changes.
     sent_text: Mutex<HashMap<PathBuf, String>>,
-    /// The server's textDocumentSync change kind: 1 full, 2 incremental.
-    sync_kind: Mutex<u8>,
+    /// What the server advertised in its initialize result.
+    capabilities: Mutex<ServerCapabilities>,
     next_id: Mutex<u64>,
 }
 
@@ -232,6 +316,15 @@ impl LspClient {
                         _ => {}
                     }
                 }
+                // The stream ended (the server exited or was killed): wake
+                // every pending request now instead of letting each one hit
+                // its timeout, so stale work cannot outlive its server.
+                if let Ok(mut pending) = pending.lock() {
+                    for (_, waiter) in pending.drain() {
+                        let _ =
+                            waiter.send(json!({"jsonrpc": "2.0", "error": "language server exited"}));
+                    }
+                }
             });
         }
 
@@ -242,7 +335,7 @@ impl LspClient {
             diagnostics,
             versions: Mutex::new(HashMap::new()),
             sent_text: Mutex::new(HashMap::new()),
-            sync_kind: Mutex::new(1),
+            capabilities: Mutex::new(ServerCapabilities::default()),
             next_id: Mutex::new(0),
         };
 
@@ -270,8 +363,8 @@ impl LspClient {
             }),
             Duration::from_secs(60),
         )?;
-        if let Ok(mut kind) = client.sync_kind.lock() {
-            *kind = server_sync_kind(&initialized);
+        if let Ok(mut capabilities) = client.capabilities.lock() {
+            *capabilities = ServerCapabilities::parse(&initialized);
         }
         client.notify("initialized", json!({}))?;
         Ok(client)
@@ -365,7 +458,11 @@ impl LspClient {
             .lock()
             .ok()
             .and_then(|texts| texts.get(path).cloned());
-        let sync_kind = self.sync_kind.lock().map(|kind| *kind).unwrap_or(1);
+        let sync_kind = self
+            .capabilities
+            .lock()
+            .map(|capabilities| capabilities.sync_kind)
+            .unwrap_or(1);
         let change = if sync_kind == 2 {
             old.as_deref().and_then(|old| incremental_change(old, text))
         } else {
@@ -651,6 +748,19 @@ impl LspClient {
     pub fn is_running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
+
+    /// What the server advertised it can do.
+    pub fn capabilities(&self) -> ServerCapabilities {
+        self.capabilities
+            .lock()
+            .map(|capabilities| capabilities.clone())
+            .unwrap_or_default()
+    }
+
+    /// One-line provider summary for the status bar.
+    pub fn capability_summary(&self) -> String {
+        self.capabilities().summary()
+    }
 }
 
 impl Drop for LspClient {
@@ -671,15 +781,79 @@ pub fn language_id(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// The worst severity per 0-based line, for gutter markers.
+/// The worst severity per 0-based line, for gutter markers. A diagnostic that
+/// spans several lines marks every line it covers.
 pub fn worst_per_line(diagnostics: &[Diagnostic]) -> HashMap<usize, Severity> {
     let mut out: HashMap<usize, Severity> = HashMap::new();
     for diagnostic in diagnostics {
-        out.entry(diagnostic.line)
-            .and_modify(|severity| *severity = (*severity).min(diagnostic.severity))
-            .or_insert(diagnostic.severity);
+        let last = diagnostic.end_line.max(diagnostic.line);
+        for line in diagnostic.line..=last {
+            out.entry(line)
+                .and_modify(|severity| *severity = (*severity).min(diagnostic.severity))
+                .or_insert(diagnostic.severity);
+        }
     }
     out
+}
+
+/// Local inspection findings for one buffer, as editor diagnostics.
+///
+/// The standalone engine (`crate::inspections`) runs on the buffer text, so
+/// these update on every change even when no language server is configured.
+/// Findings are line-level: the range spans the whole line (UTF-16 columns,
+/// as LSP expects) and the source names the rule.
+pub fn local_diagnostics(text: &str, extension: &str) -> Vec<Diagnostic> {
+    crate::inspections::inspect(text, extension)
+        .into_iter()
+        .map(|finding| {
+            let line = finding.line.saturating_sub(1);
+            Diagnostic {
+                line,
+                end_line: line,
+                start_col: 0,
+                end_col: line_width_utf16(text, line),
+                severity: match finding.severity {
+                    crate::inspections::Severity::Error => Severity::Error,
+                    crate::inspections::Severity::Warning => Severity::Warning,
+                    crate::inspections::Severity::WeakWarning => Severity::Info,
+                    crate::inspections::Severity::Hint => Severity::Hint,
+                },
+                message: finding.message,
+                source: Some(format!("inspection:{}", finding.rule)),
+            }
+        })
+        .collect()
+}
+
+/// Merge server diagnostics with local inspection diagnostics.
+///
+/// Both lists are kept (they can describe different problems on the same
+/// line); an exact duplicate is shown once. The result is sorted by line and
+/// column so the editor's marker order is stable.
+pub fn merged_diagnostics(server: &[Diagnostic], local: &[Diagnostic]) -> Vec<Diagnostic> {
+    let mut merged: Vec<Diagnostic> = server.to_vec();
+    for diagnostic in local {
+        if !merged.contains(diagnostic) {
+            merged.push(diagnostic.clone());
+        }
+    }
+    merged.sort_by_key(|diagnostic| {
+        (
+            diagnostic.line,
+            diagnostic.start_col,
+            diagnostic.end_line,
+            diagnostic.end_col,
+        )
+    });
+    merged
+}
+
+/// UTF-16 width of one 0-based line, for a line-level diagnostic range.
+fn line_width_utf16(text: &str, line: usize) -> usize {
+    text.lines()
+        .nth(line)
+        .map(|line| line.chars().map(char::len_utf16).sum())
+        .unwrap_or(0)
 }
 
 /// Convert a character offset into the file into a 0-based LSP position.
@@ -753,6 +927,47 @@ pub fn apply_text_edits(text: &str, edits: &[TextEdit]) -> Option<String> {
         chars.splice(start..end, new_text.chars());
     }
     Some(chars.into_iter().collect())
+}
+
+/// Resolve every file of a workspace edit before any of it is written.
+///
+/// `read` supplies the current text of a path - an open buffer's text wins
+/// over disk - and returns `None` when the path cannot be edited. A path that
+/// appears more than once is chained in order: its later edits apply to the
+/// result of the earlier ones. The manifest is one `(path, new text)` entry
+/// per changed file, in first-touch order; a file whose text would not change
+/// is left out. `Err` names the first unresolved target: the caller must not
+/// write anything.
+pub fn stage_workspace_edit(
+    edit: &WorkspaceEdit,
+    mut read: impl FnMut(&Path) -> Option<String>,
+) -> Result<Vec<(PathBuf, String)>, String> {
+    // (path, text it had before this edit, text after the edits so far)
+    let mut staged: Vec<(PathBuf, String, String)> = Vec::new();
+    for (path, edits) in &edit.changes {
+        let index = staged.iter().position(|(seen, _, _)| seen == path);
+        let text = match index {
+            Some(index) => staged[index].2.clone(),
+            None => read(path).ok_or_else(|| {
+                format!(
+                    "{}: edit target is not open and cannot be read",
+                    path.display()
+                )
+            })?,
+        };
+        let Some(after) = apply_text_edits(&text, edits) else {
+            return Err(format!("Invalid edit range for {}", path.display()));
+        };
+        match index {
+            Some(index) => staged[index].2 = after,
+            None => staged.push((path.clone(), text, after)),
+        }
+    }
+    Ok(staged
+        .into_iter()
+        .filter(|(_, before, after)| before != after)
+        .map(|(path, _, after)| (path, after))
+        .collect())
 }
 
 /// Accept one completion: returns the new text and the caret offset after it.
@@ -933,6 +1148,7 @@ fn parse_publish(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
             let end = &item["range"]["end"];
             Diagnostic {
                 line: start["line"].as_u64().unwrap_or(0) as usize,
+                end_line: end["line"].as_u64().unwrap_or(0) as usize,
                 start_col: start["character"].as_u64().unwrap_or(0) as usize,
                 end_col: end["character"].as_u64().unwrap_or(0) as usize,
                 severity: item["severity"]
@@ -1210,6 +1426,21 @@ mod tests {
     }
 
     #[test]
+    fn start_explains_a_missing_server_binary() {
+        // An unavailable provider must fail with a readable reason instead of
+        // panicking; the studio records it, disables the integration and keeps
+        // editing.
+        let command = Command::new("rstudio-definitely-missing-lsp-server");
+        let Err(error) = LspClient::start(command, std::env::temp_dir().as_path()) else {
+            panic!("a missing server binary must not start a client");
+        };
+        assert!(
+            error.contains("could not start language server"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn file_uri_preserves_spaces_and_drive() {
         let path = Path::new("D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\src\\main.kt");
         let uri = path_to_uri(path);
@@ -1245,8 +1476,35 @@ mod tests {
         let (path, diagnostics) = parse_publish(&params).unwrap();
         assert!(path.ends_with("Sample.kt"));
         assert_eq!(diagnostics.len(), 2);
+        // The exact range survives the parse.
+        assert_eq!(diagnostics[0].line, 2);
+        assert_eq!(diagnostics[0].end_line, 2);
+        assert_eq!(diagnostics[0].start_col, 1);
+        assert_eq!(diagnostics[0].end_col, 4);
         let worst = worst_per_line(&diagnostics);
         assert_eq!(worst.get(&2), Some(&Severity::Error));
+    }
+
+    #[test]
+    fn a_multiline_diagnostic_keeps_its_exact_range() {
+        let params = json!({
+            "uri": "file:///D:/x/Sample.kt",
+            "diagnostics": [
+                {"range": {"start": {"line": 2, "character": 5}, "end": {"line": 4, "character": 10}}, "severity": 1, "message": "multi"}
+            ]
+        });
+        let (_, diagnostics) = parse_publish(&params).unwrap();
+        assert_eq!(diagnostics[0].line, 2);
+        assert_eq!(diagnostics[0].end_line, 4);
+        assert_eq!(diagnostics[0].start_col, 5);
+        assert_eq!(diagnostics[0].end_col, 10);
+
+        // Every covered line gets the gutter marker; nothing past the range.
+        let worst = worst_per_line(&diagnostics);
+        for line in 2..=4 {
+            assert_eq!(worst.get(&line), Some(&Severity::Error), "line {line}");
+        }
+        assert_eq!(worst.get(&5), None);
     }
 
     #[test]
@@ -1307,6 +1565,93 @@ mod tests {
             new_text: "x".to_string(),
         }];
         assert!(apply_text_edits(text, &outside).is_some());
+    }
+
+    fn workspace_edit(changes: Vec<(&str, Vec<TextEdit>)>) -> WorkspaceEdit {
+        WorkspaceEdit {
+            changes: changes
+                .into_iter()
+                .map(|(path, edits)| (PathBuf::from(path), edits))
+                .collect(),
+        }
+    }
+
+    fn insert(line: usize, new_text: &str) -> TextEdit {
+        TextEdit {
+            start_line: line,
+            start_col: 0,
+            end_line: line,
+            end_col: 0,
+            new_text: new_text.to_string(),
+        }
+    }
+
+    #[test]
+    fn workspace_edit_stages_only_changed_files() {
+        let edit = workspace_edit(vec![
+            ("A.kt", vec![insert(0, "1")]),
+            ("B.kt", vec![insert(0, "")]), // resolves to the same text
+        ]);
+        let staged = stage_workspace_edit(&edit, |path| {
+            Some(if path == Path::new("A.kt") {
+                "one\n".to_string()
+            } else {
+                "two\n".to_string()
+            })
+        })
+        .unwrap();
+        assert_eq!(staged, vec![(PathBuf::from("A.kt"), "1one\n".to_string())]);
+    }
+
+    #[test]
+    fn workspace_edit_refuses_one_bad_range() {
+        // The second file's range ends before it starts; the first is valid.
+        let edit = workspace_edit(vec![
+            ("A.kt", vec![insert(0, "x")]),
+            (
+                "B.kt",
+                vec![TextEdit {
+                    start_line: 1,
+                    start_col: 0,
+                    end_line: 0,
+                    end_col: 0,
+                    new_text: "y".to_string(),
+                }],
+            ),
+        ]);
+        let error = stage_workspace_edit(&edit, |_| Some("abc\ndef".to_string())).unwrap_err();
+        assert!(error.contains("B.kt"), "{error}");
+    }
+
+    #[test]
+    fn workspace_edit_refuses_unreadable_target() {
+        let edit = workspace_edit(vec![
+            ("A.kt", vec![insert(0, "x")]),
+            ("Gone.kt", vec![insert(0, "y")]),
+        ]);
+        let error = stage_workspace_edit(&edit, |path| {
+            (path == Path::new("A.kt")).then(|| "abc".to_string())
+        })
+        .unwrap_err();
+        assert!(error.contains("Gone.kt"), "{error}");
+        assert!(error.contains("cannot be read"), "{error}");
+    }
+
+    #[test]
+    fn workspace_edit_chains_repeated_paths() {
+        let replace = |new_text: &str| TextEdit {
+            start_line: 0,
+            start_col: 0,
+            end_line: 0,
+            end_col: 1,
+            new_text: new_text.to_string(),
+        };
+        let edit = workspace_edit(vec![
+            ("A.kt", vec![replace("b")]),
+            ("A.kt", vec![replace("c")]),
+        ]);
+        let staged = stage_workspace_edit(&edit, |_| Some("a".to_string())).unwrap();
+        assert_eq!(staged, vec![(PathBuf::from("A.kt"), "c".to_string())]);
     }
 
     #[test]
@@ -1451,6 +1796,52 @@ mod tests {
     }
 
     #[test]
+    fn capabilities_list_only_what_the_server_advertised() {
+        let initialized = json!({"capabilities": {
+            "textDocumentSync": {"change": 2},
+            "hoverProvider": true,
+            "definitionProvider": true,
+            "referencesProvider": false,
+            "completionProvider": {"triggerCharacters": ["."]},
+            "renameProvider": null,
+            "positionEncoding": "utf-16"
+        }});
+        let capabilities = ServerCapabilities::parse(&initialized);
+        assert_eq!(capabilities.sync_kind(), 2);
+        assert_eq!(
+            capabilities.labels().to_vec(),
+            vec![
+                "completion".to_string(),
+                "definition".to_string(),
+                "hover".to_string(),
+                "incremental sync".to_string()
+            ]
+        );
+        assert!(capabilities.supports("completion"));
+        assert!(!capabilities.supports("references"));
+        assert!(!capabilities.supports("rename"));
+        assert_eq!(
+            capabilities.summary(),
+            "completion, definition, hover, incremental sync"
+        );
+
+        // Nothing advertised: nothing promised.
+        let empty = ServerCapabilities::parse(&json!({"capabilities": {}}));
+        assert_eq!(empty.sync_kind(), 1);
+        assert!(empty.labels().is_empty());
+        assert_eq!(empty.summary(), "");
+    }
+
+    #[test]
+    fn capability_names_are_spaced_words() {
+        assert_eq!(spaced_words("hover"), "hover");
+        assert_eq!(spaced_words("rangeFormatting"), "range formatting");
+        assert_eq!(spaced_words("documentFormatting"), "document formatting");
+        assert_eq!(spaced_words("codeAction"), "code action");
+        assert_eq!(spaced_words("workspaceSymbol"), "workspace symbol");
+    }
+
+    #[test]
     fn document_symbols_parse_nested_and_flat() {
         let nested = json!([
             {"name": "Screen", "kind": 5, "selectionRange": {"start": {"line": 3, "character": 0}}, "range": {"start": {"line": 3, "character": 0}}, "children": [
@@ -1483,5 +1874,58 @@ mod tests {
         assert_eq!(infos[0].location.line, 2);
         assert!(infos[1].location.path.ends_with("b.kt"));
         assert!(parse_symbol_infos(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn local_inspections_become_editor_diagnostics() {
+        // Trailing whitespace after an emoji: the range is the line in UTF-16.
+        let text = "val x = \"😀\"  \n";
+        let diagnostics = local_diagnostics(text, "kt");
+        assert!(!diagnostics.is_empty());
+        let trailing = diagnostics
+            .iter()
+            .find(|diagnostic| {
+                diagnostic.source.as_deref() == Some("inspection:trailing-whitespace")
+            })
+            .expect("trailing whitespace finding");
+        assert_eq!(trailing.line, 0);
+        assert_eq!(trailing.start_col, 0);
+        // 13 characters, 14 UTF-16 units (the emoji takes two).
+        assert_eq!(trailing.end_col, 14);
+
+        // TODO is a hint on its own line.
+        let todo = local_diagnostics("// TODO: later\n", "kt");
+        assert!(todo
+            .iter()
+            .any(|diagnostic| diagnostic.severity == Severity::Hint));
+    }
+
+    #[test]
+    fn merged_diagnostics_keeps_both_sources_and_sorts() {
+        let server = vec![Diagnostic {
+            line: 1,
+            end_line: 2,
+            start_col: 4,
+            end_col: 8,
+            severity: Severity::Error,
+            message: "server".to_string(),
+            source: Some("lsp".to_string()),
+        }];
+        let local = vec![
+            Diagnostic {
+                line: 0,
+                end_line: 0,
+                start_col: 0,
+                end_col: 3,
+                severity: Severity::Hint,
+                message: "todo".to_string(),
+                source: Some("inspection:todo".to_string()),
+            },
+            server[0].clone(),
+        ];
+        let merged = merged_diagnostics(&server, &local);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].line, 0);
+        assert_eq!(merged[1], server[0]);
     }
 }

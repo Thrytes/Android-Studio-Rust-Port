@@ -41,6 +41,19 @@ pub fn bucket(density_dpi: u32) -> &'static str {
     }
 }
 
+/// Nominal dpi of a bucket name, the inverse of [`bucket`].
+pub fn dpi_of_bucket(name: &str) -> Option<u32> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "ldpi" => Some(120),
+        "mdpi" => Some(160),
+        "hdpi" => Some(240),
+        "xhdpi" => Some(320),
+        "xxhdpi" => Some(480),
+        "xxxhdpi" => Some(640),
+        _ => None,
+    }
+}
+
 /// Density scale factor: physical pixels per dp.
 pub fn scale(density_dpi: u32) -> f32 {
     density_dpi as f32 / BASELINE_DPI
@@ -64,6 +77,40 @@ pub fn parse_dimension(text: &str, density_dpi: u32) -> Option<f32> {
         return parse_number(number).map(|value| dp_to_px(value, density_dpi));
     }
     parse_number(text)
+}
+
+/// Density from user input: a bucket name (`xhdpi`) or a dpi number (`320`).
+pub fn parse_density(text: &str) -> Option<u32> {
+    let text = text.trim();
+    if let Ok(dpi) = text.parse::<u32>() {
+        return (dpi > 0).then_some(dpi);
+    }
+    dpi_of_bucket(text)
+}
+
+/// One-line conversion, e.g. `24dp at xhdpi = 48px`.
+///
+/// `text` is any dimension [`parse_dimension`] accepts and `density` any input
+/// [`parse_density`] accepts, so the preview can show an arbitrary value at an
+/// arbitrary density. `None` when either input is malformed.
+pub fn describe(text: &str, density: &str) -> Option<String> {
+    let dpi = parse_density(density)?;
+    let px = parse_dimension(text, dpi)?;
+    Some(format!(
+        "{text} at {} = {}px",
+        bucket(dpi),
+        format_number(px)
+    ))
+}
+
+/// Compact float text: two decimals at most, without a trailing `.0`.
+fn format_number(value: f32) -> String {
+    let rounded = (value * 100.0).round() / 100.0;
+    if rounded.fract() == 0.0 {
+        format!("{}", rounded as i64)
+    } else {
+        format!("{rounded}")
+    }
 }
 
 /// Parse a finite `f32`, rejecting empty strings and non-finite values.
@@ -150,5 +197,31 @@ mod tests {
         assert_eq!(parse_dimension("16dpfoo", 320), None);
         assert_eq!(parse_dimension("NaN", 320), None);
         assert_eq!(parse_dimension("inf", 320), None);
+    }
+
+    #[test]
+    fn density_input_accepts_buckets_and_numbers() {
+        assert_eq!(parse_density("xhdpi"), Some(320));
+        assert_eq!(parse_density(" XHDPI "), Some(320));
+        assert_eq!(parse_density("420"), Some(420));
+        assert_eq!(parse_density("0"), None);
+        assert_eq!(parse_density("huge"), None);
+        assert_eq!(dpi_of_bucket("mdpi"), Some(160));
+        assert_eq!(dpi_of_bucket("nope"), None);
+    }
+
+    #[test]
+    fn describes_the_acceptance_example() {
+        // 24dp at xhdpi (320 dpi, scale 2) is 48 physical pixels.
+        assert_eq!(
+            describe("24dp", "xhdpi"),
+            Some("24dp at xhdpi = 48px".to_string())
+        );
+        assert_eq!(
+            describe("48px", "xhdpi"),
+            Some("48px at xhdpi = 48px".to_string())
+        );
+        assert_eq!(describe("24dp", "nope"), None);
+        assert_eq!(describe("abc", "xhdpi"), None);
     }
 }

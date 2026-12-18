@@ -127,7 +127,12 @@ pub fn parse(path: &str, text: &str) -> Vec<Translation> {
 /// overrides an earlier partial one. Rows and locale columns are sorted.
 pub fn table(files: &[(String, &str)]) -> Vec<KeyRow> {
     let mut rows: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    for (path, text) in files {
+    // The plain `values` directory is the canonical default. Configuration
+    // variants such as `values-night` also belong to the default locale, so
+    // they are merged first and only fill what `values` does not declare.
+    let mut ordered: Vec<&(String, &str)> = files.iter().collect();
+    ordered.sort_by_key(|(path, _)| is_plain_values(path));
+    for (path, text) in ordered {
         for translation in parse(path, text) {
             rows.entry(translation.key)
                 .or_default()
@@ -154,6 +159,23 @@ pub fn locales(table: &[KeyRow]) -> Vec<String> {
     // The set is sorted and `""` is the smallest string, so the default
     // locale comes first without a special case.
     found.into_iter().collect()
+}
+
+/// Locale columns to show for a locale filter.
+///
+/// The default column (`""`) is always kept: a translation is only readable
+/// next to the string it translates. An empty filter shows every locale; a
+/// non-empty one keeps the locales whose code contains it, ignoring case,
+/// which mirrors the dialog's filter box. A filter that matches nothing
+/// still leaves the default column visible.
+pub fn visible_locales(table: &[KeyRow], filter: &str) -> Vec<String> {
+    let filter = filter.trim().to_lowercase();
+    locales(table)
+        .into_iter()
+        .filter(|locale| {
+            locale.is_empty() || filter.is_empty() || locale.to_lowercase().contains(&filter)
+        })
+        .collect()
 }
 
 /// Whether `row` has no value (or an empty one) for `locale`.
@@ -319,11 +341,55 @@ fn locale_of(path: &str) -> String {
         if rest.is_empty() {
             return String::new();
         }
-        if let Some(locale) = rest.strip_prefix('-') {
-            return locale.to_string();
+        if let Some(qualifiers) = rest.strip_prefix('-') {
+            return locale_qualifier(qualifiers);
         }
     }
     String::new()
+}
+
+/// Whether the nearest `values*` directory is the unqualified default one.
+fn is_plain_values(path: &str) -> bool {
+    path.split(|c| c == '/' || c == '\\')
+        .rev()
+        .find(|segment| segment.starts_with("values"))
+        .map_or(false, |segment| segment == "values")
+}
+
+/// The language/region part of a `values-*` qualifier list.
+///
+/// `night`, `v21`, `land` or `sw600dp` are configuration qualifiers of the
+/// same locale, not languages: only the leading locale qualifier counts.
+/// `de-rDE` keeps its region and `b+sr+Latn` keeps the BCP 47 form.
+fn locale_qualifier(qualifiers: &str) -> String {
+    let parts: Vec<&str> = qualifiers.split('-').collect();
+    let first = parts.first().copied().unwrap_or("");
+    if first.starts_with("b+") {
+        return first.to_string();
+    }
+    if !is_language(first) {
+        return String::new();
+    }
+    match parts.get(1) {
+        Some(region)
+            if region.len() == 3
+                && region.starts_with('r')
+                && region[1..].chars().all(|c| c.is_ascii_uppercase()) =>
+        {
+            format!("{first}-{region}")
+        }
+        _ => first.to_string(),
+    }
+}
+
+/// Whether a qualifier is a two- or three-letter language code.
+///
+/// `car` and `hdr` are UI-mode and colour-mode qualifiers that happen to be
+/// three letters; everything longer is a configuration qualifier.
+fn is_language(qualifier: &str) -> bool {
+    (2..=3).contains(&qualifier.len())
+        && qualifier.chars().all(|c| c.is_ascii_alphabetic())
+        && !matches!(qualifier, "car" | "hdr")
 }
 
 /// Strip XML comments but keep their line breaks, so line numbers still
@@ -664,5 +730,114 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].value, "Hello world");
         assert_eq!(parsed[0].line, 2);
+    }
+
+    #[test]
+    fn configuration_qualifiers_are_not_locales() {
+        assert_eq!(locale_of("res/values-night/strings.xml"), "");
+        assert_eq!(locale_of("res/values-v21/strings.xml"), "");
+        assert_eq!(locale_of("res/values-land/strings.xml"), "");
+        assert_eq!(locale_of("res/values-sw600dp/strings.xml"), "");
+        assert_eq!(locale_of("res/values-de-night/strings.xml"), "de");
+        assert_eq!(locale_of("res/values-fr-rCA-v21/strings.xml"), "fr-rCA");
+        assert_eq!(locale_of("res/values-b+sr+Latn/strings.xml"), "b+sr+Latn");
+    }
+
+    #[test]
+    fn configuration_variants_share_the_default_locale() {
+        let rows = table(&[
+            (
+                "res/values-night/strings.xml".to_string(),
+                "<string name=\"app_name\">Night</string>\n<string name=\"night_only\">N</string>",
+            ),
+            (
+                "res/values/strings.xml".to_string(),
+                "<string name=\"app_name\">Demo</string>",
+            ),
+        ]);
+        assert_eq!(locales(&rows), vec![""]);
+        // The plain values directory is canonical, whatever order it arrives.
+        let app_name = rows.iter().find(|row| row.key == "app_name").unwrap();
+        assert_eq!(app_name.values, vec![(String::new(), "Demo".to_string())]);
+        // A key declared only in a configuration variant is still default.
+        let night_only = rows.iter().find(|row| row.key == "night_only").unwrap();
+        assert_eq!(night_only.values, vec![(String::new(), "N".to_string())]);
+    }
+
+    #[test]
+    fn identifies_each_untranslated_key_for_a_locale() {
+        let files = [
+            (
+                "res/values/strings.xml".to_string(),
+                "<resources>\n    <string name=\"app_name\">Demo</string>\n    <string name=\"greeting\">Hello</string>\n    <string name=\"farewell\">Bye</string>\n</resources>",
+            ),
+            (
+                "res/values-de/strings.xml".to_string(),
+                "<resources>\n    <string name=\"greeting\">Hallo</string>\n</resources>",
+            ),
+            (
+                "res/values-night/strings.xml".to_string(),
+                "<resources>\n    <string name=\"app_name\">Demo Night</string>\n</resources>",
+            ),
+        ];
+        let rows = table(&files);
+        assert_eq!(locales(&rows), vec!["", "de"]);
+        assert_eq!(missing(&rows, "de"), vec!["app_name", "farewell"]);
+        let identified: Vec<String> = filter_missing(&rows, "de")
+            .iter()
+            .map(|row| row.key.clone())
+            .collect();
+        assert_eq!(identified, vec!["app_name", "farewell"]);
+        // Each identified row carries the values it does have, so the dialog
+        // can show the key together with its known translations.
+        assert_eq!(
+            filter_missing(&rows, "de")[0].values,
+            vec![(String::new(), "Demo".to_string())]
+        );
+        assert_eq!(
+            missing_summary(&rows),
+            vec![("de".to_string(), 2), (String::new(), 0)]
+        );
+    }
+
+    #[test]
+    fn visible_locales_keeps_the_default_column_next_to_the_filtered_language() {
+        let rows = table(&[
+            (
+                "res/values/strings.xml".to_string(),
+                "<string name=\"a\">A</string>",
+            ),
+            (
+                "res/values-de/strings.xml".to_string(),
+                "<string name=\"a\">A DE</string>",
+            ),
+            (
+                "res/values-fr/strings.xml".to_string(),
+                "<string name=\"a\">A FR</string>",
+            ),
+        ]);
+        assert_eq!(visible_locales(&rows, "de"), vec!["", "de"]);
+        // The filter is case-insensitive and matches substrings.
+        assert_eq!(visible_locales(&rows, "DE"), vec!["", "de"]);
+        assert_eq!(visible_locales(&rows, "fr"), vec!["", "fr"]);
+        // No filter shows every column; no match still shows the default.
+        assert_eq!(visible_locales(&rows, ""), vec!["", "de", "fr"]);
+        assert_eq!(visible_locales(&rows, "ja"), vec![""]);
+        assert!(visible_locales(&[], "de").is_empty());
+    }
+
+    #[test]
+    fn visible_locales_matches_a_regional_code() {
+        let rows = table(&[
+            (
+                "res/values/strings.xml".to_string(),
+                "<string name=\"a\">A</string>",
+            ),
+            (
+                "res/values-de-rDE/strings.xml".to_string(),
+                "<string name=\"a\">A DE</string>",
+            ),
+        ]);
+        assert_eq!(visible_locales(&rows, "de"), vec!["", "de-rDE"]);
     }
 }
