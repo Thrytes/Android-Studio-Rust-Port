@@ -955,6 +955,26 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.apk_analyzer_open = false;
         studio.wireless_open = false;
         studio.avd_wizard_open = false;
+        // RS-779: dismissing a popup returns focus to the editor with the
+        // selection it had, so typing resumes exactly where it left off.
+        let selection = studio
+            .doc()
+            .map(|doc| (doc.path.clone(), doc.caret, doc.anchor));
+        if let Some((path, primary, secondary)) = selection {
+            let id = egui::Id::unique(("code-editor", &path));
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            let mut state =
+                egui::text_edit::TextEditState::load(&ctx, id).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange {
+                primary: egui::text::CCursor::new(primary),
+                secondary: egui::text::CCursor::new(secondary),
+                h_pos: None,
+            }));
+            state.store(&ctx, id);
+            if let Some(doc) = studio.doc_mut() {
+                doc.set_caret(primary, secondary);
+            }
+        }
     }
 }
 

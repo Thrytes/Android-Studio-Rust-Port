@@ -2258,3 +2258,51 @@ fn audited_form_inputs_expose_accessible_names() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn escape_returns_focus_to_the_editor_selection() {
+    let source = "val alpha = 1\nval beta = 2\n";
+    let root = project_with("focus-restore", &[("src/Main.kt", source)]);
+    let file = root.join("src/Main.kt");
+    let mut h = harness(&root);
+    h.run();
+    h.state_mut().studio.request_file(&file);
+    h.run();
+
+    // Select `alpha` in the editor.
+    let text = h.state().studio.doc().unwrap().text.clone();
+    let start = text.find("alpha").unwrap();
+    let end = start + "alpha".len();
+    h.state_mut().studio.restore_editor = Some((file, end, start));
+    h.run();
+    {
+        let doc = h.state().studio.doc().unwrap();
+        assert_eq!((doc.caret, doc.anchor), (end, start), "selection not set");
+    }
+
+    // A popup takes focus; Escape dismisses it.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run();
+    assert!(h.state().studio.find.open, "find did not open");
+    {
+        let doc = h.state().studio.doc().unwrap();
+        assert_eq!((doc.caret, doc.anchor), (end, start), "selection lost on popup open");
+    }
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.find.open, "Escape did not close find");
+    {
+        let doc = h.state().studio.doc().unwrap();
+        assert_eq!((doc.caret, doc.anchor), (end, start), "selection lost on dismiss");
+    }
+
+    // Focus is back on the editor, so typing replaces the selection.
+    let editor = h.get_by_role(egui::accesskit::Role::MultilineTextInput);
+    assert!(editor.is_focused(), "Escape did not restore editor focus");
+    editor.type_text("gamma");
+    h.run();
+    let text = h.state().studio.doc().unwrap().text.clone();
+    assert!(text.contains("val gamma = 1"), "{text}");
+
+    let _ = fs::remove_dir_all(&root);
+}
