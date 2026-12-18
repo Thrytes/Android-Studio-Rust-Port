@@ -2442,6 +2442,9 @@ pub struct Studio {
     pub avd_wizard_ram: u32,
     pub avd_wizard_cores: u32,
     pub avd_wizard_images: Vec<crate::avd::SystemImage>,
+    /// API/ABI filters for the system-image list (`host` is accepted).
+    pub avd_wizard_api: String,
+    pub avd_wizard_abi: String,
     pub avd_wizard_image: usize,
     pub avd_wizard_profiles: Vec<crate::avd::HardwareProfile>,
     pub avd_wizard_profile: usize,
@@ -2901,6 +2904,8 @@ impl Studio {
             avd_wizard_ram: 1024,
             avd_wizard_cores: 2,
             avd_wizard_images: Vec::new(),
+            avd_wizard_api: String::new(),
+            avd_wizard_abi: String::new(),
             avd_wizard_image: 0,
             avd_wizard_profiles: Vec::new(),
             avd_wizard_profile: 0,
@@ -9932,7 +9937,33 @@ impl Studio {
 
     /// Parse the pasted sdkmanager system-image listing.
     pub fn load_system_images(&mut self) {
+        // The pasted listing still feeds the existing display field.
         self.system_images = crate::imagefilter::parse_sdkmanager(&self.image_listing);
+        let scanned = self
+            .sdk_location
+            .as_ref()
+            .map(|sdk| crate::avd::system_images(&sdk.root))
+            .unwrap_or_default();
+        self.avd_wizard_images =
+            crate::avd::filter_images(&scanned, &self.avd_wizard_api, &self.avd_wizard_abi)
+                .into_iter()
+                .cloned()
+                .collect();
+        self.avd_wizard_image = 0;
+        if self.avd_wizard_images.is_empty() {
+            self.banner = Some(Banner::Error(format!(
+                "No system image matches API {:?} ABI {:?}.",
+                self.avd_wizard_api.trim(),
+                self.avd_wizard_abi.trim()
+            )));
+        } else {
+            self.banner = Some(Banner::Info(format!(
+                "{} system image(s) for API {:?} ABI {:?}.",
+                self.avd_wizard_images.len(),
+                self.avd_wizard_api.trim(),
+                self.avd_wizard_abi.trim()
+            )));
+        }
     }
 
     /// Cycle the emulator orientation control.
@@ -12889,16 +12920,28 @@ impl Studio {
         let name = self.avd_wizard_name.trim().to_string();
         crate::avd::validate_name(&name)?;
         crate::avd::validate_ram(self.avd_wizard_ram)?;
-        let image = self
-            .avd_wizard_images
-            .get(self.avd_wizard_image)
-            .cloned()
-            .ok_or_else(|| "Choose a system image.".to_string())?;
         let profile = self
             .avd_wizard_profiles
             .get(self.avd_wizard_profile)
             .cloned()
             .ok_or_else(|| "Choose a hardware profile.".to_string())?;
+        // API/ABI filter the scanned images and pick the matching one.
+        let new = crate::avd::create_config(
+            &name,
+            &self.avd_wizard_images,
+            &self.avd_wizard_api,
+            &self.avd_wizard_abi,
+            self.avd_wizard_ram,
+            self.avd_wizard_cores,
+            &profile,
+        )?;
+        if let Some(index) = self
+            .avd_wizard_images
+            .iter()
+            .position(|image| image == &new.image)
+        {
+            self.avd_wizard_image = index;
+        }
         let avd_dir = self.avd_home.join(format!("{name}.avd"));
         let ini_path = self.avd_home.join(format!("{name}.ini"));
         if avd_dir.exists() || ini_path.exists() {
@@ -12906,21 +12949,18 @@ impl Studio {
         }
         fs::create_dir_all(&avd_dir)
             .map_err(|e| format!("Could not create {}: {e}", avd_dir.display()))?;
-        let config = crate::avd::config_ini(
-            &name,
-            &image,
-            self.avd_wizard_ram,
-            self.avd_wizard_cores,
-            &profile,
-        );
-        fs::write(avd_dir.join("config.ini"), config)
+        fs::write(avd_dir.join("config.ini"), &new.config)
             .map_err(|e| format!("Could not write config.ini: {e}"))?;
         let ini = format!(
             "avd.ini.encoding=UTF-8\npath={}\npath.rel=avd\\{name}.avd\ntarget={}\n",
             avd_dir.display(),
-            image.api
+            new.image.api
         );
         fs::write(&ini_path, ini).map_err(|e| format!("Could not write {name}.ini: {e}"))?;
+        self.banner = Some(Banner::Info(format!(
+            "Created {name} with {} ({}, {}).",
+            new.image.api, new.image.variant, new.image.abi
+        )));
         self.avd_wizard_open = false;
         // Only re-read devices when an SDK session already exists; a headless
         // test never touches the real one.
@@ -18632,6 +18672,68 @@ fun Home() {
             Some(Banner::Error(message)) => assert!(message.contains("hinge"), "{message}"),
             other => panic!("expected error banner, got {other:?}"),
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn avd_create_uses_the_api_abi_filtered_image() {
+        let root = scratch("avd-create-filtered");
+        let sdk_root = root.join("sdk");
+        fs::create_dir_all(sdk_root.join("platform-tools")).unwrap();
+        fs::create_dir_all(sdk_root.join("system-images/android-34/google_apis/x86_64")).unwrap();
+        fs::create_dir_all(sdk_root.join("system-images/android-34/google_apis/arm64-v8a"))
+            .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.avd_home = root.join("avd");
+        fs::create_dir_all(&studio.avd_home).unwrap();
+        studio.sdk_location = Some(crate::sdk::discover(Some(&sdk_root)).unwrap());
+        studio.avd_wizard_profiles =
+            crate::avd::parse_hardware_profiles(DEFAULT_HARDWARE_PROFILES);
+        studio.avd_wizard_name = "Filtered_AVD".to_string();
+        studio.avd_wizard_ram = 2048;
+        studio.avd_wizard_cores = 2;
+        studio.avd_wizard_api = "34".to_string();
+        studio.avd_wizard_abi = "arm64-v8a".to_string();
+
+        studio.load_system_images();
+        assert_eq!(studio.avd_wizard_images.len(), 1);
+        assert_eq!(studio.avd_wizard_images[0].abi, "arm64-v8a");
+
+        // Do not trigger a real Device Manager refresh in this headless test.
+        studio.sdk_location = None;
+        studio.create_avd().unwrap();
+        let config = fs::read_to_string(studio.avd_home.join("Filtered_AVD.avd/config.ini"))
+            .unwrap();
+        assert!(config.contains("abi.type=arm64-v8a"), "{config}");
+        assert!(config.contains("hw.ramSize=2048"), "{config}");
+        assert!(config.contains("hw.cpu.ncore=2"), "{config}");
+        assert!(
+            config.contains("arm64-v8a"),
+            "image path must name the chosen ABI: {config}"
+        );
+        match &studio.banner {
+            Some(Banner::Info(message)) => {
+                assert!(message.contains("android-34"), "{message}");
+                assert!(message.contains("arm64-v8a"), "{message}");
+            }
+            other => panic!("expected info banner, got {other:?}"),
+        }
+
+        // A filter with no image is an error that writes nothing.
+        studio.sdk_location = Some(crate::sdk::discover(Some(&sdk_root)).unwrap());
+        studio.avd_wizard_api = "99".to_string();
+        studio.avd_wizard_abi.clear();
+        studio.load_system_images();
+        assert!(studio.avd_wizard_images.is_empty());
+        assert!(matches!(studio.banner, Some(Banner::Error(_))));
+        studio.sdk_location = None;
+        studio.avd_wizard_name = "Other_AVD".to_string();
+        let before = fs::read_dir(&studio.avd_home).unwrap().count();
+        let error = studio.create_avd().unwrap_err();
+        assert!(error.contains("no system image"), "{error}");
+        assert_eq!(fs::read_dir(&studio.avd_home).unwrap().count(), before);
 
         let _ = fs::remove_dir_all(&root);
     }

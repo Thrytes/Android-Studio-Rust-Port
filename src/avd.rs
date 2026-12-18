@@ -10,6 +10,10 @@
 //! Parsing is deliberately tolerant: AVD files are user-editable and SDK
 //! directories may be missing, so malformed lines and absent paths are skipped
 //! instead of failing the whole scan. Nothing in this module panics.
+//!
+//! The scanned images can be narrowed for the creation flow with
+//! [`filter_images`]: API levels accept `34`, `android-34` or `API 34`, and the
+//! ABI accepts an exact image ABI or `host` for the machine running the IDE.
 
 use std::collections::HashMap;
 use std::fs;
@@ -112,6 +116,94 @@ pub fn system_images(sdk: &Path) -> Vec<SystemImage> {
         (&left.api, &left.variant, &left.abi).cmp(&(&right.api, &right.variant, &right.abi))
     });
     images
+}
+
+/// ABI of the host in Android system-image spelling.
+///
+/// `host` in a filter resolves to this so the creation flow can preselect an
+/// image that runs natively. Unknown architectures are returned unchanged.
+pub fn host_abi_for(arch: &str) -> String {
+    match arch {
+        "x86_64" => "x86_64".to_string(),
+        "x86" => "x86".to_string(),
+        "aarch64" => "arm64-v8a".to_string(),
+        "arm" => "armeabi-v7a".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// [`host_abi_for`] for the machine this process runs on.
+pub fn host_abi() -> String {
+    host_abi_for(std::env::consts::ARCH)
+}
+
+/// Distinct API levels in `images`, sorted.
+pub fn api_levels(images: &[SystemImage]) -> Vec<String> {
+    let mut levels: Vec<String> = images.iter().map(|image| image.api.clone()).collect();
+    levels.sort();
+    levels.dedup();
+    levels
+}
+
+/// Distinct ABIs available for `api`, sorted.
+///
+/// An empty `api` lists every ABI; the API matching is the same as
+/// [`filter_images`].
+pub fn abis(images: &[SystemImage], api: &str) -> Vec<String> {
+    let mut found: Vec<String> = images
+        .iter()
+        .filter(|image| api_matches(&image.api, api))
+        .map(|image| image.abi.clone())
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Images matching an API level and ABI, in the input order.
+///
+/// Empty filters match everything. `api` accepts `34`, `android-34` or
+/// `API 34`; `abi` is case-insensitive and `host` resolves to [`host_abi`].
+pub fn filter_images<'a>(images: &'a [SystemImage], api: &str, abi: &str) -> Vec<&'a SystemImage> {
+    let abi = if abi.trim().eq_ignore_ascii_case("host") {
+        host_abi()
+    } else {
+        abi.trim().to_string()
+    };
+    images
+        .iter()
+        .filter(|image| api_matches(&image.api, api) && abi_matches(&image.abi, &abi))
+        .collect()
+}
+
+/// First image matching the filters, or `None`.
+pub fn select_image<'a>(
+    images: &'a [SystemImage],
+    api: &str,
+    abi: &str,
+) -> Option<&'a SystemImage> {
+    filter_images(images, api, abi).into_iter().next()
+}
+
+/// Compare an image's API directory (`android-34`) with a user filter.
+fn api_matches(image_api: &str, wanted: &str) -> bool {
+    wanted.trim().is_empty() || api_level(image_api) == api_level(wanted)
+}
+
+/// Normalize `android-34`, `API 34` and `34` to the same token.
+fn api_level(value: &str) -> String {
+    let value = value.trim().to_ascii_lowercase();
+    let value = value.strip_prefix("android-").unwrap_or(&value);
+    value
+        .strip_prefix("api")
+        .unwrap_or(value)
+        .trim()
+        .to_string()
+}
+
+/// Case-insensitive ABI match; an empty filter matches every ABI.
+fn abi_matches(image_abi: &str, wanted: &str) -> bool {
+    wanted.is_empty() || image_abi.eq_ignore_ascii_case(wanted)
 }
 
 /// Sorted child directories; a missing or unreadable directory is empty.
@@ -440,6 +532,40 @@ pub fn config_ini(
     text
 }
 
+/// A validated new AVD: the chosen system image and its generated config.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAvd {
+    pub image: SystemImage,
+    pub config: String,
+}
+
+/// Choose an image by API/ABI and render a new AVD's config.
+///
+/// The creation flow in one call: validate the AVD name and RAM, filter the
+/// available images (the ABI may be `host`), and generate `config.ini` for the
+/// first match. The error names which input failed.
+pub fn create_config(
+    name: &str,
+    images: &[SystemImage],
+    api: &str,
+    abi: &str,
+    ram_mb: u32,
+    cores: u32,
+    profile: &HardwareProfile,
+) -> Result<NewAvd, String> {
+    validate_name(name)?;
+    validate_ram(ram_mb)?;
+    let image = select_image(images, api, abi).cloned().ok_or_else(|| {
+        format!(
+            "no system image matches API {:?} ABI {:?}",
+            api.trim(),
+            abi.trim()
+        )
+    })?;
+    let config = config_ini(name, &image, ram_mb, cores, profile);
+    Ok(NewAvd { image, config })
+}
+
 fn push_entry(text: &mut String, key: &str, value: &str) {
     text.push_str(key);
     text.push('=');
@@ -732,5 +858,124 @@ mod tests {
         assert_eq!(cpu_arch("armeabi-v7a"), "arm");
         assert_eq!(cpu_arch("x86"), "x86");
         assert_eq!(cpu_arch("riscv64"), "riscv64");
+    }
+
+    fn system_image(api: &str, variant: &str, abi: &str) -> SystemImage {
+        SystemImage {
+            api: api.to_string(),
+            variant: variant.to_string(),
+            abi: abi.to_string(),
+            path: PathBuf::from(format!("system-images/{api}/{variant}/{abi}")),
+        }
+    }
+
+    fn sample_images() -> Vec<SystemImage> {
+        vec![
+            system_image("android-33", "google_apis", "x86_64"),
+            system_image("android-34", "google_apis", "arm64-v8a"),
+            system_image("android-34", "google_apis", "x86_64"),
+            system_image("android-35", "google_apis_playstore", "x86_64"),
+        ]
+    }
+
+    #[test]
+    fn filter_images_matches_api_and_abi() {
+        let images = sample_images();
+        let paths = |found: Vec<&SystemImage>| -> Vec<String> {
+            found
+                .iter()
+                .map(|image| image.path.to_string_lossy().into_owned())
+                .collect()
+        };
+
+        assert_eq!(
+            paths(filter_images(&images, "34", "x86_64")),
+            vec!["system-images/android-34/google_apis/x86_64"]
+        );
+        // API spellings are equivalent.
+        assert_eq!(
+            filter_images(&images, "android-34", "x86_64"),
+            filter_images(&images, "API 34", "x86_64")
+        );
+        // One empty filter keeps the other.
+        assert_eq!(filter_images(&images, "34", "").len(), 2);
+        assert_eq!(filter_images(&images, "", "x86_64").len(), 3);
+        assert_eq!(filter_images(&images, "", "").len(), images.len());
+        // ABI match is case-insensitive.
+        assert_eq!(filter_images(&images, "34", "ARM64-V8A").len(), 1);
+    }
+
+    #[test]
+    fn host_abi_maps_common_architectures() {
+        assert_eq!(host_abi_for("x86_64"), "x86_64");
+        assert_eq!(host_abi_for("x86"), "x86");
+        assert_eq!(host_abi_for("aarch64"), "arm64-v8a");
+        assert_eq!(host_abi_for("arm"), "armeabi-v7a");
+        assert_eq!(host_abi_for("riscv64"), "riscv64");
+    }
+
+    #[test]
+    fn host_alias_selects_the_host_abi() {
+        let images = sample_images();
+        let host = host_abi();
+        assert_eq!(
+            filter_images(&images, "34", "host"),
+            filter_images(&images, "34", &host)
+        );
+    }
+
+    #[test]
+    fn api_and_abi_lists_are_sorted_and_unique() {
+        let images = sample_images();
+        assert_eq!(
+            api_levels(&images),
+            vec!["android-33", "android-34", "android-35"]
+        );
+        assert_eq!(abis(&images, "34"), vec!["arm64-v8a", "x86_64"]);
+        assert_eq!(abis(&images, ""), vec!["arm64-v8a", "x86_64"]);
+        assert!(abis(&images, "android-99").is_empty());
+    }
+
+    #[test]
+    fn select_image_returns_the_first_match() {
+        let images = sample_images();
+        assert_eq!(
+            select_image(&images, "34", "x86_64").map(|image| image.abi.as_str()),
+            Some("x86_64")
+        );
+        assert!(select_image(&images, "99", "").is_none());
+    }
+
+    #[test]
+    fn create_config_selects_by_api_and_abi() {
+        let images = sample_images();
+        let profile = HardwareProfile {
+            id: "pixel_7".to_string(),
+            name: "Pixel 7".to_string(),
+            width: 1080,
+            height: 2400,
+            density: 420,
+        };
+
+        let created =
+            create_config("Pixel_7_API_34", &images, "34", "x86_64", 2048, 4, &profile).unwrap();
+        assert_eq!(created.image.api, "android-34");
+        assert_eq!(created.image.abi, "x86_64");
+        let parsed = parse_ini(&created.config);
+        assert_eq!(parsed.get("abi.type").map(String::as_str), Some("x86_64"));
+        assert_eq!(parsed.get("hw.ramSize").map(String::as_str), Some("2048"));
+
+        // The host alias selects a natively runnable image when one exists.
+        assert!(create_config("Host", &images, "34", "host", 2048, 2, &profile).is_ok());
+
+        // Nothing matches: the error names both filters.
+        let error =
+            create_config("Missing", &images, "99", "x86_64", 2048, 2, &profile).unwrap_err();
+        assert!(error.contains("99"), "{error}");
+        assert!(error.contains("x86_64"), "{error}");
+
+        // Name and RAM are checked before the image.
+        assert!(create_config("a/b", &images, "34", "x86_64", 2048, 2, &profile).is_err());
+        assert!(create_config("Ok", &images, "34", "x86_64", 100, 2, &profile).is_err());
     }
 }
