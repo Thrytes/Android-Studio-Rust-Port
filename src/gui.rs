@@ -5280,6 +5280,29 @@ fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Whether snapshot actions have an emulator target.
+fn snapshot_target_ready(
+    serial: Option<&str>,
+    device_infos: &[crate::devices::DeviceInfo],
+) -> bool {
+    let Some(serial) = serial else {
+        return false;
+    };
+    serial.starts_with("emulator-")
+        || device_infos.iter().any(|info| {
+            info.serial == serial && info.kind == crate::devices::DeviceKind::Emulator
+        })
+}
+
+/// Result line colour: green for OK, red for a KO reason.
+fn snapshot_result_color(success: bool) -> Color32 {
+    if success {
+        RUN_GREEN
+    } else {
+        ERROR
+    }
+}
+
 /// Session line for the remote device section.
 fn remote_session_text(signed_in: bool, devices: usize) -> String {
     let state = if signed_in {
@@ -5301,6 +5324,8 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut release: Option<usize> = None;
     let mut sign_in = false;
     let mut sign_out = false;
+    let mut snapshot_save = false;
+    let mut snapshot_restore = false;
     let mut load_snapshots = false;
     let mut load_route = false;
     let mut next_posture = false;
@@ -5371,6 +5396,38 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .show(ui, |ui| {
                         field_row(ui, "AVD", &mut studio.snapshot_avd, "Pixel_10a");
                         field_row(ui, "Snapshot", &mut studio.snapshot_name, "quickboot");
+                        let target_ready = snapshot_target_ready(
+                            studio.selected_device.as_deref(),
+                            &studio.device_infos,
+                        );
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(target_ready, egui::Button::new("Save"))
+                                .clicked()
+                            {
+                                snapshot_save = true;
+                            }
+                            if ui
+                                .add_enabled(target_ready, egui::Button::new("Restore"))
+                                .clicked()
+                            {
+                                snapshot_restore = true;
+                            }
+                        });
+                        if !target_ready {
+                            ui.label(
+                                RichText::new("Select an emulator to save or restore snapshots.")
+                                    .size(9.5)
+                                    .color(MUTED),
+                            );
+                        }
+                        if let Some(result) = &studio.snapshot_result {
+                            ui.label(
+                                RichText::new(&result.message)
+                                    .size(10.5)
+                                    .color(snapshot_result_color(result.success)),
+                            );
+                        }
                         ui.label(
                             RichText::new("Paste `adb -s <serial> emu avd snapshot list` output:")
                                 .size(10.0)
@@ -5911,6 +5968,20 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         let command = studio.release_remote_device(index);
         if !command.is_empty() {
             copy = Some(command);
+        }
+    }
+    if snapshot_save {
+        if let Err(message) =
+            studio.run_snapshot_action(crate::emulatorsnapshot::SnapshotAction::Save)
+        {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if snapshot_restore {
+        if let Err(message) =
+            studio.run_snapshot_action(crate::emulatorsnapshot::SnapshotAction::Restore)
+        {
+            studio.banner = Some(Banner::Error(message));
         }
     }
     if load_snapshots {
@@ -12736,5 +12807,38 @@ mod tests {
             remote_session_text(true, 2),
             "Signed in · 2 device(s) reserved"
         );
+    }
+
+    #[test]
+    fn snapshot_result_color_and_target_readiness() {
+        assert_eq!(snapshot_result_color(true), RUN_GREEN);
+        assert_eq!(snapshot_result_color(false), ERROR);
+
+        assert!(!snapshot_target_ready(None, &[]));
+        assert!(!snapshot_target_ready(Some("R5CT1234"), &[]));
+        // Emulator serials are recognized without a device list.
+        assert!(snapshot_target_ready(Some("emulator-5554"), &[]));
+
+        let physical = crate::devices::DeviceInfo {
+            serial: "R5CT1234".to_string(),
+            kind: crate::devices::DeviceKind::Physical,
+            state: crate::devices::DeviceState::Online,
+            model: "Pixel".to_string(),
+            android_version: "14".to_string(),
+            api_level: Some(34),
+            avd: None,
+        };
+        assert!(!snapshot_target_ready(
+            Some("R5CT1234"),
+            std::slice::from_ref(&physical)
+        ));
+        let emulator = crate::devices::DeviceInfo {
+            kind: crate::devices::DeviceKind::Emulator,
+            ..physical
+        };
+        assert!(snapshot_target_ready(
+            Some("R5CT1234"),
+            std::slice::from_ref(&emulator)
+        ));
     }
 }
