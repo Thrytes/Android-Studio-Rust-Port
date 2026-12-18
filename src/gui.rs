@@ -43,6 +43,37 @@ pub fn apply_theme(ctx: &egui::Context) {
     apply_theme_mode(ctx, false);
 }
 
+/// Apply the high-contrast palette: colors collapse, shape cues remain.
+pub fn apply_high_contrast(ctx: &egui::Context) {
+    let palette = crate::highcontrast::parse("");
+    let rgb = |(r, g, b): (u8, u8, u8)| Color32::from_rgb(r, g, b);
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = rgb(palette.background);
+    visuals.window_fill = rgb(palette.background);
+    visuals.extreme_bg_color = rgb(palette.background);
+    visuals.faint_bg_color = Color32::from_gray(24);
+    visuals.override_text_color = Some(rgb(palette.foreground));
+    visuals.selection.bg_fill = rgb(palette.accent);
+    visuals.selection.stroke = Stroke::new(2.0, rgb(palette.foreground));
+    visuals.window_stroke = Stroke::new(2.0, rgb(palette.foreground));
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, rgb(palette.foreground));
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, rgb(palette.foreground));
+    visuals.widgets.hovered.bg_stroke = Stroke::new(2.0, rgb(palette.accent));
+    visuals.widgets.active.bg_stroke = Stroke::new(2.0, rgb(palette.accent));
+    ctx.set_visuals(visuals);
+}
+
+/// Lines describing the high-contrast palette and its shape cues.
+fn high_contrast_cues() -> Vec<String> {
+    let palette = crate::highcontrast::parse("");
+    let mut lines = vec![crate::highcontrast::summary(&palette)];
+    for kind in ["selection", "focus", "error"] {
+        let (_, cue) = crate::highcontrast::element(kind, &palette);
+        lines.push(format!("{kind}: {cue}"));
+    }
+    lines
+}
+
 /// Apply the editor theme: `light` switches to egui's light visuals.
 pub fn apply_theme_mode(ctx: &egui::Context, light: bool) {
     let mut visuals = if light {
@@ -9754,6 +9785,31 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new("Ensure final newline on save").size(11.5),
                 );
             }
+            if matches("High contrast") {
+                let contrast_id = ui.make_persistent_id("high-contrast");
+                let mut high_contrast: bool =
+                    ui.ctx().data(|data| data.get_temp(contrast_id)).unwrap_or(false);
+                if ui
+                    .checkbox(
+                        &mut high_contrast,
+                        RichText::new("High contrast (shape cues)").size(11.5),
+                    )
+                    .changed()
+                {
+                    if high_contrast {
+                        apply_high_contrast(ui.ctx());
+                    } else {
+                        apply_theme_mode(ui.ctx(), studio.editor_light_theme);
+                    }
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(contrast_id, high_contrast));
+                }
+                if high_contrast {
+                    for line in high_contrast_cues() {
+                        ui.label(RichText::new(line).size(9.5).color(MUTED));
+                    }
+                }
+            }
             ui.ctx().data_mut(|data| {
                 data.insert_temp(search_id, search.clone());
                 data.insert_temp(seen_id, search);
@@ -15083,5 +15139,20 @@ mod tests {
         assert!(settings_match("FONT", "Font size"));
         assert!(settings_match("zoom", "Interface zoom"));
         assert!(!settings_match("keymap", "Font size"));
+    }
+
+    #[test]
+    fn high_contrast_cues_name_shape_states() {
+        let lines = high_contrast_cues();
+        assert!(lines[0].starts_with("contrast 21.00"), "{lines:?}");
+        assert!(lines.iter().any(|line| line == "selection: border 2px"));
+        assert!(lines.iter().any(|line| line == "focus: focus ring 2px"));
+        assert!(lines
+            .iter()
+            .any(|line| line.contains("error underline + icon")));
+        for line in &lines[1..] {
+            let cue = line.split_once(": ").map(|(_, cue)| cue).unwrap_or(line);
+            assert!(crate::highcontrast::not_by_hue(cue), "{line}");
+        }
     }
 }
