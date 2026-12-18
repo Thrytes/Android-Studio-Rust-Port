@@ -5280,6 +5280,16 @@ fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Session line for the remote device section.
+fn remote_session_text(signed_in: bool, devices: usize) -> String {
+    let state = if signed_in {
+        "Signed in"
+    } else {
+        "Not signed in"
+    };
+    format!("{state} · {devices} device(s) reserved")
+}
+
 /// Device Tools: remote devices, snapshots, location routes, foldable
 /// postures and system-image filtering in one window.
 fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -5289,6 +5299,8 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut close = false;
     let mut reserve = false;
     let mut release: Option<usize> = None;
+    let mut sign_in = false;
+    let mut sign_out = false;
     let mut load_snapshots = false;
     let mut load_route = false;
     let mut next_posture = false;
@@ -5313,7 +5325,31 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         field_row(ui, "Provider", &mut studio.remote_provider, "firebase");
                         field_row(ui, "Model", &mut studio.remote_model, "Pixel 7");
                         field_row(ui, "Ticket", &mut studio.remote_ticket, "account ticket");
-                        if ui.button("Reserve").clicked() {
+                        ui.horizontal(|ui| {
+                            let signed_in = studio.remote_session.signed_in();
+                            ui.label(
+                                RichText::new(remote_session_text(
+                                    signed_in,
+                                    studio.remote_devices.len(),
+                                ))
+                                .size(10.5)
+                                .color(if signed_in { RUN_GREEN } else { MUTED }),
+                            );
+                            if ui.button("Sign in").clicked() {
+                                sign_in = true;
+                            }
+                            if ui.button("Sign out").clicked() {
+                                sign_out = true;
+                            }
+                        });
+                        if ui
+                            .add_enabled(
+                                !studio.remote_ticket.trim().is_empty(),
+                                egui::Button::new("Reserve"),
+                            )
+                            .on_hover_text("Reserve a device; a ticket signs in first")
+                            .clicked()
+                        {
                             reserve = true;
                         }
                         for (index, device) in studio.remote_devices.iter().enumerate() {
@@ -5840,6 +5876,32 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 close = true;
             }
         });
+    if sign_in {
+        match studio.sign_in_remote_device() {
+            Ok(()) => {
+                studio.banner = Some(Banner::Info(
+                    "Signed in to the remote device provider.".to_string(),
+                ));
+            }
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
+    if sign_out {
+        let released = studio.sign_out_remote_device();
+        let message = if released.is_empty() {
+            "Signed out; no remote devices were held.".to_string()
+        } else {
+            format!(
+                "Signed out; released {}.",
+                released
+                    .iter()
+                    .map(crate::remotedevice::display)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        studio.banner = Some(Banner::Info(message));
+    }
     if reserve {
         if let Err(message) = studio.reserve_remote_device() {
             studio.banner = Some(Banner::Error(message));
@@ -12662,5 +12724,17 @@ mod tests {
         };
         assert_eq!(skip_ratio_text(&unseen), "-");
         assert_eq!(skip_badge(&unseen), None);
+    }
+
+    #[test]
+    fn remote_session_text_names_state_and_reserved_devices() {
+        assert_eq!(
+            remote_session_text(false, 0),
+            "Not signed in · 0 device(s) reserved"
+        );
+        assert_eq!(
+            remote_session_text(true, 2),
+            "Signed in · 2 device(s) reserved"
+        );
     }
 }
