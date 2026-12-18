@@ -9858,9 +9858,76 @@ impl Studio {
         self.location_route_points = points;
     }
 
-    /// Cycle the selected foldable posture.
+    /// Cycle the selected foldable posture, keeping it only if the guest agrees.
+    ///
+    /// Sends the hinge command, then reads `adb shell wm size` and compares it
+    /// with the posture through [`crate::foldableposture::guest_confirms`]. A
+    /// non-hinged profile is refused before any command runs.
     pub fn next_posture(&mut self) {
-        self.posture_name = crate::foldableposture::cycle(&self.posture_name);
+        let profile = self.posture_profile();
+        let Some(name) = crate::foldableposture::next_posture(&profile, &self.posture_name)
+        else {
+            self.banner = Some(Banner::Error(format!(
+                "{profile} has no hinge; fold postures need a foldable profile."
+            )));
+            return;
+        };
+        let Some(posture) = crate::foldableposture::by_name(&name) else {
+            return;
+        };
+        let Some(serial) = self.selected_device.clone() else {
+            self.banner = Some(Banner::Error("Select an emulator first.".to_string()));
+            return;
+        };
+        let command = crate::foldableposture::apply_command(&serial, &posture);
+        let apply = command.lines().next().unwrap_or(&command).to_string();
+        if let Err(message) = self.run_adb_command(&apply) {
+            self.banner = Some(Banner::Error(message));
+            return;
+        }
+        let size_command = format!("adb -s {serial} shell wm size");
+        let output = match self.run_adb_command(&size_command) {
+            Ok(output) => output,
+            Err(message) => {
+                self.banner = Some(Banner::Error(message));
+                return;
+            }
+        };
+        match crate::foldableposture::guest_confirms(&posture, &output) {
+            Some(true) => {
+                self.posture_name = posture.name.clone();
+                self.banner = Some(Banner::Info(format!(
+                    "{} (guest confirmed)",
+                    crate::foldableposture::config_description(&posture)
+                )));
+            }
+            Some(false) => {
+                self.banner = Some(Banner::Error(format!(
+                    "{} not shown: the guest reports a different screen size.",
+                    posture.name
+                )));
+            }
+            None => {
+                self.banner = Some(Banner::Error(
+                    "The guest did not report a screen size.".to_string(),
+                ));
+            }
+        }
+    }
+
+    /// Profile used for the fold-posture check: the selected AVD, else the
+    /// AVD named in the snapshots section.
+    fn posture_profile(&self) -> String {
+        self.selected_device
+            .as_ref()
+            .and_then(|serial| {
+                self.device_infos
+                    .iter()
+                    .find(|info| &info.serial == serial)
+            })
+            .and_then(|info| info.avd.clone())
+            .filter(|avd| !avd.is_empty())
+            .unwrap_or_else(|| self.snapshot_avd.clone())
     }
 
     /// Parse the pasted sdkmanager system-image listing.
@@ -18505,6 +18572,66 @@ fun Home() {
         assert!(error.contains("not an emulator"), "{error}");
         let after = fs::read_to_string(&calls).unwrap().lines().count();
         assert_eq!(after, before, "non-emulator must not run adb");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn foldable_posture_is_applied_only_when_the_guest_confirms() {
+        let root = scratch("foldable-posture");
+        let sdk_root = root.join("sdk");
+        fs::create_dir_all(sdk_root.join("platform-tools")).unwrap();
+        let adb = sdk_root.join("platform-tools").join("adb.bat");
+        // Stub adb: the guest always reports Half-open's screen size.
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\"wm size\" >nul\r\nif errorlevel 1 exit /b 0\r\necho Physical size: 832x1200\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: sdk_root.clone(),
+            adb: Some(adb),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.snapshot_avd = "Pixel Fold".to_string();
+        studio.posture_name = "Closed".to_string();
+
+        // Half-open's screen matches the guest answer.
+        studio.next_posture();
+        assert_eq!(studio.posture_name, "Half-open");
+        match &studio.banner {
+            Some(Banner::Info(message)) => {
+                assert!(message.contains("guest confirmed"), "{message}")
+            }
+            other => panic!("expected info banner, got {other:?}"),
+        }
+
+        // Tabletop uses the same hinge angle but a different screen size.
+        studio.next_posture();
+        assert_eq!(studio.posture_name, "Half-open");
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("different screen size"), "{message}")
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
+
+        // A phone profile is refused without touching adb.
+        let calls = sdk_root.join("platform-tools").join("calls.txt");
+        let before = fs::read_to_string(&calls).unwrap().lines().count();
+        studio.snapshot_avd = "Pixel 7".to_string();
+        studio.next_posture();
+        let after = fs::read_to_string(&calls).unwrap().lines().count();
+        assert_eq!(after, before);
+        match &studio.banner {
+            Some(Banner::Error(message)) => assert!(message.contains("hinge"), "{message}"),
+            other => panic!("expected error banner, got {other:?}"),
+        }
 
         let _ = fs::remove_dir_all(&root);
     }

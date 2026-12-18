@@ -99,6 +99,73 @@ pub fn screen_delta(a: &Posture, b: &Posture) -> (i64, i64) {
     )
 }
 
+/// The next posture for `profile`, or `None` when the profile has no hinge.
+///
+/// Cycling is only meaningful on a foldable: a phone would be sent a fold
+/// command it cannot honour, so the supported-profile check comes first.
+pub fn next_posture(profile: &str, current: &str) -> Option<String> {
+    if !is_supported(profile) {
+        return None;
+    }
+    Some(cycle(current))
+}
+
+/// Screen size reported by `adb shell wm size`.
+///
+/// Accepts `Physical size: 832x1104` and `Override size: 720x1280`; the
+/// override is what the guest actually shows, so it wins when both lines are
+/// present. Malformed lines and zero dimensions are ignored.
+pub fn parse_wm_size(output: &str) -> Option<(u32, u32)> {
+    let mut physical = None;
+    let mut overridden = None;
+    for line in output.lines() {
+        let Some((label, size)) = line.trim().split_once(':') else {
+            continue;
+        };
+        let Some((width, height)) = size.trim().split_once('x') else {
+            continue;
+        };
+        let (Ok(width), Ok(height)) = (width.trim().parse::<u32>(), height.trim().parse::<u32>())
+        else {
+            continue;
+        };
+        if width == 0 || height == 0 {
+            continue;
+        }
+        match label.trim().to_ascii_lowercase().as_str() {
+            "physical size" => physical = Some((width, height)),
+            "override size" => overridden = Some((width, height)),
+            _ => {}
+        }
+    }
+    overridden.or(physical)
+}
+
+/// The posture matching a reported screen size, if any.
+///
+/// An exact match wins; a rotated device reports the swapped dimensions, so
+/// that orientation is tried second.
+pub fn posture_for_screen(screen: (u32, u32)) -> Option<Posture> {
+    let all = postures();
+    if let Some(exact) = all.iter().find(|posture| posture.screen == screen) {
+        return Some(exact.clone());
+    }
+    all.into_iter()
+        .find(|posture| posture.screen == (screen.1, screen.0))
+}
+
+/// Whether the guest reports the screen size of `posture`.
+///
+/// `None` when the output has no size line (the command produced no answer),
+/// `Some(false)` when the size belongs to a different posture.
+pub fn guest_confirms(posture: &Posture, wm_size_output: &str) -> Option<bool> {
+    let screen = parse_wm_size(wm_size_output)?;
+    Some(
+        posture_for_screen(screen)
+            .map_or(false, |observed| observed.name == posture.name),
+    )
+}
+
 fn posture(name: &str, hinge_angle: u32, width: u32, height: u32) -> Posture {
     Posture {
         name: name.to_string(),
@@ -180,5 +247,61 @@ mod tests {
         assert_eq!(screen_delta(&closed, &flat), (1376, -428));
         assert_eq!(screen_delta(&flat, &closed), (-1376, 428));
         assert_eq!(screen_delta(&closed, &closed), (0, 0));
+    }
+
+    #[test]
+    fn next_posture_only_cycles_on_hinged_profiles() {
+        assert_eq!(
+            next_posture("Pixel Fold", "Closed"),
+            Some("Half-open".to_string())
+        );
+        assert_eq!(
+            next_posture("Galaxy Z Flip", "Flat"),
+            Some("Closed".to_string())
+        );
+        assert_eq!(next_posture("Pixel 7", "Closed"), None);
+    }
+
+    #[test]
+    fn parse_wm_size_prefers_the_override() {
+        assert_eq!(
+            parse_wm_size("Physical size: 832x1104\n"),
+            Some((832, 1104))
+        );
+        assert_eq!(
+            parse_wm_size("Physical size: 832x1104\nOverride size: 720x1280\n"),
+            Some((720, 1280))
+        );
+        assert_eq!(parse_wm_size("garbage"), None);
+        assert_eq!(parse_wm_size("Physical size: 0x10"), None);
+    }
+
+    #[test]
+    fn posture_for_screen_matches_exact_then_rotated() {
+        assert_eq!(
+            posture_for_screen((832, 1104)).map(|posture| posture.name),
+            Some("Tabletop".to_string())
+        );
+        // A rotated device reports the swapped dimensions.
+        assert_eq!(
+            posture_for_screen((1104, 832)).map(|posture| posture.name),
+            Some("Tabletop".to_string())
+        );
+        assert_eq!(posture_for_screen((1, 2)), None);
+    }
+
+    #[test]
+    fn guest_confirms_observes_the_new_configuration() {
+        let tabletop = by_name("Tabletop").expect("Tabletop is a built-in posture");
+        assert_eq!(
+            guest_confirms(&tabletop, "Physical size: 832x1104"),
+            Some(true)
+        );
+        assert_eq!(
+            guest_confirms(&tabletop, "Physical size: 832x1200"),
+            Some(false)
+        );
+        // No guest answer at all.
+        assert_eq!(guest_confirms(&tabletop, ""), None);
     }
 }
