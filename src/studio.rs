@@ -1311,6 +1311,76 @@ fn common_suffix_len(left: &str, right: &str) -> usize {
     length
 }
 
+/// Parse `git log --decorate --name-status` into history entries.
+///
+/// Each `commit <hash> (decoration)` block yields one entry: author and date
+/// from the headers, the first message line as subject, refs from the
+/// decoration and the tab-separated name-status rows as changed files.
+fn parse_git_history(text: &str) -> Vec<crate::gitlog::CommitEntry> {
+    use crate::gitlog::{parse_name_status, parse_refs, Commit, CommitEntry};
+
+    let mut entries: Vec<CommitEntry> = Vec::new();
+    let mut current: Option<CommitEntry> = None;
+    let mut in_header = false;
+
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("commit ") {
+            if let Some(entry) = current.take() {
+                entries.push(entry);
+            }
+            let hash = rest.split_whitespace().next().unwrap_or("").to_string();
+            if hash.is_empty() {
+                in_header = false;
+                continue;
+            }
+            current = Some(CommitEntry {
+                commit: Commit {
+                    short: hash.chars().take(7).collect(),
+                    hash,
+                    author: String::new(),
+                    date: String::new(),
+                    message: String::new(),
+                },
+                files: Vec::new(),
+                refs: parse_refs(line),
+            });
+            in_header = true;
+            continue;
+        }
+        let Some(entry) = current.as_mut() else {
+            continue;
+        };
+        if let Some(author) = line.strip_prefix("Author: ") {
+            entry.commit.author = author
+                .split('<')
+                .next()
+                .unwrap_or(author)
+                .trim()
+                .to_string();
+            continue;
+        }
+        if let Some(date) = line.strip_prefix("Date:") {
+            entry.commit.date = date.trim().to_string();
+            continue;
+        }
+        if in_header {
+            if line.trim().is_empty() {
+                in_header = false;
+            }
+            continue;
+        }
+        if line.contains('\t') {
+            entry.files.extend(parse_name_status(line));
+        } else if entry.commit.message.is_empty() && !line.trim().is_empty() {
+            entry.commit.message = line.trim().to_string();
+        }
+    }
+    if let Some(entry) = current.take() {
+        entries.push(entry);
+    }
+    entries
+}
+
 /// Name of the type enclosing a character offset, from the nearest
 /// declaration above it.
 fn enclosing_type_at(text: &str, caret: usize) -> Option<String> {
@@ -1835,6 +1905,38 @@ fn saved_open_files(project: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// Folder exclusions saved for this project in an earlier session.
+fn saved_excluded_folders(project: &Path) -> Vec<String> {
+    settings_json()
+        .get("excluded_folders")
+        .and_then(|value| value.get(project.display().to_string()))
+        .and_then(|value| value.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Persist this project's folder exclusions.
+fn remember_excluded_folders(project: &Path, folders: &[String]) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    let mut all: HashMap<String, serde_json::Value> = HashMap::new();
+    if let Some(map) = value.get("excluded_folders").and_then(|v| v.as_object()).cloned() {
+        for (key, entry) in map {
+            all.insert(key, entry);
+        }
+    }
+    all.insert(project.display().to_string(), serde_json::json!(folders));
+    value["excluded_folders"] = serde_json::json!(all);
+    write_settings(&value);
+}
+
 /// Projects the Welcome screen offers, most recent first. Missing folders are
 /// dropped so a deleted project does not linger in the list.
 fn load_recent_projects() -> Vec<PathBuf> {
@@ -1927,6 +2029,8 @@ pub struct Studio {
     pub project: Option<PathBuf>,
     /// Projects opened before, most recent first (Welcome screen).
     pub recent_projects: Vec<PathBuf>,
+    /// Folder exclusions for file search and symbol scans, per project.
+    pub excluded_folders: Vec<String>,
     pub tree: Vec<FileNode>,
     pub collapsed: HashSet<PathBuf>,
     /// Open editor buffers, in tab order.
@@ -2248,6 +2352,8 @@ pub struct Studio {
     pub live_edit_commands: Vec<String>,
     /// Why the diff cannot be live-edited, when it cannot.
     pub live_edit_error: Option<String>,
+    /// Commit history with changed files and refs, from `git log`.
+    pub git_history_entries: Vec<crate::gitlog::CommitEntry>,
     /// UI Check results for the active layout.
     pub ui_check_open: bool,
     pub ui_check_issues: Vec<crate::uicheck::Issue>,
@@ -2611,6 +2717,7 @@ impl Studio {
         Self {
             project: None,
             recent_projects: load_recent_projects(),
+            excluded_folders: Vec::new(),
             tree: Vec::new(),
             collapsed: HashSet::new(),
             tabs: Vec::new(),
@@ -2829,6 +2936,7 @@ impl Studio {
             live_edit_open: false,
             live_edit_commands: Vec::new(),
             live_edit_error: None,
+            git_history_entries: Vec::new(),
             ui_check_open: false,
             ui_check_issues: Vec::new(),
             ui_check_summary: String::new(),
@@ -4553,6 +4661,11 @@ impl Studio {
         self.recent_projects.insert(0, dir.to_path_buf());
         self.recent_projects.truncate(10);
         remember_recent_projects(&self.recent_projects);
+        self.excluded_folders = if self.restore_session {
+            saved_excluded_folders(dir)
+        } else {
+            Vec::new()
+        };
         self.tree = scan_tree(dir);
         self.project_stamps = crate::filewatch::snapshot(dir, SKIP_DIRS);
         self.project_poll_at = None;
@@ -6106,6 +6219,53 @@ impl Studio {
     // ------------------------------------------------------- find in files
 
     /// Open the project-wide search dialog and search the current query.
+    /// Hide a folder from file search and symbol scans (RS-416).
+    ///
+    /// The path is stored relative to the project so a moved checkout still
+    /// matches, and the list is persisted per project.
+    pub fn exclude_folder(&mut self, path: &Path) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let relative = path.strip_prefix(&project).unwrap_or(path);
+        self.excluded_folders = crate::excludedfolder::exclude(
+            &self.excluded_folders,
+            &relative.display().to_string(),
+        );
+        if self.restore_session {
+            remember_excluded_folders(&project, &self.excluded_folders);
+        }
+    }
+
+    /// Put an excluded folder back into file search.
+    pub fn include_folder(&mut self, path: &Path) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let relative = path.strip_prefix(&project).unwrap_or(path);
+        self.excluded_folders = crate::excludedfolder::unexclude(
+            &self.excluded_folders,
+            &relative.display().to_string(),
+        );
+        if self.restore_session {
+            remember_excluded_folders(&project, &self.excluded_folders);
+        }
+    }
+
+    /// Whether `path` lives under a folder excluded from search.
+    ///
+    /// Exclusions are stored relative to the project root, so the path is
+    /// brought into that space before the segment-boundary check.
+    fn is_search_excluded(&self, path: &Path) -> bool {
+        let relative = self
+            .project
+            .as_ref()
+            .and_then(|project| path.strip_prefix(project).ok())
+            .map(|relative| relative.display().to_string())
+            .unwrap_or_else(|| path.display().to_string());
+        crate::excludedfolder::is_excluded(&self.excluded_folders, &relative)
+    }
+
     pub fn open_find_in_files(&mut self) {
         self.find_in_files.open = true;
         self.find_in_files.focus = true;
@@ -6220,7 +6380,10 @@ impl Studio {
         // generated directories.
         let masks = crate::filemask::parse(&self.find_in_files.masks);
         let mut files = outcome.files;
-        files.retain(|file| crate::filemask::accepts(&masks, &file.path.to_string_lossy()));
+        files.retain(|file| {
+            crate::filemask::accepts(&masks, &file.path.to_string_lossy())
+                && !self.is_search_excluded(&file.path)
+        });
         self.find_in_files.results = files;
         self.find_in_files.truncated = outcome.truncated;
         self.find_in_files.selected = 0;
@@ -6545,6 +6708,9 @@ impl Studio {
         let mut files = ProjectScanFiles::default();
         for node in self.tree.iter().filter(|node| !node.is_dir).take(200_000) {
             let path = node.path.display().to_string();
+            if self.is_search_excluded(&node.path) {
+                continue;
+            }
             let Ok(metadata) = fs::metadata(&node.path) else {
                 files.unreadable.push(path);
                 continue;
@@ -11906,6 +12072,33 @@ impl Studio {
         if let Some((path, line)) = self.numbered_bookmarks.get(slot).cloned() {
             self.open_at_line(&path, line);
         }
+    }
+
+    /// Fill the history entries from `git log --decorate --name-status` text.
+    pub fn load_git_history(&mut self, text: &str) {
+        self.git_history_entries = parse_git_history(text);
+    }
+
+    /// Run `git log --decorate --name-status` hidden and load the entries.
+    pub fn refresh_git_history(&mut self) -> Result<(), String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let mut command = Command::new("git");
+        command.args(["log", "--decorate", "--name-status"]);
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .current_dir(&project)
+            .output()
+            .map_err(|e| format!("could not run git: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "git log failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        self.load_git_history(&String::from_utf8_lossy(&output.stdout));
+        Ok(())
     }
 
     /// Show `git diff` for one file in the diff viewer.
@@ -17425,6 +17618,31 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn excluding_a_folder_hides_its_files_from_search() {
+        let root = scratch("exclude-folder");
+        fs::create_dir_all(root.join("dump")).unwrap();
+        fs::write(root.join("dump").join("Unique.kt"), "class UniqueDump\n").unwrap();
+        fs::write(root.join("Keep.kt"), "class Keep\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        let search = |studio: &mut Studio| {
+            studio.open_find_in_files_with("UniqueDump");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while studio.find_in_files.searching && std::time::Instant::now() < deadline {
+                studio.poll_find_in_files();
+            }
+            assert!(!studio.find_in_files.searching, "search did not finish");
+            studio.find_in_files.results.len()
+        };
+
+        assert_eq!(search(&mut studio), 1, "the dump file is searched at first");
+        studio.exclude_folder(&root.join("dump"));
+        assert_eq!(search(&mut studio), 0, "an excluded folder must not be searched");
+        studio.include_folder(&root.join("dump"));
+        assert_eq!(search(&mut studio), 1, "including it again restores the hit");
+    }
+
+    #[test]
     fn find_in_files_searches_saved_and_unsaved_files_and_excludes_build() {
         let root = scratch("find-files");
         fs::create_dir_all(root.join("src")).unwrap();
@@ -21019,6 +21237,61 @@ fun Home() {
         fs::write(root.join("fail.txt"), "").unwrap();
         let error = studio.install_split_apks(&apks).unwrap_err();
         assert!(error.contains("INSTALL_FAILED_TEST_ONLY"), "{error}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_history_entries_keep_files_and_refs() {
+        let root = scratch("git-history-entries");
+        let mut studio = studio_for(&root);
+        let log = "\
+commit aaa1111111111111111111111111111111111111 (HEAD -> main, origin/main, tag: v1)
+Author: Ada Lovelace <ada@example.com>
+Date:   Thu Dec 18 12:00:00 2026 +0530
+
+    Add feature
+
+M\tsrc/Main.kt
+A\tsrc/New.kt
+
+commit bbb2222222222222222222222222222222222222
+Author: Bob <bob@example.com>
+Date:   Wed Dec 17 09:00:00 2026 +0530
+
+    Fix bug
+
+R100\told/Old.kt\tnew/New.kt
+";
+        studio.load_git_history(log);
+
+        assert_eq!(studio.git_history_entries.len(), 2);
+        let first = &studio.git_history_entries[0];
+        assert_eq!(first.commit.short, "aaa1111");
+        assert_eq!(first.commit.author, "Ada Lovelace");
+        assert_eq!(first.commit.message, "Add feature");
+        assert_eq!(
+            first.refs,
+            vec!["main".to_string(), "origin/main".to_string(), "tag: v1".to_string()]
+        );
+        assert_eq!(first.files.len(), 2);
+        assert_eq!(first.files[0].status, "M");
+        assert_eq!(first.files[0].path, "src/Main.kt");
+
+        let second = &studio.git_history_entries[1];
+        assert_eq!(second.commit.message, "Fix bug");
+        assert_eq!(second.files[0].path, "new/New.kt");
+        assert!(second.refs.is_empty());
+
+        // The module's filter reads the stored entries.
+        let filter = crate::gitlog::Filter {
+            author: Some("ada lovelace".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            crate::gitlog::filter(&studio.git_history_entries, &filter).len(),
+            1
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
