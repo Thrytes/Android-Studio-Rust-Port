@@ -2631,6 +2631,101 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             );
         }
     }
+    // Commit history with files and refs, from one decorated log.
+    let entries_id = ui.make_persistent_id("git-history-entries");
+    let filter_id = ui.make_persistent_id("git-history-filter");
+    let selected_id = ui.make_persistent_id("git-history-selected");
+    let mut entries: Vec<crate::gitlog::CommitEntry> =
+        ui.ctx().data(|data| data.get_temp(entries_id)).unwrap_or_default();
+    let mut filter: crate::gitlog::Filter =
+        ui.ctx().data(|data| data.get_temp(filter_id)).unwrap_or_default();
+    let mut selected: Option<String> =
+        ui.ctx().data(|data| data.get_temp(selected_id)).unwrap_or(None);
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("History").strong().size(11.0));
+        if ui.small_button("Load history").clicked() {
+            match load_git_history(studio.project.as_deref()) {
+                Ok(loaded) => {
+                    entries = loaded;
+                    selected = None;
+                }
+                Err(message) => studio.banner = Some(Banner::Error(message)),
+            }
+        }
+        ui.label(
+            RichText::new(format!("{} commit(s)", entries.len()))
+                .size(10.0)
+                .color(MUTED),
+        );
+    });
+    ui.horizontal(|ui| {
+        for (label, field) in [
+            ("Path", &mut filter.path),
+            ("Author", &mut filter.author),
+            ("Branch", &mut filter.branch),
+        ] {
+            ui.label(RichText::new(label).size(10.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::singleline(field.get_or_insert_with(String::new))
+                    .desired_width(90.0),
+            );
+        }
+    });
+    let matches: Vec<&crate::gitlog::CommitEntry> = crate::gitlog::filter(&entries, &filter);
+    egui::ScrollArea::vertical()
+        .id_salt("git-history")
+        .max_height(140.0)
+        .show(ui, |ui| {
+            for entry in &matches {
+                let label = format!(
+                    "{} {} - {}",
+                    entry.commit.short, entry.commit.author, entry.commit.message
+                );
+                let is_selected = selected.as_deref() == Some(entry.commit.hash.as_str());
+                if ui.selectable_label(is_selected, label).clicked() {
+                    selected = Some(entry.commit.hash.clone());
+                }
+            }
+        });
+    if let Some(entry) = selected
+        .as_ref()
+        .and_then(|hash| entries.iter().find(|entry| &entry.commit.hash == hash))
+    {
+        ui.label(
+            RichText::new(format!(
+                "refs: {}",
+                if entry.refs.is_empty() {
+                    "-".to_string()
+                } else {
+                    entry.refs.join(", ")
+                }
+            ))
+            .size(9.5)
+            .color(MUTED),
+        );
+        for file in &entry.files {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&file.status).monospace().size(10.0).color(ACCENT));
+                if ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(&file.path).size(10.5).color(TEXT).underline(),
+                        )
+                        .sense(egui::Sense::click()),
+                    )
+                    .clicked()
+                {
+                    open = Some(file.path.clone());
+                }
+            });
+        }
+    }
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(entries_id, entries);
+        data.insert_temp(filter_id, filter);
+        data.insert_temp(selected_id, selected);
+    });
     if let Some(path) = open {
         let full = project
             .map(|project| project.join(&path))
@@ -2642,6 +2737,101 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+}
+
+/// Run the decorated history log (hidden) and parse it into commit entries.
+fn load_git_history(
+    project: Option<&std::path::Path>,
+) -> Result<Vec<crate::gitlog::CommitEntry>, String> {
+    let project = project.ok_or_else(|| "Open a project first.".to_string())?;
+    let mut command = std::process::Command::new("git");
+    command
+        .arg("log")
+        .arg("--decorate")
+        .arg("--name-status")
+        .current_dir(project);
+    crate::processext::hide_window(&mut command);
+    let output = command
+        .output()
+        .map_err(|error| format!("Could not run git: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git log failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(parse_commit_entries(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
+}
+
+/// Parse `git log --decorate --name-status` into commit entries.
+///
+/// The medium format gives one `commit <hash> (<refs>)` header, an `Author:`
+/// and `Date:` line, the indented subject and then tab-separated name-status
+/// rows until the next header.
+fn parse_commit_entries(text: &str) -> Vec<crate::gitlog::CommitEntry> {
+    use crate::gitlog::{parse_name_status, parse_refs, Commit, CommitEntry};
+
+    let mut entries: Vec<CommitEntry> = Vec::new();
+    let mut current: Option<CommitEntry> = None;
+    let mut in_files = false;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("commit ") {
+            if let Some(entry) = current.take() {
+                entries.push(entry);
+            }
+            let hash = rest.split_whitespace().next().unwrap_or("").to_string();
+            current = Some(CommitEntry {
+                commit: Commit {
+                    short: hash.chars().take(7).collect(),
+                    hash,
+                    author: String::new(),
+                    date: String::new(),
+                    message: String::new(),
+                },
+                files: Vec::new(),
+                refs: parse_refs(line),
+            });
+            in_files = false;
+            continue;
+        }
+        let Some(entry) = current.as_mut() else {
+            continue;
+        };
+        if let Some(rest) = line.strip_prefix("Author: ") {
+            entry.commit.author = rest
+                .split('<')
+                .next()
+                .unwrap_or(rest)
+                .trim()
+                .to_string();
+        } else if let Some(rest) = line.strip_prefix("Date:") {
+            entry.commit.date = rest.trim().to_string();
+        } else if line.trim().is_empty() {
+            if !entry.commit.message.is_empty() {
+                in_files = true;
+            }
+        } else if let Some(message) = line.strip_prefix("    ") {
+            if !in_files && entry.commit.message.is_empty() && !message.trim().is_empty() {
+                entry.commit.message = message.trim().to_string();
+            }
+        } else if in_files {
+            if let Some((status, _)) = line.split_once('\t') {
+                if !status.is_empty()
+                    && status
+                        .chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
+                {
+                    entry.files.extend(parse_name_status(line));
+                }
+            }
+        }
+    }
+    if let Some(entry) = current {
+        entries.push(entry);
+    }
+    entries
 }
 
 /// Running Devices: the selected device plus Android navigation controls.
@@ -9122,6 +9312,18 @@ fn dependencies_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// One APK component group as a line: entries, APK bytes, raw bytes, share.
+fn component_line(group: &crate::apkentries::ComponentSize, total: u64) -> String {
+    format!(
+        "{:<10} {:>4} entry(s)  {:>10} in APK  {:>10} raw  {:>5.1}%",
+        group.component,
+        group.entries,
+        crate::byteunit::human(group.compressed),
+        crate::byteunit::human(group.uncompressed),
+        group.share(total),
+    )
+}
+
 /// APK Analyzer: entry sizes from the ZIP central directory, largest first.
 fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.apk_analyzer_open {
@@ -9161,6 +9363,19 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .size(10.5)
                 .color(MUTED),
             );
+            let groups = crate::apkentries::by_component(&entries);
+            egui::CollapsingHeader::new(RichText::new("By component").strong().size(11.0))
+                .default_open(true)
+                .show(ui, |ui| {
+                    for group in &groups {
+                        ui.label(
+                            RichText::new(component_line(group, total))
+                                .monospace()
+                                .size(10.0)
+                                .color(TEXT),
+                        );
+                    }
+                });
             ui.horizontal(|ui| {
                 if ui
                     .button("Share over Wi-Fi")
@@ -9210,6 +9425,15 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(
                                 RichText::new(format!(
                                     "{:>12}",
+                                    crate::byteunit::human(entry.compressed)
+                                ))
+                                .monospace()
+                                .size(10.5)
+                                .color(ACCENT),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "{:>12}",
                                     crate::byteunit::human(entry.uncompressed)
                                 ))
                                 .monospace()
@@ -9221,7 +9445,8 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .monospace()
                                     .size(11.0)
                                     .color(TEXT),
-                            );
+                            )
+                            .on_hover_text(crate::apkentries::size_explanation(entry));
                         });
                     }
                 });
@@ -11156,6 +11381,7 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
 /// Test Results: JUnit XML suites, cases, durations and failure details.
 fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut load = false;
+    let mut reopen = false;
     ui.horizontal(|ui| {
         if ui.small_button("Load reports").clicked() {
             load = true;
@@ -11174,9 +11400,81 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+
+    // Exported runs can be reopened straight from the build directory.
+    let reports = crate::testreport::reports_in(&studio.test_results_directory());
+    let report_id = ui.make_persistent_id("test-report-choice");
+    let reopened_id = ui.make_persistent_id("test-report-reopened");
+    let mut chosen: Option<PathBuf> = ui.ctx().data(|data| data.get_temp(report_id));
+    if !reports.is_empty() {
+        ui.horizontal(|ui| {
+            let picker = egui::ComboBox::from_id_salt("test-report-picker")
+                .selected_text(
+                    chosen
+                        .as_ref()
+                        .map(|path| report_name(path))
+                        .unwrap_or_else(|| "Choose report".to_string()),
+                )
+                .show_ui(ui, |ui| {
+                    for path in &reports {
+                        ui.selectable_value(&mut chosen, Some(path.clone()), report_name(path));
+                    }
+                });
+            picker.response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "test report")
+            });
+            if ui
+                .add_enabled(chosen.is_some(), egui::Button::new("Reopen"))
+                .clicked()
+            {
+                reopen = true;
+            }
+        });
+    }
+    if reopen {
+        if let Some(path) = &chosen {
+            match crate::testreport::reopen(path) {
+                Ok(run) => {
+                    studio.test_results_error = None;
+                    let summary = reopened_summary(&run);
+                    studio.test_suites = run.suites;
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(reopened_id, summary));
+                }
+                Err(message) => studio.test_results_error = Some(message),
+            }
+        }
+    }
+    let reopened: Option<String> = ui.ctx().data(|data| data.get_temp(reopened_id));
+    if let Some(summary) = reopened {
+        ui.label(RichText::new(summary).size(10.0).color(ACCENT));
+    }
     if let Some(error) = studio.test_results_error.clone() {
         ui.label(RichText::new(error).size(11.0).color(ERROR));
     }
+
+    // Source text for declaration lookup: one read pass over Kotlin/Java files.
+    let source_files: Vec<(String, String)> = studio
+        .tree
+        .iter()
+        .filter(|node| !node.is_dir)
+        .filter(|node| {
+            matches!(
+                node.path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(|extension| extension.to_ascii_lowercase())
+                    .as_deref(),
+                Some("kt" | "java")
+            )
+        })
+        .filter_map(|node| {
+            let path = node.path.display().to_string();
+            std::fs::read_to_string(&node.path)
+                .ok()
+                .map(|text| (path, text))
+        })
+        .collect();
     let suites = studio.test_suites.clone();
     let mut jump: Option<(String, usize)> = None;
     egui::ScrollArea::vertical()
@@ -11185,11 +11483,7 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
             for suite in &suites {
                 ui.label(RichText::new(&suite.name).strong().size(11.5).color(BRIGHT));
                 for case in &suite.cases {
-                    let (marker, color) = match case.status {
-                        crate::testreport::TestStatus::Passed => ("PASS", RUN_GREEN),
-                        crate::testreport::TestStatus::Failed => ("FAIL", ERROR),
-                        crate::testreport::TestStatus::Skipped => ("SKIP", WARNING),
-                    };
+                    let (marker, color) = case_marker(case.status);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(marker).monospace().size(10.0).color(color));
                         ui.label(
@@ -11205,27 +11499,39 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
                             .color(MUTED),
                         );
                     });
-                    if let Some(failure) = &case.failure {
-                        // The first real source frame becomes a link.
-                        let frames = crate::stacktrace::parse(failure);
-                        if let Some(frame) = crate::stacktrace::first_source_frame(&frames) {
-                            if let (Some(file), Some(line)) = (frame.file.clone(), frame.line) {
-                                if ui
-                                    .add(
-                                        egui::Label::new(
-                                            RichText::new(format!("{file}:{line}"))
-                                                .size(10.5)
-                                                .color(ACCENT)
-                                                .underline(),
-                                        )
-                                        .sense(egui::Sense::click()),
-                                    )
-                                    .clicked()
-                                {
-                                    jump = Some((file, line));
+                    // Every status is navigable: the declaration needs no
+                    // failure text. A failed case without a declaration keeps
+                    // its first source frame as the fallback.
+                    let declaration = crate::testreport::declaration(case, &source_files);
+                    let mut target = declaration
+                        .map(|declaration| (declaration.path, declaration.line));
+                    if target.is_none() {
+                        if let Some(failure) = &case.failure {
+                            let frames = crate::stacktrace::parse(failure);
+                            if let Some(frame) = crate::stacktrace::first_source_frame(&frames) {
+                                if let (Some(file), Some(line)) = (frame.file.clone(), frame.line) {
+                                    target = Some((file, line));
                                 }
                             }
                         }
+                    }
+                    if let Some((file, line)) = target {
+                        if ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new(format!("{file}:{line}"))
+                                        .size(10.5)
+                                        .color(ACCENT)
+                                        .underline(),
+                                )
+                                .sense(egui::Sense::click()),
+                            )
+                            .clicked()
+                        {
+                            jump = Some((file, line));
+                        }
+                    }
+                    if let Some(failure) = &case.failure {
                         ui.label(RichText::new(failure).monospace().size(10.0).color(ERROR));
                     }
                 }
@@ -11236,6 +11542,41 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+}
+
+/// Marker and colour for one test status.
+fn case_marker(
+    status: crate::testreport::TestStatus,
+) -> (&'static str, Color32) {
+    match status {
+        crate::testreport::TestStatus::Passed => ("PASS", RUN_GREEN),
+        crate::testreport::TestStatus::Failed => ("FAIL", ERROR),
+        crate::testreport::TestStatus::Skipped => ("SKIP", WARNING),
+    }
+}
+
+/// File name of one exported report, for the chooser.
+fn report_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// One-line summary of a reopened exported run.
+fn reopened_summary(run: &crate::testreport::ReopenedRun) -> String {
+    let failures = if run.failures.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " - {} failure(s): {}",
+            run.failures.len(),
+            run.failures.join(", ")
+        )
+    };
+    format!(
+        "Reopened: {} passed, {} failed, {} skipped{failures}",
+        run.passed, run.failed, run.skipped
+    )
 }
 
 fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -13365,5 +13706,90 @@ mod tests {
             deploy_only_text(&deployed),
             "Installed com.example (Success)"
         );
+    }
+
+    #[test]
+    fn apk_component_line_shows_apk_and_raw_sizes() {
+        let group = crate::apkentries::ComponentSize {
+            component: "dex".to_string(),
+            entries: 2,
+            compressed: 600,
+            uncompressed: 1000,
+        };
+        let line = component_line(&group, 2000);
+        assert!(line.starts_with("dex "), "{line}");
+        assert!(line.contains("600 B in APK"), "{line}");
+        assert!(line.contains("1000 B raw"), "{line}");
+        assert!(line.contains("50.0%"), "{line}");
+    }
+
+    #[test]
+    fn test_report_helpers_name_and_summarize() {
+        assert_eq!(
+            report_name(std::path::Path::new(
+                "app/build/test-results/TEST-Com.example.xml"
+            )),
+            "TEST-Com.example.xml"
+        );
+        let run = crate::testreport::ReopenedRun {
+            suites: Vec::new(),
+            passed: 3,
+            failed: 2,
+            skipped: 1,
+            failures: vec!["A.adds".to_string(), "B.removes".to_string()],
+        };
+        assert_eq!(
+            reopened_summary(&run),
+            "Reopened: 3 passed, 2 failed, 1 skipped - 2 failure(s): A.adds, B.removes"
+        );
+        let clean = crate::testreport::ReopenedRun {
+            suites: Vec::new(),
+            passed: 1,
+            failed: 0,
+            skipped: 0,
+            failures: Vec::new(),
+        };
+        assert_eq!(
+            reopened_summary(&clean),
+            "Reopened: 1 passed, 0 failed, 0 skipped"
+        );
+        assert_eq!(
+            case_marker(crate::testreport::TestStatus::Failed).0,
+            "FAIL"
+        );
+    }
+
+    #[test]
+    fn git_history_parse_builds_commit_entries() {
+        let text = concat!(
+            "commit aaaa (HEAD -> main, origin/main)\n",
+            "Author: Ada <ada@example.com>\n",
+            "Date:   Thu Dec 18 10:00:00 2025 +0530\n",
+            "\n",
+            "    Add widget\n",
+            "\n",
+            "M\tsrc/A.kt\n",
+            "A\tsrc/B.kt\n",
+            "\n",
+            "commit bbbb\n",
+            "Author: Bob <bob@example.com>\n",
+            "Date:   Wed Dec 17 09:00:00 2025 +0530\n",
+            "\n",
+            "    Fix widget\n",
+            "\n",
+            "R100\told/C.kt\tnew/C.kt\n",
+        );
+        let entries = parse_commit_entries(text);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].commit.hash, "aaaa");
+        assert_eq!(entries[0].commit.short, "aaaa");
+        assert_eq!(entries[0].commit.author, "Ada");
+        assert_eq!(entries[0].commit.message, "Add widget");
+        assert_eq!(entries[0].refs, vec!["main", "origin/main"]);
+        assert_eq!(entries[0].files.len(), 2);
+        assert_eq!(entries[0].files[0].path, "src/A.kt");
+        assert_eq!(entries[1].commit.author, "Bob");
+        assert_eq!(entries[1].files[0].path, "new/C.kt");
+        assert!(parse_commit_entries("").is_empty());
     }
 }
