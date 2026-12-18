@@ -2141,36 +2141,96 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
 
+    let kept: Vec<String> = logcat_kept_lines(studio.logcat_log.iter(), &query, &processes)
+        .into_iter()
+        .cloned()
+        .collect();
+    let rows: Vec<crate::adb::LogRow> = kept
+        .iter()
+        .map(|line| crate::adb::LogRow::parse(line.clone()))
+        .collect();
+    let nav_id = ui.make_persistent_id("logcat-source-nav");
+    let mut nav_index: usize = ui.ctx().data(|data| data.get_temp(nav_id)).unwrap_or(0);
+    let mut go_source: Option<crate::adb::SourceLink> = None;
+    ui.horizontal(|ui| {
+        if ui.small_button("Prev source").clicked() {
+            if let Some((index, source)) = crate::adb::previous_source(&rows, nav_index) {
+                nav_index = index;
+                go_source = Some(source);
+            }
+        }
+        if ui.small_button("Next source").clicked() {
+            if let Some((index, source)) =
+                crate::adb::next_source(&rows, nav_index.saturating_add(1))
+            {
+                nav_index = index;
+                go_source = Some(source);
+            }
+        }
+        ui.label(
+            RichText::new(format!("{} row(s)", rows.len()))
+                .size(9.5)
+                .color(MUTED),
+        );
+    });
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .stick_to_bottom(studio.autoscroll)
         .show(ui, |ui| {
-            if studio.logcat_log.is_empty() {
+            if rows.is_empty() {
                 ui.add_space(6.0);
-                ui.label(RichText::new("Waiting for log output…").size(11.0).color(MUTED));
+                let message = if studio.logcat_log.is_empty() {
+                    "Waiting for log output…"
+                } else {
+                    "No lines match the filter."
+                };
+                ui.label(RichText::new(message).size(11.0).color(MUTED));
                 return;
             }
-            for line in logcat_kept_lines(studio.logcat_log.iter(), &query, &processes) {
-                let entry = crate::logcatfilter::parse_threadtime(line);
-                let level = crate::adb::LogLevel::of_line(line);
+            for row in &rows {
+                let entry = crate::logcatfilter::parse_threadtime(&row.line);
                 let color = match entry.as_ref().map(|entry| &entry.level) {
                     Some(crate::logcatfilter::Level::Error) |
                     Some(crate::logcatfilter::Level::Fatal) => ERROR,
                     Some(crate::logcatfilter::Level::Warn) => WARNING,
                     Some(crate::logcatfilter::Level::Info) => TEXT,
-                    _ => logcat_color(level),
+                    _ => logcat_color(row.level),
                 };
                 ui.add(
                     egui::Label::new(
-                        RichText::new(line)
+                        RichText::new(&row.line)
                             .monospace()
                             .size(11.0)
                             .color(color),
                     )
                     .wrap_mode(egui::TextWrapMode::Extend),
                 );
+                // A row that names a source file gets a link into the editor.
+                if let Some(source) = &row.source {
+                    if ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(source.location())
+                                    .size(9.5)
+                                    .color(ACCENT)
+                                    .underline(),
+                            )
+                            .sense(egui::Sense::click()),
+                        )
+                        .on_hover_text("Open the source location")
+                        .clicked()
+                    {
+                        go_source = Some(source.clone());
+                    }
+                }
             }
         });
+    if let Some(source) = go_source {
+        if let Err(message) = studio.open_file_by_name(&source.file, source.line) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    ui.ctx().data_mut(|data| data.insert_temp(nav_id, nav_index));
 }
 
 /// Raw log lines that survive the compound Logcat query.
@@ -3001,38 +3061,133 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
 
 /// Live mirrored screen inside the IDE, uploaded as an egui texture and
 /// cached in the context until a newer decoded frame arrives.
-fn embedded_view(ui: &mut egui::Ui, studio: &Studio) {
-    let Some(frame) = studio.mirror_frame.as_ref() else {
-        return;
-    };
-    let image =
-        egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
-    let id = egui::Id::unique("embedded-mirror-texture");
-    let generation = studio.mirror_generation;
-    let cached = ui
-        .ctx()
-        .data(|data| data.get_temp::<(u64, egui::TextureHandle)>(id));
-    let handle = match cached {
-        Some((cached_generation, handle)) if cached_generation == generation => handle,
-        _ => {
-            let handle = ui.ctx().load_texture(
-                "embedded-mirror",
-                image,
-                egui::TextureOptions::LINEAR,
-            );
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(id, (generation, handle.clone())));
-            handle
+///
+/// Pointer gestures and key presses are routed to the selected serial through
+/// the mirror's public input API.
+fn embedded_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    let (sized, device) = {
+        let Some(frame) = studio.mirror_frame.as_ref() else {
+            return;
+        };
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [frame.width, frame.height],
+            &frame.rgba,
+        );
+        let id = egui::Id::unique("embedded-mirror-texture");
+        let generation = studio.mirror_generation;
+        let cached = ui
+            .ctx()
+            .data(|data| data.get_temp::<(u64, egui::TextureHandle)>(id));
+        let handle = match cached {
+            Some((cached_generation, handle)) if cached_generation == generation => handle,
+            _ => {
+                let handle = ui.ctx().load_texture(
+                    "embedded-mirror",
+                    image,
+                    egui::TextureOptions::LINEAR,
+                );
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(id, (generation, handle.clone())));
+                handle
+            }
+        };
+        let available = ui.available_size();
+        let aspect = frame.width as f32 / frame.height as f32;
+        let mut size = egui::vec2(available.x, available.x / aspect);
+        if size.y > available.y {
+            size = egui::vec2(available.y * aspect, available.y);
         }
+        (
+            egui::load::SizedTexture::new(handle.id(), size),
+            (frame.width as u32, frame.height as u32),
+        )
     };
-    let available = ui.available_size();
-    let aspect = frame.width as f32 / frame.height as f32;
-    let mut size = egui::vec2(available.x, available.x / aspect);
-    if size.y > available.y {
-        size = egui::vec2(available.y * aspect, available.y);
+    let response = ui.add(
+        egui::Image::new(sized).sense(egui::Sense::click_and_drag()),
+    );
+    studio.mirror_view = (response.rect.width(), response.rect.height());
+    studio.mirror_device = device;
+
+    // Touch / drag gestures go to the selected serial.
+    if let Some(phase) = mirror_phase(
+        response.drag_started(),
+        response.dragged(),
+        response.drag_stopped(),
+    ) {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            let position = mirror_input_position(response.rect, pointer);
+            if let Err(message) = studio.forward_mirror_input(position, phase) {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
     }
-    let sized = egui::load::SizedTexture::new(handle.id(), size);
-    ui.add(egui::Image::new(sized));
+
+    // Key presses go to the same serial while the mirrored view has focus.
+    if response.has_focus() {
+        let keys: Vec<egui::Key> = ui.input(|input| {
+            input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Key {
+                        key, pressed: true, ..
+                    } => Some(*key),
+                    _ => None,
+                })
+                .collect()
+        });
+        for key in keys {
+            if let Some(name) = mirror_key_name(key) {
+                if let Err(message) = studio.device_key_named(name) {
+                    studio.banner = Some(Banner::Error(message));
+                }
+            }
+        }
+    }
+}
+
+/// Pointer phase for one drag interaction.
+fn mirror_phase(
+    started: bool,
+    dragged: bool,
+    stopped: bool,
+) -> Option<crate::studio::MirrorPointerPhase> {
+    use crate::studio::MirrorPointerPhase;
+    if started {
+        Some(MirrorPointerPhase::Down)
+    } else if dragged {
+        Some(MirrorPointerPhase::Move)
+    } else if stopped {
+        Some(MirrorPointerPhase::Up)
+    } else {
+        None
+    }
+}
+
+/// Pointer position inside the painted view, clamped to it.
+fn mirror_input_position(rect: egui::Rect, pointer: egui::Pos2) -> (f32, f32) {
+    let offset = pointer - rect.min;
+    (
+        offset.x.clamp(0.0, rect.width()),
+        offset.y.clamp(0.0, rect.height()),
+    )
+}
+
+/// Android key name for one egui key, when the mirror can forward it.
+fn mirror_key_name(key: egui::Key) -> Option<&'static str> {
+    Some(match key {
+        egui::Key::Escape => "BACK",
+        egui::Key::Enter => "ENTER",
+        egui::Key::Backspace => "DEL",
+        egui::Key::ArrowUp => "DPAD_UP",
+        egui::Key::ArrowDown => "DPAD_DOWN",
+        egui::Key::ArrowLeft => "DPAD_LEFT",
+        egui::Key::ArrowRight => "DPAD_RIGHT",
+        egui::Key::Home => "HOME",
+        egui::Key::Space => "DPAD_CENTER",
+        egui::Key::MediaPlayPause => "MEDIA_PLAY_PAUSE",
+        _ => return None,
+    })
 }
 
 /// Preview: the active layout XML rendered as a phone-sized box tree.
@@ -9087,6 +9242,22 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.add(egui::Slider::new(&mut studio.editor_settings.font_size, 8.0..=28.0));
             });
             ui.horizontal(|ui| {
+                ui.label(RichText::new("Interface zoom").size(11.5));
+                let mut zoom = ui.ctx().zoom_factor();
+                if ui
+                    .add(egui::Slider::new(&mut zoom, 0.5..=2.0).step_by(0.1))
+                    .changed()
+                {
+                    ui.ctx().set_zoom_factor(zoom);
+                }
+                ui.label(RichText::new(zoom_percent(zoom)).size(9.5).color(MUTED));
+            });
+            ui.label(
+                RichText::new("Menus and tool panels scale; the editor font size stays as set.")
+                    .size(9.5)
+                    .color(MUTED),
+            );
+            ui.horizontal(|ui| {
                 ui.label(RichText::new("Tab size").size(11.5));
                 ui.add(egui::Slider::new(&mut studio.editor_settings.tab_size, 1..=8));
             });
@@ -10513,6 +10684,11 @@ fn density_line(text: &str, density: &str) -> Result<String, String> {
             format!("Unknown dimension {text:?}")
         }
     })
+}
+
+/// Percentage label for the workbench zoom control.
+fn zoom_percent(zoom: f32) -> String {
+    format!("{:.0}%", zoom * 100.0)
 }
 
 /// Margin sides the one-side control offers, in `MARGIN_ATTRIBUTES` order.
@@ -14008,5 +14184,66 @@ mod tests {
             density_line("16dp", "nope").unwrap_err(),
             "Unknown density \"nope\""
         );
+    }
+
+    #[test]
+    fn mirror_input_helpers_map_pointer_and_keys() {
+        use crate::studio::MirrorPointerPhase;
+        assert_eq!(
+            mirror_phase(true, true, false),
+            Some(MirrorPointerPhase::Down)
+        );
+        assert_eq!(
+            mirror_phase(false, true, false),
+            Some(MirrorPointerPhase::Move)
+        );
+        assert_eq!(mirror_phase(false, false, true), Some(MirrorPointerPhase::Up));
+        assert_eq!(mirror_phase(false, false, false), None);
+
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 200.0));
+        assert_eq!(
+            mirror_input_position(rect, egui::pos2(30.0, 40.0)),
+            (20.0, 20.0)
+        );
+        assert_eq!(
+            mirror_input_position(rect, egui::pos2(0.0, 0.0)),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            mirror_input_position(rect, egui::pos2(500.0, 500.0)),
+            (100.0, 200.0)
+        );
+
+        assert_eq!(mirror_key_name(egui::Key::Escape), Some("BACK"));
+        assert_eq!(mirror_key_name(egui::Key::Backspace), Some("DEL"));
+        assert_eq!(mirror_key_name(egui::Key::A), None);
+    }
+
+    #[test]
+    fn logcat_rows_keep_source_links() {
+        let rows: Vec<crate::adb::LogRow> = vec![
+            "12-06 10:00:00.000  1  1 I Tag: no source".to_string(),
+            "12-06 10:00:01.000  2  2 E Tag: at com.example.Main.run(Main.kt:42)"
+                .to_string(),
+        ]
+        .into_iter()
+        .map(crate::adb::LogRow::parse)
+        .collect();
+        assert!(!rows[0].navigable());
+        let source = rows[1].source.as_ref().expect("source link");
+        assert_eq!(source.file, "Main.kt");
+        assert_eq!(source.line, 42);
+        assert_eq!(
+            crate::adb::next_source(&rows, 0).map(|(index, _)| index),
+            Some(1)
+        );
+        assert!(crate::adb::previous_source(&rows, 0).is_none());
+    }
+
+    #[test]
+    fn zoom_percent_reads_the_workbench_scale() {
+        assert_eq!(zoom_percent(1.0), "100%");
+        assert_eq!(zoom_percent(1.25), "125%");
+        assert_eq!(zoom_percent(0.5), "50%");
     }
 }
