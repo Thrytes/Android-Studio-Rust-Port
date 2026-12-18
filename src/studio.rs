@@ -3693,8 +3693,13 @@ impl Studio {
 
     /// Short status for the status bar.
     pub fn lsp_status(&self) -> Option<String> {
-        if self.lsp.is_some() {
-            Some("Kotlin LSP".to_string())
+        if let Some(client) = self.lsp.as_ref() {
+            let capabilities = client.capability_summary();
+            if capabilities.is_empty() {
+                Some("Kotlin LSP".to_string())
+            } else {
+                Some(format!("Kotlin LSP: {capabilities}"))
+            }
         } else {
             self.lsp_error.clone()
         }
@@ -4258,7 +4263,13 @@ impl Studio {
             return Err("Enter a new name.".to_string());
         }
         if self.lsp.is_none() {
-            return self.rename_across_project(&new_name);
+            // SEMLOCK (A3.001): without a language server there is no reliable
+            // symbol identity, so a lexical rename could rewrite same-named
+            // unrelated declarations. Refuse before touching any buffer.
+            return Err(
+                "Rename needs a language server: without it same-named symbols cannot be told apart."
+                    .to_string(),
+            );
         }
         let edit = {
             let Some(client) = self.lsp.as_ref() else {
@@ -4283,6 +4294,10 @@ impl Studio {
     /// Cross-module rename without a language server: whole-word rename in
     /// every open buffer and project file, skipping comments and strings and
     /// never touching a dirty buffer (it would clobber unsaved work).
+    ///
+    /// Kept for the explicit-confirmation path of RS-064; unreachable while
+    /// SEMLOCK refuses provider-free rename.
+    #[allow(dead_code)]
     fn rename_across_project(&mut self, new_name: &str) -> Result<(), String> {
         let Some(symbol) = self.word_at_caret() else {
             return Err("No symbol at caret.".to_string());
@@ -10102,6 +10117,15 @@ impl Studio {
             .iter()
             .map(|(path, text)| (path.clone(), text.as_str()))
             .collect();
+        let declaring = crate::moveclass::declaring_files(&borrowed, &type_name);
+        if declaring.len() > 1 {
+            self.banner = Some(Banner::Error(format!(
+                "{type_name} is declared in {} files; refusing an ambiguous move.",
+                declaring.len()
+            )));
+            self.move_class_plan = None;
+            return;
+        }
         match crate::moveclass::plan(&borrowed, &type_name, &target) {
             Some(plan) => {
                 self.banner = Some(Banner::Info(format!(
@@ -10127,6 +10151,15 @@ impl Studio {
         let Some(plan) = self.move_class_plan.clone() else {
             return Err("Preview the move first.".to_string());
         };
+        if self.lsp.is_none() {
+            // SEMLOCK (A3.001): the lexical planner matches a type by name;
+            // without semantic resolution an open class must not be saved,
+            // moved on disk and retargeted blindly.
+            return Err(
+                "Move Class needs a language server for reliable symbol resolution."
+                    .to_string(),
+            );
+        }
         let target = plan.target.clone();
         let type_name = self.move_class_type.trim().to_string();
         let mut groups: Vec<(String, Vec<crate::moveclass::Edit>)> = Vec::new();
@@ -10270,6 +10303,25 @@ impl Studio {
         self.request_file(path);
         if let Some(line) = query.line {
             self.open_at_line(path, line);
+            // RS-050: open_at_line only knows the line, so a `:line:column`
+            // suffix would be lost. Apply the column too; reveal_offset
+            // clamps it to the line end for a stale remembered position.
+            if query.column.is_some() {
+                if let Some(offset) = self
+                    .doc()
+                    .and_then(|doc| crate::gotoquery::reveal_offset(&doc.text, &query))
+                {
+                    let mut landed = None;
+                    if let Some(doc) = self.doc_mut() {
+                        doc.set_caret(offset, offset);
+                        landed = Some(line_col_at(&doc.text, offset));
+                    }
+                    if let Some(cursor) = landed {
+                        self.cursor = cursor;
+                    }
+                    self.restore_editor = Some((path.to_path_buf(), offset, offset));
+                }
+            }
         }
     }
 
@@ -15317,6 +15369,31 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// RS-053: the recent-files switcher lists newest first, filters by a
+    /// partial name and opens the chosen file.
+    #[test]
+    fn recent_files_switch_to_a_recently_used_file() {
+        let root = scratch("recent-files");
+        let a = root.join("Alpha.kt");
+        let b = root.join("Beta.kt");
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&a);
+        studio.request_file(&b);
+        assert_eq!(studio.recent_files.first(), Some(&b), "newest first");
+
+        studio.open_recent_files();
+        studio.recent_files_query = "alpha".to_string();
+        assert_eq!(studio.recent_file_candidates(), vec![a.clone()]);
+        studio.open_recent_file(&a);
+        assert!(!studio.recent_files_open);
+        assert_eq!(studio.doc().unwrap().path, a);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn line_operations_edit_the_whole_document() {
         let root = scratch("lineops");
@@ -15394,6 +15471,29 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// RS-050: the Go to File `:line:column` suffix must move the caret to
+    /// the column too, not just the line.
+    #[test]
+    fn goto_file_query_lands_on_the_column() {
+        let root = scratch("goto-file-column");
+        let text = "fun a() {}\nval x = 1\n";
+        let file = root.join("A.kt");
+        fs::write(&file, text).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.goto_file_query = "A.kt:2:5".to_string();
+        studio.open_goto_query(&file);
+        assert_eq!(studio.cursor, (2, 5));
+        assert_eq!(studio.doc().unwrap().caret, offset_of(text, 2, 5));
+
+        // A column past the line end clamps instead of overshooting.
+        studio.goto_file_query = "A.kt:2:99".to_string();
+        studio.open_goto_query(&file);
+        assert_eq!(studio.cursor, (2, 10));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// RS-031: commenting a two-line selection touches every line and is one
     /// undo step.
     #[test]
@@ -15444,6 +15544,61 @@ val url = \"https://example.com/XXX\"
         assert_eq!(
             fs::read_to_string(&other).unwrap(),
             "class Banana { fun taste() = 2 }\n"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// SEMLOCK (A3.001): with no language server there is no reliable symbol
+    /// identity, so even a fully-open same-named pair must not be renamed.
+    #[test]
+    fn rename_refuses_without_a_language_server() {
+        let root = scratch("rename-semlock");
+        let text = "class Apple { fun taste() = 1 }\n";
+        let open = root.join("Apple.kt");
+        let other = root.join("Banana.kt");
+        fs::write(&open, text).unwrap();
+        fs::write(&other, "class Banana { fun taste() = 2 }\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&other);
+        studio.request_file(&open);
+        let offset = text.find("taste").unwrap();
+        studio.doc_mut().unwrap().set_caret(offset, offset);
+        studio.cursor = line_col_at(text, offset);
+        studio.rename_query = "flavor".to_string();
+        let result = studio.apply_rename();
+        assert!(result.is_err(), "no language server means no rename");
+        assert_eq!(studio.doc().unwrap().text, text);
+        assert_eq!(
+            fs::read_to_string(&other).unwrap(),
+            "class Banana { fun taste() = 2 }\n"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// SEMLOCK (A3.001): an open class must not be saved and moved on disk by
+    /// the name-only planner when no language server can resolve it.
+    #[test]
+    fn move_class_refuses_an_open_class_without_a_language_server() {
+        let root = scratch("move-semlock");
+        let package = root.join("app/src/main/java/com/example");
+        fs::create_dir_all(&package).unwrap();
+        let file = package.join("Foo.kt");
+        fs::write(&file, "package com.example\n\nclass Foo\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.doc_mut().unwrap().text.push_str("// unsaved\n");
+        studio.move_class_type = "Foo".to_string();
+        studio.move_class_target = "com.demo".to_string();
+        studio.preview_move_class();
+        assert!(studio.move_class_plan.is_some(), "the plan itself is known");
+        let result = studio.apply_move_class();
+        assert!(result.is_err(), "no language server means no move");
+        assert!(file.exists(), "the open class stays at its path");
+        assert!(
+            studio.doc().unwrap().text.contains("// unsaved"),
+            "the open buffer keeps its unsaved edit"
         );
         let _ = fs::remove_dir_all(&root);
     }
