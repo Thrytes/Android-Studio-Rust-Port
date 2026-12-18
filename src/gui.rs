@@ -5333,6 +5333,39 @@ fn avd_image_match_text(images: &[crate::avd::SystemImage], api: &str, abi: &str
     format!("{count} matching image(s)")
 }
 
+/// One multi-device install result as a row.
+fn multi_outcome_text(outcome: &crate::multidevice::Outcome) -> String {
+    format!("{}  {}  {}", outcome.serial, outcome.status, outcome.detail)
+}
+
+/// Resolved launch component and the command behind it.
+fn launch_plan_text(plan: Option<&crate::launchactivity::LaunchPlan>) -> Option<String> {
+    plan.map(|plan| format!("{}  [{}]", plan.component, plan.command()))
+}
+
+/// Delivery line plus whether the resumed activity was the expected handler.
+fn deep_link_result_text(
+    delivery: Option<&crate::deeplink::Delivery>,
+    check: Option<&crate::deeplink::DeliveryCheck>,
+) -> Option<(String, bool)> {
+    use crate::deeplink::DeliveryCheck;
+    let delivery = delivery?;
+    let (detail, handled) = match check {
+        Some(DeliveryCheck::Handled) => ("handled".to_string(), true),
+        Some(DeliveryCheck::OtherActivity(activity)) => {
+            (format!("opened {activity} instead"), false)
+        }
+        Some(DeliveryCheck::Unknown) => ("unverified".to_string(), false),
+        None => ("not checked".to_string(), false),
+    };
+    Some((format!("{}  {detail}", delivery.uri), handled))
+}
+
+/// One install-only result as a line.
+fn deploy_only_text(result: &crate::deployonly::Deployed) -> String {
+    format!("Installed {} ({})", result.package, result.artifact)
+}
+
 /// Whether snapshot actions have an emulator target.
 fn snapshot_target_ready(
     serial: Option<&str>,
@@ -5384,6 +5417,10 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut retry_save = false;
     let mut play = false;
     let mut apply_battery = false;
+    let mut deploy_multi = false;
+    let mut launch = false;
+    let mut deliver = false;
+    let mut install_only = false;
     let mut load_snapshots = false;
     let mut load_route = false;
     let mut next_posture = false;
@@ -5653,6 +5690,19 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 ui.label(RichText::new(message).size(10.0).color(ERROR));
                             }
                         }
+                        if ui
+                            .add_enabled(
+                                studio.selected_device.is_some(),
+                                egui::Button::new("Launch"),
+                            )
+                            .on_hover_text("Resolve the activity in the manifest and start it")
+                            .clicked()
+                        {
+                            launch = true;
+                        }
+                        if let Some(text) = launch_plan_text(studio.launch_plan.as_ref()) {
+                            ui.label(RichText::new(text).size(10.0).color(RUN_GREEN));
+                        }
                     });
                     egui::CollapsingHeader::new(
                         RichText::new("Deep link").strong().size(11.0),
@@ -5675,6 +5725,26 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             Err(message) => {
                                 ui.label(RichText::new(message).size(10.0).color(MUTED));
                             }
+                        }
+                        if ui
+                            .add_enabled(
+                                studio.selected_device.is_some(),
+                                egui::Button::new("Deliver"),
+                            )
+                            .on_hover_text("Send the link and check which activity resumed")
+                            .clicked()
+                        {
+                            deliver = true;
+                        }
+                        if let Some((message, handled)) = deep_link_result_text(
+                            studio.deep_link_delivery.as_ref(),
+                            studio.deep_link_check.as_ref(),
+                        ) {
+                            ui.label(
+                                RichText::new(message)
+                                    .size(10.0)
+                                    .color(if handled { RUN_GREEN } else { ERROR }),
+                            );
                         }
                     });
                     egui::CollapsingHeader::new(
@@ -5714,6 +5784,23 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             );
                             if ui.small_button("Copy plan").clicked() {
                                 copy = Some(plan.join("\n"));
+                            }
+                            if ui
+                                .add_enabled(
+                                    studio.selected_device.is_some(),
+                                    egui::Button::new("Install"),
+                                )
+                                .on_hover_text("Install the APK and leave the app stopped")
+                                .clicked()
+                            {
+                                install_only = true;
+                            }
+                            if let Some(result) = &studio.deploy_only_result {
+                                ui.label(
+                                    RichText::new(deploy_only_text(result))
+                                        .size(10.0)
+                                        .color(RUN_GREEN),
+                                );
                             }
                         }
                     });
@@ -5792,6 +5879,30 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 crate::multidevice::install_commands(&serials, "<apk>")
                             {
                                 ui.label(RichText::new(command).monospace().size(10.0));
+                            }
+                            if ui.button("Deploy").clicked() {
+                                deploy_multi = true;
+                            }
+                            for outcome in &studio.multi_device_outcomes {
+                                ui.label(
+                                    RichText::new(multi_outcome_text(outcome))
+                                        .monospace()
+                                        .size(10.0)
+                                        .color(if outcome.status == "failed" {
+                                            ERROR
+                                        } else {
+                                            MUTED
+                                        }),
+                                );
+                            }
+                            if !studio.multi_device_outcomes.is_empty() {
+                                ui.label(
+                                    RichText::new(crate::multidevice::summary(
+                                        &studio.multi_device_outcomes,
+                                    ))
+                                    .size(10.0)
+                                    .color(MUTED),
+                                );
                             }
                         }
                     });
@@ -6169,6 +6280,36 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if apply_battery {
         let _ = studio.simulate_low_battery();
+    }
+    if deploy_multi {
+        let serials: Vec<String> = studio
+            .devices
+            .iter()
+            .map(|device| device.serial.clone())
+            .collect();
+        match studio.deploy_to_devices(&serials) {
+            Ok(()) => {}
+            // A partial failure keeps the summary banner and the per-device rows.
+            Err(message) if studio.multi_device_outcomes.is_empty() => {
+                studio.banner = Some(Banner::Error(message));
+            }
+            Err(_) => {}
+        }
+    }
+    if launch {
+        if let Err(message) = studio.launch_configured_activity() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if deliver {
+        if let Err(message) = studio.deliver_deep_link() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if install_only {
+        if let Err(message) = studio.deploy_only_to_device() {
+            studio.banner = Some(Banner::Error(message));
+        }
     }
     if load_images {
         studio.load_system_images();
@@ -13155,5 +13296,74 @@ mod tests {
             "1 matching image(s)"
         );
         assert_eq!(avd_image_match_text(&images, "36", ""), "0 matching image(s)");
+    }
+
+    #[test]
+    fn multi_outcome_text_names_device_status_and_detail() {
+        let outcome = crate::multidevice::Outcome {
+            serial: "emulator-5554".to_string(),
+            status: "failed".to_string(),
+            detail: "install failed".to_string(),
+        };
+        assert_eq!(
+            multi_outcome_text(&outcome),
+            "emulator-5554  failed  install failed"
+        );
+    }
+
+    #[test]
+    fn launch_plan_text_names_the_component() {
+        assert_eq!(launch_plan_text(None), None);
+        let plan = crate::launchactivity::LaunchPlan {
+            declared: ".MainActivity".to_string(),
+            component: "com.example/.MainActivity".to_string(),
+            args: vec!["shell".to_string(), "am".to_string(), "start".to_string()],
+        };
+        assert_eq!(
+            launch_plan_text(Some(&plan)),
+            Some("com.example/.MainActivity  [adb shell am start]".to_string())
+        );
+    }
+
+    #[test]
+    fn deep_link_result_text_maps_the_check() {
+        use crate::deeplink::DeliveryCheck;
+        let delivery = crate::deeplink::Delivery {
+            uri: "demo://app/item".to_string(),
+            command: "adb shell am start -a android.intent.action.VIEW".to_string(),
+            activity: Some("com.example/.ItemActivity".to_string()),
+            explicit: false,
+        };
+        assert_eq!(
+            deep_link_result_text(Some(&delivery), Some(&DeliveryCheck::Handled)),
+            Some(("demo://app/item  handled".to_string(), true))
+        );
+        assert_eq!(
+            deep_link_result_text(
+                Some(&delivery),
+                Some(&DeliveryCheck::OtherActivity("com.example/.Other".to_string()))
+            ),
+            Some((
+                "demo://app/item  opened com.example/.Other instead".to_string(),
+                false
+            ))
+        );
+        assert_eq!(
+            deep_link_result_text(Some(&delivery), Some(&DeliveryCheck::Unknown)),
+            Some(("demo://app/item  unverified".to_string(), false))
+        );
+        assert_eq!(deep_link_result_text(None, None), None);
+    }
+
+    #[test]
+    fn deploy_only_text_names_package_and_artifact() {
+        let deployed = crate::deployonly::Deployed {
+            package: "com.example".to_string(),
+            artifact: "Success".to_string(),
+        };
+        assert_eq!(
+            deploy_only_text(&deployed),
+            "Installed com.example (Success)"
+        );
     }
 }
