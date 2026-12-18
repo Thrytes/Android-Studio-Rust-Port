@@ -1450,9 +1450,15 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
             let speed_seen_id = ui.make_persistent_id("project-speed-search-seen");
             let speed_active_id = ui.make_persistent_id("project-speed-search-active");
             let speed_field_id = ui.make_persistent_id("project-speed-search-field");
+            let speed_index_id = ui.make_persistent_id("project-speed-search-index");
+            let speed_focus_id = ui.make_persistent_id("project-speed-search-focus");
             let mut speed_active: bool = ui
                 .ctx()
                 .data(|data| data.get_temp(speed_active_id))
+                .unwrap_or(false);
+            let mut speed_focus: bool = ui
+                .ctx()
+                .data(|data| data.get_temp(speed_focus_id))
                 .unwrap_or(false);
             let mut speed: String =
                 ui.ctx().data(|data| data.get_temp(speed_id)).unwrap_or_default();
@@ -1460,10 +1466,48 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                 .ctx()
                 .data(|data| data.get_temp(speed_seen_id))
                 .unwrap_or_default();
+            let mut speed_index: usize = ui
+                .ctx()
+                .data(|data| data.get_temp(speed_index_id))
+                .unwrap_or(0);
+            // RS-409: arrow keys move the tree selection and the editor follows.
+            // Handled before the field renders so the TextEdit does not consume
+            // them for caret movement.
+            let field_focused =
+                ui.ctx().memory(|memory| memory.has_focus(speed_field_id));
+            if speed_active && field_focused {
+                let matches_list: Vec<PathBuf> = studio
+                    .tree
+                    .iter()
+                    .filter(|node| !node.is_dir && speed_search_matches(&node.name, &speed))
+                    .map(|node| node.path.clone())
+                    .collect();
+                if !matches_list.is_empty() {
+                    let mut moved = false;
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+                        speed_index = (speed_index + 1) % matches_list.len();
+                        moved = true;
+                    } else if ui
+                        .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
+                    {
+                        speed_index = (speed_index + matches_list.len() - 1) % matches_list.len();
+                        moved = true;
+                    }
+                    if moved {
+                        studio.request_file(&matches_list[speed_index]);
+                        // Keep the keyboard in the tree: the editor must not
+                        // steal focus after the file opens.
+                        studio.restore_editor = None;
+                        ui.ctx()
+                            .memory_mut(|memory| memory.request_focus(speed_field_id));
+                    }
+                }
+            }
             ui.horizontal(|ui| {
                 if ui.small_button("Find file").clicked() {
                     speed_active = true;
-                    ui.ctx().memory_mut(|memory| memory.request_focus(speed_field_id));
+                    // The field is added later this frame; focus it there.
+                    speed_focus = true;
                 }
                 if speed_active {
                     let field = ui.add(
@@ -1472,6 +1516,10 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                             .hint_text("file name")
                             .desired_width(170.0),
                     );
+                    if speed_focus {
+                        field.request_focus();
+                        speed_focus = false;
+                    }
                     field.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::accesskit::Role::TextInput,
@@ -1486,6 +1534,7 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
             if speed_active && speed != speed_seen {
+                speed_index = 0;
                 if !speed.trim().is_empty() {
                     if let Some(path) = studio
                         .tree
@@ -1503,6 +1552,8 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.ctx().data_mut(|data| {
                 data.insert_temp(speed_id, speed.clone());
                 data.insert_temp(speed_active_id, speed_active);
+                data.insert_temp(speed_index_id, speed_index);
+                data.insert_temp(speed_focus_id, speed_focus);
             });
 
             egui::ScrollArea::both()

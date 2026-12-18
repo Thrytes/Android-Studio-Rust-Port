@@ -2332,3 +2332,50 @@ fn speed_search_opens_the_first_matching_file() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn arrow_keys_move_the_tree_selection_into_the_editor() {
+    let root = project_with(
+        "tree-arrows",
+        &[("Alpha.kt", "class Alpha\n"), ("Beta.kt", "class Beta\n")],
+    );
+    let mut h = harness(&root);
+    h.run();
+
+    h.get_by_label("Find file").click();
+    h.run();
+    h.get_by_label("Speed search")
+        .set_text_value_accesskit("Kt");
+    h.run();
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("Alpha.kt".to_string())
+    );
+
+    // Click into the field like a user would, then walk with the arrows.
+    h.get_by_label("Speed search").focus();
+    h.run();
+    h.key_press(egui::Key::ArrowDown);
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("Beta.kt".to_string())
+    );
+
+    // It wraps and Up walks back.
+    h.key_press(egui::Key::ArrowDown);
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("Alpha.kt".to_string())
+    );
+    h.key_press(egui::Key::ArrowUp);
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("Beta.kt".to_string())
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
