@@ -17,6 +17,7 @@ pub mod base64url;
 pub mod batterycontrol;
 pub mod branchlist;
 pub mod bracketmatch;
+pub mod build;
 pub mod builderror;
 pub mod buildoutput;
 pub mod buildanalyzer;

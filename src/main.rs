@@ -10,7 +10,7 @@
 //! prints the parsed dependency tree, `profile` summarises a heap dump and
 //! `mcp` serves the same read-only operations over MCP stdio.
 
-mod build;
+use rstudio::build;
 
 use rstudio::adb;
 use rstudio::apk;

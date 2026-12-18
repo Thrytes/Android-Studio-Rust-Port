@@ -4535,6 +4535,8 @@ impl Studio {
     }
 
     pub fn load_project(&mut self, dir: &Path) {
+        // A build started for the previous project must not outlive it.
+        self.cancel_run();
         // Normalise so the session file keys the project the same way whether it
         // was opened from the CLI as `./fixtures/demo-app` or via the picker.
         let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
@@ -4568,6 +4570,11 @@ impl Studio {
         self.sync = SyncState::Never;
         self.sync_rx = None;
         self.sync_dependencies.clear();
+        // A search still running belongs to the project being left; bump the
+        // generation so its late answer can never land in the new project.
+        self.find_in_files = crate::findinfiles::FindInFilesState::default();
+        self.find_in_files_generation += 1;
+        self.find_in_files_rx = None;
         // Test results belong to the project that produced them.
         self.test_suites.clear();
         self.test_results_error = None;
@@ -8818,6 +8825,13 @@ impl Studio {
                     .filter(|qualifier| !qualifier.is_empty())
                     .collect();
                 let dir = crate::resqualifier::create_dir(&self.res_create_kind, &qualifiers)?;
+                // A bad name or extension must be explained before the file is
+                // written: aapt cannot index it and the error would otherwise
+                // only show up later during the build.
+                crate::resqualifier::validate_file(
+                    &self.res_create_name,
+                    &self.res_create_extension,
+                )?;
                 let file = crate::resqualifier::target_file(
                     &dir,
                     &self.res_create_name,
@@ -15759,6 +15773,40 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn local_history_restores_a_previous_revision_before_any_commit() {
+        let root = scratch("local-history");
+        let file = root.join("Notes.kt");
+        fs::write(&file, "val first = 1\n").unwrap();
+        let mut studio = studio_for(&root);
+        let store = scratch("local-history-store");
+        studio.local_history_root = Some(store.clone());
+        studio.open_tab(&file);
+
+        // Two saves make two stored revisions - no Git involved.
+        studio.doc_mut().unwrap().text = "val second = 2\n".to_string();
+        studio.save_active().unwrap();
+        studio.doc_mut().unwrap().text = "val third = 3\n".to_string();
+        studio.save_active().unwrap();
+
+        studio.open_local_history();
+        assert!(studio.local_history_open);
+        let index = studio
+            .local_history
+            .iter()
+            .position(|entry| fs::read_to_string(&entry.path).unwrap() == "val second = 2\n")
+            .expect("the second revision is stored");
+        studio.restore_history(index).unwrap();
+        assert_eq!(studio.doc().unwrap().text, "val second = 2\n");
+        assert!(!studio.local_history_open);
+        // The restore is one undo step back to the newest revision.
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, "val third = 3\n");
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&store);
+    }
+
+    #[test]
     fn history_snapshots_are_listed_newest_first_and_pruned() {
         let root = scratch("history");
         let file = Path::new("D:\\work\\Main.kt");
@@ -17469,6 +17517,104 @@ val url = \"https://example.com/XXX\"
             "same-file Back must return to the pre-search caret"
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn switching_projects_drops_an_in_flight_find_search() {
+        let root = scratch("race-switch-find");
+        fs::write(root.join("Old.kt"), "const val RACE_NEEDLE = 1\n").unwrap();
+        let other = scratch("race-switch-find-other");
+        fs::write(other.join("New.kt"), "val unrelated = 2\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.find_in_files.query = "RACE_NEEDLE".to_string();
+        studio.find_in_files.case_sensitive = true;
+        studio.start_find_in_files();
+        // The project switches before the worker's answer is collected.
+        studio.load_project(&other);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio.find_in_files.searching && std::time::Instant::now() < deadline {
+            studio.poll_find_in_files();
+        }
+        assert!(!studio.find_in_files.searching, "search did not finish");
+        assert!(
+            studio.find_in_files.results.is_empty(),
+            "the old project's hits landed in the new project: {:?}",
+            studio.find_in_files.results
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn twenty_rapid_project_switch_sequences_leave_no_stale_state() {
+        let first = scratch("race-a");
+        let second = scratch("race-b");
+        fs::write(first.join("OnlyFirst.kt"), "class OnlyFirst\n").unwrap();
+        fs::write(second.join("OnlySecond.kt"), "class OnlySecond\n").unwrap();
+        let mut studio = studio_for(&first);
+
+        for round in 0..20 {
+            let (current, other) = if round % 2 == 0 {
+                (&first, &second)
+            } else {
+                (&second, &first)
+            };
+            // Rapid churn while the project is open: create, rename, delete.
+            let file = current.join(format!("Race{round}.kt"));
+            fs::write(&file, format!("class Race{round}\n")).unwrap();
+            let moved = current.join(format!("Moved{round}.kt"));
+            fs::rename(&file, &moved).unwrap();
+            fs::remove_file(&moved).unwrap();
+
+            studio.load_project(other);
+            assert_eq!(studio.project.as_deref(), Some(other.as_path()));
+            assert!(studio.tabs.is_empty(), "round {round}: stale tab");
+            assert!(studio.configs.is_empty(), "round {round}: stale config");
+            assert!(matches!(studio.sync, SyncState::Never));
+            for node in &studio.tree {
+                assert!(
+                    node.path.exists(),
+                    "round {round}: stale tree entry {}",
+                    node.path.display()
+                );
+            }
+        }
+
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn switching_projects_stops_a_running_build() {
+        let first = scratch("race-switch-run");
+        let second = scratch("race-switch-run-other");
+        let mut studio = studio_for(&first);
+        let (_tx, rx) = channel();
+        let child = spawn_sleeper();
+        let pid = child.id();
+        studio.run = Some(Run {
+            task: ":app:assembleDebug".to_string(),
+            phase: RunPhase::Running,
+            exit_code: None,
+            log: LogBuffer::new(),
+            started: Some(std::time::Instant::now()),
+            child: Some(child),
+            pid,
+            rx,
+        });
+
+        studio.load_project(&second);
+        assert!(studio.run.is_none(), "the run handle survived the switch");
+        assert!(
+            !process_alive(pid),
+            "build process {pid} survived the project switch"
+        );
+
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
     }
 
     #[test]
