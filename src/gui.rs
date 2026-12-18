@@ -5280,6 +5280,59 @@ fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Text and colour for a banner message, for dialogs that repeat the outcome.
+fn banner_line(banner: &Banner) -> Option<(String, Color32)> {
+    match banner {
+        Banner::Info(message) => Some((message.clone(), RUN_GREEN)),
+        Banner::Error(message) => Some((message.clone(), ERROR)),
+    }
+}
+
+/// A completed AVD wipe as one line.
+fn wipe_outcome_text(outcome: &crate::avdwipe::WipeOutcome) -> String {
+    format!(
+        "{} file(s) removed, {}",
+        outcome.removed,
+        if outcome.verified {
+            "verified"
+        } else {
+            "leftovers remain"
+        }
+    )
+}
+
+/// (start, retry save, play) enabled for a recording phase.
+fn recording_actions(phase: crate::sessionrecord::Phase) -> (bool, bool, bool) {
+    use crate::sessionrecord::Phase;
+    match phase {
+        Phase::Pulled => (false, true, false),
+        Phase::Saved => (false, false, true),
+        Phase::Idle | Phase::Recording | Phase::Stopped => (true, false, false),
+    }
+}
+
+/// Outcome line of the last battery simulation: error first, then restore.
+fn battery_outcome_text(
+    captured: Option<&crate::batterycontrol::Snapshot>,
+    error: Option<&str>,
+) -> Option<(String, bool)> {
+    if let Some(error) = error {
+        return Some((error.to_string(), false));
+    }
+    captured.map(|snapshot| {
+        (
+            format!("Restored to original {}%", snapshot.battery.level),
+            true,
+        )
+    })
+}
+
+/// Count line for the AVD wizard's API/ABI filters.
+fn avd_image_match_text(images: &[crate::avd::SystemImage], api: &str, abi: &str) -> String {
+    let count = crate::avd::filter_images(images, api, abi).len();
+    format!("{count} matching image(s)")
+}
+
 /// Whether snapshot actions have an emulator target.
 fn snapshot_target_ready(
     serial: Option<&str>,
@@ -5326,6 +5379,11 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut sign_out = false;
     let mut snapshot_save = false;
     let mut snapshot_restore = false;
+    let mut wipe = false;
+    let mut record = false;
+    let mut retry_save = false;
+    let mut play = false;
+    let mut apply_battery = false;
     let mut load_snapshots = false;
     let mut load_route = false;
     let mut next_posture = false;
@@ -5538,6 +5596,18 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 copy = Some(command);
                             }
                         }
+                        // The guest's confirmation (or the reason it refused)
+                        // is the banner set by next_posture().
+                        if let Some((message, color)) =
+                            studio.banner.as_ref().and_then(banner_line)
+                        {
+                            ui.label(RichText::new(message).size(10.0).color(color));
+                        }
+                        ui.label(
+                            RichText::new(format!("profile: {}", studio.snapshot_avd))
+                                .size(9.5)
+                                .color(MUTED),
+                        );
                     });
                     egui::CollapsingHeader::new(
                         RichText::new("Launch activity").strong().size(11.0),
@@ -5798,6 +5868,26 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         if ui.small_button("Copy plan").clicked() {
                             copy = Some(plan.join("\n"));
                         }
+                        if ui
+                            .add_enabled(
+                                studio.selected_device.is_some(),
+                                egui::Button::new("Apply"),
+                            )
+                            .on_hover_text("Apply the level, verify it, then restore the device")
+                            .clicked()
+                        {
+                            apply_battery = true;
+                        }
+                        if let Some((message, ok)) = battery_outcome_text(
+                            studio.battery_captured.as_ref(),
+                            studio.battery_error.as_deref(),
+                        ) {
+                            ui.label(
+                                RichText::new(message)
+                                    .size(10.0)
+                                    .color(if ok { RUN_GREEN } else { ERROR }),
+                            );
+                        }
                     });
                     egui::CollapsingHeader::new(
                         RichText::new("Session recording").strong().size(11.0),
@@ -5834,6 +5924,45 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(RichText::new(&stop).monospace().size(10.0));
                         if ui.small_button("Copy stop").clicked() {
                             copy = Some(stop);
+                        }
+                        let (can_start, can_retry, can_play) =
+                            recording_actions(studio.record_phase);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    can_start && studio.selected_device.is_some(),
+                                    egui::Button::new("Start"),
+                                )
+                                .clicked()
+                            {
+                                record = true;
+                            }
+                            if ui
+                                .add_enabled(can_retry, egui::Button::new("Retry save"))
+                                .clicked()
+                            {
+                                retry_save = true;
+                            }
+                            if ui
+                                .add_enabled(can_play, egui::Button::new("Play"))
+                                .clicked()
+                            {
+                                play = true;
+                            }
+                        });
+                        ui.label(
+                            RichText::new(format!(
+                                "phase: {}",
+                                studio.record_phase.label()
+                            ))
+                            .size(10.0)
+                            .color(MUTED),
+                        );
+                        if let Some(path) = &studio.record_saved_path {
+                            ui.label(RichText::new(path).monospace().size(9.5).color(MUTED));
+                        }
+                        if let Some(error) = &studio.record_error {
+                            ui.label(RichText::new(error).size(10.0).color(ERROR));
                         }
                     });
                     egui::CollapsingHeader::new(
@@ -5880,6 +6009,37 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 crate::avdwipe::confirm_prompt(&studio.avd_name),
                                 crate::avdwipe::emulator_args(&studio.avd_name).join(" ")
                             ));
+                        }
+                        ui.separator();
+                        field_row(ui, "Wipe AVD", &mut studio.avd_wipe_name, "Pixel_10a");
+                        ui.label(
+                            RichText::new(format!("Type {} to confirm:", studio.avd_wipe_name))
+                                .size(9.5)
+                                .color(MUTED),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut studio.avd_wipe_typed)
+                                .hint_text(&studio.avd_wipe_name)
+                                .desired_width(220.0),
+                        );
+                        let can_wipe = crate::avdwipe::confirm(
+                            studio.avd_wipe_name.trim(),
+                            &studio.avd_wipe_typed,
+                        )
+                        .is_ok();
+                        if ui
+                            .add_enabled(can_wipe, egui::Button::new("Wipe"))
+                            .on_hover_text("Delete this AVD's writable data (irreversible)")
+                            .clicked()
+                        {
+                            wipe = true;
+                        }
+                        if let Some(outcome) = &studio.avd_wipe_outcome {
+                            ui.label(
+                                RichText::new(wipe_outcome_text(outcome))
+                                    .size(10.0)
+                                    .color(if outcome.verified { RUN_GREEN } else { WARNING }),
+                            );
                         }
                         ui.label(
                             RichText::new(crate::avdrename::retain_data_note())
@@ -5992,6 +6152,23 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if next_posture {
         studio.next_posture();
+    }
+    if wipe {
+        let _ = studio.wipe_avd();
+    }
+    if record {
+        let _ = studio.record_device_session();
+    }
+    if retry_save {
+        let _ = studio.retry_recording_save();
+    }
+    if play {
+        if let Err(message) = studio.play_recording() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if apply_battery {
+        let _ = studio.simulate_low_battery();
     }
     if load_images {
         studio.load_system_images();
@@ -9277,6 +9454,7 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     let mut create = false;
+    let mut refresh = false;
     egui::Window::new("Create Virtual Device")
         .open(&mut open)
         .collapsible(false)
@@ -9298,6 +9476,48 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             );
             ui.add_space(6.0);
             ui.label(RichText::new("System image").size(11.0).color(MUTED));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("API").size(11.0).color(MUTED));
+                let apis = crate::avd::api_levels(&studio.avd_wizard_images);
+                egui::ComboBox::from_id_salt("avd-wizard-api")
+                    .selected_text(if studio.avd_wizard_api.is_empty() {
+                        "Any".to_string()
+                    } else {
+                        studio.avd_wizard_api.clone()
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut studio.avd_wizard_api, String::new(), "Any");
+                        for api in apis {
+                            ui.selectable_value(&mut studio.avd_wizard_api, api.clone(), api);
+                        }
+                    });
+                ui.label(RichText::new("ABI").size(11.0).color(MUTED));
+                let abis = crate::avd::abis(&studio.avd_wizard_images, &studio.avd_wizard_api);
+                egui::ComboBox::from_id_salt("avd-wizard-abi")
+                    .selected_text(if studio.avd_wizard_abi.is_empty() {
+                        "Any".to_string()
+                    } else {
+                        studio.avd_wizard_abi.clone()
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut studio.avd_wizard_abi, String::new(), "Any");
+                        for abi in abis {
+                            ui.selectable_value(&mut studio.avd_wizard_abi, abi.clone(), abi);
+                        }
+                    });
+                if ui.button("Refresh").clicked() {
+                    refresh = true;
+                }
+            });
+            ui.label(
+                RichText::new(avd_image_match_text(
+                    &studio.avd_wizard_images,
+                    &studio.avd_wizard_api,
+                    &studio.avd_wizard_abi,
+                ))
+                .size(9.5)
+                .color(MUTED),
+            );
             let images: Vec<(usize, String)> = studio
                 .avd_wizard_images
                 .iter()
@@ -9389,6 +9609,9 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         if let Err(message) = studio.create_avd() {
             studio.avd_wizard_error = Some(message);
         }
+    }
+    if refresh {
+        studio.open_avd_wizard();
     }
     if !open {
         studio.avd_wizard_open = false;
@@ -12840,5 +13063,97 @@ mod tests {
             Some("R5CT1234"),
             std::slice::from_ref(&emulator)
         ));
+    }
+
+    #[test]
+    fn banner_line_keeps_text_and_severity() {
+        assert_eq!(
+            banner_line(&Banner::Info("guest confirmed".to_string())),
+            Some(("guest confirmed".to_string(), RUN_GREEN))
+        );
+        assert_eq!(
+            banner_line(&Banner::Error("not shown".to_string())),
+            Some(("not shown".to_string(), ERROR))
+        );
+    }
+
+    #[test]
+    fn wipe_outcome_text_reports_removed_and_verification() {
+        assert_eq!(
+            wipe_outcome_text(&crate::avdwipe::WipeOutcome {
+                removed: 3,
+                verified: true
+            }),
+            "3 file(s) removed, verified"
+        );
+        assert_eq!(
+            wipe_outcome_text(&crate::avdwipe::WipeOutcome {
+                removed: 1,
+                verified: false
+            }),
+            "1 file(s) removed, leftovers remain"
+        );
+    }
+
+    #[test]
+    fn recording_actions_follow_the_phase() {
+        use crate::sessionrecord::Phase;
+        assert_eq!(recording_actions(Phase::Idle), (true, false, false));
+        assert_eq!(recording_actions(Phase::Recording), (true, false, false));
+        assert_eq!(recording_actions(Phase::Stopped), (true, false, false));
+        assert_eq!(recording_actions(Phase::Pulled), (false, true, false));
+        assert_eq!(recording_actions(Phase::Saved), (false, false, true));
+    }
+
+    #[test]
+    fn battery_outcome_text_prefers_the_error() {
+        let snapshot = crate::batterycontrol::Snapshot {
+            battery: crate::batterycontrol::Battery {
+                level: 42,
+                ac_powered: false,
+                status: "Discharging".to_string(),
+            },
+            charging: false,
+        };
+        assert_eq!(
+            battery_outcome_text(Some(&snapshot), None),
+            Some(("Restored to original 42%".to_string(), true))
+        );
+        assert_eq!(
+            battery_outcome_text(Some(&snapshot), Some("command failed")),
+            Some(("command failed".to_string(), false))
+        );
+        assert_eq!(battery_outcome_text(None, None), None);
+    }
+
+    #[test]
+    fn avd_image_match_text_counts_the_filters() {
+        let images = vec![
+            crate::avd::SystemImage {
+                api: "android-34".to_string(),
+                variant: "google_apis".to_string(),
+                abi: "x86_64".to_string(),
+                path: std::path::PathBuf::from("images/android-34/x86_64"),
+            },
+            crate::avd::SystemImage {
+                api: "android-34".to_string(),
+                variant: "google_apis".to_string(),
+                abi: "arm64-v8a".to_string(),
+                path: std::path::PathBuf::from("images/android-34/arm64-v8a"),
+            },
+            crate::avd::SystemImage {
+                api: "android-35".to_string(),
+                variant: "google_apis".to_string(),
+                abi: "x86_64".to_string(),
+                path: std::path::PathBuf::from("images/android-35/x86_64"),
+            },
+        ];
+        assert_eq!(avd_image_match_text(&images, "", ""), "3 matching image(s)");
+        assert_eq!(avd_image_match_text(&images, "34", ""), "2 matching image(s)");
+        assert_eq!(
+            avd_image_match_text(&images, "android-34", "arm64-v8a"),
+            "1 matching image(s)"
+        );
+        assert_eq!(avd_image_match_text(&images, "36", ""), "0 matching image(s)");
     }
 }
