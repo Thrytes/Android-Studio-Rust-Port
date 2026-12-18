@@ -3453,6 +3453,31 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(RichText::new(crumb).size(10.5).color(TEXT));
                     }
                 }
+                ui.separator();
+                // Readiness is tracked separately for each subsystem, so an
+                // unavailable provider never looks like a failed sync.
+                let attached = studio.selected_device.as_ref().is_some_and(|serial| {
+                    studio.devices.iter().any(|device| &device.serial == serial)
+                });
+                let provider_status = studio.lsp_status();
+                let chips = [
+                    sync_readiness(&studio.sync),
+                    index_readiness(
+                        studio.symbol_index_scanned,
+                        studio.search_symbols().len(),
+                    ),
+                    provider_readiness(studio.lsp.is_some(), provider_status.as_deref()),
+                    device_readiness(
+                        studio.devices_loaded,
+                        studio.devices.len(),
+                        studio.selected_device.as_deref(),
+                        attached,
+                        studio.device_error.as_deref(),
+                    ),
+                ];
+                for (text, color) in chips {
+                    ui.label(RichText::new(text).size(9.5).color(color));
+                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (line, column) = studio.cursor;
@@ -3541,6 +3566,63 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
             });
         });
+}
+
+/// Readiness chip for Gradle sync.
+fn sync_readiness(state: &crate::studio::SyncState) -> (String, Color32) {
+    use crate::studio::SyncState;
+    match state {
+        SyncState::Never => ("Sync: not run".to_string(), MUTED),
+        SyncState::Running { .. } => ("Sync: running".to_string(), ACCENT),
+        SyncState::Ready { .. } => ("Sync: ready".to_string(), RUN_GREEN),
+        SyncState::Failed { .. } => ("Sync: failed".to_string(), ERROR),
+    }
+}
+
+/// Readiness chip for the symbol index.
+fn index_readiness(scanned: bool, symbols: usize) -> (String, Color32) {
+    if !scanned {
+        // A never-built and an invalidated index look the same from outside.
+        ("Index: stale".to_string(), WARNING)
+    } else if symbols == 0 {
+        ("Index: empty".to_string(), MUTED)
+    } else {
+        (format!("Index: {symbols} symbol(s)"), RUN_GREEN)
+    }
+}
+
+/// Readiness chip for the Kotlin provider.
+fn provider_readiness(running: bool, status: Option<&str>) -> (String, Color32) {
+    if running {
+        let text = status.unwrap_or("Kotlin LSP");
+        (format!("Provider: {text}"), RUN_GREEN)
+    } else if let Some(error) = status {
+        (format!("Provider: {error}"), ERROR)
+    } else {
+        ("Provider: off".to_string(), MUTED)
+    }
+}
+
+/// Readiness chip for device selection; `attached` is false for a stale serial.
+fn device_readiness(
+    loaded: bool,
+    devices: usize,
+    selected: Option<&str>,
+    attached: bool,
+    error: Option<&str>,
+) -> (String, Color32) {
+    if let Some(error) = error {
+        return (format!("Device: {error}"), ERROR);
+    }
+    if !loaded {
+        return ("Device: unknown".to_string(), MUTED);
+    }
+    match selected {
+        Some(serial) if attached => (format!("Device: {serial}"), RUN_GREEN),
+        Some(serial) => (format!("Device: {serial} (stale)"), WARNING),
+        None if devices == 0 => ("Device: none".to_string(), WARNING),
+        None => (format!("Device: {devices} available"), ACCENT),
+    }
 }
 
 fn editor_area(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -14586,5 +14668,88 @@ mod tests {
                 "range {start}..{end} is not the symbol"
             );
         }
+    }
+
+    #[test]
+    fn status_readiness_chips_name_each_subsystem() {
+        use crate::studio::SyncState;
+
+        assert_eq!(
+            sync_readiness(&SyncState::Never),
+            ("Sync: not run".to_string(), MUTED)
+        );
+        assert_eq!(
+            sync_readiness(&SyncState::Running {
+                started: std::time::Instant::now()
+            })
+            .0,
+            "Sync: running"
+        );
+        assert_eq!(
+            sync_readiness(&SyncState::Failed {
+                message: "boom".to_string()
+            })
+            .0,
+            "Sync: failed"
+        );
+        assert_eq!(
+            sync_readiness(&SyncState::Ready {
+                model: crate::sync::ProjectModel {
+                    gradle: "9.5".to_string(),
+                    agp: None,
+                    variants: Vec::new(),
+                    library_modules: Vec::new(),
+                },
+                at: std::time::SystemTime::now(),
+                elapsed: std::time::Duration::from_secs(1),
+            }),
+            ("Sync: ready".to_string(), RUN_GREEN)
+        );
+
+        assert_eq!(
+            index_readiness(false, 10),
+            ("Index: stale".to_string(), WARNING)
+        );
+        assert_eq!(index_readiness(true, 0), ("Index: empty".to_string(), MUTED));
+        assert_eq!(index_readiness(true, 7).0, "Index: 7 symbol(s)");
+
+        assert_eq!(
+            provider_readiness(false, None),
+            ("Provider: off".to_string(), MUTED)
+        );
+        assert_eq!(
+            provider_readiness(false, Some("boom")),
+            ("Provider: boom".to_string(), ERROR)
+        );
+        assert_eq!(
+            provider_readiness(true, Some("Kotlin LSP: diagnostics")).0,
+            "Provider: Kotlin LSP: diagnostics"
+        );
+
+        assert_eq!(
+            device_readiness(false, 0, None, false, None),
+            ("Device: unknown".to_string(), MUTED)
+        );
+        assert_eq!(
+            device_readiness(true, 0, None, false, None),
+            ("Device: none".to_string(), WARNING)
+        );
+        assert_eq!(
+            device_readiness(true, 2, None, false, None).0,
+            "Device: 2 available"
+        );
+        assert_eq!(
+            device_readiness(true, 2, Some("emulator-5554"), true, None),
+            ("Device: emulator-5554".to_string(), RUN_GREEN)
+        );
+        // A selected serial that vanished from the device list is stale.
+        assert_eq!(
+            device_readiness(true, 2, Some("gone"), false, None),
+            ("Device: gone (stale)".to_string(), WARNING)
+        );
+        assert_eq!(
+            device_readiness(true, 2, Some("gone"), false, Some("adb missing")).0,
+            "Device: adb missing"
+        );
     }
 }
