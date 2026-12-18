@@ -5873,13 +5873,13 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         );
                         ui.horizontal(|ui| {
                             if ui
-                                .add_enabled(target_ready, egui::Button::new("Save"))
+                                .add_enabled(target_ready, egui::Button::new("Save snapshot"))
                                 .clicked()
                             {
                                 snapshot_save = true;
                             }
                             if ui
-                                .add_enabled(target_ready, egui::Button::new("Restore"))
+                                .add_enabled(target_ready, egui::Button::new("Restore snapshot"))
                                 .clicked()
                             {
                                 snapshot_restore = true;
@@ -5899,7 +5899,7 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .color(snapshot_result_color(result.success)),
                             );
                         }
-                        ui.label(
+                        let caption = ui.label(
                             RichText::new("Paste `adb -s <serial> emu avd snapshot list` output:")
                                 .size(10.0)
                                 .color(MUTED),
@@ -5909,7 +5909,8 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .desired_rows(4)
                                 .code_editor()
                                 .desired_width(f32::INFINITY),
-                        );
+                        )
+                        .labelled_by(caption.id);
                         if ui.button("Parse").clicked() {
                             load_snapshots = true;
                         }
@@ -5939,7 +5940,7 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new("Location route").strong().size(11.0),
                     )
                     .show(ui, |ui| {
-                        ui.label(
+                        let caption = ui.label(
                             RichText::new("Paste a GPX or KML track:")
                                 .size(10.0)
                                 .color(MUTED),
@@ -5949,7 +5950,8 @@ fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .desired_rows(5)
                                 .code_editor()
                                 .desired_width(f32::INFINITY),
-                        );
+                        )
+                        .labelled_by(caption.id);
                         if ui.button("Replay plan").clicked() {
                             load_route = true;
                         }
@@ -11768,24 +11770,13 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let reports = crate::testreport::reports_in(&studio.test_results_directory());
     let report_id = ui.make_persistent_id("test-report-choice");
     let reopened_id = ui.make_persistent_id("test-report-reopened");
-    let mut chosen: Option<PathBuf> = ui.ctx().data(|data| data.get_temp(report_id));
+    let mut chosen: Option<PathBuf> = ui
+        .ctx()
+        .data(|data| data.get_temp::<Option<PathBuf>>(report_id))
+        .flatten();
     if !reports.is_empty() {
         ui.horizontal(|ui| {
-            let picker = egui::ComboBox::from_id_salt("test-report-picker")
-                .selected_text(
-                    chosen
-                        .as_ref()
-                        .map(|path| report_name(path))
-                        .unwrap_or_else(|| "Choose report".to_string()),
-                )
-                .show_ui(ui, |ui| {
-                    for path in &reports {
-                        ui.selectable_value(&mut chosen, Some(path.clone()), report_name(path));
-                    }
-                });
-            picker.response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "test report")
-            });
+            ui.label(RichText::new("Exported runs").size(10.0).color(MUTED));
             if ui
                 .add_enabled(chosen.is_some(), egui::Button::new("Reopen"))
                 .clicked()
@@ -11793,7 +11784,29 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 reopen = true;
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            for path in &reports {
+                let selected = chosen.as_ref() == Some(path);
+                if ui.selectable_label(selected, report_name(path)).clicked() {
+                    chosen = Some(path.clone());
+                }
+            }
+        });
     }
+    ui.label(
+        RichText::new(format!(
+            "Selected report: {}",
+            chosen
+                .as_ref()
+                .map(|path| report_name(path))
+                .unwrap_or_else(|| "none".to_string())
+        ))
+        .size(9.5)
+        .color(MUTED),
+    );
+    // The chooser is a per-frame local, so remember it for the Reopen click.
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(report_id, chosen.clone()));
     if reopen {
         if let Some(path) = &chosen {
             match crate::testreport::reopen(path) {

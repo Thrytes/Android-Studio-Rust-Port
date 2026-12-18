@@ -2018,3 +2018,151 @@ fn design_panel_previews_with_project_theme_and_device_density() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn device_tools_snapshot_result_and_refusal_are_shown() {
+    let root = project_with("snapshot-dialog", &[("src/Main.kt", "")]);
+    let mut h = harness(&root);
+    h.state_mut().studio.device_tools_open = true;
+    h.state_mut().studio.selected_device = Some("emulator-5554".to_string());
+    h.state_mut().studio.snapshot_avd = "Pixel_10a".to_string();
+    h.state_mut().studio.snapshot_name = String::new();
+    h.state_mut().studio.snapshot_result = Some(rstudio::emulatorsnapshot::SnapshotResult {
+        action: rstudio::emulatorsnapshot::SnapshotAction::Save,
+        name: "quickboot".to_string(),
+        success: false,
+        message: "Could not save quickboot: disk full".to_string(),
+    });
+    h.run();
+
+    h.get_by_label("Snapshots").scroll_to_me();
+    h.run();
+    h.get_by_label("Snapshots").click();
+    h.run();
+    assert!(h.query_by_label_contains("Could not save quickboot").is_some());
+
+    // An empty name is refused before any adb call.
+    h.get_by_label("Save snapshot").click();
+    h.run();
+    match &h.state().studio.banner {
+        Some(rstudio::studio::Banner::Error(message)) => {
+            assert!(message.contains("snapshot name"), "{message}");
+        }
+        other => panic!("expected error banner, got {other:?}"),
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn test_results_chooser_reopens_an_exported_run() {
+    let root = project_with("test-results-reopen", &[("app/src/Main.kt", "")]);
+    let mut h = harness(&root);
+    h.state_mut().studio.configs = vec![RunConfig {
+        label: "app · debug".to_string(),
+        task: ":app:assembleDebug".to_string(),
+        module: ":app".to_string(),
+        variant: "debug".to_string(),
+        module_dir: root.join("app"),
+        application_id: "com.example".to_string(),
+    }];
+    h.state_mut().studio.selected_config = 0;
+    let reports = root.join("app/build/test-results");
+    fs::create_dir_all(&reports).unwrap();
+    fs::write(
+        reports.join("TEST-MainTest.xml"),
+        "<testsuite name=\"com.example.MainTest\" tests=\"2\" failures=\"1\" skipped=\"0\" time=\"0.2\">\n  <testcase classname=\"com.example.MainTest\" name=\"adds\" time=\"0.1\"/>\n  <testcase classname=\"com.example.MainTest\" name=\"fails\" time=\"0.1\"><failure message=\"boom\">at com.example.MainTest.fails(MainTest.kt:12)</failure></testcase>\n</testsuite>\n",
+    )
+    .unwrap();
+    h.state_mut().studio.show_build = true;
+    h.state_mut().studio.build_tab = BuildTab::TestResults;
+    h.run();
+
+    h.get_by_label("TEST-MainTest.xml").click();
+    h.run();
+    // The chooser value is stored at the end of the click frame, so the
+    // Reopen button updates one frame later.
+    h.run();
+    assert!(
+        h.query_by_label_contains("Selected report: TEST-MainTest.xml")
+            .is_some(),
+        "the report row click did not stick"
+    );
+    h.get_by_label("Reopen").click();
+    h.run();
+
+    assert_eq!(
+        h.state().studio.test_suites.len(),
+        1,
+        "error: {:?}, banner: {:?}",
+        h.state().studio.test_results_error,
+        h.state().studio.banner
+    );
+    assert!(
+        h.query_by_label_contains("Reopened: 1 passed, 1 failed, 0 skipped")
+            .is_some()
+    );
+    assert!(
+        h.query_all_by_label_contains("MainTest.fails").count() >= 1,
+        "the failure row is not listed"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn apk_analyzer_shows_component_groups_and_size_columns() {
+    let root = project_with("apk-analyzer-groups", &[("src/Main.kt", "")]);
+    let mut h = harness(&root);
+    h.state_mut().studio.apk_entries = vec![
+        rstudio::apkentries::ApkEntry {
+            name: "classes.dex".to_string(),
+            compressed: 100,
+            uncompressed: 200,
+        },
+        rstudio::apkentries::ApkEntry {
+            name: "res/layout/main.xml".to_string(),
+            compressed: 50,
+            uncompressed: 100,
+        },
+    ];
+    h.state_mut().studio.apk_analyzer_open = true;
+    h.run();
+
+    // One aggregate line per component (read-only dialog: no action to click).
+    assert_eq!(h.query_all_by_label_contains("in APK").count(), 2);
+    assert!(h.query_by_label_contains("classes.dex").is_some());
+    // Compressed and raw columns are both painted.
+    let column = |text: &str| format!("{:>12}", text);
+    assert_eq!(h.query_all_by_label(&column("200 B")).count(), 1);
+    assert_eq!(h.query_all_by_label(&column("100 B")).count(), 2);
+    assert_eq!(h.query_all_by_label(&column("50 B")).count(), 1);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn markdown_preview_opens_local_links() {
+    let root = project_with(
+        "markdown-links",
+        &[
+            ("README.md", "# Docs\n\nSee [guide](guide.md).\n"),
+            ("guide.md", "# Guide\n"),
+        ],
+    );
+    let readme = root.join("README.md");
+    let mut h = harness(&root);
+    h.run();
+    h.state_mut().studio.request_file(&readme);
+    h.state_mut().studio.markdown_preview_open = true;
+    h.run();
+
+    h.get_by_label_contains("guide -> ").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("guide.md".to_string())
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
