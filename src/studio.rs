@@ -2223,6 +2223,8 @@ pub struct Studio {
     pub lsp_error: Option<String>,
     /// Text last sent to the language server, per document.
     lsp_sent: HashMap<PathBuf, String>,
+    /// Local inspection diagnostics per document, refreshed on every change.
+    local_diagnostics: HashMap<PathBuf, Vec<crate::lsp::Diagnostic>>,
     /// Variant analysis last handed to the Kotlin server, or queued for its
     /// next start. Compared on every variant switch so an unchanged variant
     /// never re-sends the configuration.
@@ -2886,6 +2888,7 @@ impl Studio {
             lsp_enabled: crate::kotlin_lsp::enabled(),
             lsp_error: None,
             lsp_sent: HashMap::new(),
+            local_diagnostics: HashMap::new(),
             lsp_analysis: None,
             lsp_last_refresh: None,
             hover_text: None,
@@ -3961,14 +3964,22 @@ impl Studio {
     }
 
     /// Push the buffer's current text to the server after an edit.
+    ///
+    /// Local inspections are computed first, so they update even when no
+    /// language server is configured; a configured server receives the change
+    /// as before.
     pub fn lsp_did_change(&mut self, path: &Path) {
-        if self.lsp.is_none() {
-            return;
-        }
         let Some(doc) = self.tabs.iter().find(|doc| doc.path == path) else {
             return;
         };
         let text = doc.text.clone();
+        let extension = doc.extension();
+        let local = crate::lsp::local_diagnostics(&text, &extension);
+        self.local_diagnostics.insert(path.to_path_buf(), local);
+
+        if self.lsp.is_none() {
+            return;
+        }
         if self.lsp_sent.get(path).map(String::as_str) == Some(text.as_str()) {
             return;
         }
@@ -3980,12 +3991,38 @@ impl Studio {
         }
     }
 
-    /// Diagnostics for one file; empty when the server is off or the file is clean.
+    /// Server diagnostics for `path` merged with local inspections.
+    ///
+    /// The server list is never dropped; local findings are added and exact
+    /// duplicates collapse. With no server configured this is just the
+    /// inspection list, so squiggles and the gutter keep working.
     pub fn lsp_diagnostics(&self, path: &Path) -> Vec<crate::lsp::Diagnostic> {
-        self.lsp
+        let server = self
+            .lsp
             .as_ref()
             .map(|client| client.diagnostics_for(path))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        self.merge_diagnostics(path, &server)
+    }
+
+    /// Merge `server` diagnostics for `path` with its local inspections.
+    pub fn merge_diagnostics(
+        &self,
+        path: &Path,
+        server: &[crate::lsp::Diagnostic],
+    ) -> Vec<crate::lsp::Diagnostic> {
+        let local = self
+            .local_diagnostics
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| {
+                self.tabs
+                    .iter()
+                    .find(|doc| doc.path == path)
+                    .map(|doc| crate::lsp::local_diagnostics(&doc.text, &doc.extension()))
+                    .unwrap_or_default()
+            });
+        crate::lsp::merged_diagnostics(server, &local)
     }
 
     /// Short status for the status bar.
@@ -22603,6 +22640,67 @@ R100\told/Old.kt\tnew/New.kt
             |_| Ok("sys.boot_completed=1".to_string()),
         );
         assert!(matches!(booted, crate::emulator::BootOutcome::Booted));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn local_diagnostics_merge_with_server() {
+        let root = scratch("local-diag");
+        let file = root.join("Main.kt");
+        let text = format!("// TODO: fix\n{}\n", "x".repeat(130));
+        fs::write(&file, &text).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.lsp_did_change(&file);
+
+        // No language server configured: inspections still appear.
+        let local = studio.lsp_diagnostics(&file);
+        let has_source = |diagnostics: &[crate::lsp::Diagnostic], source: &str| {
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.source.as_deref() == Some(source))
+        };
+        assert!(has_source(&local, "inspection:todo-comment"), "{local:?}");
+        assert!(has_source(&local, "inspection:long-line"), "{local:?}");
+        assert!(
+            local
+                .iter()
+                .any(|diagnostic| matches!(diagnostic.severity, crate::lsp::Severity::Hint)),
+            "{local:?}"
+        );
+
+        // A fake server error on line 2 is kept next to the inspection.
+        let server = crate::lsp::Diagnostic {
+            line: 1,
+            end_line: 1,
+            start_col: 0,
+            end_col: 1,
+            severity: crate::lsp::Severity::Error,
+            message: "server error".to_string(),
+            source: Some("kotlin".to_string()),
+        };
+        let merged = studio.merge_diagnostics(&file, &[server.clone()]);
+        assert!(merged.contains(&server), "{merged:?}");
+        assert!(
+            merged.iter().any(|diagnostic| diagnostic
+                .source
+                .as_deref()
+                .is_some_and(|source| source.starts_with("inspection:"))),
+            "{merged:?}"
+        );
+
+        // An identical entry appears once.
+        let duplicate = local[0].clone();
+        let merged = studio.merge_diagnostics(&file, &[duplicate.clone()]);
+        assert_eq!(
+            merged
+                .iter()
+                .filter(|diagnostic| **diagnostic == duplicate)
+                .count(),
+            1,
+            "{merged:?}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
