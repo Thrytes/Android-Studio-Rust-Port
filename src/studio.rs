@@ -13890,6 +13890,84 @@ impl Studio {
         let _ = crate::adb::forward_remove(&adb, &serial, port);
         result
     }
+
+    /// Source line of a JDWP location through the client's method line table.
+    pub fn debug_source_line<T: crate::debugger_client::Transport>(
+        &mut self,
+        client: &mut crate::debugger_client::DebuggerClient<T>,
+        location: &crate::debugger_client::Location,
+    ) -> Result<Option<u32>, String> {
+        client.source_line(location, 8)
+    }
+
+    /// Project source path for a runtime class and its reported source file.
+    pub fn debug_source_path(&self, signature: &str, source_file: &str) -> Option<String> {
+        crate::debugger_client::source_path(signature, source_file)
+    }
+
+    /// Bind pending breakpoints to a class the VM just prepared.
+    ///
+    /// Classes that no pending breakpoint asks for are ignored, so a
+    /// ClassPrepare for an unrelated class costs nothing. Each produced
+    /// request gets a request id recorded on its breakpoint.
+    pub fn bind_debug_class(
+        &mut self,
+        class: &crate::debugger::LoadedClass,
+    ) -> Vec<crate::debugger::BoundBreakpoint> {
+        if !self.debug.wants_class(&class.signature) {
+            return Vec::new();
+        }
+        let bound = self.debug.bind_class(class, 8);
+        for (index, item) in bound.iter().enumerate() {
+            self.debug
+                .record_breakpoint_request(&item.path, item.line, index as u32 + 1);
+        }
+        bound
+    }
+
+    /// Step the paused thread; the thread stays owned by the session.
+    pub fn debug_step(
+        &mut self,
+        kind: crate::debugger::StepKind,
+    ) -> Option<crate::debugger::JdwpCommand> {
+        self.debug.begin_step(kind, 8)
+    }
+
+    /// Resume the paused thread.
+    pub fn debug_resume(&mut self) -> Option<crate::debugger::JdwpCommand> {
+        self.debug.resume(8)
+    }
+
+    /// Suspend the selected thread so it can be resumed or stepped.
+    pub fn debug_pause(&mut self) -> Option<crate::debugger::JdwpCommand> {
+        let thread = self.debug.threads.get(self.debug.selected_thread)?.id;
+        Some(crate::debugger::suspend_thread(thread, 8))
+    }
+
+    /// Store the VM's thread list from an AllThreads reply.
+    pub fn load_debug_threads(&mut self, payload: &[u8]) -> usize {
+        self.debug.apply_threads(payload, 8)
+    }
+
+    /// Select a thread; the frames of the old one are cleared.
+    pub fn select_debug_thread(&mut self, index: usize) -> bool {
+        self.debug.select_thread(index)
+    }
+
+    /// Frames request for the selected thread.
+    pub fn debug_thread_frames_request(&self) -> Option<crate::debugger::JdwpCommand> {
+        self.debug.request_selected_thread_frames(8)
+    }
+
+    /// Store a ThreadReference.Frames reply.
+    pub fn load_debug_frames(&mut self, payload: &[u8]) -> usize {
+        self.debug.load_frames(payload, 8)
+    }
+
+    /// Select a stack frame; its variables are cleared.
+    pub fn select_debug_frame(&mut self, index: usize) -> bool {
+        self.debug.select_frame(index)
+    }
 }
 
 /// AVD names installed in the SDK, from `emulator -list-avds`.
@@ -19651,6 +19729,192 @@ fun Home() {
         assert!(calls.contains("pm list packages"), "{calls}");
         assert!(calls.contains("pidof com.example.app"), "{calls}");
         assert!(!calls.contains("am start"), "install-only must not launch: {calls}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// In-memory JDWP transport: queued replies plus everything sent.
+    struct FakeJdwp {
+        incoming: std::collections::VecDeque<Vec<u8>>,
+        sent: Vec<u8>,
+    }
+
+    impl FakeJdwp {
+        fn new(chunks: Vec<Vec<u8>>) -> Self {
+            Self {
+                incoming: chunks.into(),
+                sent: Vec::new(),
+            }
+        }
+    }
+
+    impl crate::debugger_client::Transport for FakeJdwp {
+        fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.sent.extend_from_slice(bytes);
+            Ok(())
+        }
+
+        fn recv(&mut self) -> Result<Vec<u8>, String> {
+            self.incoming
+                .pop_front()
+                .ok_or_else(|| "no more data".to_string())
+        }
+    }
+
+    #[test]
+    fn source_mapping_uses_the_fake_jdwp_transport() {
+        let root = scratch("dbg-source-map");
+        let mut studio = studio_for(&root);
+
+        // A Method.LineTable reply: two entries, the second starting at 5.
+        let mut writer = crate::jdwp::Writer::new();
+        writer.u8(0).u8(20).u4(2).u8(0).u4(12).u8(5).u4(20);
+        let reply = crate::jdwp::encode_reply(1, 0, &writer.into_bytes());
+        let mut client = crate::debugger_client::DebuggerClient::new(FakeJdwp::new(vec![reply]));
+        let location = crate::debugger_client::Location {
+            type_tag: 1,
+            class_id: 7,
+            method_id: 9,
+            index: 6,
+        };
+
+        let line = studio.debug_source_line(&mut client, &location).unwrap();
+        assert_eq!(line, Some(20), "index 6 belongs to the entry at 5");
+        assert_eq!(
+            studio
+                .debug_source_path("Lcom/example/Main$Inner;", "Main.kt")
+                .as_deref(),
+            Some("com/example/Main.kt")
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn breakpoint_binds_on_class_prepare() {
+        let root = scratch("dbg-bind");
+        let file = root.join("Screen.kt");
+        fs::write(&file, "fun Screen() {\n}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.toggle_breakpoint_at_line(2);
+
+        let class = crate::debugger::LoadedClass {
+            class_id: 42,
+            signature: "Lcom/example/Screen;".to_string(),
+            source: file.clone(),
+            lines: vec![crate::debugger::ExecutableLine {
+                method_id: 5,
+                index: 0,
+                line: 2,
+            }],
+        };
+        let bound = studio.bind_debug_class(&class);
+        assert_eq!(bound.len(), 1);
+        let breakpoint = studio
+            .debug
+            .breakpoints
+            .iter()
+            .find(|breakpoint| breakpoint.line == 2)
+            .unwrap();
+        assert_eq!(
+            breakpoint.state,
+            crate::debugger::BreakpointState::Verified { line: 2 }
+        );
+        assert_eq!(breakpoint.request_id, Some(1));
+
+        // An unrelated class does not bind the same breakpoint again.
+        let other = crate::debugger::LoadedClass {
+            class_id: 43,
+            signature: "Lcom/example/Other;".to_string(),
+            source: file,
+            lines: vec![crate::debugger::ExecutableLine {
+                method_id: 6,
+                index: 0,
+                line: 2,
+            }],
+        };
+        assert!(studio.bind_debug_class(&other).is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn step_keeps_thread_ownership() {
+        let root = scratch("dbg-step");
+        let mut studio = studio_for(&root);
+        studio
+            .debug
+            .set_state(crate::debugger::SessionState::Running);
+        assert!(studio.debug.on_paused(7));
+
+        let command = studio.debug_step(crate::debugger::StepKind::Over).unwrap();
+        assert_eq!(studio.debug.paused_thread, Some(7));
+        assert!(studio.debug.is_stepping());
+        assert_eq!(&command.data[..8], &7u64.to_be_bytes());
+
+        let resume = studio.debug_resume().unwrap();
+        assert_eq!(studio.debug.paused_thread, None);
+        assert_eq!(&resume.data[..8], &7u64.to_be_bytes());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pause_and_resume_follow_the_selected_thread() {
+        let root = scratch("dbg-resume");
+        let mut studio = studio_for(&root);
+        let mut writer = crate::jdwp::Writer::new();
+        writer.u4(1).id(101, 8).string("main");
+        assert_eq!(studio.load_debug_threads(&writer.into_bytes()), 1);
+
+        let pause = studio.debug_pause().unwrap();
+        assert_eq!(&pause.data[..8], &101u64.to_be_bytes());
+
+        studio
+            .debug
+            .set_state(crate::debugger::SessionState::Running);
+        assert!(studio.debug.on_paused(101));
+        let resume = studio.debug_resume().unwrap();
+        assert_eq!(studio.debug.paused_thread, None);
+        assert_eq!(studio.debug.state, crate::debugger::SessionState::Running);
+        assert_eq!(&resume.data[..8], &101u64.to_be_bytes());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn thread_list_selection_and_frames() {
+        let root = scratch("dbg-threads");
+        let mut studio = studio_for(&root);
+        let mut writer = crate::jdwp::Writer::new();
+        writer
+            .u4(2)
+            .id(101, 8)
+            .string("main")
+            .id(102, 8)
+            .string("worker");
+        assert_eq!(studio.load_debug_threads(&writer.into_bytes()), 2);
+
+        assert!(studio.select_debug_thread(1));
+        assert_eq!(studio.debug.threads[studio.debug.selected_thread].id, 102);
+        let request = studio.debug_thread_frames_request().unwrap();
+        assert_eq!(&request.data[..8], &102u64.to_be_bytes());
+
+        let mut frames = crate::jdwp::Writer::new();
+        frames.u4(2);
+        for (frame_id, class_id, method_id) in [(11u64, 21u64, 31u64), (12, 22, 32)] {
+            frames
+                .id(frame_id, 8)
+                .u1(1)
+                .id(class_id, 8)
+                .id(method_id, 8)
+                .u8(0);
+        }
+        assert_eq!(studio.load_debug_frames(&frames.into_bytes()), 2);
+        assert!(studio.select_debug_frame(1));
+        assert_eq!(studio.debug.selected_frame, 1);
+        assert!(!studio.select_debug_frame(2));
 
         let _ = fs::remove_dir_all(&root);
     }
