@@ -2166,3 +2166,95 @@ fn markdown_preview_opens_local_links() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn audited_widgets_expose_accessible_names() {
+    let root = project_with(
+        "a11y-names",
+        &[
+            ("src/Color.kt", "val brand = 0xFF336699\n"),
+            (
+                "res/layout/activity_main.xml",
+                "<LinearLayout><TextView /></LinearLayout>\n",
+            ),
+        ],
+    );
+    let mut h = harness(&root);
+    h.run();
+
+    // Finding 1: panel close buttons.
+    h.state_mut().studio.show_project = true;
+    h.state_mut().studio.show_structure = true;
+    h.state_mut().studio.show_build = true;
+    h.run();
+    assert!(h.query_by_label("Hide Project").is_some());
+    assert!(h.query_by_label("Hide Structure").is_some());
+    assert!(h.query_by_label("Hide Build panel").is_some());
+
+    // Findings 4-5: gutter breakpoint state and colour swatch.
+    h.state_mut()
+        .studio
+        .request_file(&root.join("src/Color.kt"));
+    h.run();
+    assert!(h.query_by_label("Color #336699").is_some());
+    h.get_by_label("Breakpoint on line 1: not set").click();
+    h.run();
+    assert!(h.query_by_label("Breakpoint on line 1: set").is_some());
+
+    // Finding 1: close file and close find.
+    assert!(h.query_by_label("Close file").is_some());
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run();
+    assert!(h.query_by_label("Close find").is_some());
+
+    // Finding 2: device arrows in the design panel.
+    let layout = root.join("res/layout/activity_main.xml");
+    h.state_mut().studio.request_file(&layout);
+    h.state_mut().studio.layout_mode = rstudio::studio::LayoutMode::Design;
+    h.run();
+    assert!(h.query_by_label("Previous device").is_some());
+    assert!(h.query_by_label("Next device").is_some());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn audited_form_inputs_expose_accessible_names() {
+    let root = project_with("a11y-inputs", &[("src/Main.kt", "")]);
+    let mut h = harness(&root);
+    h.run();
+
+    h.state_mut().studio.vector_asset_open = true;
+    h.run();
+    assert!(h.query_by_label("Name").is_some(), "vector asset name");
+    h.state_mut().studio.vector_asset_open = false;
+
+    h.state_mut().studio.avd_wizard_open = true;
+    h.run();
+    assert!(h.query_by_label("AVD name").is_some(), "AVD name");
+    h.state_mut().studio.avd_wizard_open = false;
+
+    h.state_mut().studio.widget_palette_open = true;
+    h.run();
+    assert!(h.query_by_label("Search").is_some(), "widget palette search");
+    h.state_mut().studio.widget_palette_open = false;
+
+    h.state_mut().studio.res_rename_open = true;
+    h.run();
+    assert!(h.query_by_label("Kind").is_some(), "rename kind");
+    assert!(h.query_by_label("Old").is_some(), "rename old");
+    assert!(h.query_by_label("New").is_some(), "rename new");
+    h.state_mut().studio.res_rename_open = false;
+
+    h.state_mut().studio.move_class_open = true;
+    h.run();
+    assert!(h.query_by_label("Type").is_some(), "move class type");
+    h.state_mut().studio.move_class_open = false;
+
+    h.state_mut().studio.change_signature_open = true;
+    h.run();
+    assert!(h.query_by_label("Method").is_some(), "change signature method");
+    h.state_mut().studio.change_signature_open = false;
+
+    let _ = fs::remove_dir_all(&root);
+}

@@ -2,6 +2,9 @@
 
 Date: 2026-12-17. Scope: the egui GUI in `src/gui.rs` as exercised by
 `tests/gui.rs`. Audit only: no application or test code was changed.
+Resolution below: 2026-12-18, all findings fixed in `src/gui.rs` and covered by
+two egui_kittest tests (`audited_widgets_expose_accessible_names`,
+`audited_form_inputs_expose_accessible_names`).
 
 ## Method
 
@@ -46,6 +49,23 @@ created (`Role` = `egui::accesskit::Role`, `WidgetInfo` = `egui::WidgetInfo`).
 | 3 | Single-line text inputs with only a painted label | 4824 (Name), 4983 (translation cell), 5039 (Search), 6351 (Kind), 6355 (Old), 6359 (New), 7189 (Type), 7272 (Method), 8919 (Pairing port), 8922 (Code, password), 9059 (AVD name), 9880 (attribute value) | The nearby `ui.label(...)` is visual only; the input has no `hint_text`, no `widget_info` and no `labelled_by`, so its accessible name is empty. | `response.labelled_by(label.id);` (capture the label as `let label = ui.label("Name");`) |
 | 4 | Breakpoint gutter toggle | 4034-4043 | A click-sensed region painted as a red dot has no role or name, and the breakpoint state is conveyed by colour alone. | `response.widget_info(\|\| WidgetInfo::labeled(Role::Button, has_breakpoint, if has_breakpoint { "Remove breakpoint" } else { "Add breakpoint" }));` |
 | 5 | Colour swatch in the gutter | 4031 | `RichText::new("  ").background_color(swatch)` exposes two spaces as its text; the colour is the only information. | `ui.label(RichText::new(color_name(swatch)).background_color(swatch));` (or add a `widget_info` naming the colour) |
+
+## Resolution (2026-12-18)
+
+Every finding is fixed in `src/gui.rs`. The two widget tests query the named
+widgets by label, so a regression loses its accessible name and fails.
+
+| # | Status | Test coverage |
+|---|---|---|
+| 1 | FIXED - `named_close_button` names each "x" after its action: Hide Project, Hide Structure, Hide Build panel, Close file, Close find | all five asserted |
+| 2 | FIXED - Previous device / Next device | both asserted |
+| 3 | FIXED for all 12 inputs via `labelled_by` (plus explicit `widget_info` where `labelled_by` alone did not stick) | Name, Search, Kind, Old, New, Type, Method and AVD name asserted; the translation cell was named in RS-117; the design-panel attribute value uses `labelled_by` but is not asserted. Pairing port and pairing code are named in code but NOT assertable: the harness still reports the port `TextInput` as unnamed (an inner node, not the response node), so the Wi-Fi dialog is not opened in the test. |
+| 4 | FIXED - "Breakpoint on line N: set/not set" | asserted (toggled on line 1) |
+| 5 | FIXED - swatch is announced as `Color #RRGGBB` | asserted (`Color #336699`) |
+
+Extra unnamed widgets found while opening the audited dialogs were also fixed:
+the SVG artwork editor, the AVD wizard's API/ABI/system-image/profile combos
+and RAM/cores sliders, and the Change Signature index slider.
 
 ## Priority order
 

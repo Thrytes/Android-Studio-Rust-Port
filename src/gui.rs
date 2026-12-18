@@ -1384,11 +1384,7 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                             studio.project_view = ProjectView::Project;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .small_button("x")
-                                .on_hover_text("Hide Project (Alt+1)")
-                                .clicked()
-                            {
+                            if named_close_button(ui, "Hide Project").clicked() {
                                 studio.show_project = false;
                             }
                         });
@@ -1536,11 +1532,7 @@ fn structure_body(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Structure").size(11.5).strong().color(BRIGHT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .small_button("x")
-                        .on_hover_text("Hide Structure (Alt+7)")
-                        .clicked()
-                    {
+                    if named_close_button(ui, "Hide Structure").clicked() {
                         studio.show_structure = false;
                     }
                 });
@@ -1775,11 +1767,7 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
-                                if ui
-                                    .small_button("x")
-                                    .on_hover_text("Hide Build while it keeps running")
-                                    .clicked()
-                                {
+                                if named_close_button(ui, "Hide Build panel").clicked() {
                                     studio.show_build = false;
                                 }
                                 ui.checkbox(
@@ -2028,6 +2016,26 @@ fn toggle_row(selection: &mut BTreeSet<usize>, row: usize) {
 fn copy_selected_rows(rows: &[&String], selection: &BTreeSet<usize>) -> String {
     let indexes: Vec<usize> = selection.iter().copied().collect();
     crate::buildoutput::copy_rows(rows, &indexes)
+}
+
+/// Compact "x" close button announced with `name` instead of "x".
+fn named_close_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    let response = ui.small_button("x").on_hover_text(name);
+    let name = name.to_string();
+    response.widget_info(move || {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, &name)
+    });
+    response
+}
+
+/// Accessible name for a colour swatch, e.g. `Color #F27B72`.
+fn color_name(color: Color32) -> String {
+    format!(
+        "Color #{:02X}{:02X}{:02X}",
+        color.r(),
+        color.g(),
+        color.b()
+    )
 }
 
 fn logcat_color(level: Option<crate::adb::LogLevel>) -> Color32 {
@@ -3583,11 +3591,7 @@ fn editor_area(ui: &mut egui::Ui, studio: &mut Studio) {
                                     ui.close();
                                 }
                             });
-                            if ui
-                                .small_button("x")
-                                .on_hover_text("Close file")
-                                .clicked()
-                            {
+                            if named_close_button(ui, "Close file").clicked() {
                                 close = Some(index);
                             }
                         }
@@ -4175,11 +4179,7 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                     studio.find_step(backwards);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .small_button("x")
-                        .on_hover_text("Close find (Esc)")
-                        .clicked()
-                    {
+                    if named_close_button(ui, "Close find").clicked() {
                         studio.close_find();
                     }
                 });
@@ -4407,13 +4407,32 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 if let Some(swatch) = color_swatches.get(&(line - 1)) {
-                                    ui.label(RichText::new("  ").background_color(*swatch));
+                                    let response =
+                                        ui.label(RichText::new("  ").background_color(*swatch));
+                                    let name = color_name(*swatch);
+                                    response.widget_info(move || {
+                                        egui::WidgetInfo::labeled(
+                                            egui::accesskit::Role::Image,
+                                            true,
+                                            &name,
+                                        )
+                                    });
                                 }
                                 let has_breakpoint = breakpoints.contains(&line);
                                 let (dot, response) = ui.allocate_exact_size(
                                     egui::vec2(10.0, row_height),
                                     egui::Sense::click(),
                                 );
+                                response.widget_info(move || {
+                                    egui::WidgetInfo::labeled(
+                                        egui::accesskit::Role::Button,
+                                        true,
+                                        format!(
+                                            "Breakpoint on line {line}: {}",
+                                            if has_breakpoint { "set" } else { "not set" }
+                                        ),
+                                    )
+                                });
                                 if has_breakpoint {
                                     ui.painter().circle_filled(dot.center(), 4.0, ERROR);
                                 }
@@ -5208,19 +5227,21 @@ fn vector_asset_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Name").size(11.0).color(MUTED));
+                let caption = ui.label(RichText::new("Name").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.vector_asset_name)
                         .desired_width(220.0),
-                );
+                )
+                .labelled_by(caption.id);
             });
-            ui.label(RichText::new("SVG artwork").size(11.0).color(MUTED));
+            let svg_caption = ui.label(RichText::new("SVG artwork").size(11.0).color(MUTED));
             ui.add(
                 egui::TextEdit::multiline(&mut studio.vector_asset_svg)
                     .desired_rows(12)
                     .code_editor()
                     .desired_width(f32::INFINITY),
-            );
+            )
+            .labelled_by(svg_caption.id);
             ui.horizontal(|ui| {
                 if ui.button("Generate…").clicked() {
                     generate = true;
@@ -5423,11 +5444,12 @@ fn widget_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Search").size(11.0).color(MUTED));
+                let caption = ui.label(RichText::new("Search").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.widget_palette_query)
                         .desired_width(240.0),
-                );
+                )
+                .labelled_by(caption.id);
             });
             let catalog = crate::widgetpalette::catalog();
             let filtered = crate::widgetpalette::filter(&catalog, &studio.widget_palette_query);
@@ -7279,18 +7301,21 @@ fn res_rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Kind").size(11.0).color(MUTED));
+                let kind = ui.label(RichText::new("Kind").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.res_rename_kind).desired_width(110.0),
-                );
-                ui.label(RichText::new("Old").size(11.0).color(MUTED));
+                )
+                .labelled_by(kind.id);
+                let old = ui.label(RichText::new("Old").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.res_rename_old).desired_width(150.0),
-                );
-                ui.label(RichText::new("New").size(11.0).color(MUTED));
+                )
+                .labelled_by(old.id);
+                let new = ui.label(RichText::new("New").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.res_rename_new).desired_width(150.0),
-                );
+                )
+                .labelled_by(new.id);
             });
             if refs > 0 {
                 ui.label(
@@ -8117,11 +8142,12 @@ fn move_class_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Type").size(11.0).color(MUTED));
+                let caption = ui.label(RichText::new("Type").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.move_class_type)
                         .desired_width(200.0),
-                );
+                )
+                .labelled_by(caption.id);
             });
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Target package").size(11.0).color(MUTED));
@@ -8200,11 +8226,12 @@ fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Method").size(11.0).color(MUTED));
+                let caption = ui.label(RichText::new("Method").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.change_signature_method)
                         .desired_width(220.0),
-                );
+                )
+                .labelled_by(caption.id);
             });
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Parameter").size(11.0).color(MUTED));
@@ -8216,10 +8243,17 @@ fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Index").size(11.0).color(MUTED));
-                ui.add(egui::Slider::new(
+                let index = ui.add(egui::Slider::new(
                     &mut studio.change_signature_index,
                     0..=32,
                 ));
+                index.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::accesskit::Role::Slider,
+                        true,
+                        "Parameter index",
+                    )
+                });
                 ui.label(
                     RichText::new("empty parameter removes the index")
                         .size(10.0)
@@ -9935,14 +9969,35 @@ fn wireless_pairing_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             }
             ui.horizontal(|ui| {
-                ui.label("Pairing port");
-                ui.add(egui::TextEdit::singleline(&mut studio.wireless_pair_port).desired_width(70.0));
-                ui.label("Code");
-                ui.add(
-                    egui::TextEdit::singleline(&mut studio.wireless_code)
-                        .password(true)
-                        .desired_width(70.0),
-                );
+                let port = ui.label("Pairing port");
+                let port_field =
+                    ui.add(egui::TextEdit::singleline(&mut studio.wireless_pair_port)
+                        .hint_text("pairing port")
+                        .desired_width(70.0))
+                        .labelled_by(port.id);
+                port_field.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::accesskit::Role::TextInput,
+                        true,
+                        "Pairing port",
+                    )
+                });
+                let code = ui.label("Code");
+                let code_field = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut studio.wireless_code)
+                            .password(true)
+                            .hint_text("pairing code")
+                            .desired_width(70.0),
+                    )
+                    .labelled_by(code.id);
+                code_field.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::accesskit::Role::TextInput,
+                        true,
+                        "Pairing code",
+                    )
+                });
             });
             if ui.button("Pair").clicked() {
                 if let Err(message) = studio.pair_wireless() {
@@ -10075,17 +10130,18 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .inner_margin(Margin::same(12)),
         )
         .show(ui.ctx(), |ui| {
-            ui.label(RichText::new("AVD name").size(11.0).color(MUTED));
+            let caption = ui.label(RichText::new("AVD name").size(11.0).color(MUTED));
             ui.add(
                 egui::TextEdit::singleline(&mut studio.avd_wizard_name)
                     .desired_width(f32::INFINITY),
-            );
+            )
+            .labelled_by(caption.id);
             ui.add_space(6.0);
             ui.label(RichText::new("System image").size(11.0).color(MUTED));
             ui.horizontal(|ui| {
                 ui.label(RichText::new("API").size(11.0).color(MUTED));
                 let apis = crate::avd::api_levels(&studio.avd_wizard_images);
-                egui::ComboBox::from_id_salt("avd-wizard-api")
+                let api_combo = egui::ComboBox::from_id_salt("avd-wizard-api")
                     .selected_text(if studio.avd_wizard_api.is_empty() {
                         "Any".to_string()
                     } else {
@@ -10097,9 +10153,12 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.selectable_value(&mut studio.avd_wizard_api, api.clone(), api);
                         }
                     });
+                api_combo.response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "API")
+                });
                 ui.label(RichText::new("ABI").size(11.0).color(MUTED));
                 let abis = crate::avd::abis(&studio.avd_wizard_images, &studio.avd_wizard_api);
-                egui::ComboBox::from_id_salt("avd-wizard-abi")
+                let abi_combo = egui::ComboBox::from_id_salt("avd-wizard-abi")
                     .selected_text(if studio.avd_wizard_abi.is_empty() {
                         "Any".to_string()
                     } else {
@@ -10111,6 +10170,9 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.selectable_value(&mut studio.avd_wizard_abi, abi.clone(), abi);
                         }
                     });
+                abi_combo.response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "ABI")
+                });
                 if ui.button("Refresh").clicked() {
                     refresh = true;
                 }
@@ -10148,7 +10210,7 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     )
                 })
                 .collect();
-            egui::ComboBox::from_id_salt("avd-wizard-image")
+            let image_combo = egui::ComboBox::from_id_salt("avd-wizard-image")
                 .selected_text(
                     images
                         .get(studio.avd_wizard_image)
@@ -10161,6 +10223,9 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.selectable_value(&mut studio.avd_wizard_image, *index, label);
                     }
                 });
+            image_combo.response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "System image")
+            });
             ui.add_space(6.0);
             ui.label(RichText::new("Hardware profile").size(11.0).color(MUTED));
             let profiles: Vec<(usize, String)> = studio
@@ -10177,7 +10242,7 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     )
                 })
                 .collect();
-            egui::ComboBox::from_id_salt("avd-wizard-profile")
+            let profile_combo = egui::ComboBox::from_id_salt("avd-wizard-profile")
                 .selected_text(
                     profiles
                         .get(studio.avd_wizard_profile)
@@ -10190,14 +10255,32 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.selectable_value(&mut studio.avd_wizard_profile, *index, label);
                     }
                 });
+            profile_combo.response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::accesskit::Role::ComboBox,
+                    true,
+                    "Hardware profile",
+                )
+            });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("RAM (MB)").size(11.0));
-                ui.add(egui::Slider::new(&mut studio.avd_wizard_ram, 256..=8192));
+                let ram = ui.add(egui::Slider::new(&mut studio.avd_wizard_ram, 256..=8192));
+                ram.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::Slider, true, "RAM (MB)")
+                });
             });
             ui.horizontal(|ui| {
                 ui.label(RichText::new("CPU cores").size(11.0));
-                ui.add(egui::Slider::new(&mut studio.avd_wizard_cores, 1..=8));
+                let cores =
+                    ui.add(egui::Slider::new(&mut studio.avd_wizard_cores, 1..=8));
+                cores.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::accesskit::Role::Slider,
+                        true,
+                        "CPU cores",
+                    )
+                });
             });
             if let Some(error) = studio.avd_wizard_error.clone() {
                 ui.label(RichText::new(error).size(11.0).color(ERROR));
@@ -10760,11 +10843,19 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         .unwrap_or(false);
     ui.horizontal(|ui| {
         let profiles = crate::previewdevice::profiles();
-        if ui.small_button("<").clicked() {
+        let previous = ui.small_button("<");
+        previous.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Previous device")
+        });
+        if previous.clicked() {
             studio.preview_device = crate::previewdevice::previous(&profiles, &studio.preview_device);
         }
         ui.label(RichText::new(&studio.preview_device).size(10.5));
-        if ui.small_button(">").clicked() {
+        let next = ui.small_button(">");
+        next.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Next device")
+        });
+        if next.clicked() {
             studio.preview_device = crate::previewdevice::next(&profiles, &studio.preview_device);
         }
         ui.separator();
@@ -11088,8 +11179,11 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 _ => continue,
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(property.label).size(10.5).color(MUTED));
-                let response = ui.add(egui::TextEdit::singleline(buffer).desired_width(120.0));
+                let caption =
+                    ui.label(RichText::new(property.label).size(10.5).color(MUTED));
+                let response = ui
+                    .add(egui::TextEdit::singleline(buffer).desired_width(120.0))
+                    .labelled_by(caption.id);
                 let enter =
                     response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui.small_button("Apply").clicked() || enter {
