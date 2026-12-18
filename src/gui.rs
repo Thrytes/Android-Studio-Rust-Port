@@ -1358,6 +1358,7 @@ fn rail(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
+    let mut copy_path: Option<PathBuf> = None;
     let shown = egui::Panel::left("project")
         .resizable(true)
         .default_size(studio.project_width)
@@ -1497,6 +1498,23 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                         })
                         .collect();
 
+                    // RS-408: when the open file changes, unfold its folders
+                    // and scroll its row into view once.
+                    let active_path = studio.doc().map(|doc| doc.path.clone());
+                    let revealed_id = ui.make_persistent_id("revealed-project-file");
+                    let last_revealed: Option<PathBuf> = ui
+                        .ctx()
+                        .data(|data| data.get_temp::<Option<PathBuf>>(revealed_id))
+                        .flatten();
+                    let reveal = active_path.is_some() && last_revealed != active_path;
+                    if reveal {
+                        if let Some(path) = &active_path {
+                            reveal_ancestors(&mut studio.collapsed, path);
+                        }
+                        ui.ctx()
+                            .data_mut(|data| data.insert_temp(revealed_id, active_path.clone()));
+                    }
+
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (path, name, depth, is_dir, flag, opened) in nodes {
                         ui.horizontal(|ui| {
@@ -1524,9 +1542,18 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                                     RichText::new(&name)
                                 };
                                 let response = ui.selectable_label(flag, text);
+                                if reveal && active_path.as_deref() == Some(path.as_path()) {
+                                    response.scroll_to_me(Some(egui::Align::Center));
+                                }
                                 if response.clicked() {
                                     studio.request_file(&path);
                                 }
+                                response.context_menu(|ui| {
+                                    if ui.button("Copy path").clicked() {
+                                        copy_path = Some(path.clone());
+                                        ui.close();
+                                    }
+                                });
                             }
                         });
                     }
@@ -1542,6 +1569,30 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
             crate::studio::save_ui_sizes(width, studio.build_height);
         }
     }
+    if let Some(path) = copy_path {
+        ui.ctx().copy_text(project_relative_path(
+            studio.project.as_deref(),
+            &path,
+        ));
+    }
+}
+
+/// Drop the collapsed ancestors of `path` so its tree row becomes visible.
+fn reveal_ancestors(
+    collapsed: &mut std::collections::HashSet<PathBuf>,
+    path: &std::path::Path,
+) {
+    collapsed.retain(|dir| !path.starts_with(dir));
+}
+
+/// Project-relative path for the clipboard, or the absolute one outside it.
+fn project_relative_path(
+    project: Option<&std::path::Path>,
+    path: &std::path::Path,
+) -> String {
+    project
+        .map(|project| crate::pathactions::relative_display(project, path))
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 fn structure_body(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -14801,5 +14852,42 @@ mod tests {
         assert_eq!(lines[1].text, "two");
         assert_eq!(lines[1].right_line, Some(2));
         assert!(untracked_diff_lines("").is_empty());
+    }
+
+    #[test]
+    fn reveal_ancestors_unfolds_only_the_files_chain() {
+        let mut collapsed = std::collections::HashSet::from([
+            PathBuf::from("C:/project/app"),
+            PathBuf::from("C:/project/app/src"),
+            PathBuf::from("C:/project/other"),
+        ]);
+        reveal_ancestors(
+            &mut collapsed,
+            std::path::Path::new("C:/project/app/src/Main.kt"),
+        );
+        assert_eq!(
+            collapsed,
+            std::collections::HashSet::from([PathBuf::from("C:/project/other")])
+        );
+    }
+
+    #[test]
+    fn project_relative_path_prefers_the_short_form() {
+        let project = std::path::Path::new("C:/project");
+        assert_eq!(
+            project_relative_path(
+                Some(project),
+                std::path::Path::new("C:/project/app/src/Main.kt")
+            ),
+            "app/src/Main.kt"
+        );
+        assert_eq!(
+            project_relative_path(Some(project), std::path::Path::new("D:/elsewhere/X.kt")),
+            "D:/elsewhere/X.kt"
+        );
+        assert_eq!(
+            project_relative_path(None, std::path::Path::new("C:/project/A.kt")),
+            "C:/project/A.kt"
+        );
     }
 }
