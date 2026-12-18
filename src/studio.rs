@@ -2357,6 +2357,11 @@ pub struct Studio {
     /// Workspace time travel: bounded checkpoints and the last preview.
     pub checkpoint_store: crate::checkpoint::Store,
     pub checkpoint_preview: Vec<crate::checkpoint::Preview>,
+    /// Resource mode and its derived policy.
+    pub performance_mode: crate::perfmode::Mode,
+    pub performance_settings: crate::perfmode::Settings,
+    /// Background services paused by the mode or the user.
+    pub suspended_services: Vec<crate::perfmode::Service>,
     /// UI Check results for the active layout.
     pub ui_check_open: bool,
     pub ui_check_issues: Vec<crate::uicheck::Issue>,
@@ -2942,6 +2947,9 @@ impl Studio {
             git_history_entries: Vec::new(),
             checkpoint_store: crate::checkpoint::Store::new(50),
             checkpoint_preview: Vec::new(),
+            performance_mode: crate::perfmode::Mode::default(),
+            performance_settings: crate::perfmode::settings(crate::perfmode::Mode::default()),
+            suspended_services: Vec::new(),
             ui_check_open: false,
             ui_check_issues: Vec::new(),
             ui_check_summary: String::new(),
@@ -3762,6 +3770,12 @@ impl Studio {
     /// for this project instead of nagging on every file open.
     fn ensure_lsp(&mut self) {
         if self.lsp.is_some() || !self.lsp_enabled {
+            return;
+        }
+        if !self.lsp_may_start() {
+            self.lsp_error = Some(
+                "Language services are paused by the current performance mode.".to_string(),
+            );
             return;
         }
         let Some(project) = self.project.clone() else {
@@ -12262,6 +12276,106 @@ impl Studio {
         self.write_source_text(Path::new(path), &merged)?;
         self.banner = Some(Banner::Info(format!("Restored {method} in {path}.")));
         Ok(())
+    }
+
+    // -------------------------------------------------------- performance modes
+
+    /// Select a performance mode and refresh its derived settings.
+    pub fn set_performance_mode(&mut self, mode: crate::perfmode::Mode) {
+        self.performance_mode = mode;
+        self.performance_settings = crate::perfmode::settings(mode);
+        self.banner = Some(Banner::Info(crate::perfmode::summary(
+            &self.performance_settings,
+        )));
+    }
+
+    /// Advance Lite -> Balanced -> Performance -> Lite.
+    pub fn cycle_performance_mode(&mut self) {
+        self.set_performance_mode(self.performance_mode.next());
+    }
+
+    /// Whether `service` may start now given interactive work.
+    ///
+    /// A running build, a live debugger or unsaved documents block every
+    /// background service in every mode; foreground services always pass.
+    pub fn may_start_service(&self, service: crate::perfmode::Service) -> bool {
+        let builds = usize::from(
+            self.run
+                .as_ref()
+                .map(|run| run.is_running())
+                .unwrap_or(false),
+        );
+        let debuggers = usize::from(matches!(
+            self.debug.state,
+            crate::debugger::SessionState::Attaching
+                | crate::debugger::SessionState::WaitingForVm
+                | crate::debugger::SessionState::Running
+                | crate::debugger::SessionState::Paused
+                | crate::debugger::SessionState::Suspended
+                | crate::debugger::SessionState::Stopping
+        ));
+        let unsaved = self.tabs.iter().any(|doc| doc.dirty());
+        crate::perfmode::may_start(
+            self.performance_mode,
+            builds,
+            debuggers,
+            unsaved,
+            service,
+        )
+    }
+
+    /// Whether the Kotlin language server may start now.
+    ///
+    /// This is the real background consumer of the performance mode.
+    pub fn lsp_may_start(&self) -> bool {
+        self.may_start_service(crate::perfmode::Service::LanguageServices)
+    }
+
+    /// Background services the current mode lets us pause.
+    pub fn suspendable_services(&self) -> Vec<crate::perfmode::Service> {
+        [
+            crate::perfmode::Service::Indexing,
+            crate::perfmode::Service::LanguageServices,
+            crate::perfmode::Service::ProactiveAnalysis,
+        ]
+        .into_iter()
+        .filter(|service| crate::perfmode::suspendable(self.performance_mode, *service))
+        .collect()
+    }
+
+    /// Pause one background service, keeping it in the list with its state.
+    pub fn suspend_service(
+        &mut self,
+        service: crate::perfmode::Service,
+    ) -> Result<(), String> {
+        if service.is_foreground() {
+            return Err("Foreground services cannot be suspended.".to_string());
+        }
+        if !crate::perfmode::suspendable(self.performance_mode, service) {
+            return Err(format!(
+                "{service:?} is not suspendable in {} mode.",
+                self.performance_mode.name()
+            ));
+        }
+        if !self.suspended_services.contains(&service) {
+            self.suspended_services.push(service);
+        }
+        Ok(())
+    }
+
+    /// Resume a suspended service; returns whether it was suspended.
+    pub fn resume_service(&mut self, service: crate::perfmode::Service) -> bool {
+        match self
+            .suspended_services
+            .iter()
+            .position(|held| *held == service)
+        {
+            Some(index) => {
+                self.suspended_services.remove(index);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Show `git diff` for one file in the diff viewer.
@@ -21536,6 +21650,112 @@ R100\told/Old.kt\tnew/New.kt
         let text = studio.doc().unwrap().text.clone();
         assert!(text.contains("return 1"), "{text}");
         assert!(text.contains("return 2"), "{text}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn performance_modes_gate_services_and_track_suspension() {
+        use crate::perfmode::{Mode, Service};
+        let root = scratch("performance-modes");
+        let file = root.join("A.kt");
+        fs::write(&file, "class A\n").unwrap();
+        let mut studio = studio_for(&root);
+        assert_eq!(studio.performance_mode, Mode::Balanced);
+        assert_eq!(
+            studio.performance_settings,
+            crate::perfmode::settings(Mode::Balanced)
+        );
+
+        // Cycling updates both fields and the banner.
+        studio.set_performance_mode(Mode::Lite);
+        studio.cycle_performance_mode();
+        assert_eq!(studio.performance_mode, Mode::Balanced);
+        assert_eq!(studio.performance_settings.mode, Mode::Balanced);
+        match &studio.banner {
+            Some(Banner::Info(message)) => {
+                assert!(message.contains("balanced mode"), "{message}")
+            }
+            other => panic!("expected info banner, got {other:?}"),
+        }
+
+        // Foreground services are always allowed.
+        for mode in Mode::ALL {
+            studio.set_performance_mode(mode);
+            assert!(studio.may_start_service(Service::Build));
+            assert!(studio.may_start_service(Service::Debugger));
+        }
+
+        // Lite refuses language services; Performance allows them when idle.
+        studio.set_performance_mode(Mode::Lite);
+        assert!(!studio.lsp_may_start());
+        studio.set_performance_mode(Mode::Performance);
+        assert!(studio.lsp_may_start());
+
+        // A running build blocks background work in every mode.
+        let (_tx, rx) = channel();
+        studio.run = Some(Run {
+            task: ":app:assembleDebug".to_string(),
+            phase: RunPhase::Running,
+            exit_code: None,
+            log: LogBuffer::new(),
+            started: None,
+            child: None,
+            pid: 0,
+            rx,
+        });
+        for mode in Mode::ALL {
+            studio.set_performance_mode(mode);
+            assert!(!studio.lsp_may_start(), "build must block {}", mode.name());
+        }
+        studio.run = None;
+
+        // A live debugger blocks it too.
+        studio
+            .debug
+            .set_state(crate::debugger::SessionState::Paused);
+        for mode in Mode::ALL {
+            studio.set_performance_mode(mode);
+            assert!(
+                !studio.lsp_may_start(),
+                "debugger must block {}",
+                mode.name()
+            );
+        }
+        studio
+            .debug
+            .set_state(crate::debugger::SessionState::Disconnected);
+
+        // Unsaved work blocks it as well.
+        studio.request_file(&file);
+        studio.doc_mut().unwrap().text.push_str("// edit\n");
+        for mode in Mode::ALL {
+            studio.set_performance_mode(mode);
+            assert!(
+                !studio.lsp_may_start(),
+                "unsaved work must block {}",
+                mode.name()
+            );
+        }
+        studio.doc_mut().unwrap().revert();
+        studio.set_performance_mode(Mode::Performance);
+        assert!(studio.lsp_may_start());
+
+        // Suspension bookkeeping: foreground refused, background stays listed.
+        studio.set_performance_mode(Mode::Balanced);
+        assert!(studio.suspend_service(Service::Build).is_err());
+        studio.suspend_service(Service::LanguageServices).unwrap();
+        assert_eq!(studio.suspended_services, vec![Service::LanguageServices]);
+        assert!(studio
+            .suspendable_services()
+            .contains(&Service::LanguageServices));
+        assert!(studio.resume_service(Service::LanguageServices));
+        assert!(studio.suspended_services.is_empty());
+        assert!(!studio.resume_service(Service::LanguageServices));
+
+        // Performance keeps indexing hot, so it is not suspendable there.
+        studio.set_performance_mode(Mode::Performance);
+        assert!(!studio.suspendable_services().contains(&Service::Indexing));
 
         let _ = fs::remove_dir_all(&root);
     }
