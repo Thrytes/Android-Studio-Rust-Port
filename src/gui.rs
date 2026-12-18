@@ -5927,6 +5927,19 @@ fn ui_check_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.ui_check_open {
         return;
     }
+    // Compose files get the preview-aware checker; layout XML keeps the
+    // existing XML path that `run_ui_check` already filled in.
+    let compose = studio
+        .doc()
+        .map(|doc| doc.extension() == "kt")
+        .unwrap_or(false);
+    let (issues, summary) = if compose {
+        let issues = compose_ui_check(studio);
+        let summary = crate::uicheck::summary(&issues);
+        (issues, summary)
+    } else {
+        (studio.ui_check_issues.clone(), studio.ui_check_summary.clone())
+    };
     let mut close = false;
     let mut open_line: Option<usize> = None;
     egui::Window::new("UI Check")
@@ -5935,14 +5948,12 @@ fn ui_check_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
-            ui.label(RichText::new(&studio.ui_check_summary).size(11.0));
+            ui.label(RichText::new(&summary).size(11.0));
             egui::ScrollArea::vertical()
                 .id_salt("ui-check")
                 .max_height(360.0)
                 .show(ui, |ui| {
-                    for (severity, issues) in
-                        crate::uicheck::by_severity(&studio.ui_check_issues)
-                    {
+                    for (severity, issues) in crate::uicheck::by_severity(&issues) {
                         egui::CollapsingHeader::new(
                             RichText::new(format!("{severity} ({})", issues.len()))
                                 .strong()
@@ -5959,11 +5970,7 @@ fn ui_check_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 if ui
                                     .selectable_label(
                                         false,
-                                        RichText::new(format!(
-                                            "{}:{}  {}",
-                                            issue.element, issue.line, issue.message
-                                        ))
-                                        .color(color),
+                                        RichText::new(finding_label(issue)).color(color),
                                     )
                                     .on_hover_text(&issue.rule)
                                     .clicked()
@@ -5986,6 +5993,71 @@ fn ui_check_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if close {
         studio.ui_check_open = false;
     }
+}
+
+/// One finding as shown in the dialog: `Element:line  message`.
+fn finding_label(issue: &crate::uicheck::Issue) -> String {
+    format!("{}:{}  {}", issue.element, issue.line, issue.message)
+}
+
+/// Compose UI-check findings for the active file.
+///
+/// The selected preview target supplies its parameters and resolved resource
+/// strings; the preview device supplies the surface size.
+fn compose_ui_check(studio: &Studio) -> Vec<crate::uicheck::Issue> {
+    let Some(doc) = studio.doc() else {
+        return Vec::new();
+    };
+    let path = doc.path.display().to_string();
+    let params = studio
+        .compose_selected
+        .and_then(|index| studio.compose_targets.get(index))
+        .or_else(|| {
+            studio
+                .compose_targets
+                .iter()
+                .find(|target| target.path == path)
+        })
+        .map(|target| target.annotation.params.clone())
+        .unwrap_or_default();
+    let (width_dp, height_dp) = crate::previewdevice::find(
+        &crate::previewdevice::profiles(),
+        &studio.preview_device,
+    )
+    .map(|profile| {
+        let (width, height) = crate::previewdevice::dp(&profile);
+        crate::previewrotate::device_bounds(
+            width as u32,
+            height as u32,
+            studio.preview_orientation,
+        )
+    })
+    .unwrap_or((360, 640));
+    let config = compose_preview_config(&params, width_dp, height_dp);
+    let resources = compose_resource_pairs(&studio.compose_strings);
+    crate::uicheck::check_preview(&doc.text, &resources, &config)
+}
+
+/// Preview settings for the Compose UI check.
+fn compose_preview_config(
+    params: &[(String, String)],
+    width_dp: u32,
+    height_dp: u32,
+) -> crate::uicheck::PreviewConfig {
+    crate::uicheck::PreviewConfig {
+        width_dp,
+        height_dp,
+        font_scale: crate::fontscale::of(params),
+    }
+}
+
+/// `(name, value)` pairs from the preview's resolved `name=value` strings.
+fn compose_resource_pairs(compose_strings: &[String]) -> Vec<(String, String)> {
+    compose_strings
+        .iter()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
 }
 
 /// Run Preview: the deployment steps for one composable preview.
@@ -12498,5 +12570,44 @@ mod tests {
         }
         // The bare whole-margin attribute is not a side.
         assert!(!sides.contains(&"margin"));
+    }
+
+    #[test]
+    fn ui_check_finding_label_names_element_line_and_message() {
+        let issue = crate::uicheck::Issue {
+            severity: "warning".to_string(),
+            rule: "small-text".to_string(),
+            message: "fontSize 10.sp is 10sp at font scale 1".to_string(),
+            element: "Text".to_string(),
+            line: 12,
+        };
+        assert_eq!(
+            finding_label(&issue),
+            "Text:12  fontSize 10.sp is 10sp at font scale 1"
+        );
+    }
+
+    #[test]
+    fn ui_check_compose_preview_helpers_read_params_and_resources() {
+        let params = vec![("fontScale".to_string(), "1.5".to_string())];
+        let config = compose_preview_config(&params, 411, 891);
+        assert_eq!(config.width_dp, 411);
+        assert_eq!(config.height_dp, 891);
+        assert_eq!(config.font_scale, 1.5);
+        // No parameter: the default scale.
+        assert_eq!(compose_preview_config(&[], 360, 640).font_scale, 1.0);
+
+        assert_eq!(
+            compose_resource_pairs(&[
+                "greeting=Day".to_string(),
+                "broken".to_string(),
+                "empty=".to_string(),
+            ]),
+            vec![
+                ("greeting".to_string(), "Day".to_string()),
+                ("empty".to_string(), String::new()),
+            ]
+        );
+        assert!(compose_resource_pairs(&[]).is_empty());
     }
 }
