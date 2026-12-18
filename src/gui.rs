@@ -1359,6 +1359,7 @@ fn rail(ui: &mut egui::Ui, studio: &mut Studio) {
 
 fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut copy_path: Option<PathBuf> = None;
+    let mut terminal_dir: Option<PathBuf> = None;
     let shown = egui::Panel::left("project")
         .resizable(true)
         .default_size(studio.project_width)
@@ -1412,6 +1413,66 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                     });
                 });
             ui.separator();
+            // RS-397: speed search activates on demand; typing a name reveals
+            // and opens the first matching file.
+            let speed_id = ui.make_persistent_id("project-speed-search");
+            let speed_seen_id = ui.make_persistent_id("project-speed-search-seen");
+            let speed_active_id = ui.make_persistent_id("project-speed-search-active");
+            let speed_field_id = ui.make_persistent_id("project-speed-search-field");
+            let mut speed_active: bool = ui
+                .ctx()
+                .data(|data| data.get_temp(speed_active_id))
+                .unwrap_or(false);
+            let mut speed: String =
+                ui.ctx().data(|data| data.get_temp(speed_id)).unwrap_or_default();
+            let speed_seen: String = ui
+                .ctx()
+                .data(|data| data.get_temp(speed_seen_id))
+                .unwrap_or_default();
+            ui.horizontal(|ui| {
+                if ui.small_button("Find file").clicked() {
+                    speed_active = true;
+                    ui.ctx().memory_mut(|memory| memory.request_focus(speed_field_id));
+                }
+                if speed_active {
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut speed)
+                            .id(speed_field_id)
+                            .hint_text("file name")
+                            .desired_width(170.0),
+                    );
+                    field.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::accesskit::Role::TextInput,
+                            true,
+                            "Speed search",
+                        )
+                    });
+                    if named_close_button(ui, "Close speed search").clicked() {
+                        speed_active = false;
+                        speed.clear();
+                    }
+                }
+            });
+            if speed_active && speed != speed_seen {
+                if !speed.trim().is_empty() {
+                    if let Some(path) = studio
+                        .tree
+                        .iter()
+                        .filter(|node| !node.is_dir)
+                        .find(|node| speed_search_matches(&node.name, &speed))
+                        .map(|node| node.path.clone())
+                    {
+                        studio.request_file(&path);
+                    }
+                }
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(speed_seen_id, speed.clone()));
+            }
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(speed_id, speed.clone());
+                data.insert_temp(speed_active_id, speed_active);
+            });
 
             egui::ScrollArea::both()
                 .auto_shrink([false, false])
@@ -1521,16 +1582,25 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.add_space(4.0 + depth as f32 * 12.0);
                             if is_dir {
                                 let arrow = if flag { ">" } else { "v" };
-                                if ui
-                                    .selectable_label(false, format!("{arrow} {name}"))
-                                    .clicked()
-                                {
+                                let response =
+                                    ui.selectable_label(false, format!("{arrow} {name}"));
+                                if response.clicked() {
                                     if flag {
                                         studio.collapsed.remove(&path);
                                     } else {
                                         studio.collapsed.insert(path.clone());
                                     }
                                 }
+                                response.context_menu(|ui| {
+                                    if ui.button("Open in Terminal").clicked() {
+                                        terminal_dir = Some(path.clone());
+                                        ui.close();
+                                    }
+                                    if ui.button("Copy path").clicked() {
+                                        copy_path = Some(path.clone());
+                                        ui.close();
+                                    }
+                                });
                             } else {
                                 let (icon, color) = icon_for(&name, false);
                                 ui.label(
@@ -1575,6 +1645,21 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
             &path,
         ));
     }
+    // RS-418: a terminal scoped to the selected folder, not just the root.
+    if let Some(dir) = terminal_dir {
+        let (program, args) = terminal_command();
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        match crate::terminal::Terminal::start(command, &dir) {
+            Ok(terminal) => {
+                studio.terminal = Some(terminal);
+                studio.terminal_focus = true;
+                studio.show_build = true;
+                studio.build_tab = crate::studio::BuildTab::Terminal;
+            }
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
 }
 
 /// Drop the collapsed ancestors of `path` so its tree row becomes visible.
@@ -1593,6 +1678,22 @@ fn project_relative_path(
     project
         .map(|project| crate::pathactions::relative_display(project, path))
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// Whether a project-tree row matches the speed-search query.
+fn speed_search_matches(name: &str, query: &str) -> bool {
+    let query = query.trim();
+    query.is_empty() || name.to_lowercase().contains(&query.to_lowercase())
+}
+
+/// Shell command for an integrated terminal on this platform.
+fn terminal_command() -> (String, Vec<String>) {
+    if cfg!(windows) {
+        ("cmd.exe".to_string(), vec!["/Q".to_string()])
+    } else {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "sh".to_string());
+        (shell, Vec::new())
+    }
 }
 
 fn structure_body(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -3663,6 +3764,7 @@ fn sync_readiness(state: &crate::studio::SyncState) -> (String, Color32) {
         SyncState::Running { .. } => ("Sync: running".to_string(), ACCENT),
         SyncState::Ready { .. } => ("Sync: ready".to_string(), RUN_GREEN),
         SyncState::Failed { .. } => ("Sync: failed".to_string(), ERROR),
+        SyncState::Canceled { .. } => ("Sync: canceled".to_string(), WARNING),
     }
 }
 
@@ -14780,6 +14882,12 @@ mod tests {
             "Sync: failed"
         );
         assert_eq!(
+            sync_readiness(&SyncState::Canceled {
+                reason: "user".to_string()
+            }),
+            ("Sync: canceled".to_string(), WARNING)
+        );
+        assert_eq!(
             sync_readiness(&SyncState::Ready {
                 model: crate::sync::ProjectModel {
                     gradle: "9.5".to_string(),
@@ -14889,5 +14997,23 @@ mod tests {
             project_relative_path(None, std::path::Path::new("C:/project/A.kt")),
             "C:/project/A.kt"
         );
+    }
+
+    #[test]
+    fn speed_search_matches_names_case_insensitively() {
+        assert!(speed_search_matches("MainActivity.kt", ""));
+        assert!(speed_search_matches("MainActivity.kt", "activity"));
+        assert!(speed_search_matches("MainActivity.kt", " MA "));
+        assert!(!speed_search_matches("MainActivity.kt", "settings"));
+    }
+
+    #[test]
+    fn terminal_command_names_a_shell() {
+        let (program, args) = terminal_command();
+        assert!(!program.is_empty());
+        if cfg!(windows) {
+            assert_eq!(program, "cmd.exe");
+            assert_eq!(args, vec!["/Q".to_string()]);
+        }
     }
 }

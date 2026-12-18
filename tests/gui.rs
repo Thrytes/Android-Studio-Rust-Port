@@ -2306,3 +2306,29 @@ fn escape_returns_focus_to_the_editor_selection() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn speed_search_opens_the_first_matching_file() {
+    let root = project_with(
+        "speed-search",
+        &[
+            ("Alpha.kt", "class Alpha\n"),
+            ("Beta.kt", "class Beta\n"),
+        ],
+    );
+    let mut h = harness(&root);
+    h.run();
+
+    h.get_by_label("Find file").click();
+    h.run();
+    h.get_by_label("Speed search")
+        .set_text_value_accesskit("Beta");
+    h.run();
+    h.run();
+
+    assert_eq!(
+        h.state().studio.doc().map(|doc| doc.file_name()),
+        Some("Beta.kt".to_string())
+    );
+    let _ = fs::remove_dir_all(&root);
+}
