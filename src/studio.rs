@@ -871,33 +871,13 @@ pub struct FindState {
 
 /// Non-overlapping matches of `query` in `text`, as character offsets.
 pub fn find_all(text: &str, query: &str, case_sensitive: bool) -> Vec<usize> {
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let hay: Vec<char> = text.chars().collect();
-    let needle: Vec<char> = query.chars().collect();
-    if needle.len() > hay.len() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + needle.len() <= hay.len() {
-        let hit = needle.iter().enumerate().all(|(k, n)| {
-            let h = hay[i + k];
-            if case_sensitive {
-                h == *n
-            } else {
-                h.eq_ignore_ascii_case(n)
-            }
-        });
-        if hit {
-            out.push(i);
-            i += needle.len();
-        } else {
-            i += 1;
-        }
-    }
-    out
+    // One matcher for Find, Replace All and whole-word search: a separate
+    // ASCII-only comparison here made "École" match "école" with whole words
+    // on but not off, and let Replace All touch text Find never highlighted.
+    crate::replace::find_matches(text, query, case_sensitive)
+        .into_iter()
+        .map(|hit| hit.start)
+        .collect()
 }
 
 /// Value of one attribute in a raw XML tag string.
@@ -3616,6 +3596,16 @@ impl Studio {
         self.structure_cache.clear();
         self.structure_key = None;
         self.build_tab = BuildTab::Build;
+        // Project-scoped dialogs must not survive into the next project: a
+        // pending search would install the old project's hits (its generation
+        // and query still match) and a stale hex view or save conflict would
+        // point at a file that is no longer open.
+        self.find_in_files = crate::findinfiles::FindInFilesState::default();
+        self.find_in_files_generation += 1;
+        self.find_in_files_rx = None;
+        self.pending = None;
+        self.save_conflict = None;
+        self.hex_view = None;
 
         if self.restore_session {
             for file in saved_open_files(dir) {
@@ -3775,7 +3765,12 @@ impl Studio {
             self.closed_tabs.record(&path, caret);
         }
         self.tabs.remove(index);
-        if self.active_tab >= self.tabs.len() {
+        // Keep the same buffer active: closing a tab in front of the active
+        // one shifts every later index down by one, and keeping the old index
+        // would silently switch the editor to a different file.
+        if index < self.active_tab {
+            self.active_tab -= 1;
+        } else if index == self.active_tab && self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len().saturating_sub(1);
         }
         let caret = self.tabs.get(self.active_tab).map(|d| d.caret).unwrap_or(0);
@@ -4525,6 +4520,8 @@ impl Studio {
         self.history_index = None;
         self.restore_editor = None;
         self.cursor = (1, 1);
+        self.save_conflict = None;
+        self.hex_view = None;
     }
 
     // ------------------------------------------------------------- history
@@ -5266,8 +5263,10 @@ impl Studio {
     /// Identifier under, or immediately before, the caret.
     fn word_at_caret(&self) -> Option<String> {
         let doc = self.doc()?;
-        let offset = offset_of(&doc.text, self.cursor.0, self.cursor.1);
-        Self::word_at_offset(&doc.text, offset)
+        // The caret offset is authoritative: refactorings and line commands
+        // move it without refreshing the status-bar cursor, so reading the
+        // cursor here would pick the word at a stale position.
+        Self::word_at_offset(&doc.text, doc.caret)
     }
 
     /// Name of the type enclosing the caret, from the nearest declaration
@@ -6133,23 +6132,34 @@ impl Studio {
     }
 
     /// Replace whole lines matched by trimmed `before` with `after`.
+    ///
+    /// Each line keeps its own terminator: editing one line must not rewrite
+    /// the file's line endings (a CRLF build file stays CRLF).
     fn apply_line_edits(text: &str, edits: &[(usize, String, String)]) -> (String, usize) {
-        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
         let mut count = 0;
         for (line, before, after) in edits {
             let index = line.saturating_sub(1);
             if let Some(current) = lines.get(index) {
-                if current.trim() == before.trim() {
-                    lines[index] = after.clone();
+                let (content, terminator) = Self::split_line_terminator(current);
+                if content.trim() == before.trim() {
+                    lines[index] = format!("{after}{terminator}");
                     count += 1;
                 }
             }
         }
-        let mut out = lines.join("\n");
-        if text.ends_with('\n') {
-            out.push('\n');
+        (lines.concat(), count)
+    }
+
+    /// Split one line into its content and its `\r\n` / `\n` terminator.
+    fn split_line_terminator(line: &str) -> (&str, &str) {
+        if let Some(content) = line.strip_suffix("\r\n") {
+            (content, "\r\n")
+        } else if let Some(content) = line.strip_suffix('\n') {
+            (content, "\n")
+        } else {
+            (line, "")
         }
-        (out, count)
     }
 
     /// Apply line edits to a file: in its buffer when open, on disk otherwise.
@@ -8095,9 +8105,11 @@ impl Studio {
         let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
             return Ok(());
         };
+        // A trailing newline leaves an empty addressable last line (the
+        // gutter numbers it too), so count newlines rather than `lines()`.
         let max = self
             .doc()
-            .map(|doc| doc.text.lines().count().max(1))
+            .map(|doc| doc.text.matches('\n').count() + 1)
             .unwrap_or(1);
         self.goto_line_open = false;
         self.open_at_line(&path, line.clamp(1, max));
@@ -10455,6 +10467,41 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_background_tab_keeps_the_active_tab() {
+        let root = scratch("close-background");
+        let a = root.join("a.txt");
+        let b = root.join("b.txt");
+        let c = root.join("c.txt");
+        fs::write(&a, "alpha").unwrap();
+        fs::write(&b, "beta").unwrap();
+        fs::write(&c, "gamma").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&a);
+        studio.request_file(&b);
+        studio.request_file(&c);
+        studio.select_tab(1);
+        assert_eq!(studio.doc().unwrap().file_name(), "b.txt");
+
+        // Closing a tab in front of the active one shifts every later index.
+        studio.request_close_tab(0);
+        assert_eq!(studio.tabs.len(), 2);
+        assert_eq!(
+            studio.doc().unwrap().file_name(),
+            "b.txt",
+            "closing a background tab switched the editor to another file"
+        );
+        assert_eq!(studio.active_tab, 0);
+
+        // Closing the active tab itself still lands on a neighbour.
+        studio.request_close_tab(0);
+        assert_eq!(studio.doc().unwrap().file_name(), "c.txt");
+        assert_eq!(studio.active_tab, 0);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn closing_a_dirty_tab_asks_first() {
         let root = scratch("close");
         let a = root.join("a.txt");
@@ -10658,6 +10705,24 @@ mod tests {
     }
 
     #[test]
+    fn word_at_caret_follows_the_document_caret() {
+        let root = scratch("word-caret");
+        let file = root.join("a.kt");
+        fs::write(&file, "class Alpha {}\nclass Beta {}\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        assert_eq!(studio.cursor, (1, 1));
+        // A refactoring moves the caret without touching the status-bar
+        // cursor; symbol commands must follow the caret, not the cursor.
+        let beta = studio.doc().unwrap().text.find("Beta").unwrap();
+        studio.doc_mut().unwrap().set_caret(beta, beta);
+        assert_eq!(studio.word_at_caret().as_deref(), Some("Beta"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn breadcrumbs_follow_the_active_file() {
         let root = scratch("breadcrumbs");
         let pkg = root.join("app/src/main/java/dev/rstudio/fixture");
@@ -10760,7 +10825,15 @@ val url = \"https://example.com/XXX\"
         studio.open_goto_line();
         studio.goto_line_query = "99".to_string();
         studio.apply_goto_line().unwrap();
-        assert_eq!(studio.cursor.0, 3);
+        // "one\ntwo\nthree\n" has four addressable lines: the empty line after
+        // the final newline is where a too-large number clamps to.
+        assert_eq!(studio.cursor, (4, 1));
+        assert_eq!(studio.doc().unwrap().caret, 14);
+
+        studio.open_goto_line();
+        studio.goto_line_query = "4".to_string();
+        studio.apply_goto_line().unwrap();
+        assert_eq!(studio.cursor, (4, 1), "the trailing empty line is reachable");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -11010,6 +11083,23 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn line_edits_preserve_crlf_line_endings() {
+        // Rewriting one line of a CRLF file must not convert the whole file
+        // to LF: every untouched line keeps its own terminator.
+        let text = "first\r\nsecond\r\nthird\r\n";
+        let edits = vec![(2usize, "second".to_string(), "SECOND".to_string())];
+        let (out, count) = Studio::apply_line_edits(text, &edits);
+        assert_eq!(count, 1);
+        assert_eq!(out, "first\r\nSECOND\r\nthird\r\n");
+
+        // A non-matching edit leaves the text byte-identical.
+        let edits = vec![(2usize, "not there".to_string(), "x".to_string())];
+        let (out, count) = Studio::apply_line_edits(text, &edits);
+        assert_eq!(count, 0);
+        assert_eq!(out, text);
+    }
+
+    #[test]
     fn layout_attribute_edit_changes_only_the_selected_element() {
         let root = scratch("layoutedit");
         let file = root.join("activity_main.xml");
@@ -11152,6 +11242,20 @@ val url = \"https://example.com/XXX\"
         assert_eq!(line_col_at(text, 11), (1, 12));
         assert_eq!(offset_of(text, 1, 12), 11);
         assert_eq!(line_col_at("a\nb\nc", 4), (3, 1));
+    }
+
+    #[test]
+    fn find_all_folds_case_like_replace_all() {
+        // Find, Replace All and whole-word search must agree on what matches:
+        // a plain ASCII-only comparison used to miss "École" for "école" while
+        // Replace All still rewrote it.
+        assert_eq!(find_all("École", "école", false), vec![0]);
+        assert_eq!(
+            crate::wholewords::find_all("École", "école", false),
+            vec![0]
+        );
+        let (replaced, count) = crate::replace::replace_all("École", "école", "x", false);
+        assert_eq!((replaced.as_str(), count), ("x", 1));
     }
 
     #[test]
@@ -11958,6 +12062,46 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn switching_projects_resets_find_in_files() {
+        let root = scratch("find-switch");
+        fs::write(root.join("a.txt"), "needle\n").unwrap();
+        let other = scratch("find-switch-other");
+
+        let mut studio = studio_for(&root);
+        studio.find_in_files.query = "needle".into();
+        studio.open_find_in_files();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio.find_in_files.searching && std::time::Instant::now() < deadline {
+            studio.poll_find_in_files();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !studio.find_in_files.results.is_empty(),
+            "search did not produce results"
+        );
+
+        // Opening another project must not keep the old project's hits (or
+        // its in-flight search) around: clicking one would open a file from
+        // the project that is no longer open.
+        studio.request_project(&other);
+        assert!(
+            !studio.find_in_files.open,
+            "the Find in Files dialog survived the project switch"
+        );
+        assert!(
+            studio.find_in_files.results.is_empty(),
+            "stale results from the previous project are still listed"
+        );
+        assert!(
+            studio.find_in_files.query.is_empty(),
+            "the old query is still in the field"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
     fn ambiguous_qualified_declarations_open_a_chooser_instead_of_guessing() {
         use crate::sync::{ProjectModel, Variant};
         let root = scratch("qualified");
@@ -12195,5 +12339,43 @@ val url = \"https://example.com/XXX\"
         assert!(!studio.doc().unwrap().dirty());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn switching_projects_drops_stale_hex_view_and_save_conflict() {
+        let root = scratch("stale-dialogs");
+        let other = scratch("stale-dialogs-other");
+        let binary = root.join("blob.bin");
+        fs::write(&binary, [0u8, 1, 2, 3]).unwrap();
+        let notes = root.join("notes.txt");
+        fs::write(&notes, "A").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&binary);
+        assert!(
+            studio.hex_view.is_some(),
+            "a binary file must open in the hex view"
+        );
+        studio.request_file(&notes);
+        studio.doc_mut().unwrap().text = "B".to_string();
+        fs::write(&notes, "C").unwrap();
+        assert!(studio.save_active().is_err());
+        assert!(
+            studio.save_conflict.is_some(),
+            "the conflict dialog must open"
+        );
+
+        studio.load_project(&other);
+        assert!(
+            studio.hex_view.is_none(),
+            "the hex view of the previous project's file survived the switch"
+        );
+        assert!(
+            studio.save_conflict.is_none(),
+            "a save conflict for a file that is no longer open survived the switch"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
     }
 }

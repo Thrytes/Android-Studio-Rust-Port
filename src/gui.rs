@@ -7024,6 +7024,7 @@ fn implementation_picker(ui: &mut egui::Ui, studio: &mut Studio) {
         })
         .collect();
     let mut chosen = None;
+    let mut close = false;
     egui::Window::new("Choose Implementation")
         .collapsible(false)
         .resizable(false)
@@ -7041,9 +7042,16 @@ fn implementation_picker(ui: &mut egui::Ui, studio: &mut Studio) {
                         .color(MUTED),
                 );
             }
+            // Without this the window can only be dismissed by jumping to one
+            // of the sites (it has no title-bar close button).
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
         });
     if let Some(index) = chosen {
         studio.open_impl_site(index);
+    } else if close {
+        studio.impl_open = false;
     }
 }
 
@@ -9385,6 +9393,15 @@ fn color_picker_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Unique palette label for a project file: its `/`-separated path relative
+/// to the project root, falling back to the bare name outside a project.
+fn project_relative_label(project: Option<&std::path::Path>, node: &crate::studio::FileNode) -> String {
+    project
+        .and_then(|root| node.path.strip_prefix(root).ok())
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|| node.name.clone())
+}
+
 /// Find Action (Ctrl+Shift+A): fuzzy action list that runs a command.
 fn command_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.command_palette_open {
@@ -9435,11 +9452,15 @@ fn command_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     }
                     // Files and symbols share the same box (Search Everywhere).
+                    // File hits carry the project-relative path, not the bare
+                    // name: names are not unique (two build.gradle.kts), and a
+                    // name-only hit silently opens whichever is first in the
+                    // tree.
                     let files: Vec<String> = studio
                         .tree
                         .iter()
                         .filter(|node| !node.is_dir)
-                        .map(|node| node.name.clone())
+                        .map(|node| project_relative_label(studio.project.as_deref(), node))
                         .collect();
                     let symbols = studio.search_symbols();
                     let hits = crate::search_everywhere::search(
@@ -9491,14 +9512,17 @@ fn command_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.command_palette_open = false;
         run_palette_action(studio, &id);
     }
-    if let Some(name) = chosen_file {
+    if let Some(relative) = chosen_file {
         studio.command_palette_open = false;
-        if let Some(path) = studio
-            .tree
-            .iter()
-            .find(|node| !node.is_dir && node.name == name)
-            .map(|node| node.path.clone())
-        {
+        if let Some(root) = studio.project.clone() {
+            // The label is the `/`-separated path under the project root, so
+            // rebuild it with the platform's own separators.
+            let mut path = root.clone();
+            for part in relative.split('/') {
+                if !part.is_empty() {
+                    path.push(part);
+                }
+            }
             studio.open_goto_file_path(&path);
         }
     }

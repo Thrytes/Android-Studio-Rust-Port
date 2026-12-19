@@ -92,3 +92,11 @@ cargo test
 3. `DEVELOPING.md` (how to build and test)
 4. `docs/re/parity-ledger.md` (the honest per-ID state)
 5. The last two files in `docs/re/`
+
+## Persistent run handoff (2026-12-19)
+
+- Branch `ssggi/parity-run-dec2026`: 137 new std-only feature modules registered in `lib.rs`, each verified standalone with rustc.
+- Fresh-eyes bug hunt: 11 real bugs fixed with regression tests (jarsignature DER underflow, settingssearch initials, reflog timestamp overflow, plus 8 UI/state bugs in `gui.rs`/`studio.rs`).
+- Suite: 10,045 library tests + 36 GUI tests green (`cargo test -j 1`).
+- Device build proof on the Infinix X689 still pending: server restarts repeatedly cancelled the Gradle runs. The SDK is at `G:\Andriod SDK`.
+- Nothing merged to `main`; compare this branch with `origin/main` before choosing the final.
