@@ -415,6 +415,113 @@ impl Studio {
     pub fn debug_unmute_breakpoints(&mut self) -> usize {
         self.debug.unmute_all_breakpoints()
     }
+
+    /// Prepare JDWP requests for a `watch` command against the attached VM.
+    ///
+    /// The class part of the dotted field name is resolved through the
+    /// attached VM, then the field id through its field list. Returns one
+    /// `EventRequest.Set` per enabled event (access before modification);
+    /// nothing is sent, so the caller transmits each command and records the
+    /// VM-assigned request id.
+    pub fn debug_watchpoint_commands(
+        &mut self,
+        spec: &str,
+    ) -> Result<Vec<crate::debugger::JdwpCommand>, String> {
+        let watchpoint = crate::watchpoints::parse(spec)
+            .ok_or_else(|| format!("Not a watch command: {spec}"))?;
+        crate::watchpoints::validate(&watchpoint)?;
+        let Some(client) = self.debug_client.as_mut() else {
+            return Err("No debugger attached.".to_string());
+        };
+        let (class, field_name) = watchpoint
+            .field
+            .rsplit_once('.')
+            .ok_or_else(|| format!("field `{}` is not a dotted name", watchpoint.field))?;
+        let signature = crate::debugger::jni_signature(class);
+        let classes = client.classes_by_signature(&signature, 8)?;
+        let class_id = *classes
+            .first()
+            .ok_or_else(|| format!("Class {class} is not loaded."))?;
+        let fields = client.fields(class_id, 8)?;
+        let field = fields
+            .iter()
+            .find(|candidate| candidate.name == field_name)
+            .ok_or_else(|| format!("Field {field_name} not found on {class}."))?;
+        let target = crate::watchpoints::FieldTarget {
+            class_id,
+            field_id: field.id,
+            instance_id: None,
+        };
+        Ok(crate::watchpoints::event_requests(&watchpoint, &target, 8)?
+            .into_iter()
+            .map(|data| crate::debugger::JdwpCommand {
+                command_set: 15,
+                command: 1,
+                data,
+            })
+            .collect())
+    }
+
+    /// Start one test method under the debugger on the selected device.
+    ///
+    /// Arms a breakpoint on the first statement of the test body and runs
+    /// `am instrument -e debug true` through adb. The test process waits for
+    /// the debugger, so the adb output is returned while the attach happens in
+    /// the Debugger window.
+    pub fn debug_single_test(
+        &mut self,
+        target_text: &str,
+        package: &str,
+    ) -> Result<String, String> {
+        let target = crate::debugtest::parse(target_text)
+            .ok_or_else(|| "Enter a test as Class#method.".to_string())?;
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        let (path, text) = self
+            .doc()
+            .map(|doc| (doc.path.clone(), doc.text.clone()))
+            .ok_or_else(|| "Open the test source first.".to_string())?;
+        let plan = crate::debugtest::plan(&serial, package, &target, &text)?;
+        if !self
+            .debug
+            .breakpoints
+            .iter()
+            .any(|breakpoint| breakpoint.path == path && breakpoint.line == plan.breakpoint_line)
+        {
+            self.debug.toggle_breakpoint(&path, plan.breakpoint_line);
+        }
+        let adb = crate::adb::locate(None)?;
+        let output = crate::adb::shell(
+            &adb,
+            &serial,
+            &crate::debugtest::instrument_args(package, &plan.target),
+        )?;
+        Ok(format!(
+            "{} - waiting for the debugger at {}:{}\n{}",
+            crate::debugtest::summary(&plan.target),
+            path.display(),
+            plan.breakpoint_line,
+            output
+        ))
+    }
+
+    /// Apply the first matching network rule to an observed response.
+    ///
+    /// Returns the response the app should receive, or `None` when no rule
+    /// matches. The caller still verifies it with `networkrules::verify`.
+    pub fn debug_network_override(
+        &self,
+        rules_text: &str,
+        method: &str,
+        url: &str,
+        original: crate::networkrules::Response,
+    ) -> Option<crate::networkrules::Response> {
+        let rules = crate::networkrules::parse(rules_text);
+        let rule = crate::networkrules::apply(&rules, method, url)?;
+        Some(crate::networkrules::apply_response(rule, &original))
+    }
 }
 
 #[cfg(test)]

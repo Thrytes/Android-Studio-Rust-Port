@@ -50,6 +50,8 @@ const EVENT_REQUEST_CLEAR: (u8, u8) = (15, 2);
 const VM_CLASSES_BY_SIGNATURE: (u8, u8) = (1, 2);
 /// `ReferenceType.Methods` (command set 2, command 1).
 const REFERENCE_TYPE_METHODS: (u8, u8) = (2, 1);
+/// `ReferenceType.Fields` (command set 2, command 4).
+const REFERENCE_TYPE_FIELDS: (u8, u8) = (2, 4);
 /// `ReferenceType.SourceFile` (command set 2, command 7).
 const REFERENCE_TYPE_SOURCE_FILE: (u8, u8) = (2, 7);
 /// `Method.LineTable` (command set 6, command 2).
@@ -93,6 +95,17 @@ pub struct MethodInfo {
     pub name: String,
     /// JNI signature, e.g. `(Landroid/os/Bundle;)V`.
     pub signature: String,
+}
+
+/// One field declared by a runtime class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldInfo {
+    pub id: u64,
+    pub name: String,
+    /// JNI signature, e.g. `I` or `Lcom/example/Model;`.
+    pub signature: String,
+    /// `JDWP.Field.ModBits`: 1 is public, 8 is static, and so on.
+    pub mod_bits: u32,
 }
 
 /// One decoded event from a composite event packet.
@@ -341,6 +354,36 @@ impl<T: Transport> DebuggerClient<T> {
             });
         }
         Ok(methods)
+    }
+
+    /// Fields declared by the runtime class `class_id`.
+    pub fn fields(&mut self, class_id: u64, id_size: usize) -> Result<Vec<FieldInfo>, String> {
+        let mut writer = Writer::new();
+        writer.id(class_id, id_size);
+        let reply = self.execute(
+            REFERENCE_TYPE_FIELDS.0,
+            REFERENCE_TYPE_FIELDS.1,
+            &writer.into_bytes(),
+        )?;
+        let mut reader = Reader::new(&reply);
+        let count = reader
+            .u4()
+            .map_err(|_| "Fields reply is missing its count".to_string())?;
+        let mut fields = Vec::new();
+        for _ in 0..count {
+            let truncated = || "Fields reply is truncated".to_string();
+            let id = reader.id(id_size).map_err(|_| truncated())?;
+            let name = reader.string().map_err(|_| truncated())?;
+            let signature = reader.string().map_err(|_| truncated())?;
+            let mod_bits = reader.u4().map_err(|_| truncated())?;
+            fields.push(FieldInfo {
+                id,
+                name,
+                signature,
+                mod_bits,
+            });
+        }
+        Ok(fields)
     }
 
     /// `(code index, source line)` pairs of one method, in VM order.

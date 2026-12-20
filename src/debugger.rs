@@ -1351,7 +1351,7 @@ pub fn parse_class_ids(payload: &[u8], id_size: usize) -> Vec<(u64, String)> {
 }
 
 /// Turn a source-level class name into the JNI signature JDWP expects.
-fn jni_signature(name: &str) -> String {
+pub(crate) fn jni_signature(name: &str) -> String {
     if name.starts_with('[') || (name.starts_with('L') && name.ends_with(';')) {
         return name.to_string();
     }
