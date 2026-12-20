@@ -288,10 +288,12 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     live_templates_dialog(ui, studio);
     blame_dialog(ui, studio);
     emoji_dialog(ui, studio);
+    dircompare_dialog(ui, studio);
     coverage_dialog(ui, studio);
     patch_create_window(ui, studio);
     line_filter_dialog(ui, studio);
     hex_view_dialog(ui, studio);
+    sync_scroll_dialog(ui, studio);
     json_path_dialog(ui, studio);
     color_picker_dialog(ui, studio);
     command_palette_dialog(ui, studio);
@@ -4407,6 +4409,13 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         {
             studio.open_fetch();
         }
+        if ui
+            .small_button("Sync Scroll")
+            .on_hover_text("Scroll two unequal diff sides together")
+            .clicked()
+        {
+            studio.open_sync_scroll();
+        }
         if ui.small_button("Refresh").clicked() {
             studio.refresh_git_status();
         }
@@ -4446,6 +4455,14 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         {
             studio.open_rebase();
         }
+        // RS-690: classify two directory listings.
+        if ui
+            .small_button("Compare Dirs")
+            .on_hover_text("Classify files of two directory listings")
+            .clicked()
+        {
+            studio.open_dircompare();
+        }
         // RS-307: named local change sets.
         if ui
             .small_button("Shelves╬ô├▓┬╝Γö£Γöñ╬ô├╢┬úΓö£┬║╬ô├╢┬╝Γö¼┬╝")
@@ -4462,6 +4479,16 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             .size(10.5)
             .color(MUTED),
         );
+        if ui.small_button("Next File").clicked() {
+            if let Err(message) = studio.jump_changed_file(true) {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        if ui.small_button("Prev File").clicked() {
+            if let Err(message) = studio.jump_changed_file(false) {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
     });
     fetch_window(ui, studio);
     if let Some(error) = studio.git_error.clone() {
@@ -4529,6 +4556,8 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut untracked_diff: Option<String> = None;
     let mut copy_hash: Option<String> = None;
     let mut compare: Option<(String, String, Option<String>)> = None;
+    let mut parents_request: Option<String> = None;
+    let mut parent_diff: Option<(String, String)> = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -4891,6 +4920,43 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             .size(9.5)
             .color(MUTED),
         );
+        // RS-696: parents of a merge commit, each with its tree.
+        ui.horizontal(|ui| {
+            if ui.small_button("Parents").clicked() {
+                parents_request = Some(entry.commit.hash.clone());
+            }
+            if studio.commit_parents_hash == entry.commit.hash {
+                ui.label(
+                    RichText::new(format!("{} parent(s)", studio.commit_parents.len()))
+                        .size(9.5)
+                        .color(MUTED),
+                );
+            }
+        });
+        if studio.commit_parents_hash == entry.commit.hash {
+            for parent in studio.commit_parents.clone() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&parent.hash)
+                            .monospace()
+                            .size(9.5)
+                            .color(MUTED),
+                    );
+                    ui.label(
+                        RichText::new(format!("tree {}", parent.tree))
+                            .monospace()
+                            .size(9.5)
+                            .color(MUTED),
+                    );
+                    if parent.differs {
+                        ui.label(RichText::new("differs").size(9.0).color(WARNING));
+                    }
+                    if ui.small_button("Diff vs merge").clicked() {
+                        parent_diff = Some((entry.commit.hash.clone(), parent.hash.clone()));
+                    }
+                });
+            }
+        }
         for file in &entry.files {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&file.status).monospace().size(10.0).color(ACCENT));
@@ -4914,6 +4980,20 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         data.insert_temp(selected_id, selected);
         data.insert_temp(base_id, compare_base);
     });
+    if let Some(hash) = parents_request {
+        studio.open_commit_parents(&hash);
+    }
+    if let Some((merge, parent)) = parent_diff {
+        match studio.project.as_deref() {
+            Some(project) => match compare_revisions(project, &merge, &parent, None) {
+                Ok(view) => studio.diff_view = Some(view),
+                Err(message) => studio.banner = Some(Banner::Error(message)),
+            },
+            None => {
+                studio.banner = Some(Banner::Error("Open a project first.".to_string()))
+            }
+        }
+    }
     if let Some(path) = untracked_diff {
         let full = project
             .clone()
@@ -8187,6 +8267,7 @@ fn file_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
     let mut open = true;
+    let mut copy_request: Option<String> = None;
     egui::Window::new(format!("File History - {}", studio.file_history_title))
         .open(&mut open)
         .collapsible(false)
@@ -8215,11 +8296,25 @@ fn file_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             );
                             ui.label(RichText::new(&commit.author).size(10.5).color(MUTED));
                             ui.label(RichText::new(&commit.message).size(10.5));
+                            // RS-695: the complete file at this revision.
+                            if ui
+                                .small_button("Copy Contents")
+                                .on_hover_text("Copy the whole file, including lines deleted locally")
+                                .clicked()
+                            {
+                                copy_request = Some(commit.hash.clone());
+                            }
                         });
                         ui.add_space(2.0);
                     }
                 });
         });
+    if let Some(hash) = copy_request {
+        match studio.file_contents_at(&hash) {
+            Ok(text) => ui.ctx().copy_text(text),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
     if !open {
         studio.file_history_open = false;
     }
@@ -18125,6 +18220,95 @@ fn blame_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Directory compare (RS-690): classify two listings, filter by kind.
+fn dircompare_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.dircompare_open {
+        return;
+    }
+    let session =
+        crate::dircompare::Session::new(&studio.dircompare_left, &studio.dircompare_right);
+    let mut open = true;
+    egui::Window::new("Compare Directories")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(620.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("One file per line: path size hash (from a tree walk)")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Left").size(10.5).color(MUTED));
+                    ui.add(
+                        egui::TextEdit::multiline(&mut studio.dircompare_left)
+                            .desired_rows(4)
+                            .desired_width(280.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                });
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Right").size(10.5).color(MUTED));
+                    ui.add(
+                        egui::TextEdit::multiline(&mut studio.dircompare_right)
+                            .desired_rows(4)
+                            .desired_width(280.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                });
+            });
+            ui.horizontal(|ui| {
+                let mut filter = studio.dircompare_filter.clone().unwrap_or_default();
+                egui::ComboBox::from_id_salt("dircompare-filter")
+                    .selected_text(if filter.is_empty() {
+                        "all".to_string()
+                    } else {
+                        filter.clone()
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut filter, String::new(), "all");
+                        for kind in ["changed", "identical", "left-only", "right-only"] {
+                            ui.selectable_value(&mut filter, kind.to_string(), kind);
+                        }
+                    });
+                studio.dircompare_filter = if filter.is_empty() {
+                    None
+                } else {
+                    Some(filter)
+                };
+                ui.label(RichText::new(session.summary()).size(10.5).color(MUTED));
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("dircompare-rows")
+                .max_height(280.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let mut filtered = session.clone();
+                    filtered.set_filter(studio.dircompare_filter.as_deref());
+                    for (path, kind) in filtered.visible() {
+                        let color = match kind.as_str() {
+                            "changed" => WARNING,
+                            "identical" => MUTED,
+                            "left-only" => ERROR,
+                            _ => RUN_GREEN,
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(path).monospace().size(10.0).color(TEXT),
+                            );
+                            ui.label(RichText::new(kind).size(9.5).color(color));
+                        });
+                    }
+                });
+        });
+    if !open {
+        studio.dircompare_open = false;
+    }
+}
+
 /// Emoji picker (Ctrl+Alt+Shift+E): search by name, click to insert.
 fn emoji_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.emojis_open {
@@ -23366,5 +23550,98 @@ mod tests {
             workspace,
             second_window_command(&PathBuf::from("C:/work/other")).1
         );
+    }
+}
+
+/// Synchronised diff pane scrolling (RS-693): both sides at one scroll top.
+fn sync_scroll_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.sync_open {
+        return;
+    }
+    let left: Vec<String> = studio.sync_left.lines().map(str::to_string).collect();
+    let right: Vec<String> = studio.sync_right.lines().map(str::to_string).collect();
+    let alignment = crate::syncscroll::align(&left, &right);
+    let mut open = true;
+    egui::Window::new("Sync Scroll")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Left").size(10.5).color(MUTED));
+                    ui.add(
+                        egui::TextEdit::multiline(&mut studio.sync_left)
+                            .desired_rows(6)
+                            .desired_width(290.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                });
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Right").size(10.5).color(MUTED));
+                    ui.add(
+                        egui::TextEdit::multiline(&mut studio.sync_right)
+                            .desired_rows(6)
+                            .desired_width(290.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Top").size(10.0).color(MUTED));
+                let mut top = studio.sync_top as u32;
+                if ui
+                    .add(egui::Slider::new(&mut top, 0..=left.len().max(1) as u32))
+                    .changed()
+                {
+                    studio.sync_top = top as usize;
+                }
+                ui.label(RichText::new("Height").size(10.0).color(MUTED));
+                let mut height = studio.sync_height as u32;
+                if ui
+                    .add(egui::Slider::new(&mut height, 1..=20))
+                    .changed()
+                {
+                    studio.sync_height = height as usize;
+                }
+            });
+            ui.label(
+                RichText::new(crate::syncscroll::summary(&alignment))
+                    .size(10.5)
+                    .color(MUTED),
+            );
+            let (left_window, right_window) = crate::syncscroll::aligned_visible(
+                &left,
+                &right,
+                &alignment,
+                studio.sync_top,
+                studio.sync_height,
+            );
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    for line in &left_window {
+                        ui.label(
+                            RichText::new(format!("L {line}"))
+                                .monospace()
+                                .size(10.0)
+                                .color(TEXT),
+                        );
+                    }
+                });
+                ui.vertical(|ui| {
+                    for line in &right_window {
+                        ui.label(
+                            RichText::new(format!("R {line}"))
+                                .monospace()
+                                .size(10.0)
+                                .color(RUN_GREEN),
+                        );
+                    }
+                });
+            });
+        });
+    if !open {
+        studio.sync_open = false;
     }
 }
