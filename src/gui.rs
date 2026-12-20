@@ -19663,6 +19663,50 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             }
         }
+        // Any framework attribute the widget accepts, added through the typed
+        // edit path (one undo step). The picker state lives in egui memory.
+        let new_name_id = ui.make_persistent_id("layout-new-attribute");
+        let new_value_id = ui.make_persistent_id("layout-new-attribute-value");
+        let applicable: Vec<String> = crate::attrcomplete::applicable(&tag)
+            .into_iter()
+            .map(|attribute| attribute.name)
+            .collect();
+        let mut chosen: String = ui
+            .ctx()
+            .data(|data| data.get_temp(new_name_id))
+            .unwrap_or_else(|| applicable.first().cloned().unwrap_or_default());
+        let mut new_value: String = ui
+            .ctx()
+            .data(|data| data.get_temp(new_value_id))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("New attribute").size(10.5).color(MUTED));
+            let attribute_picker = egui::ComboBox::from_id_salt("layout-new-attribute-picker")
+                .selected_text(&chosen)
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    for name in &applicable {
+                        ui.selectable_value(&mut chosen, name.clone(), name);
+                    }
+                });
+            attribute_picker.response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "new attribute")
+            });
+            ui.add(
+                egui::TextEdit::singleline(&mut new_value)
+                    .hint_text("value")
+                    .desired_width(110.0),
+            );
+            if ui.small_button("Add").clicked() {
+                if let Err(message) = studio.apply_layout_attribute(&chosen, &new_value) {
+                    studio.banner = Some(Banner::Error(message));
+                }
+            }
+        });
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(new_name_id, chosen.clone());
+            data.insert_temp(new_value_id, new_value.clone());
+        });
         // One margin side at a time: the whole-margin row cannot express
         // `layout_marginStart`-style overrides. Selector and value live in
         // egui memory, so Studio needs no extra field.
