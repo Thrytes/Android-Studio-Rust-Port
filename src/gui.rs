@@ -236,6 +236,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     device_tools_dialog(ui, studio);
     r8_mapping_dialog(ui, studio);
     compose_animations_dialog(ui, studio);
+    seam_lint_dialog(ui, studio);
     device_users_dialog(ui, studio);
     live_edit_dialog(ui, studio);
     bug_report_dialog(ui, studio);
@@ -1128,6 +1129,12 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         )
     }) {
         studio.open_constraint_editor();
+    }
+    // Nine-patch seam lint: uneven stretch regions in marker text (RS-532).
+    if ctx.input_mut(|i| {
+        i.consume_key(egui::Modifiers::ALT.plus(egui::Modifiers::SHIFT), egui::Key::P)
+    }) {
+        studio.seam_open = true;
     }
     // RS-392: Copy Reference. Ctrl+Alt+Shift+C is already consumed by the
     // Convert dialog above, so this action uses Ctrl+Alt+Shift+R; otherwise
@@ -15786,6 +15793,30 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if !open {
         studio.markdown_preview_open = false;
+    }
+}
+
+/// Nine-patch seam lint (RS-532): locate uneven stretch regions.
+fn seam_lint_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.seam_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Nine-patch seams")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(440.0)
+        .show(ui.ctx(), |ui| {
+            ui.label("WxH then black border pixels, e.g. 9x9 2,0 3,0 0,4");
+            ui.text_edit_singleline(&mut studio.seam_border);
+            ui.separator();
+            for line in studio.seam_report() {
+                ui.label(egui::RichText::new(line).monospace().size(10.5));
+            }
+        });
+    if !open {
+        studio.seam_open = false;
     }
 }
 

@@ -40,6 +40,74 @@ grouped by date rather than by release.
 - `widen_range` no longer scans the whole document, which unblocks fast
   incremental highlighting.
 
+## 2026-12-20
+
+Session of gated proposal integration. Each commit was gated before landing
+(lib suite 10590 -> 11047 passing; gui suite 58 passing at the final commits).
+Two gui assertions (`problems_tab_reports_no_problems_when_idle`,
+`test_results_chooser_reopens_an_exported_run`) were later bisected as
+pre-existing/flaky, not caused by any applied patch.
+
+### Studio shared-file integration
+
+- feat(studio): consolidate pending proposals into `studio.rs` (0f17f0a) - 30
+  clean, 84 hand-merged, 61 retired as present, 28 dropped as fully present;
+  dedupe removed 97 identical test fns, 68 struct fields and 67 initializer
+  entries.
+- feat(studio): consolidate proposal round 2 and advance register lanes
+  (04b4fe3) - 12 clean, 95 hand-merged, 46 retired, 83 dropped; the missing
+  `Studio::port_forwards()` helper was restored.
+- feat(studio): consolidate all studio proposals round 3 and close the
+  721-800 register range (e1fbf81) - 42 clean, 63 hand-merged, 174 retired,
+  62 dropped as symbol collisions; 46 register rows verified already covered.
+- feat(studio): consolidate the A4 proposal batch into `studio.rs` (ed39c05) -
+  39 clean, 36 hand-merged, 8 retired, 1 dropped; duplicate audit reconciled
+  three same-name methods.
+- feat(studio): integrate editor, layout, device and git proposal batches
+  (d49566c) - 10 A1, 15 A2, 7 A4 and 11 A6 wiring patches.
+- feat(studio): integrate the second proposal sweep and downstream lane work
+  (4e451ca) - A1/A2/A3/A5 rows, with move-class conflicts reconciled by hand.
+
+### GUI shared-file integration
+
+- feat(gui): consolidate gui proposals and finish their studio halves
+  (e45ab60) - 18 proposals applied, 28 retired; find preserve-case
+  replacement (RS-454) and method separator lines (RS-458) hand-finished.
+- feat(gui): consolidate gui proposals round 2 (a8a078c) - 6 exact, 46
+  retired by content, 12 by exact reverse; 111 queued for individual rebases.
+- feat(gui): revalidate and reapply the safe gui patch subset (4e504eb) - 15
+  kept, 12 rejected, 6 applied, 9 reverted as a stacked interaction.
+- feat(gui): apply rebased dialogs - overwrite mode, nine-patch, theme
+  inheritance, data binding and view binding (925bb1d).
+- feat(gui): apply rebased A6 git dialogs (6278b15) - compare dirs, sync
+  scroll, next changed file, historical file, copy contents.
+- feat(gui): apply rebased git and gradle-home dialogs (6096fa9) - A6-069..073
+  re-applied; A4-086 now passes both named GUI tests alone.
+
+### Debugger
+
+- feat(debugger): consolidate debugger subsystem proposals (cbedbec) - 3
+  hand-merged (watchpoint commands, single-test debug plan, network response
+  override), 10 retired; debug gate 183 passed.
+
+### Wiring and module frontier
+
+- feat(wiring): advance parity catalog, shared wiring and debugger integration
+  (4bee350) - 140 module files with unit tests; validated support patches for
+  RS-69/70/79/95/122/140/141/144/145/167/168/173/444 plus coverage gutter
+  RS-224; A5-042 applied to the debugger.
+- feat(wiring): wire studio and gui panels for device, debugger and git rows
+  (5ed36cf) - 23 A5 wiring patches, support patches RS-142 and RS-323, the
+  SUPPORT-RS-201 debugger batch, 11 A6 git patches and the CPU Profile /
+  Method Trace / Heap Dump palette windows.
+
+### Fixes
+
+- fix(location): reconcile location replay APIs and repair UTF-8 mojibake in
+  tests (b54d54e) - one paced `poll()` on the `step()` core, `start()` with
+  device/emulator validation and `stop()`; 12 test literals repaired against
+  their committed originals.
+
 ## 2026-12-13
 
 ### Compose preview
