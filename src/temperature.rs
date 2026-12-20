@@ -82,6 +82,42 @@ pub fn validate(celsius: f32) -> Result<(), String> {
     }
 }
 
+/// One requested-vs-delivered temperature check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Check {
+    /// Requested Celsius.
+    pub set: f32,
+    /// Delivered Celsius, when the log had a reading.
+    pub delivered: Option<f32>,
+    /// Whether the delivered value is within tolerance.
+    pub ok: bool,
+    /// Delivered value in Fahrenheit, when known.
+    pub delivered_f: Option<f32>,
+    /// `summary` of the two values, or an explicit missing-reading note.
+    pub summary: String,
+}
+
+/// Compare a requested value with a sensor log.
+///
+/// The requested value is validated first; a log without a reading is a
+/// failed check with an explicit message, never a silent match.
+pub fn check(set: f32, log: &str) -> Result<Check, String> {
+    validate(set)?;
+    let delivered = parse(log);
+    Ok(Check {
+        ok: delivered
+            .map(|value| delivered_ok(set, value))
+            .unwrap_or(false),
+        delivered_f: delivered.map(to_fahrenheit),
+        summary: match delivered {
+            Some(value) => summary(set, value),
+            None => format!("set {set} C, no delivered reading"),
+        },
+        delivered,
+        set,
+    })
+}
+
 /// One-line comparison such as `set 36.5 C, delivered 36.5 C (match)`.
 pub fn summary(set: f32, delivered: f32) -> String {
     let verdict = if delivered_ok(set, delivered) {
@@ -192,5 +228,30 @@ mod tests {
     fn empty_text_has_no_reading() {
         assert_eq!(parse(""), None);
         assert_eq!(parse("temperature="), None);
+    }
+
+    #[test]
+    fn check_compares_the_delivered_reading() {
+        let ok = check(36.5, "I/sensor: temperature=36.5 C").unwrap();
+        assert_eq!(ok.delivered, Some(36.5));
+        assert!(ok.ok);
+        assert_eq!(ok.delivered_f, Some(97.7));
+        assert_eq!(ok.summary, "set 36.5 C, delivered 36.5 C (match)");
+
+        // Within the 0.1 tolerance is still a match; beyond it is not.
+        assert!(check(36.5, "temperature=36.55").unwrap().ok);
+        assert!(!check(36.5, "temperature=37.0").unwrap().ok);
+    }
+
+    #[test]
+    fn check_without_a_reading_or_a_valid_request() {
+        let missing = check(20.0, "no reading here").unwrap();
+        assert_eq!(missing.delivered, None);
+        assert!(!missing.ok);
+        assert_eq!(missing.delivered_f, None);
+        assert!(missing.summary.contains("no delivered reading"));
+
+        assert!(check(-30.0, "").is_err());
+        assert!(check(90.0, "").is_err());
     }
 }

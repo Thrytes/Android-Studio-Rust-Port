@@ -8,9 +8,6 @@
 //! It is standalone on purpose: only `std`, no crate references, so it also
 //! compiles as its own crate root and can be tested in isolation.
 
-/// Source sets the overlay model knows by name.
-const KNOWN_SOURCE_SETS: &[&str] = &["main", "debug", "free", "test"];
-
 /// Resource directory types that can appear below `res/`.
 const RES_TYPES: &[&str] = &[
     "anim",
@@ -186,19 +183,17 @@ fn file_name(rest: &str) -> Option<String> {
     Some(stem.strip_suffix(".9").unwrap_or(stem).to_string())
 }
 
-/// Source set named by the path, defaulting to the base overlay.
+/// Source set named by the path.
 ///
-/// The `src/<sourceSet>/...` layout is the general rule, so a combined set
-/// such as `freeDebug` is recognized even though only the common four are
-/// known by name. A res path that names no source set behaves like `main`.
+/// The `src/<sourceSet>/...` layout is the general rule, so a combined set such
+/// as `freeDebug` is recognized even though only the common four are known by
+/// name. A res path that names no source set behaves like `main`. Only the
+/// segment directly after `src` counts: a directory that happens to be called
+/// `main` elsewhere in the path must not mask the real overlay.
 fn source_set_of(path: &str) -> String {
     let mut after_src: Option<&str> = None;
     let mut previous = "";
     for segment in path.split('/') {
-        let lower = segment.to_ascii_lowercase();
-        if KNOWN_SOURCE_SETS.contains(&lower.as_str()) {
-            return lower;
-        }
         if previous.eq_ignore_ascii_case("src") && !segment.is_empty() {
             after_src.get_or_insert(segment);
         }
@@ -400,6 +395,13 @@ mod tests {
             .find(|resource| resource.kind == "drawable")
             .unwrap();
         assert_eq!(drawable.source_set, "main");
+    }
+
+    #[test]
+    fn a_main_named_directory_does_not_mask_the_real_source_set() {
+        let xml = r#"<string name="title">x</string>"#;
+        let files = [file("D:/work/main/app/src/free/res/values/strings.xml", xml)];
+        assert_eq!(parse(&files)[0].source_set, "free");
     }
 
     #[test]

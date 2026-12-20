@@ -91,6 +91,42 @@ pub fn validate(hpa: f32) -> Result<(), String> {
     }
 }
 
+/// Largest difference between requested and delivered pressure still counted
+/// as the same reading, in hPa.
+const TOLERANCE_HPA: f32 = 0.5;
+
+/// One requested-vs-delivered pressure check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Check {
+    pub set: f32,
+    pub delivered: Option<f32>,
+    pub ok: bool,
+    /// Approximate altitude of the delivered (or requested) value.
+    pub altitude_m: f32,
+    pub summary: String,
+}
+
+/// Compare a requested pressure with a sensor log.
+///
+/// The requested value is validated first; a log without a reading is a
+/// failed check with an explicit message, never a silent match.
+pub fn check(set: f32, log: &str) -> Result<Check, String> {
+    validate(set)?;
+    let delivered = parse(log);
+    Ok(Check {
+        ok: delivered
+            .map(|value| (value - set).abs() <= TOLERANCE_HPA)
+            .unwrap_or(false),
+        altitude_m: to_altitude(delivered.unwrap_or(set)),
+        summary: match delivered {
+            Some(value) => format!("{} (delivered {})", summary(set), summary(value)),
+            None => format!("{} set, no delivered reading", summary(set)),
+        },
+        delivered,
+        set,
+    })
+}
+
 /// One-line overview such as `1013.25 hPa (sea level)` or `900.00 hPa (~989 m)`.
 pub fn summary(hpa: f32) -> String {
     if (hpa - SEA_LEVEL_HPA).abs() <= SEA_LEVEL_BAND_HPA {
@@ -179,5 +215,26 @@ mod tests {
     fn altitude_is_zero_for_non_positive_pressure() {
         assert_eq!(to_altitude(0.0), 0.0);
         assert_eq!(to_altitude(-10.0), 0.0);
+    }
+
+    #[test]
+    fn check_compares_delivered_within_tolerance() {
+        let ok = check(1013.25, "sensor: pressure=1013.0 hPa").unwrap();
+        assert_eq!(ok.delivered, Some(1013.0));
+        assert!(ok.ok);
+        assert!(ok.summary.contains("sea level"));
+        assert!(ok.summary.contains("delivered"));
+
+        assert!(!check(1013.25, "pressure=900").unwrap().ok);
+        let missing = check(1013.25, "no reading").unwrap();
+        assert_eq!(missing.delivered, None);
+        assert!(!missing.ok);
+        assert!(missing.summary.contains("no delivered reading"));
+    }
+
+    #[test]
+    fn check_rejects_an_unsupported_request() {
+        assert!(check(200.0, "").is_err());
+        assert!(check(1200.0, "").is_err());
     }
 }

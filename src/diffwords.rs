@@ -67,6 +67,88 @@ pub fn render(changes: &[WordChange]) -> String {
     out
 }
 
+/// Render both sides with markers only around their changed text.
+pub fn render_sides(left: &str, right: &str) -> (String, String) {
+    let mut left_out = String::new();
+    let mut right_out = String::new();
+    for change in diff(left, right) {
+        match change {
+            WordChange::Equal(text) => {
+                left_out.push_str(&text);
+                right_out.push_str(&text);
+            }
+            WordChange::Delete(text) => {
+                left_out.push_str("[-");
+                left_out.push_str(&text);
+                left_out.push_str("-]");
+            }
+            WordChange::Insert(text) => {
+                right_out.push_str("{+");
+                right_out.push_str(&text);
+                right_out.push_str("+}");
+            }
+        }
+    }
+    (left_out, right_out)
+}
+
+/// Which input a changed span belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// One changed span as byte offsets `[start, end)` in its side's text.
+///
+/// Byte offsets (not characters) so a caller can slice the original string
+/// directly, e.g. for egui's text layouter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub side: Side,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Changed spans for both sides, in the order the script reaches them.
+pub fn spans(changes: &[WordChange]) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut left = 0usize;
+    let mut right = 0usize;
+    for change in changes {
+        match change {
+            WordChange::Equal(text) => {
+                left += text.len();
+                right += text.len();
+            }
+            WordChange::Delete(text) => {
+                spans.push(Span {
+                    side: Side::Left,
+                    start: left,
+                    end: left + text.len(),
+                });
+                left += text.len();
+            }
+            WordChange::Insert(text) => {
+                spans.push(Span {
+                    side: Side::Right,
+                    start: right,
+                    end: right + text.len(),
+                });
+                right += text.len();
+            }
+        }
+    }
+    spans
+}
+
+/// True when the script changes anything.
+pub fn has_changes(changes: &[WordChange]) -> bool {
+    changes
+        .iter()
+        .any(|change| !matches!(change, WordChange::Equal(_)))
+}
+
 /// Split into word runs and whitespace runs, keeping every byte.
 ///
 /// Whitespace is its own token so spacing changes stay visible in the diff
@@ -277,5 +359,79 @@ mod tests {
             WordChange::Insert("new".into()),
         ];
         assert_eq!(render(&changes), "keep [-old-]{+new+}");
+    }
+
+    #[test]
+    fn render_sides_marks_each_side() {
+        assert_eq!(
+            render_sides("the quick fox", "the slow fox"),
+            (
+                "the [-quick-] fox".to_string(),
+                "the {+slow+} fox".to_string()
+            )
+        );
+        assert_eq!(
+            render_sides("same", "same"),
+            ("same".to_string(), "same".to_string())
+        );
+    }
+
+    #[test]
+    fn spans_cover_the_changed_bytes() {
+        let spans = spans(&diff("the quick fox", "the slow fox"));
+        assert_eq!(
+            spans,
+            vec![
+                Span {
+                    side: Side::Left,
+                    start: 4,
+                    end: 9
+                },
+                Span {
+                    side: Side::Right,
+                    start: 4,
+                    end: 8
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn spans_are_byte_offsets_for_unicode() {
+        // "héllo " is 7 bytes; 世界 is 6 bytes and 🌍 is 4.
+        let spans = spans(&diff("héllo 世界", "héllo 🌍"));
+        assert_eq!(
+            spans,
+            vec![
+                Span {
+                    side: Side::Left,
+                    start: 7,
+                    end: 13
+                },
+                Span {
+                    side: Side::Right,
+                    start: 7,
+                    end: 11
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn spans_slice_back_to_the_changed_text() {
+        let left = "alpha beta gamma";
+        let right = "alpha X gamma";
+        let changes = diff(left, right);
+        let spans = spans(&changes);
+        assert_eq!(&left[spans[0].start..spans[0].end], "beta");
+        assert_eq!(&right[spans[1].start..spans[1].end], "X");
+    }
+
+    #[test]
+    fn spans_and_has_changes_on_equal_text() {
+        let changes = diff("same", "same");
+        assert!(spans(&changes).is_empty());
+        assert!(!has_changes(&changes));
+        assert!(has_changes(&diff("a", "b")));
     }
 }

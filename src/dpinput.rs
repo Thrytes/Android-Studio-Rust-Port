@@ -66,6 +66,61 @@ pub fn activate(focused: &str) -> String {
     format!("clicked {focused}")
 }
 
+/// Result of one directional-pad press.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Press {
+    /// adb command that sends the key.
+    pub command: String,
+    /// Whether focus moved.
+    pub moved: bool,
+    /// Item focused after the press.
+    pub focused: Option<String>,
+    /// Text the fixture should log after a center press.
+    pub activated: Option<String>,
+}
+
+/// Focus state on a TV fixture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Focus {
+    pub focusables: Vec<String>,
+    pub current: usize,
+}
+
+impl Focus {
+    /// Start with focus on the first item.
+    pub fn new(focusables: Vec<String>) -> Self {
+        Self {
+            focusables,
+            current: 0,
+        }
+    }
+
+    /// Apply one key press and report what the device should do.
+    ///
+    /// Returns `None` for an unknown key, leaving the focus untouched. A
+    /// center press does not move focus but activates the focused item.
+    pub fn press(&mut self, serial: &str, key: &str) -> Option<Press> {
+        let command = command(serial, key)?;
+        let before = self.current;
+        self.current = focus_move(&self.focusables, self.current, key);
+        let focused = self.focusables.get(self.current).cloned();
+        Some(Press {
+            activated: match keyevent(key) {
+                Some("KEYCODE_DPAD_CENTER") => focused.as_deref().map(activate),
+                _ => None,
+            },
+            moved: before != self.current,
+            focused,
+            command,
+        })
+    }
+
+    /// `summary` of the current focus.
+    pub fn summary(&self) -> String {
+        summary(&self.focusables, self.current)
+    }
+}
+
 /// One-line focus state, for example `3 focusable(s), focus on b`.
 pub fn summary(focusables: &[String], current: usize) -> String {
     if focusables.is_empty() {
@@ -159,5 +214,44 @@ mod tests {
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn focus_moves_wraps_and_activates() {
+        let mut focus = Focus::new(strings(&["a", "b", "c"]));
+        assert_eq!(focus.summary(), "3 focusable(s), focus on a");
+
+        let down = focus.press("emulator-5554", "down").unwrap();
+        assert!(down.moved);
+        assert_eq!(down.focused.as_deref(), Some("b"));
+        assert_eq!(down.activated, None);
+        assert_eq!(
+            down.command,
+            "adb -s emulator-5554 shell input keyevent KEYCODE_DPAD_DOWN"
+        );
+
+        // Up from the first item wraps to the last.
+        focus.press("serial", "up").unwrap();
+        focus.press("serial", "up").unwrap();
+        assert_eq!(focus.current, 2);
+
+        // Center activates without moving.
+        let center = focus.press("serial", "center").unwrap();
+        assert!(!center.moved);
+        assert_eq!(center.activated, Some("clicked c".to_string()));
+        assert_eq!(focus.current, 2);
+    }
+
+    #[test]
+    fn focus_ignores_unknown_keys_and_empty_lists() {
+        let mut focus = Focus::new(strings(&["a"]));
+        assert_eq!(focus.press("serial", "bogus"), None);
+        assert_eq!(focus.current, 0);
+
+        let mut empty = Focus::new(Vec::new());
+        let press = empty.press("serial", "down").unwrap();
+        assert!(!press.moved);
+        assert_eq!(press.activated, None);
+        assert_eq!(empty.summary(), "0 focusable(s), no focus");
     }
 }

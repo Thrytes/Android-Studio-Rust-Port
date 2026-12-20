@@ -195,35 +195,45 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     file_history_dialog(ui, studio);
     gradle_jdk_dialog(ui, studio);
     build_analyzer_dialog(ui, studio);
+    deprecation_dialog(ui, studio);
     source_roots_dialog(ui, studio);
     config_cache_dialog(ui, studio);
     composite_builds_dialog(ui, studio);
+    build_type_dialog(ui, studio);
     agp_upgrade_dialog(ui, studio);
     add_dependency_dialog(ui, studio);
     verification_dialog(ui, studio);
     lockfile_dialog(ui, studio);
     cellular_dialog(ui, studio);
     task_output_dialog(ui, studio);
+    maven_publish_dialog(ui, studio);
     render_failures_dialog(ui, studio);
     compose_preview_dialog(ui, studio);
+    abi_list_dialog(ui, studio);
     preview_run_dialog(ui, studio);
     signing_wizard_dialog(ui, studio);
     ui_check_dialog(ui, studio);
+    package_version_dialog(ui, studio);
     recomposition_dialog(ui, studio);
     native_alloc_dialog(ui, studio);
     heap_dump_dialog(ui, studio);
     cpu_profile_dialog(ui, studio);
     method_trace_dialog(ui, studio);
     device_tools_dialog(ui, studio);
+    r8_mapping_dialog(ui, studio);
     compose_animations_dialog(ui, studio);
+    device_users_dialog(ui, studio);
     live_edit_dialog(ui, studio);
     bug_report_dialog(ui, studio);
     artifact_dialog(ui, studio);
+    foreground_service_dialog(ui, studio);
     resource_browser_dialog(ui, studio);
     res_rename_dialog(ui, studio);
+    manifest_inspector_dialog(ui, studio);
     merged_manifest_dialog(ui, studio);
     density_override_dialog(ui, studio);
     vector_asset_dialog(ui, studio);
+    standby_bucket_dialog(ui, studio);
     translations_dialog(ui, studio);
     launcher_icon_dialog(ui, studio);
     res_create_dialog(ui, studio);
@@ -263,6 +273,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     blame_dialog(ui, studio);
     emoji_dialog(ui, studio);
     coverage_dialog(ui, studio);
+    patch_create_window(ui, studio);
     line_filter_dialog(ui, studio);
     hex_view_dialog(ui, studio);
     json_path_dialog(ui, studio);
@@ -274,6 +285,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     goto_file_dialog(ui, studio);
     file_structure_dialog(ui, studio);
     type_hierarchy_dialog(ui, studio);
+    call_hierarchy_dialog(ui, studio);
     project_intelligence_dialog(ui, studio);
     change_impact_dialog(ui, studio);
     debugger_window(ui, studio);
@@ -734,6 +746,15 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     // Type Hierarchy for the type at the caret (Ctrl+H).
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::H)) {
         studio.open_type_hierarchy();
+    }
+    // Call Hierarchy for the function at the caret (Ctrl+Alt+C).
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::C,
+        )
+    }) {
+        studio.open_call_hierarchy();
     }
     // Project Intelligence (Ctrl+Alt+P).
     if ctx.input_mut(|i| {
@@ -1305,6 +1326,21 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     if ui.button("Open Project in Another Window…").clicked() {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            let app_data = std::env::var_os("APPDATA")
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| std::env::temp_dir());
+                            let workspace = crate::multiwindow::settings_file(&app_data, &dir);
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = std::process::Command::new(exe)
+                                    .args(crate::multiwindow::spawn_args(&dir))
+                                    .env(crate::multiwindow::WORKSPACE_ENV, workspace)
+                                    .spawn();
+                            }
+                        }
+                        ui.close();
+                    }
+                    if ui.button("Open Project in Another Window…").clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             let (args, workspace) = second_window_command(&dir);
                             match std::env::current_exe() {
                                 Ok(executable) => {
@@ -1483,6 +1519,10 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     if ui.button("Connect Phone…").clicked() {
                         studio.open_wireless_pairing();
+                        ui.close();
+                    }
+                    if ui.button("Standby bucket…").clicked() {
+                        studio.open_standby_bucket();
                         ui.close();
                     }
                     if ui.button("Refresh devices").clicked() {
@@ -1948,6 +1988,15 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                                         studio.collapsed.remove(&path);
                                     } else {
                                         studio.collapsed.insert(path.clone());
+                                    }
+                                }
+                                // RS-419: keyboard expand is one level only, so a
+                                // collapsed grandchild stays collapsed.
+                                if response.has_focus() {
+                                    if ui.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
+                                        studio.set_tree_expanded(&path, true);
+                                    } else if ui.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
+                                        studio.set_tree_expanded(&path, false);
                                     }
                                 }
                                 // RS-419: keyboard expand is one level only, so a
@@ -2434,6 +2483,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                 if named_close_button(ui, "Hide Build panel").clicked() {
                                     studio.show_build = false;
                                 }
+                                if ui
+                                    .small_button("New type")
+                                    .on_hover_text("Create a build type")
+                                    .clicked()
+                                {
+                                    studio.open_build_type();
+                                }
                                 ui.checkbox(
                                     &mut studio.autoscroll,
                                     RichText::new("Follow").size(10.5),
@@ -2451,6 +2507,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .clicked()
                                 {
                                     studio.open_gradle_tasks();
+                                }
+                                if ui
+                                    .small_button("Publish")
+                                    .on_hover_text("Maven publication")
+                                    .clicked()
+                                {
+                                    studio.open_maven_publish();
                                 }
                                 if ui
                                     .small_button("Deps")
@@ -3719,6 +3782,71 @@ fn todo_view(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 /// Interactive shell in the Build window.
+/// App standby bucket: request one bucket and show the read-back value.
+fn standby_bucket_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.standby_open {
+        return;
+    }
+    let mut apply = false;
+    let mut close = false;
+    egui::Window::new("App Standby Bucket")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Package").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.standby_package)
+                        .hint_text("com.app")
+                        .desired_width(220.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Bucket").size(11.0).color(MUTED));
+                egui::ComboBox::from_id_salt("standby-bucket")
+                    .selected_text(crate::standbybucket::summary(studio.standby_bucket))
+                    .show_ui(ui, |ui| {
+                        for (name, value) in crate::standbybucket::bucket_choices() {
+                            ui.selectable_value(
+                                &mut studio.standby_bucket,
+                                value,
+                                format!("{name} ({value})"),
+                            );
+                        }
+                    });
+            });
+            if !studio.standby_message.is_empty() {
+                ui.label(RichText::new(&studio.standby_message).size(11.0));
+            }
+            if !studio.standby_read_text.is_empty() {
+                ui.label(
+                    RichText::new(&studio.standby_read_text)
+                        .monospace()
+                        .size(10.0)
+                        .color(MUTED),
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Set and read back").clicked() {
+                    apply = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if apply {
+        if let Err(error) = studio.apply_standby_bucket() {
+            studio.standby_message = error;
+        }
+    }
+    if close {
+        studio.standby_open = false;
+    }
+}
+
 fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
     studio.ensure_terminal();
     let lines: Vec<String> = studio
@@ -3939,6 +4067,13 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         }
         if ui.small_button("Refresh").clicked() {
             studio.refresh_git_status();
+        }
+        if ui
+            .small_button("Patch…")
+            .on_hover_text("Export the changed files as a patch and verify it")
+            .clicked()
+        {
+            studio.open_patch_create();
         }
         if ui
             .small_button("Commit…")
@@ -4304,6 +4439,15 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             );
         }
     });
+    ui.horizontal(|ui| {
+        if ui.small_button("Changelists…").clicked() {
+            studio.open_changelists();
+        }
+        if let Some(note) = studio.changelist_note.clone() {
+            ui.label(RichText::new(note).size(10.0).color(MUTED));
+        }
+    });
+    changelists_window(ui, studio);
     let matches: Vec<&crate::gitlog::CommitEntry> = crate::gitlog::filter(&entries, &filter);
     egui::ScrollArea::vertical()
         .id_salt("git-history")
@@ -4682,6 +4826,118 @@ fn untracked_diff_lines(text: &str) -> Vec<crate::diff::DiffLine> {
         .collect()
 }
 
+/// Changelists (RS-681): named lists of uncommitted files, submit one.
+fn changelists_window(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.changelists_open {
+        return;
+    }
+    let mut open = true;
+    let mut activate: Option<String> = None;
+    let mut remove: Option<String> = None;
+    let mut submit: Option<String> = None;
+    let mut assign: Option<(String, String)> = None;
+    let lists = studio.changelists.clone();
+    let changed: Vec<String> = studio.git_files.iter().map(|file| file.path.clone()).collect();
+    egui::Window::new("Changelists")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(crate::changelist::summary(&lists))
+                    .size(10.5)
+                    .color(MUTED),
+            );
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.changelist_name)
+                        .id(ui.make_persistent_id("changelist-name"))
+                        .desired_width(140.0)
+                        .hint_text("new list"),
+                );
+                if ui.small_button("Create").clicked() {
+                    if let Err(message) = studio.create_changelist() {
+                        studio.changelist_note = Some(message);
+                    }
+                }
+            });
+            for list in &lists {
+                ui.horizontal(|ui| {
+                    let marker = if list.active { "* " } else { "  " };
+                    ui.label(
+                        RichText::new(format!(
+                            "{marker}[{}] {} file(s)",
+                            list.name,
+                            list.files.len()
+                        ))
+                        .size(11.0)
+                        .color(if list.active { RUN_GREEN } else { TEXT }),
+                    );
+                    if ui.small_button("Active").clicked() {
+                        activate = Some(list.name.clone());
+                    }
+                    if ui
+                        .add_enabled(!list.files.is_empty(), egui::Button::new("Submit"))
+                        .clicked()
+                    {
+                        submit = Some(list.name.clone());
+                    }
+                    if ui.small_button("Drop").clicked() {
+                        remove = Some(list.name.clone());
+                    }
+                });
+                for file in &list.files {
+                    ui.label(
+                        RichText::new(format!("    {file}"))
+                            .monospace()
+                            .size(10.0)
+                            .color(MUTED),
+                    );
+                }
+            }
+            ui.separator();
+            let pending = crate::changelist::unassigned(&lists, &changed);
+            ui.label(
+                RichText::new(format!("{} unassigned changed file(s)", pending.len()))
+                    .size(10.5)
+                    .color(MUTED),
+            );
+            for file in &pending {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(file).monospace().size(10.0).color(TEXT));
+                    for list in &lists {
+                        if ui.small_button(format!("-> {}", list.name)).clicked() {
+                            assign = Some((list.name.clone(), file.clone()));
+                        }
+                    }
+                });
+            }
+            if let Some(note) = studio.changelist_note.clone() {
+                ui.label(RichText::new(note).size(10.5).color(MUTED));
+            }
+        });
+    if let Some(name) = activate {
+        let _ = studio.activate_changelist(&name);
+    }
+    if let Some(name) = remove {
+        let _ = studio.remove_changelist(&name);
+    }
+    if let Some((list, file)) = assign {
+        if let Err(message) = studio.assign_changelist_file(&list, &file) {
+            studio.changelist_note = Some(message);
+        }
+    }
+    if let Some(name) = submit {
+        if let Err(message) = studio.submit_changelist(&name) {
+            studio.changelist_note = Some(message);
+        }
+    }
+    if !open {
+        studio.changelists_open = false;
+    }
+}
+
 /// One commit row: `short author - message`.
 fn commit_row_text(short: &str, author: &str, message: &str) -> String {
     format!("{short} {author} - {message}")
@@ -4879,6 +5135,68 @@ fn diff_lines_from_patch(text: &str) -> Vec<crate::diff::DiffLine> {
     lines
 }
 
+/// Git patch creation (RS-682): export a multi-file change and verify it.
+fn patch_create_window(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.patch_create_open {
+        return;
+    }
+    let mut open = true;
+    let mut verify = false;
+    let mut copy = false;
+    egui::Window::new("Create Patch")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(720.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if let Some(note) = studio.patch_note.clone() {
+                ui.label(RichText::new(note).size(10.5).color(MUTED));
+            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!studio.patch_text.is_empty(), egui::Button::new("Verify"))
+                    .on_hover_text("Replay the patch against the captured clean texts")
+                    .clicked()
+                {
+                    verify = true;
+                }
+                if ui
+                    .add_enabled(!studio.patch_text.is_empty(), egui::Button::new("Copy"))
+                    .clicked()
+                {
+                    copy = true;
+                }
+            });
+            egui::ScrollArea::both()
+                .id_salt("patch-text")
+                .max_height(420.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for line in studio.patch_text.lines() {
+                        let color = match line.chars().next() {
+                            Some('+') if !line.starts_with("+++") => RUN_GREEN,
+                            Some('-') if !line.starts_with("---") => ERROR,
+                            Some('@') => ACCENT,
+                            _ => TEXT,
+                        };
+                        ui.label(RichText::new(line).monospace().size(10.5).color(color));
+                    }
+                });
+        });
+    if verify {
+        if let Err(message) = studio.verify_patch() {
+            studio.patch_note = Some(message);
+        }
+    }
+    if copy {
+        ui.ctx().copy_text(studio.patch_text.clone());
+    }
+    if !open {
+        studio.patch_create_open = false;
+    }
+}
+
 /// Render spaces and tabs visibly for the diff viewer.
 fn visible_whitespace(text: &str) -> String {
     text.chars()
@@ -5026,7 +5344,9 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
     });
     ui.separator();
     let mut action: Option<&str> = None;
+    let mut users = false;
     let mut screenshot = false;
+    let mut version = false;
     let mut mirror = false;
     let mut embedded_toggle = false;
     let mut density = false;
@@ -5086,6 +5406,13 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
         {
             mirror = true;
         }
+        if ui
+            .small_button("Version")
+            .on_hover_text("Compare the installed package version with a fixture")
+            .clicked()
+        {
+            version = true;
+        }
     });
     if let Some(code) = action {
         if let Err(message) = studio.device_key_named(code) {
@@ -5115,6 +5442,9 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+    if version {
+        studio.open_package_version();
+    }
     if embedded_toggle {
         let result = if studio.mirror_stream.is_some() {
             studio.stop_embedded_mirror();
@@ -5138,7 +5468,17 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 studio.banner = Some(Banner::Error(message));
             }
         }
+        if ui
+            .small_button("Users")
+            .on_hover_text("Choose a device user for package queries")
+            .clicked()
+        {
+            users = true;
+        }
     });
+    if users {
+        studio.open_device_users();
+    }
     ui.horizontal(|ui| {
         let embedded = studio.mirror_stream.is_some();
         if ui
@@ -6442,6 +6782,11 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                     {
                         studio.replace_all_active();
                     }
+                    ui.checkbox(
+                        &mut studio.find.preserve_case,
+                        RichText::new("Case").size(10.0),
+                    )
+                    .on_hover_text("Keep each occurrence's capitalization");
                 });
             }
         });
@@ -6584,6 +6929,8 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
         .doc()
         .map(|doc| gutter_run_rows(&doc.text))
         .unwrap_or_default();
+    // RS-458: method boundaries drawn above each declaration after the first.
+    let method_separators: Vec<usize> = studio.method_separator_lines();
     let run_path = active_path.display().to_string();
     let doc_is_test = crate::testpair::is_test(&run_path);
 
@@ -6827,6 +7174,22 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                             *end,
                             crate::lsp::Severity::Hint,
                         );
+                    }
+                    // RS-458: a thin ruler above every method after the first.
+                    // Soft wrap breaks the line-to-row mapping, so only paint
+                    // when each source line is one row.
+                    if !soft_wrap {
+                        let width = output.response.response.rect.width();
+                        for line in &method_separators {
+                            let y = output.galley_pos.y + row_height * (*line as f32 - 1.0);
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(output.galley_pos.x, y),
+                                    egui::pos2(output.galley_pos.x + width, y),
+                                ],
+                                egui::Stroke::new(1.0, BORDER),
+                            );
+                        }
                     }
 
                     let max = doc.text.chars().count();
@@ -7326,6 +7689,91 @@ fn auto_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 /// Gradle JDK selector: which Java installation runs the wrapper.
+/// New Build Type: derive one from an existing type and assemble it.
+fn build_type_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.buildtype_open {
+        return;
+    }
+    let mut preview = false;
+    let mut run = false;
+    let mut close = false;
+    egui::Window::new("New Build Type")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("build.gradle(.kts)").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.buildtype_script)
+                    .code_editor()
+                    .desired_rows(10)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Name").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.buildtype_name)
+                        .hint_text("staging")
+                        .desired_width(120.0),
+                );
+                ui.label(RichText::new("Derive from").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.buildtype_base).desired_width(120.0),
+                );
+            });
+            if let Some(error) = &studio.buildtype_error {
+                ui.label(RichText::new(error.as_str()).size(11.0).color(ERROR));
+            }
+            if !studio.buildtype_preview.is_empty() {
+                ui.label(RichText::new("Preview").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::multiline(&mut studio.buildtype_preview)
+                        .code_editor()
+                        .desired_rows(10)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.label(
+                    RichText::new(studio.build_type_task())
+                        .monospace()
+                        .size(10.5)
+                        .color(MUTED),
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Preview").clicked() {
+                    preview = true;
+                }
+                if ui
+                    .add_enabled(
+                        !studio.buildtype_preview.is_empty(),
+                        egui::Button::new("Run assemble task"),
+                    )
+                    .clicked()
+                {
+                    run = true;
+                }
+                if ui.button("Copy script").clicked() {
+                    ui.ctx().copy_text(studio.buildtype_preview.clone());
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if preview {
+        studio.preview_build_type();
+    }
+    if run {
+        if let Err(error) = studio.run_build_type_task() {
+            studio.buildtype_error = Some(error);
+        }
+    }
+    if close {
+        studio.buildtype_open = false;
+    }
+}
+
 fn gradle_jdk_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.gradle_jdk_open {
         return;
@@ -7535,6 +7983,7 @@ fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let artifacts = studio.artifacts.clone();
     let mut reveal: Option<String> = None;
     let mut close = false;
+    let mut r8 = false;
     egui::Window::new("Built Artifacts")
         .collapsible(false)
         .resizable(false)
@@ -7553,10 +8002,16 @@ fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                 });
             }
+            if ui.button("R8 mapping").clicked() {
+                r8 = true;
+            }
             if ui.button("Close").clicked() {
                 close = true;
             }
         });
+    if r8 {
+        studio.open_r8_mapping();
+    }
     if let Some(path) = reveal {
         let (program, args) = crate::pathactions::explorer_command(std::path::Path::new(&path));
         let _ = std::process::Command::new(program).args(args).spawn();
@@ -7585,7 +8040,115 @@ fn manifest_element_ui(ui: &mut egui::Ui, element: &crate::manifestmerge::Elemen
         });
 }
 
+/// Binary manifest inspection: decode the shipped AndroidManifest.xml.
+fn manifest_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.manifest_inspect_open {
+        return;
+    }
+    let mut inspect = false;
+    let mut close = false;
+    egui::Window::new("Binary Manifest")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Manifest path").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.manifest_inspect_source)
+                        .hint_text("...\\intermediates\\merged_manifest\\...\\AndroidManifest.xml")
+                        .desired_width(f32::INFINITY),
+                );
+            });
+            if !studio.manifest_inspect_message.is_empty() {
+                ui.label(RichText::new(&studio.manifest_inspect_message).size(11.0));
+            }
+            if !studio.manifest_inspect_text.is_empty() {
+                ui.label(RichText::new("Decoded").size(11.0).color(MUTED));
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&studio.manifest_inspect_text)
+                                .monospace()
+                                .size(10.0),
+                        );
+                    });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Inspect").clicked() {
+                    inspect = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if inspect {
+        studio.inspect_manifest();
+    }
+    if close {
+        studio.manifest_inspect_open = false;
+    }
+}
+
 /// Merged Manifest: the variant's final manifest with attribute origins.
+/// Device ABIs: parse getprop output and show it in the reported order.
+fn abi_list_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.abilist_open {
+        return;
+    }
+    let mut refresh = false;
+    let mut close = false;
+    egui::Window::new("Device ABIs")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(600.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(studio.abi_list_command())
+                        .monospace()
+                        .size(9.5)
+                        .color(MUTED),
+                );
+                if ui.small_button("Copy").clicked() {
+                    ui.ctx().copy_text(studio.abi_list_command());
+                }
+            });
+            ui.label(RichText::new("getprop output").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.abilist_props)
+                    .code_editor()
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            );
+            if !studio.abilist_message.is_empty() {
+                ui.label(
+                    RichText::new(&studio.abilist_message)
+                        .monospace()
+                        .size(10.5),
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Read ABIs").clicked() {
+                    refresh = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if refresh {
+        studio.refresh_abi_list();
+    }
+    if close {
+        studio.abilist_open = false;
+    }
+}
+
 fn merged_manifest_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.manifest_merge_open {
         return;
@@ -7632,6 +8195,97 @@ fn merged_manifest_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 /// Vector Asset Studio: paste SVG artwork and write a vector drawable.
+/// Foreground service fixture: start it and verify notification and state.
+fn foreground_service_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.fgservice_open {
+        return;
+    }
+    let mut start = false;
+    let mut verify = false;
+    let mut close = false;
+    egui::Window::new("Foreground Service Fixture")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Package").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.fgservice_package)
+                        .hint_text("com.example.fixture")
+                        .desired_width(220.0),
+                );
+                ui.label(RichText::new("Service").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.fgservice_service)
+                        .hint_text(".FixtureService")
+                        .desired_width(180.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Target SDK").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.fgservice_target_sdk)
+                        .desired_width(60.0),
+                );
+                ui.checkbox(
+                    &mut studio.fgservice_has_type,
+                    RichText::new("Declares a foreground service type").size(10.5),
+                );
+            });
+            if !studio.fgservice_message.is_empty() {
+                egui::ScrollArea::vertical()
+                    .max_height(120.0)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&studio.fgservice_message)
+                                .monospace()
+                                .size(9.5),
+                        );
+                    });
+            }
+            ui.collapsing(RichText::new("Dumps").size(10.5), |ui| {
+                ui.label(RichText::new("dumpsys notification --noredact").size(10.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::multiline(&mut studio.fgservice_notification_dump)
+                        .code_editor()
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.label(RichText::new("dumpsys activity services").size(10.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::multiline(&mut studio.fgservice_service_dump)
+                        .code_editor()
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Start and verify").clicked() {
+                    start = true;
+                }
+                if ui.button("Verify dumps").clicked() {
+                    verify = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if start {
+        if let Err(error) = studio.start_foreground_service() {
+            studio.fgservice_message = error;
+        }
+    }
+    if verify {
+        studio.verify_foreground_service();
+    }
+    if close {
+        studio.fgservice_open = false;
+    }
+}
+
 fn vector_asset_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.vector_asset_open {
         return;
@@ -8347,6 +9001,63 @@ fn skip_badge(row: &crate::recomposition::TreeRow) -> Option<&'static str> {
 }
 
 /// UI Check: accessibility and layout issues in the active layout.
+/// Installed package version: compare code and name with a fixture.
+fn package_version_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.pkgversion_open {
+        return;
+    }
+    let mut check = false;
+    let mut close = false;
+    egui::Window::new("Installed Package Version")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(620.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Installed metadata (dumpsys package / aapt badging)")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.pkgversion_text)
+                    .code_editor()
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label(
+                RichText::new("Expected fixture (versionCode=... versionName=...)")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.pkgversion_expected)
+                    .desired_width(f32::INFINITY),
+            );
+            if !studio.pkgversion_message.is_empty() {
+                ui.label(
+                    RichText::new(&studio.pkgversion_message)
+                        .monospace()
+                        .size(10.5),
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Compare").clicked() {
+                    check = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if check {
+        studio.check_package_version();
+    }
+    if close {
+        studio.pkgversion_open = false;
+    }
+}
+
 fn ui_check_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.ui_check_open {
         return;
@@ -8485,6 +9196,82 @@ fn compose_resource_pairs(compose_strings: &[String]) -> Vec<(String, String)> {
 }
 
 /// Run Preview: the deployment steps for one composable preview.
+/// Device users: list profiles and scope the package query to one.
+fn device_users_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.userchoice_open {
+        return;
+    }
+    let users = studio.device_users();
+    let mut scope = false;
+    let mut close = false;
+    egui::Window::new("Device Users")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(620.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            let serial = studio.selected_device.clone().unwrap_or_default();
+            ui.label(
+                RichText::new(crate::userchoice::users_command(&serial))
+                    .monospace()
+                    .size(9.5)
+                    .color(MUTED),
+            );
+            ui.label(
+                RichText::new("pm list users / dumpsys user output")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.userchoice_listing)
+                    .code_editor()
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY),
+            );
+            if !users.is_empty() {
+                ui.label(RichText::new(crate::userchoice::summary(&users)).size(10.5));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("User").size(11.0).color(MUTED));
+                    for user in &users {
+                        let selected = studio.userchoice_selected.trim() == user.id.to_string();
+                        if ui
+                            .selectable_label(selected, format!("{} {}", user.id, user.name))
+                            .clicked()
+                        {
+                            studio.userchoice_selected = user.id.to_string();
+                        }
+                    }
+                });
+            }
+            if !studio.userchoice_message.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&studio.userchoice_message)
+                            .monospace()
+                            .size(10.0),
+                    );
+                    if ui.small_button("Copy").clicked() {
+                        ui.ctx().copy_text(studio.userchoice_message.clone());
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Scope package query").clicked() {
+                    scope = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if scope {
+        studio.scope_user_query();
+    }
+    if close {
+        studio.userchoice_open = false;
+    }
+}
+
 fn preview_run_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.preview_run_open {
         return;
@@ -9228,6 +10015,110 @@ fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
 /// Render Failures: layout inflation errors from the last run, linked to
 /// their class or resource.
+/// Maven publication: coordinates, publish task and consumer repository.
+fn maven_publish_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.maven_publish_open {
+        return;
+    }
+    let mut plan = false;
+    let mut publish = false;
+    let mut close = false;
+    egui::Window::new("Maven Publication")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("publishing { } block").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.maven_publish_script)
+                    .code_editor()
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Module").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.maven_publish_module)
+                        .hint_text("lib")
+                        .desired_width(120.0),
+                );
+                ui.label(RichText::new("Repository root").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.maven_publish_repo_root)
+                        .desired_width(260.0),
+                );
+            });
+            if !studio.maven_publish_message.is_empty() {
+                ui.label(
+                    RichText::new(&studio.maven_publish_message)
+                        .size(11.0)
+                        .color(ERROR),
+                );
+            }
+            if let Some(plan) = &studio.maven_publish_plan {
+                ui.label(
+                    RichText::new(format!("Coordinates: {}", plan.coordinates))
+                        .monospace()
+                        .size(10.5),
+                );
+                ui.label(
+                    RichText::new(format!("Publish task: {}", plan.task))
+                        .monospace()
+                        .size(10.5),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&plan.consumer).monospace().size(10.5).color(MUTED));
+                    if ui.small_button("Copy repository").clicked() {
+                        ui.ctx().copy_text(plan.consumer.clone());
+                    }
+                });
+                ui.label(
+                    RichText::new(format!("JAR: {}", plan.jar.display()))
+                        .monospace()
+                        .size(10.0)
+                        .color(MUTED),
+                );
+                ui.label(
+                    RichText::new(format!("POM: {}", plan.pom.display()))
+                        .monospace()
+                        .size(10.0)
+                        .color(MUTED),
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Plan").clicked() {
+                    plan = true;
+                }
+                if ui
+                    .add_enabled(
+                        studio.maven_publish_plan.is_some(),
+                        egui::Button::new("Run publish task"),
+                    )
+                    .clicked()
+                {
+                    publish = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if plan {
+        studio.plan_maven_publish();
+    }
+    if publish {
+        if let Err(error) = studio.run_maven_publish() {
+            studio.maven_publish_message = error;
+        } else {
+            studio.maven_publish_open = false;
+        }
+    }
+    if close {
+        studio.maven_publish_open = false;
+    }
+}
+
 fn render_failures_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.render_failures_open {
         return;
@@ -11561,6 +12452,83 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 /// Settings (Ctrl+Alt+S): editor preferences, persisted on Close.
+/// Signing alias: list a keystore's signable aliases and select one.
+fn signing_alias_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.signing_alias_open {
+        return;
+    }
+    let mut refresh = false;
+    let mut close = false;
+    egui::Window::new("Signing Alias")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("Keystore").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.signing_alias_store)
+                    .hint_text("release.jks")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(studio.signing_alias_command())
+                        .monospace()
+                        .size(9.5)
+                        .color(MUTED),
+                );
+                if ui.small_button("Copy").clicked() {
+                    ui.ctx().copy_text(studio.signing_alias_command());
+                }
+            });
+            ui.label(
+                RichText::new("keytool -list -v output")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.signing_alias_listing)
+                    .code_editor()
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY),
+            );
+            if !studio.signing_alias_available.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Alias").size(11.0).color(MUTED));
+                    egui::ComboBox::from_id_salt("signing-alias")
+                        .selected_text(studio.signing_alias_selected.clone())
+                        .show_ui(ui, |ui| {
+                            for alias in studio.signing_alias_available.clone() {
+                                ui.selectable_value(
+                                    &mut studio.signing_alias_selected,
+                                    alias.clone(),
+                                    alias,
+                                );
+                            }
+                        });
+                });
+            }
+            if !studio.signing_alias_message.is_empty() {
+                ui.label(RichText::new(&studio.signing_alias_message).size(11.0));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("List aliases").clicked() {
+                    refresh = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if refresh {
+        studio.refresh_signing_aliases();
+    }
+    if close {
+        studio.signing_alias_open = false;
+    }
+}
+
 fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.settings_open {
         return;
@@ -11568,6 +12536,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut export_settings = false;
     let mut import_settings = false;
+    let mut signing = false;
     let portable_path_id = ui.make_persistent_id("settings-portable-path");
     let portable_imported_id = ui.make_persistent_id("settings-portable-imported");
     egui::Window::new("Settings")
@@ -11709,6 +12678,13 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     });
                 }
+            }
+            if matches("Method separators") {
+                let response = ui.checkbox(
+                    &mut studio.editor_settings.show_method_separators,
+                    RichText::new("Method separators").size(11.5),
+                );
+                land(response);
             }
             if matches("Trim trailing whitespace") {
                 ui.checkbox(
@@ -11906,6 +12882,9 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     if ui.button("Import").clicked() {
                         import_settings = true;
                     }
+                    if ui.button("Signing").clicked() {
+                        signing = true;
+                    }
                 });
                 let imported: Option<Vec<String>> =
                     ui.ctx().data(|data| data.get_temp(portable_imported_id));
@@ -12043,6 +13022,9 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
         });
+    if signing {
+        studio.open_signing_alias();
+    }
     if export_settings || import_settings {
         let path = ui
             .ctx()
@@ -12157,6 +13139,7 @@ fn gradle_tasks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut chosen: Option<String> = None;
     let mut reload = false;
+    let mut open_deprecations = false;
     egui::Window::new("Gradle Tasks")
         .collapsible(false)
         .resizable(true)
@@ -12209,9 +13192,19 @@ fn gradle_tasks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             if ui.button("Reload").clicked() {
                 reload = true;
             }
+            if ui
+                .button("Deprecations")
+                .on_hover_text("Gradle deprecation warnings")
+                .clicked()
+            {
+                open_deprecations = true;
+            }
         });
     if reload {
         studio.reload_gradle_tasks();
+    }
+    if open_deprecations {
+        studio.open_deprecations();
     }
     if let Some(name) = chosen {
         if let Err(message) = studio.run_gradle_task(&name) {
@@ -12333,6 +13326,60 @@ fn dependencies_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if !open {
         studio.dependencies_open = false;
+    }
+}
+
+/// Gradle deprecations: expand each warning and locate its origin or plugin.
+fn deprecation_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.deprecation_open {
+        return;
+    }
+    let mut parse_log = false;
+    let mut close = false;
+    egui::Window::new("Gradle Deprecations")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("Gradle output").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.deprecation_log)
+                    .code_editor()
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label(
+                RichText::new("Plugin map (id=script path, one per line)")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.deprecation_plugins)
+                    .code_editor()
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+            if !studio.deprecation_message.is_empty() {
+                ui.label(RichText::new(&studio.deprecation_message).size(11.0));
+            }
+            for line in studio.deprecation_lines() {
+                ui.label(RichText::new(line).monospace().size(10.5));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Parse output").clicked() {
+                    parse_log = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if parse_log {
+        studio.parse_deprecations();
+    }
+    if close {
+        studio.deprecation_open = false;
     }
 }
 
@@ -12469,6 +13516,13 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .size(10.5)
                     .color(MUTED),
             );
+            if ui
+                .button("Inspect manifest")
+                .on_hover_text("Decode the shipped AndroidManifest.xml")
+                .clicked()
+            {
+                studio.open_manifest_inspector();
+            }
             let groups = crate::apkentries::by_component(&entries);
             egui::CollapsingHeader::new(RichText::new("By component").strong().size(11.0))
                 .default_open(true)
@@ -12621,6 +13675,77 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// R8 mapping: retrace an obfuscated trace and resolve class names.
+fn r8_mapping_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.r8_open {
+        return;
+    }
+    let mut retrace = false;
+    let mut lookup = false;
+    let mut close = false;
+    egui::Window::new("R8 Mapping")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("mapping.txt").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.r8_mapping_text)
+                    .code_editor()
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label(
+                RichText::new("Obfuscated stack trace")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.r8_trace_text)
+                    .code_editor()
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Retrace").clicked() {
+                    retrace = true;
+                }
+                ui.label(RichText::new("Class").size(11.0).color(MUTED));
+                ui.add(egui::TextEdit::singleline(&mut studio.r8_class).desired_width(200.0));
+                if ui.button("Look up").clicked() {
+                    lookup = true;
+                }
+            });
+            if !studio.r8_message.is_empty() {
+                ui.label(RichText::new(&studio.r8_message).size(11.0));
+            }
+            if !studio.r8_retraced.is_empty() {
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&studio.r8_retraced)
+                                .monospace()
+                                .size(10.0),
+                        );
+                    });
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if retrace {
+        studio.retrace_r8();
+    }
+    if lookup {
+        studio.lookup_r8_class();
+    }
+    if close {
+        studio.r8_open = false;
+    }
+}
+
 /// Device Manager: SDK status, physical devices, virtual devices with
 /// launch/stop, and a wireless pairing entry point.
 fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -12657,6 +13782,9 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 if ui.button("Create Virtual Device").clicked() {
                     create = true;
                 }
+                if ui.button("Foreground service…").clicked() {
+                    studio.open_foreground_service();
+                }
                 if ui.button("Pair Devices Using Wi-Fi").clicked() {
                     pair = true;
                 }
@@ -12688,7 +13816,16 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .max_height(420.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Physical devices").strong().size(12.0));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Physical devices").strong().size(12.0));
+                        if ui
+                            .small_button("ABIs")
+                            .on_hover_text("Supported ABIs of the selected device")
+                            .clicked()
+                        {
+                            studio.open_abi_list();
+                        }
+                    });
                     let physical: Vec<crate::devices::DeviceInfo> = studio
                         .device_infos
                         .iter()
@@ -16833,6 +17970,92 @@ fn type_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.open_type_hierarchy_node(index);
     } else if !open {
         studio.type_hierarchy_open = false;
+    }
+}
+
+/// Navigable caller/callee tree for the function at the caret.
+fn call_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.call_hierarchy_open {
+        return;
+    }
+    let mut open = true;
+    let mut chosen: Option<usize> = None;
+    let mut flip = false;
+    egui::Window::new(format!("Call Hierarchy - {}", studio.call_hierarchy_name))
+        .collapsible(false)
+        .resizable(true)
+        .default_width(420.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .open(&mut open)
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Ctrl+Alt+C").size(10.0).color(MUTED));
+                if ui
+                    .selectable_label(
+                        studio.call_hierarchy_show_callers,
+                        RichText::new("Callers").size(10.5),
+                    )
+                    .clicked()
+                {
+                    flip = true;
+                }
+                if ui
+                    .selectable_label(
+                        !studio.call_hierarchy_show_callers,
+                        RichText::new("Callees").size(10.5),
+                    )
+                    .clicked()
+                {
+                    flip = true;
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if studio.call_hierarchy_nodes.is_empty() {
+                        ui.label(
+                            RichText::new("No callers or callees")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                    for (index, node) in studio.call_hierarchy_nodes.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.add_space((node.depth.saturating_sub(1)) as f32 * 14.0);
+                            let arrow = if node.depth <= 1 { "ΓÇó" } else { "Γå│" };
+                            let label = format!("{arrow} {}", node.name);
+                            if ui
+                                .selectable_label(false, RichText::new(label).size(11.5))
+                                .clicked()
+                            {
+                                chosen = Some(index);
+                            }
+                            let file = node.path.rsplit(['\\', '/']).next().unwrap_or(&node.path);
+                            ui.label(
+                                RichText::new(format!("{file}:{}", node.line))
+                                    .size(9.5)
+                                    .color(MUTED),
+                            );
+                        });
+                    }
+                });
+        });
+    if flip {
+        studio.toggle_call_hierarchy_direction();
+    }
+    if let Some(index) = chosen {
+        studio.open_call_hierarchy_node(index);
+    } else if !open {
+        studio.call_hierarchy_open = false;
     }
 }
 

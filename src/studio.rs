@@ -1256,6 +1256,8 @@ pub struct FindState {
     pub replace: String,
     pub replace_open: bool,
     pub replace_focus: bool,
+    /// Keep each occurrence's capitalization when replacing (RS-454).
+    pub preserve_case: bool,
     /// Previous queries, recalled with Up/Down.
     pub history: crate::searchhistory::SearchHistory,
     /// How many steps back the field is showing; 0 is the live query.
@@ -1964,6 +1966,12 @@ fn load_editor_settings() -> crate::editorsettings::EditorSettings {
     if let Some(wrap) = editor.and_then(|e| e.get("soft_wrap")).and_then(|v| v.as_bool()) {
         settings.soft_wrap = wrap;
     }
+    if let Some(show) = editor
+        .and_then(|e| e.get("method_separators"))
+        .and_then(|v| v.as_bool())
+    {
+        settings.show_method_separators = show;
+    }
     settings.clamped()
 }
 
@@ -1976,6 +1984,7 @@ fn save_editor_settings(settings: &crate::editorsettings::EditorSettings) {
         "font_size": settings.font_size,
         "tab_size": settings.tab_size,
         "soft_wrap": settings.soft_wrap,
+        "method_separators": settings.show_method_separators,
     });
     write_settings(&value);
 }
@@ -5228,6 +5237,16 @@ impl Studio {
         }
         self.highlight_text = text;
         self.highlight_path = Some(path);
+    }
+
+    /// 1-based lines that get a method separator, empty when disabled (RS-458).
+    pub fn method_separator_lines(&self) -> Vec<usize> {
+        if !self.editor_settings.show_method_separators {
+            return Vec::new();
+        }
+        self.doc()
+            .map(|doc| crate::methodseparators::separator_lines(&doc.text))
+            .unwrap_or_default()
     }
 
     // ------------------------------------------------- android / resources
@@ -8661,13 +8680,22 @@ impl Studio {
             if length == 0 {
                 return false;
             }
+            let found: String = text.chars().skip(offset).take(length).collect();
+            let replacement = if self.find.preserve_case {
+                crate::preservecase::apply_case(
+                    &self.find.replace,
+                    crate::preservecase::detect(&found),
+                )
+            } else {
+                self.find.replace.clone()
+            };
             (
                 text,
                 crate::replace::Match {
                     start: offset,
                     end: offset + length,
                 },
-                self.find.replace.clone(),
+                replacement,
                 doc.path.clone(),
             )
         };
@@ -8735,7 +8763,33 @@ impl Studio {
                 }
                 let mut chars: Vec<char> = old.chars().collect();
                 for (start, end) in hits.iter().rev() {
-                    chars.splice(*start..*end, self.find.replace.chars());
+                    let found: String = chars[*start..*end].iter().collect();
+                    let replacement = if self.find.preserve_case {
+                        crate::preservecase::apply_case(
+                            &self.find.replace,
+                            crate::preservecase::detect(&found),
+                        )
+                    } else {
+                        self.find.replace.clone()
+                    };
+                    chars.splice(*start..*end, replacement.chars());
+                }
+                (old, chars.into_iter().collect::<String>(), hits.len(), path)
+            } else if self.find.preserve_case {
+                // Plain replacement keeps each hit's own capitalization.
+                let hits =
+                    crate::replace::find_matches(&old, &self.find.query, self.find.case_sensitive);
+                if hits.is_empty() {
+                    return 0;
+                }
+                let mut chars: Vec<char> = old.chars().collect();
+                for hit in hits.iter().rev() {
+                    let found: String = chars[hit.start..hit.end].iter().collect();
+                    let replacement = crate::preservecase::apply_case(
+                        &self.find.replace,
+                        crate::preservecase::detect(&found),
+                    );
+                    chars.splice(hit.start..hit.end, replacement.chars());
                 }
                 (old, chars.into_iter().collect::<String>(), hits.len(), path)
             } else {
@@ -24101,6 +24155,50 @@ mod tests {
 
         studio.remove_file_template("screen");
         assert!(studio.file_templates.is_empty());
+    }
+
+    #[test]
+    fn replace_preserves_each_occurrence_case() {
+        let root = scratch("preserve-case");
+        let file = root.join("Names.kt");
+        fs::write(&file, "foo Foo FOO\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.find.query = "foo".into();
+        studio.find.replace = "bar".into();
+        studio.find.case_sensitive = false;
+        studio.find.preserve_case = true;
+        assert_eq!(studio.replace_all_active(), 3);
+        assert_eq!(studio.doc().unwrap().text, "bar Bar BAR\n");
+
+        // A single replacement uses the same rule.
+        studio.doc_mut().unwrap().text = "Foo".into();
+        studio.find.query = "foo".into();
+        studio.find.replace = "baz".into();
+        studio.refresh_find();
+        assert!(studio.replace_active());
+        assert_eq!(studio.doc().unwrap().text, "Baz");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn method_separator_lines_follow_the_setting() {
+        let root = scratch("method-separators");
+        let file = root.join("Screen.kt");
+        fs::write(
+            &file,
+            "class Screen {\n    fun first() {}\n    fun second() {}\n}\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.editor_settings.show_method_separators = true;
+        assert_eq!(studio.method_separator_lines(), vec![3]);
+        studio.editor_settings.show_method_separators = false;
+        assert!(studio.method_separator_lines().is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
