@@ -189,6 +189,60 @@ pub fn app_share(frames: &[Frame]) -> f32 {
     (app / total) as f32
 }
 
+/// Time in a frame that neither main thread accounts for.
+///
+/// GPU work, the compositor and waiting all land here. Clamped at zero so a
+/// trace whose thread times slightly exceed the interval cannot go negative.
+pub fn unaccounted(frame: &Frame) -> f64 {
+    (frame.duration_ms - frame.app_ms - frame.render_ms).max(0.0)
+}
+
+/// Time a frame ran past its budget; zero when it was on time.
+pub fn overrun(frame: &Frame, budget_ms: f64) -> f64 {
+    (frame.duration_ms - budget_ms).max(0.0)
+}
+
+/// Thread that owns a missed deadline: `app`, `render` or `compositor`.
+///
+/// The busiest of the two thread times and the unaccounted remainder gets the
+/// blame; ties prefer the application thread, then the render thread, matching
+/// the debug-first order. An on-time frame returns `none`.
+pub fn attribute_overrun(frame: &Frame, budget_ms: f64) -> &'static str {
+    if frame.duration_ms <= budget_ms {
+        return "none";
+    }
+    let app = frame.app_ms.max(0.0);
+    let render = frame.render_ms.max(0.0);
+    let other = unaccounted(frame);
+    if app >= render && app >= other {
+        "app"
+    } else if render >= other {
+        "render"
+    } else {
+        "compositor"
+    }
+}
+
+/// Overrun milliseconds attributed to app, render and compositor.
+pub fn overrun_by_thread(frames: &[Frame], budget_ms: f64) -> (f64, f64, f64) {
+    let mut app = 0.0;
+    let mut render = 0.0;
+    let mut compositor = 0.0;
+    for frame in frames {
+        let excess = overrun(frame, budget_ms);
+        if excess <= 0.0 {
+            continue;
+        }
+        match attribute_overrun(frame, budget_ms) {
+            "app" => app += excess,
+            "render" => render += excess,
+            "compositor" => compositor += excess,
+            _ => {}
+        }
+    }
+    (app, render, compositor)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,5 +364,40 @@ Frame 3: 20ms (app 12ms, render 8ms) trailing
         assert!(worst(&[], 5).is_empty());
         assert_eq!(summary(&[], 16.0), "0 frame(s): 0 janky (0%), worst 0.0ms");
         assert_eq!(app_share(&[]), 0.0);
+        assert_eq!(overrun_by_thread(&[], 16.0), (0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn unaccounted_time_is_clamped() {
+        assert_eq!(unaccounted(&frame(1, 20.0, 6.0, 4.0)), 10.0);
+        // Thread times that exceed the interval cannot produce a negative.
+        assert_eq!(unaccounted(&frame(2, 10.0, 8.0, 8.0)), 0.0);
+    }
+
+    #[test]
+    fn overrun_blames_the_busiest_part() {
+        // 4 ms over budget, all of it application work.
+        assert_eq!(attribute_overrun(&frame(1, 20.0, 14.0, 3.0), 16.0), "app");
+        // Render thread dominates.
+        assert_eq!(attribute_overrun(&frame(2, 20.0, 2.0, 10.0), 16.0), "render");
+        // Neither thread explains the interval: compositor/GPU.
+        assert_eq!(
+            attribute_overrun(&frame(3, 20.0, 2.0, 2.0), 16.0),
+            "compositor"
+        );
+        // On time.
+        assert_eq!(attribute_overrun(&frame(4, 10.0, 9.0, 1.0), 16.0), "none");
+        assert_eq!(overrun(&frame(4, 10.0, 9.0, 1.0), 16.0), 0.0);
+    }
+
+    #[test]
+    fn overrun_totals_follow_attribution() {
+        let frames = vec![
+            frame(1, 20.0, 14.0, 3.0),
+            frame(2, 20.0, 2.0, 10.0),
+            frame(3, 20.0, 2.0, 2.0),
+            frame(4, 10.0, 9.0, 1.0),
+        ];
+        assert_eq!(overrun_by_thread(&frames, 16.0), (4.0, 4.0, 4.0));
     }
 }

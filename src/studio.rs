@@ -2204,6 +2204,39 @@ fn remember_excluded_folders(project: &Path, folders: &[String]) {
     write_settings(&value);
 }
 
+/// Custom file templates saved for this project.
+fn saved_file_templates(project: &Path) -> Vec<crate::filetemplate::Template> {
+    settings_json()
+        .get("file_templates")
+        .and_then(|value| value.get(project.display().to_string()))
+        .and_then(|value| value.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(crate::filetemplate::parse))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Persist this project's custom file templates as editable text.
+fn remember_file_templates(project: &Path, templates: &[crate::filetemplate::Template]) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    let mut all: HashMap<String, serde_json::Value> = HashMap::new();
+    if let Some(map) = value.get("file_templates").and_then(|v| v.as_object()).cloned() {
+        for (key, entry) in map {
+            all.insert(key, entry);
+        }
+    }
+    let texts: Vec<String> = templates.iter().map(crate::filetemplate::to_text).collect();
+    all.insert(project.display().to_string(), serde_json::json!(texts));
+    value["file_templates"] = serde_json::json!(all);
+    write_settings(&value);
+}
+
 /// Projects the Welcome screen offers, most recent first. Missing folders are
 /// dropped so a deleted project does not linger in the list.
 fn load_recent_projects() -> Vec<PathBuf> {
@@ -2338,6 +2371,9 @@ pub struct Studio {
     pub recent_projects: Vec<PathBuf>,
     /// Folder exclusions for file search and symbol scans, per project.
     pub excluded_folders: Vec<String>,
+    /// Named views over project entries (RS-403), persisted outside the project.
+    pub working_sets: crate::workingset::WorkingSetStore,
+    working_sets_dir: PathBuf,
     pub tree: Vec<FileNode>,
     pub collapsed: HashSet<PathBuf>,
     /// Open editor buffers, in tab order.
@@ -2383,6 +2419,13 @@ pub struct Studio {
     /// Devices reported by ADB for the device selector and Logcat.
     pub devices: Vec<crate::adb::Device>,
     pub devices_loaded: bool,
+    /// Display density override dialog.
+    pub density_open: bool,
+    pub density_serial: String,
+    pub density_state_text: String,
+    pub density_target: String,
+    pub density_plan: Option<crate::densityoverride::Plan>,
+    pub density_message: String,
     pub device_error: Option<String>,
     pub selected_device: Option<String>,
     /// Running `adb logcat` for the selected device.
@@ -2400,6 +2443,10 @@ pub struct Studio {
     pub logcat_paused: bool,
     /// Bumped by Clear; lines from an older generation are rejected.
     pub logcat_generation: u64,
+    /// One bounded view per Logcat tab; every incoming line is offered to all.
+    pub logcat_tabs: crate::logcattabs::TabSet,
+    /// Parsed form of `logcat_ps_output`, rebuilt when the ps text changes.
+    pub logcat_processes: crate::logcatfilter::ProcessTable,
     /// Find in file.
     pub find: FindState,
     /// Project-wide search dialog and its in-flight worker.
@@ -2619,6 +2666,11 @@ pub struct Studio {
     pub auto_import_candidates: Vec<crate::autoimport::Candidate>,
     /// Request `--offline` for Gradle invocations.
     pub gradle_offline: bool,
+    /// Configuration-cache report dialog.
+    pub config_cache_open: bool,
+    pub config_cache_report: String,
+    pub config_cache_problems: Vec<crate::configcache::Problem>,
+    pub config_cache_message: String,
     /// The next run should rerun every Gradle task (Rebuild).
     pub force_rebuild: bool,
     /// What the last run attempt used, for Rerun. `None` until one starts.
@@ -2636,6 +2688,13 @@ pub struct Studio {
     pub build_analyzer_tasks: Vec<crate::buildanalyzer::TaskTiming>,
     /// Source Roots window: handwritten vs generated directories.
     pub source_roots_open: bool,
+    /// Dependency scope dialog (api vs implementation reach).
+    pub dependency_scope_open: bool,
+    pub dependency_scope_script: String,
+    pub dependency_scope_module: String,
+    pub dependency_scope_answers: Vec<String>,
+    pub dependency_scope_exports: Vec<String>,
+    pub dependency_scope_message: String,
     pub source_roots: Vec<crate::sourceroots::SourceRoot>,
     /// Composite Builds window.
     pub composite_builds_open: bool,
@@ -2651,6 +2710,13 @@ pub struct Studio {
     pub add_dependency_coordinate: String,
     pub add_dependency_configuration: String,
     pub add_dependency_edit: Option<crate::adddependency::Edit>,
+    /// Dependency-locking dialog.
+    pub lockfile_open: bool,
+    pub lockfile_text: String,
+    pub lockfile_module: String,
+    pub lockfile_version: String,
+    pub lockfile_plan: Option<crate::lockfile::UpgradePlan>,
+    pub lockfile_error: Option<String>,
     /// Task Output window: the failed task's log, isolated.
     pub task_output_open: bool,
     /// Render failures collected from the last run log.
@@ -2844,6 +2910,13 @@ pub struct Studio {
     /// Widget palette search.
     pub widget_palette_open: bool,
     pub widget_palette_query: String,
+    /// ConstraintLayout anchor editor (RS-123): selected view, side, target,
+    /// target side and margin, plus the dialog's open state.
+    pub constraints_open: bool,
+    pub constraint_target: String,
+    pub constraint_side: String,
+    pub constraint_target_side: String,
+    pub constraint_margin: String,
     /// Live template chooser (Ctrl+J).
     pub templates_open: bool,
     pub templates_query: String,
@@ -2948,6 +3021,8 @@ pub struct Studio {
     pub layout_edit_history: Vec<(String, String)>,
     /// Document the history belongs to; switching files starts a new run.
     layout_edit_history_doc: Option<PathBuf>,
+    /// Qualified resource names for the inspector's choice menus, cached.
+    resource_choices_cache: Option<(PathBuf, Vec<String>)>,
     /// Preview configuration for the design panel.
     pub preview_device: String,
     pub preview_orientation: crate::previewrotate::Orientation,
@@ -3022,6 +3097,11 @@ pub struct Studio {
     pub file_history_title: String,
     pub file_history_commits: Vec<crate::gitlog::Commit>,
     file_history_rx: Option<Receiver<Result<Vec<crate::gitlog::Commit>, String>>>,
+    /// Editor macro (RS-423): recording flag, captured actions and the
+    /// text/caret snapshot the next capture is diffed against.
+    pub macro_recording: bool,
+    macro_actions: Vec<crate::macrorecord::MacroAction>,
+    macro_snapshot: Option<(String, usize)>,
     /// CODEOWNERS rules for the open project.
     codeowners: Vec<crate::codeowners::Rule>,
     /// APK Analyzer window.
@@ -3039,6 +3119,13 @@ pub struct Studio {
     dependencies_rx: Option<Receiver<Result<Vec<String>, String>>>,
     /// Device Manager tool window.
     pub device_manager_open: bool,
+    /// Device bug report dialog.
+    pub bugreport_open: bool,
+    pub bugreport_zip: String,
+    pub bugreport_query: String,
+    pub bugreport_text: String,
+    pub bugreport_output: String,
+    pub bugreport_message: String,
     pub device_manager_filter: String,
     pub device_infos: Vec<crate::devices::DeviceInfo>,
     pub device_manager_error: Option<String>,
@@ -3130,10 +3217,13 @@ struct ProjectScanFiles {
 impl Studio {
     pub fn new(cli: PathBuf) -> Self {
         let (project_width, build_height) = load_ui_sizes();
+        let working_sets_dir = working_sets_dir();
         Self {
             project: None,
             recent_projects: load_recent_projects(),
             excluded_folders: Vec::new(),
+            working_sets: crate::workingset::WorkingSetStore::load(&working_sets_dir),
+            working_sets_dir,
             tree: Vec::new(),
             collapsed: HashSet::new(),
             tabs: Vec::new(),
@@ -3167,6 +3257,12 @@ impl Studio {
             build_tab: BuildTab::Build,
             devices: Vec::new(),
             devices_loaded: false,
+            density_open: false,
+            density_serial: String::new(),
+            density_state_text: String::new(),
+            density_target: String::new(),
+            density_plan: None,
+            density_message: String::new(),
             device_error: None,
             selected_device: None,
             logcat: None,
@@ -3179,6 +3275,12 @@ impl Studio {
             logcat_ps_output: String::new(),
             logcat_paused: false,
             logcat_generation: 0,
+            logcat_tabs: {
+                let mut tabs = crate::logcattabs::TabSet::new(2000);
+                tabs.open("Device", "");
+                tabs
+            },
+            logcat_processes: crate::logcatfilter::ProcessTable::new(),
             find: FindState::default(),
             find_in_files: crate::findinfiles::FindInFilesState::default(),
             find_in_files_checked: Vec::new(),
@@ -3329,6 +3431,10 @@ impl Studio {
             auto_import_symbol: String::new(),
             auto_import_candidates: Vec::new(),
             gradle_offline: false,
+            config_cache_open: false,
+            config_cache_report: String::new(),
+            config_cache_problems: Vec::new(),
+            config_cache_message: String::new(),
             force_rebuild: false,
             last_run: None,
             gradle_jdk_open: false,
@@ -3339,6 +3445,12 @@ impl Studio {
             build_analyzer_open: false,
             build_analyzer_tasks: Vec::new(),
             source_roots_open: false,
+            dependency_scope_open: false,
+            dependency_scope_script: String::new(),
+            dependency_scope_module: String::new(),
+            dependency_scope_answers: Vec::new(),
+            dependency_scope_exports: Vec::new(),
+            dependency_scope_message: String::new(),
             source_roots: Vec::new(),
             composite_builds_open: false,
             agp_upgrade_open: false,
@@ -3350,6 +3462,12 @@ impl Studio {
             add_dependency_coordinate: String::new(),
             add_dependency_configuration: "implementation".to_string(),
             add_dependency_edit: None,
+            lockfile_open: false,
+            lockfile_text: String::new(),
+            lockfile_module: String::new(),
+            lockfile_version: String::new(),
+            lockfile_plan: None,
+            lockfile_error: None,
             task_output_open: false,
             render_failures_open: false,
             render_failures: Vec::new(),
@@ -3490,6 +3608,11 @@ impl Studio {
             guideline_position: String::new(),
             widget_palette_open: false,
             widget_palette_query: String::new(),
+            constraints_open: false,
+            constraint_target: String::new(),
+            constraint_side: "start".to_string(),
+            constraint_target_side: "start".to_string(),
+            constraint_margin: "8".to_string(),
             templates_open: false,
             templates_query: String::new(),
             live_template: None,
@@ -3560,6 +3683,7 @@ impl Studio {
             layout_attr_height: String::new(),
             layout_edit_history: Vec::new(),
             layout_edit_history_doc: None,
+            resource_choices_cache: None,
             preview_device: "Pixel 7".to_string(),
             preview_orientation: crate::previewrotate::Orientation::Portrait,
             preview_theme: String::new(),
@@ -3616,6 +3740,9 @@ impl Studio {
             file_history_title: String::new(),
             file_history_commits: Vec::new(),
             file_history_rx: None,
+            macro_recording: false,
+            macro_actions: Vec::new(),
+            macro_snapshot: None,
             codeowners: Vec::new(),
             apk_path: None,
             apk_entries: Vec::new(),
@@ -3627,6 +3754,12 @@ impl Studio {
             dependencies_open: false,
             dependencies_rx: None,
             device_manager_open: false,
+            bugreport_open: false,
+            bugreport_zip: String::new(),
+            bugreport_query: String::new(),
+            bugreport_text: String::new(),
+            bugreport_output: String::new(),
+            bugreport_message: String::new(),
             device_manager_filter: String::new(),
             device_infos: Vec::new(),
             device_manager_error: None,
@@ -3751,6 +3884,65 @@ impl Studio {
 
     /// Start project discovery on a worker thread. Browsing stays responsive;
     /// the result arrives through `poll_sync`.
+    /// Open the device bug report dialog.
+    pub fn open_bug_report(&mut self) {
+        self.bugreport_open = true;
+        self.bugreport_output.clear();
+        self.bugreport_message.clear();
+    }
+
+    /// Load the saved bug report zip and show its index.
+    pub fn load_bug_report(&mut self) {
+        self.bugreport_text.clear();
+        self.bugreport_output.clear();
+        let path = self.bugreport_zip.trim();
+        if path.is_empty() {
+            self.bugreport_message = "Enter the saved bug report zip path.".to_string();
+            return;
+        }
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.bugreport_message = format!("Could not read {path}: {error}");
+                return;
+            }
+        };
+        let records = match crate::apkentries::records(&bytes) {
+            Ok(records) => records,
+            Err(error) => {
+                self.bugreport_message = error;
+                return;
+            }
+        };
+        let text_entry = records
+            .iter()
+            .map(|record| record.name.clone())
+            .find(|name| name.ends_with("main.txt"))
+            .or_else(|| {
+                records
+                    .iter()
+                    .map(|record| record.name.clone())
+                    .find(|name| name.ends_with(".txt"))
+            });
+        let Some(name) = text_entry else {
+            self.bugreport_message = "No main.txt in this bug report.".to_string();
+            return;
+        };
+        match crate::apkentries::extract(&bytes, &name) {
+            Ok(data) => {
+                self.bugreport_text = String::from_utf8_lossy(&data).into_owned();
+                self.bugreport_message = format!("Opened {name}");
+                self.refresh_bug_report_view();
+            }
+            Err(error) => self.bugreport_message = error.message(),
+        }
+    }
+
+    /// Rebuild the view for the current query.
+    pub fn refresh_bug_report_view(&mut self) {
+        self.bugreport_output = crate::bugreport::view(&self.bugreport_text, &self.bugreport_query);
+    }
+
     pub fn start_sync(&mut self) {
         let Some(project) = self.project.clone() else {
             self.banner = Some(Banner::Error("Open a project before syncing.".into()));
@@ -4033,6 +4225,37 @@ impl Studio {
             .variants
             .iter()
             .find(|v| v.module_path == config.module && v.name == config.variant)
+    }
+
+    /// Content roots for the synced modules, longest match wins.
+    ///
+    /// Uses each variant's real `module_dir` (a module can be remapped away
+    /// from `project/module`); before the first sync the project root is the
+    /// only root.
+    pub fn content_roots(&self) -> Vec<(String, String)> {
+        if let SyncState::Ready { model, .. } = &self.sync {
+            let dirs: Vec<(String, String)> = model
+                .variants
+                .iter()
+                .map(|variant| {
+                    (
+                        variant.module_path.clone(),
+                        variant.module_dir.display().to_string(),
+                    )
+                })
+                .collect();
+            return crate::contentrootpath::roots_from_dirs(&dirs);
+        }
+        self.project
+            .as_ref()
+            .map(|project| vec![(String::new(), project.display().to_string())])
+            .unwrap_or_default()
+    }
+
+    /// Text for "Copy Path from Content Root": the containing module's
+    /// relative path, or the normalized absolute path outside every root.
+    pub fn copy_path_from_content_root(&self, path: &Path) -> String {
+        crate::contentrootpath::copy_text(&path.display().to_string(), &self.content_roots())
     }
 
     /// Android view rows for the active variant, cached until the variant or
@@ -5484,6 +5707,11 @@ impl Studio {
         } else {
             Vec::new()
         };
+        self.file_templates = if self.restore_session {
+            saved_file_templates(dir)
+        } else {
+            Vec::new()
+        };
         self.tree = scan_tree(dir);
         self.project_stamps = crate::filewatch::snapshot(dir, SKIP_DIRS);
         self.project_poll_at = None;
@@ -6578,6 +6806,19 @@ impl Studio {
         out
     }
 
+    /// Expand or collapse one project-tree folder, leaving its descendants
+    /// exactly as they were (RS-419).
+    ///
+    /// Equivalent to `treeexpand::expand_one`: only the node itself changes
+    /// state, so expanding a parent does not open its grandchildren.
+    pub fn set_tree_expanded(&mut self, path: &Path, expanded: bool) {
+        if expanded {
+            self.collapsed.remove(path);
+        } else {
+            self.collapsed.insert(path.to_path_buf());
+        }
+    }
+
     pub fn status_line(&self) -> String {
         match self.run.as_ref() {
             None => "Ready".to_string(),
@@ -6753,6 +6994,8 @@ impl Studio {
                 self.logcat_ps_output = self
                     .run_adb_command(&format!("adb -s {serial} shell ps -A"))
                     .unwrap_or_default();
+                self.logcat_processes =
+                    crate::logcatfilter::ProcessTable::from_ps_output(&self.logcat_ps_output);
             }
             Err(message) => self.logcat_error = Some(message),
         }
@@ -6772,6 +7015,8 @@ impl Studio {
             return false;
         }
         self.logcat_log.push(line.to_string());
+        // Every tab sees the same stream and keeps its own filtered slice.
+        self.logcat_tabs.push_line(line, &self.logcat_processes);
         true
     }
 
@@ -6779,6 +7024,7 @@ impl Studio {
     pub fn clear_logcat(&mut self) {
         self.logcat_generation += 1;
         self.logcat_log = LogBuffer::new();
+        self.logcat_tabs.clear_all();
     }
 
     /// Keep only log lines whose pid belongs to the app package.
@@ -6805,7 +7051,9 @@ impl Studio {
             crate::logcatpackage::filter_to_package(&lines, &package, &self.logcat_ps_output);
         let removed = lines.len() - kept.len();
         self.logcat_log = LogBuffer::new();
+        self.logcat_tabs.clear_all();
         for line in kept {
+            self.logcat_tabs.push_line(&line, &self.logcat_processes);
             self.logcat_log.push(line);
         }
         removed
@@ -7296,6 +7544,43 @@ impl Studio {
         }
     }
 
+    // --------------------------------------------------------- working sets
+
+    /// Create a named view over project entries (RS-403) and persist it.
+    ///
+    /// Entries are project-relative package or file paths; the view is meant
+    /// to hold unrelated parts of the tree together. The store refuses an
+    /// empty name, an empty view and a duplicate name.
+    pub fn create_working_set(&mut self, name: &str, entries: &[&str]) -> Result<(), String> {
+        self.working_sets.create(name, entries)?;
+        self.save_working_sets()
+    }
+
+    /// Add one entry to a saved view and persist it.
+    pub fn add_to_working_set(&mut self, name: &str, entry: &str) -> Result<(), String> {
+        self.working_sets.add_entry(name, entry)?;
+        self.save_working_sets()
+    }
+
+    /// Entries of a saved view, for the tree to show. `None` when it is gone.
+    pub fn working_set_entries(&self, name: &str) -> Option<Vec<String>> {
+        self.working_sets.open(name).map(|set| set.entries.clone())
+    }
+
+    /// Remove a view from memory and from the next save.
+    pub fn remove_working_set(&mut self, name: &str) -> Result<(), String> {
+        self.working_sets
+            .remove_set(name)
+            .ok_or_else(|| format!("Working set \"{name}\" does not exist."))?;
+        self.save_working_sets()
+    }
+
+    fn save_working_sets(&mut self) -> Result<(), String> {
+        self.working_sets
+            .save(&self.working_sets_dir)
+            .map(|_| ())
+    }
+
     /// Whether `path` lives under a folder excluded from search.
     ///
     /// Exclusions are stored relative to the project root, so the path is
@@ -7425,7 +7710,7 @@ impl Studio {
         let masks = crate::filemask::parse(&self.find_in_files.masks);
         let mut files = outcome.files;
         files.retain(|file| {
-            crate::filemask::accepts(&masks, &file.path.to_string_lossy())
+            crate::filemask::accepts(&masks, &file.relative)
                 && !self.is_search_excluded(&file.path)
         });
         self.find_in_files.results = files;
@@ -9647,6 +9932,72 @@ impl Studio {
         }
     }
 
+    /// Open the dependency-locking dialog with the project's lockfile.
+    pub fn open_lockfile_dialog(&mut self) {
+        self.lockfile_open = true;
+        self.lockfile_error = None;
+        self.lockfile_plan = None;
+        self.lockfile_text = self
+            .project
+            .as_ref()
+            .map(|root| root.join("gradle.lockfile"))
+            .filter(|path| path.exists())
+            .and_then(|path| fs::read_to_string(path).ok())
+            .unwrap_or_default();
+    }
+
+    /// Preview upgrading one locked module in the pasted lockfile.
+    pub fn preview_lock_upgrade(&mut self) {
+        self.lockfile_error = None;
+        match crate::lockfile::plan_upgrade(
+            &self.lockfile_text,
+            &self.lockfile_module,
+            &self.lockfile_version,
+        ) {
+            Ok(plan) => self.lockfile_plan = Some(plan),
+            Err(message) => {
+                self.lockfile_plan = None;
+                self.lockfile_error = Some(message);
+            }
+        }
+    }
+
+    /// Apply the previewed upgrade to the text; the Gradle run stays separate.
+    pub fn apply_lock_upgrade(&mut self) {
+        match crate::lockfile::plan_upgrade(
+            &self.lockfile_text,
+            &self.lockfile_module,
+            &self.lockfile_version,
+        ) {
+            Ok(plan) => {
+                let message =
+                    format!("Locked {} to {} ({}).", plan.module, plan.to, plan.summary);
+                self.lockfile_text = plan.text;
+                self.lockfile_plan = None;
+                self.lockfile_error = None;
+                self.banner = Some(Banner::Info(message));
+            }
+            Err(message) => {
+                self.lockfile_plan = None;
+                self.lockfile_error = Some(message);
+            }
+        }
+    }
+
+    /// Ask Gradle to rewrite the whole lock state from the resolution result.
+    pub fn run_lock_generation(&mut self) -> Result<(), String> {
+        self.run_gradle_task_args("dependencies", &["--write-locks"])
+    }
+
+    /// Ask Gradle to refresh one module's lock entry.
+    pub fn run_lock_update(&mut self) -> Result<(), String> {
+        let module = self.lockfile_module.trim().to_string();
+        if module.is_empty() {
+            return Err("Enter a locked module first.".to_string());
+        }
+        self.run_gradle_task_args("dependencies", &["--update-locks", module.as_str()])
+    }
+
     /// Dependency listing for `module`, running the Gradle sync if needed.
     ///
     /// A listing already loaded by the Dependencies window is reused; without
@@ -10590,6 +10941,77 @@ impl Studio {
             self.select_layout_element(index);
         }
         Ok(())
+    }
+
+    /// Open the ConstraintLayout anchor editor (RS-123).
+    pub fn open_constraint_editor(&mut self) {
+        self.constraints_open = true;
+        if self.constraint_target.is_empty() {
+            self.constraint_target = "parent".to_string();
+        }
+    }
+
+    /// Add a constraint from the selected layout view to `target` as one
+    /// undo step.
+    ///
+    /// `side`/`target_side` are ConstraintLayout side names (`start`, `end`,
+    /// `top`, `bottom`); `target` is a view id or `parent`.
+    pub fn add_constraint(
+        &mut self,
+        target: &str,
+        side: &str,
+        target_side: &str,
+        margin: f32,
+    ) -> Result<(), String> {
+        let Some(element) = self.layout_editor.selected().cloned() else {
+            return Err("Select a view in the layout first.".to_string());
+        };
+        let Some(id) = element.id.clone() else {
+            return Err("The selected view has no id.".to_string());
+        };
+        let (old, path) = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            (doc.text.clone(), doc.path.clone())
+        };
+        let anchor = crate::constraintedit::Anchor {
+            from: id,
+            side: side.to_string(),
+            to: target.to_string(),
+            to_side: target_side.to_string(),
+            margin,
+        };
+        let Some(updated) = crate::constraintedit::set_anchor(&old, element.start, &anchor) else {
+            return Err("Could not write the constraint.".to_string());
+        };
+        self.replace_active_text(&path, &old, &updated);
+        self.refresh_layout_elements();
+        Ok(())
+    }
+
+    /// Solved `(view, left, top, right, bottom)` for the active layout.
+    ///
+    /// The preview measures each view at a Pixel-class screen, then
+    /// [`crate::constraintedit::resolve`] turns the anchors into rectangles.
+    pub fn constraint_positions(&self) -> Vec<(String, f32, f32, f32, f32)> {
+        let Some(doc) = self.doc() else {
+            return Vec::new();
+        };
+        let anchors = crate::constraintedit::parse_layout(&doc.text);
+        let root = crate::layout_preview::parse_layout(&doc.text);
+        let placed = crate::layout_preview::layout(&root, 360, 800);
+        let sizes: Vec<(String, (f32, f32))> = placed
+            .iter()
+            .filter_map(|node| {
+                let (_, id) = node.label.split_once('#')?;
+                Some((id.to_string(), (node.rect.width as f32, node.rect.height as f32)))
+            })
+            .collect();
+        crate::constraintedit::resolve(&anchors, &sizes, 360.0, 800.0)
+            .into_iter()
+            .map(|(id, rect)| (id, rect.left, rect.top, rect.right, rect.bottom))
+            .collect()
     }
 
     /// Collect render failures from the last run log and from inflating the
@@ -12291,12 +12713,36 @@ impl Studio {
     }
 
     /// `Alt+Shift+Up/Down`: swap the caret's line with its neighbour.
+    /// A multi-line statement moves as one unit when the file has a block.
     pub fn move_line(&mut self, down: bool) {
         let (line, column) = self.cursor;
         let Some(before) = self.doc().map(Document::caret_state) else {
             return;
         };
         let old_text = self.doc().map(|d| d.text.clone()).unwrap_or_default();
+        let moved = if down {
+            crate::statementmove::move_down_with_caret(&old_text, line)
+        } else {
+            crate::statementmove::move_up_with_caret(&old_text, line)
+        };
+        if let Some(moved) = moved {
+            let Some(doc) = self.doc_mut() else {
+                return;
+            };
+            doc.text = moved.text;
+            let width = line_span(&doc.text, moved.caret_line)
+                .map(|(start, _, content_end)| doc.text[start..content_end].chars().count() + 1)
+                .unwrap_or(1);
+            let new_cursor = (moved.caret_line, column.min(width));
+            let offset = offset_of(&doc.text, new_cursor.0, new_cursor.1);
+            doc.set_caret(offset, offset);
+            let after = doc.caret_state();
+            doc.record_command(&old_text, before, after);
+            self.cursor = new_cursor;
+            self.caret = None;
+            self.goto = None;
+            return;
+        }
         let Some(doc) = self.doc_mut() else {
             return;
         };
@@ -12343,6 +12789,67 @@ impl Studio {
         self.cursor = new_cursor;
         self.caret = None;
         self.goto = None;
+    }
+
+    /// `Ctrl+Shift+J`: join the caret's line with the line below it.
+    ///
+    /// A Java string-literal continuation merges into one literal only when
+    /// the decoded value is preserved; other lines join as text. One undo
+    /// step, and the caret lands where the line break was.
+    pub fn join_lines(&mut self) {
+        let Some(before) = self.doc().map(Document::caret_state) else {
+            return;
+        };
+        let old_text = self.doc().map(|d| d.text.clone()).unwrap_or_default();
+        let caret = self.doc().map(|d| d.caret).unwrap_or(0);
+        let Some((text, caret)) = crate::joinlines::join_at(&old_text, caret) else {
+            return;
+        };
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        doc.text = text;
+        doc.set_caret(caret, caret);
+        let after = doc.caret_state();
+        doc.record_command(&old_text, before, after);
+        self.cursor = line_col_at(&doc.text, caret);
+        self.caret = None;
+        self.goto = None;
+    }
+
+    /// `Ctrl+Shift+Up`: move the whole statement above its sibling.
+    /// Returns whether the document changed.
+    pub fn move_statement_up(&mut self) -> bool {
+        self.move_statement(false)
+    }
+
+    /// `Ctrl+Shift+Down`: move the whole statement below its sibling.
+    pub fn move_statement_down(&mut self) -> bool {
+        self.move_statement(true)
+    }
+
+    /// Move the syntax-aware statement at the caret as one undo step.
+    fn move_statement(&mut self, down: bool) -> bool {
+        let Some(doc) = self.doc_mut() else {
+            return false;
+        };
+        let line = line_col_at(&doc.text, doc.caret).0;
+        let moved = if down {
+            crate::statementmove::move_down_with_caret(&doc.text, line)
+        } else {
+            crate::statementmove::move_up_with_caret(&doc.text, line)
+        };
+        let Some(moved) = moved else {
+            return false;
+        };
+        let old = doc.text.clone();
+        let before = doc.caret_state();
+        doc.text = moved.text;
+        let offset = offset_of(&doc.text, moved.caret_line, 1);
+        doc.set_caret(offset, offset);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        true
     }
 
     /// `Ctrl+/`: comment or uncomment the caret's line.
@@ -12431,6 +12938,68 @@ impl Studio {
         true
     }
 
+    /// Start or stop recording an editor macro (Alt+M); returns the new state.
+    pub fn toggle_macro_recording(&mut self) -> bool {
+        self.macro_recording = !self.macro_recording;
+        if self.macro_recording {
+            self.macro_actions.clear();
+            self.macro_snapshot = self.doc().map(|doc| (doc.text.clone(), doc.caret));
+        } else {
+            self.macro_snapshot = None;
+        }
+        self.macro_recording
+    }
+
+    /// Capture the editor change since the last frame into the recording.
+    pub fn capture_macro_step(&mut self) {
+        if !self.macro_recording {
+            return;
+        }
+        let Some((old, old_caret)) = self.macro_snapshot.clone() else {
+            return;
+        };
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let (new, new_caret) = (doc.text.clone(), doc.caret);
+        if new == old && new_caret == old_caret {
+            return;
+        }
+        self.macro_actions
+            .extend(crate::macrorecord::capture(&old, &new, old_caret, new_caret));
+        self.macro_snapshot = Some((new, new_caret));
+    }
+
+    /// Replay the recorded macro on the active document as one undo step.
+    /// Returns the number of actions applied.
+    pub fn replay_macro(&mut self) -> usize {
+        let actions = crate::macrorecord::record(&self.macro_actions);
+        if actions.is_empty() {
+            return 0;
+        }
+        let Some(doc) = self.doc_mut() else {
+            return 0;
+        };
+        let old = doc.text.clone();
+        let (text, caret) = crate::macrorecord::replay_with_caret(&old, &actions);
+        if text == old {
+            return 0;
+        }
+        let before = doc.caret_state();
+        doc.text = text;
+        doc.set_caret(caret, caret);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        let snapshot = self.doc().map(|doc| (doc.text.clone(), doc.caret));
+        self.macro_snapshot = snapshot;
+        actions.len()
+    }
+
+    /// One-line description of the recorded macro.
+    pub fn macro_summary(&self) -> String {
+        crate::macrorecord::summary(&crate::macrorecord::record(&self.macro_actions))
+    }
+
     pub fn toggle_comment(&mut self) {
         if self.toggle_comment_lines() {
             return;
@@ -12477,6 +13046,29 @@ impl Studio {
         self.cursor = new_cursor;
         self.caret = None;
         self.goto = None;
+    }
+
+    /// Expand the postfix template at the caret (`value.if`) as one undo step.
+    /// Returns whether the document changed.
+    pub fn expand_postfix_template(&mut self) -> bool {
+        let Some(doc) = self.doc_mut() else {
+            return false;
+        };
+        let old = doc.text.clone();
+        let Some((start, end, expanded)) = crate::postfixtemplates::expand_at(&old, doc.caret)
+        else {
+            return false;
+        };
+        let mut new: String = old.chars().take(start).collect();
+        new.push_str(&expanded);
+        new.extend(old.chars().skip(end));
+        let before = doc.caret_state();
+        doc.text = new;
+        let caret = start + expanded.chars().count();
+        doc.set_caret(caret, caret);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        true
     }
 
     // ---------------------------------------------------------- undo / redo
@@ -12975,6 +13567,67 @@ impl Studio {
 
     /// Capture a PNG screenshot of the selected device into the project's
     /// `screenshots/` folder and return its path.
+    /// Open the density override dialog for the selected device.
+    pub fn open_density_override(&mut self) {
+        self.density_open = true;
+        self.density_plan = None;
+        self.density_message.clear();
+        self.density_serial = self.selected_device.clone().unwrap_or_default();
+    }
+
+    /// Read `wm density` for the device and plan the requested change.
+    pub fn plan_density_override(&mut self) {
+        self.density_plan = None;
+        let serial = self.density_serial.trim().to_string();
+        if serial.is_empty() {
+            self.density_message = "Select a device first.".to_string();
+            return;
+        }
+        let current = match self.run_adb_command(&format!("adb -s {serial} shell wm density")) {
+            Ok(text) => text,
+            Err(error) => {
+                self.density_message = error;
+                return;
+            }
+        };
+        self.density_state_text = current.clone();
+        let Some(state) = crate::densityoverride::parse(&current) else {
+            self.density_message = "Could not parse wm density output.".to_string();
+            return;
+        };
+        let Ok(target) = self.density_target.trim().parse::<u32>() else {
+            self.density_message = "Enter a numeric density.".to_string();
+            return;
+        };
+        match crate::densityoverride::plan(&serial, &state, target) {
+            Ok(plan) => {
+                self.density_message = format!("{} -> {}", plan.before, plan.after);
+                self.density_plan = Some(plan);
+            }
+            Err(error) => self.density_message = error,
+        }
+    }
+
+    /// Apply the planned density.
+    pub fn apply_density_override(&mut self) -> Result<(), String> {
+        let Some(plan) = self.density_plan.as_ref() else {
+            return Err("Plan the density change first.".to_string());
+        };
+        let apply = plan.apply.clone();
+        self.run_adb_command(&apply)?;
+        Ok(())
+    }
+
+    /// Restore the original density from the plan.
+    pub fn restore_density_override(&mut self) -> Result<(), String> {
+        let Some(plan) = self.density_plan.as_ref() else {
+            return Err("Plan the density change first.".to_string());
+        };
+        let restore = plan.restore.clone();
+        self.run_adb_command(&restore)?;
+        Ok(())
+    }
+
     pub fn device_screenshot(&mut self) -> Result<PathBuf, String> {
         let (adb, serial) = self.device_target()?;
         let args = crate::capture::screencap_args(&serial);
@@ -13209,15 +13862,39 @@ impl Studio {
         }
         if session.is_active() {
             self.live_template = Some(session);
+        } else {
+            self.cleanup_live_template_slots();
         }
         true
     }
 
-    /// Leave linked editing without changing the text.
+    /// Leave linked editing, dropping any slot markers that were not filled.
     pub fn finish_live_template(&mut self) {
         if let Some(mut session) = self.live_template.take() {
             session.finish();
         }
+        self.cleanup_live_template_slots();
+    }
+
+    /// Remove leftover `$NAME$` markers after a live template session ends.
+    ///
+    /// A skipped slot would otherwise leave literal marker text in the
+    /// buffer; the cleanup is one undoable edit.
+    fn cleanup_live_template_slots(&mut self) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let old = doc.text.clone();
+        let new = crate::livetemplates::strip_remaining_slots(&old);
+        if new == old {
+            return;
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
     }
 
     /// Insert a picked emoji at the caret as one undo step.
@@ -13392,6 +14069,10 @@ impl Studio {
     }
 
     /// Create the module on disk and include it in settings.gradle(.kts).
+    ///
+    /// Nothing is written until the settings file is known to exist, and a
+    /// failed write removes the module directory again: a half-created module
+    /// that no sync can discover is worse than no module.
     pub fn create_module(&mut self) -> Result<(), String> {
         let Some(project) = self.project.clone() else {
             return Err("Open a project first.".to_string());
@@ -13402,29 +14083,40 @@ impl Studio {
             min_sdk: self.new_module_min_sdk,
         };
         crate::newmodule::validate(&spec)?;
+        let settings = ["settings.gradle.kts", "settings.gradle"]
+            .iter()
+            .map(|name| project.join(name))
+            .find(|path| path.is_file())
+            .ok_or_else(|| {
+                "No settings.gradle(.kts) in this project; the module would not be part of the build."
+                    .to_string()
+            })?;
         let directory = project.join(crate::newmodule::module_dir(&spec.name));
         if directory.exists() {
             return Err(format!("{} already exists.", directory.display()));
         }
-        for file in crate::newmodule::plan(&spec) {
-            let path = directory.join(&file.relative_path);
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
-            }
-            fs::write(&path, &file.content)
-                .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-        }
-        for settings in ["settings.gradle.kts", "settings.gradle"] {
-            let path = project.join(settings);
-            if let Ok(text) = fs::read_to_string(&path) {
-                let updated = crate::newmodule::add_include(&text, &spec.name);
-                if updated != text {
-                    fs::write(&path, updated)
-                        .map_err(|e| format!("Could not update {settings}: {e}"))?;
+        let write = || -> Result<(), String> {
+            for file in crate::newmodule::plan(&spec) {
+                let path = directory.join(&file.relative_path);
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
                 }
-                break;
+                fs::write(&path, &file.content)
+                    .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
             }
+            let text = fs::read_to_string(&settings)
+                .map_err(|e| format!("Could not read {}: {e}", settings.display()))?;
+            let updated = crate::newmodule::add_include(&text, &spec.name);
+            if updated != text {
+                fs::write(&settings, updated)
+                    .map_err(|e| format!("Could not update {}: {e}", settings.display()))?;
+            }
+            Ok(())
+        };
+        if let Err(error) = write() {
+            let _ = fs::remove_dir_all(&directory);
+            return Err(error);
         }
         self.new_module_open = false;
         self.tree = scan_tree(&project);
@@ -14979,6 +15671,30 @@ impl Studio {
         )));
     }
 
+    /// Regroup the members of the active Java/Kotlin class body by the
+    /// configured declaration order (Android Studio "Rearrange Code").
+    /// Returns whether the document changed; the reorder is one undo step.
+    pub fn rearrange_code(&mut self) -> bool {
+        let Some(doc) = self.doc_mut() else {
+            return false;
+        };
+        if !matches!(doc.extension().as_str(), "java" | "kt" | "kts") {
+            return false;
+        }
+        let old = doc.text.clone();
+        let new = crate::declorder::rearrange(&old);
+        if new == old {
+            return false;
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        true
+    }
+
     // --------------------------------------------------------- device files
 
     fn device_target(&self) -> Result<(PathBuf, String), String> {
@@ -15045,6 +15761,45 @@ impl Studio {
     // --------------------------------------------------------- gradle tasks
 
     /// Load `gradlew tasks --all` in the background and open the chooser.
+    /// Open the dependency scope dialog.
+    pub fn open_dependency_scope(&mut self) {
+        self.dependency_scope_open = true;
+        self.dependency_scope_answers.clear();
+        self.dependency_scope_exports.clear();
+        self.dependency_scope_message.clear();
+    }
+
+    /// Explain api vs implementation reach for the pasted build script.
+    pub fn explain_dependency_scope(&mut self) {
+        let decls = crate::dependencyscope::parse(&self.dependency_scope_script);
+        self.dependency_scope_answers.clear();
+        self.dependency_scope_exports.clear();
+        if decls.is_empty() {
+            self.dependency_scope_message =
+                "No api/implementation declarations found.".to_string();
+            return;
+        }
+        let selected: Vec<crate::dependencyscope::Decl> =
+            if self.dependency_scope_module.trim().is_empty() {
+                decls.clone()
+            } else {
+                crate::dependencyscope::declarations_of(&decls, self.dependency_scope_module.trim())
+                    .into_iter()
+                    .cloned()
+                    .collect()
+            };
+        if selected.is_empty() {
+            self.dependency_scope_message = format!(
+                "No declarations for '{}'.",
+                self.dependency_scope_module.trim()
+            );
+            return;
+        }
+        self.dependency_scope_answers = crate::dependencyscope::scope_table(&selected);
+        self.dependency_scope_exports = crate::dependencyscope::exports(&selected);
+        self.dependency_scope_message = crate::dependencyscope::summary(&selected);
+    }
+
     pub fn open_gradle_tasks(&mut self) {
         if self.gradle_tasks_rx.is_some() {
             return;
@@ -15902,6 +16657,34 @@ impl Studio {
     pub fn reload_gradle_tasks(&mut self) {
         self.gradle_tasks_rx = None;
         self.open_gradle_tasks();
+    }
+
+    /// Open the configuration-cache report dialog.
+    pub fn open_config_cache_report(&mut self) {
+        self.config_cache_open = true;
+        self.config_cache_problems.clear();
+        self.config_cache_message.clear();
+    }
+
+    /// Parse the pasted build output for configuration-cache problems.
+    pub fn parse_config_cache_report(&mut self) {
+        if self.config_cache_report.trim().is_empty() {
+            self.config_cache_message =
+                "Paste the build output containing the configuration-cache report.".to_string();
+            self.config_cache_problems.clear();
+            return;
+        }
+        self.config_cache_problems = crate::configcache::parse(&self.config_cache_report);
+        self.config_cache_message = if self.config_cache_problems.is_empty() {
+            "No configuration-cache problems found.".to_string()
+        } else {
+            crate::configcache::summary(&self.config_cache_problems)
+        };
+    }
+
+    /// Main blocker, its target and its source location as one line.
+    pub fn config_cache_main_blocker(&self) -> Option<String> {
+        crate::configcache::locate(&self.config_cache_problems)
     }
 
     /// Load the dependency list for the selected module in the background.
@@ -17057,7 +17840,39 @@ impl Studio {
         self.file_templates
             .retain(|existing| !existing.name.eq_ignore_ascii_case(&name));
         self.file_templates.push(template);
+        if self.restore_session {
+            if let Some(project) = self.project.clone() {
+                remember_file_templates(&project, &self.file_templates);
+            }
+        }
         self.file_templates.len()
+    }
+
+    /// Drop a custom template by name and persist the remaining list.
+    pub fn remove_file_template(&mut self, name: &str) {
+        self.file_templates
+            .retain(|existing| !existing.name.eq_ignore_ascii_case(name.trim()));
+        if self.restore_session {
+            if let Some(project) = self.project.clone() {
+                remember_file_templates(&project, &self.file_templates);
+            }
+        }
+    }
+
+    /// Select a template and reset one empty prompt value per field.
+    ///
+    /// `filetemplate::prompted_fields` skips `${PACKAGE}` and `${NAME}`: those
+    /// come from the target location, so only the rest is asked.
+    pub fn prepare_file_template(&mut self, name: &str) {
+        self.file_template_name = name.to_string();
+        self.file_template_values = crate::filetemplate::find(&self.file_templates, name)
+            .map(|template| {
+                crate::filetemplate::prompted_fields(template)
+                    .into_iter()
+                    .map(|field| (field, String::new()))
+                    .collect()
+            })
+            .unwrap_or_default();
     }
 
     /// Create a file from the chosen template in the open project.
@@ -17376,6 +18191,31 @@ impl Studio {
         self.layout_attr_margin = value("android:layout_margin");
         self.layout_attr_width = value("android:layout_width");
         self.layout_attr_height = value("android:layout_height");
+    }
+
+    /// Qualified resource names for the attribute inspector's choice menus.
+    ///
+    /// The active variant's resource directories are scanned once and the
+    /// result is cached per module, so the inspector can call this every frame.
+    pub fn resource_choice_names(&mut self) -> Vec<String> {
+        let Some(variant) = self.active_variant().cloned() else {
+            return Vec::new();
+        };
+        if let Some((key, names)) = &self.resource_choices_cache {
+            if *key == variant.module_dir {
+                return names.clone();
+            }
+        }
+        let mut names: Vec<String> = Vec::new();
+        for dir in &variant.resource_dirs {
+            for resource in crate::resourceindex::scan(dir) {
+                names.push(format!("@{}/{}", resource.kind.as_str(), resource.name));
+            }
+        }
+        names.sort();
+        names.dedup();
+        self.resource_choices_cache = Some((variant.module_dir.clone(), names.clone()));
+        names
     }
 
     /// Replace one attribute of the selected element as one undo step.
@@ -17826,6 +18666,13 @@ fn avd_home() -> PathBuf {
                 .map(|home| PathBuf::from(home).join(".android").join("avd"))
         })
         .unwrap_or_else(|| PathBuf::from(".android").join("avd"))
+}
+
+/// Working sets live beside the workspace settings, never in the project.
+fn working_sets_dir() -> PathBuf {
+    settings_path()
+        .and_then(|path| path.parent().map(|parent| parent.join("working-sets")))
+        .unwrap_or_else(|| std::env::temp_dir().join("rstudio-working-sets"))
 }
 
 /// Scratch files live in the app data folder, never in the project.
@@ -18290,6 +19137,34 @@ mod tests {
     }
 
     #[test]
+    fn move_statement_swaps_a_nested_block_with_its_comments() {
+        let root = scratch("statement-move");
+        let file = root.join("a.kt");
+        fs::write(
+            &file,
+            "fun main() {\n    a()\n    // guard\n    if (ready) {\n        b()\n    }\n}\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        // Caret on the `if` line (4).
+        let caret = offset_of(&studio.doc().unwrap().text, 4, 5);
+        studio.doc_mut().unwrap().set_caret(caret, caret);
+
+        assert!(studio.move_statement_up());
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "fun main() {\n    // guard\n    if (ready) {\n        b()\n    }\n    a()\n}\n"
+        );
+        assert!(studio.undo());
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "fun main() {\n    a()\n    // guard\n    if (ready) {\n        b()\n    }\n}\n"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn layout_inspector_finds_the_tapped_view() {
         let root = scratch("layout-inspector");
         let studio = studio_for(&root);
@@ -18347,6 +19222,86 @@ mod tests {
         );
         assert!(studio.work_manager_changes(current, current).is_empty());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn package_chain_expands_when_a_sibling_appears() {
+        let root = scratch("package-sibling");
+        let base = root.join("app/src/main/java/dev/rstudio");
+        fs::create_dir_all(base.join("fixture")).unwrap();
+        fs::create_dir_all(base.join("other")).unwrap();
+        fs::write(base.join("fixture/Main.java"), "class Main {}").unwrap();
+        fs::write(base.join("other/Other.java"), "class Other {}").unwrap();
+
+        let labels: Vec<String> = scan_tree(&root).into_iter().map(|n| n.name).collect();
+        // java/dev/rstudio still fold, but the two sibling packages stay apart.
+        assert!(labels.contains(&"dev.rstudio".to_string()), "{labels:?}");
+        assert!(labels.contains(&"fixture".to_string()), "{labels:?}");
+        assert!(labels.contains(&"other".to_string()), "{labels:?}");
+        assert!(
+            !labels.contains(&"dev.rstudio.fixture".to_string()),
+            "a sibling must stop the fold: {labels:?}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn expanding_one_tree_level_keeps_grandchildren_collapsed() {
+        let root = scratch("tree-expand");
+        fs::create_dir_all(root.join("src/ui")).unwrap();
+        fs::write(root.join("src/ui/Panel.kt"), "").unwrap();
+        let mut studio = studio_for(&root);
+        let src = root.join("src");
+        let ui_dir = root.join("src/ui");
+        let panel = root.join("src/ui/Panel.kt");
+        studio.set_tree_expanded(&src, false);
+        studio.set_tree_expanded(&ui_dir, false);
+        studio.set_tree_expanded(&src, true);
+
+        let visible: Vec<PathBuf> = studio
+            .visible_tree()
+            .iter()
+            .map(|node| node.path.clone())
+            .collect();
+        assert!(visible.contains(&src));
+        assert!(visible.contains(&ui_dir), "the direct child should show");
+        assert!(
+            !visible.contains(&panel),
+            "a grandchild stays collapsed until its own parent opens"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn custom_templates_round_trip_and_prompt_their_fields() {
+        let root = scratch("file-template");
+        let mut studio = studio_for(&root);
+        let count =
+            studio.add_file_template("# name = Screen\nclass ${NAME} { ${BODY} ${TITLE} }\n");
+        assert_eq!(count, 1);
+
+        studio.prepare_file_template("Screen");
+        let keys: Vec<&str> = studio
+            .file_template_values
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .collect();
+        assert_eq!(keys, vec!["BODY", "TITLE"]);
+        assert!(studio
+            .file_template_values
+            .iter()
+            .all(|(_, value)| value.is_empty()));
+
+        // A template with the same name replaces the old one.
+        assert_eq!(studio.add_file_template("# name = Screen\nclass ${NAME}"), 1);
+        // The stored text is the editable form, so it parses back.
+        let text = crate::filetemplate::to_text(&studio.file_templates[0]);
+        assert_eq!(crate::filetemplate::parse(&text).name, "Screen");
+
+        studio.remove_file_template("screen");
+        assert!(studio.file_templates.is_empty());
     }
 
     #[test]
@@ -19050,6 +20005,60 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
             .is_err());
         assert!(!xml.exists());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn skipped_live_template_slots_leave_valid_code() {
+        let root = scratch("live-template-skip");
+        let file = root.join("a.kt");
+        fs::write(&file, "").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        // `logd` has $TAG$ and $MESSAGE$ slots; skip them without typing.
+        studio.insert_live_template(1);
+        assert!(studio.live_template.is_some());
+        assert!(studio.live_template_tab(false));
+        studio.finish_live_template();
+
+        let text = studio.doc().unwrap().text.clone();
+        assert_eq!(text, "Log.d(\"\", \"\");");
+        assert!(!text.contains('$'), "{text}");
+        assert!(crate::livetemplates::valid_code(&text), "{text}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clipboard_ring_pastes_an_earlier_fragment() {
+        let root = scratch("clipboard-ring");
+        let file = root.join("a.kt");
+        fs::write(&file, "one\ntwo\nthree\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        // Copy two fragments: the ring keeps the newest first.
+        for needle in ["one", "three"] {
+            let text = studio.doc().unwrap().text.clone();
+            let start = text[..text.find(needle).unwrap()].chars().count();
+            let end = start + needle.chars().count();
+            studio.doc_mut().unwrap().set_caret(end, start);
+            studio.remember_selection_in_clipboard();
+        }
+        let ring: Vec<String> = studio.clip_history.entries().to_vec();
+        assert_eq!(ring, ["three", "one"]);
+
+        // Paste the older fragment over a selection; the dialog closes.
+        let text = studio.doc().unwrap().text.clone();
+        let start = text[..text.find("two").unwrap()].chars().count();
+        let end = start + "two".chars().count();
+        studio.doc_mut().unwrap().set_caret(end, start);
+        studio.clipboard_open = true;
+        studio.paste_clipboard_entry(1);
+
+        assert_eq!(studio.doc().unwrap().text, "one\none\nthree\n");
+        assert!(!studio.clipboard_open);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -20449,6 +21458,42 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// RS-123: an anchor written from the selected view solves to a position.
+    #[test]
+    fn add_constraint_writes_an_anchor_and_solves_positions() {
+        let root = scratch("constraint-edit");
+        let file = root.join("activity_main.xml");
+        let xml = "<androidx.constraintlayout.widget.ConstraintLayout>\n    <TextView\n        android:id=\"@+id/title\"\n        android:layout_width=\"50dp\"\n        android:layout_height=\"20dp\" />\n</androidx.constraintlayout.widget.ConstraintLayout>\n";
+        fs::write(&file, xml).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.refresh_layout_elements();
+        let title = studio
+            .layout_editor
+            .elements()
+            .iter()
+            .position(|element| element.id.as_deref() == Some("title"))
+            .expect("title element");
+        studio.select_layout_element(title);
+
+        studio.open_constraint_editor();
+        studio
+            .add_constraint("parent", "start", "start", 16.0)
+            .unwrap();
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("app:layout_constraintStart_toStartOf=\"parent\""), "{text}");
+        assert!(text.contains("app:layout_marginStart=\"16dp\""), "{text}");
+
+        let positions = studio.constraint_positions();
+        let title = positions
+            .iter()
+            .find(|(id, ..)| id == "title")
+            .expect("title solved");
+        assert_eq!(title.1, 16.0, "left follows the parent anchor and margin");
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// RS-129: a guideline is inserted through the guidelines module with the
     /// document's own line ending, parsed into the model, and undone in one step.
     #[test]
@@ -20752,6 +21797,79 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn file_structure_popup_lists_filters_and_jumps() {
+        let root = scratch("file-structure-popup");
+        let file = root.join("Main.kt");
+        fs::write(
+            &file,
+            "class Main {\n    fun first() {}\n    fun second() {}\n}\n\nfun top() {}\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        studio.open_file_structure();
+        assert!(studio.file_structure_open);
+        assert!(studio.file_structure_focus);
+        let labels: Vec<String> = studio
+            .file_structure_items()
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
+        assert!(labels.contains(&"Main".to_string()), "{labels:?}");
+        assert!(labels.contains(&"first()".to_string()), "{labels:?}");
+        assert!(labels.contains(&"top()".to_string()), "{labels:?}");
+
+        studio.file_structure_query = "sec".to_string();
+        let filtered = studio.file_structure_items();
+        let labels: Vec<String> = filtered.iter().map(|item| item.label.clone()).collect();
+        assert_eq!(labels, vec!["second()"]);
+
+        let line = filtered[0].line;
+        studio.choose_file_structure(0);
+        assert!(!studio.file_structure_open);
+        assert_eq!(studio.doc().unwrap().path, file);
+        assert_eq!(studio.cursor, (line, 1));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_in_files_file_mask_excludes_generated_sources() {
+        let root = scratch("find-mask");
+        let mut studio = studio_for(&root);
+        studio.find_in_files.query = "needle".to_string();
+        studio.find_in_files.masks = "*.kt, !build/**".to_string();
+
+        let file = |relative: &str| crate::findinfiles::FileMatches {
+            path: root.join(relative),
+            relative: relative.to_string(),
+            matches: Vec::new(),
+        };
+        studio.apply_find_outcome(crate::findinfiles::SearchOutcome {
+            generation: studio.find_in_files_generation,
+            query: "needle".to_string(),
+            case_sensitive: false,
+            files: vec![
+                file("app/src/Main.kt"),
+                file("build/generated/Gen.kt"),
+                file("app/src/Main.java"),
+            ],
+            truncated: false,
+        });
+
+        let kept: Vec<&str> = studio
+            .find_in_files
+            .results
+            .iter()
+            .map(|file| file.relative.as_str())
+            .collect();
+        assert_eq!(kept, vec!["app/src/Main.kt"]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn history_walks_back_and_forward_between_edits() {
         let root = scratch("history");
         let a = root.join("a.txt");
@@ -20944,6 +22062,39 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn macro_records_two_edits_and_replays_in_another_file() {
+        let root = scratch("macro");
+        let first = root.join("a.txt");
+        fs::write(&first, "hello world").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&first);
+        assert!(studio.toggle_macro_recording());
+
+        // Edit 1: append at the end.
+        studio.doc_mut().unwrap().set_caret(11, 11);
+        studio.doc_mut().unwrap().text.push('!');
+        studio.capture_macro_step();
+        // Edit 2: move to the start and prepend.
+        studio.doc_mut().unwrap().set_caret(0, 0);
+        studio.capture_macro_step();
+        studio.doc_mut().unwrap().text.insert_str(0, "> ");
+        studio.doc_mut().unwrap().set_caret(2, 2);
+        studio.capture_macro_step();
+        assert!(!studio.toggle_macro_recording());
+
+        // Replay the same macro in a second file, then undo it in one step.
+        let second = root.join("b.txt");
+        fs::write(&second, "HELLO WORLD").unwrap();
+        studio.open_tab(&second);
+        assert!(studio.replay_macro() > 0);
+        assert_eq!(studio.doc().unwrap().text, "> HELLO WORLD!");
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, "HELLO WORLD");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn editor_line_commands_edit_the_caret_line() {
         let root = scratch("line-commands");
         let file = root.join("a.txt");
@@ -20968,6 +22119,58 @@ val url = \"https://example.com/XXX\"
         assert_eq!(studio.doc().unwrap().text, "alpha\ngamma\n// beta\n");
         studio.toggle_comment();
         assert_eq!(studio.doc().unwrap().text, "alpha\ngamma\nbeta\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn move_line_moves_the_whole_statement() {
+        let root = scratch("statement-move");
+        let file = root.join("a.kt");
+        fs::write(
+            &file,
+            "fun main() {\n    a()\n    // guard\n    if (ready) {\n        b()\n    }\n    c()\n}\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.cursor = (4, 5);
+
+        studio.move_line(false);
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "fun main() {\n    // guard\n    if (ready) {\n        b()\n    }\n    a()\n    c()\n}\n"
+        );
+        assert_eq!(studio.cursor.0, 3);
+
+        // Plain text without a block keeps the single-line behaviour.
+        let plain = root.join("b.txt");
+        fs::write(&plain, "one\ntwo\n").unwrap();
+        studio.request_file(&plain);
+        studio.cursor = (1, 1);
+        studio.move_line(true);
+        assert_eq!(studio.doc().unwrap().text, "two\none\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn join_lines_merges_java_string_literals_as_one_undo_step() {
+        let root = scratch("join-lines");
+        let file = root.join("A.java");
+        fs::write(&file, "String s = \"abc\" +\n    \"def\";\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.cursor = (1, 1);
+
+        studio.join_lines();
+        assert_eq!(studio.doc().unwrap().text, "String s = \"abcdef\";\n");
+
+        studio.undo();
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "String s = \"abc\" +\n    \"def\";\n"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -21173,6 +22376,34 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn rearrange_code_groups_members_and_undoes_once() {
+        let root = scratch("rearrange");
+        let file = root.join("A.kt");
+        fs::write(&file, "class A {\n    fun b() {}\n    val a = 1\n}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+
+        assert!(studio.rearrange_code());
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "class A {\n    val a = 1\n    fun b() {}\n}\n"
+        );
+        assert!(studio.undo());
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "class A {\n    fun b() {}\n    val a = 1\n}\n"
+        );
+
+        // A Kotlin file without a class body is left alone.
+        let flat = root.join("flat.kt");
+        fs::write(&flat, "fun top() {}\nval x = 1\n").unwrap();
+        studio.open_tab(&flat);
+        assert!(!studio.rearrange_code());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn external_project_changes_refresh_the_tree() {
         let root = scratch("project-watch");
         fs::write(root.join("a.kt"), "val a = 1\n").unwrap();
@@ -21365,6 +22596,25 @@ val url = \"https://example.com/XXX\"
         assert!(
             !visible.iter().any(|n| n.label == "activity_main.xml"),
             "collapsed res still showed files"
+        );
+    }
+
+    #[test]
+    fn copy_path_from_content_root_starts_at_the_module() {
+        let (model, project) = variants_fixture_model();
+        let mut studio = studio_for(&project);
+        studio.apply_sync(model);
+        let file = project
+            .join("products/client/src/main/java/com/example/variants/MainActivity.java");
+        assert_eq!(
+            studio.copy_path_from_content_root(&file),
+            "src/main/java/com/example/variants/MainActivity.java"
+        );
+        // Outside every content root the absolute path is kept.
+        let outside = std::env::temp_dir().join("Elsewhere.kt");
+        assert!(
+            studio.copy_path_from_content_root(&outside).ends_with("Elsewhere.kt"),
+            "outside path should stay absolute"
         );
     }
 
@@ -23694,6 +24944,45 @@ fun main() {
         assert!(text.contains("Save"), "{text}");
         assert!(text.contains("android:layout_width=\"120dp\""), "{text}");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-126: resource choices come from the variant's resource dirs and are
+    /// cached after the first scan.
+    #[test]
+    fn resource_choice_names_scans_once_and_caches() {
+        let root = scratch("resource-choices");
+        fs::create_dir_all(root.join("app/src/main/res/values")).unwrap();
+        fs::write(
+            root.join("app/src/main/res/values/strings.xml"),
+            "<resources><string name=\"hello\">Hi</string><color name=\"accent\">#FF0000</color></resources>\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "8.7".to_string(),
+            agp: None,
+            variants: vec![crate::sync::Variant {
+                module_path: ":app".to_string(),
+                module_name: "app".to_string(),
+                module_dir: root.clone(),
+                name: "debug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: Vec::new(),
+                application_id: "com.example.app".to_string(),
+                resource_dirs: vec![root.join("app/src/main/res")],
+                java_dirs: Vec::new(),
+                manifests: Vec::new(),
+            }],
+            library_modules: Vec::new(),
+        });
+
+        let names = studio.resource_choice_names();
+        assert!(names.contains(&"@string/hello".to_string()), "{names:?}");
+        assert!(names.contains(&"@color/accent".to_string()), "{names:?}");
+        // Cached: the second call returns the same list without rescanning.
+        assert_eq!(studio.resource_choice_names(), names);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -26054,6 +27343,86 @@ annotation class MyPreviews {
     }
 
     #[test]
+    fn module_creation_writes_an_android_library_and_includes_it() {
+        let root = scratch("new-module");
+        fs::write(
+            root.join("settings.gradle.kts"),
+            "rootProject.name = \"demo\"\ninclude(\":app\")\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.new_module_name = "core_ui".to_string();
+        studio.new_module_namespace = "com.example.core_ui".to_string();
+        studio.new_module_min_sdk = 24;
+
+        studio.create_module().unwrap();
+
+        let module = root.join("core_ui");
+        assert!(module.join("build.gradle.kts").is_file());
+        assert!(module.join("src/main/AndroidManifest.xml").is_file());
+        assert!(
+            module
+                .join("src/main/kotlin/com/example/core_ui/CoreUi.kt")
+                .is_file()
+        );
+        let settings = fs::read_to_string(root.join("settings.gradle.kts")).unwrap();
+        assert!(settings.contains("include(\":core_ui\")"), "{settings}");
+        assert!(settings.contains("include(\":app\")"), "{settings}");
+        assert!(
+            studio.tree.iter().any(|node| node.name == "core_ui"),
+            "the new module must appear in the project tree"
+        );
+        // The wizard closes; the same module cannot be created twice.
+        assert!(!studio.new_module_open);
+        assert!(studio.create_module().is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn module_creation_without_a_settings_file_writes_nothing() {
+        let root = scratch("new-module-no-settings");
+        let mut studio = studio_for(&root);
+        studio.new_module_name = "core_ui".to_string();
+        studio.new_module_namespace = "com.example.core_ui".to_string();
+
+        let error = studio.create_module().unwrap_err();
+        assert!(error.contains("settings.gradle"), "{error}");
+        assert!(!root.join("core_ui").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn module_creation_rolls_back_when_the_settings_write_fails() {
+        let root = scratch("new-module-rollback");
+        let settings = root.join("settings.gradle.kts");
+        fs::write(&settings, "include(\":app\")\n").unwrap();
+        let mut permissions = fs::metadata(&settings).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&settings, permissions.clone()).unwrap();
+        let mut studio = studio_for(&root);
+        studio.new_module_name = "core_ui".to_string();
+        studio.new_module_namespace = "com.example.core_ui".to_string();
+
+        let result = studio.create_module();
+
+        permissions.set_readonly(false);
+        fs::set_permissions(&settings, permissions).unwrap();
+        assert!(result.is_err(), "a failed include must not report success");
+        assert!(
+            !root.join("core_ui").exists(),
+            "the half-created module directory must be removed"
+        );
+        assert_eq!(
+            fs::read_to_string(&settings).unwrap(),
+            "include(\":app\")\n"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn rebuild_args_rerun_any_task_and_output_is_exposed() {
         let root = scratch("gradle-output");
         let mut studio = studio_for(&root);
@@ -26474,6 +27843,33 @@ R100\told/Old.kt\tnew/New.kt
         assert!(error.contains("API"), "{error}");
         assert!(!studio.extension_host.plugins.contains_key("future"));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn postfix_template_expands_at_the_caret_and_undoes_once() {
+        let root = scratch("postfix");
+        let file = root.join("a.kt");
+        fs::write(&file, "val ok = (a || b) && c.if\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        let caret = "val ok = (a || b) && c.if".chars().count();
+        studio.doc_mut().unwrap().set_caret(caret, caret);
+
+        assert!(studio.expand_postfix_template());
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "val ok = if ((a || b) && c) { }\n"
+        );
+        assert!(studio.undo());
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "val ok = (a || b) && c.if\n"
+        );
+
+        // Plain text without a template is left alone.
+        studio.doc_mut().unwrap().set_caret(3, 3);
+        assert!(!studio.expand_postfix_template());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -27370,6 +28766,40 @@ R100\told/Old.kt\tnew/New.kt
         assert!(studio.debug_client.is_none());
         assert!(studio.debug_forward.is_none());
         assert!(studio.debug_process.is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn working_set_with_two_unrelated_packages_reopens_after_restart() {
+        let root = scratch("working-set");
+        let sets = root.join("sets");
+        let mut studio = studio_for(&root);
+        studio.working_sets_dir = sets.clone();
+        studio
+            .create_working_set(
+                "UI and data",
+                &["app/src/main/java/com/example/ui", "app/src/main/java/com/example/data"],
+            )
+            .unwrap();
+        assert!(studio
+            .create_working_set("UI and data", &["app/src/main/java/com/example/ui"])
+            .is_err());
+
+        // A restart constructs a fresh Studio that loads the same folder.
+        let mut reopened = studio_for(&root);
+        reopened.working_sets_dir = sets.clone();
+        reopened.working_sets = crate::workingset::WorkingSetStore::load(&sets);
+        assert!(reopened.working_sets.errors().is_empty());
+        assert_eq!(
+            reopened.working_set_entries("UI and data").unwrap(),
+            vec![
+                "app/src/main/java/com/example/data".to_string(),
+                "app/src/main/java/com/example/ui".to_string()
+            ]
+        );
+        reopened.remove_working_set("UI and data").unwrap();
+        assert!(reopened.working_set_entries("UI and data").is_none());
 
         let _ = fs::remove_dir_all(&root);
     }

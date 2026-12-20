@@ -144,6 +144,89 @@ pub fn summary(frames: &[Frame]) -> String {
     )
 }
 
+/// Parse folded stacks (`a;b;c 12`) into samples.
+///
+/// The count is the last whitespace-separated token; a line without one or
+/// without any frame is skipped, like the other folded-trace parsers.
+pub fn parse_folded(text: &str) -> Vec<(Vec<String>, u32)> {
+    text.lines()
+        .filter_map(|raw| {
+            let line = raw.trim();
+            if line.is_empty() {
+                return None;
+            }
+            let (stack, count) = line.rsplit_once(char::is_whitespace)?;
+            let count = count.trim().parse().ok()?;
+            let stack: Vec<String> = stack
+                .split(';')
+                .map(str::trim)
+                .filter(|frame| !frame.is_empty())
+                .map(str::to_string)
+                .collect();
+            if stack.is_empty() {
+                None
+            } else {
+                Some((stack, count))
+            }
+        })
+        .collect()
+}
+
+/// Index of the first frame named `name`, in pre-order.
+pub fn position(frames: &[Frame], name: &str) -> Option<usize> {
+    frames.iter().position(|frame| frame.name == name)
+}
+
+/// Direct children of `frames[index]`, in chart order.
+///
+/// A child sits one level deeper and entirely inside its parent's span; the
+/// packed layout guarantees that only real children satisfy both.
+pub fn children(frames: &[Frame], index: usize) -> Vec<&Frame> {
+    let Some(parent) = frames.get(index) else {
+        return Vec::new();
+    };
+    let end = parent.start.saturating_add(parent.dur);
+    frames
+        .iter()
+        .filter(|frame| {
+            frame.depth == parent.depth + 1
+                && frame.start >= parent.start
+                && frame.start.saturating_add(frame.dur) <= end
+        })
+        .collect()
+}
+
+/// Samples inside `frames[index]` not covered by its direct children.
+pub fn self_time(frames: &[Frame], index: usize) -> u64 {
+    let Some(parent) = frames.get(index) else {
+        return 0;
+    };
+    let children: u64 = children(frames, index)
+        .iter()
+        .fold(0u64, |sum, child| sum.saturating_add(child.dur));
+    parent.dur.saturating_sub(children)
+}
+
+/// Ancestors of `frames[index]`, root first.
+pub fn stack_path(frames: &[Frame], index: usize) -> Vec<&Frame> {
+    let Some(target) = frames.get(index) else {
+        return Vec::new();
+    };
+    let end = target.start.saturating_add(target.dur);
+    let mut path: Vec<&Frame> = Vec::new();
+    for frame in &frames[..index] {
+        if frame.depth < target.depth
+            && frame.start <= target.start
+            && end <= frame.start.saturating_add(frame.dur)
+        {
+            // Deeper ancestors replace shallower ones at the same level.
+            path.truncate(frame.depth);
+            path.push(frame);
+        }
+    }
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +308,49 @@ mod tests {
         let frames = from_samples(&[sample(&["main", "load"], 3), sample(&["main"], 5)]);
         assert_eq!(summary(&frames), "2 frame(s), 2 level(s), 8 sample(s)");
         assert_eq!(summary(&[]), "0 frame(s), 0 level(s), 0 sample(s)");
+    }
+
+    #[test]
+    fn folded_text_becomes_samples() {
+        assert_eq!(
+            parse_folded("main;load 3\nmain;save 2\n\nmain 5\nno count\n"),
+            vec![
+                sample(&["main", "load"], 3),
+                sample(&["main", "save"], 2),
+                sample(&["main"], 5),
+            ]
+        );
+        assert!(parse_folded("").is_empty());
+    }
+
+    #[test]
+    fn children_and_self_time_split_a_frame() {
+        let frames = from_samples(&[
+            sample(&["main", "load"], 3),
+            sample(&["main", "save"], 2),
+            sample(&["main"], 5),
+        ]);
+        let main = position(&frames, "main").unwrap();
+        let kids = children(&frames, main);
+        assert_eq!(kids.len(), 2);
+        assert_eq!(kids[0].name, "load");
+        // 10 samples inclusive, 5 in children.
+        assert_eq!(self_time(&frames, main), 5);
+        assert_eq!(self_time(&frames, position(&frames, "load").unwrap()), 3);
+        assert!(children(&frames, 99).is_empty());
+        assert_eq!(self_time(&frames, 99), 0);
+    }
+
+    #[test]
+    fn stack_path_is_root_first() {
+        let frames = from_samples(&[sample(&["main", "ui", "draw"], 4)]);
+        let path: Vec<&str> = stack_path(&frames, 2)
+            .into_iter()
+            .map(|frame| frame.name.as_str())
+            .collect();
+        assert_eq!(path, vec!["main", "ui"]);
+        assert!(stack_path(&frames, 0).is_empty());
+        assert!(stack_path(&frames, 99).is_empty());
+        assert_eq!(position(&frames, "missing"), None);
     }
 }

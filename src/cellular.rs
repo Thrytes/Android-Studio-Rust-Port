@@ -109,6 +109,43 @@ pub fn changed(before: &ServiceState, after: &ServiceState) -> Vec<String> {
     fields
 }
 
+/// One voice-state change prepared for the emulator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceChange {
+    pub before: ServiceState,
+    pub after: ServiceState,
+    /// adb command that requests the change.
+    pub command: String,
+    /// Callback text the fixture will log.
+    pub callback: String,
+    /// Fields that differ, sorted.
+    pub changed: Vec<String>,
+}
+
+/// Prepare a voice registration change.
+///
+/// The state is normalized and validated before a command is built; the data
+/// state is carried over because the console command only touches voice.
+pub fn voice_change(
+    before: &ServiceState,
+    voice: &str,
+    serial: &str,
+) -> Result<VoiceChange, String> {
+    let normalized = normalize(voice);
+    validate(&normalized)?;
+    let after = ServiceState {
+        voice: normalized.clone(),
+        data: before.data.clone(),
+    };
+    Ok(VoiceChange {
+        command: command(serial, &normalized),
+        callback: callback(&after),
+        changed: changed(before, &after),
+        before: before.clone(),
+        after,
+    })
+}
+
 /// One-line UI summary: `voice in-service, data out-of-service`.
 pub fn summary(state: &ServiceState) -> String {
     format!("voice {}, data {}", state.voice, state.data)
@@ -207,5 +244,31 @@ mod tests {
         assert_eq!(parsed, state("out-of-service", "out-of-service"));
         assert_eq!(summary(&parsed), "voice out-of-service, data out-of-service");
         assert!(changed(&parsed, &parsed.clone()).is_empty());
+    }
+
+    #[test]
+    fn voice_change_prepares_command_and_callback() {
+        let before = state("out-of-service", "in-service");
+        let change = voice_change(&before, "in service", "emulator-5554").unwrap();
+        assert_eq!(change.before, before);
+        assert_eq!(change.after, state("in-service", "in-service"));
+        assert_eq!(
+            change.command,
+            "adb -s emulator-5554 emu radio voice in-service"
+        );
+        assert_eq!(
+            change.callback,
+            "onServiceStateChanged(voice=in-service, data=in-service)"
+        );
+        assert_eq!(change.changed, vec!["voice"]);
+    }
+
+    #[test]
+    fn voice_change_rejects_unknown_and_reports_no_change() {
+        let before = state("in-service", "in-service");
+        assert!(voice_change(&before, "half", "serial").is_err());
+        let same = voice_change(&before, "in-service", "serial").unwrap();
+        assert!(same.changed.is_empty());
+        assert_eq!(same.after, before);
     }
 }

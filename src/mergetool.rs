@@ -116,6 +116,35 @@ pub fn build_command(
     parts.join(" ")
 }
 
+/// Arguments for a shell-free spawn: `build_command` without the quotes.
+///
+/// A direct `Command` gets each argument literally, so the quotes that keep a
+/// shell from splitting `"$MERGED"` must be removed here.
+pub fn command_args(
+    tool: &ToolConfig,
+    base: &str,
+    local: &str,
+    remote: &str,
+    merged: &str,
+) -> Vec<String> {
+    tool.args
+        .iter()
+        .map(|arg| unquote(&substitute(arg, base, local, remote, merged)))
+        .collect()
+}
+
+/// Strip one pair of matching surrounding quotes.
+fn unquote(arg: &str) -> String {
+    let arg = arg.trim();
+    let mut chars = arg.chars();
+    if let (Some(first), Some(last)) = (chars.next(), arg.chars().last()) {
+        if (first == '"' || first == '\'') && first == last && arg.len() >= 2 {
+            return arg[1..arg.len() - 1].to_string();
+        }
+    }
+    arg.to_string()
+}
+
 /// Replace tool variables in one argument.
 ///
 /// Substitution is single pass rather than four chained `replace` calls, so a
@@ -175,6 +204,64 @@ pub fn summary(tool: &ToolConfig, consumed: bool) -> String {
         "markers remain"
     };
     format!("{}: {state}", tool.command)
+}
+
+/// One conflict being resolved with the external tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolution {
+    pub tool: ToolConfig,
+    /// Paths handed to the tool.
+    pub base: String,
+    pub local: String,
+    pub remote: String,
+    pub merged: String,
+}
+
+impl Resolution {
+    pub fn new(
+        tool: ToolConfig,
+        base: &str,
+        local: &str,
+        remote: &str,
+        merged: &str,
+    ) -> Resolution {
+        Resolution {
+            tool,
+            base: base.to_string(),
+            local: local.to_string(),
+            remote: remote.to_string(),
+            merged: merged.to_string(),
+        }
+    }
+
+    /// Shell command line (quotes kept), for display.
+    pub fn command(&self) -> String {
+        build_command(
+            &self.tool,
+            &self.base,
+            &self.local,
+            &self.remote,
+            &self.merged,
+        )
+    }
+
+    /// Argument vector for a direct spawn (quotes removed).
+    pub fn args(&self) -> Vec<String> {
+        command_args(
+            &self.tool,
+            &self.base,
+            &self.local,
+            &self.remote,
+            &self.merged,
+        )
+    }
+
+    /// Read the tool's output file and accept it only when no markers remain.
+    pub fn read(&self) -> Result<String, String> {
+        let text = std::fs::read_to_string(&self.merged)
+            .map_err(|e| format!("could not read {}: {e}", self.merged))?;
+        consume(&text)
+    }
 }
 
 #[cfg(test)]
@@ -281,5 +368,93 @@ mod tests {
         assert_eq!(consume(""), Ok(String::new()));
         assert_eq!(build_command(&tool, "", "", "", ""), "meld");
         assert_eq!(summary(&tool, true), "meld: resolved");
+    }
+
+    #[test]
+    fn args_strip_quotes_for_a_direct_spawn() {
+        let tool = parse_config(
+            "mergetool.kdiff3.cmd = kdiff3 \"$BASE\" \"$LOCAL\" \"$REMOTE\" -o \"$MERGED\"",
+        );
+        assert_eq!(
+            command_args(&tool, "/tmp/base", "/tmp/local", "/tmp/remote", "/tmp/merged"),
+            vec!["/tmp/base", "/tmp/local", "/tmp/remote", "-o", "/tmp/merged"]
+        );
+    }
+
+    #[test]
+    fn args_keep_a_quoted_phrase_together() {
+        let tool = config("meld", &["--label", "\"mine is $LOCAL\"", "\"$MERGED\""]);
+        assert_eq!(
+            command_args(&tool, "b", "/tmp/local", "r", "/tmp/merged"),
+            vec!["--label", "mine is /tmp/local", "/tmp/merged"]
+        );
+    }
+
+    #[test]
+    fn args_keep_unknown_variables() {
+        let tool = config("tool", &["$UNKNOWN", "'$BASE'"]);
+        assert_eq!(
+            command_args(&tool, "/tmp/base", "l", "r", "m"),
+            vec!["$UNKNOWN", "/tmp/base"]
+        );
+    }
+
+    #[test]
+    fn resolution_exposes_command_and_args() {
+        let tool = config("meld", &["\"$LOCAL\"", "\"$MERGED\""]);
+        let resolution = Resolution::new(tool, "b", "/tmp/local", "r", "/tmp/merged");
+        assert_eq!(resolution.command(), "meld \"/tmp/local\" \"/tmp/merged\"");
+        assert_eq!(resolution.args(), vec!["/tmp/local", "/tmp/merged"]);
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir()
+            .join(format!("rstudio-mergetool-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn resolution_read_accepts_a_clean_file() {
+        let dir = scratch("read");
+        let merged = dir.join("merged.txt");
+        std::fs::write(&merged, "resolved\n").unwrap();
+        let resolution = Resolution::new(
+            config("meld", &[]),
+            "b",
+            "l",
+            "r",
+            &merged.display().to_string(),
+        );
+        assert_eq!(resolution.read(), Ok("resolved\n".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolution_read_rejects_markers() {
+        let dir = scratch("markers");
+        let merged = dir.join("merged.txt");
+        std::fs::write(
+            &merged,
+            "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature\n",
+        )
+        .unwrap();
+        let resolution = Resolution::new(
+            config("meld", &[]),
+            "b",
+            "l",
+            "r",
+            &merged.display().to_string(),
+        );
+        assert!(resolution.read().unwrap_err().contains("conflict markers"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolution_read_missing_file_is_err() {
+        let resolution =
+            Resolution::new(config("meld", &[]), "b", "l", "r", "does-not-exist-mergetool.txt");
+        assert!(resolution.read().is_err());
     }
 }
