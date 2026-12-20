@@ -73,6 +73,52 @@ pub fn plan(proxy: &Proxy, serial: &str) -> Vec<String> {
     ]
 }
 
+/// A proxy install that must be restored afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub serial: String,
+    pub proxy: Proxy,
+    /// False once the restore command has been handed out.
+    pub installed: bool,
+}
+
+impl Session {
+    /// Start a session for a valid proxy.
+    pub fn start(serial: &str, proxy: &Proxy) -> Result<Self, String> {
+        if !is_valid(proxy) {
+            return Err(format!("invalid proxy {}:{}", proxy.host, proxy.port));
+        }
+        Ok(Self {
+            serial: serial.to_string(),
+            proxy: proxy.clone(),
+            installed: true,
+        })
+    }
+
+    /// Command that installs the proxy.
+    pub fn set_command(&self) -> String {
+        set_command(&self.serial, &self.proxy)
+    }
+
+    /// Command that restores direct networking, exactly once.
+    ///
+    /// The second call returns `None`: restoring twice would only repeat a
+    /// harmless setting, and a caller cleaning up in several places should
+    /// not.
+    pub fn restore(&mut self) -> Option<String> {
+        if !self.installed {
+            return None;
+        }
+        self.installed = false;
+        Some(restore_command(&self.serial))
+    }
+
+    /// `summary` of the installed proxy.
+    pub fn summary(&self) -> String {
+        summary(Some(&self.proxy))
+    }
+}
+
 /// One-line state for logs and status bars.
 pub fn summary(proxy: Option<&Proxy>) -> String {
     match proxy {
@@ -177,5 +223,27 @@ mod tests {
             "proxy 127.0.0.1:8080"
         );
         assert_eq!(summary(None), "direct networking");
+    }
+
+    #[test]
+    fn session_installs_and_restores_once() {
+        let mut session = Session::start("emulator-5554", &proxy("127.0.0.1", 8080)).unwrap();
+        assert_eq!(
+            session.set_command(),
+            "adb -s emulator-5554 shell settings put global http_proxy 127.0.0.1:8080"
+        );
+        assert_eq!(session.summary(), "proxy 127.0.0.1:8080");
+        assert_eq!(
+            session.restore(),
+            Some("adb -s emulator-5554 shell settings put global http_proxy :0".to_string())
+        );
+        assert!(!session.installed);
+        assert_eq!(session.restore(), None);
+    }
+
+    #[test]
+    fn session_refuses_an_invalid_proxy() {
+        assert!(Session::start("serial", &proxy("", 8080)).is_err());
+        assert!(Session::start("serial", &proxy("host", 0)).is_err());
     }
 }

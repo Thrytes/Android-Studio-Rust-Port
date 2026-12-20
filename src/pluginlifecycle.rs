@@ -173,6 +173,26 @@ pub fn discover(listing: &[String], host_api: u32) -> Vec<String> {
     ids
 }
 
+/// Serialize plugins back to the manifest form accepted by [`parse`].
+///
+/// The explicit enabled/disabled flag keeps the state visible to a human
+/// reading the settings file.
+pub fn to_text(plugins: &[Plugin]) -> String {
+    plugins
+        .iter()
+        .map(|plugin| {
+            format!(
+                "{} {} api={}{}",
+                plugin.id,
+                plugin.version,
+                plugin.api,
+                if plugin.enabled { " enabled" } else { " disabled" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// One-line state of the installed set, e.g. `3 plugin(s), 2 enabled`.
 pub fn summary(plugins: &[Plugin]) -> String {
     let enabled = plugins.iter().filter(|plugin| plugin.enabled).count();
@@ -308,6 +328,16 @@ com.app.default 0.1.0 api=3
             "broken line".to_string(),
         ];
         assert_eq!(discover(&listing, 300), vec!["com.app.new".to_string()]);
+    }
+
+    #[test]
+    fn text_round_trips_through_parse() {
+        let plugins = vec![
+            plugin("com.app.plugin", "1.2.0", 305, true),
+            plugin("com.app.other", "2.0.1", 301, false),
+        ];
+        assert_eq!(parse(&to_text(&plugins)), plugins);
+        assert_eq!(to_text(&[]), "");
     }
 
     #[test]

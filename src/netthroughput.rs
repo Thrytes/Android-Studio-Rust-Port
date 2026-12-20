@@ -152,6 +152,53 @@ pub fn profiles() -> Vec<(String, Bandwidth)> {
     ]
 }
 
+/// Measured effect of a bandwidth profile on one payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transfer {
+    pub bandwidth: Bandwidth,
+    pub bytes: u64,
+    /// Seconds at the baseline rate.
+    pub before_seconds: f64,
+    /// Seconds at the throttled rate.
+    pub after_seconds: f64,
+    /// Observed seconds after the profile, when measured.
+    pub measured_seconds: Option<f64>,
+    /// Effective rate of the measured transfer.
+    pub measured_kbps: Option<f64>,
+    /// True when the expected transfer time got larger.
+    pub slower: bool,
+    /// One-line description.
+    pub summary: String,
+}
+
+/// Compare a payload transfer before and after applying `bandwidth`.
+///
+/// `before_kbps` is the unthrottled downstream rate; `measured_seconds` is
+/// the observed time after the profile (optional). The verdict only claims
+/// "slower" when the expected time actually got larger.
+pub fn transfer(
+    bandwidth: &Bandwidth,
+    bytes: u64,
+    before_kbps: u32,
+    measured_seconds: Option<f64>,
+) -> Transfer {
+    let before_seconds = transfer_seconds(bytes, before_kbps);
+    let after_seconds = transfer_seconds(bytes, bandwidth.down_kbps);
+    Transfer {
+        bandwidth: *bandwidth,
+        bytes,
+        before_seconds,
+        after_seconds,
+        measured_seconds,
+        measured_kbps: measured_seconds.map(|seconds| payload_rate(bytes, seconds)),
+        slower: after_seconds > before_seconds,
+        summary: format!(
+            "{bytes} B: {before_seconds:.2} s -> {after_seconds:.2} s ({})",
+            summary(bandwidth)
+        ),
+    }
+}
+
 /// One-line description for logs and labels.
 pub fn summary(bandwidth: &Bandwidth) -> String {
     format!(
@@ -328,5 +375,35 @@ mod tests {
     fn empty_text_is_invalid() {
         assert_eq!(parse(""), None);
         assert_eq!(parse("   "), None);
+    }
+
+    #[test]
+    fn transfer_shows_the_throttled_time() {
+        let gprs = Bandwidth {
+            down_kbps: 80,
+            up_kbps: 40,
+        };
+        let throttled = transfer(&gprs, 1_000_000, 100_000, Some(100.0));
+        // 8 Mbit at 80 kbps is 100 s; the baseline is 0.08 s.
+        assert_eq!(throttled.after_seconds, 100.0);
+        assert_eq!(throttled.before_seconds, 0.08);
+        assert!(throttled.slower);
+        assert_eq!(throttled.measured_kbps, Some(80.0));
+        assert!(throttled.summary.contains("down 80 kbps, up 40 kbps"));
+
+        // The same rate is not slower, and no measurement means no rate.
+        let full = Bandwidth {
+            down_kbps: 100_000,
+            up_kbps: 100_000,
+        };
+        let same = transfer(&full, 1_000_000, 100_000, None);
+        assert!(!same.slower);
+        assert_eq!(same.measured_kbps, None);
+        // A zero rate is reported as 0 s by transfer_seconds, never slower.
+        let zero = Bandwidth {
+            down_kbps: 0,
+            up_kbps: 0,
+        };
+        assert!(!transfer(&zero, 1000, 100_000, None).slower);
     }
 }

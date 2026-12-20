@@ -88,21 +88,73 @@ fn unquote(value: &str) -> &str {
 
 /// Arguments for `git commit`, signing with the configured provider.
 ///
-/// `-S` without a key lets git pick the key from `user.signingkey` (or the
-/// agent default), so the provider changes how git signs but not the command
-/// line. The config is still accepted so callers pass one resolved value.
-pub fn args(_config: &SigningConfig, message: &str) -> Vec<String> {
-    vec![
-        String::from("commit"),
-        String::from("-S"),
-        String::from("-m"),
-        message.to_string(),
-    ]
+/// With a configured key the key is attached to `-S` (`-S<key>`), so the
+/// commit is signed by exactly the key the dialog showed; without one, plain
+/// `-S` lets git pick from `user.signingkey` or the agent default.
+pub fn args(config: &SigningConfig, message: &str) -> Vec<String> {
+    let mut args = vec![String::from("commit")];
+    match config.key.as_deref().map(str::trim) {
+        Some(key) if !key.is_empty() => args.push(format!("-S{key}")),
+        _ => args.push(String::from("-S")),
+    }
+    args.push(String::from("-m"));
+    args.push(message.to_string());
+    args
 }
 
 /// The independent check: `git verify-commit <commit>`.
 pub fn verify_command(commit: &str) -> String {
     format!("git verify-commit {}", commit.trim())
+}
+
+/// New commit hash from `git commit` output: `[main abc1234] subject`.
+pub fn commit_hash(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix('[') else {
+            continue;
+        };
+        let Some(close) = rest.find(']') else {
+            continue;
+        };
+        // The branch (if any) comes first; the hash is the last token and is
+        // all hex, which keeps `[main]` from being read as a hash.
+        let hash = rest[..close].split_whitespace().last().unwrap_or("");
+        if hash.len() >= 4 && hash.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return Some(hash.to_string());
+        }
+    }
+    None
+}
+
+/// A created commit plus the independent verification of its signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signed {
+    pub commit: String,
+    pub check: &'static str,
+}
+
+impl Signed {
+    /// True only when `git verify-commit` reported a good signature.
+    pub fn is_verified(&self) -> bool {
+        self.check == "good signature"
+    }
+
+    /// One-line result for the commit dialog.
+    pub fn summary(&self) -> String {
+        format!("{} - {}", self.commit, self.check)
+    }
+}
+
+/// Combine `git commit` output and `git verify-commit` output.
+///
+/// `None` when the commit line cannot be read, because there is then no
+/// commit to verify.
+pub fn signed(commit_output: &str, verify_output: &str) -> Option<Signed> {
+    Some(Signed {
+        commit: commit_hash(commit_output)?,
+        check: check_output(verify_output),
+    })
 }
 
 /// Classify `git verify-commit` output.
@@ -179,8 +231,63 @@ mod tests {
     fn args_sign_the_message() {
         assert_eq!(
             args(&config("gpg", Some("ABC123")), "fix bug"),
+            vec!["commit", "-SABC123", "-m", "fix bug"]
+        );
+    }
+
+    #[test]
+    fn args_without_a_key_keep_plain_dash_s() {
+        assert_eq!(
+            args(&config("gpg", None), "fix bug"),
             vec!["commit", "-S", "-m", "fix bug"]
         );
+        assert_eq!(
+            args(&config("ssh", Some("  ")), "x"),
+            vec!["commit", "-S", "-m", "x"]
+        );
+    }
+
+    #[test]
+    fn commit_hash_reads_the_bracket_line() {
+        let output = "[main abc1234] fix bug\n 1 file changed, 1 insertion(+)\n";
+        assert_eq!(commit_hash(output).as_deref(), Some("abc1234"));
+        // A detached HEAD line has no branch name.
+        assert_eq!(commit_hash("[abc1234] x").as_deref(), Some("abc1234"));
+    }
+
+    #[test]
+    fn commit_hash_none_without_a_bracket_line() {
+        assert_eq!(commit_hash(""), None);
+        assert_eq!(commit_hash("nothing to commit, working tree clean\n"), None);
+        assert_eq!(commit_hash("[main] no hash\n"), None);
+    }
+
+    #[test]
+    fn signed_combines_commit_and_check() {
+        let result = signed(
+            "[main abc1234] fix bug\n",
+            "gpg: Good signature from \"A <a@b>\"\n",
+        )
+        .unwrap();
+        assert_eq!(result.commit, "abc1234");
+        assert_eq!(result.check, "good signature");
+        assert!(result.is_verified());
+        assert_eq!(result.summary(), "abc1234 - good signature");
+    }
+
+    #[test]
+    fn signed_needs_a_commit_line() {
+        assert_eq!(signed("nothing to commit\n", "Good signature"), None);
+    }
+
+    #[test]
+    fn unsigned_or_bad_commits_are_not_verified() {
+        let unknown = signed("[main abc1234] x\n", "fatal: not a git repository").unwrap();
+        assert!(!unknown.is_verified());
+        assert_eq!(unknown.check, "unknown");
+        let bad = signed("[main abc1234] x\n", "gpg: BAD signature from \"A\"").unwrap();
+        assert!(!bad.is_verified());
+        assert_eq!(bad.check, "bad signature");
     }
 
     #[test]

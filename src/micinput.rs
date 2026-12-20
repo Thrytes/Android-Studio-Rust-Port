@@ -93,6 +93,49 @@ pub fn parse_command_output(text: &str) -> Option<bool> {
     }
 }
 
+/// Result of enabling the host microphone and watching the meter.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Check {
+    /// Console said `OK` (true), `KO` (false) or nothing (None).
+    pub acknowledged: Option<bool>,
+    pub before: Meter,
+    pub after: Meter,
+    /// True only when the console accepted it and the RMS rose.
+    pub passed: bool,
+    /// One-line description.
+    pub summary: String,
+}
+
+/// Build the check from the console line and two meter windows.
+///
+/// A meter that moved without an acknowledgement is not a pass: the command
+/// may not have been applied to the AVD the samples came from.
+pub fn check(console: &str, before: &Meter, after: &Meter) -> Check {
+    let acknowledged = parse_command_output(console);
+    let passed = acknowledged == Some(true) && responds(before, after);
+    let note = match acknowledged {
+        Some(true) => "",
+        Some(false) => " (console rejected it)",
+        None => " (no console acknowledgement)",
+    };
+    Check {
+        acknowledged,
+        passed,
+        summary: format!(
+            "{}: {} -> {}{note}",
+            if passed {
+                "microphone input verified"
+            } else {
+                "microphone input not verified"
+            },
+            summary(before),
+            summary(after)
+        ),
+        before: *before,
+        after: *after,
+    }
+}
+
 /// One-line meter readout for a status label or test assertion.
 pub fn summary(meter: &Meter) -> String {
     format!("rms {:.3}, peak {:.3}", meter.rms, meter.peak)
@@ -211,5 +254,36 @@ mod tests {
             peak: 0.8,
         };
         assert_eq!(summary(&meter), "rms 0.250, peak 0.800");
+    }
+
+    #[test]
+    fn check_passes_only_with_acknowledgement_and_a_louder_meter() {
+        let quiet = Meter {
+            rms: 0.1,
+            peak: 0.2,
+        };
+        let loud = Meter {
+            rms: 0.4,
+            peak: 0.7,
+        };
+        let ok = check("OK", &quiet, &loud);
+        assert!(ok.passed);
+        assert_eq!(ok.acknowledged, Some(true));
+        assert!(ok.summary.starts_with("microphone input verified"));
+
+        // A moving meter without acknowledgement is not proof.
+        let unacked = check("", &quiet, &loud);
+        assert!(!unacked.passed);
+        assert_eq!(unacked.acknowledged, None);
+        assert!(unacked.summary.contains("no console acknowledgement"));
+
+        // A rejected command is never a pass, even if the meter moved.
+        let rejected = check("KO", &quiet, &loud);
+        assert!(!rejected.passed);
+        assert!(rejected.summary.contains("console rejected"));
+
+        // No rise in RMS is not a response.
+        let flat = check("OK", &loud, &loud);
+        assert!(!flat.passed);
     }
 }

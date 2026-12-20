@@ -24,26 +24,31 @@ pub fn command(serial: &str, near: bool) -> String {
     format!("adb -s {serial} emu sensor set proximity {distance}")
 }
 
-/// Read the first `proximity=<number>` value from `text`.
+/// Read every `proximity=<number>` value from `text`, in order.
 ///
 /// Log lines carry other fields around the reading, so the scan looks for the
-/// prefix anywhere. A malformed reading is skipped and the scan continues;
-/// only text with no valid reading at all yields `None`.
-pub fn parse(text: &str) -> Option<f32> {
+/// prefix anywhere. Malformed readings are skipped instead of ending the scan.
+pub fn parse_all(text: &str) -> Vec<f32> {
+    let mut values = Vec::new();
     let mut rest = text;
 
     while let Some(start) = rest.find("proximity=") {
         let after = &rest[start + "proximity=".len()..];
         let end = number_end(after);
         if let Ok(value) = after[..end].parse() {
-            return Some(value);
+            values.push(value);
         }
         // Consume the prefix and the candidate token even on a parse failure:
         // the next iteration must make progress through the text.
         rest = &after[end..];
     }
 
-    None
+    values
+}
+
+/// Read the first `proximity=<number>` value from `text`.
+pub fn parse(text: &str) -> Option<f32> {
+    parse_all(text).into_iter().next()
 }
 
 /// Byte offset just past the leading number-like part of `text`.
@@ -78,6 +83,39 @@ pub fn listener_sequence(values: &[f32]) -> Vec<&'static str> {
     }
 
     events
+}
+
+/// A near/far exercise prepared for the emulator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exercise {
+    /// Commands in order: near, then far.
+    pub commands: Vec<String>,
+    /// Listener events the reported values should produce.
+    pub expected: Vec<&'static str>,
+    /// `summary` of the values.
+    pub summary: String,
+}
+
+/// Prepare the near-then-far sequence and the events a listener should see.
+///
+/// `reported` is the sensor log text after both commands; an empty list means
+/// the nominal readings (0 cm near, 5 cm far).
+pub fn exercise(serial: &str, reported: &[f32]) -> Exercise {
+    let values: Vec<f32> = if reported.is_empty() {
+        vec![0.0, 5.0]
+    } else {
+        reported.to_vec()
+    };
+    Exercise {
+        commands: vec![command(serial, true), command(serial, false)],
+        expected: listener_sequence(&values),
+        summary: summary(&values),
+    }
+}
+
+/// Whether the listener saw exactly the events the exercise expects.
+pub fn observed_matches(exercise: &Exercise, observed: &[f32]) -> bool {
+    listener_sequence(observed) == exercise.expected
 }
 
 /// One-line overview such as `3 value(s): near, far, near`.
@@ -125,6 +163,12 @@ mod tests {
     fn parse_reads_the_distance() {
         assert_eq!(parse("proximity=5.0"), Some(5.0));
         assert_eq!(parse("I/Sensor: proximity=0.0 near=true"), Some(0.0));
+        // Every reading in order, for the listener sequence.
+        assert_eq!(
+            parse_all("proximity=5.0 then proximity=0.0 and proximity=5.0"),
+            vec![5.0, 0.0, 5.0]
+        );
+        assert!(parse_all("").is_empty());
     }
 
     #[test]
@@ -175,5 +219,29 @@ mod tests {
         assert_eq!(parse(""), None);
         assert!(listener_sequence(&[]).is_empty());
         assert_eq!(summary(&[]), "0 value(s)");
+    }
+
+    #[test]
+    fn exercise_sets_near_then_far_and_expects_both_events() {
+        let exercise = exercise("emulator-5554", &[]);
+        assert_eq!(
+            exercise.commands,
+            vec![
+                "adb -s emulator-5554 emu sensor set proximity 0.0",
+                "adb -s emulator-5554 emu sensor set proximity 5.0",
+            ]
+        );
+        assert_eq!(exercise.expected, vec!["near", "far"]);
+        assert_eq!(exercise.summary, "2 value(s): near, far");
+        assert!(observed_matches(&exercise, &[0.0, 0.0, 5.0, 5.0]));
+        // A listener that never saw near does not match.
+        assert!(!observed_matches(&exercise, &[5.0, 5.0]));
+    }
+
+    #[test]
+    fn exercise_uses_the_reported_readings_when_given() {
+        let exercise = exercise("serial", &[5.0, 0.0, 5.0]);
+        assert_eq!(exercise.expected, vec!["far", "near", "far"]);
+        assert_eq!(exercise.summary, "3 value(s): far, near, far");
     }
 }

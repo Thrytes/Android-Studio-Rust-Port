@@ -94,6 +94,37 @@ pub fn validate(lux: f32) -> Result<(), String> {
     }
 }
 
+/// Two light levels set in sequence, with what a sensor app should show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pair {
+    pub first: f32,
+    pub second: f32,
+    /// Commands that set each value, in order.
+    pub commands: Vec<String>,
+    /// `observe` of both values.
+    pub observed: Vec<(f32, String)>,
+    /// True when the second reading differs by more than half a lux.
+    pub changed: bool,
+    pub summary: String,
+}
+
+/// Prepare two lux readings for the emulator.
+///
+/// Both values are validated first, so an out-of-range value never becomes a
+/// command. The pair is the acceptance sequence: set, observe, set, observe.
+pub fn pair(serial: &str, first: f32, second: f32) -> Result<Pair, String> {
+    validate(first)?;
+    validate(second)?;
+    Ok(Pair {
+        first,
+        second,
+        commands: vec![command(serial, first), command(serial, second)],
+        observed: observe(&[first, second]),
+        changed: changed(first, second),
+        summary: summary(&[first, second]),
+    })
+}
+
 /// One-line overview such as `2 value(s): 10 dark, 400 indoor`.
 pub fn summary(values: &[f32]) -> String {
     if values.is_empty() {
@@ -197,5 +228,28 @@ mod tests {
         assert!(parse("").is_empty());
         assert!(observe(&[]).is_empty());
         assert_eq!(summary(&[]), "0 value(s)");
+        assert!(pair("serial", -1.0, 10.0).is_err());
+    }
+
+    #[test]
+    fn pair_prepares_both_readings_in_order() {
+        let prepared = pair("emulator-5554", 10.0, 400.0).unwrap();
+        assert_eq!(
+            prepared.commands,
+            vec![
+                "adb -s emulator-5554 emu sensor set light 10",
+                "adb -s emulator-5554 emu sensor set light 400",
+            ]
+        );
+        assert_eq!(
+            prepared.observed,
+            vec![(10.0, "indoor".to_string()), (400.0, "indoor".to_string())]
+        );
+        assert!(prepared.changed);
+        assert_eq!(prepared.summary, "2 value(s): 10 indoor, 400 indoor");
+
+        // Half a lux is not a change; a value above the sensor maximum is refused.
+        assert!(!pair("serial", 100.0, 100.4).unwrap().changed);
+        assert!(pair("serial", 10.0, 120_001.0).is_err());
     }
 }

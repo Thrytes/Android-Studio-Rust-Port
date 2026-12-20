@@ -69,6 +69,38 @@ pub fn increased(before: f64, after: f64) -> bool {
     after > before
 }
 
+/// One latency check: the profile, the measured round-trip and the verdict.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Check {
+    pub profile: Profile,
+    /// Baseline round-trip before the profile.
+    pub baseline_ms: f64,
+    /// Measured round-trip after the profile.
+    pub measured_ms: f64,
+    /// `measure(baseline, profile.rtt)` - the expected value.
+    pub expected_ms: f64,
+    /// Whether the measured value actually increased.
+    pub increased: bool,
+    /// `summary` of baseline and measured.
+    pub summary: String,
+}
+
+/// Evaluate a measurement against a profile.
+///
+/// A measurement that did not increase fails even when the profile is
+/// non-zero: the check is about the observed round-trip, not the requested
+/// delay.
+pub fn check(profile: &Profile, baseline_ms: f64, measured_ms: f64) -> Check {
+    Check {
+        profile: profile.clone(),
+        baseline_ms,
+        measured_ms,
+        expected_ms: measure(baseline_ms, profile.rtt_ms),
+        increased: increased(baseline_ms, measured_ms),
+        summary: summary(baseline_ms, measured_ms),
+    }
+}
+
 /// One-line UI summary: `12.50 ms -> 212.50 ms (+200.00 ms)`.
 ///
 /// The delta is signed so a faster measurement renders as `(-.. ms)`
@@ -156,5 +188,26 @@ mod tests {
             summary(212.5, 12.5),
             "212.50 ms -> 12.50 ms (-200.00 ms)"
         );
+    }
+
+    #[test]
+    fn check_compares_measurement_with_the_profile() {
+        let lte = Profile {
+            name: "lte".to_string(),
+            rtt_ms: 80,
+        };
+        let observed = check(&lte, 12.5, 100.0);
+        assert_eq!(observed.expected_ms, 92.5);
+        assert!(observed.increased);
+        assert_eq!(observed.summary, "12.50 ms -> 100.00 ms (+87.50 ms)");
+
+        // No observed increase is not a pass, even for a non-zero profile.
+        assert!(!check(&lte, 100.0, 100.0).increased);
+        assert!(!check(&lte, 100.0, 20.0).increased);
+        let none = Profile {
+            name: "none".to_string(),
+            rtt_ms: 0,
+        };
+        assert!(!check(&none, 50.0, 50.0).increased);
     }
 }

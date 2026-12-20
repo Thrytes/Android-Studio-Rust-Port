@@ -85,6 +85,48 @@ fn state_name(raw: &str) -> &'static str {
     }
 }
 
+/// Where a state sits in the call lifecycle, accepting both vocabularies.
+///
+/// The telephony dump says `RINGING`/`OFFHOOK`/`IDLE`, while [`parse`] shows
+/// `ringing`/`active`/`idle`; a transition check must not depend on which one a
+/// caller has.
+fn state_rank(state: &str) -> Option<usize> {
+    let lower = state.to_ascii_lowercase();
+    match lower.as_str() {
+        "ringing" => Some(0),
+        "offhook" | "active" => Some(1),
+        "idle" => Some(2),
+        _ => None,
+    }
+}
+
+/// What happened to the call between two dumps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Transition {
+    /// The state moved to the next one in the lifecycle.
+    Expected { from: String, to: String },
+    /// The state did not change.
+    Unchanged(String),
+    /// The state skipped a step or went backwards.
+    Unexpected { from: String, to: String },
+}
+
+/// Compare the call state before and after one console action.
+///
+/// A successful simulation step moves exactly one step forward
+/// (`ringing -> active -> idle`); staying put or jumping elsewhere is not.
+pub fn transition(before: &Call, after: &Call) -> Transition {
+    let from = before.state.clone();
+    let to = after.state.clone();
+    if from == to {
+        return Transition::Unchanged(from);
+    }
+    match (state_rank(&from), state_rank(&to)) {
+        (Some(a), Some(b)) if b == a + 1 => Transition::Expected { from, to },
+        _ => Transition::Unexpected { from, to },
+    }
+}
+
 /// One-line description of a call, for example `12345: ringing`.
 pub fn summary(call: &Call) -> String {
     format!("{}: {}", call.number, call.state)
@@ -170,6 +212,68 @@ mod tests {
             Call {
                 number: String::new(),
                 state: "idle".to_string(),
+            }
+        );
+    }
+
+    fn call(state: &str) -> Call {
+        Call {
+            number: "12345".to_string(),
+            state: state.to_string(),
+        }
+    }
+
+    #[test]
+    fn transition_accepts_one_step_forward() {
+        assert_eq!(
+            transition(&call("ringing"), &call("active")),
+            Transition::Expected {
+                from: "ringing".to_string(),
+                to: "active".to_string()
+            }
+        );
+        assert_eq!(
+            transition(&call("active"), &call("idle")),
+            Transition::Expected {
+                from: "active".to_string(),
+                to: "idle".to_string()
+            }
+        );
+        // The dump vocabulary works too.
+        assert_eq!(
+            transition(&call("RINGING"), &call("OFFHOOK")),
+            Transition::Expected {
+                from: "RINGING".to_string(),
+                to: "OFFHOOK".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn transition_flags_unchanged_and_skipped_states() {
+        assert_eq!(
+            transition(&call("ringing"), &call("ringing")),
+            Transition::Unchanged("ringing".to_string())
+        );
+        assert_eq!(
+            transition(&call("ringing"), &call("idle")),
+            Transition::Unexpected {
+                from: "ringing".to_string(),
+                to: "idle".to_string()
+            }
+        );
+        assert_eq!(
+            transition(&call("idle"), &call("ringing")),
+            Transition::Unexpected {
+                from: "idle".to_string(),
+                to: "ringing".to_string()
+            }
+        );
+        assert_eq!(
+            transition(&call("bogus"), &call("ringing")),
+            Transition::Unexpected {
+                from: "bogus".to_string(),
+                to: "ringing".to_string()
             }
         );
     }

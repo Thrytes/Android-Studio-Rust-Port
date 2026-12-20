@@ -19,6 +19,7 @@ pub struct Commit {
 /// Prefixes of the gpg lines git prints under a signed commit.
 const GOOD_SIGNATURE: &str = "gpg: Good signature from ";
 const UNCHECKED_SIGNATURE: &str = "gpg: Can't check signature";
+const BAD_SIGNATURE: &str = "gpg: BAD signature from ";
 
 /// Parse `git log --show-signature` text into commits sorted by hash.
 ///
@@ -56,6 +57,11 @@ pub fn parse(text: &str) -> Vec<Commit> {
         } else if gpg.starts_with(UNCHECKED_SIGNATURE) {
             // Why: a signature exists, but gpg has no public key to name the
             // signer, so signer stays None and classify calls it unknown.
+            commit.signature = Some(gpg.to_string());
+        } else if gpg.starts_with(BAD_SIGNATURE) {
+            // Why: a corrupt signature is still a signature. Leaving it out
+            // would classify the commit as unsigned and hide a security
+            // problem; with the line kept it is an untrusted signer.
             commit.signature = Some(gpg.to_string());
         }
     }
@@ -114,6 +120,65 @@ pub fn summary(commits: &[Commit], trusted: &[String]) -> String {
         unknown,
         unsigned
     )
+}
+
+/// Signer identities from an `allowed_signers` file, sorted and unique.
+///
+/// Each line starts with one or more comma-separated principals, then
+/// optional key options and the key itself; comments and blank lines are
+/// skipped. A principal may be a bare mail or a `Name <mail>` pair.
+pub fn trusted_signers(text: &str) -> Vec<String> {
+    const KEY_TYPES: [&str; 5] = ["ssh-", "ecdsa-", "sk-", "pgp:", "rsa-"];
+    let mut signers: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // Everything before the key type is principals plus options.
+        let cut = KEY_TYPES
+            .iter()
+            .filter_map(|kind| line.find(kind))
+            .min()
+            .unwrap_or(line.len());
+        for part in line[..cut].split(',') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            let principal = match (part.find('<'), part.find('>')) {
+                (Some(open), Some(close)) if close > open => part[..=close].to_string(),
+                _ => part.split_whitespace().next().unwrap_or("").to_string(),
+            };
+            if !principal.is_empty() {
+                signers.push(principal);
+            }
+        }
+    }
+    signers.sort();
+    signers.dedup();
+    signers
+}
+
+/// One `(hash, class)` pair per commit, in hash order.
+pub fn report(commits: &[Commit], trusted: &[String]) -> Vec<(String, &'static str)> {
+    commits
+        .iter()
+        .map(|commit| (commit.hash.clone(), classify(commit, trusted)))
+        .collect()
+}
+
+/// Signed commits whose signer is not trusted, in hash order.
+pub fn untrusted<'a>(commits: &'a [Commit], trusted: &[String]) -> Vec<&'a Commit> {
+    commits
+        .iter()
+        .filter(|commit| has_signature(commit) && classify(commit, trusted) != "trusted")
+        .collect()
+}
+
+/// Command that prints recent commits with their signature status.
+pub fn log_command(limit: usize) -> String {
+    format!("git log --show-signature -n {limit}")
 }
 
 #[cfg(test)]
@@ -222,5 +287,69 @@ gpg: Can't check signature: No public key\n";
             summary(&[], &[]),
             "0 commit(s): 0 trusted, 0 unknown signer, 0 unsigned"
         );
+    }
+
+    #[test]
+    fn bad_signature_is_signed_not_unsigned() {
+        let commits = parse(
+            "commit eee555\ngpg: Signature made Mon\n\ngpg: BAD signature from \"Mallory <m@x>\"\n",
+        );
+        assert_eq!(commits.len(), 1);
+        assert!(has_signature(&commits[0]));
+        assert_eq!(commits[0].signer, None);
+        assert_eq!(
+            classify(&commits[0], &trusted(&["Alice <a@x>"])),
+            "unknown signer"
+        );
+    }
+
+    #[test]
+    fn trusted_signers_reads_principals() {
+        let text = "# comment\n\
+                    alice@example.com ssh-ed25519 AAAA\n\
+                    Bob <b@x>,bob@example.com namespaces=\"git\" ssh-rsa BBBB\n\
+                    \n";
+        assert_eq!(
+            trusted_signers(text),
+            vec![
+                "Bob <b@x>".to_string(),
+                "alice@example.com".to_string(),
+                "bob@example.com".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn report_pairs_each_hash_with_its_class() {
+        assert_eq!(
+            report(&parse(LOG), &trusted(&["Alice <a@x>"])),
+            vec![
+                ("aaa111".to_string(), "trusted"),
+                ("bbb222".to_string(), "unknown signer"),
+                ("ccc333".to_string(), "unsigned"),
+            ]
+        );
+    }
+
+    #[test]
+    fn untrusted_lists_signed_untrusted_only() {
+        let commits = parse(LOG);
+        let hashes: Vec<&str> = untrusted(&commits, &trusted(&["Alice <a@x>"]))
+            .iter()
+            .map(|commit| commit.hash.as_str())
+            .collect();
+        assert_eq!(hashes, ["bbb222"]);
+    }
+
+    #[test]
+    fn log_command_names_signature_and_limit() {
+        assert_eq!(log_command(20), "git log --show-signature -n 20");
+    }
+
+    #[test]
+    fn new_helpers_on_empty_input() {
+        assert!(trusted_signers("").is_empty());
+        assert!(report(&[], &[]).is_empty());
+        assert!(untrusted(&[], &[]).is_empty());
     }
 }

@@ -256,6 +256,18 @@ pub fn mismatches(layout: &Layout, properties: &[(String, String, String)]) -> V
     lines
 }
 
+/// [`mismatches`] with the built-in property table.
+///
+/// The convenience form for callers without a project model, mirroring
+/// [`resolve`].
+pub fn mismatches_default(layout: &Layout) -> Vec<String> {
+    let properties: Vec<(String, String, String)> = DEFAULT_PROPERTIES
+        .iter()
+        .map(|(class, field, ty)| (class.to_string(), field.to_string(), ty.to_string()))
+        .collect();
+    mismatches(layout, &properties)
+}
+
 /// Whether a setter can consume a resolved data-binding type.
 fn accepts(setter: &str, ty: &str) -> bool {
     if setter == "setValue(Object)" {
@@ -416,6 +428,21 @@ mod tests {
             expressions: vec![(4, "user.name".to_string())],
         };
         assert!(mismatches(&layout, &properties()).is_empty());
+    }
+
+    #[test]
+    fn mismatches_default_uses_the_builtin_table() {
+        let layout = Layout {
+            variables: vec![("user".to_string(), "com.app.User".to_string())],
+            expressions: vec![(3, "user.age".to_string())],
+        };
+        assert_eq!(
+            mismatches_default(&layout),
+            vec![
+                "line 3: user.age is int but android:text expects setText(CharSequence)"
+                    .to_string()
+            ]
+        );
     }
 
     #[test]

@@ -106,6 +106,76 @@ pub fn summary(checks: &[Check]) -> String {
     }
 }
 
+/// One revision's hosted checks with the remote they came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Review {
+    pub revision: String,
+    pub remote: String,
+    pub checks: Vec<Check>,
+}
+
+impl Review {
+    /// Parse checks for `revision` from `text`, keeping the remote.
+    pub fn new(revision: &str, remote: &str, text: &str) -> Review {
+        Review {
+            revision: revision.trim().to_string(),
+            remote: remote.trim().to_string(),
+            checks: parse(text),
+        }
+    }
+
+    /// The provider pipeline page for this remote, or "" when unknown.
+    pub fn provider(&self) -> String {
+        provider_url(&self.remote, "")
+    }
+
+    /// Checks with status fail, sorted.
+    pub fn failing(&self) -> Vec<&Check> {
+        failing(&self.checks)
+    }
+
+    /// The best URL for one check: its log, else the provider page, else None.
+    pub fn check_url(&self, name: &str) -> Option<String> {
+        let check = self.checks.iter().find(|check| check.name == name)?;
+        check.log_url.clone().or_else(|| {
+            let provider = self.provider();
+            if provider.is_empty() {
+                None
+            } else {
+                Some(provider)
+            }
+        })
+    }
+
+    /// Log URL of every check that has one, sorted by check name.
+    pub fn log_links(&self) -> Vec<(String, String)> {
+        self.checks
+            .iter()
+            .filter_map(|check| {
+                check
+                    .log_url
+                    .clone()
+                    .map(|url| (check.name.clone(), url))
+            })
+            .collect()
+    }
+
+    /// One-line header: revision, counts and the failing check names.
+    pub fn summary(&self) -> String {
+        let base = format!("{} - {}", self.revision, summary(&self.checks));
+        let names: Vec<&str> = self
+            .failing()
+            .iter()
+            .map(|check| check.name.as_str())
+            .collect();
+        if names.is_empty() {
+            base
+        } else {
+            format!("{base} - failing: {}", names.join(", "))
+        }
+    }
+}
+
 /// Parse one check line: `name status [log_url]`.
 fn parse_line(line: &str) -> Option<Check> {
     let mut parts = line.split_whitespace();
@@ -255,5 +325,88 @@ mod tests {
         assert!(failing(&[]).is_empty());
         assert_eq!(summary(&[]), "0 check(s)");
         assert_eq!(provider_url("", "build"), "");
+    }
+
+    const REVIEW_TEXT: &str = "\
+build pass https://ci.example.com/log/1
+test fail
+lint pending
+docs skipped
+";
+
+    fn review() -> Review {
+        Review::new("abc1234", "git@github.com:org/repo.git", REVIEW_TEXT)
+    }
+
+    #[test]
+    fn review_keeps_revision_remote_and_checks() {
+        let review = review();
+        assert_eq!(review.revision, "abc1234");
+        assert_eq!(review.remote, "git@github.com:org/repo.git");
+        assert_eq!(review.checks.len(), 4);
+    }
+
+    #[test]
+    fn review_provider_comes_from_the_remote() {
+        assert_eq!(review().provider(), "https://github.com/org/repo/actions");
+        let unknown = Review::new("abc", "https://example.com/org/repo", "");
+        assert_eq!(unknown.provider(), "");
+    }
+
+    #[test]
+    fn review_check_url_prefers_the_log_then_the_provider() {
+        let review = review();
+        assert_eq!(
+            review.check_url("build").as_deref(),
+            Some("https://ci.example.com/log/1")
+        );
+        // The failing check has no log: fall back to the provider page.
+        assert_eq!(
+            review.check_url("test").as_deref(),
+            Some("https://github.com/org/repo/actions")
+        );
+        assert_eq!(review.check_url("missing"), None);
+    }
+
+    #[test]
+    fn review_check_url_none_without_provider_or_log() {
+        let mut review = Review::new("abc", "https://example.com/org/repo", "test fail\n");
+        assert_eq!(review.check_url("test"), None);
+        review.remote = "git@github.com:org/repo.git".to_string();
+        assert_eq!(
+            review.check_url("test").as_deref(),
+            Some("https://github.com/org/repo/actions")
+        );
+    }
+
+    #[test]
+    fn review_log_links_only_lists_checks_with_urls() {
+        assert_eq!(
+            review().log_links(),
+            vec![(
+                "build".to_string(),
+                "https://ci.example.com/log/1".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn review_summary_names_failures() {
+        assert_eq!(
+            review().summary(),
+            "abc1234 - 4 check(s): 1 pass, 1 fail, 1 pending, 1 skipped - failing: test"
+        );
+        let clean = Review::new("abc", "", "build pass\n");
+        assert_eq!(clean.summary(), "abc - 1 check(s): 1 pass");
+    }
+
+    #[test]
+    fn review_empty_is_harmless() {
+        let empty = Review::new("", "", "");
+        assert!(empty.checks.is_empty());
+        assert!(empty.failing().is_empty());
+        assert!(empty.log_links().is_empty());
+        assert_eq!(empty.check_url("x"), None);
+        assert_eq!(empty.summary(), " - 0 check(s)");
     }
 }

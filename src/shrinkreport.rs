@@ -70,17 +70,23 @@ pub fn parse(text: &str) -> Vec<ShrinkEntry> {
 /// Reason recorded for `path`, matching the full path or a suffix of it.
 ///
 /// The suffix form lets a caller ask about `drawable/foo.png` without knowing
-/// the module prefix of the report.
+/// the module prefix of the report. Suffixes must end on a path boundary, so
+/// `foo.png` never matches `myfoo.png`.
 pub fn explain<'a>(entries: &'a [ShrinkEntry], path: &str) -> Option<&'a str> {
     let wanted = path.replace('\\', "/");
     entries
         .iter()
         .find(|entry| {
-            entry.path == wanted
-                || entry.path.ends_with(&wanted)
-                || wanted.ends_with(&entry.path)
+            suffix_at_boundary(&entry.path, &wanted) || suffix_at_boundary(&wanted, &entry.path)
         })
         .map(|entry| entry.reason.as_str())
+}
+
+/// Whether `short` is a whole trailing path of `long` (segment-aligned).
+fn suffix_at_boundary(long: &str, short: &str) -> bool {
+    long.strip_suffix(short)
+        .map(|prefix| prefix.is_empty() || prefix.ends_with('/'))
+        .unwrap_or(false)
 }
 
 /// Entries whose reason says they were referenced or kept.
@@ -272,6 +278,23 @@ mod tests {
             "app/src/main/res/drawable/foo.png 1234 referenced from com.app.Main\n",
         );
         assert_eq!(explain(&entries, "drawable/missing.png"), None);
+    }
+
+    #[test]
+    fn suffix_matches_only_whole_path_segments() {
+        let entries = parse(
+            "app/src/main/res/drawable/myfoo.png 100 referenced from com.app.Main\n\
+             app/src/main/res/drawable/foo.png 200 referenced from com.app.Other\n",
+        );
+        // `foo.png` must not match `myfoo.png`.
+        assert_eq!(
+            explain(&entries, "foo.png"),
+            Some("referenced from com.app.Other")
+        );
+        assert_eq!(
+            explain(&entries, "drawable/myfoo.png"),
+            Some("referenced from com.app.Main")
+        );
     }
 
     #[test]

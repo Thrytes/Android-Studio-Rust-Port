@@ -382,7 +382,12 @@ fn editor_shows_a_line_number_gutter() {
 
 #[test]
 fn stale_coverage_report_is_flagged_in_the_editor() {
-    let root = project_with("coverage-stale", &[("a.kt", "fun a() {\n}\n")]);
+    // The JaCoCo path is package-relative, so the source must sit under the
+    // report's package for the suffix match the gutter uses.
+    let root = project_with(
+        "coverage-stale",
+        &[("app/src/main/java/com/example/a.kt", "fun a() {\n}\n")],
+    );
     let mut h = harness(&root);
     h.run();
     h.get_by_label("a.kt").click();

@@ -75,6 +75,49 @@ pub fn summary(from: &str, to: &str, ok: bool) -> String {
     }
 }
 
+/// Paths from `git diff --name-only` output, sorted and deduped.
+pub fn name_only_files(text: &str) -> Vec<String> {
+    let mut files = BTreeSet::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if !line.is_empty() {
+            files.insert(line.to_string());
+        }
+    }
+    files.into_iter().collect()
+}
+
+/// One-line result that names the real conflicting files.
+pub fn outcome(from: &str, to: &str, conflicts: &[String]) -> String {
+    if conflicts.is_empty() {
+        format!("{from} -> {to}: carried")
+    } else {
+        format!(
+            "{from} -> {to}: {} conflicting file(s): {}",
+            conflicts.len(),
+            conflicts.join(", ")
+        )
+    }
+}
+
+/// Stash plan for the carry, or the destination conflict that blocks it.
+///
+/// This is the check the dialog runs before touching the worktree: a path
+/// changed on both sides would make the stash pop fail on the target branch.
+pub fn carry_plan(
+    from: &str,
+    to: &str,
+    changed: &[String],
+    target: &[String],
+) -> Result<Vec<String>, String> {
+    let conflicts = conflicting(changed, target);
+    if conflicts.is_empty() {
+        Ok(stash_apply_plan(from, to))
+    } else {
+        Err(outcome(from, to, &conflicts))
+    }
+}
+
 /// Git command that switches to `to`.
 ///
 /// Branch names cannot contain whitespace, so no shell quoting is needed.
@@ -171,5 +214,42 @@ index 3333333..4444444 100644
     fn empty_diff_has_no_files() {
         assert!(changed_files("").is_empty());
         assert!(changed_files("\n  \n").is_empty());
+    }
+
+    #[test]
+    fn name_only_files_sorted_and_unique() {
+        assert_eq!(
+            name_only_files("src/b.kt\nsrc/a.kt\nsrc/b.kt\n\n"),
+            files(&["src/a.kt", "src/b.kt"])
+        );
+        assert!(name_only_files("").is_empty());
+    }
+
+    #[test]
+    fn outcome_names_the_real_conflicts() {
+        assert_eq!(outcome("main", "feature", &[]), "main -> feature: carried");
+        assert_eq!(
+            outcome("main", "feature", &files(&["a.kt", "b.kt"])),
+            "main -> feature: 2 conflicting file(s): a.kt, b.kt"
+        );
+    }
+
+    #[test]
+    fn carry_plan_compatible_returns_the_stash_plan() {
+        assert_eq!(
+            carry_plan("main", "feature", &files(&["a.kt"]), &files(&["b.kt"])),
+            Ok(files(&[
+                "git stash push -u",
+                "git switch feature",
+                "git stash pop"
+            ]))
+        );
+    }
+
+    #[test]
+    fn carry_plan_conflict_names_the_destination() {
+        let err = carry_plan("main", "feature", &files(&["a.kt"]), &files(&["a.kt"]))
+            .unwrap_err();
+        assert_eq!(err, "main -> feature: 1 conflicting file(s): a.kt");
     }
 }

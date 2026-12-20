@@ -128,6 +128,58 @@ pub fn find_all(pattern: &Pattern, text: &str) -> Vec<Match> {
     matches
 }
 
+/// Substitute `$name$` placeholders in `replacement` with bound values.
+///
+/// `\$` stays a literal dollar. A placeholder with no binding is left as
+/// written, so a typo is visible instead of silently deleting text.
+pub fn render_replacement(replacement: &str, bindings: &[(String, String)]) -> String {
+    let chars: Vec<char> = replacement.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && chars.get(i + 1) == Some(&'$') {
+            out.push('$');
+            i += 2;
+            continue;
+        }
+        if chars[i] == '$' {
+            if let Some(end) = chars[i + 1..].iter().position(|&c| c == '$') {
+                let name: String = chars[i + 1..i + 1 + end].iter().collect();
+                if let Some((_, value)) = bindings.iter().find(|(key, _)| key == &name) {
+                    out.push_str(value);
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Replace every match of `pattern` with `replacement`, returning the text and
+/// how many matches were rewritten.
+///
+/// The replacement is rendered per match from its own bindings, so different
+/// matches can produce different text. Matching is exactly [`find_all`].
+pub fn replace_all(pattern: &Pattern, replacement: &str, text: &str) -> (String, usize) {
+    let matches = find_all(pattern, text);
+    if matches.is_empty() {
+        return (text.to_string(), 0);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut copied = 0;
+    for found in &matches {
+        out.extend(chars[copied..found.start].iter());
+        out.extend(render_replacement(replacement, &found.bindings).chars());
+        copied = found.end;
+    }
+    out.extend(chars[copied..].iter());
+    (out.into_iter().collect(), matches.len())
+}
+
 // ---------------------------------------------------------------------------
 // Template model
 // ---------------------------------------------------------------------------
@@ -1043,5 +1095,32 @@ mod tests {
                 let _ = find_all(&pattern, &text);
             }
         }
+    }
+
+    #[test]
+    fn replace_all_rewrites_each_match_with_its_bindings() {
+        // `\w+` keeps the greedy placeholder on one identifier instead of
+        // swallowing the newline up to the last ` = 1`.
+        let pattern = compile("val $name:regex=\\w+$ = 1").unwrap();
+        let (text, count) = replace_all(&pattern, "var $name$ = 1", "val a = 1\nval b = 1\n");
+        assert_eq!(count, 2);
+        assert_eq!(text, "var a = 1\nvar b = 1\n");
+    }
+
+    #[test]
+    fn replacement_keeps_unknown_placeholders_and_escaped_dollar() {
+        let pattern = compile("foo($x$)").unwrap();
+        let (text, count) = replace_all(&pattern, "bar($x$, $missing$) \\$", "foo(1)");
+        assert_eq!(count, 1);
+        assert_eq!(text, "bar(1, $missing$) $");
+    }
+
+    #[test]
+    fn replace_all_without_matches_keeps_the_text() {
+        let pattern = compile("nothing$here$").unwrap();
+        assert_eq!(
+            replace_all(&pattern, "x", "abc"),
+            ("abc".to_string(), 0)
+        );
     }
 }

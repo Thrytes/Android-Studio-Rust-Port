@@ -200,6 +200,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     composite_builds_dialog(ui, studio);
     agp_upgrade_dialog(ui, studio);
     add_dependency_dialog(ui, studio);
+    verification_dialog(ui, studio);
     lockfile_dialog(ui, studio);
     cellular_dialog(ui, studio);
     task_output_dialog(ui, studio);
@@ -2471,6 +2472,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .clicked()
                                 {
                                     studio.open_cellular_dialog();
+                                }
+                                if ui
+                                    .small_button("Verify")
+                                    .on_hover_text("Dependency verification metadata")
+                                    .clicked()
+                                {
+                                    studio.open_verification_dialog();
                                 }
                                 if ui.small_button("Clear").clicked() {
                                     if studio.build_tab == BuildTab::Logcat {
@@ -9749,6 +9757,98 @@ fn lockfile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Dependency verification: compare metadata with resolved checksums or parse
+/// a failed build log.
+fn verification_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.verify_open {
+        return;
+    }
+    let mut check = false;
+    let mut parse_log = false;
+    let mut close = false;
+    egui::Window::new("Dependency Verification")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(640.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("gradle/verification-metadata.xml")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.verify_metadata_text)
+                    .code_editor()
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label(
+                RichText::new("Resolved checksums (module:version sha256) or a failed build log")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.verify_actual_text)
+                    .code_editor()
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY),
+            );
+            if let Some(error) = &studio.verify_error {
+                ui.label(RichText::new(error.as_str()).size(11.0).color(ERROR));
+            }
+            if !studio.verify_message.is_empty() {
+                ui.label(RichText::new(&studio.verify_message).size(11.0));
+            }
+            for problem in &studio.verify_problems {
+                ui.label(RichText::new(problem).monospace().size(10.5).color(ERROR));
+            }
+            for failure in &studio.verify_failures {
+                let name = if failure.module.is_empty() {
+                    failure.reason.clone()
+                } else {
+                    format!("{}:{}", failure.module, failure.version)
+                };
+                ui.label(RichText::new(name).monospace().size(10.5).color(ERROR));
+                if let (Some(expected), Some(actual)) = (&failure.expected, &failure.actual) {
+                    ui.label(
+                        RichText::new(format!("expected {expected}\nactual   {actual}"))
+                            .monospace()
+                            .size(9.5)
+                            .color(MUTED),
+                    );
+                }
+            }
+            let command = crate::verifymeta::generate_command("");
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&command).monospace().size(10.0).color(MUTED));
+                if ui.small_button("Copy command").clicked() {
+                    ui.ctx().copy_text(command.clone());
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Check checksums").clicked() {
+                    check = true;
+                }
+                if ui.button("Parse build log").clicked() {
+                    parse_log = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if check {
+        studio.check_verification();
+    }
+    if parse_log {
+        studio.parse_verification_failure();
+    }
+    if close {
+        studio.verify_open = false;
+    }
+}
+
 /// Composite Builds: included builds from the settings script.
 fn composite_builds_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.composite_builds_open {
@@ -12340,6 +12440,7 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let size_rows = apk_size_columns(&entries);
     let rows = crate::sizecolumns::sort_by_savings(&size_rows);
     let mut open = true;
+    let mut extract = false;
     egui::Window::new(format!("APK Analyzer - {title}"))
         .collapsible(false)
         .resizable(true)
@@ -12449,6 +12550,25 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 );
             }
             ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Save entry").size(10.5).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.apk_extract_name)
+                        .hint_text("classes.dex")
+                        .desired_width(180.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.apk_extract_path)
+                        .hint_text("target path")
+                        .desired_width(220.0),
+                );
+                if ui.small_button("Extract").clicked() {
+                    extract = true;
+                }
+            });
+            if !studio.apk_extract_message.is_empty() {
+                ui.label(RichText::new(&studio.apk_extract_message).size(10.5));
+            }
             egui::ScrollArea::vertical()
                 .max_height(420.0)
                 .auto_shrink([false, false])
@@ -12493,6 +12613,9 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                 });
         });
+    if extract {
+        studio.extract_apk_entry();
+    }
     if !open {
         studio.apk_analyzer_open = false;
     }

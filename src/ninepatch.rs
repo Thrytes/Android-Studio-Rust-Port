@@ -204,6 +204,23 @@ fn content_box(bottom: &[u32], right: &[u32]) -> (u32, u32, u32, u32) {
     (left, top, right_edge, bottom_edge)
 }
 
+/// Parse `WxH x,y x,y ...` marker input, as used by the editor's border field.
+///
+/// The first token is the image size; every other token is one black border
+/// pixel in image coordinates. Returns `None` on a malformed token.
+pub fn parse_markers(text: &str) -> Option<(u32, u32, Vec<(u32, u32)>)> {
+    let mut parts = text.split_whitespace();
+    let (width, height) = parts.next()?.split_once('x')?;
+    let width: u32 = width.parse().ok()?;
+    let height: u32 = height.parse().ok()?;
+    let mut black = Vec::new();
+    for part in parts {
+        let (x, y) = part.split_once(',')?;
+        black.push((x.parse().ok()?, y.parse().ok()?));
+    }
+    Some((width, height, black))
+}
+
 /// Whether `value` falls in any inclusive range.
 fn in_range(ranges: &[(u32, u32)], value: u32) -> bool {
     ranges
@@ -351,5 +368,19 @@ mod tests {
             ..enlarged.clone()
         };
         assert!(!corner_preserved(&original, &shifted));
+    }
+
+    #[test]
+    fn parses_marker_input() {
+        assert_eq!(
+            parse_markers("9x9 2,0 3,0 0,3"),
+            Some((9, 9, vec![(2, 0), (3, 0), (0, 3)]))
+        );
+        assert_eq!(parse_markers("9x9"), Some((9, 9, Vec::new())));
+        assert_eq!(parse_markers(""), None);
+        assert_eq!(parse_markers("9 2,0"), None);
+        assert_eq!(parse_markers("9x9 2"), None);
+        assert_eq!(parse_markers("9x9 a,b"), None);
+        assert_eq!(parse_markers("9x9 2,0 3"), None);
     }
 }

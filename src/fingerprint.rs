@@ -74,6 +74,32 @@ pub fn callback(result: &str) -> &'static str {
     }
 }
 
+/// One simulated fingerprint touch prepared for the emulator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TouchPlan {
+    /// Emulator console command.
+    pub command: String,
+    /// Authentication result, or the not-enrolled error.
+    pub result: Result<String, String>,
+    /// Callback the fixture should log.
+    pub callback: &'static str,
+}
+
+/// Prepare a touch for finger `id` on `serial`.
+///
+/// The emulator only distinguishes accepted/rejected touches, so an
+/// unregistered finger is sent as a reject (`0`) and reported as an error
+/// instead of pretending the touch was accepted.
+pub fn touch_plan(fingers: &[EnrolledFinger], serial: &str, id: u32) -> TouchPlan {
+    let result = authenticate(fingers, id);
+    let accept = result.is_ok();
+    TouchPlan {
+        command: command(serial, accept),
+        callback: callback(if accept { "succeeded" } else { "error" }),
+        result,
+    }
+}
+
 /// One-line inventory, for example `2 enrolled finger(s): thumb, index`.
 pub fn summary(fingers: &[EnrolledFinger]) -> String {
     if fingers.is_empty() {
@@ -168,5 +194,31 @@ mod tests {
     #[test]
     fn summarizes_empty_list() {
         assert_eq!(summary(&[]), "0 enrolled finger(s)");
+    }
+
+    #[test]
+    fn touch_plan_accepts_an_enrolled_finger() {
+        let plan = touch_plan(&two_fingers(), "emulator-5554", 1);
+        assert_eq!(
+            plan.command,
+            "adb -s emulator-5554 emu finger touch 1"
+        );
+        assert_eq!(plan.result, Ok("authenticated thumb".to_string()));
+        assert_eq!(plan.callback, "onAuthenticationSucceeded");
+    }
+
+    #[test]
+    fn touch_plan_rejects_an_unregistered_finger() {
+        let plan = touch_plan(&two_fingers(), "emulator-5554", 9);
+        assert_eq!(
+            plan.command,
+            "adb -s emulator-5554 emu finger touch 0"
+        );
+        assert_eq!(plan.result, Err("finger 9 not enrolled".to_string()));
+        assert_eq!(plan.callback, "onAuthenticationError");
+
+        let empty = touch_plan(&[], "serial", 1);
+        assert_eq!(empty.command, "adb -s serial emu finger touch 0");
+        assert!(empty.result.is_err());
     }
 }

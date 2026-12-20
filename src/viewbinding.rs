@@ -49,13 +49,36 @@ pub fn parse_binding(text: &str) -> Vec<BindingField> {
 /// repeated id keeps its first tag: `<include>` can repeat a view, but the
 /// binding field points at the first declaration.
 pub fn parse_layout(xml: &str) -> Vec<(String, String)> {
-    let mut views: Vec<(String, String)> = Vec::new();
+    layout_views(xml)
+        .into_iter()
+        .map(|(id, tag, _)| (id, tag))
+        .collect()
+}
+
+/// Character offset of the start tag declaring `id`, for the editor jump.
+pub fn view_offset(xml: &str, id: &str) -> Option<usize> {
+    layout_views(xml)
+        .into_iter()
+        .find(|(view_id, _, _)| view_id == id)
+        .map(|(_, _, offset)| offset)
+}
+
+/// Ids, tags and start offsets of every view with an `android:id`.
+fn layout_views(xml: &str) -> Vec<(String, String, usize)> {
+    let mut views: Vec<(String, String, usize)> = Vec::new();
     let mut rest = xml;
+    let mut consumed = 0usize;
     while let Some(open) = rest.find('<') {
+        // `consumed` counts characters before `rest`; after stepping over the
+        // `<` the tag starts one character back.
+        consumed += rest[..open].chars().count() + 1;
         rest = &rest[open + 1..];
+        let tag_start = consumed - 1;
         if rest.starts_with("!--") {
             // Comments may contain markup that is not a real view.
-            rest = rest.find("-->").map(|end| &rest[end + 3..]).unwrap_or("");
+            let end = rest.find("-->").map(|end| end + 3).unwrap_or(rest.len());
+            consumed += rest[..end].chars().count();
+            rest = &rest[end..];
             continue;
         }
         if rest.starts_with('!') || rest.starts_with('?') || rest.starts_with('/') {
@@ -73,13 +96,36 @@ pub fn parse_layout(xml: &str) -> Vec<(String, String)> {
         };
         let tag = &rest[..name_end];
         if let Some(id) = android_id(&rest[name_end..close]) {
-            if !views.iter().any(|(known, _)| *known == id) {
-                views.push((id, tag.to_string()));
+            if !views.iter().any(|(known, _, _)| *known == id) {
+                views.push((id, tag.to_string(), tag_start));
             }
         }
-        rest = &rest[close + 1..];
+        let advance = close + 1;
+        consumed += rest[..advance].chars().count();
+        rest = &rest[advance..];
     }
     views
+}
+
+/// The binding field declared on the caret's line, if any.
+///
+/// `caret` is a character offset, matching the editor model.
+pub fn field_at(text: &str, caret: usize) -> Option<BindingField> {
+    let chars: Vec<char> = text.chars().collect();
+    let caret = caret.min(chars.len());
+    let start = chars[..caret]
+        .iter()
+        .rposition(|c| *c == '\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let end = chars[caret..]
+        .iter()
+        .position(|c| *c == '\n')
+        .map(|index| caret + index)
+        .unwrap_or(chars.len());
+    let line: String = chars[start..end].iter().collect();
+    let line = line.split("//").next().unwrap_or(&line).trim();
+    java_field(line).or_else(|| kotlin_field(line))
 }
 
 /// Resolve a binding field to its layout view.
@@ -371,5 +417,27 @@ public final class ActivityMainBinding implements ViewBinding {
         assert!(parse_layout("").is_empty());
         assert_eq!(summary(&[]), "0 field(s)");
         assert!(mismatched(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn field_at_finds_the_declaration_under_the_caret() {
+        let text = "public final class B {\n    public final TextView title;\n    private Button save;\n}";
+        let caret = text.find("save").unwrap();
+        assert_eq!(field_at(text, caret).map(|f| f.name), Some("save".to_string()));
+        let caret = text.find("class").unwrap();
+        assert_eq!(field_at(text, caret), None);
+        assert_eq!(field_at(text, text.len()), None);
+    }
+
+    #[test]
+    fn view_offset_points_at_the_tag() {
+        let xml = "<LinearLayout>\n    <TextView android:id=\"@+id/title\" />\n</LinearLayout>";
+        let offset = view_offset(xml, "title").unwrap();
+        assert_eq!(offset, xml.find("<TextView").unwrap());
+        assert_eq!(view_offset(xml, "missing"), None);
+        // Character offsets, not byte offsets: the emoji is one character.
+        let unicode = "<!-- 😀 -->\n<Button android:id=\"@+id/save\" />";
+        let expected = unicode[..unicode.find("<Button").unwrap()].chars().count();
+        assert_eq!(view_offset(unicode, "save"), Some(expected));
     }
 }

@@ -53,6 +53,11 @@ pub struct ReferenceGraph {
 /// a path longer than `limit` is not returned. Cycles are safe because each
 /// object is expanded once.
 pub fn path_to_root(graph: &ReferenceGraph, object: u64, limit: usize) -> Option<Vec<u64>> {
+    shortest_path(graph, object, limit)
+}
+
+/// Shortest path as ids; the shared search behind every path query.
+fn shortest_path(graph: &ReferenceGraph, object: u64, limit: usize) -> Option<Vec<u64>> {
     if limit == 0 {
         return None;
     }
@@ -92,6 +97,41 @@ pub fn path_to_root(graph: &ReferenceGraph, object: u64, limit: usize) -> Option
         }
     }
     None
+}
+
+/// Number of references on the shortest path to a root; `None` when none.
+pub fn distance_to_root(graph: &ReferenceGraph, object: u64, limit: usize) -> Option<usize> {
+    shortest_path(graph, object, limit).map(|path| path.len().saturating_sub(1))
+}
+
+/// Nearest GC root reachable from `object`; `None` when none is.
+pub fn root_of(graph: &ReferenceGraph, object: u64, limit: usize) -> Option<u64> {
+    shortest_path(graph, object, limit).and_then(|path| path.last().copied())
+}
+
+/// Shortest path with the reference label of each hop.
+///
+/// `labels` are `(from, to, step)` triples from a caller that knows how the
+/// reference was made (a field read or an array index); a hop without one is
+/// `None`. The first row is the object itself, so it never has a step.
+pub fn labelled_path(
+    graph: &ReferenceGraph,
+    object: u64,
+    limit: usize,
+    labels: &[(u64, u64, Step)],
+) -> Option<Vec<(u64, Option<Step>)>> {
+    let path = shortest_path(graph, object, limit)?;
+    let mut rows = Vec::with_capacity(path.len());
+    for (index, id) in path.iter().enumerate() {
+        let step = index.checked_sub(1).and_then(|previous| {
+            labels
+                .iter()
+                .find(|(from, to, _)| from == &path[previous] && to == id)
+                .map(|(_, _, step)| step.clone())
+        });
+        rows.push((*id, step));
+    }
+    Some(rows)
 }
 
 /// Render a path as `Class.field -> Class -> Class (root)`.
@@ -140,6 +180,40 @@ pub fn summary(graph: &ReferenceGraph) -> String {
         objects.len(),
         roots
     )
+}
+
+/// Parse text edges (`from to`) and roots (one id per line).
+///
+/// Malformed lines are skipped rather than failing the whole dump, and a
+/// repeated root is kept as written (queries and `summary` de-duplicate it).
+pub fn parse_graph(edges: &str, roots: &str) -> ReferenceGraph {
+    ReferenceGraph {
+        edges: edges
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+            })
+            .collect(),
+        roots: roots
+            .lines()
+            .filter_map(|line| line.trim().parse().ok())
+            .collect(),
+    }
+}
+
+/// Parse a class table (`id ClassName` per line).
+pub fn parse_classes(text: &str) -> Vec<(u64, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (id, name) = line.trim().split_once(char::is_whitespace)?;
+            let name = name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some((id.parse().ok()?, name.to_string()))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -239,5 +313,56 @@ mod tests {
         assert_eq!(path_to_root(&ReferenceGraph::default(), 1, 5), None);
         assert!(describe(&[], &[]).is_empty());
         assert_eq!(summary(&ReferenceGraph::default()), "0 edge(s) over 0 object(s) with 0 root(s)");
+    }
+
+    #[test]
+    fn distance_and_root_follow_the_shortest_path() {
+        let graph = make_graph(&[(1, 2), (2, 3), (3, 4)], &[4]);
+        assert_eq!(distance_to_root(&graph, 1, 10), Some(3));
+        assert_eq!(root_of(&graph, 1, 10), Some(4));
+        // The limit still applies.
+        assert_eq!(distance_to_root(&graph, 1, 3), None);
+        assert_eq!(root_of(&graph, 1, 3), None);
+        assert_eq!(distance_to_root(&ReferenceGraph::default(), 1, 5), None);
+    }
+
+    #[test]
+    fn labelled_path_attaches_steps_to_hops() {
+        let graph = make_graph(&[(1, 2), (2, 3)], &[3]);
+        let labels = vec![
+            (1, 2, Step::Field("mContext".to_string())),
+            (2, 3, Step::Array(0)),
+        ];
+        assert_eq!(
+            labelled_path(&graph, 1, 10, &labels),
+            Some(vec![
+                (1, None),
+                (2, Some(Step::Field("mContext".to_string()))),
+                (3, Some(Step::Array(0))),
+            ])
+        );
+        // Unknown hops stay unlabelled instead of dropping the path.
+        assert_eq!(
+            labelled_path(&graph, 1, 10, &[]),
+            Some(vec![(1, None), (2, None), (3, None)])
+        );
+    }
+
+    #[test]
+    fn text_graph_and_classes_parse() {
+        let graph = parse_graph("1 2\n2 3\n3\njunk\n", "3\n3\nx\n");
+        assert_eq!(graph.edges, vec![(1, 2), (2, 3)]);
+        assert_eq!(graph.roots, vec![3, 3]);
+        assert_eq!(path_to_root(&graph, 1, 10), Some(vec![1, 2, 3]));
+
+        assert_eq!(
+            parse_classes("1 com.app.Main\n2  com.app.View \nbad\n"),
+            vec![
+                (1, "com.app.Main".to_string()),
+                (2, "com.app.View".to_string()),
+            ]
+        );
+        assert_eq!(parse_graph("", ""), ReferenceGraph::default());
+        assert!(parse_classes("").is_empty());
     }
 }

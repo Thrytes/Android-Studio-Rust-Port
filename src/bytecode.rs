@@ -408,6 +408,25 @@ pub fn demangle(descriptor: &str) -> String {
     )
 }
 
+/// Java-style signature of a member: `void run(int)` or
+/// `java.lang.String name`.
+///
+/// The descriptor is demangled and the member name put back where Java source
+/// would show it, so the view reads like the original declaration.
+pub fn signature(member: &Member) -> String {
+    let demangled = demangle(&member.descriptor);
+    if member.descriptor.contains('(') {
+        match demangled.split_once('(') {
+            Some((return_type, params)) => {
+                format!("{return_type} {}({params}", member.name)
+            }
+            None => demangled,
+        }
+    } else {
+        format!("{demangled} {}", member.name)
+    }
+}
+
 /// All overloads of `name`, in the members' existing order.
 pub fn members_named<'a>(members: &'a [Member], name: &str) -> Vec<&'a Member> {
     members
@@ -473,6 +492,21 @@ public final class com.app.Foo {
         assert_eq!(members[0].descriptor, "()V");
         assert_eq!(members[1].name, "Foo");
         assert_eq!(members[1].descriptor, "(I)V");
+    }
+
+    #[test]
+    fn signature_demangles_methods_and_fields() {
+        let text = "\
+public class com.app.Foo {
+  public void run(int);
+  private java.lang.String name;
+}";
+        let (_, members) = parse_javap(text);
+        assert_eq!(signature(member(&members, "run")), "void run(int)");
+        assert_eq!(
+            signature(member(&members, "name")),
+            "java.lang.String name"
+        );
     }
 
     #[test]

@@ -142,6 +142,66 @@ pub fn command(message: &str) -> String {
     format!("git commit --amend -m \"{}\"", escaped)
 }
 
+/// Arguments for a shell-free `git commit --amend`.
+pub fn args(message: &str) -> Vec<String> {
+    vec![
+        "commit".to_string(),
+        "--amend".to_string(),
+        "-m".to_string(),
+        message.to_string(),
+    ]
+}
+
+/// Whether the tip is local only, so amending does not rewrite published
+/// history. `ahead` is the count of commits not on the upstream.
+pub fn is_local_only(ahead: usize) -> bool {
+    ahead > 0
+}
+
+/// One-line warning for the dialog.
+pub fn warning(ahead: usize) -> &'static str {
+    if is_local_only(ahead) {
+        "tip is local only: amending is safe"
+    } else {
+        "tip is already pushed: amending rewrites published history"
+    }
+}
+
+/// A checked amend: the before/after pair, the changed fields and the command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub before: Commit,
+    pub after: Commit,
+    pub changed: Vec<String>,
+    pub command: String,
+}
+
+/// Plan an amend of the tip.
+///
+/// The parent must stay fixed and at least one of tree or message must
+/// change; otherwise there is nothing to rewrite and the plan is refused.
+pub fn plan(
+    before: &Commit,
+    new_tree: Option<&str>,
+    new_message: Option<&str>,
+) -> Result<Plan, String> {
+    let after = amend(before, new_tree, new_message);
+    if !parent_fixed(before, &after) {
+        return Err("the amend would move the parent".to_string());
+    }
+    let changed = changed(before, &after);
+    if changed.is_empty() {
+        return Err("nothing to amend: tree and message are unchanged".to_string());
+    }
+    let message = new_message.unwrap_or(&before.message);
+    Ok(Plan {
+        before: before.clone(),
+        after,
+        changed,
+        command: command(message),
+    })
+}
+
 /// One-line summary for the commit list: `abc123 (parent def456): Fix bug`.
 pub fn summary(commit: &Commit) -> String {
     format!(
@@ -267,5 +327,47 @@ mod tests {
             summary(&commit("abc123", "def456", "111aaa", "Fix bug")),
             "abc123 (parent def456): Fix bug"
         );
+    }
+
+    #[test]
+    fn args_amend_without_quoting() {
+        assert_eq!(
+            args("say \"hi\""),
+            vec!["commit", "--amend", "-m", "say \"hi\""]
+        );
+    }
+
+    #[test]
+    fn local_only_decides_the_warning() {
+        assert!(is_local_only(1));
+        assert!(!is_local_only(0));
+        assert!(warning(2).contains("safe"));
+        assert!(warning(0).contains("published"));
+    }
+
+    #[test]
+    fn plan_amends_the_message_and_keeps_the_parent() {
+        let before = commit("abc123", "def456", "111aaa", "Fix bug");
+        let plan = plan(&before, None, Some("Fix crash")).unwrap();
+        assert_eq!(plan.changed, vec!["message".to_string()]);
+        assert_eq!(plan.after.parent, before.parent);
+        assert_eq!(plan.after.message, "Fix crash");
+        assert_eq!(plan.command, "git commit --amend -m \"Fix crash\"");
+    }
+
+    #[test]
+    fn plan_amends_the_tree_only() {
+        let before = commit("abc123", "def456", "111aaa", "Fix bug");
+        let plan = plan(&before, Some("222bbb"), None).unwrap();
+        assert_eq!(plan.changed, vec!["tree".to_string()]);
+        // The message is unchanged, so the command repeats it.
+        assert_eq!(plan.command, "git commit --amend -m \"Fix bug\"");
+    }
+
+    #[test]
+    fn plan_refuses_when_nothing_changes() {
+        let before = commit("abc123", "def456", "111aaa", "Fix bug");
+        let err = plan(&before, None, None).unwrap_err();
+        assert!(err.contains("nothing to amend"));
     }
 }

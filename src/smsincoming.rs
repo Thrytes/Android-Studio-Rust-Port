@@ -108,6 +108,54 @@ pub fn validate(message: &Message) -> Result<(), String> {
     Ok(())
 }
 
+/// One message prepared for injection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delivery {
+    pub message: Message,
+    /// adb command that injects it.
+    pub command: String,
+    /// What the colon-form parser should read back.
+    pub expected: Option<Message>,
+    /// Whether `expected` equals the sent message (a quoting round-trip).
+    pub matches: bool,
+}
+
+/// Prepare an injection; a bad sender or empty body never reaches the console.
+pub fn delivery(serial: &str, message: &Message) -> Result<Delivery, String> {
+    validate(message)?;
+    let command = send_command(serial, message);
+    let expected = parse_delivery(&format!("{}: {}", message.from, message.body));
+    Ok(Delivery {
+        matches: expected.as_ref() == Some(message),
+        expected,
+        command,
+        message: message.clone(),
+    })
+}
+
+/// Check that the delivered text is the message that was sent.
+///
+/// Errors name which half differs, so a truncated or re-encoded body is
+/// visible instead of a generic mismatch.
+pub fn verify(sent: &Message, delivered: &str) -> Result<Message, String> {
+    let Some(received) = parse_delivery(delivered) else {
+        return Err("no delivered message in the log line".to_string());
+    };
+    if received.from != sent.from {
+        return Err(format!(
+            "sender: sent {}, received {}",
+            sent.from, received.from
+        ));
+    }
+    if received.body != sent.body {
+        return Err(format!(
+            "body: sent {:?}, received {:?}",
+            sent.body, received.body
+        ));
+    }
+    Ok(received)
+}
+
 /// Count messages per sender, sorted by sender.
 ///
 /// `BTreeMap` provides the ordering, so equal inputs always produce the same
@@ -232,5 +280,36 @@ mod tests {
         assert_eq!(parse_delivery(""), None);
         assert!(thread(&[]).is_empty());
         assert_eq!(summary(&[]), "0 message(s) from 0 sender(s)");
+        assert!(delivery("serial", &msg("", "body")).is_err());
+        assert!(delivery("serial", &msg("+1", "")).is_err());
+        assert!(verify(&msg("+1", "x"), "").is_err());
+    }
+
+    #[test]
+    fn delivery_validates_and_round_trips() {
+        let sent = msg("+12345", "Hello world");
+        let prepared = delivery("emulator-5554", &sent).unwrap();
+        assert_eq!(
+            prepared.command,
+            "adb -s emulator-5554 emu sms send +12345 \"Hello world\""
+        );
+        assert_eq!(prepared.expected, Some(sent.clone()));
+        assert!(prepared.matches);
+        // An invalid sender is refused before a command is built.
+        assert!(delivery("serial", &msg("bad name", "x")).is_err());
+    }
+
+    #[test]
+    fn verify_names_the_mismatching_half() {
+        let sent = msg("+12345", "Hello world");
+        assert_eq!(
+            verify(&sent, "SmsReceiver: address=+12345 body=Hello world"),
+            Ok(sent.clone())
+        );
+        let wrong_sender = verify(&sent, "+99999: Hello world").unwrap_err();
+        assert!(wrong_sender.contains("sender"), "{wrong_sender}");
+        let wrong_body = verify(&sent, "+12345: Hello").unwrap_err();
+        assert!(wrong_body.contains("body"), "{wrong_body}");
+        assert!(verify(&sent, "no delivery here").is_err());
     }
 }
