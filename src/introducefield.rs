@@ -233,7 +233,7 @@ fn is_quoted(expression: &str) -> bool {
 }
 
 fn is_integer_literal(expression: &str) -> bool {
-    let digits = expression.trim_start_matches(|ch| ch == '-' || ch == '+');
+    let digits = expression.trim_start_matches(['-', '+']);
     let digits = digits
         .strip_suffix('L')
         .or_else(|| digits.strip_suffix('l'))
@@ -242,7 +242,7 @@ fn is_integer_literal(expression: &str) -> bool {
 }
 
 fn is_decimal_literal(expression: &str) -> bool {
-    let digits = expression.trim_start_matches(|ch| ch == '-' || ch == '+');
+    let digits = expression.trim_start_matches(['-', '+']);
     let digits = digits
         .strip_suffix('f')
         .or_else(|| digits.strip_suffix('F'))
@@ -437,7 +437,7 @@ fn looks_like_declaration_start(word: &str) -> bool {
         || word
             .chars()
             .next()
-            .map_or(false, |ch| ch.is_uppercase())
+            .is_some_and(|ch| ch.is_uppercase())
 }
 
 fn is_modifier(word: &str) -> bool {

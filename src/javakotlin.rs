@@ -54,7 +54,7 @@ fn decapitalize(name: &str) -> String {
     };
     let rest = chars.as_str();
     // Two leading capitals mark an acronym (`URL`, `ID`); JavaBeans leaves it.
-    if first.is_uppercase() && rest.chars().next().map_or(false, char::is_uppercase) {
+    if first.is_uppercase() && rest.chars().next().is_some_and(char::is_uppercase) {
         return name.to_string();
     }
     let mut out = String::with_capacity(name.len());
@@ -88,7 +88,7 @@ pub fn java_names(kotlin: &str) -> Vec<String> {
     if let Some(rest) = kotlin.strip_prefix("is") {
         // Kotlin's boolean convention needs a capitalized word after `is`;
         // `issue` is an ordinary property and takes the generic path below.
-        if rest.chars().next().map_or(false, char::is_uppercase) {
+        if rest.chars().next().is_some_and(char::is_uppercase) {
             return vec![kotlin.to_string(), format!("set{rest}")];
         }
     }
@@ -500,7 +500,7 @@ fn same_location(a: &Decl, b: &Decl) -> bool {
 /// masquerade as a source file. `.kts` is a Kotlin script, still Kotlin.
 pub fn source_language(path: &str) -> Option<&'static str> {
     let file = path
-        .rsplit(|ch: char| ch == '/' || ch == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(path);
     if file.ends_with(".kts") || file.ends_with(".kt") {

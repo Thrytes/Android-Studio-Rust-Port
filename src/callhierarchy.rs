@@ -130,7 +130,7 @@ fn transitive<'a>(sites: &'a [CallSite], start: &str, forward: bool) -> Vec<&'a 
 }
 
 /// Pick the direction of one edge: caller -> callee, or callee -> caller.
-fn edge<'a>(site: &'a CallSite, forward: bool) -> (&'a str, &'a str) {
+fn edge(site: &CallSite, forward: bool) -> (&str, &str) {
     if forward {
         (&site.caller, &site.callee)
     } else {
@@ -312,7 +312,7 @@ fn calls_on(code: &str, declaration: Option<&Declaration>) -> Vec<String> {
         if CONTROL.contains(&word.text) {
             continue;
         }
-        if declaration.map_or(false, |decl| decl.name_start == word.start) {
+        if declaration.is_some_and(|decl| decl.name_start == word.start) {
             continue;
         }
         if code[word.end..].trim_start().starts_with('(') {

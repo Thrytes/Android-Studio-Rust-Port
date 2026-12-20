@@ -78,7 +78,7 @@ pub fn validate_path(entry: &str) -> Result<(), String> {
         return Err(format!("`{entry}` is an absolute path"));
     }
     if entry
-        .split(|ch| ch == '/' || ch == '\\')
+        .split(['/', '\\'])
         .any(|part| part == "..")
     {
         return Err(format!("`{entry}` contains a `..` component"));
@@ -94,7 +94,7 @@ pub fn validate_path(entry: &str) -> Result<(), String> {
 pub fn save_name(entry: &str, dir: &str) -> String {
     // APK names use '/', but entries built by hand may carry a backslash.
     let base = entry
-        .rsplit(|ch| ch == '/' || ch == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(entry);
     let mut name = String::with_capacity(base.len());

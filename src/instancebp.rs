@@ -71,7 +71,7 @@ pub fn filter_request(instance: &Instance) -> String {
 /// An unbound breakpoint (`None`) stops on every instance; a bound one stops
 /// only on the instance it was bound to.
 pub fn stops(instance_id: u64, bound: Option<u64>) -> bool {
-    bound.map_or(true, |bound| bound == instance_id)
+    bound.is_none_or(|bound| bound == instance_id)
 }
 
 /// One-line binding state for the breakpoints list, e.g.
@@ -85,7 +85,7 @@ pub fn summary(instances: &[Instance], bound: Option<u64>) -> String {
 }
 
 /// Instances that would actually stop for this breakpoint binding.
-pub fn matches<'a>(instances: &'a [Instance], bound: Option<u64>) -> Vec<&'a Instance> {
+pub fn matches(instances: &[Instance], bound: Option<u64>) -> Vec<&Instance> {
     instances
         .iter()
         .filter(|instance| stops(instance.id, bound))

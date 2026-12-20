@@ -45,7 +45,7 @@ fn parse_entries(text: &str) -> Vec<ParsedInclude> {
         let start = index + found;
         index = start + "includeBuild".len();
         // `myincludeBuild` is a different identifier, not the Gradle call.
-        if cleaned[..start].chars().next_back().map_or(false, is_ident) {
+        if cleaned[..start].chars().next_back().is_some_and(is_ident) {
             continue;
         }
         let Some((path, after)) = parse_call(&cleaned, index) else {
@@ -77,7 +77,7 @@ pub fn root_project_name(settings: &str) -> Option<String> {
     while let Some(found) = cleaned[index..].find("rootProject") {
         let start = index + found;
         index = start + "rootProject".len();
-        if cleaned[..start].chars().next_back().map_or(false, is_ident) {
+        if cleaned[..start].chars().next_back().is_some_and(is_ident) {
             continue;
         }
         let rest = &cleaned[index..];
@@ -311,7 +311,7 @@ pub fn map_module<'a>(
         let suffix = provided.len() <= requested.len()
             && requested[requested.len() - provided.len()..] == provided[..];
         let score = (named_build, if suffix { provided.len() } else { 0 });
-        if best.map_or(true, |(top, _)| score > top) {
+        if best.is_none_or(|(top, _)| score > top) {
             best = Some((score, variant));
         }
     }
@@ -579,8 +579,8 @@ fn find_name_assignment(block: &str) -> Option<String> {
 fn is_name_boundary(text: &str, start: usize) -> bool {
     let before = text[..start].chars().next_back();
     let after = text[start + "name".len()..].chars().next();
-    let starts_setting = before.map_or(true, |c| c.is_whitespace() || c == '{' || c == ';');
-    starts_setting && !after.map_or(false, is_ident)
+    let starts_setting = before.is_none_or(|c| c.is_whitespace() || c == '{' || c == ';');
+    starts_setting && !after.is_some_and(is_ident)
 }
 
 /// Byte index of the first non-whitespace character at or after `start`.

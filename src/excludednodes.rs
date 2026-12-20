@@ -63,7 +63,7 @@ pub fn build(paths: &[String], excluded: &[String]) -> Vec<Node> {
 ///
 /// This is the search index view: revealing excluded rows in the tree does
 /// not feed them back into search.
-pub fn indexed<'a>(nodes: &'a [Node]) -> Vec<&'a Node> {
+pub fn indexed(nodes: &[Node]) -> Vec<&Node> {
     nodes.iter().filter(|node| !node.excluded).collect()
 }
 

@@ -151,11 +151,11 @@ fn find_word(line: &str, word: &str) -> Option<usize> {
         let before_ok = line[..pos]
             .chars()
             .next_back()
-            .map_or(true, |c| !is_ident_char(c));
+            .is_none_or(|c| !is_ident_char(c));
         let after_ok = line[end..]
             .chars()
             .next()
-            .map_or(true, |c| !is_ident_char(c));
+            .is_none_or(|c| !is_ident_char(c));
         if before_ok && after_ok {
             return Some(pos);
         }
@@ -174,7 +174,7 @@ fn class_name(line: &str) -> Option<String> {
             let before_ok = line[..pos]
                 .chars()
                 .next_back()
-                .map_or(true, |c| !is_ident_char(c));
+                .is_none_or(|c| !is_ident_char(c));
             if !before_ok {
                 continue;
             }
@@ -187,7 +187,7 @@ fn class_name(line: &str) -> Option<String> {
             if name
                 .chars()
                 .next()
-                .map_or(false, |c| c.is_alphabetic() || c == '_')
+                .is_some_and(|c| c.is_alphabetic() || c == '_')
             {
                 return Some(name);
             }
@@ -521,7 +521,7 @@ fn implementation_symbol(line: &str) -> Option<String> {
         let before_ok = line[..start]
             .chars()
             .next_back()
-            .map_or(true, |c| !is_ident_char(c));
+            .is_none_or(|c| !is_ident_char(c));
         if !before_ok {
             continue;
         }

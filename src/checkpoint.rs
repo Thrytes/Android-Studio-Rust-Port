@@ -323,7 +323,7 @@ fn method_body_span(text: &str, method: &str) -> Option<(usize, usize)> {
         search = start + method.len();
         let before = text[..start].chars().next_back();
         let after_char = text[start + method.len()..].chars().next();
-        if before.map_or(false, is_word) || after_char.map_or(false, is_word) {
+        if before.is_some_and(is_word) || after_char.is_some_and(is_word) {
             continue;
         }
         let after = &text[start + method.len()..];

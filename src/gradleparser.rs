@@ -227,7 +227,7 @@ fn parse_value(rest: &str) -> Option<String> {
     let token = rest
         .split_whitespace()
         .next()?
-        .trim_end_matches(|character| matches!(character, ';' | ',' | ')'));
+        .trim_end_matches([';', ',', ')']);
     if token.is_empty() {
         None
     } else {

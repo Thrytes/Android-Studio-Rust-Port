@@ -12,7 +12,7 @@ fn is_level_char(c: char) -> bool {
 
 /// True when the token starts with a log priority letter.
 fn is_level(token: &str) -> bool {
-    token.chars().next().map_or(false, is_level_char)
+    token.chars().next().is_some_and(is_level_char)
 }
 
 /// Extract the pid from a `logcat -v threadtime` line
@@ -88,7 +88,7 @@ pub fn pids_for(ps_output: &str, package: &str) -> Vec<i32> {
         let matches = name == package
             || name
                 .strip_prefix(package)
-                .map_or(false, |suffix| suffix.starts_with(':') && suffix.len() > 1);
+                .is_some_and(|suffix| suffix.starts_with(':') && suffix.len() > 1);
         if matches {
             pids.push(pid);
         }

@@ -176,7 +176,7 @@ fn attach(root: &mut DepNode, open: &mut [DepNode], node: DepNode) {
 /// whole, so `debugCompileClasspath` does not match `debugCompileClasspathCopy`.
 fn is_configuration_header(line: &str, configuration: &str) -> bool {
     match line.trim_end().strip_prefix(configuration) {
-        Some(rest) => rest.chars().next().map_or(true, |ch| ch.is_whitespace()),
+        Some(rest) => rest.chars().next().is_none_or(|ch| ch.is_whitespace()),
         None => false,
     }
 }

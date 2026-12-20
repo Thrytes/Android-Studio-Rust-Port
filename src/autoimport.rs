@@ -105,7 +105,7 @@ pub fn insert_import(text: &str, candidate: &Candidate) -> String {
 
     if pieces
         .iter()
-        .any(|piece| import_parts(piece).map_or(false, |(path, _)| path == candidate.fq_name))
+        .any(|piece| import_parts(piece).is_some_and(|(path, _)| path == candidate.fq_name))
     {
         return text.to_string();
     }
@@ -207,7 +207,7 @@ fn package_of(text: &str) -> Option<String> {
 fn is_package_line(line: &str) -> bool {
     let code = code_part(line).trim();
     code.strip_prefix("package")
-        .map_or(false, |rest| rest.starts_with(|c: char| c.is_whitespace()))
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_whitespace()))
 }
 
 /// Name declared by a `class`/`interface`/`object`/`enum`/`record` keyword.
@@ -297,7 +297,7 @@ fn is_ident_char(c: char) -> bool {
 
 /// Whether the adjacent character (if any) continues an identifier.
 fn continues_identifier(c: Option<char>) -> bool {
-    c.map_or(false, is_ident_char)
+    c.is_some_and(is_ident_char)
 }
 
 #[cfg(test)]

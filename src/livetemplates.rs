@@ -281,10 +281,10 @@ pub fn placeholders(expanded: &str) -> Vec<Placeholder> {
 /// A slot starting at the caret counts as current, so repeated navigation
 /// visits every editable slot once. Mirrors are skipped because they follow
 /// their source.
-pub fn next_placeholder<'a>(
-    placeholders: &'a [Placeholder],
+pub fn next_placeholder(
+    placeholders: &[Placeholder],
     caret: usize,
-) -> Option<&'a Placeholder> {
+) -> Option<&Placeholder> {
     placeholders
         .iter()
         .find(|placeholder| !placeholder.mirror && placeholder.start > caret)
@@ -295,10 +295,10 @@ pub fn next_placeholder<'a>(
 ///
 /// This is [`next_placeholder`] in reverse: the slot under the caret is
 /// treated as current and mirrors are skipped.
-pub fn previous_placeholder<'a>(
-    placeholders: &'a [Placeholder],
+pub fn previous_placeholder(
+    placeholders: &[Placeholder],
     caret: usize,
-) -> Option<&'a Placeholder> {
+) -> Option<&Placeholder> {
     placeholders
         .iter()
         .rev()

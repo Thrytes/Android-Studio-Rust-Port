@@ -97,12 +97,12 @@ fn set_loaded(index: &ModuleIndex, name: &str, loaded: bool) -> ModuleIndex {
 
 /// First path segment, accepting both `/` and `\` separators.
 fn first_segment(path: &str) -> &str {
-    path.split(|c| c == '/' || c == '\\').next().unwrap_or("")
+    path.split(['/', '\\']).next().unwrap_or("")
 }
 
 /// Final path component, accepting both `/` and `\` separators.
 fn file_name(path: &str) -> &str {
-    match path.rfind(|c| c == '/' || c == '\\') {
+    match path.rfind(['/', '\\']) {
         Some(pos) => &path[pos + 1..],
         None => path,
     }

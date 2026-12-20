@@ -1,7 +1,7 @@
 # Workspace split plan
 
 Status: **plan only.** The project is still one Cargo package (`rstudio` in
-`Cargo.toml`: one `[lib]`, six `[[bin]]`s, one `[[bench]]`), and
+`Cargo.toml`: one `[lib]`, six `[[bin]]`s, two `[[bench]]`es), and
 `src/lib.rs` declares every module. Nothing has been split; this document
 proposes an order and the checkpoints that would make a split safe.
 
@@ -11,8 +11,8 @@ extracted only when migration tests prove compatibility.
 
 ## The module inventory
 
-`src/lib.rs` has **864 `pub mod` entries** (measured 2026-12-17). Grouped by
-subsystem, representative modules are:
+`src/lib.rs` has **871 `pub mod` entries** plus one `pub(crate) mod` (measured
+2026-12-20). Grouped by subsystem, representative modules are:
 
 | Subsystem | Representative modules | Role |
 |---|---|---|
@@ -29,35 +29,40 @@ authoritative list is `src/lib.rs`.
 
 ## Measured coupling
 
-Counted by scanning every `src/*.rs` for `crate::<module>` references
-(self-references excluded), 2026-12-17:
+Recounted 2026-12-20 at HEAD `99e459b`: the 2026-12-17 figures could not be
+reproduced with the described scan, so they are superseded.
+
+Counted by scanning every module file declared in `src/lib.rs` (`872`: 871
+`pub mod` plus one `pub(crate) mod`) for `crate::<module>` references
+(self-references excluded), 2026-12-20:
 
 | Measure | Value |
 |---|---|
-| Modules with **zero** inbound `crate::` references | **641 of 864** |
-| Modules referenced by at most two other modules | 91 |
-| Modules that are std-only (no `crate::` and no external crate) | **822 of 864** |
-| Pure modules consumed by `studio`/`gui` only | **188** |
-| Files using `egui` / `eframe` | concentrated in `gui`, `highlight`, `rust_studio`, `multiwindow`, `multicaret`, `overlay`, `zoomfit`, `tracetimeline`, `projectintel`, `video_decode`, `replace`, `history`, `studio` |
-| Files using `serde_json` | `apk`, `sync`, `lsp`, `kotlin_lsp`, `main`, `studio` (+ `fake_lsp`) |
+| Modules with **zero** inbound `crate::` references | **352 of 872** |
+| Modules referenced by exactly one or two other modules | 502 |
+| Modules that are std-only (no `crate::` and no external crate) | **825 of 872** |
+| Pure modules consumed by `studio`/`gui` only (inbound set non-empty and contains nothing else) | **470** |
+| Files using `egui` / `eframe` | `device_tools_panel`, `gui`, `highlight`, `rust_studio` |
+| Files using `serde_json` | `apk`, `kotlin_lsp`, `lsp`, `main`, `studio`, `sync` (+ `fake_lsp`) |
 
-Top inbound hubs (references from other modules):
+Top inbound hubs (occurrences of `crate::<module>` in other modules):
 
 | Module | Inbound refs |
 |---|---|
-| `lsp` | 68 |
-| `adb` | 40 |
-| `sync` | 38 |
-| `studio` | 29 |
+| `lsp` | 92 |
+| `processext` | 62 |
+| `sync` | 58 |
+| `adb` | 53 |
+| `studio` | 43 |
+| `emulator` | 31 |
 | `structure` | 22 |
-| `emulator` | 21 |
-| `resources` | 20 |
-| `logcatfilter` | 19 |
-| `processext` | 18 |
+| `logcatfilter` | 22 |
+| `resources` | 21 |
 
-`gui` shows 0 here because binaries reach it as `rstudio::gui`, not
-`crate::gui`; it is still the egui hub. `studio` and `gui` are the two big
-hubs, exactly as the row review says.
+`gui` is mostly reached as `rstudio::gui` from the binaries (one `crate::gui`
+reference remains), so it is still the egui hub. Among library modules the top
+inbound hubs are `lsp`, `processext`, `sync` and `adb`, and `studio` (43)
+remains the central application model.
 
 ## Proposed boundary sequence
 
@@ -94,9 +99,9 @@ hubs, exactly as the row review says.
 - **Why extract it:** it is a real subsystem (Gradle/SDK/adb/emulator
   bridges) with its own process rules (`processext::hide_window`), and
   isolating it keeps device and build code out of the GUI crate.
-- **Compatibility risk:** medium. `adb` (40 inbound) and `sync` (38) are
-  heavily used by `studio`, `gui` and the binaries, so the re-export shim must
-  cover all of them before the old paths are deleted.
+- **Compatibility risk:** medium. `adb` (53 inbound occurrences) and `sync`
+  (58) are heavily used by `studio`, `gui` and the binaries, so the re-export
+  shim must cover all of them before the old paths are deleted.
 
 ### 3. `rstudio-editor`
 
@@ -118,7 +123,7 @@ hubs, exactly as the row review says.
 Avoid a crate per feature. Only extract a boundary with measurable value -
 here, by the numbers above: a dependency direction with no cycle, a real
 compile-time/test-isolation gain, or an external dependency that a subsystem
-alone needs. The 641 modules with zero inbound references are not 641 crates;
+alone needs. The 352 modules with zero inbound references are not 352 crates;
 most stay in the root package.
 
 ## Migration order and checkpoints
@@ -153,9 +158,9 @@ cargo test --locked --test subprocess_output
 ## What NOT to split
 
 - `gui` and `studio` until the editor services are extracted: they are the
-  hubs (studio 29 inbound; gui is the egui hub reached from the binaries),
-  and moving them first would move almost everything.
-- One crate per feature module: the 641 zero-inbound modules are evidence
+  hubs (`studio` 43 inbound occurrences; `gui` is the egui hub reached from the
+  binaries), and moving them first would move almost everything.
+- One crate per feature module: the 352 zero-inbound modules are evidence
   that most modules have no independent consumers.
 - The `src/bin/` test doubles: they are part of the test contract, not a
   subsystem.
@@ -166,8 +171,9 @@ cargo test --locked --test subprocess_output
   with an optional egui feature, or two crates?
 - Should `studio` eventually split into core state and UI-adjacent services,
   or stay one crate with `gui` on top?
-- Where do the four external crates (`serde_json`, `egui`/`eframe`, `rfd`,
-  `qrcode`, `openh264`) end up: only in the GUI/services crates?
+- Where do the direct dependencies (`serde_json`, `egui`, `eframe`, `rfd`,
+  `qrcode`, `openh264`; `egui_kittest` is dev-only) end up: only in the
+  GUI/services crates?
 
 **Exact next action:** run the baseline suite, then create the workspace
 skeleton and move only `lines`, `lineindex`, `rangeset` and `utf8boundary` into

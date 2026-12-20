@@ -242,7 +242,7 @@ pub fn set_label(xml: &str, id: &str, label: &str) -> Option<String> {
     let target = parsed.iter().find(|tag| {
         !tag.closing
             && is_destination(tag.name)
-            && attr(tag, "android:id").map_or(false, |attribute| {
+            && attr(tag, "android:id").is_some_and(|attribute| {
                 bare_id(attribute.value) == wanted
             })
     })?;

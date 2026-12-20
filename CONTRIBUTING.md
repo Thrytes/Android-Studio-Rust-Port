@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for helping Rust Studio. This repository is a Windows-first Rust
-workspace: the library lives in `src/lib.rs`, the tested CLI in `src/main.rs`,
+project: the library lives in `src/lib.rs`, the tested CLI in `src/main.rs`,
 and the GUI in `src/bin/rust_studio.rs` plus `src/gui.rs`. Longer setup notes
 are in [`DEVELOPING.md`](DEVELOPING.md) and the architecture is summarised in
 [`ARCHITECTURE.md`](ARCHITECTURE.md).

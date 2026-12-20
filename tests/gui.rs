@@ -2563,3 +2563,125 @@ fn watch_evaluates_a_supported_expression_against_the_suspended_frame() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn copy_reference_shortcut_copies_the_qualified_symbol() {
+    let kotlin = "\
+package com.example
+
+class Widget {
+    fun set(value: Int) {
+        println(value)
+    }
+}
+";
+    let root = project_with("shortcut-copy-reference", &[("Widget.kt", kotlin)]);
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("Widget.kt").click();
+    h.run();
+
+    let path = root.join("Widget.kt");
+    let text = h.state().studio.doc().unwrap().text.clone();
+    let byte = text.find("fun set").unwrap() + "fun ".len();
+    let caret = text[..byte].chars().count();
+    h.state_mut().studio.restore_editor = Some((path, caret, caret));
+    h.run();
+    h.run();
+    assert_eq!(h.state().studio.doc().unwrap().caret, caret);
+
+    // One key-press event, one frame, so the frame's clipboard command is
+    // still in the output when it is inspected.
+    h.event(egui::Event::Key {
+        key: egui::Key::Y,
+        pressed: true,
+        modifiers: egui::Modifiers::COMMAND
+            .plus(egui::Modifiers::ALT)
+            .plus(egui::Modifiers::SHIFT),
+        repeat: false,
+        physical_key: None,
+    });
+    h.step();
+
+    let copied = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        });
+    assert_eq!(
+        copied.as_deref(),
+        Some("com.example.Widget.set"),
+        "Ctrl+Alt+Shift+Y must copy the qualified symbol"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn ctrl_o_opens_the_file_picker() {
+    let root = project_with("shortcut-open-file", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.goto_file_open);
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::O);
+    h.run();
+
+    assert!(
+        h.state().studio.goto_file_open,
+        "Ctrl+O did not open Go to File"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn override_members_shortcut_opens_the_generate_dialog() {
+    let base = "\
+package demo
+
+open class Base {
+    open fun greet(): String = \"hi\"
+}
+";
+    let child = "\
+package demo
+
+class Child : Base() {
+    val x = 1
+}
+";
+    let root = project_with(
+        "shortcut-override-members",
+        &[("Base.kt", base), ("Child.kt", child)],
+    );
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("Child.kt").click();
+    h.run();
+
+    let path = root.join("Child.kt");
+    let text = h.state().studio.doc().unwrap().text.clone();
+    let byte = text.find("val x").unwrap();
+    let caret = text[..byte].chars().count();
+    h.state_mut().studio.restore_editor = Some((path, caret, caret));
+    h.run();
+    h.run();
+
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND
+            .plus(egui::Modifiers::ALT)
+            .plus(egui::Modifiers::SHIFT),
+        egui::Key::G,
+    );
+    h.run();
+
+    assert!(
+        h.state().studio.generate_overrides_open,
+        "Ctrl+Alt+Shift+G did not open Override Members: {:?}",
+        h.state().studio.banner
+    );
+    let _ = fs::remove_dir_all(&root);
+}

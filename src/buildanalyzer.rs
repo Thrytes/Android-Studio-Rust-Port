@@ -359,8 +359,7 @@ fn parse_duration_prefix(text: &str) -> Option<(u64, usize)> {
         return Some((value.round() as u64, number_len + 2));
     }
 
-    if rest.starts_with('m') {
-        let after = &rest[1..];
+    if let Some(after) = rest.strip_prefix('m') {
         let mut total = value * 60_000.0;
         let mut consumed = number_len + 1;
 

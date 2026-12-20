@@ -1,8 +1,10 @@
 # Wiring queue
 
-Refreshed 2026-12-20 against HEAD `6096fa9` after the proposal-consolidation and
-gui-rebase commits. Originally generated 2026-12-17 from features.json: 29
-`studio.rs` rows, 10 `gui.rs` rows, 62 unique RS ids.
+Verdicts recorded 2026-12-20 against HEAD `6096fa9` after the
+proposal-consolidation and gui-rebase commits; HEAD has since moved
+(`99e459b` at this read) and proposal commits landed in between, so re-check a
+row before acting on it. Originally generated 2026-12-17 from features.json:
+29 `studio.rs` rows, 10 `gui.rs` rows, 62 unique RS ids.
 
 Shared files (`src/studio.rs`, `src/gui.rs`) are single-owner: one worker edits a
 file at a time, so every row below waits for that owner.
@@ -10,9 +12,14 @@ file at a time, so every row below waits for that owner.
 A row moves to `wired` only when its function actually calls the module and a
 regression test proves the user-visible behavior. Never claim a row from a module
 test alone: a passing helper test does not prove the function is wired.
-`features.json` currently records most of these rows as `wired`; that is the
-ledger's claim, not a verdict. Rows below only move when the recorded evidence
-says so.
+`features.json` at this refresh records 54 of the 62 ids as `wired` and 8 as
+`partial`; that is the ledger's claim, not a verdict. Rows below only move when
+the recorded evidence says so.
+
+The proposal ledger (`.coding-progress/proposals/STATUS.md`, updated
+2026-12-20) classifies 37 patches: 17 applies-clean, 18 already applied,
+1 partially applied (`A1-A1.036`) and 1 validated but blocked by drift
+(`A5-039`). That is patch-level, not one verdict per queue row.
 
 Verdict key: **already covered** (works on HEAD, no patch needed), **patch
 applied** (wiring is in the tree), **needs-author** (patch conflicts or is

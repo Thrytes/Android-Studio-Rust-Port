@@ -697,7 +697,7 @@ fn code_uses(line: &str, mask: &[bool], name: &str) -> Vec<usize> {
 fn boundaries_clear(chars: &[char], start: usize, end: usize) -> bool {
     let before = start.checked_sub(1).map(|index| chars[index]);
     let after = chars.get(end).copied();
-    !before.map_or(false, is_word_char) && !after.map_or(false, is_word_char)
+    !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char)
 }
 
 /// Whether the occurrence at `start` is selected from another value

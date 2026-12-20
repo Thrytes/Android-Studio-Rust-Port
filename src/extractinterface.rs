@@ -210,7 +210,7 @@ fn override_site(text: &str, signature: &str) -> Option<usize> {
         let starts_word = text[..at]
             .chars()
             .next_back()
-            .map_or(true, |ch| !is_ident_part(ch));
+            .is_none_or(|ch| !is_ident_part(ch));
         if boundary && starts_word && !before.ends_with("override") {
             return Some(at);
         }

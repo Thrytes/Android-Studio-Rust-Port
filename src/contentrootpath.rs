@@ -60,7 +60,7 @@ pub fn root_for<'a>(path: &str, roots: &'a [(String, String)]) -> Option<&'a str
         // Compare normalized lengths: a trailing slash or a `.` segment must
         // not make one spelling of the same root look longer than another.
         let length = normalize(root).len();
-        if best.map_or(true, |(_, best_length)| length > best_length) {
+        if best.is_none_or(|(_, best_length)| length > best_length) {
             best = Some((root.as_str(), length));
         }
     }
@@ -152,7 +152,7 @@ fn module_name(module: &str) -> String {
 fn module_path(module: &str) -> String {
     module
         .trim()
-        .split(|c| c == ':' || c == '/' || c == '\\')
+        .split([':', '/', '\\'])
         .filter(|part| !part.is_empty() && *part != ".")
         .collect::<Vec<_>>()
         .join("/")

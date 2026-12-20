@@ -89,7 +89,7 @@ pub fn announce(info: &LineInfo) -> Vec<String> {
 ///
 /// The caret line is 1-based and may point past the end while a document is
 /// being reloaded, so a miss is normal rather than an error.
-pub fn current<'a>(lines: &'a [LineInfo], caret_line: usize) -> Option<&'a LineInfo> {
+pub fn current(lines: &[LineInfo], caret_line: usize) -> Option<&LineInfo> {
     lines.iter().find(|info| info.line == caret_line)
 }
 

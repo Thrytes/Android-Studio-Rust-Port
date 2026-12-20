@@ -282,7 +282,7 @@ fn class_name(line: &str) -> Option<String> {
         if matches!(*token, "class" | "interface" | "object") {
             let next = tokens.get(index + 1)?;
             let name = next
-                .split(|c: char| matches!(c, '(' | '{' | ':' | '<'))
+                .split(['(', '{', ':', '<'])
                 .next()?;
             if is_ident(name) {
                 return Some(name.to_string());

@@ -44,28 +44,27 @@ referenced outside its own module today.
 
 ## Measured
 
-Source: `BENCHMARKS.md`. These are library micro-benchmarks, not end-to-end IDE
-latency.
+Source: [`BENCHMARKS.md`](BENCHMARKS.md), table "Latest results" (2026-12-20,
+median of 5 runs). These are library micro-benchmarks, not end-to-end IDE
+latency. They were re-measured at HEAD `7686f33` on a shared machine with other
+workers running, so treat deltas against earlier runs with care.
 
 - Full re-tokenisation of a 2000-line / ~110 KB file (`highlight_full`):
-  median 5.303 ms, p95 6.837 ms - `BENCHMARKS.md`, table "Results from
-  2026-12-13, median of 5 runs (milliseconds)".
+  median 8.799 ms, p95 9.522 ms.
 - One-line incremental re-tokenisation (`highlight_incremental_one_line`):
-  median 2.873 ms, p95 3.108 ms - same table.
-- 1000 offset->line lookups (`line_index_lookup_x1000`): median 2.500 ms,
-  p95 2.928 ms - same table.
+  median 5.231 ms, p95 6.288 ms.
+- 1000 offset->line lookups (`line_index_lookup_x1000`): median 3.231 ms,
+  p95 3.321 ms.
 - 10k-line index build plus 1000 lookups (`line_index_build_10k`): median
-  0.254 ms, p95 0.276 ms - `BENCHMARKS.md`, table "Micro-benchmarks added
-  2026-12-16, median of 3 runs (milliseconds)".
+  0.513 ms, p95 0.536 ms.
 
 **Opening a 10 MB file.** `large_file_open_10mb` (open plus the first 200
-lines tokenised) measures median 13.715 ms, p95 19.749 ms, and
+lines tokenised) measures median 25.941 ms, p95 27.737 ms, and
 `large_file_full_highlight_10mb` (full-file tokenisation, a separate cost)
-measures median 774.669 ms, p95 901.885 ms - `BENCHMARKS.md`, dated table
-"Large-file tier added 2026-12-16" (median of 3 runs), also summarised under
-"Latest results". The open-to-first-viewport number passes the `< 500 ms`
-target from the targets table; the full-highlight cost is a separate number
-and is much larger.
+measures median 1162.986 ms, p95 2026.560 ms - same "Latest results" table.
+The open-to-first-viewport number passes the `< 500 ms` target from the
+targets table; the full-highlight cost is a separate number and is much
+larger.
 
 The harness measures tokenisation (`highlight::tokens_for_lines` and
 `highlight::incremental` in `benchmarks/ide.rs`), not the per-frame egui
@@ -110,3 +109,8 @@ The harness measures tokenisation (`highlight::tokens_for_lines` and
 5. **Use `LineIndex` on the caret path** instead of the linear `offset_of` /
    `line_col_at` scans in `src/studio.rs`, and wire `RangeSet` for diagnostic
    ranges.
+
+All five are still open at this refresh (2026-12-20): `Document::text` is still
+a `String`, `editor_body` still lays out the whole buffer, `RangeSet` has no
+consumer outside its module, and the highlight cache key is still the document
+text only.

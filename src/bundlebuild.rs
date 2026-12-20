@@ -89,7 +89,7 @@ pub fn size_check(path: &str, size: u64) -> Result<(), String> {
 /// A trailing separator is dropped so callers can pass either the directory
 /// as printed by Gradle or one joined from a project path.
 pub fn mapping_file(outputs_dir: &str) -> String {
-    let dir = outputs_dir.trim_end_matches(|c| c == '/' || c == '\\');
+    let dir = outputs_dir.trim_end_matches(['/', '\\']);
     format!("{dir}/mapping/mapping.txt")
 }
 
@@ -102,7 +102,7 @@ pub fn summary(module: &str, variant: &str, aab: Option<&str>) -> String {
     match aab {
         Some(path) => {
             let name = path
-                .rsplit(|c| c == '/' || c == '\\')
+                .rsplit(['/', '\\'])
                 .next()
                 .unwrap_or(path);
             format!(":{module}:{variant}: {name}")

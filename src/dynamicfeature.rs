@@ -118,7 +118,7 @@ pub fn edges(modules: &[Module], name: Option<&str>) -> Vec<Edge> {
     let mut edges = Vec::new();
     for module in modules
         .iter()
-        .filter(|module| name.map_or(true, |wanted| module.name == wanted))
+        .filter(|module| name.is_none_or(|wanted| module.name == wanted))
     {
         for dependency in &module.dependencies {
             edges.push(Edge {

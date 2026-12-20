@@ -80,7 +80,7 @@ pub fn summary(path: &str) -> String {
 
 /// Split `path` into the directory (including its separator) and file name.
 fn split_name(path: &str) -> (&str, &str) {
-    match path.rfind(|character| character == '/' || character == '\\') {
+    match path.rfind(['/', '\\']) {
         Some(index) => path.split_at(index + 1),
         None => ("", path),
     }

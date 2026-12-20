@@ -180,7 +180,7 @@ fn package_from_path(path: &str) -> String {
 }
 
 /// Sorted, deduped adjacency list over the packages present in `graph`.
-fn adjacency<'a>(graph: &'a [(String, Vec<String>)]) -> BTreeMap<&'a str, Vec<&'a str>> {
+fn adjacency(graph: &[(String, Vec<String>)]) -> BTreeMap<&str, Vec<&str>> {
     let mut map: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for (package, imports) in graph {
         let entry = map.entry(package.as_str()).or_default();

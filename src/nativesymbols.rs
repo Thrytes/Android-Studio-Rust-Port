@@ -66,7 +66,7 @@ pub fn parse_symbols(text: &str) -> Vec<Symbol> {
 /// starts at or below the biased address - the same rule debuggers use for
 /// `nm` output. `None` means the address falls before the first symbol (or
 /// below the load bias), where no name can be claimed.
-pub fn resolve<'a>(addr: u64, symbols: &'a [Symbol], load_bias: u64) -> Option<&'a str> {
+pub fn resolve(addr: u64, symbols: &[Symbol], load_bias: u64) -> Option<&str> {
     let relative = addr.checked_sub(load_bias)?;
     let index = symbols.partition_point(|symbol| symbol.addr <= relative);
     if index == 0 {
@@ -80,7 +80,7 @@ pub fn resolve<'a>(addr: u64, symbols: &'a [Symbol], load_bias: u64) -> Option<&
 /// Sections are `(start, end, name)` triples with a half-open `[start, end)`
 /// range, so a boundary address belongs to the next section rather than the
 /// previous one. The first match wins when ranges overlap.
-pub fn section_of<'a>(addr: u64, sections: &'a [(u64, u64, String)]) -> Option<&'a str> {
+pub fn section_of(addr: u64, sections: &[(u64, u64, String)]) -> Option<&str> {
     sections
         .iter()
         .find(|(start, end, _)| *start <= addr && addr < *end)

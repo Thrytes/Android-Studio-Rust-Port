@@ -69,7 +69,7 @@ pub fn parse(text: &str) -> Vec<Fingerprint> {
 }
 
 /// Entry for `ordinal`, created on first sight.
-fn signer<'a>(signers: &'a mut Vec<(u32, Fingerprint)>, ordinal: u32) -> &'a mut Fingerprint {
+fn signer(signers: &mut Vec<(u32, Fingerprint)>, ordinal: u32) -> &mut Fingerprint {
     if let Some(index) = signers.iter().position(|(number, _)| *number == ordinal) {
         return &mut signers[index].1;
     }

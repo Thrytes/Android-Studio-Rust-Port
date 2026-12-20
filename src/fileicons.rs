@@ -75,7 +75,7 @@ pub fn for_path(path: &str) -> Icon {
 /// trailing dot is ignored rather than yielding an empty extension.
 fn last_extension(path: &str) -> Option<&str> {
     let name = path
-        .rsplit(|c| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(path);
     let dot = name.rfind('.')?;

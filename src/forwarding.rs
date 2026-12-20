@@ -33,7 +33,7 @@ impl Method {
     fn is_unit(&self) -> bool {
         self.returns
             .as_deref()
-            .map_or(true, |return_type| return_type == "Unit")
+            .is_none_or(|return_type| return_type == "Unit")
     }
 
     /// Kotlin declaration without `override`, e.g. `fun foo(a: Int): String`.
@@ -776,7 +776,7 @@ fn find_word(text: &str, word: &str) -> Option<usize> {
     text.match_indices(word).find_map(|(index, _)| {
         let before = text[..index].chars().next_back();
         let after = text[index + word.len()..].chars().next();
-        let boundary = |ch: Option<char>| ch.map_or(true, |ch| !is_ident(ch));
+        let boundary = |ch: Option<char>| ch.is_none_or(|ch| !is_ident(ch));
         if boundary(before) && boundary(after) {
             Some(index)
         } else {

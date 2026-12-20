@@ -40,7 +40,7 @@ fn is_name_character(character: char) -> bool {
 /// The separator style of `avd_home` is kept, so a Windows home stays a Windows
 /// path and a Unix home stays a Unix path.
 fn join_path(avd_home: &str, name: &str) -> String {
-    let home = avd_home.trim_end_matches(|character| character == '/' || character == '\\');
+    let home = avd_home.trim_end_matches(['/', '\\']);
     if home.is_empty() {
         return name.to_string();
     }

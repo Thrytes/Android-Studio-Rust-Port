@@ -498,7 +498,7 @@ fn set_attribute(xml: &str, element_start: usize, name: &str, value: &str) -> Op
             None => {
                 if tag[index..].starts_with(&name_chars) {
                     let after = index + name_chars.len();
-                    if tag.get(after).map_or(false, |c| *c == '=' || c.is_whitespace()) {
+                    if tag.get(after).is_some_and(|c| *c == '=' || c.is_whitespace()) {
                         name_at = Some(index);
                         break;
                     }
@@ -511,14 +511,14 @@ fn set_attribute(xml: &str, element_start: usize, name: &str, value: &str) -> Op
     let new_tag: String = match name_at {
         Some(name_at) => {
             let mut at = name_at + name_chars.len();
-            while tag.get(at).map_or(false, |c| c.is_whitespace()) {
+            while tag.get(at).is_some_and(|c| c.is_whitespace()) {
                 at += 1;
             }
             if tag.get(at) != Some(&'=') {
                 return None;
             }
             at += 1;
-            while tag.get(at).map_or(false, |c| c.is_whitespace()) {
+            while tag.get(at).is_some_and(|c| c.is_whitespace()) {
                 at += 1;
             }
             let (value_start, value_end) = match tag.get(at) {

@@ -148,7 +148,7 @@ pub fn min_sdk(text: &str) -> Option<u32> {
                 "minSdk"
             };
             let after = &line[at + keyword.len()..];
-            if after.chars().next().map_or(false, is_identifier_continue) {
+            if after.chars().next().is_some_and(is_identifier_continue) {
                 from = at + keyword.len();
                 continue;
             }
@@ -247,7 +247,7 @@ fn leading_u32(text: &str) -> Option<u32> {
     }
 
     let rest = &text[digits.len()..];
-    if rest.chars().next().map_or(false, is_identifier_continue) {
+    if rest.chars().next().is_some_and(is_identifier_continue) {
         return None;
     }
 
@@ -284,11 +284,11 @@ fn guard_in_line(line: &str, since: u32) -> bool {
         let before_ok = rest[..at]
             .chars()
             .next_back()
-            .map_or(true, |character| !is_identifier_continue(character));
+            .is_none_or(|character| !is_identifier_continue(character));
         let after_ok = rest[end..]
             .chars()
             .next()
-            .map_or(true, |character| !is_identifier_continue(character));
+            .is_none_or(|character| !is_identifier_continue(character));
 
         if before_ok && after_ok {
             let after = rest[end..].trim_start();
@@ -312,7 +312,7 @@ fn boundary_before(text: &str, at: usize) -> bool {
     text[..at]
         .chars()
         .next_back()
-        .map_or(true, |character| !is_identifier_continue(character))
+        .is_none_or(|character| !is_identifier_continue(character))
 }
 
 /// Replace comments and string/char literals with spaces, keeping newlines.

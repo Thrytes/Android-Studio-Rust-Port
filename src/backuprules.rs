@@ -189,7 +189,7 @@ fn file_label(file: &str) -> String {
 fn reference_name(reference: &str) -> String {
     let reference = reference.trim().trim_matches(|c| c == '"' || c == '\'');
     let name = reference
-        .rsplit(|c| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(reference)
         .trim();

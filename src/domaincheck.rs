@@ -158,7 +158,7 @@ pub fn domain_from_url(url: &str) -> Option<String> {
     };
     // The authority ends at the first path, query or fragment delimiter.
     let authority = rest
-        .split(|ch| matches!(ch, '/' | '?' | '#'))
+        .split(['/', '?', '#'])
         .next()
         .unwrap_or("");
     let host = authority.rsplit('@').next().unwrap_or(authority);

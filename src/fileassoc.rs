@@ -20,7 +20,7 @@ const DEFAULT_ASSOCIATIONS: [(&str, &str); 3] =
 /// an extension, and a trailing dot is ignored rather than yielding an empty
 /// extension.
 pub fn extension_of(path: &str) -> Option<String> {
-    let name = path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let dot = name.rfind('.')?;
     if dot == 0 || dot + 1 == name.len() {
         return None;

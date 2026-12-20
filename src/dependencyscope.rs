@@ -204,7 +204,7 @@ fn is_known_config(config: &str) -> bool {
 
 /// First quoted string on a line, with either quote style.
 fn quoted(text: &str) -> Option<&str> {
-    let start = text.find(|c| c == '"' || c == '\'')?;
+    let start = text.find(['"', '\''])?;
     let quote = text[start..].chars().next()?;
     let rest = &text[start + quote.len_utf8()..];
     let end = rest.find(quote)?;

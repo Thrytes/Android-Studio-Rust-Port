@@ -471,7 +471,7 @@ fn add_supertype(text: &str, body: &ClassBody) -> String {
             ':' if paren == 0
                 && angle == 0
                 && chars.get(i + 1) != Some(&':')
-                && i.checked_sub(1).map_or(true, |j| chars[j] != ':') =>
+                && i.checked_sub(1).is_none_or(|j| chars[j] != ':') =>
             {
                 has_supertype = true;
             }

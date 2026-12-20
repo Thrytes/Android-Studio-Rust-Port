@@ -500,7 +500,7 @@ fn scan_assignments(tokens: &[Token], out: &mut Vec<(String, usize)>) {
 /// Whether the word at `k` is followed by an assignment or in-place mutation.
 fn is_assignment_at(tokens: &[Token], k: usize) -> bool {
     let mut j = k + 1;
-    if tokens.get(j).map_or(false, |t| is_punct(t, '[')) {
+    if tokens.get(j).is_some_and(|t| is_punct(t, '[')) {
         j = matching(tokens, j).map(|close| close + 1).unwrap_or(j);
     }
     let Some(Tok::Punct(ch)) = tokens.get(j).map(|t| &t.tok) else {
@@ -549,7 +549,7 @@ fn is_setter(name: &str, params: &[(String, String)]) -> bool {
     let Some(rest) = name.strip_prefix("set") else {
         return false;
     };
-    rest.chars().next().map_or(false, |c| c.is_uppercase())
+    rest.chars().next().is_some_and(|c| c.is_uppercase())
 }
 
 /// `name` -> `getName`.
@@ -826,7 +826,7 @@ fn is_type_like(word: &str) -> bool {
     match word {
         "byte" | "short" | "int" | "long" | "float" | "double" | "boolean" | "char" | "var"
         | "void" => true,
-        _ => word.chars().next().map_or(false, |c| c.is_uppercase()),
+        _ => word.chars().next().is_some_and(|c| c.is_uppercase()),
     }
 }
 

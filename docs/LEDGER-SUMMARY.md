@@ -5,7 +5,7 @@ Generated view of the authoritative catalog ledger,
 local-only working state; this summary is regenerated from it and is never
 hand-edited. Do not "fix" numbers here - fix the ledger and regenerate.
 
-The snapshot below was generated on 2026-12-17 from the project root; the
+The snapshot below was generated on 2026-12-20 from the project root; the
 generator exited 0.
 
 ## Generator
@@ -41,16 +41,16 @@ $rows | Where-Object { $_.state -eq 'partial' } | Select-Object -First 10 | ForE
 }
 ```
 
-## Snapshot 2026-12-17
+## Snapshot 2026-12-20
 
 ```text
 total rows: 800
 
 counts per state:
-  helper   591
-  partial   62
-  passed    19
-  wired    128
+  helper   173
+  partial  231
+  passed     9
+  wired    387
 
 counts per group:
   group 1    20
@@ -95,14 +95,14 @@ counts per group:
   group 40   20
 
 first 10 partial rows:
-  RS-069  RS-069 Partial Source review    Medium 04 / Language intelligence and refactoring Inline v
-  RS-070  RS-070 Partial Source review    Medium 04 / Language intelligence and refactoring Introduc
-  RS-079  RS-079 Partial Source review    Small 04 / Language intelligence and refactoring Surround
-  RS-095  RS-095 Partial Source review    Small 05 / Gradle, dependencies and build output Rebuild p
-  RS-122  RS-122 Partial Source review    Big 07 / XML layouts and visual design Layout design surfa
-  RS-125  RS-125 Partial Source review    Medium 07 / XML layouts and visual design Bidirectional co
-  RS-129  RS-129 Partial Source review    Medium 07 / XML layouts and visual design Guidelines and b
-  RS-140  RS-140 Partial Source review    Small 07 / XML layouts and visual design Surface render fa
-  RS-141  RS-141 Partial Source review    Big 08 / Jetpack Compose authoring Compiled Compose Previe
-  RS-142  RS-142 Partial Source review    Big 08 / Jetpack Compose authoring Interactive Compose Pre
+  RS-007  RS-007 No workflow found Source review
+  RS-011  RS-011 No workflow found Source review
+  RS-014  RS-014 No workflow found Source review
+  RS-022  RS-022 No workflow found Source review
+  RS-027  RS-027 Helper only Source review
+  RS-032  RS-032 No workflow found Source review
+  RS-035  RS-035 No workflow found Source review
+  RS-036  RS-036 No workflow found Source review
+  RS-038  RS-038 No workflow found Source review
+  RS-042  RS-042 Reproduced failure Observed in a scratch fixture
 ```

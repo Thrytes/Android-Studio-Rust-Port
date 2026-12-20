@@ -218,7 +218,7 @@ pub fn generic_params(signature: &str) -> Vec<String> {
                 .chars()
                 .take_while(|ch| is_ident_continue(*ch))
                 .collect();
-            if name.chars().next().map_or(false, is_ident_start) {
+            if name.chars().next().is_some_and(is_ident_start) {
                 Some(name)
             } else {
                 None
@@ -577,7 +577,7 @@ fn type_arguments(text: &str, name: &str) -> Option<Vec<String>> {
             let before_ok = line[..index]
                 .chars()
                 .last()
-                .map_or(true, |ch| !is_ident_continue(ch));
+                .is_none_or(|ch| !is_ident_continue(ch));
             let after = line[index + name.len()..].trim_start();
             if before_ok && after.starts_with('<') {
                 let start = line.len() - after.len();
@@ -882,7 +882,7 @@ fn method_name(text: &str) -> Option<String> {
         .collect();
     name.reverse();
     let name: String = name.into_iter().collect();
-    if name.chars().next().map_or(false, is_ident_start) {
+    if name.chars().next().is_some_and(is_ident_start) {
         Some(name)
     } else {
         None
@@ -896,7 +896,7 @@ fn property_name(text: &str) -> Option<String> {
         .chars()
         .take_while(|ch| is_ident_continue(*ch))
         .collect();
-    if name.chars().next().map_or(false, is_ident_start) {
+    if name.chars().next().is_some_and(is_ident_start) {
         Some(name)
     } else {
         None
@@ -1017,7 +1017,7 @@ fn is_ident_continue(ch: char) -> bool {
 
 fn is_identifier(text: &str) -> bool {
     let mut chars = text.chars();
-    chars.next().map_or(false, is_ident_start) && chars.all(is_ident_continue)
+    chars.next().is_some_and(is_ident_start) && chars.all(is_ident_continue)
 }
 
 #[cfg(test)]

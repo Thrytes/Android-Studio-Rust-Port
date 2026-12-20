@@ -195,7 +195,7 @@ fn nearest_by_start(old: &ElementRef, next: &[ElementRef]) -> Option<usize> {
             continue;
         }
         let candidate = (element.start.abs_diff(old.start), element.start, index);
-        if best.map_or(true, |best| candidate < best) {
+        if best.is_none_or(|best| candidate < best) {
             best = Some(candidate);
         }
     }

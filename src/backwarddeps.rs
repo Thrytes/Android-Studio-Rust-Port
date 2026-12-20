@@ -176,7 +176,7 @@ fn covers(candidate: &str, target: &str) -> bool {
     candidate == target
         || candidate
             .strip_prefix(target)
-            .map_or(false, |rest| rest.starts_with('.'))
+            .is_some_and(|rest| rest.starts_with('.'))
 }
 
 #[cfg(test)]

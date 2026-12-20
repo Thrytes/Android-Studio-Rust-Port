@@ -104,7 +104,7 @@ pub fn filter<'a>(
     let host = host_abi();
     let mut selected: Vec<&SystemImage> = images
         .iter()
-        .filter(|image| api.map_or(true, |wanted| image.api == wanted))
+        .filter(|image| api.is_none_or(|wanted| image.api == wanted))
         .filter(|image| abi.is_empty() || image.abi.eq_ignore_ascii_case(abi))
         .collect();
 
@@ -128,7 +128,7 @@ pub fn label(image: &SystemImage) -> String {
 ///
 /// Highest API first, then the host ABI, then the plain `google_apis` variant;
 /// the remaining tie-breakers only make the choice deterministic.
-pub fn default_choice<'a>(images: &'a [SystemImage]) -> Option<&'a SystemImage> {
+pub fn default_choice(images: &[SystemImage]) -> Option<&SystemImage> {
     let host = host_abi();
     images.iter().min_by(|a, b| {
         b.api

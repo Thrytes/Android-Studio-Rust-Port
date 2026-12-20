@@ -253,7 +253,7 @@ pub fn parse_call(text: &str, offset: usize) -> Option<(String, Vec<String>)> {
                             let span = end - start;
                             let replace = best
                                 .as_ref()
-                                .map_or(true, |(best_start, best_end, _, _)| {
+                                .is_none_or(|(best_start, best_end, _, _)| {
                                     span < best_end - best_start
                                 });
                             if replace {

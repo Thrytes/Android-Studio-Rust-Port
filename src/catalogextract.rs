@@ -218,7 +218,7 @@ fn find_quoted_coordinate(
             Some((start, quote)) => {
                 if ch == quote {
                     if let Some((module, version)) = parse_coordinate(&line[start + 1..index]) {
-                        let matches = want_module.map_or(true, |want| want == module.as_str());
+                        let matches = want_module.is_none_or(|want| want == module.as_str());
                         if matches {
                             return Some((start, index + ch.len_utf8(), module, version));
                         }

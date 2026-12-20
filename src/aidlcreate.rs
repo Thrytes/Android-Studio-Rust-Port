@@ -118,7 +118,7 @@ fn is_package_line(line: &str) -> bool {
 /// Whole-word prefix test, so `packageName` is not a `package` statement.
 fn starts_with_keyword(text: &str, keyword: &str) -> bool {
     match text.strip_prefix(keyword) {
-        Some(rest) => rest.chars().next().map_or(true, char::is_whitespace),
+        Some(rest) => rest.chars().next().is_none_or(char::is_whitespace),
         None => false,
     }
 }
@@ -190,11 +190,11 @@ fn find_word(text: &str, word: &str) -> Option<usize> {
         let before_ok = text[..start]
             .chars()
             .next_back()
-            .map_or(true, |c| !is_ident_char(c));
+            .is_none_or(|c| !is_ident_char(c));
         let after_ok = text[end..]
             .chars()
             .next()
-            .map_or(true, |c| !is_ident_char(c));
+            .is_none_or(|c| !is_ident_char(c));
         if before_ok && after_ok {
             return Some(start);
         }

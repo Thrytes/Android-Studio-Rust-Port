@@ -219,7 +219,7 @@ fn parse_java_param(param: &str) -> Option<(String, String)> {
         if let Some(stripped) = rest.strip_prefix("final") {
             // `final` modifies the parameter, not its type; do not eat the
             // prefix of a type that merely starts with the same letters.
-            if stripped.chars().next().map_or(true, |c| !is_ident(c)) {
+            if stripped.chars().next().is_none_or(|c| !is_ident(c)) {
                 rest = stripped;
                 continue;
             }
@@ -326,7 +326,7 @@ fn redirect_line(line: &str, class: &str) -> String {
 }
 
 fn line_without_ending(line: &str) -> &str {
-    line.trim_end_matches(|c| c == '\r' || c == '\n')
+    line.trim_end_matches(['\r', '\n'])
 }
 
 /// Words that can precede a constructor name in a declaration.
@@ -380,8 +380,8 @@ fn find_word(text: &str, word: &str) -> Option<usize> {
         let before_ok = text[..start]
             .chars()
             .next_back()
-            .map_or(true, |c| !is_ident(c));
-        let after_ok = text[end..].chars().next().map_or(true, |c| !is_ident(c));
+            .is_none_or(|c| !is_ident(c));
+        let after_ok = text[end..].chars().next().is_none_or(|c| !is_ident(c));
         if before_ok && after_ok {
             return Some(start);
         }

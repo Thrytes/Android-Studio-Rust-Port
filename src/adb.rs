@@ -761,7 +761,7 @@ impl SourceLink {
             let boundary = rest[..position]
                 .chars()
                 .next_back()
-                .map_or(true, char::is_whitespace);
+                .is_none_or(char::is_whitespace);
             if boundary {
                 if let Some(link) = Self::from_frame(&rest[position..]) {
                     return Some(link);

@@ -1,5 +1,15 @@
 # Commit plan
 
+> Historical snapshot: this plan describes the working tree on 2026-12-17 19:56.
+> It is kept as a record of that grouping, not as a current to-do list.
+>
+> Resolution checked 2026-12-20: every file in G1-G11 and the in-flight list
+> was committed after `f3faf85` (`git log f3faf85..HEAD --name-only`), so the
+> groups below are marked resolved. The excluded fixture `strings.xml` is still
+> uncommitted and was never part of this plan. Current gate numbers live in
+> [`COMPATIBILITY.md`](../COMPATIBILITY.md) and
+> [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md), not here.
+
 Snapshot: 2026-12-17 19:56 local; 95 working-tree files. Generated from read-only `git status --short` / `git diff --stat` / `git log`; nothing was staged or committed.
 
 Verification: each group command was run hidden on 2026-12-17 and recorded below. A failed group is marked blocked and left unfixed - its files may belong to another worker.
@@ -18,7 +28,7 @@ Recent history:
 
 Active claims at snapshot: ``bench-readme``, ``ledger-summary-refresh``, ``workspace-split``.
 
-## G1 - Documentation and release notes
+## G1 - Documentation and release notes - resolved
 
 Suggested message: `docs: refresh README, developer guide, changelog and release metadata`
 
@@ -48,7 +58,7 @@ Verified: PASS - `cargo check --locked` - 2026-12-17 19:50 - `Finished dev profi
 - `ROADMAP.md`
 - `THIRD_PARTY_NOTICES.md`
 
-## G2 - Test-suite additions
+## G2 - Test-suite additions - resolved
 
 Suggested message: `test: extend CLI, LSP, subprocess, terminal and workflow coverage`
 
@@ -68,7 +78,7 @@ Verified: PASS - `cargo test --locked --test cli --test lsp --test subprocess_ou
 - `tests/terminal.rs`
 - `tests/workflow_e2e.rs`
 
-## G3 - Device, AVD and deployment modules
+## G3 - Device, AVD and deployment modules - resolved
 
 Suggested message: `feat: complete device, AVD, deployment and session tooling`
 
@@ -96,7 +106,7 @@ Verified: PASS (shared run) - `cargo test --locked --lib` - 2026-12-17 19:51 - `
 - `src/sessionrecord.rs`
 - `src/splitinstall.rs`
 
-## G4 - Preview, layout and Compose tooling
+## G4 - Preview, layout and Compose tooling - resolved
 
 Suggested message: `feat: complete layout preview, Compose tooling and preview settings`
 
@@ -121,7 +131,7 @@ Verified: PASS (shared run) - `cargo test --locked --lib` - 2026-12-17 19:51 - `
 - `src/recomposition.rs`
 - `src/runpreview.rs`
 
-## G5 - Debugger, build output and logcat
+## G5 - Debugger, build output and logcat - resolved
 
 Suggested message: `feat: complete debugger client, build output and logcat filtering`
 
@@ -135,7 +145,7 @@ Verified: PASS (shared run) - `cargo test --locked --lib` - 2026-12-17 19:51 - `
 - `src/debugger_client.rs`
 - `src/logcatfilter.rs`
 
-## G6 - Refactoring, inspection and translation tools
+## G6 - Refactoring, inspection and translation tools - resolved
 
 Suggested message: `feat: complete inline variable, surround, UI check and translation tools`
 
@@ -149,7 +159,7 @@ Verified: PASS (shared run) - `cargo test --locked --lib` - 2026-12-17 19:51 - `
 - `src/translations.rs`
 - `src/uicheck.rs`
 
-## G8 - Repository hygiene and scripts
+## G8 - Repository hygiene and scripts - resolved
 
 Suggested message: `chore: add the verification script and ignore secret patterns`
 
@@ -161,7 +171,7 @@ Verified: PASS - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ve
 - `scripts/README.md`
 - `scripts/verify.ps1`
 
-## G9 - Benchmark harness and measured tables
+## G9 - Benchmark harness and measured tables - resolved
 
 Suggested message: `bench: expand the IDE startup benchmark and measured tables`
 
@@ -171,7 +181,7 @@ Verified: PASS - `cargo bench --bench ide -- --runs 5` - 2026-12-17 19:54 - exit
 
 - `benchmarks/ide.rs`
 
-## G10 - Compatibility evidence
+## G10 - Compatibility evidence - resolved
 
 Suggested message: `docs(compatibility): refresh the measured results and harness`
 
@@ -181,7 +191,7 @@ Verified: PASS - `cargo test --locked --test workflow_e2e` - 2026-12-17 19:53 - 
 
 - `compatibility/run.ps1`
 
-## G11 - GUI launcher and studio glue
+## G11 - GUI launcher and studio glue - resolved
 
 Suggested message: `feat: complete the GUI launcher and studio glue`
 
@@ -192,7 +202,7 @@ Verified: PASS - `cargo test --locked --test cli` - 2026-12-17 19:53 - `test res
 - `src/bin/rust_studio.rs`
 - `src/main.rs`
 
-## In flight, wait
+## In flight, wait - resolved (all nine files were committed later)
 
 - `BENCHMARKS.md` - modified 19:48, within 30 min of the snapshot
 - `benchmarks/README.md` - modified 19:53, within 30 min of the snapshot

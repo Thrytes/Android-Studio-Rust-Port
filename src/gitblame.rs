@@ -57,7 +57,7 @@ pub fn parse_porcelain(output: &str) -> Vec<BlameLine> {
 }
 
 /// Author of the annotation for a 1-based line number.
-pub fn author_of<'a>(lines: &'a [BlameLine], line: usize) -> Option<&'a str> {
+pub fn author_of(lines: &[BlameLine], line: usize) -> Option<&str> {
     // Records are not guaranteed to be ordered, so scan instead of indexing.
     lines
         .iter()

@@ -58,7 +58,7 @@ pub fn page_count(total: usize, size: usize) -> usize {
 /// Clamping keeps a resize or a stale scroll position from producing an empty
 /// view: the last page is returned instead. `size` is clamped to one, matching
 /// [`page_count`].
-pub fn page<'a, T>(rows: &'a [T], page: usize, size: usize) -> &'a [T] {
+pub fn page<T>(rows: &[T], page: usize, size: usize) -> &[T] {
     let size = size.max(1);
     // page_count is never zero, and clamping before multiplying avoids an
     // overflow when the caller passes a huge page index.

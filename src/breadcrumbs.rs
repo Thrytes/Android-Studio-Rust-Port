@@ -66,7 +66,7 @@ pub fn from_structure(path: &str, symbols: &[(String, usize)]) -> Vec<Crumb> {
     // Use the last non-empty segment as the file label; fall back to the raw
     // path for inputs that are nothing but separators.
     let label = path
-        .split(|c| c == '/' || c == '\\')
+        .split(['/', '\\'])
         .filter(|s| !s.is_empty())
         .last()
         .unwrap_or(path)

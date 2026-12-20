@@ -41,7 +41,7 @@ pub fn typed(text: &str, caret: usize, ch: char) -> (String, usize) {
 
     if let Some(close) = closer_for(ch) {
         // Pair only at a word boundary: `foo(` must not become `foo()`.
-        if next.map_or(true, char::is_whitespace) {
+        if next.is_none_or(char::is_whitespace) {
             let mut out = String::with_capacity(text.len() + ch.len_utf8() + close.len_utf8());
             out.push_str(&text[..at]);
             out.push(ch);

@@ -165,7 +165,7 @@ fn scan(text: &str) -> Vec<(Member, usize, usize)> {
                     if let Some(class) = classes.last() {
                         let in_class_body = class.body == depth;
                         let outside_companion =
-                            companions.last().map_or(true, |body| *body < depth);
+                            companions.last().is_none_or(|body| *body < depth);
                         if in_class_body && outside_companion {
                             if let Some((name, start, stop)) = java_member(text, &mask, i) {
                                 found.push((
@@ -287,7 +287,7 @@ fn member_end(mask: &[u8], start: usize, kotlin: bool) -> usize {
             b'\n' if kotlin && saw_equals && closed_params && depth == 0 && parens == 0 => {
                 // Kotlin expression body (`fun f() = value`): stop at the
                 // newline unless the next line is a more indented continuation.
-                if next_line_indent(mask, i).map_or(true, |indent| indent <= line_indent(mask, start))
+                if next_line_indent(mask, i).is_none_or(|indent| indent <= line_indent(mask, start))
                 {
                     return i;
                 }

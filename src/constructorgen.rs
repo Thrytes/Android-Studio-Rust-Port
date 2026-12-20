@@ -229,7 +229,7 @@ fn initializes(constructor: &str, name: &str) -> bool {
         let value = &compact[value_at..];
         if value.starts_with(name) {
             let after = value[name.len()..].chars().next();
-            if after.map_or(true, |c| !is_ident_char(c)) {
+            if after.is_none_or(|c| !is_ident_char(c)) {
                 return true;
             }
         }

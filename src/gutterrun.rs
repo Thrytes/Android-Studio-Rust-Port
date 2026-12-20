@@ -223,7 +223,7 @@ fn fun_name(line: &str) -> Option<String> {
         let before_ok = rest[..position]
             .chars()
             .last()
-            .map_or(true, |ch| !is_identifier_char(ch));
+            .is_none_or(|ch| !is_identifier_char(ch));
         let after = &rest[position + "fun".len()..];
         let after_ok = after.starts_with(|ch: char| ch.is_whitespace() || ch == '<');
         if before_ok && after_ok {

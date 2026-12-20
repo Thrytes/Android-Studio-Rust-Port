@@ -228,7 +228,7 @@ fn parse_arguments(text: &str) -> Option<BuildField> {
 
 /// Find and read the next single- or double-quoted literal in `text`.
 fn next_literal(text: &str) -> Option<(String, &str)> {
-    let index = text.find(|ch| ch == '"' || ch == '\'')?;
+    let index = text.find(['"', '\''])?;
     read_quoted(&text[index..])
 }
 

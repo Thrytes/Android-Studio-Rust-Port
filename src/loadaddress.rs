@@ -189,7 +189,7 @@ fn parse_hex(token: &str) -> Option<u64> {
 
 /// Last component of a `/` or `\` separated path.
 fn file_name(path: &str) -> &str {
-    path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 #[cfg(test)]

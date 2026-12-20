@@ -144,7 +144,7 @@ pub fn reject(fixes: &[Fix], title: &str) -> Vec<Fix> {
 }
 
 /// Pick the fix at `index`, as the preview list would number it.
-pub fn select<'a>(fixes: &'a [Fix], index: usize) -> Option<&'a Fix> {
+pub fn select(fixes: &[Fix], index: usize) -> Option<&Fix> {
     fixes.get(index)
 }
 

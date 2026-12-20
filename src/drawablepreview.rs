@@ -240,7 +240,7 @@ fn path_tags(xml: &str) -> Vec<&str> {
         let boundary = xml[after..]
             .chars()
             .next()
-            .map_or(true, |ch| ch.is_whitespace() || ch == '>' || ch == '/');
+            .is_none_or(|ch| ch.is_whitespace() || ch == '>' || ch == '/');
         if !boundary {
             search = after;
             continue;
@@ -384,7 +384,7 @@ fn le_u32(bytes: &[u8], offset: usize) -> Option<u32> {
 /// Whether `path` ends in `extension`, ignoring case and directory style.
 fn has_extension(path: &str, extension: &str) -> bool {
     let name = path
-        .rsplit(|ch| ch == '/' || ch == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(path);
     name.rsplit_once('.')

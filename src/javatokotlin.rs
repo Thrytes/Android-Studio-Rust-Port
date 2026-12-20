@@ -138,7 +138,7 @@ pub fn fields(kotlin: &str) -> Vec<String> {
         let code = code_before_comment(line).trim();
         let inside_function = function_bodies
             .last()
-            .map_or(false, |body_depth| depth >= *body_depth);
+            .is_some_and(|body_depth| depth >= *body_depth);
 
         if !inside_function && is_property_decl(code) {
             found.push(code.to_string());
@@ -279,7 +279,7 @@ fn collect_member<'a>(lines: &[&'a str], start: usize) -> Option<Member<'a>> {
         .collect::<Vec<_>>()
         .join(" ");
     let cutoff = joined
-        .find(|ch| ch == '{' || ch == ';')
+        .find(['{', ';'])
         .unwrap_or(joined.len());
     let prefix = &joined[..cutoff];
     let paren = prefix.find('(');
@@ -738,10 +738,10 @@ fn is_property_decl(code: &str) -> bool {
                     .split_whitespace()
                     .skip_while(|candidate| *candidate != word)
                     .nth(1)
-                    .map_or(false, |name| {
+                    .is_some_and(|name| {
                         name.chars()
                             .next()
-                            .map_or(false, |ch| ch.is_alphabetic() || ch == '_')
+                            .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
                     })
             }
             "public" | "private" | "protected" | "internal" | "lateinit" | "const"
@@ -781,7 +781,7 @@ fn find_word(text: &str, word: &str) -> Option<usize> {
     for (index, _) in text.match_indices(word) {
         let before = text[..index].chars().next_back();
         let after = text[index + word.len()..].chars().next();
-        if !before.map_or(false, is_ident_char) && !after.map_or(false, is_ident_char) {
+        if !before.is_some_and(is_ident_char) && !after.is_some_and(is_ident_char) {
             return Some(index);
         }
     }

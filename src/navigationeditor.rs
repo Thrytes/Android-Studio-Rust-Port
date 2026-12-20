@@ -336,7 +336,7 @@ fn check_deep_link(uri: &str) -> Result<(), String> {
         return Err(format!("invalid scheme: {scheme}"));
     }
     let host = rest
-        .split(|ch: char| ch == '/' || ch == '?' || ch == '#')
+        .split(['/', '?', '#'])
         .next()
         .unwrap_or("");
     if host.is_empty() {

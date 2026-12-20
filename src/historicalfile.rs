@@ -32,7 +32,7 @@ pub fn parse_revisions(text: &str) -> Vec<Revision> {
     // Why: split_inclusive keeps each line ending, so CRLF content survives
     // the round trip instead of being normalized to LF.
     for line in text.split_inclusive('\n') {
-        let bare = line.trim_end_matches(|c: char| c == '\r' || c == '\n');
+        let bare = line.trim_end_matches(['\r', '\n']);
 
         if let Some(commit) = header_commit(bare) {
             // A header starts a new block, so flush the previous one first.

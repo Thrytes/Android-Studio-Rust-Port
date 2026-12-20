@@ -120,7 +120,7 @@ pub fn enabled_ids(profile: &Profile) -> Vec<String> {
         .collect();
     ids.sort();
     ids.dedup();
-    ids.retain(|id| effective(profile, id).map_or(false, |rule| rule.severity != OFF));
+    ids.retain(|id| effective(profile, id).is_some_and(|rule| rule.severity != OFF));
     ids
 }
 
@@ -137,7 +137,7 @@ pub fn summary(profile: &Profile) -> String {
     ids.dedup();
     let disabled = ids
         .iter()
-        .filter(|id| effective(profile, id).map_or(false, |rule| rule.severity == OFF))
+        .filter(|id| effective(profile, id).is_some_and(|rule| rule.severity == OFF))
         .count();
     // Every project-level entry overrides the IDE default, so the list length
     // is the override count worth showing to the user.

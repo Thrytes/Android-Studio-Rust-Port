@@ -227,11 +227,11 @@ fn starts_with_sql_keyword(text: &str) -> bool {
     let text = text.trim_start();
     SQL_KEYWORDS.iter().any(|keyword| {
         text.get(..keyword.len())
-            .map_or(false, |prefix| prefix.eq_ignore_ascii_case(keyword))
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(keyword))
             && text
                 .get(keyword.len()..)
                 .and_then(|rest| rest.chars().next())
-                .map_or(true, |c| !is_word_char(c))
+                .is_none_or(|c| !is_word_char(c))
     })
 }
 
@@ -248,7 +248,7 @@ fn contains_sql_keyword(text: &str) -> bool {
             && rest[end..]
                 .chars()
                 .next()
-                .map_or(false, |c| c.is_whitespace())
+                .is_some_and(|c| c.is_whitespace())
         {
             return true;
         }

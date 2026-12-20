@@ -51,7 +51,7 @@ fn task_line<'a>(output: &'a str, task: &str) -> Option<&'a str> {
 
 /// Whether Gradle reported `task` as up to date, i.e. skipped it.
 pub fn was_up_to_date(output: &str, task: &str) -> bool {
-    task_line(output, task).map_or(false, |line| line.contains("UP-TO-DATE"))
+    task_line(output, task).is_some_and(|line| line.contains("UP-TO-DATE"))
 }
 
 /// Whether Gradle actually executed `task` in `output`.
@@ -59,7 +59,7 @@ pub fn was_up_to_date(output: &str, task: &str) -> bool {
 /// A task that was up to date, restored from cache or had no sources did not
 /// produce a fresh output, so only a plain `> Task <name>` line counts.
 pub fn task_executed(output: &str, task: &str) -> bool {
-    task_line(output, task).map_or(false, |line| {
+    task_line(output, task).is_some_and(|line| {
         !line.contains("UP-TO-DATE") && !line.contains("FROM-CACHE") && !line.contains("NO-SOURCE")
     })
 }
@@ -157,7 +157,7 @@ fn push_coordinate(found: &mut Vec<String>, raw: &str) {
 /// coordinate and is rejected.
 fn clean_coordinate(raw: &str) -> String {
     let token = raw.split_whitespace().next().unwrap_or("");
-    let token = token.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | ']' | '\''));
+    let token = token.trim_end_matches(['.', ',', ';', ')', ']', '\'']);
 
     let parts: Vec<&str> = token.split(':').collect();
     if parts.len() < 2 || parts.iter().any(|part| part.is_empty()) {

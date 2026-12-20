@@ -92,7 +92,7 @@ fn parse_start_tag(chars: &[char], element_start: usize) -> Option<StartTag> {
     let name_end = index;
     let mut attrs = Vec::new();
     loop {
-        while chars.get(index).map_or(false, |ch| ch.is_whitespace()) {
+        while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
             index += 1;
         }
         match chars.get(index) {
@@ -117,14 +117,14 @@ fn parse_start_tag(chars: &[char], element_start: usize) -> Option<StartTag> {
                 if name.is_empty() {
                     return None;
                 }
-                while chars.get(index).map_or(false, |ch| ch.is_whitespace()) {
+                while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
                     index += 1;
                 }
                 if chars.get(index) != Some(&'=') {
                     return None;
                 }
                 index += 1;
-                while chars.get(index).map_or(false, |ch| ch.is_whitespace()) {
+                while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
                     index += 1;
                 }
                 let quote = match chars.get(index) {

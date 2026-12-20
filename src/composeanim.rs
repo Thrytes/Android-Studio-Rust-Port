@@ -166,7 +166,7 @@ pub fn easing_of(text: &str) -> String {
     };
     let rest = text[index + "easing".len()..].trim_start();
     let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
-    let rest = rest.trim_start_matches(|ch| ch == '"' || ch == '\'');
+    let rest = rest.trim_start_matches(['"', '\'']);
     let name: String = rest
         .chars()
         .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
@@ -444,7 +444,7 @@ fn word_index(text: &str, word: &str) -> Option<usize> {
         let index = from + offset;
         let before = text[..index].chars().next_back();
         let after = text[index + word.len()..].chars().next();
-        let boundary = |ch: Option<char>| ch.map_or(true, |c| !c.is_alphanumeric() && c != '_');
+        let boundary = |ch: Option<char>| ch.is_none_or(|c| !c.is_alphanumeric() && c != '_');
         if boundary(before) && boundary(after) {
             return Some(index);
         }
@@ -461,13 +461,13 @@ fn number_at(text: &str, start: usize) -> Option<(f64, usize)> {
         end += 1;
     }
     let mut digits = 0;
-    while bytes.get(end).map_or(false, |byte| byte.is_ascii_digit()) {
+    while bytes.get(end).is_some_and(|byte| byte.is_ascii_digit()) {
         end += 1;
         digits += 1;
     }
     if bytes.get(end) == Some(&b'.') {
         end += 1;
-        while bytes.get(end).map_or(false, |byte| byte.is_ascii_digit()) {
+        while bytes.get(end).is_some_and(|byte| byte.is_ascii_digit()) {
             end += 1;
             digits += 1;
         }
@@ -486,7 +486,7 @@ fn first_number(text: &str) -> Option<f64> {
         let signed = matches!(byte, b'-' | b'+')
             && bytes
                 .get(start + 1)
-                .map_or(false, |next| next.is_ascii_digit() || *next == b'.');
+                .is_some_and(|next| next.is_ascii_digit() || *next == b'.');
         if byte.is_ascii_digit() || signed {
             if let Some((value, _)) = number_at(text, start) {
                 return Some(value);

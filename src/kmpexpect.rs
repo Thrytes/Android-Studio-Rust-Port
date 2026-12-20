@@ -157,7 +157,7 @@ pub fn summary(expectations: &[String], actuals_list: &[(String, String, String)
 fn target_of(path: &str) -> String {
     // Windows callers mix separators; splitting on both keeps inference
     // independent of which one the path happens to use.
-    for segment in path.split(|c| c == '/' || c == '\\') {
+    for segment in path.split(['/', '\\']) {
         let lower = segment.to_ascii_lowercase();
         let target = match lower.as_str() {
             "androidmain" => Some("android".to_string()),

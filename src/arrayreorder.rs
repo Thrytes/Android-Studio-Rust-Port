@@ -141,7 +141,7 @@ fn item_spans(body: &str) -> Vec<(usize, usize, usize, usize)> {
         let is_item = body[after..]
             .chars()
             .next()
-            .map_or(false, |c| c.is_whitespace() || c == '>');
+            .is_some_and(|c| c.is_whitespace() || c == '>');
         if !is_item {
             rest = after;
             continue;

@@ -168,7 +168,7 @@ fn find_command(line: &str, command: &str) -> Option<usize> {
         let boundary_before = line[..start]
             .chars()
             .next_back()
-            .map_or(true, |ch| !is_word_char(ch));
+            .is_none_or(|ch| !is_word_char(ch));
         let after = &line[start + command.len()..];
         if boundary_before && after.trim_start().starts_with('(') {
             return Some(start);
@@ -261,7 +261,7 @@ fn abi_filters(line: &str) -> Vec<String> {
     // unrelated quoted strings later on the line out of the model.
     let rest = &line[index + "abiFilters".len()..];
     let rest = rest
-        .split(|ch: char| ch == '}' || ch == ')')
+        .split(['}', ')'])
         .next()
         .unwrap_or(rest);
     let quoted = quoted_strings(rest);

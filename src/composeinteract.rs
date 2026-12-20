@@ -420,7 +420,7 @@ fn strip_remember_keyword(text: &str) -> Option<&str> {
             let boundary = before
                 .chars()
                 .last()
-                .map_or(true, |ch| !is_identifier_char(ch));
+                .is_none_or(|ch| !is_identifier_char(ch));
             if boundary {
                 return Some(before);
             }
@@ -458,7 +458,7 @@ fn strip_binding_operator(text: &str) -> Option<&str> {
         if before
             .chars()
             .last()
-            .map_or(true, |ch| !is_identifier_char(ch))
+            .is_none_or(|ch| !is_identifier_char(ch))
         {
             return Some(before);
         }

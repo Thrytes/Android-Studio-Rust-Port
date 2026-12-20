@@ -275,7 +275,7 @@ pub fn complete(text: &str, offset: usize) -> Vec<Suggestion> {
 /// because the editor runs on Windows as well as Unix.
 pub fn is_build_script(path: &str) -> bool {
     let name = path
-        .rsplit(|ch| ch == '/' || ch == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(path);
     matches!(

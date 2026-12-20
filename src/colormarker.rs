@@ -28,7 +28,7 @@ pub fn colors(text: &str) -> Vec<ColorSpan> {
     while i < chars.len() {
         let prefix = if chars[i] == '#' {
             1
-        } else if chars[i] == '0' && chars.get(i + 1).map_or(false, |c| *c == 'x' || *c == 'X') {
+        } else if chars[i] == '0' && chars.get(i + 1).is_some_and(|c| *c == 'x' || *c == 'X') {
             2
         } else {
             i += 1;

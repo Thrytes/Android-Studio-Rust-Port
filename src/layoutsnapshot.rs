@@ -88,7 +88,7 @@ fn parse_header(line: &str) -> Option<(u64, String)> {
 /// displayed elsewhere.
 pub fn save(snapshot: &Snapshot, dir: &str) -> String {
     let dir = dir
-        .trim_end_matches(|c| c == '/' || c == '\\')
+        .trim_end_matches(['/', '\\'])
         .replace('\\', "/");
     let name = format!("layout-{}.xml", snapshot.taken_at);
     if dir.is_empty() {

@@ -2676,6 +2676,8 @@ pub struct Studio {
     pub density_message: String,
     /// Bitmap name for the density variant inspector (RS-531).
     pub density_name: String,
+    /// Whether the bitmap density inspector window is open (RS-531).
+    pub density_inspect_open: bool,
     /// Display density override dialog.
     pub device_error: Option<String>,
     pub selected_device: Option<String>,
@@ -4493,6 +4495,7 @@ impl Studio {
             density_plan: None,
             density_message: String::new(),
             density_name: String::new(),
+            density_inspect_open: false,
             device_error: None,
             selected_device: None,
             secondary_open: false,
@@ -7889,8 +7892,6 @@ impl Studio {
     pub fn load_project(&mut self, dir: &Path) {
         // A build started for the previous project must not outlive it.
         self.cancel_run();
-        // A build started for the previous project must not outlive it.
-        self.cancel_run();
         // Normalise so the session file keys the project the same way whether it
         // was opened from the CLI as `./fixtures/demo-app` or via the picker.
         let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
@@ -7917,11 +7918,6 @@ impl Studio {
         } else {
             String::new()
         };
-        self.excluded_folders = if self.restore_session {
-            saved_excluded_folders(dir)
-        } else {
-            Vec::new()
-        };
         self.file_templates = if self.restore_session {
             saved_file_templates(dir)
         } else {
@@ -7935,8 +7931,6 @@ impl Studio {
             self.file_nesting_rules = String::new();
         }
         self.tree = scan_tree(dir);
-        self.project_stamps = crate::filewatch::snapshot(dir, SKIP_DIRS);
-        self.project_poll_at = None;
         self.project_stamps = crate::filewatch::snapshot(dir, SKIP_DIRS);
         self.project_poll_at = None;
         // CODEOWNERS drives the owners shown next to changed files.
@@ -7955,11 +7949,6 @@ impl Studio {
             self.sync = SyncState::Never;
         }
         self.sync_dependencies.clear();
-        // A search still running belongs to the project being left; bump the
-        // generation so its late answer can never land in the new project.
-        self.find_in_files = crate::findinfiles::FindInFilesState::default();
-        self.find_in_files_generation += 1;
-        self.find_in_files_rx = None;
         // A search still running belongs to the project being left; bump the
         // generation so its late answer can never land in the new project.
         self.find_in_files = crate::findinfiles::FindInFilesState::default();
@@ -21228,7 +21217,7 @@ impl Studio {
             .doc()
             .map(|doc| (doc.path.clone(), doc.text.clone(), doc.caret));
         self.banner = Some(Banner::Info(
-            "Recording macro - Ctrl+Alt+Shift+R stops.".to_string(),
+            "Recording macro - Alt+M stops.".to_string(),
         ));
     }
 

@@ -88,7 +88,7 @@ fn strip_offset(symbol: &str) -> Option<String> {
     if symbol.is_empty() {
         return None;
     }
-    let name = match symbol.rfind(|character: char| character == '+' || character == '-') {
+    let name = match symbol.rfind(['+', '-']) {
         Some(index) if is_offset(symbol[index + 1..].trim()) => symbol[..index].trim_end(),
         _ => symbol,
     };

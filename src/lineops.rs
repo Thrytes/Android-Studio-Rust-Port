@@ -101,7 +101,7 @@ pub fn trim_trailing_whitespace(text: &str) -> String {
     let (lines, trailing) = split_lines(text);
     let trimmed: Vec<&str> = lines
         .iter()
-        .map(|line| line.trim_end_matches(|c| c == ' ' || c == '\t'))
+        .map(|line| line.trim_end_matches([' ', '\t']))
         .collect();
     join_lines(&trimmed, trailing, "\n")
 }

@@ -287,7 +287,7 @@ pub fn for_source<'a>(
     files: &'a [SourceFileCoverage],
     path: &str,
 ) -> Option<&'a SourceFileCoverage> {
-    let name = path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     files
         .iter()
         .find(|file| file.name.eq_ignore_ascii_case(name))

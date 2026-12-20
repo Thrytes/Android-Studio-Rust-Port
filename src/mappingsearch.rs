@@ -35,7 +35,7 @@ pub fn parse(text: &str) -> Vec<ClassMapping> {
             continue;
         }
 
-        if line.chars().next().map_or(false, char::is_whitespace) {
+        if line.chars().next().is_some_and(char::is_whitespace) {
             // Indented line: a member of the most recent header. Without a
             // header there is nothing to attach it to, so drop it.
             if let Some(mapping) = mappings.last_mut() {

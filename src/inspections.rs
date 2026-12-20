@@ -138,7 +138,7 @@ fn inspect_whitespace(lines: &[&str], findings: &mut Vec<Finding>) {
 
         // Only the indentation counts: a tab inside a string literal next to
         // spaces in the code is not mixed indentation.
-        let rest = line.trim_start_matches(|c| c == ' ' || c == '\t');
+        let rest = line.trim_start_matches([' ', '\t']);
         let indent = &line[..line.len() - rest.len()];
         if indent.contains('\t') && indent.contains(' ') {
             findings.push(Finding::new(
@@ -216,7 +216,7 @@ fn inspect_todo_markers(lines: &[&str], findings: &mut Vec<Finding>) {
 fn marker_is_whole_word(line: &str, offset: usize, length: usize) -> bool {
     let before = line[..offset].chars().next_back();
     let after = line[offset + length..].chars().next();
-    !before.map_or(false, is_word_char) && !after.map_or(false, is_word_char)
+    !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char)
 }
 
 /// True when `offset` falls inside a double-quoted string literal.
@@ -351,7 +351,7 @@ fn empty_block_keyword(code: &str) -> Option<&'static str> {
     let mut best: Option<(usize, &'static str)> = None;
     for keyword in CONTROL_KEYWORDS {
         if let Some(position) = last_word_position(head, keyword) {
-            if best.map_or(true, |(best_position, _)| position > best_position) {
+            if best.is_none_or(|(best_position, _)| position > best_position) {
                 best = Some((position, keyword));
             }
         }
@@ -366,8 +366,8 @@ fn last_word_position(text: &str, word: &str) -> Option<usize> {
     while let Some(offset) = text[from..].find(word) {
         let start = from + offset;
         let end = start + word.len();
-        let before_ok = text[..start].chars().next_back().map_or(true, |c| !is_word_char(c));
-        let after_ok = text[end..].chars().next().map_or(true, |c| !is_word_char(c));
+        let before_ok = text[..start].chars().next_back().is_none_or(|c| !is_word_char(c));
+        let after_ok = text[end..].chars().next().is_none_or(|c| !is_word_char(c));
         if before_ok && after_ok {
             position = Some(start);
         }

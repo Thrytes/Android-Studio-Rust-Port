@@ -196,7 +196,7 @@ pub fn diff(a: &[Header], b: &[Header]) -> Vec<String> {
         }
     }
     // The output is specified as sorted by name, not by the +/- marker.
-    names.sort_by(|left, right| left.to_ascii_lowercase().cmp(&right.to_ascii_lowercase()));
+    names.sort_by_key(|left| left.to_ascii_lowercase());
 
     let mut lines = Vec::new();
     for name in names {

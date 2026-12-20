@@ -90,7 +90,7 @@ pub fn summary(attachments: &[Attachment]) -> String {
 
 /// Last path component, accepting both separators (reports mix `/` and `\`).
 fn file_name(path: &str) -> &str {
-    path.rsplit(|c| c == '/' || c == '\\')
+    path.rsplit(['/', '\\'])
         .next()
         .unwrap_or(path)
 }

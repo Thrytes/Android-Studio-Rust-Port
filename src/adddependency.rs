@@ -86,8 +86,8 @@ pub fn is_duplicate(text: &str, dependency: &Dependency) -> bool {
             // sides must end at a coordinate boundary.
             let before = code[..start].chars().next_back();
             let after = code[end..].chars().next();
-            let before_ok = before.map_or(true, |c| !is_coordinate_char(c));
-            let after_ok = after.map_or(true, |c| {
+            let before_ok = before.is_none_or(|c| !is_coordinate_char(c));
+            let after_ok = after.is_none_or(|c| {
                 c == ':' || c == '"' || c == '\'' || c == ')' || c.is_whitespace()
             });
             if before_ok && after_ok {
@@ -203,8 +203,8 @@ pub fn verify_resolved(output: &str, dependency: &Dependency) -> bool {
             let end = start + needle.len();
             let before = line[..start].chars().next_back();
             let after = line[end..].chars().next();
-            let before_ok = before.map_or(true, |c| !is_coordinate_char(c));
-            let after_ok = after.map_or(true, |c| !is_coordinate_char(c));
+            let before_ok = before.is_none_or(|c| !is_coordinate_char(c));
+            let after_ok = after.is_none_or(|c| !is_coordinate_char(c));
             if before_ok && after_ok {
                 return true;
             }
@@ -578,7 +578,7 @@ fn declaration_body(line: &str) -> Option<&str> {
 /// First quoted coordinate on a line, if it is a complete one.
 fn quoted_coordinate(line: &str) -> Option<Dependency> {
     let code = strip_comment(line);
-    let start = code.find(|c| c == '"' || c == '\'')?;
+    let start = code.find(['"', '\''])?;
     let quote = code[start..].chars().next()?;
     let rest = &code[start + quote.len_utf8()..];
     let end = rest.find(quote)?;

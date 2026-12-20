@@ -118,7 +118,7 @@ fn sha256_compress(state: &mut [u32; 8], block: &[u8; 64]) {
 /// 64-digit SHA-256 value and the file name must be present.
 pub fn parse_checksum_text(text: &str) -> Option<(String, String)> {
     // Checksum files usually end with a newline; it is not part of the name.
-    let line = text.trim_end_matches(|c| c == '\r' || c == '\n');
+    let line = text.trim_end_matches(['\r', '\n']);
     let separator = line.find(' ')?;
     let hex = &line[..separator];
     let rest = &line[separator + 1..];

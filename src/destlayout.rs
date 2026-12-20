@@ -210,7 +210,7 @@ fn to_snake(name: &str) -> String {
                 Some(prev) if prev.is_ascii_lowercase() || prev.is_ascii_digit() => true,
                 // Last capital of an acronym before a normal word.
                 Some(prev) if prev.is_ascii_uppercase() => {
-                    next.map_or(false, |next| next.is_ascii_lowercase())
+                    next.is_some_and(|next| next.is_ascii_lowercase())
                 }
                 _ => false,
             };
@@ -273,7 +273,7 @@ pub fn set_layout(xml: &str, id: &str, layout: &str) -> Option<String> {
     }
     let tag = start_tags(xml).into_iter().find(|tag| {
         is_destination(tag)
-            && attr(tag, "android:id").map_or(false, |attribute| bare_id(attribute.value) == wanted)
+            && attr(tag, "android:id").is_some_and(|attribute| bare_id(attribute.value) == wanted)
     })?;
 
     // Accept `foo`, `@layout/foo` and stray whitespace from editor input.

@@ -49,7 +49,7 @@ pub fn visible(kind: FileKind, show_compiled: bool) -> bool {
 }
 
 /// Keep the entries that should be visible, preserving their order.
-pub fn filter<'a>(files: &'a [String], show_compiled: bool) -> Vec<&'a String> {
+pub fn filter(files: &[String], show_compiled: bool) -> Vec<&String> {
     files
         .iter()
         .filter(|file| visible(kind(file), show_compiled))
@@ -96,7 +96,7 @@ fn has_extension(path: &str, wanted: &[&str]) -> bool {
 /// Splits on both separators because the IDE runs on Windows but sees
 /// Gradle-style paths with `/`.
 fn has_dir(path: &str, name: &str) -> bool {
-    path.split(|character| character == '/' || character == '\\')
+    path.split(['/', '\\'])
         .any(|segment| segment == name)
 }
 

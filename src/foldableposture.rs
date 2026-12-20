@@ -162,7 +162,7 @@ pub fn guest_confirms(posture: &Posture, wm_size_output: &str) -> Option<bool> {
     let screen = parse_wm_size(wm_size_output)?;
     Some(
         posture_for_screen(screen)
-            .map_or(false, |observed| observed.name == posture.name),
+            .is_some_and(|observed| observed.name == posture.name),
     )
 }
 

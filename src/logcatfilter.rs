@@ -273,7 +273,7 @@ pub fn filter<'a>(
             level_at_least(entry.level, minimum)
                 && folded_tag
                     .as_deref()
-                    .map_or(true, |tag| entry.tag.to_lowercase().as_str() == tag)
+                    .is_none_or(|tag| entry.tag.to_lowercase().as_str() == tag)
                 && entry.message.to_lowercase().contains(&folded_query)
         })
         .collect()

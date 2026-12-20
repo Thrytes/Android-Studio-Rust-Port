@@ -27,9 +27,10 @@ This applies in repository spaces (issues, pull requests, discussions) and
 when representing the project elsewhere. Maintainers may edit or remove
 content and may temporarily or permanently ban contributors for violations.
 
-Report incidents privately to the maintainer via the contact in
-[SECURITY.md](SECURITY.md); reports are handled confidentially. Maintainers
-who are involved in an incident step out of handling it.
+Report incidents privately to the maintainer through the private reporting
+route described in [SECURITY.md](SECURITY.md); reports are handled
+confidentially. Maintainers who are involved in an incident step out of
+handling it.
 
 ## Attribution
 

@@ -305,7 +305,7 @@ fn attr_value<'a>(attrs: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
 /// Split the part after `://` into host and the remaining path/query tail.
 fn split_authority(rest: &str) -> (&str, &str) {
     let end = rest
-        .find(|ch| ch == '/' || ch == '?')
+        .find(['/', '?'])
         .unwrap_or(rest.len());
     (&rest[..end], &rest[end..])
 }

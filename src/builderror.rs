@@ -60,7 +60,7 @@ pub fn parse_log(text: &str) -> Vec<BuildIssue> {
 pub fn location(issue: &BuildIssue) -> String {
     let name = issue
         .path
-        .rsplit(|c: char| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .filter(|name| !name.is_empty())
         .unwrap_or(&issue.path);

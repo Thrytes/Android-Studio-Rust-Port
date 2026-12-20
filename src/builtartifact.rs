@@ -153,7 +153,7 @@ pub fn resolve_path(outputs_dir: &str, artifact: &Artifact) -> String {
         return artifact.path.clone();
     }
     let dir = outputs_dir
-        .trim_end_matches(|c| c == '/' || c == '\\')
+        .trim_end_matches(['/', '\\'])
         .replace('\\', "/");
     let file = artifact.path.replace('\\', "/");
     let file = file.trim_start_matches('/');

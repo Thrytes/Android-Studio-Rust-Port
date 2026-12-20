@@ -186,7 +186,7 @@ fn unquote(raw: &str) -> String {
     }
     // Outside quotes, `#` and `;` start a comment that is not part of the value.
     let end = value
-        .find(|c| c == '#' || c == ';')
+        .find(['#', ';'])
         .unwrap_or(value.len());
     value[..end].trim_end().to_string()
 }

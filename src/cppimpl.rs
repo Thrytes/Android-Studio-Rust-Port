@@ -91,7 +91,7 @@ pub fn class_of(name: &str) -> Option<&str> {
     // A single qualifier segment is ambiguous (`ns::bar` vs `Widget::bar`).
     // Template arguments or a capitalized name mark it as a type.
     let looks_like_class =
-        qualifier.contains('<') || qualifier.chars().next().map_or(false, char::is_uppercase);
+        qualifier.contains('<') || qualifier.chars().next().is_some_and(char::is_uppercase);
     looks_like_class.then_some(qualifier)
 }
 

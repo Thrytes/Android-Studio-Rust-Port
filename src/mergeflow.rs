@@ -72,8 +72,8 @@ fn split_message(text: &str) -> (&str, Option<String>) {
     for (index, _) in text.match_indices("-m") {
         let before = text[..index].chars().next_back();
         let after = text[index + 2..].chars().next();
-        let standalone = before.map_or(true, char::is_whitespace)
-            && after.map_or(true, char::is_whitespace);
+        let standalone = before.is_none_or(char::is_whitespace)
+            && after.is_none_or(char::is_whitespace);
         if !standalone {
             continue;
         }

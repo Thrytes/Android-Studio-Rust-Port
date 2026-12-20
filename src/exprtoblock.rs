@@ -83,7 +83,7 @@ fn starts_call(expression: &str, keyword: &str) -> bool {
         return false;
     };
     // `iffy(...)` starts with `if` but is a call, not a control structure.
-    if rest.chars().next().map_or(false, is_ident) {
+    if rest.chars().next().is_some_and(is_ident) {
         return false;
     }
     rest.trim_start().starts_with('(')
@@ -126,7 +126,7 @@ fn has_top_level_word(text: &str, word: &str) -> bool {
         if depth == 0 && text[index..].starts_with(word) {
             let before = text[..index].chars().next_back();
             let after = text[index + word.len()..].chars().next();
-            let bounded = |c: Option<char>| c.map_or(true, |c| !is_ident(c));
+            let bounded = |c: Option<char>| c.is_none_or(|c| !is_ident(c));
             if bounded(before) && bounded(after) {
                 return true;
             }
@@ -222,7 +222,7 @@ fn strip_return(body: &str) -> &str {
         return body;
     };
     // `returns(...)` is a call, not a return statement.
-    if rest.chars().next().map_or(false, is_ident) {
+    if rest.chars().next().is_some_and(is_ident) {
         return body;
     }
     let rest = rest.trim_start();

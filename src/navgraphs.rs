@@ -385,7 +385,7 @@ fn contains_id(graph: &NavGraph, id: &str) -> bool {
 /// Resolve the entry point of a graph. A start destination that names a nested
 /// graph is followed into that graph, returning the destination and the graph
 /// that owns it.
-pub fn entry<'a>(graph: &'a NavGraph) -> Option<(&'a Destination, &'a NavGraph)> {
+pub fn entry(graph: &NavGraph) -> Option<(&Destination, &NavGraph)> {
     let start = bare_id(&graph.start);
     if start.is_empty() {
         return None;

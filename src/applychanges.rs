@@ -203,7 +203,7 @@ pub fn decide(changes: &[(String, bool)], app_running: bool) -> Decision {
 
 /// Last path segment, accepting both `/` and `\` separators.
 fn file_name(path: &str) -> &str {
-    path.rsplit(|ch| ch == '/' || ch == '\\').next().unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Whether `path` lives in a `res/` directory.

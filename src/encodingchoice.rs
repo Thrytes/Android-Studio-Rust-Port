@@ -104,7 +104,7 @@ pub fn preview(bytes: &[u8], encoding: &str) -> Choice {
 }
 
 /// Drop a BOM only when it belongs to the encoding being previewed.
-fn strip_matching_bom<'a>(bytes: &'a [u8], kind: Kind) -> &'a [u8] {
+fn strip_matching_bom(bytes: &[u8], kind: Kind) -> &[u8] {
     let bom = match kind {
         Kind::Utf8 => UTF8_BOM,
         Kind::Utf16Le => UTF16_LE_BOM,

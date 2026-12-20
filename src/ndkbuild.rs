@@ -161,7 +161,7 @@ fn assignment(line: &str) -> Option<(&str, &str, bool)> {
     let mut found: Option<(usize, usize, bool)> = None;
     for (marker, append) in [(":=", false), ("+=", true), ("=", false)] {
         if let Some(index) = line.find(marker) {
-            if found.map_or(true, |(best, _, _)| index < best) {
+            if found.is_none_or(|(best, _, _)| index < best) {
                 found = Some((index, marker.len(), append));
             }
         }

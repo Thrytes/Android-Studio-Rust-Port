@@ -72,7 +72,7 @@ pub fn with_package(text: &str, package: &str) -> String {
 
 /// Path of the generated Kotlin file: `<root>/<package path>/<Name>.kt`.
 pub fn file_path(package: &str, name: &str, source_root: &str) -> String {
-    let root = source_root.trim_end_matches(|c| c == '/' || c == '\\');
+    let root = source_root.trim_end_matches(['/', '\\']);
     let package_path = package.replace('.', "/");
     match (root.is_empty(), package_path.is_empty()) {
         (true, true) => format!("{}.kt", name),
@@ -226,7 +226,7 @@ fn has_package_declaration(text: &str) -> bool {
             Some(rest) => rest
                 .chars()
                 .next()
-                .map_or(false, |c| c.is_alphanumeric() || c == '_'),
+                .is_some_and(|c| c.is_alphanumeric() || c == '_'),
             None => false,
         }
     })

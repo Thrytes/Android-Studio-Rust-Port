@@ -57,7 +57,7 @@ pub fn find(text: &str, literal: &str) -> Vec<Occurrence> {
 fn token_boundaries(chars: &[char], start: usize, end: usize) -> bool {
     let before = start.checked_sub(1).map(|index| chars[index]);
     let after = chars.get(end).copied();
-    !before.map_or(false, is_token_char) && !after.map_or(false, is_token_char)
+    !before.is_some_and(is_token_char) && !after.is_some_and(is_token_char)
 }
 
 /// Best-effort type name for a literal, using the target languages' spelling.

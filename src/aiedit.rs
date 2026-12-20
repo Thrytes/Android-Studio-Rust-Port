@@ -88,7 +88,7 @@ fn split_rationale(rest: &str) -> (&str, String) {
         let before = &rest[..index];
         let after = rest[index + 1..].chars().next();
         let starts_comment = (index == 0 || ends_with_whitespace(before))
-            && after.map_or(true, char::is_whitespace);
+            && after.is_none_or(char::is_whitespace);
         if starts_comment {
             return (before.trim_end(), rest[index + 1..].trim().to_string());
         }

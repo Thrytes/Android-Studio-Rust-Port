@@ -61,7 +61,7 @@ pub fn filter<'a>(classes: &'a [ClassNode], namespace: &str) -> Vec<&'a ClassNod
                 || class
                     .name
                     .strip_prefix(namespace)
-                    .map_or(false, |rest| rest.starts_with('.'))
+                    .is_some_and(|rest| rest.starts_with('.'))
         })
         .collect()
 }

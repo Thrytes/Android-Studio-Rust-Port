@@ -109,7 +109,7 @@ pub fn resolve_import(text: &str, symbol: &str, source_roots: &[String]) -> Opti
         format!("{}/{symbol}.aidl", package.replace('.', "/"))
     };
     source_roots.iter().find_map(|root| {
-        let root = root.trim_end_matches(|c: char| c == '/' || c == '\\');
+        let root = root.trim_end_matches(['/', '\\']);
         (!root.is_empty()).then(|| format!("{root}/{relative}"))
     })
 }
@@ -178,11 +178,11 @@ fn find_word(text: &str, word: &str) -> Option<usize> {
         let before_ok = text[..start]
             .chars()
             .next_back()
-            .map_or(true, |c| !is_ident_char(c));
+            .is_none_or(|c| !is_ident_char(c));
         let after_ok = text[end..]
             .chars()
             .next()
-            .map_or(true, |c| !is_ident_char(c));
+            .is_none_or(|c| !is_ident_char(c));
         if before_ok && after_ok {
             return Some(start);
         }

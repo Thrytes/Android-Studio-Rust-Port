@@ -4,6 +4,8 @@ Statuses: todo | partial | implemented (acceptance not re-run) | verified
 
 Tracked against `Rust-Studio-400-Feature-Port-Catalog.md`. A status of implemented means the repo has the feature; the catalog acceptance check still has to be re-run and recorded before it counts as verified.
 
+This is the legacy RS-001..RS-400 view, last updated 2026-12-18. Current per-row state for all 800 ids lives in `.coding-progress/features.json` (local) and is summarised in `EVIDENCE-INDEX.md` and `LEDGER-SUMMARY.md`.
+
 | ID | Size | Feature | Status |
 |---|---|---|---|
 | RS-001 | B | Project import | implemented |

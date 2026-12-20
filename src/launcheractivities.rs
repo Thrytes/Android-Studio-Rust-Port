@@ -161,7 +161,7 @@ fn last_segment(name: &str) -> Option<&str> {
 }
 
 fn is_true(value: Option<&str>) -> bool {
-    value.map_or(false, |value| value.trim().eq_ignore_ascii_case("true"))
+    value.is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
 }
 
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {

@@ -253,7 +253,7 @@ fn parse_flavor_body(body: &str, out: &mut Vec<Flavor>) {
                 || body[create_end..]
                     .chars()
                     .next()
-                    .map_or(true, |next| !is_word_char(next)));
+                    .is_none_or(|next| !is_word_char(next)));
         if create_word {
             let paren = skip_trivia(body, create_end);
             if body[paren..].starts_with('(') {
@@ -505,13 +505,13 @@ fn find_code_word(text: &str, word: &str, from: usize) -> Option<usize> {
             || text[..index]
                 .chars()
                 .next_back()
-                .map_or(true, |ch| !is_word_char(ch));
+                .is_none_or(|ch| !is_word_char(ch));
         let after = index + word.len();
         let after_ok = after >= text.len()
             || text[after..]
                 .chars()
                 .next()
-                .map_or(true, |ch| !is_word_char(ch));
+                .is_none_or(|ch| !is_word_char(ch));
         if before_ok && after_ok {
             return Some(index);
         }

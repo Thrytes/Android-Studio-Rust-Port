@@ -262,7 +262,7 @@ fn strip_line_suffix(mut token: &str) -> &str {
 /// Extension of the file name part of a path-like token.
 fn extension(token: &str) -> Option<&str> {
     let name = token
-        .rsplit(|ch| ch == '/' || ch == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(token);
     let (stem, extension) = name.rsplit_once('.')?;

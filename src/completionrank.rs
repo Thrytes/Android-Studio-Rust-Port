@@ -245,7 +245,7 @@ fn accessible(declared: Option<&str>, wanted: Option<&str>) -> bool {
         // Free functions and keywords have no receiver: always keep them so
         // completion never goes empty just because the type is unknown.
         None => true,
-        Some(declared) => wanted.map_or(false, |wanted| same_receiver(declared, wanted)),
+        Some(declared) => wanted.is_some_and(|wanted| same_receiver(declared, wanted)),
     }
 }
 
@@ -724,7 +724,7 @@ fn scan_properties(text: &str) -> Vec<Member> {
                     }
                 }
                 '}' => {
-                    if stack.last().map_or(false, |(_, body)| *body == depth) {
+                    if stack.last().is_some_and(|(_, body)| *body == depth) {
                         stack.pop();
                     }
                     depth = depth.saturating_sub(1);
@@ -810,7 +810,7 @@ fn member_declarations(line: &str) -> Vec<(String, String)> {
     }
     for pair in words.windows(2) {
         let (ty, name) = (&pair[0], &pair[1]);
-        let type_start = ty.0.chars().next().map_or(false, |ch| ch.is_uppercase())
+        let type_start = ty.0.chars().next().is_some_and(|ch| ch.is_uppercase())
             || matches!(ty.0.as_str(), "int" | "long" | "short" | "byte" | "char" | "float" | "double" | "boolean");
         if !type_start {
             continue;
@@ -1003,7 +1003,7 @@ fn expression_type(chars: &[char], mut i: usize) -> Option<String> {
         j += 1;
     }
     let called = chars.get(j) == Some(&'(');
-    let capitalized = candidate.chars().next().map_or(false, |ch| ch.is_uppercase());
+    let capitalized = candidate.chars().next().is_some_and(|ch| ch.is_uppercase());
     if called || capitalized {
         Some(candidate)
     } else {
@@ -1026,7 +1026,7 @@ fn preceding_type(chars: &[char], pos: usize) -> Option<String> {
     }
     let raw: String = chars[i..end].iter().collect();
     let candidate = simple_type(&raw)?;
-    let capitalized = candidate.chars().next().map_or(false, |ch| ch.is_uppercase());
+    let capitalized = candidate.chars().next().is_some_and(|ch| ch.is_uppercase());
     capitalized.then_some(candidate)
 }
 

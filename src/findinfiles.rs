@@ -430,7 +430,7 @@ pub fn search_project(
         }
     }
 
-    out.sort_by(|a, b| a.relative.to_lowercase().cmp(&b.relative.to_lowercase()));
+    out.sort_by_key(|a| a.relative.to_lowercase());
     (out, truncated)
 }
 

@@ -25,10 +25,10 @@ the run history below.
 | diff_large | 0.862 | 0.898 | 5 | 2026-12-20 |
 | find_in_files_generated | 1.508 | 1.640 | 5 | 2026-12-20 |
 | json_format_large | 7.018 | 7.425 | 5 | 2026-12-20 |
-| studio_open_fixture | 19.261 | 20.863 | 5 | 2026-12-20 |
+| studio_open_fixture | 10.589 | 15.796 | 9 | 2026-12-20 |
 | project_index_fixture | 0.114 | 0.124 | 5 | 2026-12-20 |
 | workspace_restore_fixture | 0.002 | 0.003 | 5 | 2026-12-20 |
-| studio_open_stress | 140.018 | 204.125 | 5 | 2026-12-20 |
+| studio_open_stress | 42.231 | 72.543 | 9 | 2026-12-20 |
 | project_index_stress | 97.619 | 122.042 | 5 | 2026-12-20 |
 | large_file_open_10mb | 25.941 | 27.737 | 5 | 2026-12-20 |
 | large_file_full_highlight_10mb | 1162.986 | 2026.560 | 5 | 2026-12-20 |

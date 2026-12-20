@@ -108,7 +108,7 @@ fn find_target_command(cmake: &str, target: &str) -> Option<usize> {
             let boundary = cmake[after..]
                 .chars()
                 .next()
-                .map_or(true, |c| c.is_whitespace() || c == ')');
+                .is_none_or(|c| c.is_whitespace() || c == ')');
             if boundary && !is_commented(cmake, start) {
                 return Some(start + command.len());
             }
@@ -255,7 +255,7 @@ fn split_line_ending(line: &str) -> (&str, &str) {
 /// One-line description of a created source: `native-lib.cpp -> native-lib`.
 pub fn summary(path: &str, target: &str) -> String {
     let file = path
-        .rsplit(|c| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(path);
     format!("{file} -> {target}")

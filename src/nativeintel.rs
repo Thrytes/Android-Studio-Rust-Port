@@ -335,7 +335,7 @@ fn ends_with_segment(path: &str, suffix: &str) -> bool {
     path == suffix
         || path
             .strip_suffix(suffix)
-            .map_or(false, |head| head.ends_with('/'))
+            .is_some_and(|head| head.ends_with('/'))
 }
 
 /// One-line status for the native-intelligence UI.

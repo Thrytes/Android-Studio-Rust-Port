@@ -87,7 +87,7 @@ pub fn as_int(value: &str) -> Option<i64> {
 }
 
 /// Class name of instance `id`, if it was dumped.
-pub fn class_of<'a>(instances: &'a [Instance], id: u64) -> Option<&'a str> {
+pub fn class_of(instances: &[Instance], id: u64) -> Option<&str> {
     instances
         .iter()
         .find(|instance| instance.id == id)

@@ -25,7 +25,7 @@ const DENSITY_TOKENS: [&str; 5] = ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]
 
 /// File name part of a path written with either separator.
 fn file_name(path: &str) -> &str {
-    path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// File name without the `.apk` suffix, lowercased for token matching.

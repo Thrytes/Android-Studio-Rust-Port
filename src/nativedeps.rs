@@ -174,7 +174,7 @@ pub fn parse_cmake_import(text: &str) -> Vec<String> {
 /// First path component of `path` when it is a directory.
 fn top_dir(path: &str) -> Option<&str> {
     let mut parts = path
-        .split(|c: char| c == '/' || c == '\\')
+        .split(['/', '\\'])
         .filter(|part| !part.is_empty());
     match (parts.next(), parts.next()) {
         (Some(directory), Some(_)) => Some(directory),
@@ -184,7 +184,7 @@ fn top_dir(path: &str) -> Option<&str> {
 
 /// Final path component of `path`.
 fn file_name(path: &str) -> &str {
-    path.rsplit(|c: char| c == '/' || c == '\\')
+    path.rsplit(['/', '\\'])
         .next()
         .unwrap_or(path)
 }

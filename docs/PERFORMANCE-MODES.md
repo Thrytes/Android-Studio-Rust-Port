@@ -56,23 +56,22 @@ responsiveness is the point.
 
 ## Current state
 
-The module exists and is registered, but **no subsystem consumes it yet**:
-`perfmode` appears only in `src/lib.rs` and in its own file - neither
-`src/studio.rs` nor `src/gui.rs` references it (`Mode`, `Settings` or
-`may_start`). So no mode is selected at runtime and no background work is
-actually gated by these budgets today.
+The module is wired into the IDE:
 
-Wiring would look like this:
+- `Studio` keeps `performance_mode`, `performance_settings` and
+  `suspended_services`, with `set_performance_mode`, `cycle_performance_mode`,
+  `may_start_service`, `suspendable_services`, `suspend_service` and
+  `resume_service` (`src/studio.rs`).
+- The Monitor panel shows the mode and its summary, cycles the mode and offers
+  Pause/Resume for suspendable services (`src/gui.rs`).
+- `performance.mode` is exported and applied with the other portable settings.
+- The one background consumer today is the Kotlin language server:
+  `Studio::lsp_may_start` calls `may_start_service(Service::LanguageServices)`
+  before it starts.
 
-- a `Mode` field on `Studio` (`src/studio.rs`), persisted like other editor
-  settings, plus a Settings entry that cycles `Mode::next()` or accepts
-  `Mode::parse(&text)`;
-- a status-bar or resource-view line rendering `perfmode::summary(&settings(mode))`;
-- each background task launcher (indexing, language services, proactive
-  analysis) calling `perfmode::may_start(mode, active_builds, active_debuggers,
-  unsaved, Service::...)` before spawning;
-- a pause path using `perfmode::suspendable(mode, service)` before suspending
-  a running service.
+Still missing: other background launchers (indexing, proactive analysis) do
+not call `perfmode::may_start` yet, so the budgets and policies beyond the
+language server are not enforced.
 
 ## Example
 

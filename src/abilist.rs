@@ -84,7 +84,7 @@ pub fn supports(abis: &[String], abi: &str) -> bool {
         entry == abi
             || entry
                 .strip_prefix(abi)
-                .map_or(false, |rest| rest.starts_with('-'))
+                .is_some_and(|rest| rest.starts_with('-'))
     })
 }
 

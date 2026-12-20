@@ -528,7 +528,7 @@ fn param_names(signature: &str) -> Vec<String> {
 fn param_name(param: &str) -> Option<String> {
     // The name is the last identifier before the type colon; `vararg` and
     // annotations may sit in front of it, a default value behind it.
-    let head = param.split(|ch| ch == ':' || ch == '=').next()?.trim();
+    let head = param.split([':', '=']).next()?.trim();
     let name = head.split_whitespace().last()?;
     if name.is_empty() {
         None

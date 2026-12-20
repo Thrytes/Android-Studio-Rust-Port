@@ -63,7 +63,7 @@ pub fn stability_of<'a>(entries: &'a [(String, String)], ty: &str) -> Option<&'a
 ///
 /// Unstable types are the ones Compose cannot skip: their equality cannot be
 /// trusted, so every read of them invalidates the composable.
-pub fn unstable<'a>(entries: &'a [(String, String)]) -> Vec<&'a str> {
+pub fn unstable(entries: &[(String, String)]) -> Vec<&str> {
     entries
         .iter()
         .filter(|(_, classification)| classification == "unstable")
@@ -72,7 +72,7 @@ pub fn unstable<'a>(entries: &'a [(String, String)]) -> Vec<&'a str> {
 }
 
 /// Names classified `skippable`, in report order (sorted by name).
-pub fn skippable<'a>(entries: &'a [(String, String)]) -> Vec<&'a str> {
+pub fn skippable(entries: &[(String, String)]) -> Vec<&str> {
     entries
         .iter()
         .filter(|(_, classification)| classification == "skippable")
