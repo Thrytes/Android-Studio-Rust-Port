@@ -110,9 +110,15 @@ pub fn scene(start: &ConstraintSet, end: &ConstraintSet, duration: u64) -> Strin
             set.name
         ));
         for (view, attributes) in &set.constraints {
-            let kept: Vec<&str> = attributes
+            let kept: Vec<String> = attributes
                 .split_whitespace()
                 .filter(|token| !token.starts_with("android:id="))
+                .map(|token| match token.split_once('=') {
+                    Some((name, value)) if !(value.starts_with('"') && value.ends_with('"')) => {
+                        format!("{name}=\"{value}\"")
+                    }
+                    _ => token.to_string(),
+                })
                 .collect();
             out.push_str(&format!(
                 "        <Constraint android:id=\"@id/{view}\" {} />\n",

@@ -19,11 +19,21 @@ pub struct Entry {
 
 /// Parse `name offset stored|deflated` lines into entries sorted by name.
 ///
+/// Also reads the real `zipalign -c -v 4` report (`offset name (OK|BAD - n)`),
+/// so the IDE can feed the tool's own listing to [`diagnostic`]. The two
+/// formats never share a line: one starts with a name, the other with a
+/// number.
+///
 /// Malformed lines are skipped rather than rejected: the listing is a tool
 /// report, and one odd line should not hide every other entry.
 pub fn parse(text: &str) -> Vec<Entry> {
     let mut entries = Vec::new();
     for line in text.lines() {
+        let line = line.trim();
+        if let Some(entry) = parse_zipalign_line(line) {
+            entries.push(entry);
+            continue;
+        }
         let mut fields = line.split_whitespace();
         let (name, offset, method) =
             match (fields.next(), fields.next(), fields.next(), fields.next()) {
@@ -48,6 +58,30 @@ pub fn parse(text: &str) -> Vec<Entry> {
     // Sorted by name so two listings can be diffed directly.
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     entries
+}
+
+/// Read one `zipalign -c -v` line: `offset name (STATUS)`.
+///
+/// `(OK)` is a stored entry on the boundary, `(OK - compressed)` is exempt,
+/// and `(BAD - n)` is a stored entry `n` bytes past the boundary. Header and
+/// verdict lines have no parenthesized status and are ignored.
+fn parse_zipalign_line(line: &str) -> Option<Entry> {
+    let (offset, rest) = line.split_once(char::is_whitespace)?;
+    let offset = offset.parse::<u64>().ok()?;
+    let (name, status) = rest.trim_start().rsplit_once(" (")?;
+    let status = status.strip_suffix(')')?;
+    let stored = if status.starts_with("BAD") {
+        true
+    } else if status.starts_with("OK") {
+        !status.contains("compressed")
+    } else {
+        return None;
+    };
+    Some(Entry {
+        name: name.to_string(),
+        offset,
+        stored,
+    })
 }
 
 /// Whether `entry` violates the alignment boundary.
@@ -224,6 +258,44 @@ res/layout/a.xml 1234 stored
         ];
 
         assert_eq!(summary(&entries, 4), "5 entr(ies), 1 misaligned (4-byte)");
+    }
+
+    #[test]
+    fn parse_real_zipalign_report_of_misaligned_apk() {
+        // Captured from build-tools 35.0.1 on a deliberately misaligned zip:
+        // res/raw/data.bin is stored at offset 111 (111 % 4 == 3).
+        let text = "\
+Verifying alignment of .\\misaligned.apk (4)...
+      49 AndroidManifest.xml (OK - compressed)
+     111 res/raw/data.bin (BAD - 3)
+Verification FAILED
+";
+        let entries = parse(text);
+
+        assert_eq!(entries.len(), 2);
+        assert!(!is_aligned(&entries, 4));
+        assert_eq!(misaligned(&entries, 4), names(&["res/raw/data.bin"]));
+        assert_eq!(
+            diagnostic(&entries, 4),
+            names(&["res/raw/data.bin at 111 (offset 3) not 4-byte aligned"])
+        );
+    }
+
+    #[test]
+    fn parse_real_zipalign_report_of_aligned_apk() {
+        // Captured from the signed demo APK: odd offsets are all compressed.
+        let text = "\
+Verifying alignment of app.apk (4)...
+      87 META-INF/com/android/build/gradle/app-metadata.properties (OK - compressed)
+    1719 classes3.dex (OK - compressed)
+     864 resources.arsc (OK)
+Verification succesful
+";
+        let entries = parse(text);
+
+        assert_eq!(entries.len(), 3);
+        assert!(is_aligned(&entries, 4));
+        assert!(diagnostic(&entries, 4).is_empty());
     }
 
     #[test]

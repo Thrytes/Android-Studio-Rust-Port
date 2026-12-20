@@ -281,6 +281,16 @@ mod tests {
     }
 
     #[test]
+    fn placeholder_with_precision_is_audited() {
+        // `%.2e` is a real format token whose conversion letter accents, so
+        // the audit must see it instead of passing it silently.
+        assert!(!placeholder_safe("%.2e"));
+        assert!(placeholder_safe("%1$s and %2$d"));
+        // A literal percent survives as `%%`.
+        assert!(placeholder_safe("100%% sure"));
+    }
+
+    #[test]
     fn summary_shows_locale_text_and_char_count() {
         assert_eq!(summary("Hello"), "en-XA: [Ĥéļļó] (7 char(s))");
     }
