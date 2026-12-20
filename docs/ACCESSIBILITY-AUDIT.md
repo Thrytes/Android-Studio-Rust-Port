@@ -14,23 +14,25 @@ two egui_kittest tests (`audited_widgets_expose_accessible_names`,
 cargo test --locked --test gui
 ```
 
-Executed hidden with redirected output. Result:
+Executed hidden with redirected output. Result at the audit (44 tests); the
+suite now has 58 tests and the last recorded gate run had 58 passed:
 
 ```text
-test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
 
 The suite drives the GUI through `egui_kittest` and queries the accesskit tree
 by role (`MultilineTextInput`, `TextInput`, `Slider`, ...), so the passing run
-proves those widgets expose an accesskit role and can be driven by it. It does
-**not** assert accessible names, labels or contrast, and it reported **zero
-accessibility failures**.
+proves those widgets expose an accesskit role and can be driven by it. Apart
+from the two a11y regression tests below, it does not assert accessible names,
+labels or contrast. It reported **zero** accessibility failures.
 
 **Read**
 
-- `tests/gui.rs` - accesskit usage is role-based (`get_by_role`,
-  `get_all_by_role`, `set_text_value_accesskit`, `set_value_accesskit`); there
-  are no name/label assertions.
+- `tests/gui.rs` - accesskit usage is mostly role-based (`get_by_role`,
+  `get_all_by_role`, `set_text_value_accesskit`, `set_value_accesskit`); the
+  two a11y regression tests additionally assert names for the widgets listed in
+  the Resolution table.
 - `src/a11ylint.rs` - note that this lints *Android layout XML* that the IDE
   edits (`ContentDescription`, `TouchTargetSize`, `EditTextLabel`, `Contrast`
   rules with WCAG contrast math). It does not lint the IDE's own egui widgets.
@@ -41,14 +43,16 @@ accessibility failures**.
 All findings come from code reading. None is proven by the run: the run
 reports no accessibility failures. "Fix" is the line to add after the widget is
 created (`Role` = `egui::accesskit::Role`, `WidgetInfo` = `egui::WidgetInfo`).
+Line numbers are omitted because `src/gui.rs` has moved since the audit; the
+widget names are the stable identifiers.
 
-| # | Widget | gui.rs line | Why it is a problem | Fix (one line) |
-|---|---|---|---|---|
-| 1 | Close "x" buttons (Project, Structure, Build, close file, close find) | 1372, 1524, 1763, 3226, 3818 | `small_button("x")` gives the accessible name "x"; the hover text ("Hide Project", "Close file", ...) is not exposed to screen readers. | `response.widget_info(\|\| WidgetInfo::labeled(Role::Button, true, "Hide Project"));` (use the hover text as the name) |
-| 2 | Device previous/next buttons | 9588, 9592 | `small_button("<")` / `(">")` are announced as "less than"/"greater than"; no `widget_info` overrides them. | `response.widget_info(\|\| WidgetInfo::labeled(Role::Button, true, "Previous device"));` |
-| 3 | Single-line text inputs with only a painted label | 4824 (Name), 4983 (translation cell), 5039 (Search), 6351 (Kind), 6355 (Old), 6359 (New), 7189 (Type), 7272 (Method), 8919 (Pairing port), 8922 (Code, password), 9059 (AVD name), 9880 (attribute value) | The nearby `ui.label(...)` is visual only; the input has no `hint_text`, no `widget_info` and no `labelled_by`, so its accessible name is empty. | `response.labelled_by(label.id);` (capture the label as `let label = ui.label("Name");`) |
-| 4 | Breakpoint gutter toggle | 4034-4043 | A click-sensed region painted as a red dot has no role or name, and the breakpoint state is conveyed by colour alone. | `response.widget_info(\|\| WidgetInfo::labeled(Role::Button, has_breakpoint, if has_breakpoint { "Remove breakpoint" } else { "Add breakpoint" }));` |
-| 5 | Colour swatch in the gutter | 4031 | `RichText::new("  ").background_color(swatch)` exposes two spaces as its text; the colour is the only information. | `ui.label(RichText::new(color_name(swatch)).background_color(swatch));` (or add a `widget_info` naming the colour) |
+| # | Widget | Why it is a problem | Fix (one line) |
+|---|---|---|---|
+| 1 | Close "x" buttons (Project, Structure, Build, close file, close find) | `small_button("x")` gives the accessible name "x"; the hover text ("Hide Project", "Close file", ...) is not exposed to screen readers. | `response.widget_info(\|\| WidgetInfo::labeled(Role::Button, true, "Hide Project"));` (use the hover text as the name) |
+| 2 | Device previous/next buttons | `small_button("<")` / `(">")` are announced as "less than"/"greater than"; no `widget_info` overrides them. | `response.widget_info(\|\| WidgetInfo::labeled(Role::Button, true, "Previous device"));` |
+| 3 | Single-line text inputs with only a painted label | Name, translation cell, Search, Kind, Old, New, Type, Method, Pairing port, Code (password), AVD name, attribute value: the nearby `ui.label(...)` is visual only; the input has no `hint_text`, no `widget_info` and no `labelled_by`, so its accessible name is empty. | `response.labelled_by(label.id);` (capture the label as `let label = ui.label("Name");`) |
+| 4 | Breakpoint gutter toggle | A click-sensed region painted as a red dot has no role or name, and the breakpoint state is conveyed by colour alone. | `response.widget_info(\|\| WidgetInfo::labeled(Role::Button, has_breakpoint, if has_breakpoint { "Remove breakpoint" } else { "Add breakpoint" }));` |
+| 5 | Colour swatch in the gutter | `RichText::new("  ").background_color(swatch)` exposes two spaces as its text; the colour is the only information. | `ui.label(RichText::new(color_name(swatch)).background_color(swatch));` (or add a `widget_info` naming the colour) |
 
 ## Resolution (2026-12-18)
 
@@ -81,23 +85,19 @@ and RAM/cores sliders, and the Change Signature index slider.
 
 Use these as the template rather than inventing a new one:
 
-- Back/forward toolbar buttons: `widget_info` with "Back"/"Forward"
-  (`src/gui.rs:975-994`).
-- Main code editor: `widget_info` names it from `buffer_name`
-  (`src/gui.rs:4092-4098`).
-- Run-configuration fields: `labelled_by(caption.id)`
-  (`src/gui.rs:10820`, `10838`, `11044`).
-- Colour palette swatches: `widget_info` names each hex value
-  (`src/gui.rs:10182`).
+- Back/forward toolbar buttons: `widget_info` with "Back"/"Forward".
+- Main code editor: `widget_info` names it from `buffer_name`.
+- Run-configuration fields: `labelled_by(caption.id)`.
+- Colour palette swatches: `widget_info` names each hex value.
 
 ## Remaining risk areas (code reading only)
 
-- No automated a11y regression test exists: the GUI suite checks roles, not
-  names, labels or focus order. Adding name assertions for the widgets above
-  would be the natural follow-up (owned by the `tests/` owner).
+- The two a11y regression tests cover only the widgets listed in the
+  Resolution table; keyboard focus order, focus traps and contrast were not
+  audited.
 - Keyboard focus order and trap behaviour inside dialogs were not audited.
 - Contrast of the custom colour palette (`PANEL`, `MUTED`, `ERROR`, ...) was
   not measured; only `a11ylint::contrast_ratio` exists, and it is applied to
   Android layout XML, not the IDE theme.
-- Decorative painted art on the welcome screen (`src/gui.rs:3593-3650`) has no
-  text alternative, but it is decoration, so it is not counted as a finding.
+- Decorative painted art on the welcome screen has no text alternative, but it
+  is decoration, so it is not counted as a finding.

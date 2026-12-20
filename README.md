@@ -1,12 +1,15 @@
 # Rust Studio
 
-A native Android IDE written in Rust, with a GUI built on [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/eframe). The window is laid out like Android Studio: toolbar, tool-window rail, Project pane, tabbed editor, Structure tool window, Build output, and a device/logcat strip.
+A native Android IDE written in Rust, with a GUI built on [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/eframe). The window is laid out like Android Studio: toolbar with the device selector, tool-window rail, Project pane, tabbed editor, Structure tool window, Build output with a Logcat tab, and a status bar.
 
-Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`, and that is the path the test suite exercises.
+Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`; the fast suite exercises them with stub wrappers and `fake-adb`, and the real-Gradle tests stay `#[ignore]`d until an Android SDK, JDK and warm Gradle cache are available ([`COMPATIBILITY.md`](COMPATIBILITY.md)).
 
 ![Rust Studio editing a project](docs/re/02-rust-studio-editing.png)
 
 ## Features
+
+The list below describes capabilities. Current per-area status lives in
+[`FEATURES.md`](FEATURES.md) and [`COMPATIBILITY.md`](COMPATIBILITY.md), not here.
 
 - **Welcome / open / new project** - no-argument launch opens Welcome; the New Project wizard generates an empty-activity Android app (layout, manifest, Gradle wrapper).
 - **Code editor** - tabs, recent files, syntax highlighting, per-document undo/redo, line commands, scroll-aware gutter, and incremental highlighting that re-tokenises only the changed lines (widened when a multi-line construct changed).
@@ -19,7 +22,7 @@ Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`, and
 - **Navigation** - Type Hierarchy (`Ctrl+H`), Project Intelligence (a grouped, searchable map of modules, activities and resources), and Change Impact (what a symbol change can reach, with file/line evidence and probable tests).
 - **Build and run** - `rstudio run` builds one variant with the project wrapper, resolves the APK and application ID from AGP's `output-metadata.json`, then installs and launches it through ADB. Any failed step stops the chain.
 - **Devices and logcat** - device listing and log streaming through the SDK's `adb.exe`.
-- **Debugger panel** - JDWP over a TCP transport forwarded with `adb forward tcp:<port> jdwp:<pid>`: breakpoints, threads, stack frames, locals, step and resume (the event loop is still partial).
+- **Debugger panel** - JDWP over a TCP transport forwarded with `adb forward tcp:<port> jdwp:<pid>`: breakpoints, threads, stack frames, locals, step and resume. Live stepping and thread inspection need an authorized device ([`FEATURES.md`](FEATURES.md)).
 - **Performance modes** - Lite, Balanced and Performance set one resource policy for background work, worker count, cache memory and how eagerly previews and language services are built.
 - **Workspace time travel** - bounded local checkpoints of changed files, with preview, selective restore that refuses externally changed files, and undo around a successful restore.
 - **Extension SDK host** - extension manifests, explicit permissions, API-version checks and a lifecycle that contains a plugin crash instead of taking the host down.
@@ -32,7 +35,7 @@ Screenshots are captured from a real GUI session; fresh captures are not availab
 
 ![Welcome screen](docs/re/day-08-welcome-first.png)
 
-*Welcome screen - new project, open, or import from version control.*
+*Welcome screen - start a new project or open an existing project.*
 
 ![New Project wizard](docs/re/day-09-wizard-template.png)
 
@@ -158,7 +161,7 @@ cargo test --test gui_real_run  -- --ignored --nocapture
 
 - Remote: `https://github.com/Thrytes/Android-Studio-Rust-Port.git`
 - Default branch: `main`, tracking `origin/main`
-- History: linear, one commit per working session; messages describe the slice that landed.
+- History: one commit per working session; messages describe the slice that landed. One merge commit exists, so it is not strictly linear.
 
 ```powershell
 git fetch origin

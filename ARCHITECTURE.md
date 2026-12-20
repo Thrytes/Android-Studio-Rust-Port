@@ -2,23 +2,78 @@
 
 Rust Studio is one Rust crate (`rstudio`) with a headless core, an egui GUI and a
 CLI that share the same services. The crate is intentionally still a single
-package: splitting it into a Cargo workspace is an incremental migration, and a
-module only moves when its boundary is exercised by a production caller.
+package: splitting it into a Cargo workspace is an incremental migration
+([`docs/WORKSPACE-SPLIT-PLAN.md`](docs/WORKSPACE-SPLIT-PLAN.md)), and a module
+only moves when its boundary is exercised by a production caller.
+
+## Source layout
 
 ```
 src/
-  lib.rs          module registry; every module is declared here
-  studio.rs       application state and behaviour (no egui types)
-  gui.rs          the egui window and widget tree
-  main.rs         the `rstudio` CLI (open/sync/build/test/run/inspect/...)
+  lib.rs                  module registry - the authoritative module list
+  studio.rs               headless application state and behaviour (~39k lines)
+  gui.rs                  egui window and widget tree (~24k lines)
+  studio_debug.rs         debugger session methods on Studio, split from studio.rs
+  device_tools_panel.rs   device tools panel, extracted from gui.rs
+  debugger.rs             JDWP session model and command payloads
+  startup.rs              CLI routing for the window
+  main.rs                 the `rstudio` CLI and read-only MCP stdio server
+  winargs.rs              Windows command-line quoting (present, not declared in lib.rs)
+  <feature>.rs            focused feature modules, flat in src/
   bin/
-    rust_studio.rs  the `rust-studio` GUI binary
-    fake_*.rs       test stand-ins for adb, gradle, lsp and a terminal
+    rust_studio.rs        the `rust-studio` GUI binary
+    fake_adb.rs           test stand-ins for adb, gradle, kotlin-lsp and a shell
+    fake_gradle.rs
+    fake_lsp.rs
+    fake_terminal.rs
+benchmarks/
+  ide.rs, soak.rs         harness=false performance binaries (`cargo bench`)
 tests/
   cli.rs, gui.rs, workflow_e2e.rs, terminal.rs, lsp.rs, ...  fast suites
-  real_*.rs       ignored tests that need the Android SDK, JDK and Gradle
-fixtures/         small Android projects for flavour, module and variant cases
+  real_*.rs               ignored tests that need the Android SDK, JDK and Gradle
+fixtures/                 small Android projects for flavour, module and variant cases
+compatibility/            compatibility lab (tier 0 fixtures)
+packaging/                Windows packaging inputs; output is unsigned
+docs/                     handoff, wiring queue, RE notes, ledger summary
 ```
+
+At this refresh `src/` holds 875 top-level Rust files: `lib.rs`, `main.rs` and
+873 module files. `lib.rs` declares 872 of them (871 `pub mod` plus one
+`pub(crate) mod`). All modules are flat files in `src/`; the only subdirectory
+is `src/bin/`.
+
+## Hub files and extracted subsystems
+
+| File | Role |
+|---|---|
+| `src/lib.rs` | Module registry. Every module is declared here; this file is the source of truth for what exists. |
+| `src/studio.rs` | Headless application model and the main hub. Single-owner shared file; no egui types. |
+| `src/gui.rs` | The only egui window hub and widget tree. Single-owner shared file. |
+| `src/studio_debug.rs` | Debugger session methods as `impl Studio`, split out of `studio.rs`; a verbatim move that shares Studio fields through `pub(crate)` access. |
+| `src/device_tools_panel.rs` | Device Tools panel (remote devices, snapshots, location routes, foldable postures, system-image filtering), extracted from `gui.rs`; shared colours and row helpers still come from `gui.rs`. |
+| `src/debugger.rs` | UI-agnostic JDWP session model and command payload builders; parsers are std-only and treat device bytes as untrusted. |
+
+Extraction follows the same rule as the workspace split: the hub keeps the
+behaviour until a boundary is proven, then a focused module takes the code
+without changing its owner type.
+
+## Module categories
+
+The grouping below is by name and by the layer table; the complete list is
+`src/lib.rs`.
+
+| Subsystem | Representative modules | Role |
+|---|---|---|
+| Core state / workspace | `studio`, `startup`, `sync`, `project_index`, `projectintel`, `structure`, `workspacesession`, `reopen`, `recent_locations`, `filewatch`, `multiroot`, `compositebuild` | Application model, project discovery and session state |
+| Editor / text | `lines`, `lineindex`, `rangeset`, `highlight`, `history`, `selections`, `multicaret`, `bracketmatch`, `textconvert`, `utf8boundary`, `wordwrap` | Buffer, offsets, tokens, undo |
+| Language services | `lsp`, `kotlin_lsp`, `inspections`, `completionrank`, `signaturechange`, `extractmethod`, `inlinevar`, `introducevar`, `moveclass`, `renamesites` | LSP plus the refactoring engine |
+| Android / Gradle | `adb`, `apk`, `resources`, `sourceroots`, `gradleparser`, `gradleflags`, `gradlejdk`, `manifestmerge`, `manifestinfo`, `sdk`, `processext` | Gradle/SDK bridges and process ownership |
+| Device / emulator | `devices`, `emulator`, `avd`, `mirror`, `scrcpy_protocol`, `wireless`, `devicerotate`, `device_input`, `device_stream` | AVD and device control, mirroring, input |
+| Debugger / test / profiler | `debugger`, `debugger_client`, `jdwp`, `jdwp_transport`, `debugsession`, `testrunner`, `testreport`, `hprof`, `perfetto`, `tracetimeline`, `flamechart` | Run, debug and measure |
+| Git / VCS | `gitparse`, `gitblame`, `gitlog`, `gitgraph`, `hunkstage`, `cherrypick`, `interactiverebase`, `worktree`, `branchlist`, `stashmgmt` | Repository parsing and workflows |
+| Layout / Compose preview | `layout_editor`, `layout_preview`, `layout_props`, `composepreview`, `multipreview`, `previewlocale`, `previewtheme`, `widgetpalette` | Design surface, preview discovery and configuration |
+| GUI | `gui`, `device_tools_panel`, `themeinspector`, `uihierarchy`, `multiwindow`, `zoomfit` | egui widgets and panels |
+| CLI / automation | `main`, `startup`, `generictasks`, `orchestrator`, `repoaudit` | The `rstudio` binary and tooling |
 
 ## Layers
 
@@ -26,30 +81,38 @@ fixtures/         small Android projects for flavour, module and variant cases
 |---|---|---|
 | Core state | `src/studio.rs` | Headless: no egui types, tested by the lib suite. |
 | Feature services | `src/<feature>.rs` | Pure functions over text, paths or parsed data; std-only tests. |
-| GUI | `src/gui.rs` | Draws state and sends user intent to core methods. |
+| GUI | `src/gui.rs`, `src/device_tools_panel.rs` | Draws state and sends user intent to core methods. |
+| Debug session | `src/debugger.rs`, `src/debugger_client.rs`, `src/studio_debug.rs`, `src/jdwp*.rs` | JDWP lifecycle, model and forwarding cleanup. |
 | Process bridges | `src/sync.rs`, `build.rs`, `adb.rs`, `lsp.rs`, `processext.rs` | Spawn external tools hidden on Windows; all child processes are owned. |
 | CLI / automation | `src/main.rs` | Same library services as the GUI, machine-readable output. |
 
-## Shared services
+## Cargo targets
 
-- **Action registry** (`actionregistry`) - one typed registry for commands,
-  shortcuts and capability checks.
-- **Edit transactions** (`editransaction`) - grouped multi-file edits with
-  rollback.
-- **Debug session** (`debugsession`, `debugger_client`, `jdwp*`) - JDWP
-  lifecycle and forwarding cleanup.
-- **Task runner** (`generictasks`, `build`) - one Gradle child at a time, output
-  streamed line by line.
-- **Device operations** (`deviceops`, `adb`) - every command targets an explicit
-  serial.
-- **Repository audit** (`repoaudit`) - static signals for disconnected modules
-  and catalog rows without evidence.
+`Cargo.toml` defines one library (`rstudio`), six binaries (`rstudio`,
+`rust-studio`, `fake-adb`, `fake-gradle`, `fake-lsp`, `fake-terminal`) and two
+benches (`ide`, `soak`, both `harness = false`). Dependencies are `egui`/`eframe`
+0.38, `serde_json`, `rfd`, `qrcode` and `openh264`; `egui_kittest` is the dev
+dependency.
+
+## Working state: ledger, claims, proposals
+
+`.coding-progress/` is local, gitignored working state. It holds
+`features.json` (the authoritative 800-row ledger), `claims/<id>.lock`
+(atomic row claims, never deleted), `proposals/` (per-row notes and patches
+plus `STATUS.md` with per-patch verdicts), `evidence/`, `blockers.md` and the
+gate reports. Committed summaries live in `docs/`: `WIRING-QUEUE.md`,
+`re/parity-ledger.md`, `EVIDENCE-INDEX.md` and `LEDGER-SUMMARY.md`.
+
+A ledger state is a claim, not a verdict: a row is `wired` only when a
+production caller reaches the module and a regression test proves the
+user-visible behaviour. Module tests alone never close a wiring row.
 
 ## Process rules
 
 - Native children are spawned with `processext::hide_window` so no console
-  window flashes on Windows.
+  window flashes on Windows; `.bat` files run through `cmd.exe`.
 - Blocking reads run on reader threads; the UI thread only drains channels.
+- Build/logcat output is not guaranteed UTF-8; use `src/lines.rs`.
 - A failed build never reaches deployment: build -> resolve artifact -> install
   -> launch.
 - Tests use the stub binaries in `src/bin/` and never need a device; tests that

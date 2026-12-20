@@ -14,8 +14,19 @@ cargo build --locked --release
 rstudio mcp
 ```
 
-`mcp` takes no options and no project: every tool call carries its own
-`project` argument. The server runs until standard input closes and exits `0`.
+`mcp` takes no project: every tool call carries its own `project` argument.
+It accepts two optional flags that `rstudio --help` does not list:
+
+- `--session <DIR>` - read a live editor session's published snapshot from
+  `DIR` instead of trusting stale disk contents.
+- `--token <VALUE>` - required with `--session`; the session's access token.
+
+Without `--session`, `workspace_sync` runs the project's Gradle wrapper exactly
+like `rstudio sync`. With a live session, `workspace_sync`, `find_symbol` and
+`read_source` prefer the session's unsaved buffers; `type_hierarchy` and
+`change_impact` always read the files on disk.
+
+The server runs until standard input closes and exits `0`.
 
 ## Transport
 
@@ -155,11 +166,11 @@ Read source around a line (`context` defaults to 3):
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `workspace_sync` | `project` (string, required) | Text summary of the Gradle model: project path, Gradle and AGP versions, every variant (`label -> applicationId [task]`) and library modules. |
+| `workspace_sync` | `project` (string, required) | Without a session: text summary of the Gradle model - project path, Gradle and AGP versions, every variant (`label -> applicationId [task]`) and library modules. With a live session: `session <pid> (<N> open document(s)):` and the open document paths. |
 | `inspect_problems` | `project` (string, required) | One line per finding, `path:line: severity [rule] message`, then `N finding(s)`. |
 | `find_symbol` | `project`, `query` (both required) | Up to 50 `name [kind] path:line` matches from the project index, a `... N more` line when truncated, or `no symbol matching <query>`. |
 | `read_source` | `project`, `path`, `line` (required, 1-based); `context` (optional, default 3, max 1000) | Header `path:line (lines A-B of N)` followed by numbered lines `N: text`. `path` must resolve inside `project`. |
-| `type_hierarchy` | `project`, `type` (both required) | `Type: X supertype(s), Y subtype(s)` followed by indented tree nodes `Name <- parent`. |
+| `type_hierarchy` | `project`, `type` (both required) | `Name: X supertype(s), Y subtype(s)` followed by indented tree nodes `Name <- parent`. |
 | `change_impact` | `project`, `symbol` (both required) | Impact summary, then one `path:line [kind] text` per dependent and a `tests:` line when probable tests were found. |
 
 All tools return MCP text content:
@@ -174,7 +185,7 @@ All tools return MCP text content:
 | --- | --- | --- |
 | `-32601` | Method not found | An unknown JSON-RPC method such as `tools/unknown`. |
 | `-32602` | Invalid params | Missing tool name, missing or nonexistent `project`, missing `query`/`path`/`line`, `line` 0 or past EOF, a path outside the project root, or an unknown tool name. |
-| `-32603` | Execution failure | A file could not be resolved or read, or the Gradle sync failed. |
+| `-32603` | Execution failure | A project root or file could not be resolved or read, a session snapshot was rejected, or the Gradle sync failed. |
 
 Unknown method:
 
@@ -188,10 +199,10 @@ A path outside the project root:
 {"jsonrpc":"2.0","id":6,"error":{"code":-32602,"message":"path escapes the project root: ../../secret.txt"}}
 ```
 
-An unreadable file (the operating-system text varies):
+An unreadable file:
 
 ```json
-{"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"could not resolve nope.kt: No such file or directory (os error 2)"}}
+{"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"could not read nope.kt"}}
 ```
 
 Malformed JSON input is dropped without a response because there is no
@@ -207,9 +218,10 @@ request id to answer.
   refuses anything outside the root, including `..` segments and symlinks that
   leave it.
 - **No arbitrary shell.** No tool accepts a command line or executes user
-  supplied text. `workspace_sync` runs the project's own Gradle wrapper for
-  configuration, exactly like `rstudio sync`, so Gradle may update its caches
-  and build metadata; the other tools only read files.
+  supplied text. Without a session snapshot, `workspace_sync` runs the
+  project's own Gradle wrapper for configuration, exactly like `rstudio sync`,
+  so Gradle may update its caches and build metadata; the other tools only
+  read files.
 - **No device access.** The MCP server does not call adb, install APKs or
   launch apps.
 - Paths and source text are treated as untrusted input: parsers are bounded
@@ -242,7 +254,7 @@ Get-Content response.txt
 
 - Symbol, type and impact results are text-scanner approximations, not a
   compiler or a resolved Kotlin type system.
-- `workspace_sync` needs a project with a Gradle wrapper; inspection tools work
-  on any existing directory.
+- `workspace_sync` needs a project with a Gradle wrapper unless a live session
+  snapshot is supplied; inspection tools work on any existing directory.
 - The server exposes tools only: no prompts, resources, sampling or
   notifications beyond the protocol handshake.

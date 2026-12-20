@@ -11,8 +11,8 @@ drives the project's `gradlew.bat` and the SDK's `adb.exe`. Windows-first, editi
 
 ## Current state
 
-- Date: 2026-12-16. Head: `ae512e5 Render layout previews with the project's resources, theme and density (RS-121)`.
-- Branch `main`, remote `https://github.com/Thrytes/Android-Studio-Rust-Port.git`, linear history; Windows 10/11, PowerShell, `git` 2.x, `rustc`/`cargo` 1.99.1.
+- Date: 2026-12-20. Head at this refresh: `7686f33 style: normalize studio.rs line endings to LF` - the hash moves constantly in a shared checkout, so recheck with `git log --oneline -1`.
+- Branch `main`, remote `https://github.com/Thrytes/Android-Studio-Rust-Port.git`; history is mostly linear but not strictly (one merge commit exists). Windows 10/11, PowerShell, `git` 2.x, `rustc`/`cargo` 1.99.1.
 - CI workflow at `.github/workflows/ci.yml`; local verification is still the documented path.
 - `.coding-progress/` (progress, claims, blockers) is local working state, not committed.
 
@@ -45,6 +45,7 @@ git log --oneline -5
 ## Verification
 
 ```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify.ps1   # 8-step fast gate
 cargo test --locked --lib
 cargo test --locked --test gui
 cargo test --locked --test cli
@@ -52,7 +53,10 @@ cargo test --locked --test workflow_e2e
 cargo bench --bench ide -- --runs 5
 ```
 
-Real-Gradle tests stay `#[ignore]`d (need Android SDK, JDK, warm Gradle cache).
+`scripts\verify.ps1 -Full` adds the workspace suite. The lib suite is green at
+the last recorded gate; do not pin its count here - it drifts as rows land.
+
+Real-Gradle tests stay `#[ignore]`d (need Android SDK, JDK, warm Gradle cache, and a device for the deploy paths).
 
 `RustStudio.bat` builds release and launches the GUI; it refuses to start if
 `rust-studio.exe` is already running.
@@ -70,7 +74,7 @@ Real-Gradle tests stay `#[ignore]`d (need Android SDK, JDK, warm Gradle cache).
 ```powershell
 cd "D:\PROJECTS\ANDROID STUDIO RUST PORT"
 git fetch origin
-git rebase origin/main        # keep history linear
+git rebase origin/main        # replay your work onto latest main
 git add -A
 git commit -m "Describe the slice"
 git push origin main
@@ -95,6 +99,7 @@ fix auth (`gh auth switch`, `gh auth login`) rather than rewriting the remote.
 
 ## Architecture map
 
+- `src/lib.rs` - headless core. It declares 871 top-level modules at this refresh (recount: `Select-String -Path src\lib.rs -Pattern '^pub mod |^mod '`); the count moves as modules land.
 - `src/gui.rs` - egui window and widget tree.
 - `src/studio.rs` - state/behaviour behind the window, no egui types; headless-testable.
 - `src/startup.rs` - CLI routing for the window.

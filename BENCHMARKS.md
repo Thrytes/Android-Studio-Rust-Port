@@ -9,31 +9,35 @@ All numbers are machine-specific micro-benchmarks - compare revisions, not machi
 ## Latest results
 
 One row per bench case: its newest dated run, median/p95 in milliseconds, with
-that run's sample count. Every case has been measured once so far, so each row
-has exactly one source.
+that run's sample count. Each row has exactly one source; earlier runs stay in
+the run history below.
 
 | Bench | Median | p95 | Runs | Source |
 |---|---|---|---|---|
-| highlight_full | 5.303 | 6.837 | 5 | 2026-12-13 |
-| highlight_incremental_one_line | 2.873 | 3.108 | 5 | 2026-12-13 |
-| line_index_lookup_x1000 | 2.500 | 2.928 | 5 | 2026-12-13 |
-| bracket_match_nested_200 | 0.004 | 0.013 | 5 | 2026-12-13 |
-| livetemplate_fill_mirror | 0.001 | 0.001 | 5 | 2026-12-13 |
-| fuzzy_rank_10k | 9.285 | 10.304 | 5 | 2026-12-13 |
-| json_format_medium | 0.097 | 0.151 | 5 | 2026-12-13 |
-| line_index_build_10k | 0.254 | 0.276 | 3 | 2026-12-16 micro |
-| diff_large | 0.846 | 0.907 | 3 | 2026-12-16 micro |
-| find_in_files_generated | 1.268 | 1.395 | 3 | 2026-12-16 micro |
-| json_format_large | 7.033 | 7.273 | 3 | 2026-12-16 micro |
-| studio_open_fixture | 2.328 | 6.319 | 3 | 2026-12-16 startup |
-| project_index_fixture | 0.084 | 0.088 | 3 | 2026-12-16 startup |
-| workspace_restore_fixture | 0.003 | 0.003 | 3 | 2026-12-16 startup |
-| studio_open_stress | 3.698 | 6.041 | 3 | 2026-12-16 stress |
-| project_index_stress | 68.173 | 73.783 | 3 | 2026-12-16 stress |
-| large_file_open_10mb | 13.715 | 19.749 | 3 | 2026-12-16 large file |
-| large_file_full_highlight_10mb | 774.669 | 901.885 | 3 | 2026-12-16 large file |
-| tab_switch_fixture | 0.013 | 0.034 | 5 | 2026-12-16 interactive |
-| undo_100_edits | 0.004 | 0.011 | 5 | 2026-12-16 interactive |
+| highlight_full | 8.799 | 9.522 | 5 | 2026-12-20 |
+| highlight_incremental_one_line | 5.231 | 6.288 | 5 | 2026-12-20 |
+| line_index_lookup_x1000 | 3.231 | 3.321 | 5 | 2026-12-20 |
+| bracket_match_nested_200 | 0.007 | 0.020 | 5 | 2026-12-20 |
+| livetemplate_fill_mirror | 0.002 | 0.002 | 5 | 2026-12-20 |
+| fuzzy_rank_10k | 20.317 | 30.971 | 5 | 2026-12-20 |
+| json_format_medium | 0.181 | 0.198 | 5 | 2026-12-20 |
+| line_index_build_10k | 0.513 | 0.536 | 5 | 2026-12-20 |
+| diff_large | 0.862 | 0.898 | 5 | 2026-12-20 |
+| find_in_files_generated | 1.508 | 1.640 | 5 | 2026-12-20 |
+| json_format_large | 7.018 | 7.425 | 5 | 2026-12-20 |
+| studio_open_fixture | 19.261 | 20.863 | 5 | 2026-12-20 |
+| project_index_fixture | 0.114 | 0.124 | 5 | 2026-12-20 |
+| workspace_restore_fixture | 0.002 | 0.003 | 5 | 2026-12-20 |
+| studio_open_stress | 140.018 | 204.125 | 5 | 2026-12-20 |
+| project_index_stress | 97.619 | 122.042 | 5 | 2026-12-20 |
+| large_file_open_10mb | 25.941 | 27.737 | 5 | 2026-12-20 |
+| large_file_full_highlight_10mb | 1162.986 | 2026.560 | 5 | 2026-12-20 |
+| tab_switch_fixture | 0.012 | 0.038 | 5 | 2026-12-20 |
+| undo_100_edits | 0.006 | 0.017 | 5 | 2026-12-20 |
+
+Re-measured 2026-12-20 at HEAD 7686f33e6a59f36587af14da1bfb13f2574f764f on a
+shared machine (other workers running); treat deltas against earlier runs with
+care.
 
 ## Targets (engineering goals, not measurements)
 

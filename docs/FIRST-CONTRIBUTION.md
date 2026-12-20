@@ -38,11 +38,18 @@ cargo test --locked --lib <module>
 ```
 
 For example, `cargo test --locked --lib foldregions` runs only the tests whose
-full name contains `foldregions`. Before opening a pull request, also run
-`cargo fmt --all -- --check` and
-`cargo clippy --locked --workspace --all-targets` on the files you touched. The repository has pre-existing
-formatting and lint debt, so do not reformat unrelated files to make those
-commands quiet.
+full name contains `foldregions`. Before opening a pull request, run the fast
+gate and the repo-wide format/lint checks:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify.ps1
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets
+```
+
+The repository has pre-existing formatting and lint debt, so judge only the
+files you touched and do not reformat unrelated files to make those commands
+quiet.
 
 Native processes in tests must never flash a console window on Windows: spawn
 them hidden (`processext::hide_window`, or `Start-Process -WindowStyle Hidden`

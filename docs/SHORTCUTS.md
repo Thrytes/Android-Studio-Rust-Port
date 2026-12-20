@@ -1,16 +1,20 @@
 # Keyboard shortcuts
 
-Every chord below comes from the code: the hard-coded handler in
-`shortcuts()` (`src/gui.rs`, keys consumed with `input_mut(...consume_key...)`)
-and the default keymap in `src/keymap.rs`. Nothing here is invented.
+Every chord below comes from the code: the hard-coded handlers in
+`shortcuts()` (`src/gui.rs:324-1376`, keys consumed with
+`input_mut(...consume_key...)`), the toolbar Alt+letter mnemonics
+(`src/gui.rs:1431-1456`), and the default keymap in `src/keymap.rs`.
+Nothing here is invented. Last audited 2026-12-20
+(`.coding-progress/SHORTCUT-AUDIT.md` has the full chord -> handler -> line table).
 
 **Rebindable vs hard-coded.** `src/keymap.rs` defines 15 default actions and
-the Settings dialog edits them (`Studio::keymap`, `src/studio.rs:11344-11364`;
-the editor is drawn at `src/gui.rs:8312`). However, `src/gui.rs` currently
-handles keys with fixed `consume_key` chords - no code reads the keymap
-bindings when dispatching a shortcut. So every shortcut is effectively
-**hard-coded** today; the keymap table is editable but not consulted at
-dispatch time. The tables mark keymap-listed chords as *rebindable (stored)*.
+the Settings dialog edits them (`Studio::keymap`, `src/studio.rs:3927-3934`;
+rebind/reset/conflicts at `src/studio.rs:24036-24102`; the editor is drawn at
+`src/gui.rs:16345-16464`). However, `src/gui.rs` currently handles keys with
+fixed `consume_key` chords - no code reads the keymap bindings when
+dispatching a shortcut. So every shortcut is effectively **hard-coded**
+today; the keymap table is editable but not consulted at dispatch time. The
+tables mark keymap-listed chords as *rebindable (stored)*.
 
 ## Editing
 
@@ -27,20 +31,31 @@ dispatch time. The tables mark keymap-listed chords as *rebindable (stored)*.
 | Ctrl+Alt+U | Remove duplicate lines | hard-coded |
 | Ctrl+Alt+W | Trim whitespace | hard-coded |
 | Ctrl+Alt+E | Toggle line endings | hard-coded |
+| Ctrl+Alt+R | Reverse lines | hard-coded |
 | Ctrl+Shift+U | Toggle case | hard-coded |
 | Ctrl+J | Live templates | hard-coded |
 | Ctrl+Alt+Shift+C | Convert (units, colours, ...) | hard-coded |
 | Ctrl+Alt+Shift+Insert | New scratch file | hard-coded |
+| Ctrl+Alt+Shift+P | Expand postfix template | hard-coded |
+| Ctrl+Alt+Shift+R | Rearrange code | hard-coded - shadowed by Ctrl+R (Replace), see Known conflicts |
 | Ctrl+Alt+M | Extract method | hard-coded |
 | Ctrl+Alt+N | Inline variable | hard-coded |
 | Ctrl+Alt+V | Introduce variable | hard-coded |
 | Ctrl+D | Duplicate line | hard-coded |
 | Ctrl+Shift+Y | Delete line | hard-coded |
+| Ctrl+Shift+J | Join lines | hard-coded |
 | Ctrl+/ | Toggle comment | hard-coded |
+| Ctrl+L | Select current line | hard-coded |
 | Ctrl+Z | Undo (application history, editor focused) | hard-coded |
 | Ctrl+Shift+Z or Ctrl+Y | Redo (editor focused) | hard-coded |
 | Alt+Shift+Up | Move line up | hard-coded |
 | Alt+Shift+Down | Move line down | hard-coded |
+| Ctrl+Shift+Up | Move statement up | hard-coded |
+| Ctrl+Shift+Down | Move statement down | hard-coded |
+| Shift+Enter | Insert line above (editor focused) | hard-coded |
+| Insert | Toggle overwrite mode | hard-coded |
+| Alt+M | Start / stop macro recording | hard-coded |
+| Alt+Shift+M | Replay macro | hard-coded |
 | Tab / Shift+Tab | Next / previous live-template slot | hard-coded |
 | Esc | Finish live template | hard-coded |
 
@@ -55,6 +70,7 @@ Esc closes it.
 | Ctrl+Alt+Right | Navigate forward | hard-coded |
 | Ctrl+B | Go to declaration | hard-coded |
 | Ctrl+Alt+B | Go to implementation | hard-coded |
+| Alt+B | Go to binding view | hard-coded |
 | Ctrl+F12 | File structure | hard-coded |
 | Ctrl+E | Recent files | hard-coded |
 | Ctrl+Shift+E | Recent locations | hard-coded |
@@ -63,6 +79,7 @@ Esc closes it.
 | Ctrl+Alt+Shift+N | Go to symbol | rebindable (stored) |
 | Ctrl+Shift+N | Go to file | rebindable (stored) |
 | Ctrl+H | Type hierarchy | hard-coded |
+| Ctrl+Alt+C | Call hierarchy | hard-coded |
 | Ctrl+Shift+Backspace | Go to last edit | hard-coded |
 | Ctrl+W / Ctrl+Shift+W | Extend / shrink selection | hard-coded |
 | Ctrl+F4 | Close tab | hard-coded |
@@ -89,7 +106,8 @@ Esc closes it.
 | Ctrl+Shift+A | Search Everywhere / command palette | hard-coded |
 | Ctrl+Shift+V | Clipboard history | hard-coded |
 | Ctrl+Shift+C | Copy `file:line:column` reference | hard-coded |
-| Esc | Close find, replace or find-in-files |
+| Ctrl+Alt+Shift+Y | Copy Reference (qualified symbol) | hard-coded |
+| Esc | Close find, replace or find-in-files | |
 
 ## Build / Run
 
@@ -105,15 +123,16 @@ Esc closes it.
 ## Debug
 
 No debug shortcuts are handled in `src/gui.rs`. The keymap table lists
-`debug` = Shift+F9, but no `consume_key` handles Shift+F9, so that binding has
-no handler.
+`debug` = Shift+F9, and the command palette shows the same chord
+(`src/commandpalette.rs:46`), but no `consume_key` handles Shift+F9, so that
+binding has no handler.
 
 ## Git
 
 | Shortcut | Action | Rebindable |
 |---|---|---|
 | Ctrl+Alt+Shift+B | Annotate with blame | hard-coded |
-| Ctrl+Alt+H | Local History |
+| Ctrl+Alt+H | Local History | hard-coded |
 
 ## Windows / Tools
 
@@ -122,39 +141,113 @@ no handler.
 | Ctrl+Alt+S | Settings | rebindable (stored) |
 | Ctrl+Alt+T | Surround with | hard-coded |
 | Ctrl+Alt+O | Optimize imports | rebindable (stored) |
-| Ctrl+O | Generate overrides | hard-coded |
+| Ctrl+O | Open File | hard-coded |
+| Ctrl+Alt+Shift+G | Override Members | hard-coded |
 | Ctrl+I | Implement members | hard-coded |
 | Ctrl+Shift+M | Markdown preview | hard-coded |
 | Alt+Insert | New file | hard-coded |
 | Alt+Delete | Safe delete | hard-coded |
+| Alt+O | Resource overlay provenance | hard-coded |
+| Alt+G | Create style from selected view attributes | hard-coded |
+| Alt+H | Theme inheritance explorer | hard-coded |
+| Alt+S | Resource shrinker report | hard-coded |
+| Alt+N | Nine-patch editor | hard-coded |
+| Alt+A | Animated vector timeline | hard-coded |
+| Alt+Shift+P | Nine-patch seam lint | hard-coded |
 | Ctrl+Alt+Shift+E | Emoji picker | hard-coded |
 | Ctrl+Alt+Shift+L | Line filter | hard-coded |
 | Ctrl+Alt+Shift+M | Export Markdown HTML | hard-coded |
 | Ctrl+Alt+Shift+J | JSON path tool | hard-coded |
 | Ctrl+Alt+Shift+K | Colour picker | hard-coded |
+| Ctrl+Alt+Shift+V | Layout validation grid | hard-coded |
+| Ctrl+Alt+Shift+Q | ConstraintLayout anchor editor | hard-coded |
+| Ctrl+Alt+Shift+T | Open related test / production class | hard-coded |
+| Ctrl+Alt+Shift+Z | Distraction-free mode | hard-coded |
+| Ctrl+Alt+Shift+X | Reveal active file in Explorer | hard-coded |
 | Ctrl+Plus or Ctrl+Equals | Zoom in | hard-coded |
 | Ctrl+Minus | Zoom out | hard-coded |
 | Ctrl+Alt+0 | Reset zoom | hard-coded |
 | Ctrl+Alt+P | Project intelligence | hard-coded |
 | Ctrl+Alt+I | Change impact | hard-coded |
-| Ctrl+Alt+Shift+X | Reveal active file in Explorer | hard-coded |
-| Esc | Close open dialogs and popups |
+| Esc | Close open dialogs and popups | |
 
-## Conflicts
+## Alt+letter toolbar mnemonics
 
-Ran `cargo test --locked --lib keymap` (hidden): `test result: ok. 25 passed;
-0 failed`. That includes `default_keymap_has_unique_chords` and
-`keymap_rebinding_reports_conflicts_and_resets`, so the default keymap has no
-duplicate chords and `Keymap::conflicts` / `keymapprofile::conflicts` work.
+`alt_mnemonic` (`src/gui.rs:19266-19285`) reads Alt+letter in the toolbar
+(`src/gui.rs:1431-1456`): Alt+F opens a project, Alt+G go to file, Alt+N new
+module, Alt+R recent files, Alt+D refresh devices, Alt+S sync project,
+Alt+B toggle build, Alt+U run active. The reader does not consume the key, and
+`shortcuts()` runs first, so Alt+G, Alt+N, Alt+S and Alt+B never fire
+(see Known conflicts).
 
-Two semantic mismatches remain between the keymap table and the handler:
-`debug` is stored as Shift+F9 with no handler, and `terminal` is stored as
-Alt+F12 with no handler. All other keymap defaults are also consumed directly
-by fixed chords in `src/gui.rs`.
+## Known conflicts
+
+`shortcuts()` runs first in every frame (`src/gui.rs:158`, before the toolbar
+at 167 and every dialog). `consume_key` uses egui's `matches_logically`: the
+handler's Ctrl/Command, Alt and Shift must be held, but **extra Alt/Shift on
+the key press is ignored**. A less-specific chord registered earlier therefore
+also consumes a more-specific one, and the first registration wins.
+
+### Chords changed (2026-12-20)
+
+| Action | Old | New | Why |
+|---|---|---|---|
+| Copy Reference | Ctrl+Alt+Shift+R | Ctrl+Alt+Shift+Y | Ctrl+R (Replace) consumed the old chord first |
+| Override Members | Ctrl+O | Ctrl+Alt+Shift+G | Ctrl+O is Open File; handler and palette label now agree |
+
+### Remaining conflicts
+
+The first column is the handler that wins; every chord in its row is consumed
+by it and the listed action never runs.
+
+| Winner | Also consumes | Dead actions |
+|---|---|---|
+| Save `Ctrl+S` `src/gui.rs:415` | Ctrl+Alt+S, Ctrl+Alt+Shift+S | Settings (`:460`), Sort lines (`:450`) |
+| Replace `Ctrl+R` `src/gui.rs:437` | Ctrl+Alt+R, Ctrl+Alt+Shift+R | Reverse lines (`:493`), Rearrange code (`:518`) |
+| Parameter info `Ctrl+P` `src/gui.rs:400` | Ctrl+Alt+P, Ctrl+Alt+Shift+P | Project intelligence (`:864`), Expand postfix template (`:565`) |
+| Go to implementation `Ctrl+Alt+B` `src/gui.rs:622` | Ctrl+Alt+Shift+B | Annotate with blame (`:630`) |
+| Record macro `Alt+M` `src/gui.rs:697` | Alt+Shift+M | Replay macro (`:706`) |
+| Implement members `Ctrl+I` `src/gui.rs:542` | Ctrl+Shift+I, Ctrl+Alt+I | Quick definition (`:803`), Change impact (`:873`) |
+| Live templates `Ctrl+J` `src/gui.rs:596` | Ctrl+Shift+J, Ctrl+Alt+Shift+J | Join lines (`:885`), JSON path tool (`:1157`) |
+| Introduce variable `Ctrl+Alt+V` `src/gui.rs:727` | Ctrl+Alt+Shift+V | Layout validation (`:907`) |
+| Extend selection `Ctrl+W` `src/gui.rs:1001` | Ctrl+Shift+W | Shrink selection (`:1005`) |
+| Find next `F3` `src/gui.rs:1036` | Shift+F3 | Find previous (`:1039`) |
+| Run active `Ctrl+F9` `src/gui.rs:1047` | Ctrl+Shift+F9 | Rebuild (`:1053`) |
+| Toggle bookmark `F11` `src/gui.rs:1065` | Shift+F11 | Bookmarks list (`:1068`) |
+| Recent locations `Ctrl+Shift+E` `src/gui.rs:441` | Ctrl+Alt+Shift+E | Emoji picker (`:1121`) |
+| Reformat code `Ctrl+Alt+L` `src/gui.rs:818` | Ctrl+Alt+Shift+L | Line filter (`:1135`) |
+| Extract method `Ctrl+Alt+M` `src/gui.rs:689` | Ctrl+Alt+Shift+M | Export Markdown HTML (`:1145`) |
+| Surround with `Ctrl+Alt+T` `src/gui.rs:501` | Ctrl+Alt+Shift+T | Open related test / production class (`:1244`) |
+
+Duplicate registrations (same action twice, second dead): Alt+B
+`src/gui.rs:772` and `:778`; Insert `src/gui.rs:1198` and `:1221`.
+
+Conditional chains - the first consumer only wins while its guard is active:
+
+- Completion popup open: Enter `src/gui.rs:351`, Tab `:352`, Esc `:356` and
+  Down/Up `:345`/`:348` are consumed before Shift+Enter (`:380`), Alt+Enter
+  (`:386`), Shift+Tab (`:367`), Tab (`:369`), live-template Esc (`:372`),
+  Alt+Shift+Up/Down (`:946`/`:955`) and the dialog lists.
+- Editor focused: Ctrl+Shift+Z redo `src/gui.rs:928` consumes
+  Ctrl+Alt+Shift+Z distraction-free mode (`:1269`).
+- New-project wizard open: Esc `src/gui.rs:338` cancels it and returns from
+  `shortcuts()`, so no other chord runs that frame.
+
+Alt+letter mnemonics: Alt+G `src/gui.rs:640`, Alt+B `:772`, Alt+S `:942` and
+Alt+N `:1177` are consumed before the toolbar reader
+(`src/gui.rs:1431-1456`), so the mnemonics for go-to-file, build, sync and new
+module are dead. Alt+F, Alt+R, Alt+D and Alt+U still work.
+
+The keymap table itself is conflict-free: `cargo test --locked --lib keymap`
+passes 30 tests, including `default_keymap_has_unique_chords` and
+`keymap_rebinding_reports_conflicts_and_resets`. The conflicts above are
+between fixed dispatcher chords and their labels, which the keymap tests do
+not see.
 
 ## Rebind
 
-Settings (Ctrl+Alt+S) -> Keymap: pick an action, type the new chord and apply
-(`Studio::keymap_rebind`), or reset one action / the whole keymap. The
+Settings -> Keymap (Ctrl+Alt+S is currently consumed by Save, see Known
+conflicts; the menu opens Settings): pick an action, type the new chord and
+apply (`Studio::keymap_rebind`), or reset one action / the whole keymap. The
 built-in defaults live in `DEFAULT_BINDINGS` in `src/keymap.rs`; profiles are
 parsed by `src/keymapprofile.rs`.

@@ -3,10 +3,32 @@
 Milestones are readiness checkpoints from the product brief, not release dates.
 A version label does not establish readiness; the evidence column does.
 
+## Register snapshot
+
+`.coding-progress/features.json` (800 rows, RS-001..RS-800 in 40 groups of 20)
+is the authoritative per-feature state. At this refresh:
+
+| State | Count | Meaning |
+|---|---:|---|
+| passed | 9 | End-to-end verified: the user-visible behaviour was exercised and a regression test proves it. |
+| wired | 387 | The call path exists and a regression test proves the behaviour; not necessarily verified on a real device. |
+| partial | 231 | A wired slice with a documented gap. |
+| helper | 173 | The module is implemented and unit-tested but nothing in the app calls it yet. |
+
+Passed rows: RS-013, RS-031, RS-039, RS-050, RS-083, RS-151, RS-223, RS-432,
+RS-452. The passed-row audit (`.coding-progress/passed-audit.md`) rates these 9
+solid and lists 10 further rows as demotion candidates; the register counts only
+the 9.
+
+404 rows remain `partial` or `helper`. Groups 14, 24 and 25 are still 20/20
+helper; groups 29 and 30 are 20/20 partial.
+
+## Milestones
+
 | Candidate | Evidence required | Current state |
 |---|---|---|
 | v0.1 | Safe everyday editing, real project sync, build, tests and deployment | Partial: editing, sync, build and deploy paths exist and are tested on fixtures; real Gradle/device acceptance needs the SDK and an authorized device. |
-| v0.2 | Shared production services, catalog reconciliation and working subsystem integration | Partial: action registry, edit transactions, debug session, task runner, device operations and the 800-row ledger exist. Many rows are still `partial` or `helper`, and wiring is single-owner. |
+| v0.2 | Shared production services, catalog reconciliation and working subsystem integration | Partial: action registry, edit transactions, debug session, task runner, device operations and the 800-row ledger exist; 231 rows are `partial` and 173 `helper`. |
 | v0.3 | Public-alpha candidate: downloadable Windows build, polished UI, reproducible benchmarks, ten-project compatibility report | Not met: no installer yet, GUI benchmark numbers unmeasured, compatibility tier 0 (fixtures) only. |
 | v0.4 | Verified Linux workflows and platform abstractions | Not met: Windows-first; Linux workflows have not been run. |
 | v0.5 | Equivalent GUI, CLI and MCP workflows | Partial: CLI subcommands and the read-only MCP server exist; equivalence replay is not complete. |
@@ -16,29 +38,86 @@ A version label does not establish readiness; the evidence column does.
 | v0.9 | Compatibility expansion, long-running stability and documented upgrade recovery | Not met: compatibility expansion, stability soak and upgrade recovery are not started. |
 | v1.0 | Production acceptance of supported workflows with disclosed limitations | Not met: production acceptance is not established. |
 
-## Near-term queue
+## Open buckets
 
-Current reality: the module frontier is drained, so no new module row is handed
-out. Module rows are claimed atomically in `.coding-progress/claims/<id>.lock`
-and claims are never deleted. What remains is shared-file wiring, real-project and
-device evidence, and packaging.
+### Wiring backlog
 
-1. Work the single-owner rows in [`docs/WIRING-QUEUE.md`](docs/WIRING-QUEUE.md)
-   (`src/studio.rs`, `src/gui.rs`); claim a row in `.coding-progress/claims/`
-   before editing it.
+- [`docs/WIRING-QUEUE.md`](docs/WIRING-QUEUE.md): 39 shared-file rows
+  (29 `studio.rs`, 10 `gui.rs`) covering 62 unique RS ids. Recorded verdicts:
+  12 already covered, 10 patch applied, 15 queued, 1 blocked, 1 needs-author.
+- `src/studio.rs` and `src/gui.rs` are single-owner files; a worker claims a row
+  atomically in `.coding-progress/claims/<id>.lock` before editing. Claims are
+  never deleted.
+- `features.json` records most of these rows as `wired`, but the queue rule
+  still applies: a row moves only when the call path and a regression test are
+  both present.
+
+### Partial and helper rows
+
+- 404 rows (231 `partial` + 173 `helper`). Per `.coding-progress/GAP-REPORT.md`:
+  201 partial rows have a proposal, 30 partial rows have none, and 170 helper
+  rows have no claim.
+- Proposal work is tracked in `.coding-progress/proposals/STATUS.md` (360
+  Markdown files: per-row notes, consolidated batch notes and the status
+  ledger, plus matching patches). Some patches are
+  `needs-author` because they conflict or are corrupt (for example
+  `A2-A2.057/059/060/062/063/064` and `A4-A4.052`; the full list is in
+  `STATUS.md`).
+
+### Device rows
+
+- 38 A4 rows (device/emulator tools, sensors, camera, network shaping, test
+  broadcast, permissions, backups, ...) need an authorized Android device or
+  emulator; several also need a specific AVD profile (foldable, automotive, TV,
+  Wear).
+- RS-166 (remote device, A4.058) stays blocked: it needs a hosted
+  remote-device provider account/credential, and no provider API client exists.
+- Real Gradle acceptance also needs the Android SDK, JDK and a warm Gradle
+  cache (also for creating or wiping real AVDs).
+
+### Compose host
+
+- The Kotlin/Compose host is absent, so the compiled Compose preview cannot
+  render. Discovery, planning, configuration and resource resolution are
+  implemented; rendering is reported blocked, not simulated.
+
+### Packaging
+
+- `packaging/` output is unsigned, and there is no Windows installer yet.
+  A4.096 (signing-scheme toggles) has no signing dialog host.
+- Keep the output labelled unsigned until signing credentials are authorized.
+
+### Lint and verification debt
+
+- `cargo fmt --check` and `clippy -D warnings` fail on pre-existing files; see
+  `.coding-progress/blockers.md`.
+- Latest recorded gate (`.coding-progress/GATE-REPORT-2.md`, HEAD `6096fa9`):
+  `scripts/verify.ps1` 8/8 passed; full suite 11175 passed, 0 failed, 6 ignored
+  across 23 targets. Re-run the gate before trusting it on the current tree.
+
+## Next steps
+
+1. Work the single-owner rows in `docs/WIRING-QUEUE.md`; claim a row before
+   editing it.
 2. Update `.coding-progress/features.json` honestly: a row is `wired` only when
    a production caller reaches the module and a regression test proves the
-   user-visible behavior.
-3. Keep the finished automation current: the CLI subcommands and `rstudio mcp`
-   ([`docs/mcp.md`](docs/mcp.md)), release docs, and the measured micro-benchmarks
-   in [`BENCHMARKS.md`](BENCHMARKS.md).
+   user-visible behaviour.
+3. Finish the per-id gui proposal rebase: 105 of 111 ids were still unprocessed
+   when the last session ended (`HANDOFF.md`; next index in
+   `%TEMP%\gui111-index.txt`).
 4. Expand the compatibility lab from tier 0 fixtures to pinned public projects
-   once the JDK, Android SDK, network and Gradle cache are available; add device
-   deployment and debug rows when a device is authorized.
+   once the JDK, Android SDK, network and Gradle cache are available.
 5. Package the Windows portable archive/installer and keep it labelled unsigned
-   until signing credentials are authorized.
-6. Continue editor scalability work and the remaining partial rows as their
+   until signing is authorized.
+6. Add device deployment and debug rows when a device is authorized.
+7. Continue editor scalability work and the remaining partial rows as their
    owners free up.
 
-The authoritative per-feature state lives in `.coding-progress/features.json`;
-`docs/re/parity-ledger.md` summarises the catalog volume it covers.
+## Where the state lives
+
+- `.coding-progress/features.json` - authoritative per-feature state.
+- `docs/re/parity-ledger.md` - catalog-volume summary.
+- `docs/WIRING-QUEUE.md` - shared-file wiring rows and verdicts.
+- `.coding-progress/proposals/STATUS.md` - per-patch verdicts and rebase passes.
+- `HANDOFF.md` - current head, workflow and blockers.
+- `BENCHMARKS.md` - measured performance numbers.

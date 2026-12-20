@@ -6,133 +6,153 @@ worked down deliberately instead of blocking every pull request.
 ## Command used
 
 ```powershell
-cargo clippy --locked --workspace --all-targets
+$env:CARGO_INCREMENTAL='0'; $env:RUST_MIN_STACK='67108864'; $env:CARGO_PROFILE_DEV_DEBUG='0'
+cargo clippy --locked --all-targets
 ```
 
-Run hidden with stdout and stderr captured. The command exits `0` (warnings
-only, no errors). All diagnostics arrive on stderr; stdout is empty.
+Run hidden with stdout and stderr captured to
+`%TEMP%\opencode\clippy-current.log`. The command exits `0` (warnings only, no
+errors). All diagnostics arrive on stderr; stdout is empty.
 
 ## Totals
 
 | Metric | Count |
 | --- | --- |
-| Raw warning blocks | 649 |
-| Distinct lints | 60 |
-| Files with at least one warning | 324 |
+| Raw warning blocks | 708 |
+| Distinct lints | 66 |
+| Files with at least one warning | 338 |
 
-The raw count is every warning block printed across all targets. Cargo
-compiles the library, both binaries and the test targets separately, so the
-same source warning can be counted more than once; the per-target summary
-lines at the end of the log say so explicitly. Treat 649 as the size of the
-output, not 649 unique source locations.
+Previous recorded run: **649 warning blocks / 60 distinct lints**, so this run
+is **+59 warnings / +6 lints**. The raw count is every warning block printed
+across all targets. Cargo compiles the library, both binaries and the test
+targets separately, so the same source warning can be counted more than once;
+the per-target summary lines at the end of the log say so explicitly. Treat 708
+as the size of the output, not 708 unique source locations.
 
 ## Warnings by lint
 
 | Lint | Count |
 | --- | ---: |
-| `unnecessary_map_or` | 228 |
-| `manual_pattern_char_comparison` | 118 |
-| `needless_lifetimes` | 35 |
-| `unnecessary_sort_by` | 17 |
-| `manual_strip` | 17 |
-| `manual_is_multiple_of` | 16 |
+| `unnecessary_map_or` | 243 |
+| `manual_pattern_char_comparison` | 119 |
+| `needless_lifetimes` | 36 |
+| `dead_code` | 21 |
+| `manual_strip` | 18 |
+| `unnecessary_sort_by` | 18 |
+| `manual_is_multiple_of` | 17 |
+| `needless_borrow` | 16 |
+| `chunks_exact_to_as_chunks` | 15 |
 | `question_mark` | 15 |
-| `chunks_exact_to_as_chunks` | 14 |
-| `needless_borrow` | 14 |
-| `double_ended_iterator_last` | 13 |
+| `double_ended_iterator_last` | 12 |
+| `type_complexity` | 12 |
 | `collapsible_match` | 11 |
-| `neg_cmp_op_on_partial_ord` | 9 |
 | `manual_contains` | 9 |
-| `type_complexity` | 9 |
-| `new_without_default` | 8 |
+| `neg_cmp_op_on_partial_ord` | 9 |
+| `new_without_default` | 9 |
+| `redundant_closure` | 8 |
 | `needless_range_loop` | 7 |
+| `cloned_ref_to_slice_refs` | 6 |
 | `while_let_loop` | 6 |
 | `collapsible_if` | 5 |
+| `should_implement_trait` | 5 |
 | `tabs_in_doc_comments` | 5 |
-| `redundant_closure` | 5 |
-| `should_implement_trait` | 4 |
-| `manual_repeat_n` | 4 |
-| `manual_checked_ops` | 4 |
+| `bool_assert_comparison` | 4 |
 | `explicit_counter_loop` | 4 |
+| `manual_checked_ops` | 4 |
 | `manual_flatten` | 4 |
-| `cloned_ref_to_slice_refs` | 4 |
+| `manual_repeat_n` | 4 |
 | `redundant_guards` | 4 |
+| `too_many_arguments` | 4 |
+| `chars_next_cmp` | 3 |
+| `doc_lazy_continuation` | 3 |
 | `int_plus_one` | 3 |
 | `trim_split_whitespace` | 3 |
-| `chars_next_cmp` | 3 |
-| `too_many_arguments` | 3 |
-| `doc_lazy_continuation` | 3 |
 | `while_let_on_iterator` | 3 |
-| `ptr_arg` | 2 |
-| `clone_on_copy` | 2 |
-| `result_large_err` | 2 |
-| `collapsible_str_replace` | 2 |
-| `manual_div_ceil` | 2 |
 | `byte_char_slices` | 2 |
-| `io_other_error` | 2 |
-| `format_in_format_args` | 2 |
-| `useless_vec` | 2 |
-| `dead_code` | 2 |
+| `clone_on_copy` | 2 |
+| `collapsible_str_replace` | 2 |
 | `derivable_impls` | 2 |
-| `needless_return` | 2 |
+| `format_in_format_args` | 2 |
+| `io_other_error` | 2 |
 | `len_without_is_empty` | 2 |
-| `useless_format` | 1 |
-| `if_same_then_else` | 1 |
-| `manual_range_contains` | 1 |
-| `bool_assert_comparison` | 1 |
-| `needless_late_init` | 1 |
-| `explicit_auto_deref` | 1 |
+| `manual_div_ceil` | 2 |
+| `needless_return` | 2 |
+| `ptr_arg` | 2 |
+| `result_large_err` | 2 |
+| `useless_vec` | 2 |
 | `bool_comparison` | 1 |
-| `filter_next` | 1 |
-| `manual_map` | 1 |
 | `cmp_owned` | 1 |
+| `deprecated` | 1 |
+| `empty_line_after_doc_comments` | 1 |
+| `explicit_auto_deref` | 1 |
+| `filter_next` | 1 |
+| `if_same_then_else` | 1 |
 | `implicit_saturating_sub` | 1 |
-| `useless_borrows_in_formatting` | 1 |
+| `items_after_test_module` | 1 |
 | `len_zero` | 1 |
+| `manual_inspect` | 1 |
+| `manual_map` | 1 |
+| `manual_range_contains` | 1 |
+| `needless_late_init` | 1 |
+| `permissions_set_readonly_false` | 1 |
 | `unnecessary_cast` | 1 |
+| `unused_mut` | 1 |
+| `useless_borrows_in_formatting` | 1 |
+| `useless_format` | 1 |
 
 ## Top 15 files
 
 | File | Warnings |
 | --- | ---: |
-| `src/studio.rs` | 18 |
+| `src/studio.rs` | 31 |
+| `src/gui.rs` | 28 |
 | `src/resrename.rs` | 11 |
-| `src/benchmarkdata.rs` | 10 |
-| `src/adddependency.rs` | 9 |
 | `src/inspections.rs` | 9 |
+| `src/adddependency.rs` | 9 |
+| `src/benchmarkdata.rs` | 9 |
 | `src/selectionhighlight.rs` | 8 |
 | `src/uihierarchy.rs` | 8 |
 | `src/javatokotlin.rs` | 7 |
 | `src/completionrank.rs` | 6 |
+| `src/usagescope.rs` | 6 |
 | `src/compositebuild.rs` | 6 |
 | `src/movestatic.rs` | 6 |
-| `src/usagescope.rs` | 6 |
-| `src/implementmembers.rs` | 5 |
-| `src/apicompat.rs` | 5 |
-| `src/composeanim.rs` | 5 |
+| `src/encapsulate.rs` | 5 |
+| `src/jninav.rs` | 5 |
 
 ## Triage plan
 
 - **Mechanical fixes** (low risk, batch with `cargo clippy --fix` and review the
-  diff): `needless_return` (2 in this run), `unused_mut` (0 in this run),
-  `redundant_clone` (0 in this run), plus most of `manual_strip` (17),
-  `needless_borrow` (14), `redundant_closure` (5), `manual_contains` (9) and
-  `unnecessary_map_or` (228). Do one lint per commit and keep the full test
-  suite green; `unnecessary_map_or` is large enough to split by directory.
-- **Needs review before changing**: `too_many_arguments` (3),
-  `type_complexity` (9), `result_large_err` (2), `neg_cmp_op_on_partial_ord`
-  (9), `should_implement_trait` (4), `new_without_default` (8) and
-  `len_without_is_empty` (2). These touch public shapes or semantics, so a fix
-  may need an API decision rather than a mechanical rewrite.
-- **Test code only**: about 21 warnings by the heuristic "path under
-  `tests/`, a `fake_*` binary, or a line after the last `#[cfg(test)]` in the
-  file". Fixing them does not change shipped behaviour but keeps the suite
-  honest; do them with the mechanical batch.
-- **Hot spots**: start with `src/studio.rs` (18) and `src/resrename.rs` (11),
-  then `src/benchmarkdata.rs` (10). Several files edited this session also carry
-  warnings (`adddependency.rs` 9, `compositebuild.rs` 6, `composeanim.rs` 5);
-  those were pre-existing lint patterns in the surrounding code, not new
-  source files.
+  diff): most of the high-volume style lints, starting with
+  `unnecessary_map_or` (243), `manual_pattern_char_comparison` (119),
+  `needless_lifetimes` (36), `manual_strip` (18), `unnecessary_sort_by` (18),
+  `manual_is_multiple_of` (17), `needless_borrow` (16),
+  `chunks_exact_to_as_chunks` (15), `question_mark` (15),
+  `double_ended_iterator_last` (12), `collapsible_match` (11),
+  `manual_contains` (9), `redundant_closure` (8), `needless_range_loop` (7),
+  `cloned_ref_to_slice_refs` (6) and `while_let_loop` (6). Also batch the
+  test-only assertion cleanups such as `bool_assert_comparison` (4) and
+  `useless_vec` (2). Do one lint per commit and keep the full test suite green;
+  split `unnecessary_map_or` and `manual_pattern_char_comparison` by directory.
+- **Needs review before changing** (design notes): `dead_code` (21 - 20 unused
+  dialog functions in `src/gui.rs` plus `mcp_call` in `src/main.rs`),
+  `type_complexity` (12), `new_without_default` (9),
+  `neg_cmp_op_on_partial_ord` (9), `should_implement_trait` (5),
+  `too_many_arguments` (4), `result_large_err` (2),
+  `len_without_is_empty` (2), `permissions_set_readonly_false` (1 -
+  `set_readonly(false)` makes files world-writable on Unix), `deprecated` (1 -
+  `egui::Id::new`) and `items_after_test_module` (1 - move items before the
+  test module). These touch public shapes, platform permissions or semantics,
+  so a fix may need an API decision rather than a mechanical rewrite.
+- **Test code only**: the path-based heuristic finds 3 warnings under `tests/`
+  (one each in `gui.rs`, `gui_real_run.rs` and `workflow_e2e.rs`); in-file
+  `#[cfg(test)]` warnings add more and are not separately counted here. Fixing
+  them does not change shipped behaviour but keeps the suite honest; do them
+  with the mechanical batch.
+- **Hot spots**: start with `src/studio.rs` (31) and `src/gui.rs` (28), then
+  `src/resrename.rs` (11), `src/inspections.rs` (9), `src/adddependency.rs` (9)
+  and `src/benchmarkdata.rs` (9). `src/gui.rs` carries many `dead_code` warnings
+  from unused dialog functions; that is a design decision, not a style fix.
 
 ## New files this session
 
@@ -142,8 +162,13 @@ claimed to be warning-free on the strength of being new.
 
 ## Recount after writing this file
 
-Re-ran the exact command after writing this file (no source changes): exit
-`0`, **649 warning blocks**, same 60 distinct lints - stable. Per-target
-summary lines: `rstudio` (lib) 621 warnings, (lib test) 640 warnings with 620
-duplicates, `rstudio` bin 3 warnings, and 1 warning each for the remaining test
-and duplicate targets.
+Re-ran the exact command after writing this file (no source changes). Cargo
+replayed cached diagnostics in 4.77s: exit `0`, 707 warning blocks reprinted,
+same 66 distinct lints and 338 files. The per-target summaries still match the
+first full run: `rstudio` (lib) 674 warnings, (lib test) 701 warnings with 673
+duplicates, 1 warning each for the `soak` bench, the `rust-studio` binary, the
+`rstudio` binary, and the `workflow_e2e`, `gui_real_run` and `gui` tests; the
+`rust-studio` test target reports 1 duplicate. The one-block difference is a
+cached-replay artifact (one `int_plus_one` block was not reprinted), not a
+source change; the first full run's **708** raw blocks remain the recorded
+total.

@@ -23,7 +23,8 @@ From `Cargo.toml`, for orientation. Versions are the resolved ones from
 
 ## Transitive dependency inventory
 
-410 packages from `Cargo.lock`, deduplicated by name and version, sorted by name.
+410 third-party packages from `Cargo.lock` (the root `rstudio` package is
+excluded), deduplicated by name and version, sorted by name.
 
 | Crate | Version | Declared license |
 | --- | --- | --- |
