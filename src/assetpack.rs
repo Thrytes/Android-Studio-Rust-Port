@@ -63,6 +63,11 @@ pub fn validate(pack: &AssetPack) -> Result<(), String> {
     Ok(())
 }
 
+/// Validation errors for every pack, empty when the whole set is usable.
+pub fn validate_all(packs: &[AssetPack]) -> Vec<String> {
+    packs.iter().filter_map(|pack| validate(pack).err()).collect()
+}
+
 /// Numeric rank of a delivery mode: install-time 0, fast-follow 1,
 /// on-demand 2 and anything else 9.
 pub fn mode_rank(mode: &str) -> u8 {
@@ -372,6 +377,16 @@ mod tests {
         assert!(note.contains("./gradlew bundleRelease"));
         assert!(note.contains("install"));
         assert!(note.contains("sample"));
+    }
+
+    #[test]
+    fn validate_all_lists_each_bad_pack() {
+        let packs = parse(":good install-time a.png\n:bad sideways b.png\n:empty on-demand\n");
+        let errors = validate_all(&packs);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors.iter().any(|error| error.contains("bad")));
+        assert!(errors.iter().any(|error| error.contains("empty")));
+        assert!(validate_all(&parse(":good install-time a.png")).is_empty());
     }
 
     #[test]

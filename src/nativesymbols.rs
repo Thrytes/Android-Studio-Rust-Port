@@ -87,6 +87,72 @@ pub fn section_of<'a>(addr: u64, sections: &'a [(u64, u64, String)]) -> Option<&
         .map(|(_, _, name)| name.as_str())
 }
 
+/// One capture address resolved against one build's symbol table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    /// Address exactly as recorded in the capture.
+    pub address: u64,
+    /// Function name when the symbol table covers the address.
+    pub name: Option<String>,
+    /// Section containing the file-relative address, when known.
+    pub section: Option<String>,
+}
+
+/// Parse the hex addresses of a capture listing, one per line.
+///
+/// A leading `0x`/`0X` is optional and surrounding whitespace is ignored.
+/// Lines that are not a single hex number (headers, blanks, frame text) are
+/// skipped so a mixed tombstone or profiler dump can be pasted as-is.
+pub fn parse_addresses(text: &str) -> Vec<u64> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let digits = line
+                .strip_prefix("0x")
+                .or_else(|| line.strip_prefix("0X"))
+                .unwrap_or(line);
+            if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            u64::from_str_radix(digits, 16).ok()
+        })
+        .collect()
+}
+
+/// Map capture addresses to the matching build's function names.
+///
+/// Every address keeps its original value in the result; `load_bias` is the
+/// library's mapping base for this run, so the same capture addresses resolve
+/// against a different build as long as the caller passes that build's symbol
+/// table and bias. `sections` are `(start, end, name)` file-relative ranges.
+pub fn symbolize(
+    addresses: &[u64],
+    symbols_text: &str,
+    sections: &[(u64, u64, String)],
+    load_bias: u64,
+) -> Vec<Resolved> {
+    let symbols = parse_symbols(symbols_text);
+    addresses
+        .iter()
+        .map(|&address| {
+            let relative = address.checked_sub(load_bias);
+            Resolved {
+                address,
+                name: resolve(address, &symbols, load_bias).map(str::to_string),
+                section: relative
+                    .and_then(|relative| section_of(relative, sections))
+                    .map(str::to_string),
+            }
+        })
+        .collect()
+}
+
+/// One-line resolution count, e.g. `2 of 3 address(es) resolved`.
+pub fn resolution_summary(resolved: &[Resolved]) -> String {
+    let named = resolved.iter().filter(|row| row.name.is_some()).count();
+    format!("{named} of {} address(es) resolved", resolved.len())
+}
+
 /// One-line overview, e.g. `3 symbol(s) from 0x5 to 0x1a2b3`.
 pub fn summary(symbols: &[Symbol]) -> String {
     match (symbols.first(), symbols.last()) {
@@ -181,5 +247,52 @@ mod tests {
         assert_eq!(resolve(0x10, &[], 0), None);
         assert_eq!(section_of(0x10, &[]), None);
         assert_eq!(summary(&[]), "0 symbol(s)");
+    }
+
+    #[test]
+    fn parse_addresses_reads_a_capture_listing() {
+        let text = "\
+#00 pc 0001a2b3 /system/lib64/libc.so
+0x1010
+  20
+not an address
+0x
+";
+        assert_eq!(parse_addresses(text), vec![0x1010, 0x20]);
+        assert!(parse_addresses("").is_empty());
+    }
+
+    #[test]
+    fn symbolize_maps_a_capture_to_the_matching_build() {
+        let nm = "\
+00000010 t helper
+0001a2b3 T main
+";
+        let sections = vec![(0x0, 0x1000, ".text".to_string())];
+        // The library was mapped at 0x1000 in this run.
+        let rows = symbolize(&[0x1010, 0x1005, 0x1b2b3, 0xff0], nm, &sections, 0x1000);
+        assert_eq!(rows[0].name.as_deref(), Some("helper"));
+        assert_eq!(rows[0].section.as_deref(), Some(".text"));
+        // 0x1005 - 0x1000 = 0x5 is before the first symbol.
+        assert_eq!(rows[1].name, None);
+        // Past the last symbol the nearest preceding name still wins, but the
+        // section lookup is honest about the address being outside it.
+        assert_eq!(rows[2].name.as_deref(), Some("main"));
+        assert_eq!(rows[2].section, None);
+        // Below the load bias there is no file-relative address at all.
+        assert_eq!(rows[3].name, None);
+        assert_eq!(rows[3].section, None);
+        // The capture address itself is never rewritten.
+        assert_eq!(rows[0].address, 0x1010);
+    }
+
+    #[test]
+    fn resolution_summary_counts_named_addresses() {
+        let nm = "00000010 t helper\n";
+        let rows = symbolize(&[0x10, 0x20], nm, &[], 0);
+        assert_eq!(resolution_summary(&rows), "2 of 2 address(es) resolved");
+        let rows = symbolize(&[0x8, 0x10], nm, &[], 0);
+        assert_eq!(resolution_summary(&rows), "1 of 2 address(es) resolved");
+        assert_eq!(resolution_summary(&[]), "0 of 0 address(es) resolved");
     }
 }

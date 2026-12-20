@@ -97,6 +97,95 @@ pub fn toggle(side: &SideBySide, unified: bool) -> Vec<String> {
     }
 }
 
+/// One unified line that keeps the numbers of both sides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnifiedLine {
+    /// `' '` for context, `'-'` for a removal, `'+'` for an addition.
+    pub kind: char,
+    pub text: String,
+    /// Old-side line number; None for an addition.
+    pub old: Option<usize>,
+    /// New-side line number; None for a removal.
+    pub new: Option<usize>,
+}
+
+impl UnifiedLine {
+    /// `- old text` style line, ready for the window.
+    pub fn render(&self) -> String {
+        format!("{} {}", self.kind, self.text)
+    }
+}
+
+/// Flatten rows into numbered unified lines.
+///
+/// Unlike [`to_unified`], each line keeps the row's line numbers, so the
+/// hunk header can point at the real position instead of line 1.
+pub fn unified_lines(side: &SideBySide) -> Vec<UnifiedLine> {
+    let mut unified = Vec::new();
+    for (left, right) in &side.rows {
+        match (left, right) {
+            (Some((old, old_text)), Some((new, new_text))) if old_text == new_text => {
+                unified.push(UnifiedLine {
+                    kind: ' ',
+                    text: old_text.clone(),
+                    old: Some(*old),
+                    new: Some(*new),
+                });
+            }
+            (Some((old, old_text)), Some((new, new_text))) => {
+                unified.push(UnifiedLine {
+                    kind: '-',
+                    text: old_text.clone(),
+                    old: Some(*old),
+                    new: None,
+                });
+                unified.push(UnifiedLine {
+                    kind: '+',
+                    text: new_text.clone(),
+                    old: None,
+                    new: Some(*new),
+                });
+            }
+            (Some((old, old_text)), None) => unified.push(UnifiedLine {
+                kind: '-',
+                text: old_text.clone(),
+                old: Some(*old),
+                new: None,
+            }),
+            (None, Some((new, new_text))) => unified.push(UnifiedLine {
+                kind: '+',
+                text: new_text.clone(),
+                old: None,
+                new: Some(*new),
+            }),
+            (None, None) => {}
+        }
+    }
+    unified
+}
+
+/// Hunk header from numbered lines: `@@ -10,3 +10,4 @@`.
+///
+/// Starts come from the first number of each side; a side with no lines uses
+/// the line before the hunk, which is git's convention for a zero-length
+/// range (`@@ -4,0 +5,1 @@` for an insertion at line 5).
+pub fn numbered_header(lines: &[UnifiedLine]) -> String {
+    if lines.is_empty() {
+        return "@@ -1,0 +1,0 @@".to_string();
+    }
+    let old: Vec<usize> = lines.iter().filter_map(|line| line.old).collect();
+    let new: Vec<usize> = lines.iter().filter_map(|line| line.new).collect();
+    let old_start = match old.first() {
+        Some(first) => *first,
+        None => new.first().copied().unwrap_or(1).saturating_sub(1),
+    };
+    let new_start = match new.first() {
+        Some(first) => *first,
+        None => old.first().copied().unwrap_or(1).saturating_sub(1),
+    };
+    format!("@@ -{old_start},{} +{new_start},{} @@", old.len(), new.len())
+}
+
 /// Format one row as `L12 old | R12 new`, with `-` for an absent side.
 fn format_row(row: &(Option<(usize, String)>, Option<(usize, String)>)) -> String {
     format!("{} | {}", format_line("L", &row.0), format_line("R", &row.1))
@@ -208,5 +297,35 @@ mod tests {
         assert!(toggle(&side, false).is_empty());
         assert_eq!(summary(&side), "0 row(s): 0 removed, 0 added, 0 context");
         assert_eq!(hunk_header(&[]), "@@ -1,0 +1,0 @@");
+    }
+
+    #[test]
+    fn unified_lines_keep_both_numbers() {
+        let lines = unified_lines(&sample());
+        assert_eq!(lines.len(), 5);
+        assert_eq!(lines[0].kind, ' ');
+        assert_eq!((lines[0].old, lines[0].new), (Some(1), Some(1)));
+        assert_eq!(lines[1].kind, '-');
+        assert_eq!((lines[1].old, lines[1].new), (Some(2), None));
+        assert_eq!(lines[2].kind, '+');
+        assert_eq!((lines[2].old, lines[2].new), (None, Some(2)));
+        assert_eq!(lines[4].render(), "+ added");
+    }
+
+    #[test]
+    fn numbered_header_points_at_the_real_lines() {
+        let side = parse("10 keep | 10 keep\n11 old | 11 new\n12 gone | -");
+        assert_eq!(numbered_header(&unified_lines(&side)), "@@ -10,3 +10,2 @@");
+    }
+
+    #[test]
+    fn numbered_header_pure_insertion_uses_the_line_before() {
+        let side = parse("- | 5 inserted");
+        assert_eq!(numbered_header(&unified_lines(&side)), "@@ -4,0 +5,1 @@");
+    }
+
+    #[test]
+    fn numbered_header_empty() {
+        assert_eq!(numbered_header(&[]), "@@ -1,0 +1,0 @@");
     }
 }

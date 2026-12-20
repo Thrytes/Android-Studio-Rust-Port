@@ -89,6 +89,29 @@ pub fn summary(hash: &str) -> String {
     format!("copied {} ({})", short(hash), hash)
 }
 
+/// Clipboard payload for `selected` in a log listing: the full identifier.
+///
+/// `selected` may be a short prefix (what the UI shows) or a full hash. An
+/// ambiguous prefix is an error naming the problem, never a silent first
+/// match - copying the wrong commit is worse than copying nothing.
+pub fn copy_commit(log_text: &str, selected: &str) -> Result<String, String> {
+    let selected = selected.trim();
+    if selected.is_empty() {
+        return Err("no commit selected".to_string());
+    }
+    let known = parse_log(log_text);
+    if let Some(hash) = known.iter().find(|hash| hash.as_str() == selected) {
+        return Ok(copy_text(hash));
+    }
+    match full_hash(selected, &known) {
+        Some(hash) => Ok(copy_text(&hash)),
+        None if is_ambiguous(selected, &known) => {
+            Err(format!("ambiguous commit prefix: {selected}"))
+        }
+        None => Err(format!("unknown commit: {selected}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +191,21 @@ mod tests {
         assert!(!is_ambiguous("", &[]));
         assert_eq!(copy_text("   "), "");
         assert_eq!(summary(""), "");
+    }
+
+    #[test]
+    fn copy_commit_resolves_the_selected_row() {
+        let log = "abc1234 first\nabc9999 second\ndef0000 third\n";
+        // A short prefix from the listing becomes the full hash.
+        assert_eq!(copy_commit(log, "abc12").unwrap(), "abc1234");
+        // An exact row is kept as-is.
+        assert_eq!(copy_commit(log, "def0000").unwrap(), "def0000");
+        // Ambiguous and unknown prefixes are errors, not guesses.
+        let error = copy_commit(log, "abc").unwrap_err();
+        assert!(error.contains("ambiguous"), "unexpected error: {error}");
+        assert!(copy_commit(log, "ffff").unwrap_err().contains("unknown"));
+        assert!(copy_commit(log, "  ").unwrap_err().contains("no commit"));
+        // A full hash that is not in the listing is still unknown.
+        assert!(copy_commit(log, "abc1234def5678").is_err());
     }
 }

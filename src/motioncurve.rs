@@ -55,30 +55,41 @@ pub fn linear(start: f32, end: f32, fraction: f32) -> f32 {
     one_decimal(start + (end - start) * fraction)
 }
 
-/// Value at frame 50, interpolated from the surrounding keyframes.
+/// Value at any frame 0..=100, interpolated from the surrounding keyframes.
 ///
-/// A keyframe exactly on frame 50 wins outright. Otherwise the nearest
+/// A keyframe exactly on `frame` wins outright. Otherwise the nearest
 /// keyframe on each side is used, falling back to the transition endpoints
-/// (frame 0 is `start`, frame 100 is `end`) when a side has none.
-pub fn midpoint(start: f32, end: f32, keyframes: &[(u64, f32)]) -> f32 {
+/// (frame 0 is `start`, frame 100 is `end`) when a side has none. Frames past
+/// the end clamp to frame 100.
+pub fn at_frame(start: f32, end: f32, keyframes: &[(u64, f32)], frame: u64) -> f32 {
+    let frame = frame.min(END_FRAME);
     let mut before = (0, start);
     let mut after = (END_FRAME, end);
-    for &(frame, value) in keyframes {
-        if frame == MID_FRAME {
+    for &(key_frame, value) in keyframes {
+        if key_frame == frame {
             return value;
         }
         // `>=`/`<=` keep the nearest frame even when the slice is unsorted or
         // repeats a position.
-        if frame < MID_FRAME && frame >= before.0 {
-            before = (frame, value);
+        if key_frame < frame && key_frame >= before.0 {
+            before = (key_frame, value);
         }
-        if frame > MID_FRAME && frame <= after.0 {
-            after = (frame, value);
+        if key_frame > frame && key_frame <= after.0 {
+            after = (key_frame, value);
         }
     }
-    // before.0 < 50 < after.0 by construction, so the span cannot be zero.
+    // before.0 <= frame <= after.0 by construction, and a keyframe on the
+    // frame returned above, so the span cannot be zero.
     let span = (after.0 - before.0) as f32;
-    linear(before.1, after.1, (MID_FRAME - before.0) as f32 / span)
+    linear(before.1, after.1, (frame - before.0) as f32 / span)
+}
+
+/// Value at frame 50, interpolated from the surrounding keyframes.
+///
+/// Shorthand for [`at_frame`] at the midpoint, where a bent curve is easiest
+/// to compare with the straight start->end ramp.
+pub fn midpoint(start: f32, end: f32, keyframes: &[(u64, f32)]) -> f32 {
+    at_frame(start, end, keyframes, MID_FRAME)
 }
 
 /// Whether the curve at frame 50 deviates from the straight start->end ramp
@@ -195,6 +206,16 @@ mod tests {
         close(midpoint(0.0, 100.0, &[(25, 10.0), (75, 30.0)]), 20.0);
         // Uneven spacing: (50 - 25) / (100 - 25) = 1/3 of the way.
         close(midpoint(0.0, 100.0, &[(25, 0.0), (100, 30.0)]), 10.0);
+    }
+
+    #[test]
+    fn at_frame_samples_any_position() {
+        close(at_frame(0.0, 100.0, &[(25, 10.0), (75, 30.0)], 50), 20.0);
+        close(at_frame(0.0, 100.0, &[(25, 10.0)], 25), 10.0);
+        // Between the start and the first key.
+        close(at_frame(0.0, 100.0, &[(25, 10.0)], 5), 2.0);
+        // Past the end clamps to the end value.
+        close(at_frame(0.0, 100.0, &[], 150), 100.0);
     }
 
     #[test]

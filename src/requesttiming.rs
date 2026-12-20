@@ -62,6 +62,26 @@ pub fn percent_waiting(waiting: u64, total: u64) -> f32 {
     (percent * 10.0).round() / 10.0
 }
 
+/// Waiting, transferring and total read from phase text, reconciled.
+///
+/// Names are matched case-insensitively and the last line for a name wins, so
+/// a repeated sample does not silently keep the first value. Missing `total`
+/// (or either phase) returns `None`; the pair is passed through [`split`] so
+/// it always sums to the total.
+pub fn from_text(text: &str) -> Option<(u64, u64, u64)> {
+    let phases = parse(text);
+    let value = |name: &str| {
+        phases
+            .iter()
+            .rev()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| *value)
+    };
+    let total = value("total")?;
+    let (waiting, transferring) = split(value("waiting")?, value("transferring")?, total);
+    Some((waiting, transferring, total))
+}
+
 /// One-line phase label: `waited 120 ms, transferred 300 ms`.
 pub fn label(waiting: u64, transferring: u64) -> String {
     format!("waited {waiting} ms, transferred {transferring} ms")
@@ -137,6 +157,22 @@ mod tests {
     #[test]
     fn percent_waiting_with_zero_total() {
         assert_eq!(percent_waiting(120, 0), 0.0);
+    }
+
+    #[test]
+    fn from_text_reconciles_the_phases() {
+        assert_eq!(
+            from_text("waiting 120 ms\ntransferring 300 ms\ntotal 400 ms"),
+            Some((100, 300, 400))
+        );
+        // Names are case-insensitive and the last sample wins.
+        assert_eq!(
+            from_text("Waiting 50 ms\nwaiting 120 ms\ntransferring 300 ms\ntotal 420 ms"),
+            Some((120, 300, 420))
+        );
+        // Without a total there is nothing to reconcile against.
+        assert_eq!(from_text("waiting 120 ms\ntransferring 300 ms"), None);
+        assert_eq!(from_text(""), None);
     }
 
     #[test]

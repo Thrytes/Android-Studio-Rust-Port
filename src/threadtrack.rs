@@ -150,6 +150,39 @@ pub fn summary(track: &Track) -> String {
     )
 }
 
+/// Slices intersecting the `[start, end]` time range, in start order.
+///
+/// The range is the visible viewport of an expanded track: a slice that only
+/// touches an edge is partly on screen and stays. An empty or reversed range
+/// is read as the single instant `start`, mirroring the half-open slices.
+pub fn in_range(track: &Track, start: u64, end: u64) -> Vec<&Slice> {
+    let (start, end) = if start <= end { (start, end) } else { (end, start) };
+    let mut slices: Vec<&Slice> = track
+        .slices
+        .iter()
+        .filter(|slice| slice.start_us <= end && slice.end_us >= start)
+        .collect();
+    slices.sort_by_key(|slice| slice.start_us);
+    slices
+}
+
+/// Busy microseconds per label, largest first, ties by label.
+///
+/// Overlapping slices are counted like [`total_busy`] counts them, so the
+/// per-label numbers add up to the track total.
+pub fn by_label(track: &Track) -> Vec<(String, u64)> {
+    let mut totals: Vec<(String, u64)> = Vec::new();
+    for slice in &track.slices {
+        let busy = slice.end_us.saturating_sub(slice.start_us);
+        match totals.iter_mut().find(|(label, _)| *label == slice.label) {
+            Some((_, total)) => *total = total.saturating_add(busy),
+            None => totals.push((slice.label.clone(), busy)),
+        }
+    }
+    totals.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    totals
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +312,47 @@ mod tests {
         assert!(gaps(&t).is_empty());
         assert_eq!(summary(&t), "idle: 0 slice(s), 0 us busy");
         assert!(expand(std::slice::from_ref(&t), "idle").is_empty());
+    }
+
+    #[test]
+    fn in_range_keeps_touching_edges_and_sorts() {
+        let t = track(
+            "t",
+            vec![
+                slice(300, 400, "b"),
+                slice(100, 200, "a"),
+                slice(450, 500, "c"),
+            ],
+        );
+        let labels: Vec<&str> = in_range(&t, 150, 350)
+            .iter()
+            .map(|slice| slice.label.as_str())
+            .collect();
+        // `a` ends at 150 and `b` starts at 300: both touch the range.
+        assert_eq!(labels, vec!["a", "b"]);
+        // Reversed bounds are normalised; an empty range keeps the instant.
+        assert_eq!(in_range(&t, 350, 150).len(), 2);
+        assert_eq!(in_range(&t, 350, 350)[0].label, "b");
+        assert!(in_range(&t, 600, 700).is_empty());
+    }
+
+    #[test]
+    fn by_label_sums_and_orders() {
+        let t = track(
+            "t",
+            vec![
+                slice(0, 100, "foo"),
+                slice(100, 300, "bar"),
+                slice(300, 350, "foo"),
+            ],
+        );
+        assert_eq!(
+            by_label(&t),
+            vec![("bar".to_string(), 200), ("foo".to_string(), 150)]
+        );
+        // Per-label busy time adds up to the track total.
+        let sum: u64 = by_label(&t).iter().map(|(_, busy)| busy).sum();
+        assert_eq!(sum, total_busy(&t));
+        assert!(by_label(&track("idle", Vec::new())).is_empty());
     }
 }

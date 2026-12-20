@@ -190,6 +190,18 @@ pub fn command(serial: &str) -> String {
     format!("adb -s {serial} shell dumpsys alarm")
 }
 
+/// Descriptions of the alarms that repeat, in the order of `alarms`.
+///
+/// A one-shot alarm (`interval` 0) never fires again, so the inspector's
+/// repeating list leaves it out instead of showing a misleading cadence.
+pub fn repeating(alarms: &[(String, u64, String)]) -> Vec<String> {
+    alarms
+        .iter()
+        .filter(|(_, interval, _)| *interval > 0)
+        .map(describe)
+        .collect()
+}
+
 /// Count plus the cadence of each alarm, for a status row.
 ///
 /// The trigger is left out here; [`describe`] is the detailed form.
@@ -288,6 +300,23 @@ ELAPSED_WAKEUP #2: Alarm{aa11 type 2 when 3000 com.app.Tick}
             summary(&alarms),
             "2 alarm(s): Sync every 60 s, Upload one-shot"
         );
+    }
+
+    #[test]
+    fn repeating_keeps_only_repeating_alarms() {
+        let alarms = vec![
+            alarm("Sync", 60000, "RTC_WAKEUP"),
+            alarm("Upload", 0, "RTC"),
+            alarm("Tick", 1500, "ELAPSED_WAKEUP"),
+        ];
+        assert_eq!(
+            repeating(&alarms),
+            vec![
+                "Sync every 60 s (RTC_WAKEUP)".to_string(),
+                "Tick every 1500 ms (ELAPSED_WAKEUP)".to_string(),
+            ]
+        );
+        assert!(repeating(&[]).is_empty());
     }
 
     #[test]

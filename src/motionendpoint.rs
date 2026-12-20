@@ -90,6 +90,28 @@ pub fn endpoint<'a>(sets: &'a [ConstraintSet], text: &str) -> Option<&'a Constra
     sets.iter().find(|set| set.name == wanted)
 }
 
+/// Geometry rows of the end set, as `view: attributes`, sorted.
+///
+/// Empty when the transition names no end set or the document does not declare
+/// it; [`missing_end`] distinguishes the dangling case. A constraint without
+/// attributes is shown by its view id alone.
+pub fn endpoint_geometry(text: &str) -> Vec<String> {
+    endpoint(&parse(text), text)
+        .map(|set| {
+            set.geometry
+                .iter()
+                .map(|(view, attributes)| {
+                    if attributes.is_empty() {
+                        view.clone()
+                    } else {
+                        format!("{view}: {attributes}")
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Editor command that jumps to a set: `jump to end`.
 pub fn command(set: &ConstraintSet) -> String {
     format!("jump to {}", set.name)
@@ -401,6 +423,28 @@ mod tests {
     fn endpoint_is_none_when_the_end_set_is_missing() {
         let sets = parse(DANGLING_END);
         assert!(endpoint(&sets, DANGLING_END).is_none());
+    }
+
+    #[test]
+    fn endpoint_geometry_lists_the_end_set_views() {
+        assert_eq!(
+            endpoint_geometry(SCENE),
+            vec![
+                "box: android:layout_width=96dp".to_string(),
+                "button: android:layout_width=120dp".to_string(),
+                "label: android:layout_width=wrap_content app:layout_constraintTop_toTopOf=parent"
+                    .to_string(),
+            ]
+        );
+        // A dangling end reference and a missing reference both show nothing.
+        assert!(endpoint_geometry(DANGLING_END).is_empty());
+        assert!(endpoint_geometry("<MotionScene />").is_empty());
+        // A constraint without attributes is still one row.
+        let bare = r#"<MotionScene>
+            <ConstraintSet android:id="@id/end"><Constraint android:id="@id/bare" /></ConstraintSet>
+            <Transition app:constraintSetEnd="@id/end" />
+        </MotionScene>"#;
+        assert_eq!(endpoint_geometry(bare), vec!["bare".to_string()]);
     }
 
     #[test]

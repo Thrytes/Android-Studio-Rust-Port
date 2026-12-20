@@ -87,6 +87,32 @@ pub fn passes_through(keys: &[Key], point: (f32, f32), tolerance: f32) -> bool {
         .any(|key| distance(key.position, point) <= tolerance)
 }
 
+/// Whether the interpolated path visits `point` at one of `steps + 1` frames.
+///
+/// This checks the animation, not the keys: a key that was moved off the
+/// straight line is reached when the path bends through it. Frames are sampled
+/// evenly over 0..=100 and compared with the same tolerance rule as
+/// [`passes_through`].
+pub fn path_passes_through(
+    start: (f32, f32),
+    end: (f32, f32),
+    keys: &[Key],
+    point: (f32, f32),
+    tolerance: f32,
+    steps: u32,
+) -> bool {
+    let frames = if steps == 0 {
+        vec![0u64]
+    } else {
+        (0..=steps)
+            .map(|step| (step as f32 / steps as f32 * 100.0).round() as u64)
+            .collect()
+    };
+    frames
+        .into_iter()
+        .any(|frame| distance(path(start, end, keys, frame), point) <= tolerance)
+}
+
 /// Whether `key` sits off the straight segment from `start` to `end`.
 ///
 /// The threshold is 0.01, roughly a pixel at normal densities, so float noise
@@ -296,6 +322,22 @@ mod tests {
         let keys = vec![key((0.3, 0.8), 50)];
         assert!(passes_through(&keys, (0.31, 0.79), 0.05));
         assert!(!passes_through(&keys, (0.5, 0.5), 0.05));
+    }
+
+    #[test]
+    fn path_visits_a_moved_key() {
+        let start = (0.0, 0.0);
+        let end = (1.0, 1.0);
+        let straight = vec![key((0.5, 0.5), 50)];
+        assert!(path_passes_through(start, end, &straight, (0.5, 0.5), 0.01, 100));
+        // Moving the key bends the path: the new point is visited, the old one
+        // is no longer within tolerance.
+        let moved = vec![key((0.5, 0.8), 50)];
+        assert!(path_passes_through(start, end, &moved, (0.5, 0.8), 0.01, 100));
+        assert!(!path_passes_through(start, end, &moved, (0.5, 0.5), 0.01, 100));
+        // Zero steps samples only frame 0.
+        assert!(path_passes_through(start, end, &[], start, 0.01, 0));
+        assert!(!path_passes_through(start, end, &[], end, 0.01, 0));
     }
 
     #[test]

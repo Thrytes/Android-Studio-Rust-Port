@@ -182,27 +182,77 @@ pub fn selected(splits: &[(String, Vec<String>)], spec: &DeviceSpec) -> Vec<Stri
         .collect()
 }
 
-/// One-line delivery summary, e.g.
-/// `3 of 6 split(s) for api 34 arm64-v8a xxhdpi`.
-pub fn summary(splits: &[(String, Vec<String>)], spec: &DeviceSpec) -> String {
-    let mut text = format!(
-        "{} of {} split(s) for api {}",
-        choose(splits, spec).len(),
-        splits.len(),
-        spec.api
-    );
+/// Explain the splits each device spec receives, one section per device.
+///
+/// A header names every spec field, then [`explain`]'s delivered/skipped lines
+/// follow with their reasons. Running it for two devices makes a language,
+/// density or ABI difference visible line by line.
+pub fn explain_devices(splits: &[(String, Vec<String>)], specs: &[DeviceSpec]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (index, spec) in specs.iter().enumerate() {
+        lines.push(format!("device {}: {}", index + 1, describe(spec)));
+        lines.extend(explain(splits, spec));
+    }
+    lines
+}
 
-    // Empty fields are left out so an unset spec has no trailing spaces.
+/// Parse a split listing with one split per line.
+///
+/// `<name>: <condition> [<condition> ...]`, where a condition is any string
+/// [`choose`] evaluates (`abi=arm64-v8a`, `density=xxhdpi`, `language=de`,
+/// `api>=24`, ...). A line without conditions (`base:`) is an unconditional
+/// split, commas between conditions are accepted, and blank lines and `#`
+/// comments are skipped.
+pub fn parse_splits(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut splits = Vec::new();
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (name, conditions) = match line.split_once(':') {
+            Some((name, rest)) => (name.trim(), rest),
+            None => (line, ""),
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let conditions: Vec<String> = conditions
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect();
+        splits.push((name.to_string(), conditions));
+    }
+    splits
+}
+
+/// One-line device description, e.g. `api 34 arm64-v8a xxhdpi en,de`.
+///
+/// Empty fields are left out so an unset spec has no trailing spaces.
+pub fn describe(spec: &DeviceSpec) -> String {
+    let mut parts = vec![format!("api {}", spec.api)];
     if !spec.abi.is_empty() {
-        text.push(' ');
-        text.push_str(&spec.abi);
+        parts.push(spec.abi.clone());
     }
     if !spec.density.is_empty() {
-        text.push(' ');
-        text.push_str(&spec.density);
+        parts.push(spec.density.clone());
     }
+    if !spec.languages.is_empty() {
+        parts.push(spec.languages.join(","));
+    }
+    parts.join(" ")
+}
 
-    text
+/// One-line delivery summary, e.g.
+/// `3 of 6 split(s) for api 34 arm64-v8a xxhdpi en`.
+pub fn summary(splits: &[(String, Vec<String>)], spec: &DeviceSpec) -> String {
+    format!(
+        "{} of {} split(s) for {}",
+        choose(splits, spec).len(),
+        splits.len(),
+        describe(spec)
+    )
 }
 
 #[cfg(test)]
@@ -329,7 +379,7 @@ mod tests {
     fn summary_counts_chosen_splits() {
         assert_eq!(
             summary(&splits(), &spec()),
-            "3 of 6 split(s) for api 34 arm64-v8a xxhdpi"
+            "3 of 6 split(s) for api 34 arm64-v8a xxhdpi en"
         );
     }
 
@@ -341,5 +391,69 @@ mod tests {
         assert!(explain(&splits, &spec).is_empty());
         assert!(selected(&splits, &spec).is_empty());
         assert_eq!(summary(&splits, &spec), "0 of 0 split(s) for api 0");
+    }
+
+    #[test]
+    fn parse_splits_reads_names_and_conditions() {
+        let splits = parse_splits(
+            "# listing\n\
+             base:\n\
+             base-arm64_v8a: abi=arm64-v8a\n\
+             base-de: language=de, api>=24\n",
+        );
+        assert_eq!(splits.len(), 3);
+        assert_eq!(splits[0], ("base".to_string(), Vec::new()));
+        assert_eq!(
+            splits[1],
+            (
+                "base-arm64_v8a".to_string(),
+                vec!["abi=arm64-v8a".to_string()]
+            )
+        );
+        assert_eq!(
+            splits[2],
+            (
+                "base-de".to_string(),
+                vec!["language=de".to_string(), "api>=24".to_string()]
+            )
+        );
+    }
+
+    #[test]
+    fn describe_names_every_spec_field() {
+        assert_eq!(describe(&spec()), "api 34 arm64-v8a xxhdpi en");
+        assert_eq!(describe(&parse("")), "api 0");
+    }
+
+    #[test]
+    fn two_device_specs_get_their_own_language_density_and_abi_splits() {
+        let splits = parse_splits(
+            "base:\n\
+             base-arm64_v8a: abi=arm64-v8a\n\
+             base-x86: abi=x86\n\
+             base-xxhdpi: density=xxhdpi\n\
+             base-hdpi: density=hdpi\n\
+             base-en: language=en\n\
+             base-de: language=de\n",
+        );
+        let phone = parse("api=34 abi=arm64-v8a density=xxhdpi languages=en");
+        let tablet = parse("api=30 abi=x86 density=hdpi languages=de");
+        let report = explain_devices(&splits, &[phone, tablet]);
+
+        // One header per device, then one explanation line per split each.
+        assert_eq!(report.len(), 2 + 2 * splits.len());
+        assert_eq!(report[0], "device 1: api 34 arm64-v8a xxhdpi en");
+        assert!(report.contains(&"base-arm64_v8a: delivered (abi arm64-v8a)".to_string()));
+        assert!(report.contains(&"base-x86: skipped (abi x86 not supported)".to_string()));
+        assert!(report.contains(&"base-de: skipped (language de not requested)".to_string()));
+        assert!(report.contains(&"base-hdpi: skipped (density hdpi not supported)".to_string()));
+
+        // The second device sees the same splits with the opposite verdicts.
+        let second = &report[1 + splits.len()..];
+        assert_eq!(second[0], "device 2: api 30 x86 hdpi de");
+        assert!(second.contains(&"base-x86: delivered (abi x86)".to_string()));
+        assert!(second.contains(&"base-de: delivered (language de)".to_string()));
+        assert!(second.contains(&"base-en: skipped (language en not requested)".to_string()));
+        assert!(second.contains(&"base-hdpi: delivered (density hdpi)".to_string()));
     }
 }

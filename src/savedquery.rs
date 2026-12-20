@@ -114,6 +114,66 @@ pub fn reconnect(database: &str) -> String {
     format!("reconnected to {}", database)
 }
 
+/// The fixture database currently selected in the database tool.
+///
+/// `generation` advances on every reconnect, so a result produced against a
+/// previous connection can be recognised and dropped instead of being shown
+/// beside the newly selected database's tables.
+pub struct Database {
+    pub name: String,
+    pub tables: Vec<(String, u64)>,
+    pub generation: u64,
+}
+
+impl Database {
+    /// Select `name` with its tables; the first connection is generation 0.
+    pub fn new(name: &str, tables: &[(String, u64)]) -> Self {
+        Self {
+            name: name.to_string(),
+            tables: tables.to_vec(),
+            generation: 0,
+        }
+    }
+
+    /// Reconnect to another fixture database and return the status message.
+    ///
+    /// The table list is replaced and the generation advances, so anything
+    /// derived from the old connection is stale from this point on.
+    pub fn reconnect(&mut self, name: &str, tables: &[(String, u64)]) -> String {
+        self.name = name.to_string();
+        self.tables = tables.to_vec();
+        self.generation += 1;
+        reconnect(name)
+    }
+}
+
+/// Output of one saved-query run, tagged with the connection that produced it.
+#[derive(Debug)]
+pub struct RunResult {
+    pub generation: u64,
+    pub text: String,
+}
+
+/// Run `query` again against the currently selected database.
+///
+/// The query text is unchanged; only the connection is new. A parameterised
+/// query or a table the new database does not have is rejected by [`run`].
+pub fn rerun(query: &SavedQuery, database: &Database) -> Result<RunResult, String> {
+    let text = run(query, &database.name, &database.tables)?;
+    Ok(RunResult {
+        generation: database.generation,
+        text,
+    })
+}
+
+/// True when `result` came from the connection that is selected now.
+///
+/// A late result from a previous connection must be ignored, even when its
+/// query text is identical.
+pub fn is_current(result: &RunResult, database: &Database) -> bool {
+    result.generation == database.generation
+}
+
 /// One-line overview of the saved-query list.
 ///
 /// Example: `2 query(ies): recent-users, slow-query`. The odd `query(ies)` is
@@ -204,6 +264,64 @@ mod tests {
     #[test]
     fn reconnect_names_new_database() {
         assert_eq!(reconnect("test.db"), "reconnected to test.db");
+    }
+
+    #[test]
+    fn rerun_after_reconnect_uses_the_new_database() {
+        let saved = query("recent-users", "SELECT * FROM users");
+        let mut database = Database::new("old.db", &tables(&[("users", 1)]));
+        let first = rerun(&saved, &database).unwrap();
+        assert_eq!(first.text, "recent-users on old.db: 1 row(s)");
+        assert!(is_current(&first, &database));
+
+        assert_eq!(
+            database.reconnect("new.db", &tables(&[("users", 7)])),
+            "reconnected to new.db"
+        );
+        let second = rerun(&saved, &database).unwrap();
+        assert_eq!(second.text, "recent-users on new.db: 7 row(s)");
+        // The first result belongs to the old connection and must not be shown.
+        assert!(!is_current(&first, &database));
+        assert!(is_current(&second, &database));
+    }
+
+    #[test]
+    fn rerun_rejects_a_table_the_new_database_lacks() {
+        let saved = query("orders", "SELECT * FROM orders");
+        let mut database = Database::new("old.db", &tables(&[("orders", 2)]));
+        assert!(rerun(&saved, &database).is_ok());
+
+        database.reconnect("new.db", &tables(&[("users", 7)]));
+        assert_eq!(
+            rerun(&saved, &database).unwrap_err(),
+            "unknown table 'orders'"
+        );
+    }
+
+    #[test]
+    fn rerun_refuses_a_parameterized_query() {
+        let saved = query("by-id", "SELECT * FROM users WHERE id = ?");
+        let database = Database::new("test.db", &tables(&[("users", 3)]));
+        assert_eq!(
+            rerun(&saved, &database).unwrap_err(),
+            "query 'by-id' has parameters"
+        );
+    }
+
+    #[test]
+    fn reconnecting_back_restores_a_usable_selection() {
+        let saved = query("users", "SELECT * FROM users");
+        let mut database = Database::new("a.db", &tables(&[("users", 1)]));
+        let from_a = rerun(&saved, &database).unwrap();
+
+        database.reconnect("b.db", &tables(&[("users", 2)]));
+        // Switching back to a.db is another reconnect, not the old generation:
+        // the result captured before b.db must still be treated as stale.
+        database.reconnect("a.db", &tables(&[("users", 1)]));
+        let again = rerun(&saved, &database).unwrap();
+        assert_eq!(again.text, "users on a.db: 1 row(s)");
+        assert!(!is_current(&from_a, &database));
+        assert!(is_current(&again, &database));
     }
 
     #[test]

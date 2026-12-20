@@ -71,6 +71,18 @@ pub fn blocking(constraints: &[String], state: &[(String, bool)]) -> Option<Stri
         .map(|constraint| format!("waiting for {}", describe(constraint)))
 }
 
+/// Every unsatisfied constraint with its category, in list order.
+///
+/// [`blocking`] answers "why not now" with one reason; this is the full list
+/// for the details panel, where several requirements can be missing at once.
+pub fn unmet(constraints: &[String], state: &[(String, bool)]) -> Vec<(String, &'static str)> {
+    constraints
+        .iter()
+        .filter(|constraint| !satisfied(constraint, state))
+        .map(|constraint| (constraint.clone(), describe(constraint)))
+        .collect()
+}
+
 /// Command that dumps the scheduler state for one device.
 pub fn command(serial: &str) -> String {
     format!("adb -s {serial} shell dumpsys jobscheduler")
@@ -250,6 +262,26 @@ mod tests {
         let state = state(&[("network-unmetered", true), ("charging", true)]);
 
         assert_eq!(blocking(&constraints, &state), None);
+    }
+
+    #[test]
+    fn unmet_lists_every_missing_requirement() {
+        let required = constraints(&["network-unmetered", "charging", "battery-not-low"]);
+        let state = state(&[
+            ("network-unmetered", false),
+            ("charging", true),
+            ("battery-not-low", false),
+        ]);
+
+        assert_eq!(
+            unmet(&required, &state),
+            vec![
+                ("network-unmetered".to_string(), "network"),
+                ("battery-not-low".to_string(), "battery not low"),
+            ]
+        );
+        // A constraint without a reported status is not assumed satisfied.
+        assert_eq!(unmet(&constraints(&["device-idle"]), &[]).len(), 1);
     }
 
     #[test]

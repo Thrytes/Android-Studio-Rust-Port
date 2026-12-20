@@ -21,6 +21,19 @@ pub struct Row {
 /// A run touching a file edge has a change on one side only, so it keeps
 /// context just there and folds the rest toward the edge.
 pub fn collapse(rows: &[Row], context: usize) -> Vec<Row> {
+    collapse_with(rows, context, None)
+}
+
+/// Collapse like [`collapse`], but leave the context next to `focus` whole.
+///
+/// `focus` is a row index in `rows`. The run directly before or after it is
+/// what the reader is looking at, so it stays expanded while the other long
+/// runs fold.
+pub fn collapse_around(rows: &[Row], context: usize, focus: usize) -> Vec<Row> {
+    collapse_with(rows, context, Some(focus))
+}
+
+fn collapse_with(rows: &[Row], context: usize, focus: Option<usize>) -> Vec<Row> {
     let mut out = Vec::with_capacity(rows.len());
     let mut index = 0;
     while index < rows.len() {
@@ -34,8 +47,13 @@ pub fn collapse(rows: &[Row], context: usize) -> Vec<Row> {
             index += 1;
         }
         let run = &rows[start..index];
+        // The focused change is right below or above this run.
+        let touches_focus = match focus {
+            Some(focus) => start == focus + 1 || index == focus,
+            None => false,
+        };
         // A short run reads faster in full than as a fold plus kept context.
-        if run.len() <= 2 * context + 1 {
+        if touches_focus || run.len() <= 2 * context + 1 {
             out.extend_from_slice(run);
             continue;
         }
@@ -91,6 +109,24 @@ pub fn unchanged_runs(rows: &[Row]) -> Vec<(usize, usize)> {
         runs.push((start, index - start));
     }
     runs
+}
+
+/// Indices of the fold rows, in row order - the clickable rows of the view.
+pub fn fold_indices(rows: &[Row]) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| row.kind == "fold")
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Indices of the changed rows (`added` or `removed`), in row order.
+pub fn change_indices(rows: &[Row]) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| row.kind == "added" || row.kind == "removed")
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// One-line count of rows, folds and hidden lines.
@@ -332,5 +368,67 @@ mod tests {
         assert!(unchanged_runs(&[]).is_empty());
         assert_eq!(summary(&[]), "0 row(s), 0 fold(s), 0 hidden line(s)");
         assert!(expand(&[], 0, &[]).is_empty());
+    }
+
+    /// added a, 10 context, added b, 10 context, added c.
+    fn three_changes() -> Vec<Row> {
+        let mut rows = vec![row("added", "a")];
+        rows.extend(context(&[
+            "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10",
+        ]));
+        rows.push(row("added", "b"));
+        rows.extend(context(&[
+            "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10",
+        ]));
+        rows.push(row("added", "c"));
+        rows
+    }
+
+    #[test]
+    fn collapse_around_keeps_the_focused_run() {
+        let rows = three_changes();
+        // Focus is the first change: the run right below it stays whole.
+        let collapsed = collapse_around(&rows, 2, 0);
+        assert_eq!(
+            kinds(&collapsed),
+            vec![
+                "added", "context", "context", "context", "context", "context",
+                "context", "context", "context", "context", "context", "added",
+                "context", "context", "fold", "context", "context", "added"
+            ]
+        );
+        // The second run still folds to its context plus one fold.
+        assert_eq!(collapsed[14].text, "... 6 unchanged lines ...");
+    }
+
+    #[test]
+    fn collapse_around_matches_collapse_when_focus_is_far() {
+        let mut rows = vec![row("added", "first")];
+        rows.push(row("context", "short"));
+        rows.push(row("added", "focus"));
+        rows.extend(context(&[
+            "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10",
+        ]));
+        rows.push(row("removed", "last"));
+
+        // The long run is adjacent to "last", not to "first".
+        let focused = collapse_around(&rows, 2, 0);
+        assert_eq!(focused, collapse(&rows, 2));
+    }
+
+    #[test]
+    fn fold_and_change_indices() {
+        let rows = vec![
+            row("context", "a"),
+            row("fold", "... 4 unchanged lines ..."),
+            row("added", "x"),
+            row("context", "b"),
+            row("fold", "... 2 unchanged lines ..."),
+            row("removed", "y"),
+        ];
+        assert_eq!(fold_indices(&rows), vec![1, 4]);
+        assert_eq!(change_indices(&rows), vec![2, 5]);
+        assert!(fold_indices(&[]).is_empty());
+        assert!(change_indices(&[]).is_empty());
     }
 }

@@ -59,6 +59,31 @@ pub fn first_source_frame<'a>(frames: &'a [Frame]) -> Option<&'a Frame> {
     frames.iter().find(|frame| !frame.file.is_empty())
 }
 
+/// Jump target for one frame: `File.kt:42`, or `File.kt` without a line.
+///
+/// `None` for native/unknown-source frames, which have no file an editor can
+/// open.
+pub fn source_location(frame: &Frame) -> Option<String> {
+    if frame.file.is_empty() {
+        return None;
+    }
+    if frame.line == 0 {
+        Some(frame.file.clone())
+    } else {
+        Some(format!("{}:{}", frame.file, frame.line))
+    }
+}
+
+/// Jump target of the first application frame that has source.
+///
+/// Combines [`app_frames`] and [`source_location`], so a native application
+/// frame is skipped in favour of the next frame that can actually be opened.
+pub fn initiating_location(frames: &[Frame], packages: &[String]) -> Option<String> {
+    app_frames(frames, packages)
+        .into_iter()
+        .find_map(source_location)
+}
+
 /// Attribute a recorded request to the first application frame of its stack.
 ///
 /// Returns `<METHOD> <path> -> <class>.<method>`, e.g.
@@ -367,6 +392,32 @@ mod tests {
             "\tat android.os.Handler.dispatchMessage(Handler.java:106)\n",
         );
         assert!(request_trace(library_only).is_none());
+    }
+
+    #[test]
+    fn initiating_location_is_the_first_openable_app_frame() {
+        let frames = parse_stack(sample_stack());
+        let packages = vec!["com.app".to_string()];
+        assert_eq!(
+            initiating_location(&frames, &packages).as_deref(),
+            Some("NetClient.kt:42")
+        );
+        // A native application frame is skipped for one with a file.
+        let native = parse_stack(concat!(
+            "\tat com.app.Native.go(Native Method)\n",
+            "\tat com.app.Ui.load(Ui.kt:7)\n",
+        ));
+        assert_eq!(
+            initiating_location(&native, &packages).as_deref(),
+            Some("Ui.kt:7")
+        );
+        // A frame without a line still opens its file.
+        let no_line = parse_stack("\tat com.app.Ui.load(Ui.kt)\n");
+        assert_eq!(
+            initiating_location(&no_line, &packages).as_deref(),
+            Some("Ui.kt")
+        );
+        assert_eq!(initiating_location(&[], &packages), None);
     }
 
     #[test]

@@ -139,6 +139,28 @@ pub fn roots(nodes: &[Node]) -> Vec<String> {
     ids.into_iter().map(str::to_string).collect()
 }
 
+/// One worker's place in the chain: both directions and its own fan-in.
+///
+/// `fan-in` here is the worker's direct dependency count, so a branch that
+/// fans in at this worker is visible from the worker itself.
+pub fn node_report(nodes: &[Node], id: &str) -> String {
+    let deps = prerequisites(nodes, id);
+    let waiting = dependents(nodes, id);
+    let direct = nodes
+        .iter()
+        .find(|node| node.id == id)
+        .map(|node| node.deps.len())
+        .unwrap_or(0);
+    format!(
+        "{id}: {} prerequisite(s) [{}], {} dependent(s) [{}], fan-in {}",
+        deps.len(),
+        deps.join(", "),
+        waiting.len(),
+        waiting.join(", "),
+        direct
+    )
+}
+
 /// One-line shape of the graph, e.g. `3 node(s), 2 edge(s), fan-in upload (2)`.
 pub fn summary(nodes: &[Node]) -> String {
     let edges: usize = nodes.iter().map(|node| node.deps.len()).sum();
@@ -232,6 +254,23 @@ mod tests {
     fn roots_sorted() {
         let nodes = parse("upload <- resize, encode\nresize <- decode");
         assert_eq!(roots(&nodes), ["decode", "encode"]);
+    }
+
+    #[test]
+    fn node_report_lists_both_directions_and_fan_in() {
+        let nodes = parse("upload <- resize, encode\nresize <- decode\nencode <- decode");
+        assert_eq!(
+            node_report(&nodes, "upload"),
+            "upload: 3 prerequisite(s) [decode, encode, resize], 0 dependent(s) [], fan-in 2"
+        );
+        assert_eq!(
+            node_report(&nodes, "decode"),
+            "decode: 0 prerequisite(s) [], 3 dependent(s) [encode, resize, upload], fan-in 0"
+        );
+        assert_eq!(
+            node_report(&nodes, "missing"),
+            "missing: 0 prerequisite(s) [], 0 dependent(s) [], fan-in 0"
+        );
     }
 
     #[test]

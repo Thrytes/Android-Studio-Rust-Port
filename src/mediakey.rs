@@ -60,6 +60,33 @@ pub fn callback(action: &str) -> String {
     format!("onPlaybackStateChanged({action})")
 }
 
+/// One injected media button and what the fixture should report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Press {
+    pub button: String,
+    pub key: &'static str,
+    pub command: String,
+    /// Media-session action, `unknown` when the fixture ignores the key.
+    pub action: &'static str,
+    /// Callback line the fixture emits.
+    pub callback: String,
+}
+
+/// Prepare one media-button press for `serial`.
+///
+/// `None` for an unknown button: no command is invented.
+pub fn press(serial: &str, button: &str) -> Option<Press> {
+    let key = keyevent(button)?;
+    let action = media_session_action(key);
+    Some(Press {
+        button: button.to_string(),
+        key,
+        command: command(serial, button)?,
+        action,
+        callback: callback(action),
+    })
+}
+
 /// One-line button inventory, for example `3 button(s): play, next, pause`.
 ///
 /// Sorting a copy keeps the caller's event list untouched and makes the line
@@ -157,5 +184,24 @@ mod tests {
     #[test]
     fn summary_of_empty_list_has_no_trailing_separator() {
         assert_eq!(summary(&[]), "0 button(s)");
+    }
+
+    #[test]
+    fn press_pairs_the_command_with_its_callback() {
+        let play = press("emulator-5554", "PLAY").unwrap();
+        assert_eq!(play.button, "PLAY");
+        assert_eq!(play.key, "MEDIA_PLAY_PAUSE");
+        assert_eq!(
+            play.command,
+            "adb -s emulator-5554 shell input keyevent MEDIA_PLAY_PAUSE"
+        );
+        assert_eq!(play.action, "play");
+        assert_eq!(play.callback, "onPlaybackStateChanged(play)");
+
+        // The headset hook is a supported key without a fixture action.
+        let headset = press("serial", "headset").unwrap();
+        assert_eq!(headset.action, "unknown");
+        assert_eq!(headset.callback, "onPlaybackStateChanged(unknown)");
+        assert!(press("serial", "home").is_none());
     }
 }

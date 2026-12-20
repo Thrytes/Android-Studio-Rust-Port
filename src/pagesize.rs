@@ -159,6 +159,65 @@ pub fn summary(elf_ok: bool, apk_ok: bool) -> String {
     format!("{elf}, {apk}")
 }
 
+/// One page size checked against both layers of a fixture pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compatibility {
+    /// Page size in bytes, e.g. 16384.
+    pub page_size: u64,
+    /// Every `LOAD` segment is aligned (ELF layer).
+    pub elf_ok: bool,
+    /// Every stored `.so` starts page-aligned (APK layer).
+    pub apk_ok: bool,
+}
+
+impl Compatibility {
+    /// `16 KB: ELF aligned, APK not aligned`.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} KB: {}",
+            self.page_size / 1024,
+            summary(self.elf_ok, self.apk_ok)
+        )
+    }
+}
+
+/// Check one page size against both layers of the same fixture pair.
+///
+/// The two layers stay independent: a library can be ELF-aligned but stored
+/// unaligned in the APK, and the result keeps both answers apart.
+pub fn check(elf_text: &str, zip_text: &str, page_size: u64) -> Compatibility {
+    Compatibility {
+        page_size,
+        elf_ok: elf_compatible(&parse_elf(elf_text), page_size),
+        apk_ok: apk_aligned(&zip_parse(zip_text), page_size),
+    }
+}
+
+/// Check every Android page size against both layers.
+pub fn check_all(elf_text: &str, zip_text: &str) -> Vec<Compatibility> {
+    page_sizes()
+        .iter()
+        .map(|&page_size| check(elf_text, zip_text, page_size))
+        .collect()
+}
+
+/// Data offset of one ZIP entry from its local header offset.
+///
+/// A central-directory record points at the local header; the entry data
+/// starts after the fixed 30-byte header plus its variable name and extra
+/// fields, which is the offset page alignment applies to. Returns `None` for a
+/// truncated archive or an offset that is not a local header.
+pub fn data_offset(archive: &[u8], local_offset: u64) -> Option<u64> {
+    let start = usize::try_from(local_offset).ok()?;
+    let header = archive.get(start..start.checked_add(30)?)?;
+    if header[0..4] != [0x50, 0x4b, 0x03, 0x04] {
+        return None;
+    }
+    let name = u16::from_le_bytes([header[26], header[27]]) as u64;
+    let extra = u16::from_le_bytes([header[28], header[29]]) as u64;
+    Some(local_offset + 30 + name + extra)
+}
+
 /// Parse a hex column such as `0x4000`; readelf prints every offset this way.
 fn parse_hex(word: &str) -> Option<u64> {
     let digits = word
@@ -327,5 +386,47 @@ classes.dex 200 stored
         assert_eq!(summary(true, false), "ELF aligned, APK not aligned");
         assert_eq!(summary(false, true), "ELF not aligned, APK aligned");
         assert_eq!(summary(false, false), "ELF not aligned, APK not aligned");
+    }
+
+    #[test]
+    fn check_reports_each_layer_independently() {
+        // A 4 KB-aligned pair: fine for 4 KB, wrong for 16 KB on both layers.
+        let elf = "  LOAD 0x0 0x0 0x0 0x0 0x0 0x0 R E 0x1000\n";
+        let zip = "lib/arm64-v8a/libx.so 4096 stored\n";
+        let at_4k = check(elf, zip, 4096);
+        assert!(at_4k.elf_ok && at_4k.apk_ok);
+        assert_eq!(at_4k.summary(), "4 KB: ELF aligned, APK aligned");
+
+        let at_16k = check(elf, zip, 16384);
+        assert!(!at_16k.elf_ok);
+        assert!(!at_16k.apk_ok);
+        assert_eq!(at_16k.summary(), "16 KB: ELF not aligned, APK not aligned");
+
+        // One layer can pass while the other fails.
+        let mixed = check(elf, "lib/arm64-v8a/libx.so 16384 stored\n", 16384);
+        assert!(!mixed.elf_ok);
+        assert!(mixed.apk_ok);
+    }
+
+    #[test]
+    fn check_all_covers_the_android_page_sizes() {
+        let report = check_all(READELF, ZIP_LISTING);
+        let sizes: Vec<u64> = report.iter().map(|row| row.page_size).collect();
+        assert_eq!(sizes, [4096, 16384]);
+        assert!(report.iter().all(|row| row.elf_ok && row.apk_ok));
+    }
+
+    #[test]
+    fn data_offset_skips_the_local_header_and_its_fields() {
+        let mut archive = vec![0u8; 64];
+        archive[0..4].copy_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
+        archive[26] = 5; // name length
+        archive[28] = 3; // extra length
+        assert_eq!(data_offset(&archive, 0), Some(38));
+        // Not a local header.
+        assert_eq!(data_offset(&archive, 10), None);
+        // Truncated archive and empty input.
+        assert_eq!(data_offset(&archive, 40), None);
+        assert_eq!(data_offset(&[], 0), None);
     }
 }

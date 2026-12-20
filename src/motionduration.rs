@@ -94,6 +94,20 @@ pub fn reload(text: &str) -> Option<u64> {
     parse(text)
 }
 
+/// Validate `duration`, write it and read it back from the saved scene.
+///
+/// This is the editor's Apply step: an out-of-range value is refused before
+/// the document is touched, and the second value is what a reload sees, so a
+/// caller can compare it with what the user entered.
+pub fn apply(text: &str, duration: u64) -> Result<(String, u64), String> {
+    validate(duration)?;
+    let updated =
+        set(text, duration).ok_or_else(|| "the scene has no Transition to edit".to_string())?;
+    let persisted =
+        reload(&updated).ok_or_else(|| "the saved scene has no readable duration".to_string())?;
+    Ok((updated, persisted))
+}
+
 /// One-line duration label: `duration 300 ms` or `no duration`.
 pub fn summary(text: &str) -> String {
     match parse(text) {
@@ -279,6 +293,19 @@ mod tests {
         let saved = set(SCENE, 750).expect("scene has a Transition");
         assert_eq!(reload(&saved), Some(750));
         assert_eq!(reload(SCENE_WITHOUT_DURATION), None);
+    }
+
+    #[test]
+    fn apply_persists_a_valid_duration() {
+        let (updated, persisted) = apply(SCENE, 500).unwrap();
+        assert_eq!(persisted, 500);
+        assert_eq!(reload(&updated), Some(500));
+        // Invalid values and scenes without a Transition are refused first.
+        assert!(apply(SCENE, 60_001).is_err());
+        assert_eq!(
+            apply("<MotionScene></MotionScene>", 300).unwrap_err(),
+            "the scene has no Transition to edit"
+        );
     }
 
     #[test]

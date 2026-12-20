@@ -408,6 +408,40 @@ fn item_value<'a>(items: &'a [(String, String)], name: &str) -> Option<&'a str> 
         .map(|(_, v)| v.as_str())
 }
 
+/// 1-based line of the `<item name="...">` inside `style` in the styles text.
+///
+/// This is the jump target for the source picker: the runtime value came from
+/// that item, so the editor opens the styles file at that line. Matching uses
+/// local names like [`source`], so `textSize` finds `android:textSize`. The
+/// scan is line based; an item split across lines is found on its first line.
+pub fn item_line(styles_text: &str, style: &str, name: &str) -> Option<u64> {
+    let mut current = String::new();
+    for (index, line) in styles_text.lines().enumerate() {
+        if let Some(start) = line.find("<style") {
+            current = tag_attr(&line[start..], "name").unwrap_or_default();
+        }
+        if current != style {
+            continue;
+        }
+        if let Some(start) = line.find("<item") {
+            if tag_attr(&line[start..], "name")
+                .is_some_and(|item| local_name(&item) == local_name(name))
+            {
+                return Some(index as u64 + 1);
+            }
+        }
+    }
+    None
+}
+
+/// Attribute `name` on the first tag of `fragment`, e.g. `<item name="x">`.
+fn tag_attr(fragment: &str, name: &str) -> Option<String> {
+    let inner = fragment.strip_prefix('<')?;
+    let inner = inner.split('>').next()?;
+    let (_, attrs) = parse_tag_inner(inner);
+    attr_value(&attrs, name).map(str::to_string)
+}
+
 /// One-line counts shown next to the source picker.
 pub fn summary(attrs: &[Attr], styles: &[(String, Vec<(String, String)>)]) -> String {
     let views: BTreeSet<&str> = attrs.iter().map(|a| a.view.as_str()).collect();
@@ -533,6 +567,18 @@ mod tests {
         assert_eq!(source(&attrs, &styles, "title", "android:padding"), None);
         // Unknown view.
         assert_eq!(source(&attrs, &styles, "missing", "android:textSize"), None);
+    }
+
+    #[test]
+    fn item_line_finds_the_jump_target() {
+        assert_eq!(
+            item_line(STYLES, "TextAppearance.Title", "android:textColor"),
+            Some(4)
+        );
+        // Local-name matching: the query may omit the android: prefix.
+        assert_eq!(item_line(STYLES, "TextAppearance.Title", "textSize"), Some(3));
+        assert_eq!(item_line(STYLES, "Missing", "android:textColor"), None);
+        assert_eq!(item_line(STYLES, "TextAppearance.Title", "android:padding"), None);
     }
 
     #[test]

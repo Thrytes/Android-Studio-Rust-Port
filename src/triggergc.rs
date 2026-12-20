@@ -182,6 +182,45 @@ pub fn summary(before: &HeapSample, after: &HeapSample) -> String {
     }
 }
 
+/// The commands and target of one GC request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// Process id the signal goes to.
+    pub pid: i32,
+    /// Shell command that requests the GC.
+    pub gc_command: String,
+    /// Shell command that dumps the heap sample.
+    pub sample_command: String,
+}
+
+/// Build a GC request for `package` from `ps -A` output.
+///
+/// `None` when the package is not running: the caller then shows the
+/// "app not started" state instead of signalling a stale pid.
+pub fn request(ps_output: &str, package: &str, serial: &str) -> Option<Request> {
+    let pid = parse_pid(ps_output, package)?;
+    Some(Request {
+        pid,
+        gc_command: gc_command(serial, pid),
+        sample_command: sample_command(serial, package),
+    })
+}
+
+/// One-line heap comparison from two `dumpsys meminfo` dumps.
+///
+/// `before -> after; GC freed ...`. `None` when either dump has no heap line,
+/// so an empty capture never reads as a successful collection.
+pub fn report(before_text: &str, after_text: &str) -> Option<String> {
+    let before = parse_sample(before_text)?;
+    let after = parse_sample(after_text)?;
+    Some(format!(
+        "{} -> {}; {}",
+        format_bytes(before.used_bytes),
+        format_bytes(after.used_bytes),
+        summary(&before, &after)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +328,32 @@ Applications Memory Usage (in Kilobytes):
         let before = sample(2 * 1024 * 1024, 5000);
         let after = sample(2 * 1024 * 1024 - 1_258_291, 3766);
         assert_eq!(summary(&before, &after), "GC freed 1.2 MB (1234 objects)");
+    }
+
+    #[test]
+    fn request_builds_both_commands_for_the_running_package() {
+        let ps = "u0_a123 4321 321 1 2 0 0 com.example.app\n";
+        let req = request(ps, "com.example.app", "emulator-5554").expect("running");
+        assert_eq!(req.pid, 4321);
+        assert_eq!(req.gc_command, "adb -s emulator-5554 shell kill -10 4321");
+        assert_eq!(
+            req.sample_command,
+            "adb -s emulator-5554 shell dumpsys meminfo com.example.app"
+        );
+        // A package that is not running has no request.
+        assert_eq!(request(ps, "com.example.other", "emulator-5554"), None);
+    }
+
+    #[test]
+    fn report_compares_two_meminfo_dumps() {
+        let before = "  Dalvik Heap    2048K     123 objects\n";
+        let after = "  Dalvik Heap    1024K      61 objects\n";
+        assert_eq!(
+            report(before, after).as_deref(),
+            Some("2 MB -> 1 MB; GC freed 1 MB (62 objects)")
+        );
+        // A dump without heap lines is not a successful collection.
+        assert_eq!(report(before, "no heap here"), None);
+        assert_eq!(report("no heap here", after), None);
     }
 }

@@ -135,6 +135,64 @@ pub fn same_content(a: &Entry, b: &Entry) -> bool {
     a.hash == b.hash
 }
 
+/// State of the directory compare window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Session {
+    pub left: Vec<Entry>,
+    pub right: Vec<Entry>,
+    pub results: Vec<(String, String)>,
+    /// Kind filter for the list: one of the four kinds or None for all.
+    pub filter: Option<String>,
+}
+
+impl Session {
+    /// Compare two listings and keep every row.
+    pub fn new(left_text: &str, right_text: &str) -> Session {
+        let mut session = Session {
+            left: parse(left_text),
+            right: parse(right_text),
+            ..Session::default()
+        };
+        session.refresh();
+        session
+    }
+
+    /// Recompute the rows after a listing changed.
+    pub fn refresh(&mut self) {
+        self.results = compare(&self.left, &self.right);
+    }
+
+    /// Restrict the list to one kind; an unknown kind shows everything.
+    pub fn set_filter(&mut self, kind: Option<&str>) {
+        self.filter = match kind {
+            Some(kind)
+                if ["changed", "identical", "left-only", "right-only"].contains(&kind) =>
+            {
+                Some(kind.to_string())
+            }
+            _ => None,
+        };
+    }
+
+    /// Rows to show, in path order, after the filter.
+    pub fn visible(&self) -> Vec<(String, String)> {
+        match &self.filter {
+            Some(kind) => self
+                .results
+                .iter()
+                .filter(|(_, row_kind)| row_kind == kind)
+                .cloned()
+                .collect(),
+            None => self.results.clone(),
+        }
+    }
+
+    /// One-line report of the whole comparison.
+    pub fn summary(&self) -> String {
+        summary(&self.results)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +291,47 @@ mod tests {
         assert!(compare(&[], &[]).is_empty());
         assert_eq!(counts(&[]), (0, 0, 0, 0));
         assert_eq!(summary(&[]), "0 file(s)");
+    }
+
+    #[test]
+    fn session_compares_on_start() {
+        let session = Session::new("a.txt 1 same\nb.txt 2 old\n", "a.txt 1 same\nb.txt 2 new\n");
+        assert_eq!(session.results.len(), 2);
+        assert_eq!(session.summary(), "2 file(s): 1 changed, 1 identical");
+    }
+
+    #[test]
+    fn session_filters_the_visible_rows() {
+        let mut session = Session::new(
+            "a.txt 1 same\nb.txt 2 old\n",
+            "a.txt 1 same\nb.txt 2 new\nc.txt 3 new\n",
+        );
+        session.set_filter(Some("changed"));
+        assert_eq!(
+            session.visible(),
+            vec![("b.txt".to_string(), "changed".to_string())]
+        );
+        session.set_filter(Some("right-only"));
+        assert_eq!(session.visible().len(), 1);
+    }
+
+    #[test]
+    fn session_unknown_filter_shows_everything() {
+        let mut session = Session::new("a.txt 1 same\n", "a.txt 1 same\n");
+        session.set_filter(Some("bogus"));
+        assert_eq!(session.filter, None);
+        assert_eq!(session.visible().len(), 1);
+        session.set_filter(Some("identical"));
+        session.set_filter(None);
+        assert_eq!(session.filter, None);
+    }
+
+    #[test]
+    fn session_refresh_after_a_new_listing() {
+        let mut session = Session::new("a.txt 1 one\n", "a.txt 1 one\n");
+        assert_eq!(session.summary(), "1 file(s): 1 identical");
+        session.right = parse("a.txt 1 two\n");
+        session.refresh();
+        assert_eq!(session.summary(), "1 file(s): 1 changed");
     }
 }

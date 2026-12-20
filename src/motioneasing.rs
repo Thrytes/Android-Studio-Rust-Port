@@ -64,6 +64,19 @@ pub fn at(kind: &str, t: f32) -> f32 {
     ease(kind, t)
 }
 
+/// Both curves sampled at the same times: `(t, before, after)`.
+///
+/// Used when the editor switches a transition from one easing to another: the
+/// pairs show where the intermediate progress actually differs instead of
+/// only comparing the midpoint.
+pub fn compare(before: &str, after: &str, steps: u32) -> Vec<(f32, f32, f32)> {
+    progress(before, steps)
+        .into_iter()
+        .zip(progress(after, steps))
+        .map(|((t, first), (_, second))| (t, first, second))
+        .collect()
+}
+
 /// First easing kind in the text, if the text declares one.
 pub fn parse_kind(text: &str) -> Option<String> {
     parse(text).into_iter().next().map(|(_, kind)| kind)
@@ -212,6 +225,20 @@ mod tests {
         for kind in ["linear", "easeIn", "easeOut", "easeInOut", "unknown"] {
             assert_eq!(at(kind, 0.4), ease(kind, 0.4));
         }
+    }
+
+    #[test]
+    fn compare_pairs_both_curves_at_the_same_times() {
+        let samples = compare("linear", "easeIn", 4);
+        assert_eq!(samples.len(), 5);
+        assert_eq!(samples[0], (0.0, 0.0, 0.0));
+        assert_eq!(samples[1], (0.25, 0.25, 0.063));
+        assert_eq!(samples[2], (0.5, 0.5, 0.25));
+        assert_eq!(samples[4], (1.0, 1.0, 1.0));
+        // The same kind has no difference anywhere.
+        assert!(compare("easeOut", "easeOut", 8)
+            .iter()
+            .all(|(_, first, second)| first == second));
     }
 
     #[test]

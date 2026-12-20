@@ -53,6 +53,41 @@ pub fn command(view: &str) -> String {
     format!("motion click {}", resource_id(view))
 }
 
+/// The transition bound to `view`, if the scene has a click trigger for it.
+///
+/// The view may be given bare or with an `@id/` prefix; the returned action is
+/// the bare transition name.
+pub fn action_for<'a>(bindings: &'a [(String, String)], view: &str) -> Option<&'a str> {
+    let view = resource_id(view);
+    bindings
+        .iter()
+        .find(|(bound, _)| *bound == view)
+        .map(|(_, action)| action.as_str())
+}
+
+/// Check that a click on `view` advanced `before` to the bound transition.
+///
+/// Returns the reached transition. An unbound view, an unchanged transition
+/// and a click that landed on a different transition are separate errors, so
+/// the inspector can say which part of the trigger failed.
+pub fn verify(
+    bindings: &[(String, String)],
+    view: &str,
+    before: &str,
+    after: &str,
+) -> Result<String, String> {
+    let bound =
+        action_for(bindings, view).ok_or_else(|| format!("{view} has no click trigger"))?;
+    if !advances(before, after) {
+        return Err(format!("click on {view} did not change the transition"));
+    }
+    let reached = resource_id(after);
+    if reached != bound {
+        return Err(format!("click on {view} ran {reached}, not {bound}"));
+    }
+    Ok(bound.to_string())
+}
+
 /// Whether clicking moved the scene from one transition to another.
 ///
 /// The comparison uses bare resource ids, so `@id/next` and `next` are the
@@ -211,6 +246,29 @@ mod tests {
     fn does_not_advance_for_the_same_transition() {
         assert!(!advances("transition1", "transition1"));
         assert!(!advances("@id/transition1", "transition1"));
+    }
+
+    #[test]
+    fn verify_follows_the_bound_transition() {
+        let bindings = vec![("button".to_string(), "transition1".to_string())];
+        assert_eq!(action_for(&bindings, "@id/button"), Some("transition1"));
+        assert_eq!(action_for(&bindings, "card"), None);
+        assert_eq!(
+            verify(&bindings, "button", "start", "transition1"),
+            Ok("transition1".to_string())
+        );
+        assert_eq!(
+            verify(&bindings, "missing", "start", "transition1").unwrap_err(),
+            "missing has no click trigger"
+        );
+        assert_eq!(
+            verify(&bindings, "button", "transition1", "transition1").unwrap_err(),
+            "click on button did not change the transition"
+        );
+        assert_eq!(
+            verify(&bindings, "button", "start", "transition2").unwrap_err(),
+            "click on button ran transition2, not transition1"
+        );
     }
 
     #[test]

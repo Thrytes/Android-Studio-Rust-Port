@@ -35,6 +35,32 @@ pub fn cancel_command(serial: &str, worker: &str) -> String {
     format!("adb -s {serial} shell am broadcast -a com.example.CANCEL --es id {worker}")
 }
 
+/// The adb command for cancelling `worker`, or why it must not be sent.
+///
+/// A worker that already finished has an outcome; sending the broadcast would
+/// only rewrite history, so the inspector disables the action instead.
+pub fn plan(serial: &str, worker: &str, state: &str) -> Result<String, String> {
+    if !allowed(state) {
+        return Err(format!("worker {worker} is {state}, not cancellable"));
+    }
+    Ok(cancel_command(serial, worker))
+}
+
+/// Check the state read back after a cancel command.
+///
+/// Returns the transition label on success. `unchanged` is reported as a
+/// retryable error (the broadcast may still be in flight) and any other pair
+/// as an unexpected transition, so a finished job never counts as cancelled.
+pub fn confirm(before: &str, after: &str) -> Result<&'static str, String> {
+    match transition(before, after) {
+        "cancelled" => Ok("cancelled"),
+        "unchanged" => Err(format!(
+            "worker still {after}; the cancel broadcast may not have arrived"
+        )),
+        _ => Err(format!("unexpected {before} -> {after}")),
+    }
+}
+
 /// Classify the observed WorkManager state change.
 ///
 /// `cancelled` means the cancellation actually took effect for work that was
@@ -153,6 +179,31 @@ mod tests {
         assert_eq!(
             cancel_command("emulator-5554", "123"),
             "adb -s emulator-5554 shell am broadcast -a com.example.CANCEL --es id 123"
+        );
+    }
+
+    #[test]
+    fn plan_sends_only_for_cancellable_workers() {
+        assert_eq!(
+            plan("emulator-5554", "123", "ENQUEUED").unwrap(),
+            "adb -s emulator-5554 shell am broadcast -a com.example.CANCEL --es id 123"
+        );
+        assert_eq!(
+            plan("emulator-5554", "123", "SUCCEEDED").unwrap_err(),
+            "worker 123 is SUCCEEDED, not cancellable"
+        );
+    }
+
+    #[test]
+    fn confirm_accepts_only_the_cancel_transition() {
+        assert_eq!(confirm("ENQUEUED", "CANCELLED"), Ok("cancelled"));
+        assert_eq!(
+            confirm("RUNNING", "RUNNING").unwrap_err(),
+            "worker still RUNNING; the cancel broadcast may not have arrived"
+        );
+        assert_eq!(
+            confirm("SUCCEEDED", "CANCELLED").unwrap_err(),
+            "unexpected SUCCEEDED -> CANCELLED"
         );
     }
 

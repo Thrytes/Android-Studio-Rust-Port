@@ -262,9 +262,12 @@ pub fn include_line(layout: &str, attrs: &[(String, String)]) -> String {
 /// The subtree becomes the root of the new layout. In the consuming layout it
 /// is replaced by the include line, keeping the original indentation that
 /// preceded the tag; the id travels with the include so references stay valid.
+/// Namespace declarations in scope at the subtree are copied onto its new root
+/// when the subtree uses them, so the extracted layout stays valid on its own.
 pub fn extract(xml: &str, tag_index: usize, layout_name: &str) -> Option<(String, String)> {
     let (start, end, text) = subtree(xml, tag_index)?;
     let attrs = root_attributes(&text);
+    let text = ensure_namespaces(&text, &namespaces_before(xml, start));
     let file = if layout_name.ends_with(".xml") {
         layout_name.to_string()
     } else {
@@ -280,6 +283,71 @@ pub fn extract(xml: &str, tag_index: usize, layout_name: &str) -> Option<(String
     consumer.push_str(&include);
     consumer.push_str(&xml[end..]);
     Some((new_layout, consumer))
+}
+
+/// `xmlns:` declarations in scope at `position`, later declarations winning.
+fn namespaces_before(xml: &str, position: usize) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    let mut cursor = 0;
+    while let Some(tag) = next_tag(xml, cursor) {
+        if tag.start >= position {
+            break;
+        }
+        cursor = tag.end;
+        if tag.closing {
+            continue;
+        }
+        for (name, value) in attributes_of(xml, &tag) {
+            if !name.starts_with("xmlns") {
+                continue;
+            }
+            match found.iter_mut().find(|(known, _)| *known == name) {
+                Some(existing) => existing.1 = value,
+                None => found.push((name, value)),
+            }
+        }
+    }
+    found
+}
+
+/// Add inherited namespace declarations the root tag lacks but the subtree uses.
+fn ensure_namespaces(text: &str, inherited: &[(String, String)]) -> String {
+    let Some(tag) = next_tag(text, 0) else {
+        return text.to_string();
+    };
+    if tag.closing {
+        return text.to_string();
+    }
+    let attrs = attributes_of(text, &tag);
+    let mut additions = String::new();
+    for (name, value) in inherited {
+        let Some(prefix) = name.strip_prefix("xmlns:") else {
+            continue;
+        };
+        if attrs.iter().any(|(known, _)| known == name) || !text.contains(&format!("{prefix}:")) {
+            continue;
+        }
+        additions.push_str(&format!(" {name}=\"{value}\""));
+    }
+    if additions.is_empty() {
+        return text.to_string();
+    }
+    let bytes = text.as_bytes();
+    let mut at = tag.end - 1;
+    while at > tag.start && bytes[at - 1].is_ascii_whitespace() {
+        at -= 1;
+    }
+    if at > tag.start && bytes[at - 1] == b'/' {
+        at -= 1;
+    }
+    while at > tag.start && bytes[at - 1].is_ascii_whitespace() {
+        at -= 1;
+    }
+    let mut out = String::with_capacity(text.len() + additions.len());
+    out.push_str(&text[..at]);
+    out.push_str(&additions);
+    out.push_str(&text[at..]);
+    out
 }
 
 /// Check that `xml` has balanced tags and exactly one root element.
@@ -548,6 +616,17 @@ mod tests {
         ));
         assert!(consumer.contains("<TextView"));
         assert!(consumer.contains("</LinearLayout>"));
+    }
+
+    #[test]
+    fn extract_keeps_inherited_namespaces() {
+        let xml = "<?xml version=\"1.0\"?>\n<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\" xmlns:app=\"http://schemas.android.com/apk/res-auto\">\n    <FrameLayout android:id=\"@+id/header\" app:layout_scrollFlags=\"scroll\" />\n</LinearLayout>";
+        let (new_layout, _) = extract(xml, 1, "fragment_header").expect("extract");
+        // The declarations lived on the ancestor, not on the extracted root.
+        assert!(new_layout.contains("xmlns:android="), "{new_layout}");
+        assert!(new_layout.contains("xmlns:app="), "{new_layout}");
+        assert!(new_layout.contains("<FrameLayout"), "{new_layout}");
+        assert_eq!(validate(&new_layout), Ok(()));
     }
 
     #[test]

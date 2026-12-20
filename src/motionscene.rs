@@ -94,6 +94,41 @@ pub fn transition(from: &str, to: &str) -> String {
     )
 }
 
+/// A complete MotionScene with one Transition between two constraint sets.
+///
+/// Each set contributes its name and constraints; an `android:id` attribute in
+/// the constraint text is dropped because the id is written from the view key,
+/// so sets returned by [`parse`] can be passed back in. The result is meant to
+/// pass [`validate`] and to be played by the fixture.
+pub fn scene(start: &ConstraintSet, end: &ConstraintSet, duration: u64) -> String {
+    let mut out = String::from(
+        "<MotionScene xmlns:android=\"http://schemas.android.com/apk/res/android\" xmlns:app=\"http://schemas.android.com/apk/res-auto\">\n",
+    );
+    for set in [start, end] {
+        out.push_str(&format!(
+            "    <ConstraintSet android:id=\"@+id/{}\">\n",
+            set.name
+        ));
+        for (view, attributes) in &set.constraints {
+            let kept: Vec<&str> = attributes
+                .split_whitespace()
+                .filter(|token| !token.starts_with("android:id="))
+                .collect();
+            out.push_str(&format!(
+                "        <Constraint android:id=\"@id/{view}\" {} />\n",
+                kept.join(" ")
+            ));
+        }
+        out.push_str("    </ConstraintSet>\n");
+    }
+    out.push_str(&format!(
+        "    <Transition app:constraintSetStart=\"@id/{}\" app:constraintSetEnd=\"@id/{}\" app:duration=\"{duration}\" />\n",
+        start.name, end.name
+    ));
+    out.push_str("</MotionScene>\n");
+    out
+}
+
 /// Check a document is playable: at least two sets and exactly one transition.
 pub fn validate(text: &str) -> Result<(), String> {
     let set_count = parse(text).len();
@@ -426,6 +461,29 @@ mod tests {
             transition("@id/start", "@id/end"),
             transition("start", "end")
         );
+    }
+
+    #[test]
+    fn scene_round_trips_through_parse_and_validate() {
+        let start = ConstraintSet {
+            name: "start".to_string(),
+            constraints: vec![(
+                "box".to_string(),
+                "android:id=@id/box android:layout_width=48dp".to_string(),
+            )],
+        };
+        let end = ConstraintSet {
+            name: "end".to_string(),
+            constraints: vec![("box".to_string(), "android:layout_width=96dp".to_string())],
+        };
+        let text = scene(&start, &end, 250);
+        assert!(validate(&text).is_ok());
+        let sets = parse(&text);
+        assert_eq!(sets.len(), 2);
+        assert_eq!(sets[1].constraints[0].0, "box");
+        // The id is written once, from the view key.
+        assert_eq!(text.matches("android:id=\"@id/box\"").count(), 2);
+        assert!(text.contains("app:duration=\"250\""));
     }
 
     #[test]

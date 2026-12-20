@@ -99,6 +99,34 @@ pub fn summary(model: &CmakeModel) -> String {
     )
 }
 
+/// Build configurations as `abi/buildType` pairs.
+///
+/// The Android model builds every selected ABI once per build type, so the
+/// cross product is the list of native variants a build can produce. A
+/// missing side is shown as `default` instead of dropping the configuration,
+/// so an unconfigured project still has one row.
+pub fn configurations(model: &CmakeModel) -> Vec<String> {
+    let default = vec!["default".to_string()];
+    let abis = if model.abis.is_empty() {
+        &default
+    } else {
+        &model.abis
+    };
+    let build_types = if model.build_types.is_empty() {
+        &default
+    } else {
+        &model.build_types
+    };
+    let mut result = Vec::new();
+    for abi in abis {
+        for build_type in build_types {
+            result.push(format!("{abi}/{build_type}"));
+        }
+    }
+    sort_dedupe(&mut result);
+    result
+}
+
 /// Drop a `#` comment, but keep a `#` that sits inside a quoted string.
 fn strip_comment(line: &str) -> String {
     let mut quote = None;
@@ -448,5 +476,36 @@ mod tests {
             summary(&model),
             "0 target(s), 0 ABI(s), 0 build type(s)"
         );
+    }
+
+    #[test]
+    fn configurations_cross_abis_and_build_types() {
+        let model = parse(
+            "add_library(native-lib SHARED native.cpp)\n\
+             abiFilters \"arm64-v8a\", \"x86_64\"\n\
+             buildTypes {\n\
+                 release {\n\
+                 }\n\
+                 debug {\n\
+                 }\n\
+             }\n",
+        );
+        assert_eq!(
+            configurations(&model),
+            [
+                "arm64-v8a/debug",
+                "arm64-v8a/release",
+                "x86_64/debug",
+                "x86_64/release"
+            ]
+        );
+        // A model with neither side still has one default configuration.
+        assert_eq!(configurations(&CmakeModel::default()), ["default/default"]);
+        // One side only keeps the other as default.
+        let abi_only = CmakeModel {
+            abis: vec!["x86".to_string()],
+            ..CmakeModel::default()
+        };
+        assert_eq!(configurations(&abi_only), ["x86/default"]);
     }
 }

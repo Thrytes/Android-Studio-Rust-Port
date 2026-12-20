@@ -54,6 +54,49 @@ pub fn level_unchanged(before: u32, after: u32) -> bool {
     before == after
 }
 
+/// What a charger change did, as observed from two battery dumps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transition {
+    pub before_level: u32,
+    pub after_level: u32,
+    /// The level stayed fixed, as it must across a charger change.
+    pub level_fixed: bool,
+    /// Broadcast the system should have delivered.
+    pub action: &'static str,
+    /// True when the dump shows the expected charger state afterwards.
+    pub state_ok: bool,
+    /// One-line verdict.
+    pub summary: String,
+}
+
+/// Compare a battery dump before and after plugging or unplugging.
+///
+/// The expected action follows `ac`: plugging delivers POWER_CONNECTED and
+/// unplugging POWER_DISCONNECTED. The level must not change either way.
+pub fn transition(before: &str, after: &str, ac: bool) -> Transition {
+    let (before_level, _, _) = parse_battery(before);
+    let (after_level, after_ac, after_usb) = parse_battery(after);
+    let state_ok = if ac {
+        after_ac
+    } else {
+        !after_ac && !after_usb
+    };
+    let level_fixed = level_unchanged(before_level, after_level);
+    let action = action_for(ac);
+    Transition {
+        before_level,
+        after_level,
+        level_fixed,
+        action,
+        state_ok,
+        summary: format!(
+            "{action}: level {before_level} -> {after_level} ({}), charger {}",
+            if level_fixed { "fixed" } else { "changed" },
+            if state_ok { "as requested" } else { "not as requested" }
+        ),
+    }
+}
+
 /// One-line state after parsing a battery dump.
 pub fn summary(text: &str) -> String {
     let (level, ac, _) = parse_battery(text);
@@ -141,5 +184,38 @@ Current Battery Service state:
     fn empty_text_uses_defaults() {
         assert_eq!(parse_battery(""), (0, false, false));
         assert_eq!(summary(""), "level 0, on battery");
+    }
+
+    #[test]
+    fn transition_confirms_unplug_with_a_fixed_level() {
+        let after = "  AC powered: false\n  USB powered: false\n  level: 87\n";
+        let change = transition(AC_DUMP, after, false);
+        assert!(change.level_fixed);
+        assert!(change.state_ok);
+        assert_eq!(change.before_level, 87);
+        assert_eq!(change.after_level, 87);
+        assert_eq!(
+            change.action,
+            "android.intent.action.ACTION_POWER_DISCONNECTED"
+        );
+        assert!(change.summary.contains("fixed"));
+        assert!(change.summary.contains("as requested"));
+    }
+
+    #[test]
+    fn transition_rejects_a_level_change_or_wrong_state() {
+        let dropped = "  AC powered: false\n  level: 86\n";
+        assert!(!transition(AC_DUMP, dropped, false).level_fixed);
+        // Still AC powered after an unplug request: wrong state.
+        let unchanged = transition(AC_DUMP, AC_DUMP, false);
+        assert!(!unchanged.state_ok);
+        // Plugging expects AC powered.
+        let plugged = transition(
+            "  AC powered: false\n  level: 50\n",
+            "  AC powered: true\n  level: 50\n",
+            true,
+        );
+        assert!(plugged.state_ok);
+        assert_eq!(plugged.action, "android.intent.action.ACTION_POWER_CONNECTED");
     }
 }

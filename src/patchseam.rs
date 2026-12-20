@@ -48,8 +48,14 @@ pub fn uneven(runs: &[(u32, u32)]) -> bool {
 /// mirrors the `(first, last)` pair exactly so it can be compared with the
 /// marked border pixels.
 pub fn locate(runs: &[(u32, u32)]) -> Vec<String> {
+    locate_axis(runs, "horizontal")
+}
+
+/// [`locate`] for one axis: top-row marks are x, left-column marks are y.
+pub fn locate_axis(runs: &[(u32, u32)], axis: &str) -> Vec<String> {
+    let coordinate = if axis.starts_with('v') { "y" } else { "x" };
     runs.iter()
-        .map(|&(first, last)| format!("stretch region at x {first}..{last}"))
+        .map(|&(first, last)| format!("stretch region at {coordinate} {first}..{last}"))
         .collect()
 }
 
@@ -133,6 +139,18 @@ mod tests {
                 "stretch region at x 4..8",
                 "stretch region at x 12..16",
             ]
+        );
+    }
+
+    #[test]
+    fn locates_the_vertical_axis_as_y() {
+        assert_eq!(
+            locate_axis(&[(4, 8)], "vertical"),
+            vec!["stretch region at y 4..8"]
+        );
+        assert_eq!(
+            locate_axis(&[(4, 8)], "horizontal"),
+            vec!["stretch region at x 4..8"]
         );
     }
 

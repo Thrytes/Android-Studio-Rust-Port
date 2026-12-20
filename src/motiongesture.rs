@@ -101,7 +101,29 @@ pub fn direction_of(drag: (f32, f32)) -> &'static str {
 /// [`MIN_DISTANCE`]. The magnitude is the full length of the vector, so a
 /// diagonal drag counts all of its travel rather than one axis.
 pub fn complete(swipe: &Swipe, drag: (f32, f32)) -> bool {
-    swipe.direction == direction_of(drag) && magnitude(drag) >= MIN_DISTANCE
+    replay(swipe, drag).is_ok()
+}
+
+/// Replay check for one binding: the commands when `drag` completes it.
+///
+/// A wrong direction or a short drag is returned as a message naming the
+/// cause, so the inspector can explain why the gesture did not fire instead
+/// of only showing that nothing happened.
+pub fn replay(swipe: &Swipe, drag: (f32, f32)) -> Result<Vec<String>, String> {
+    let direction = direction_of(drag);
+    if swipe.direction != direction {
+        return Err(format!(
+            "dragged {direction}, but {} is bound to {}",
+            swipe.anchor, swipe.direction
+        ));
+    }
+    if magnitude(drag) < MIN_DISTANCE {
+        return Err(format!(
+            "drag of {} px is shorter than {MIN_DISTANCE} px",
+            magnitude(drag)
+        ));
+    }
+    Ok(plan(swipe))
 }
 
 /// Two `input swipe` commands replaying `swipe` on the fixture view.
@@ -280,6 +302,20 @@ mod tests {
                 "input swipe 810 960 810 960 120",
                 "input swipe 810 960 270 960 300",
             ]
+        );
+    }
+
+    #[test]
+    fn replay_explains_why_a_gesture_does_not_fire() {
+        let left = swipe("left", "@id/view", "@id/end");
+        assert_eq!(replay(&left, (-80.0, 0.0)).unwrap(), plan(&left));
+        assert_eq!(
+            replay(&left, (80.0, 0.0)).unwrap_err(),
+            "dragged right, but @id/view is bound to left"
+        );
+        assert_eq!(
+            replay(&left, (-20.0, 0.0)).unwrap_err(),
+            "drag of 20 px is shorter than 50 px"
         );
     }
 

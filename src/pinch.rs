@@ -141,6 +141,44 @@ pub fn center_stable(frames: &[Vec<TouchPoint>]) -> bool {
     })
 }
 
+/// A synthesized pinch ready for the emulator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gesture {
+    pub frames: Vec<Vec<TouchPoint>>,
+    /// `input motionevent` line per frame.
+    pub commands: Vec<String>,
+    /// End distance divided by start distance.
+    pub zoom: f32,
+    /// True when the gesture center stayed under the fingers.
+    pub center_stable: bool,
+    /// `zoom in`, `zoom out` or `unchanged`.
+    pub direction: &'static str,
+    pub summary: String,
+}
+
+/// Build and describe a pinch.
+///
+/// The direction follows the finger distance: farther apart zooms in, closer
+/// zooms out, equal is unchanged.
+pub fn gesture(start: &[TouchPoint; 2], end: &[TouchPoint; 2], steps: u32) -> Gesture {
+    let frames = pinch(start, end, steps);
+    let zoom = zoom_factor(start, end);
+    Gesture {
+        zoom,
+        center_stable: center_stable(&frames),
+        direction: if zoom > 1.0 {
+            "zoom in"
+        } else if zoom < 1.0 {
+            "zoom out"
+        } else {
+            "unchanged"
+        },
+        summary: summary(&frames),
+        commands: command_frames(&frames),
+        frames,
+    }
+}
+
 /// Event for frame `index` of `len`: press, join, move, leave, release.
 fn event_name(index: usize, len: usize) -> &'static str {
     if index == 0 {
@@ -312,5 +350,33 @@ mod tests {
         assert!(command_frames(&[]).is_empty());
         assert_eq!(summary(&[]), "0 frame(s), zoom 0.00");
         assert!(center_stable(&[]));
+    }
+
+    #[test]
+    fn gesture_describes_a_symmetric_spread() {
+        let start = [point(0, 200.0, 300.0), point(1, 400.0, 300.0)];
+        let end = [point(0, 150.0, 300.0), point(1, 450.0, 300.0)];
+        let gesture = gesture(&start, &end, 4);
+        assert_eq!(gesture.zoom, 1.5);
+        assert_eq!(gesture.direction, "zoom in");
+        assert!(gesture.center_stable);
+        assert_eq!(gesture.summary, "5 frame(s), zoom 1.50");
+        assert_eq!(gesture.commands.len(), gesture.frames.len());
+        assert!(gesture.commands[0].contains("DOWN"));
+        assert!(gesture.commands.last().unwrap().contains("UP"));
+    }
+
+    #[test]
+    fn gesture_detects_zoom_out_and_drift() {
+        let start = [point(0, 200.0, 300.0), point(1, 400.0, 300.0)];
+        let inward = [point(0, 250.0, 300.0), point(1, 350.0, 300.0)];
+        assert_eq!(gesture(&start, &inward, 2).direction, "zoom out");
+
+        // Both fingers move right: the center drifts with them.
+        let shifted = [point(0, 300.0, 300.0), point(1, 500.0, 300.0)];
+        let drifted = gesture(&start, &shifted, 2);
+        assert!(!drifted.center_stable);
+        assert_eq!(drifted.zoom, 1.0);
+        assert_eq!(drifted.direction, "unchanged");
     }
 }

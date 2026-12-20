@@ -125,6 +125,31 @@ pub fn overlaps(events: &[Event], tag: &str) -> bool {
     false
 }
 
+/// One line per tag and lifetime: `A 100..200 (100 ms)` or
+/// `A 200..end (still held)`.
+///
+/// Tags are listed alphabetically and their lifetimes by acquisition time, so
+/// two captures of the same app can be compared line by line.
+pub fn report(events: &[Event]) -> Vec<String> {
+    let mut tags: Vec<&str> = events.iter().map(|event| event.tag.as_str()).collect();
+    tags.sort_unstable();
+    tags.dedup();
+
+    let mut lines = Vec::new();
+    for tag in tags {
+        for (acquired, released) in lifetime(events, tag) {
+            match released {
+                Some(released) => lines.push(format!(
+                    "{tag} {acquired}..{released} ({} ms)",
+                    released.saturating_sub(acquired)
+                )),
+                None => lines.push(format!("{tag} {acquired}..end (still held)")),
+            }
+        }
+    }
+    lines
+}
+
 /// One-line count, e.g. `3 tag(s), 2 held at the end`.
 pub fn summary(events: &[Event]) -> String {
     let mut tags: Vec<&str> = events.iter().map(|event| event.tag.as_str()).collect();
@@ -396,6 +421,26 @@ acquireWakeLockInternal: lock=NoTs
             event(40, "acquire", "C"),
         ];
         assert_eq!(summary(&events), "3 tag(s), 2 held at the end");
+    }
+
+    #[test]
+    fn report_names_each_lifetime() {
+        let events = vec![
+            event(100, "acquire", "A"),
+            event(150, "release", "A"),
+            event(200, "acquire", "A"),
+            event(10, "acquire", "B"),
+            event(20, "release", "B"),
+        ];
+        assert_eq!(
+            report(&events),
+            vec![
+                "A 100..150 (50 ms)".to_string(),
+                "A 200..end (still held)".to_string(),
+                "B 10..20 (10 ms)".to_string(),
+            ]
+        );
+        assert!(report(&[]).is_empty());
     }
 
     #[test]

@@ -81,6 +81,94 @@ pub fn file_at<'a>(revisions: &'a [Revision], commit: &str) -> Option<&'a str> {
         .map(|revision| revision.content.as_str())
 }
 
+/// One revision for a commit prefix, refusing an ambiguous prefix.
+///
+/// [`file_at`] silently takes the first match; a short prefix shared by two
+/// commits must not copy the wrong file, so this reports the candidates.
+pub fn resolve<'a>(revisions: &'a [Revision], commit: &str) -> Result<&'a Revision, String> {
+    let commit = commit.trim();
+    if commit.is_empty() {
+        return Err("Type a commit to copy from.".to_string());
+    }
+    let matches: Vec<&Revision> = revisions
+        .iter()
+        .filter(|revision| revision.commit.starts_with(commit))
+        .collect();
+    match matches.as_slice() {
+        [] => Err(format!("No revision starts with {commit}.")),
+        [only] => Ok(only),
+        many => Err(format!(
+            "{commit} matches {} revisions: {}",
+            many.len(),
+            many.iter()
+                .map(|revision| revision.commit.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// State of the historical-file view: the dump, the current file and the
+/// selected revision.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Session {
+    pub revisions: Vec<Revision>,
+    pub current: String,
+    pub selected: Option<String>,
+}
+
+impl Session {
+    /// Parse a history dump and start with no selection.
+    pub fn new(dump: &str, current: &str) -> Session {
+        Session {
+            revisions: parse_revisions(dump),
+            current: current.to_string(),
+            selected: None,
+        }
+    }
+
+    /// Select a revision by commit prefix; an ambiguous or missing one is an
+    /// error and keeps the previous selection.
+    pub fn select(&mut self, commit: &str) -> Result<(), String> {
+        let revision = resolve(&self.revisions, commit)?;
+        self.selected = Some(revision.commit.clone());
+        Ok(())
+    }
+
+    /// The selected revision, if the selection is still valid.
+    pub fn revision(&self) -> Option<&Revision> {
+        let selected = self.selected.as_deref()?;
+        self.revisions
+            .iter()
+            .find(|revision| revision.commit == selected)
+    }
+
+    /// Complete text of the selected revision, ready to copy.
+    pub fn copy_text(&self) -> Option<String> {
+        self.revision().map(copy_text)
+    }
+
+    /// Lines of the selection that the current file no longer has.
+    pub fn deleted(&self) -> Vec<String> {
+        match self.revision() {
+            Some(revision) => deleted_lines(&self.current, &revision.content),
+            None => Vec::new(),
+        }
+    }
+
+    /// `abc1234: 40 line(s), 3 deleted` for the view header.
+    pub fn summary(&self) -> String {
+        match self.revision() {
+            Some(revision) => format!(
+                "{}, {} deleted",
+                summary(revision),
+                self.deleted().len()
+            ),
+            None => format!("{} revision(s), none selected", self.revisions.len()),
+        }
+    }
+}
+
 /// Lines of the historical file that no longer occur in the current file.
 ///
 /// Kept in historical order, like a diff. Occurrences are counted, so a line
@@ -209,5 +297,54 @@ line two\n";
         };
 
         assert_eq!(summary(&revision), "abc1234: 3 line(s)");
+    }
+
+    #[test]
+    fn resolve_unique_prefix() {
+        let revisions = parse_revisions(LOG);
+        let revision = resolve(&revisions, "b2c").unwrap();
+        assert_eq!(revision.commit, "b2c3d4e");
+        assert_eq!(resolve(&revisions, "a1b2c3d").unwrap().commit, "a1b2c3d");
+    }
+
+    #[test]
+    fn resolve_rejects_ambiguous_and_missing() {
+        let revisions = parse_revisions("=== abc1111\nA\n=== abc2222\nB\n");
+        let err = resolve(&revisions, "abc").unwrap_err();
+        assert!(err.contains("abc1111") && err.contains("abc2222"), "{}", err);
+        assert!(resolve(&revisions, "zzz").is_err());
+        assert!(resolve(&revisions, "").is_err());
+        assert!(resolve(&[], "abc").is_err());
+    }
+
+    #[test]
+    fn session_selects_and_copies() {
+        let mut session = Session::new(LOG, "line one\nline two\n");
+        assert_eq!(session.copy_text(), None);
+        session.select("a1b2").unwrap();
+        assert_eq!(session.copy_text().as_deref(), Some("line one\nline two\n"));
+        assert_eq!(session.deleted(), Vec::<String>::new());
+        assert_eq!(session.summary(), "a1b2c3d: 2 line(s), 0 deleted");
+    }
+
+    #[test]
+    fn session_selection_keeps_old_one_on_error() {
+        let mut session = Session::new(LOG, "");
+        session.select("a1b2").unwrap();
+        assert!(session.select("zzz").is_err());
+        assert_eq!(session.selected.as_deref(), Some("a1b2c3d"));
+        // A stale selected commit no longer in the dump is simply not found.
+        session.selected = Some("gone".to_string());
+        assert_eq!(session.revision(), None);
+        assert_eq!(session.copy_text(), None);
+        assert_eq!(session.summary(), "2 revision(s), none selected");
+    }
+
+    #[test]
+    fn session_reports_deleted_lines() {
+        let mut session = Session::new("=== abc1234\nkeep\nremoved\n", "keep\n");
+        session.select("abc").unwrap();
+        assert_eq!(session.deleted(), vec!["removed".to_string()]);
+        assert_eq!(session.summary(), "abc1234: 2 line(s), 1 deleted");
     }
 }

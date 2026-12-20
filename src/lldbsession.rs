@@ -154,6 +154,31 @@ pub fn summary(process: &Process) -> String {
     )
 }
 
+/// The frame the editor should open after a stop: the innermost one with a
+/// resolved symbol and source file.
+///
+/// Returns the frame with its file and 1-based line, or `None` when nothing was
+/// symbolicated (then the UI must keep the old location instead of guessing).
+pub fn source_target(process: &Process) -> Option<(&Frame, &str, usize)> {
+    process
+        .frames
+        .iter()
+        .find(|frame| symbolicated(frame))
+        .map(|frame| (frame, frame.file.as_str(), frame.line))
+}
+
+/// Frames LLDB could not fully symbolize, in backtrace order.
+///
+/// These are the rows that need a matching unstripped library or symbol file;
+/// listing them keeps "no symbols" distinct from "no frames".
+pub fn unresolved(process: &Process) -> Vec<&Frame> {
+    process
+        .frames
+        .iter()
+        .filter(|frame| !symbolicated(frame))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +296,46 @@ Process 1234 stopped
         assert_eq!(process.pid, 0);
         assert_eq!(process.state, "");
         assert!(process.frames.is_empty());
+    }
+
+    #[test]
+    fn source_target_is_the_innermost_symbolicated_frame() {
+        let process = Process {
+            pid: 1,
+            state: "stopped".to_string(),
+            frames: vec![frame(0, "??", "", 0), frame(1, "foo", "Foo.cpp", 12)],
+        };
+        let (selected, file, line) = source_target(&process).expect("symbolicated frame");
+        assert_eq!((selected.index, file, line), (1, "Foo.cpp", 12));
+        assert!(source_target(&Process {
+            pid: 2,
+            state: String::new(),
+            frames: Vec::new(),
+        })
+        .is_none());
+    }
+
+    #[test]
+    fn unresolved_lists_frames_without_symbols_or_source() {
+        let process = Process {
+            pid: 1,
+            state: "stopped".to_string(),
+            frames: vec![
+                frame(0, "??", "", 0),
+                frame(1, "foo", "Foo.cpp", 12),
+                frame(2, "bar", "", 3),
+            ],
+        };
+        let indexes: Vec<usize> = unresolved(&process)
+            .iter()
+            .map(|frame| frame.index)
+            .collect();
+        assert_eq!(indexes, vec![0, 2]);
+        assert!(unresolved(&Process {
+            pid: 1,
+            state: String::new(),
+            frames: vec![frame(0, "foo", "Foo.cpp", 1)],
+        })
+        .is_empty());
     }
 }

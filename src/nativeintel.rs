@@ -305,6 +305,39 @@ pub fn definition_hint(symbol: &str, index: &[(String, String, usize)]) -> Optio
         .map(|(_, file, line)| (file.clone(), *line))
 }
 
+/// Compilation flags for `file` from a compile-commands index.
+///
+/// The exact path wins; otherwise a suffix match on the normalized path is
+/// tried, because the build often writes absolute paths while the editor
+/// holds a project-relative one (or the reverse). `None` means no compilation
+/// unit is known for the file, so intelligence must stay textual rather than
+/// pretend to know the target's flags.
+pub fn flags_for_file<'a>(
+    entries: &'a [(String, CompileFlags)],
+    file: &str,
+) -> Option<&'a CompileFlags> {
+    let wanted = file.replace('\\', "/");
+    let normalized = |path: &str| path.replace('\\', "/");
+    entries
+        .iter()
+        .find(|(path, _)| normalized(path) == wanted)
+        .or_else(|| {
+            entries.iter().find(|(path, _)| {
+                let path = normalized(path);
+                ends_with_segment(&path, &wanted) || ends_with_segment(&wanted, &path)
+            })
+        })
+        .map(|(_, flags)| flags)
+}
+
+/// Whether `path` ends with `suffix` at a path-segment boundary.
+fn ends_with_segment(path: &str, suffix: &str) -> bool {
+    path == suffix
+        || path
+            .strip_suffix(suffix)
+            .map_or(false, |head| head.ends_with('/'))
+}
+
 /// One-line status for the native-intelligence UI.
 pub fn summary(flags: &CompileFlags) -> String {
     let base = format!(
@@ -446,5 +479,26 @@ mod tests {
         assert_eq!(flags.std, None);
         assert_eq!(summary(&flags), "0 include dir(s), 0 define(s)");
         assert!(parse_compile_commands("").is_empty());
+    }
+
+    #[test]
+    fn flags_for_file_matches_exact_then_suffix() {
+        let text = r#"[
+            {"file": "D:/work/src/a.c", "command": "gcc -Iabs -DA"},
+            {"file": "src/b.cpp", "command": "clang++ -Irel -DB -std=c++17"}
+        ]"#;
+        let entries = parse_compile_commands(text);
+        // Exact path.
+        let flags = flags_for_file(&entries, "D:\\work\\src\\a.c").expect("exact");
+        assert_eq!(flags.includes, strings(&["abs"]));
+        // Project-relative query against the absolute entry (and backslash
+        // separators) still finds the unit.
+        let flags = flags_for_file(&entries, "src\\a.c").expect("suffix");
+        assert_eq!(flags.defines, strings(&["A"]));
+        let flags = flags_for_file(&entries, "D:/work/src/b.cpp").expect("absolute query");
+        assert_eq!(flags.std.as_deref(), Some("c++17"));
+        // Segment boundary: `rc/b.cpp` is not `src/b.cpp`.
+        assert!(flags_for_file(&entries, "rc/b.cpp").is_none());
+        assert!(flags_for_file(&entries, "missing.c").is_none());
     }
 }

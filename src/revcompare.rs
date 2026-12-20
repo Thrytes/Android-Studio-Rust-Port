@@ -138,6 +138,44 @@ pub fn summary(diff: &[String]) -> String {
     format!("+{} -{}", added, removed)
 }
 
+/// Sorted paths that differ between `from` and `to`.
+///
+/// A path present in only one of the revisions counts as changed (it was
+/// added or removed), so this is the file list the revision-compare picker
+/// should show, not just the edited ones.
+pub fn changed_paths(files: &[RevisionFile], from: &str, to: &str) -> Vec<String> {
+    let mut paths: Vec<String> = files
+        .iter()
+        .filter(|file| file.revision == from || file.revision == to)
+        .map(|file| file.path.clone())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths.retain(|path| match compare(files, path, from, to) {
+        Some(diff) => !diff.is_empty(),
+        None => true,
+    });
+    paths
+}
+
+/// Header plus line diff for one file between two revisions.
+///
+/// `Main.kt abc123 -> def456 (+1 -1):` then the `-`/`+` lines. `None` when the
+/// path is absent from either revision, like [`compare`].
+pub fn compare_report(
+    files: &[RevisionFile],
+    path: &str,
+    from: &str,
+    to: &str,
+) -> Option<String> {
+    let diff = compare(files, path, from, to)?;
+    Some(format!(
+        "{path} {from} -> {to} ({}):\n{}",
+        summary(&diff),
+        diff.join("\n")
+    ))
+}
+
 /// Extract revision and path from `=== rev: ... path: ... ===`.
 fn parse_header(line: &str) -> Option<(String, String)> {
     let rest = line.strip_prefix("=== rev: ")?;
@@ -257,5 +295,37 @@ fun util() = 1
             "+1 -2"
         );
         assert_eq!(summary(&[]), "+0 -0");
+    }
+
+    #[test]
+    fn changed_paths_lists_edits_adds_and_removals() {
+        let files = parse(SAMPLE);
+        // Main.kt was edited; Util.kt exists only in abc123.
+        assert_eq!(
+            changed_paths(&files, "abc123", "def456"),
+            vec!["Main.kt".to_string(), "Util.kt".to_string()]
+        );
+        // The same pair reversed sees the same two paths.
+        assert_eq!(
+            changed_paths(&files, "def456", "abc123"),
+            vec!["Main.kt".to_string(), "Util.kt".to_string()]
+        );
+        // Identical revisions have nothing to show.
+        assert!(changed_paths(&files, "abc123", "abc123").is_empty());
+    }
+
+    #[test]
+    fn compare_report_headers_then_diff() {
+        let files = parse(SAMPLE);
+        assert_eq!(
+            compare_report(&files, "Main.kt", "abc123", "def456").as_deref(),
+            Some(
+                "Main.kt abc123 -> def456 (+1 -1):\n\
+                 -     println(\"hi\")\n\
+                 +     println(\"bye\")"
+            )
+        );
+        assert_eq!(compare_report(&files, "Missing.kt", "abc123", "def456"), None);
+        assert_eq!(compare_report(&files, "Main.kt", "abc123", "nope"), None);
     }
 }

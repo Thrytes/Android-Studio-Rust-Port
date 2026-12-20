@@ -244,6 +244,24 @@ impl Studio {
         Some(crate::debugger::suspend_thread(thread, 8))
     }
 
+    /// RS-344: route one stop across a JNI transition between the attached
+    /// Java and native debuggers.
+    ///
+    /// `sessions` is the session listing (`java 5005 suspended` lines) and
+    /// `frame_kind` the stopped frame (`java`, `native` or `jni`). Returns the
+    /// owner, action and console commands, or `None` when no trustworthy
+    /// owner exists.
+    pub fn dual_debug_stop(&self, sessions: &str, frame_kind: &str) -> Option<String> {
+        let sessions = crate::dualdebug::parse_ports(sessions);
+        let plan = crate::dualdebug::plan_stop(&sessions, frame_kind)?;
+        Some(format!(
+            "owner {} ({}): {}",
+            crate::dualdebug::kind_name(plan.owner),
+            plan.action,
+            plan.commands.join("; ")
+        ))
+    }
+
     /// Store the VM's thread list from an AllThreads reply.
     pub fn load_debug_threads(&mut self, payload: &[u8]) -> usize {
         self.debug.apply_threads(payload, 8)
@@ -605,6 +623,29 @@ mod tests {
             crate::debugger::SessionState::Paused
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dual_debug_stop_routes_a_jni_transition() {
+        let root =
+            std::env::temp_dir().join(format!("rstudio-dual-debug-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let studio = studio_for(&root);
+        assert_eq!(
+            studio.dual_debug_stop("java 5005 suspended\nnative 5039 running\n", "jni"),
+            Some("owner java (switch): resume java; select native".to_string())
+        );
+        assert_eq!(
+            studio.dual_debug_stop("java 5005 suspended\n", "java"),
+            Some("owner java (resume): resume java; keep native detached".to_string())
+        );
+        // Duplicate port: no trustworthy owner.
+        assert_eq!(
+            studio.dual_debug_stop("java 5005 suspended\nnative 5005 running\n", "jni"),
+            None
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -103,6 +103,60 @@ pub fn visible(lines: &[String], top: usize, height: usize) -> Vec<&String> {
     lines[start..end].iter().collect()
 }
 
+/// Map a whole window `[top, top + height)` to the other side.
+///
+/// Both ends are mapped through [`map_scroll`] and returned in order, so a
+/// pane with more lines on one side still yields a valid `(start, end)` range.
+pub fn map_window(
+    alignment: &[Align],
+    top: usize,
+    height: usize,
+    from_is_left: bool,
+) -> (usize, usize) {
+    let start = map_scroll(alignment, top, from_is_left);
+    let end = map_scroll(alignment, top.saturating_add(height), from_is_left);
+    if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    }
+}
+
+/// The first anchor at or after `from` on its side, else the last anchor.
+pub fn nearest_anchor(alignment: &[Align], from: usize, from_is_left: bool) -> Option<Align> {
+    let position = |anchor: &Align| {
+        if from_is_left {
+            anchor.left
+        } else {
+            anchor.right
+        }
+    };
+    alignment
+        .iter()
+        .find(|anchor| position(anchor) >= from)
+        .or_else(|| alignment.last())
+        .copied()
+}
+
+/// The window each pane shows for the same scroll position.
+///
+/// The left pane starts at `top`; the right pane shows the mapped window, so
+/// corresponding hunks stay next to each other even when the sides have
+/// different lengths.
+pub fn aligned_visible<'a>(
+    left: &'a [String],
+    right: &'a [String],
+    alignment: &[Align],
+    top: usize,
+    height: usize,
+) -> (Vec<&'a String>, Vec<&'a String>) {
+    let (right_top, right_bottom) = map_window(alignment, top, height, true);
+    (
+        visible(left, top, height),
+        visible(right, right_top, right_bottom.saturating_sub(right_top).max(height)),
+    )
+}
+
 /// One-line description of the alignment, e.g. `3 aligned hunk(s)`.
 pub fn summary(alignment: &[Align]) -> String {
     format!("{} aligned hunk(s)", alignment.len())
@@ -263,5 +317,66 @@ mod tests {
         assert_eq!(summary(&[]), "0 aligned hunk(s)");
         assert!(visible(&[], 0, 10).is_empty());
         assert_eq!(map_scroll(&[], 7, true), 7);
+    }
+
+    #[test]
+    fn map_window_maps_both_ends() {
+        let alignment = [Align { left: 0, right: 0 }, Align { left: 10, right: 20 }];
+        assert_eq!(map_window(&alignment, 5, 2, true), (10, 14));
+    }
+
+    #[test]
+    fn map_window_from_the_right_side() {
+        let alignment = [Align { left: 0, right: 0 }, Align { left: 10, right: 20 }];
+        assert_eq!(map_window(&alignment, 10, 2, false), (5, 6));
+    }
+
+    #[test]
+    fn map_window_clamps_past_the_anchors() {
+        let alignment = [Align { left: 0, right: 0 }, Align { left: 10, right: 20 }];
+        assert_eq!(map_window(&alignment, 99, 5, true), (20, 20));
+        assert_eq!(map_window(&[], 7, 3, true), (7, 10));
+    }
+
+    #[test]
+    fn nearest_anchor_prefers_the_next() {
+        let alignment = [
+            Align { left: 0, right: 0 },
+            Align { left: 5, right: 7 },
+            Align { left: 10, right: 20 },
+        ];
+        assert_eq!(
+            nearest_anchor(&alignment, 6, true),
+            Some(Align { left: 10, right: 20 })
+        );
+        assert_eq!(
+            nearest_anchor(&alignment, 5, true),
+            Some(Align { left: 5, right: 7 })
+        );
+        assert_eq!(
+            nearest_anchor(&alignment, 8, false),
+            Some(Align { left: 10, right: 20 })
+        );
+    }
+
+    #[test]
+    fn nearest_anchor_past_the_end_is_the_last() {
+        let alignment = [Align { left: 0, right: 0 }, Align { left: 5, right: 7 }];
+        assert_eq!(
+            nearest_anchor(&alignment, 99, true),
+            Some(Align { left: 5, right: 7 })
+        );
+        assert_eq!(nearest_anchor(&[], 0, true), None);
+    }
+
+    #[test]
+    fn aligned_visible_pairs_the_panes() {
+        let left = lines("a\nb\nc\nd\ne");
+        let right = lines("a\nb\nX\nc\nd\ne");
+        let alignment = align(&left, &right);
+        let (left_window, right_window) = aligned_visible(&left, &right, &alignment, 2, 2);
+        assert_eq!(left_window, vec![&left[2], &left[3]]);
+        // The extra right line shifts the same content down by one.
+        assert_eq!(right_window, vec![&right[3], &right[4]]);
     }
 }

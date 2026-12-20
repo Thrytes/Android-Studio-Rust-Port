@@ -116,6 +116,70 @@ fn current_index(files: &[FileDiff], current: Option<&str>) -> Option<usize> {
     current.and_then(|path| files.iter().position(|file| file.path == path))
 }
 
+/// Position of `current` in the diff, for the window's "n of m" label.
+pub fn position(files: &[FileDiff], current: Option<&str>) -> Option<usize> {
+    current_index(files, current)
+}
+
+/// Navigation state over one multi-file diff.
+///
+/// `current` is the path last opened; the walker keeps it across presses so
+/// [`Session::next`] and [`Session::previous`] cycle the diff.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Session {
+    pub files: Vec<FileDiff>,
+    pub current: Option<String>,
+}
+
+impl Session {
+    /// Parse a diff and start before its first file.
+    pub fn new(patch: &str) -> Session {
+        Session {
+            files: parse(patch),
+            current: None,
+        }
+    }
+
+    /// The file the walker is on, if any.
+    pub fn current(&self) -> Option<&FileDiff> {
+        let path = self.current.as_deref()?;
+        self.files.iter().find(|file| file.path == path)
+    }
+
+    /// Move to the next file (wrapping) and return it.
+    pub fn next(&mut self) -> Option<&FileDiff> {
+        let file = next(&self.files, self.current.as_deref())?.clone();
+        self.current = Some(file.path.clone());
+        self.files.iter().find(|entry| entry.path == file.path)
+    }
+
+    /// Move to the previous file (wrapping) and return it.
+    pub fn previous(&mut self) -> Option<&FileDiff> {
+        let file = previous(&self.files, self.current.as_deref())?.clone();
+        self.current = Some(file.path.clone());
+        self.files.iter().find(|entry| entry.path == file.path)
+    }
+
+    /// Editor target `<path>:<line>` for the current file.
+    pub fn target(&self) -> Option<String> {
+        self.current().map(open_target)
+    }
+
+    /// `2/5 app/Main.kt:12` for the window header.
+    pub fn summary(&self) -> String {
+        let total = self.files.len();
+        match self.current() {
+            Some(file) => format!(
+                "{}/{} {}",
+                position(&self.files, Some(&file.path)).unwrap_or(0) + 1,
+                total,
+                open_target(file)
+            ),
+            None => format!("0/{total} (not started)"),
+        }
+    }
+}
+
 /// Editor target for a changed file: `<path>:<line>`.
 pub fn open_target(file: &FileDiff) -> String {
     format!("{}:{}", file.path, file.first_hunk_line)
@@ -260,5 +324,64 @@ diff --git a/app/Util.kt b/app/Util.kt
         assert_eq!(previous(&files, None), None);
         assert!(ordered_paths(&files).is_empty());
         assert_eq!(summary(&files), "0 file(s) changed");
+
+        let mut session = Session::new("");
+        assert_eq!(session.next(), None);
+        assert_eq!(session.previous(), None);
+        assert_eq!(session.target(), None);
+        assert_eq!(session.summary(), "0/0 (not started)");
+    }
+
+    #[test]
+    fn session_walks_forward_and_wraps() {
+        let mut session = Session::new(DIFF);
+        assert_eq!(
+            session.next().map(|file| file.path.as_str()),
+            Some("app/Main.kt")
+        );
+        assert_eq!(
+            session.next().map(|file| file.path.as_str()),
+            Some("app/Util.kt")
+        );
+        assert_eq!(
+            session.next().map(|file| file.path.as_str()),
+            Some("app/Main.kt")
+        );
+    }
+
+    #[test]
+    fn session_walks_backward() {
+        let mut session = Session::new(DIFF);
+        assert_eq!(
+            session.previous().map(|file| file.path.as_str()),
+            Some("app/Main.kt")
+        );
+        assert_eq!(
+            session.previous().map(|file| file.path.as_str()),
+            Some("app/Util.kt")
+        );
+    }
+
+    #[test]
+    fn session_target_is_the_current_first_hunk() {
+        let mut session = Session::new(DIFF);
+        session.next();
+        assert_eq!(session.target().as_deref(), Some("app/Main.kt:12"));
+        session.next();
+        assert_eq!(session.target().as_deref(), Some("app/Util.kt:1"));
+    }
+
+    #[test]
+    fn session_summary_shows_position() {
+        let mut session = Session::new(DIFF);
+        assert_eq!(session.summary(), "0/2 (not started)");
+        session.next();
+        assert_eq!(session.summary(), "1/2 app/Main.kt:12");
+        session.next();
+        assert_eq!(session.summary(), "2/2 app/Util.kt:1");
+        // A stale current path is simply not found.
+        session.current = Some("gone.kt".to_string());
+        assert_eq!(session.current(), None);
+        assert_eq!(position(&session.files, Some("gone.kt")), None);
     }
 }

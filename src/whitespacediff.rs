@@ -69,6 +69,18 @@ pub fn mark_whitespace(line: &str) -> String {
         .collect()
 }
 
+/// The diff as the view shows it: whitespace-only changes are dropped unless
+/// `show` is set, and invisible characters are marked when `mark` is set.
+///
+/// This is the two independent switches of the diff toolbar: "ignore
+/// whitespace" filters, "show whitespace" annotates.
+pub fn render(diff: &[String], show: bool, mark: bool) -> Vec<String> {
+    filter_whitespace(diff, show)
+        .into_iter()
+        .map(|line| if mark { mark_whitespace(&line) } else { line })
+        .collect()
+}
+
 /// One-line count of change lines, split into whitespace-only and real edits.
 pub fn summary(diff: &[String]) -> String {
     let marks = whitespace_marks(diff);
@@ -222,5 +234,22 @@ mod tests {
     fn empty_diff_has_no_changes() {
         assert!(filter_whitespace(&[], false).is_empty());
         assert_eq!(summary(&[]), "0 change(s): 0 whitespace-only, 0 real");
+    }
+
+    #[test]
+    fn render_combines_the_filter_and_the_marks() {
+        let diff = lines(&["-a", "+a ", "-b", "+c"]);
+        // Ignore whitespace, no marks: only the real edit survives.
+        assert_eq!(render(&diff, false, false), lines(&["-b", "+c"]));
+        // Ignore whitespace and mark the rest.
+        assert_eq!(render(&diff, false, true), lines(&["-b", "+c"]));
+        // Show everything, marking invisible characters.
+        assert_eq!(
+            render(&diff, true, true),
+            lines(&["-a", "+a·", "-b", "+c"])
+        );
+        // Show everything unchanged.
+        assert_eq!(render(&diff, true, false), diff);
+        assert!(render(&[], false, true).is_empty());
     }
 }

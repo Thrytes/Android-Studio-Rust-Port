@@ -172,6 +172,75 @@ pub fn contains(viewport: &Viewport, timestamp: u64) -> bool {
     timestamp >= viewport.start_us && timestamp <= viewport.end_us
 }
 
+/// One named event on the trace timeline, in microseconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    pub start_us: u64,
+    pub end_us: u64,
+    pub name: String,
+}
+
+/// Parse `start end name` lines (decimal microseconds) into events.
+///
+/// Rows are sorted by `(start, end, name)` so neighbours are in timeline
+/// order, and malformed rows (headers, missing fields, reversed spans) are
+/// skipped instead of dropping the rest of the capture.
+pub fn parse_events(text: &str) -> Vec<Event> {
+    let mut events: Vec<Event> = text
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let start_us = parts.next()?.parse().ok()?;
+            let end_us = parts.next()?.parse().ok()?;
+            let name = parts.collect::<Vec<_>>().join(" ");
+            if name.is_empty() || end_us < start_us {
+                return None;
+            }
+            Some(Event {
+                start_us,
+                end_us,
+                name,
+            })
+        })
+        .collect();
+    events.sort_by(|left, right| {
+        left.start_us
+            .cmp(&right.start_us)
+            .then_with(|| left.end_us.cmp(&right.end_us))
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    events
+}
+
+/// Events intersecting `viewport`, edges included, in timeline order.
+///
+/// This is the "neighbouring work" a zoomed span should show: an event that
+/// merely touches the edge is still partly on screen.
+pub fn neighbors<'a>(events: &'a [Event], viewport: &Viewport) -> Vec<&'a Event> {
+    events
+        .iter()
+        .filter(|event| event.start_us <= viewport.end_us && event.end_us >= viewport.start_us)
+        .collect()
+}
+
+/// Focus the event at `index`: widen it by `context`, clamp to the trace and
+/// list the events still visible.
+///
+/// This is the workflow behind a double-click on a span. `None` means the
+/// index is out of range. `total` should cover the capture: a span outside it
+/// can be clamped away from the event, exactly like the viewport does.
+pub fn focus<'a>(
+    events: &'a [Event],
+    index: usize,
+    context: f32,
+    total: u64,
+) -> Option<(Viewport, Vec<&'a Event>)> {
+    let event = events.get(index)?;
+    let viewport = clamp(&zoom_to(event.start_us, event.end_us, context), total);
+    let visible = neighbors(events, &viewport);
+    Some((viewport, visible))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,5 +590,67 @@ mod tests {
         assert!(contains(&view, 200));
         assert!(!contains(&view, 99));
         assert!(!contains(&view, 201));
+    }
+
+    #[test]
+    fn parse_events_sorts_and_skips_junk() {
+        let events = parse_events("200 250 b\n100 120 a\n500 600 c\njunk\n300 400\n100 120 a\n");
+        let names: Vec<&str> = events.iter().map(|event| event.name.as_str()).collect();
+        // Duplicate rows are kept (a trace can contain the same name twice);
+        // junk and rows without a name are skipped.
+        assert_eq!(names, vec!["a", "a", "b", "c"]);
+        assert!(parse_events("").is_empty());
+        // A reversed span is not an event.
+        assert!(parse_events("20 10 bad\n").is_empty());
+    }
+
+    #[test]
+    fn neighbors_include_touching_edges() {
+        let events = parse_events("100 200 a\n250 300 b\n350 400 c\n");
+        let view = Viewport {
+            start_us: 200,
+            end_us: 350,
+        };
+        let names: Vec<&str> = neighbors(&events, &view)
+            .iter()
+            .map(|event| event.name.as_str())
+            .collect();
+        // `a` ends and `c` starts exactly on the edges: both are still visible.
+        assert_eq!(names, vec!["a", "b", "c"]);
+        let inside = Viewport {
+            start_us: 201,
+            end_us: 349,
+        };
+        let names: Vec<&str> = neighbors(&events, &inside)
+            .iter()
+            .map(|event| event.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["b"]);
+    }
+
+    #[test]
+    fn focus_widens_clamps_and_lists_neighbors() {
+        let events = parse_events("100 200 a\n250 300 b\n500 600 c\n");
+        let (view, visible) = focus(&events, 1, 1.0, 1_000).expect("index in range");
+        assert_eq!(
+            view,
+            Viewport {
+                start_us: 200,
+                end_us: 350
+            }
+        );
+        let names: Vec<&str> = visible.iter().map(|event| event.name.as_str()).collect();
+        assert_eq!(names, vec!["a", "b"]);
+        // Clamped to the trace: the span slides back but keeps its width.
+        let (view, visible) = focus(&events, 1, 0.0, 100).expect("index in range");
+        assert_eq!(
+            view,
+            Viewport {
+                start_us: 50,
+                end_us: 100
+            }
+        );
+        assert!(!visible.is_empty(), "neighbours of the clamped span");
+        assert_eq!(focus(&events, 3, 1.0, 1_000), None);
     }
 }

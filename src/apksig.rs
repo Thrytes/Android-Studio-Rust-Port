@@ -86,14 +86,15 @@ fn detail_for(rest: &str, line: &str) -> String {
 
 /// Overall verdict and the scheme names that were measured.
 ///
-/// Valid means at least one scheme was reported, every reported scheme is
-/// true, and apksigner printed no fatal error.
+/// Valid means at least one reported scheme verified and apksigner printed no
+/// fatal error. A scheme line with `false` only means the APK was not signed
+/// with that scheme: a v2-only APK prints `v1 ... false` and still verifies,
+/// so requiring every printed scheme to be true would reject valid APKs.
 pub fn parse(text: &str) -> (bool, Vec<String>) {
     let results = parse_apksigner(text);
     let schemes = results.iter().map(|r| r.scheme.clone()).collect();
-    // Why: `all()` is vacuously true for empty output, which would accept an
-    // unsigned APK or a failed command; require at least one measured scheme.
-    let valid = !results.is_empty() && !modified_file(text) && results.iter().all(|r| r.valid);
+    let any_verified = results.iter().any(|r| r.valid);
+    let valid = any_verified && !modified_file(text);
     (valid, schemes)
 }
 
@@ -105,10 +106,49 @@ pub fn modified_file(text: &str) -> bool {
     text.contains("DOES NOT VERIFY") || text.contains("ERROR:")
 }
 
+/// The `ERROR:` reasons apksigner printed, each with its continuation lines.
+///
+/// apksigner wraps a long reason over several lines, so everything after an
+/// `ERROR:` line is joined until the next marker or blank line. Empty when the
+/// output is clean.
+pub fn errors(text: &str) -> Vec<String> {
+    let mut errors: Vec<String> = Vec::new();
+    let mut collecting = false;
+    for line in text.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("ERROR:") {
+            errors.push(rest.trim().to_string());
+            collecting = true;
+        } else if collecting && !line.is_empty() && !starts_new_block(line) {
+            if let Some(last) = errors.last_mut() {
+                last.push(' ');
+                last.push_str(line);
+            }
+        } else if !line.is_empty() {
+            collecting = false;
+        }
+    }
+    errors
+}
+
+/// Does this line begin a new apksigner block rather than continue an error?
+fn starts_new_block(line: &str) -> bool {
+    line.starts_with("DOES NOT VERIFY")
+        || line.starts_with("Verified")
+        || line.starts_with("Verifies")
+        || line.starts_with("Number of")
+        || line.starts_with("WARNING")
+        || line.starts_with("ERROR:")
+}
+
 /// One-line summary: per-scheme booleans, or the fatal verdict.
 pub fn summary(text: &str) -> String {
     if modified_file(text) {
-        return "invalid: DOES NOT VERIFY".to_string();
+        let reasons = errors(text);
+        return if reasons.is_empty() {
+            "invalid: DOES NOT VERIFY".to_string()
+        } else {
+            format!("invalid: {}", reasons.join("; "))
+        };
     }
     let results = parse_apksigner(text);
     if results.is_empty() {
@@ -122,8 +162,10 @@ pub fn summary(text: &str) -> String {
 }
 
 /// The command that produces the text this module parses.
+///
+/// The path is quoted because Windows APK paths commonly contain spaces.
 pub fn command(apk: &str) -> String {
-    format!("apksigner verify --verbose {apk}")
+    format!("apksigner verify --verbose \"{apk}\"")
 }
 
 #[cfg(test)]
@@ -165,14 +207,21 @@ ERROR: APK Signature Scheme v2 signer #1 block digest mismatch
     }
 
     #[test]
-    fn parse_tuple_requires_every_scheme() {
+    fn parse_tuple_needs_one_verified_scheme() {
         assert_eq!(
             parse(SIGNED),
             (true, vec!["v1".to_string(), "v2".to_string()])
         );
 
-        let (valid, schemes) =
-            parse("Verified using v3 scheme (APK Signature Scheme v3): false\n");
+        // A v2-only APK prints false for the schemes it does not use.
+        let v2_only = "\
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+";
+        assert_eq!(parse(v2_only).0, true);
+
+        let (valid, schemes) = parse("Verified using v3 scheme (APK Signature Scheme v3): false\n");
         assert!(!valid);
         assert_eq!(schemes, ["v3"]);
 
@@ -194,14 +243,42 @@ ERROR: APK Signature Scheme v2 signer #1 block digest mismatch
 
     #[test]
     fn summary_reports_invalid() {
-        assert_eq!(summary(MODIFIED), "invalid: DOES NOT VERIFY");
+        assert_eq!(
+            summary(MODIFIED),
+            "invalid: APK Signature Scheme v2 signer #1 block digest mismatch"
+        );
+        // A bare banner has no reason to quote.
+        assert_eq!(summary("DOES NOT VERIFY\n"), "invalid: DOES NOT VERIFY");
+    }
+
+    #[test]
+    fn errors_collect_the_error_block() {
+        let text = "\
+DOES NOT VERIFY
+ERROR: APK Signature Scheme v2 signer #1: APK integrity check failed. Expected:
+<aa>, actual:
+<bb>
+";
+        assert_eq!(
+            errors(text),
+            vec![
+                "APK Signature Scheme v2 signer #1: APK integrity check failed. Expected: <aa>, actual: <bb>"
+                    .to_string()
+            ]
+        );
+        assert!(errors(SIGNED).is_empty());
+        assert!(errors("").is_empty());
     }
 
     #[test]
     fn command_invokes_apksigner_verbose() {
         assert_eq!(
             command("app-release.apk"),
-            "apksigner verify --verbose app-release.apk"
+            "apksigner verify --verbose \"app-release.apk\""
+        );
+        assert_eq!(
+            command("C:\\build dir\\app release.apk"),
+            "apksigner verify --verbose \"C:\\build dir\\app release.apk\""
         );
     }
 

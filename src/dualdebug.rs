@@ -132,7 +132,68 @@ pub fn summary(sessions: &[SessionState]) -> String {
     format!("{} session(s): {listed}", sessions.len())
 }
 
-fn kind_name(kind: SessionKind) -> &'static str {
+/// What one stop means for both attached sessions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopPlan {
+    /// Session that owns the stopped frame.
+    pub owner: SessionKind,
+    /// `resume` when the owner stopped in its own code, `switch` otherwise.
+    pub action: &'static str,
+    /// Console commands for the attached sessions.
+    pub commands: Vec<String>,
+}
+
+/// Plan a stop across the JNI boundary.
+///
+/// The suspended session owns the stop (the first attached one when none is
+/// marked), and [`handle_break`] decides whether it resumes or the other
+/// debugger takes over. `None` when the attachment set is inconsistent or
+/// empty: then no owner can be trusted.
+pub fn plan_stop(sessions: &[SessionState], frame_kind: &str) -> Option<StopPlan> {
+    if sessions.is_empty() || !consistent(sessions) {
+        return None;
+    }
+    let owner_session = sessions
+        .iter()
+        .find(|session| session.suspended)
+        .or_else(|| sessions.first())?;
+    let owner = owner_session.kind;
+    let action = handle_break(owner, frame_kind);
+    let other = match owner {
+        SessionKind::Java => SessionKind::Native,
+        SessionKind::Native => SessionKind::Java,
+    };
+    // Only an attached session can be selected or kept; otherwise the plan
+    // asks to attach it instead of pretending it is there.
+    let other_attached = sessions.iter().any(|session| session.kind == other);
+    let commands = if action == "switch" {
+        vec![
+            format!("resume {}", kind_name(owner)),
+            if other_attached {
+                format!("select {}", kind_name(other))
+            } else {
+                format!("attach {}", kind_name(other))
+            },
+        ]
+    } else {
+        vec![
+            format!("resume {}", kind_name(owner)),
+            if other_attached {
+                format!("keep {} attached", kind_name(other))
+            } else {
+                format!("keep {} detached", kind_name(other))
+            },
+        ]
+    };
+    Some(StopPlan {
+        owner,
+        action,
+        commands,
+    })
+}
+
+/// Lowercase name of a session kind, as the console spells it.
+pub fn kind_name(kind: SessionKind) -> &'static str {
     match kind {
         SessionKind::Java => "java",
         SessionKind::Native => "native",
@@ -259,5 +320,50 @@ mod tests {
         assert!(consistent(&[]));
         assert!(resume_plan(&[]).is_empty());
         assert_eq!(summary(&[]), "0 session(s)");
+    }
+
+    #[test]
+    fn plan_stop_routes_a_jni_transition() {
+        let sessions = vec![
+            session(SessionKind::Java, 5005, true),
+            session(SessionKind::Native, 5039, false),
+        ];
+        let plan = plan_stop(&sessions, "jni").expect("consistent");
+        assert_eq!(plan.owner, SessionKind::Java);
+        assert_eq!(plan.action, "switch");
+        assert_eq!(plan.commands, vec!["resume java", "select native"]);
+        // The suspended side owns the stop even when the frame is native.
+        let plan = plan_stop(&sessions, "native").expect("consistent");
+        assert_eq!(plan.owner, SessionKind::Java);
+        assert_eq!(plan.action, "switch");
+        assert_eq!(plan.commands[1], "select native");
+    }
+
+    #[test]
+    fn plan_stop_resumes_the_owner_and_refuses_inconsistent_sessions() {
+        let sessions = vec![
+            session(SessionKind::Java, 5005, true),
+            session(SessionKind::Native, 5039, false),
+        ];
+        let plan = plan_stop(&sessions, "java").expect("consistent");
+        assert_eq!(plan.action, "resume");
+        assert_eq!(plan.commands, vec!["resume java", "keep native attached"]);
+        // Without a suspended session the first attached one is the owner.
+        let idle = vec![session(SessionKind::Native, 5039, false)];
+        let plan = plan_stop(&idle, "jni").expect("consistent");
+        assert_eq!(plan.owner, SessionKind::Native);
+        assert_eq!(plan.commands, vec!["resume native", "attach java"]);
+        // Duplicate port or no sessions: no trustworthy owner.
+        assert_eq!(
+            plan_stop(
+                &[
+                    session(SessionKind::Java, 5005, true),
+                    session(SessionKind::Native, 5005, false)
+                ],
+                "java"
+            ),
+            None
+        );
+        assert_eq!(plan_stop(&[], "java"), None);
     }
 }

@@ -139,6 +139,24 @@ pub fn label(node: &Node) -> String {
     node.role.clone()
 }
 
+/// Inspector rows for one node: name, content description and actions.
+///
+/// The rows are `name = ...`, `description = ...` and `actions = ...`, with
+/// `<none>` for an absent description or action list so every row is present.
+pub fn detail(node: &Node) -> Vec<String> {
+    let mut rows = vec![format!("name = {}", label(node))];
+    rows.push(format!(
+        "description = {}",
+        node.content_description.as_deref().unwrap_or("<none>")
+    ));
+    rows.push(if node.actions.is_empty() {
+        "actions = <none>".to_string()
+    } else {
+        format!("actions = {}", node.actions.join(", "))
+    });
+    rows
+}
+
 /// One line for the inspector header: `5 node(s): 2 with actions`.
 ///
 /// "With actions" counts nodes whose action list is non-empty, since an empty
@@ -275,6 +293,26 @@ Node #4 at (0,48): Button "Save" Actions=[Click]
         assert_eq!(label(&node("Text", Some("Hello"), Some("Greeting"))), "Hello");
         assert_eq!(label(&node("Image", None, Some("Logo"))), "Logo");
         assert_eq!(label(&node("Button", None, None)), "Button");
+    }
+
+    #[test]
+    fn detail_rows_name_description_and_actions() {
+        let nodes = parse(DUMP);
+        assert_eq!(
+            detail(&nodes[0]),
+            vec![
+                "name = Hello".to_string(),
+                "description = Say hi".to_string(),
+                "actions = Click, LongClick".to_string(),
+            ]
+        );
+        assert_eq!(
+            detail(&node("Image", None, None))[1..],
+            [
+                "description = <none>".to_string(),
+                "actions = <none>".to_string(),
+            ]
+        );
     }
 
     #[test]

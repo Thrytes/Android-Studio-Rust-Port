@@ -26,6 +26,8 @@ pub fn tile_xml(src: &str) -> String {
 /// expects; an unknown mode is kept verbatim so the emitted XML shows what
 /// the caller asked for instead of silently changing it.
 pub fn drawable_wrap(src: &str, tile_mode: &str) -> String {
+    // A caller may pass the full reference; never emit it twice.
+    let src = src.strip_prefix("@drawable/").unwrap_or(src);
     let mode = if validate_tilemode(tile_mode).is_ok() {
         tile_mode.to_ascii_lowercase()
     } else {
@@ -137,6 +139,13 @@ mod tests {
         assert!(xml.contains("android:tileMode=\"mirror\""));
         // Valid modes are canonicalized for aapt.
         assert!(drawable_wrap("tile", "MIRROR").contains("tileMode=\"mirror\""));
+    }
+
+    #[test]
+    fn a_full_reference_is_not_doubled() {
+        let xml = drawable_wrap("@drawable/tile", "repeat");
+        assert!(xml.contains("android:src=\"@drawable/tile\""));
+        assert!(!xml.contains("@drawable/@drawable"));
     }
 
     #[test]

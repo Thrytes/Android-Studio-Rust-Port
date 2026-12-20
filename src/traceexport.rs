@@ -6,6 +6,7 @@
 //! as its own crate root. Timestamps and durations are microseconds.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// One completed trace slice: a named interval on one thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +88,48 @@ pub fn export(events: &[Event], format: &str) -> Result<String, String> {
         "systrace" => Ok(to_systrace(events)),
         _ => Err(format!("unknown trace export format: {format}")),
     }
+}
+
+/// Write the exported trace to `path` in the named format.
+///
+/// This is the "produce a file" step: the text is exactly what [`export`]
+/// returns, missing parent directories are created and the error names the
+/// path that failed.
+pub fn write_file(path: &Path, events: &[Event], format: &str) -> Result<(), String> {
+    let text = export(events, format)?;
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    }
+    std::fs::write(path, text)
+        .map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
+/// Parse `ts_us dur_us pid tid name` lines into events.
+///
+/// This is the simplest capture interchange the exporter accepts; rows with a
+/// missing or non-numeric field are skipped so a header cannot break the rest.
+pub fn parse_events(text: &str) -> Vec<Event> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let ts_us = parts.next()?.parse().ok()?;
+            let dur_us = parts.next()?.parse().ok()?;
+            let pid = parts.next()?.parse().ok()?;
+            let tid = parts.next()?.parse().ok()?;
+            let name = parts.collect::<Vec<_>>().join(" ");
+            if name.is_empty() {
+                return None;
+            }
+            Some(Event {
+                name,
+                ts_us,
+                dur_us,
+                pid,
+                tid,
+            })
+        })
+        .collect()
 }
 
 /// Check that brackets are balanced outside strings and every quote is closed.
@@ -284,5 +327,44 @@ mod tests {
         assert_eq!(to_systrace(&events), "# tracer: nop\n");
         assert_eq!(summary(&events), "0 event(s), 0 thread(s), 0 us total");
         assert_eq!(export(&events, "json"), Ok(to_json(&events)));
+    }
+
+    #[test]
+    fn parse_events_reads_rows_and_skips_junk() {
+        let events = parse_events("100 50 7 8 draw\nheader row\n200 100 7 9 layout main\n");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].name, "draw");
+        assert_eq!(
+            (events[0].ts_us, events[0].dur_us, events[0].pid, events[0].tid),
+            (100, 50, 7, 8)
+        );
+        assert_eq!(events[1].name, "layout main");
+        assert!(parse_events("").is_empty());
+    }
+
+    #[test]
+    fn write_file_produces_a_viewer_readable_trace() {
+        let dir =
+            std::env::temp_dir().join(format!("rstudio-trace-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Missing parent directories are created for the export.
+        let json_path = dir.join("nested").join("trace.json");
+        write_file(&json_path, &sample(), "json").expect("json export");
+        let text = std::fs::read_to_string(&json_path).expect("written file");
+        assert!(validate_json(&text), "exported JSON must be structurally valid");
+        assert!(text.contains("\"name\":\"draw\""));
+
+        let systrace_path = dir.join("trace.txt");
+        write_file(&systrace_path, &sample(), "systrace").expect("systrace export");
+        assert!(std::fs::read_to_string(&systrace_path)
+            .unwrap()
+            .contains("B|7|draw"));
+
+        // An unknown format writes nothing and names the format.
+        let bad = dir.join("bad.trace");
+        let error = write_file(&bad, &sample(), "perfetto").expect_err("unknown format");
+        assert!(error.contains("perfetto"), "unexpected error: {error}");
+        assert!(!bad.exists(), "a rejected format must not create the file");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

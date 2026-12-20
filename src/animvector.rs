@@ -305,6 +305,11 @@ fn object_animator_tags(text: &str) -> Vec<&str> {
     let mut rest = text;
     while let Some(position) = rest.find(OPEN) {
         let after = &rest[position + OPEN.len()..];
+        // `<objectAnimatorX` is a different tag, not an animator.
+        if !after.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/') {
+            rest = after;
+            continue;
+        }
         // Find the closing '>' without being fooled by quoted attribute values.
         let mut quote = None;
         let mut end = after.len();
@@ -529,5 +534,14 @@ mod tests {
         assert_eq!(frame_at(&[], 10), None);
         assert!(validate(&[]).is_ok());
         assert_eq!(summary(&[]), "0 keyframe(s), 0 ms");
+    }
+
+    #[test]
+    fn ignores_tags_sharing_the_prefix() {
+        let text = r#"<objectAnimatorX android:propertyName="pathData" android:valueFrom="M0,0" android:valueTo="M1,1" android:duration="10"/>
+            <objectAnimator android:propertyName="pathData" android:valueFrom="M0,0" android:valueTo="M2,2" android:duration="20"/>"#;
+        let frames = parse(text);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[1].path_data, "M2,2");
     }
 }

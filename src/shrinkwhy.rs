@@ -77,11 +77,46 @@ pub fn by_rule(keeps: &[Keep]) -> Vec<(String, Vec<&Keep>)> {
 }
 
 /// Keeps whose reason mentions an entry point, in class order.
+///
+/// A keep pinned by a rule is never an entry point, even when the rule text
+/// happens to mention one (`keep class com.app.EntryPoint`).
 pub fn entry_points(keeps: &[Keep]) -> Vec<&Keep> {
     keeps
         .iter()
-        .filter(|keep| keep.reason.to_ascii_lowercase().contains("entry"))
+        .filter(|keep| {
+            keep.rule.is_none() && keep.reason.to_ascii_lowercase().contains("entry point")
+        })
         .collect()
+}
+
+/// Render the retention chain for one class: the class and its cause.
+///
+/// `com.app.Foo <- kept by rule 'keep class com.app.Foo'` for a rule-pinned
+/// class, or the recorded reason for an entry point. Uses the same lookup as
+/// [`explain`], so a short name resolves to its full class.
+pub fn follow(keeps: &[Keep], class: &str) -> Option<String> {
+    let keep = explain(keeps, class)?;
+    Some(match &keep.rule {
+        Some(rule) => format!("{} <- kept by rule '{rule}'", keep.class),
+        None => format!("{} <- {}", keep.class, keep.reason),
+    })
+}
+
+/// Dialog lines: the followed class when `query` is given, else the summary
+/// and the rule groups.
+pub fn report(keeps: &[Keep], query: &str) -> Vec<String> {
+    let query = query.trim();
+    if !query.is_empty() {
+        return vec![follow(keeps, query).unwrap_or_else(|| format!("{query} is not kept."))];
+    }
+    let mut lines = vec![summary(keeps)];
+    for (rule, members) in by_rule(keeps) {
+        lines.push(format!("{rule}:"));
+        for keep in members {
+            lines.push(format!("  {}", keep.class));
+        }
+    }
+    lines
 }
 
 /// One-line result, e.g. `4 class(es) kept: 2 by rule, 2 as entry points`.
@@ -237,5 +272,53 @@ mod tests {
         assert!(by_rule(&[]).is_empty());
         assert!(entry_points(&[]).is_empty());
         assert_eq!(summary(&[]), "0 class(es) kept: 0 by rule, 0 as entry points");
+    }
+
+    #[test]
+    fn entry_point_rule_text_is_not_an_entry_point() {
+        // The rule text mentions EntryPoint; the class is pinned by a rule.
+        let keeps = parse(
+            "com.app.Entry kept by rule 'keep class com.app.EntryPoint'\n\
+             com.app.Main kept because it is an entry point",
+        );
+        let entries = entry_points(&keeps);
+        assert_eq!(classes(&entries), vec!["com.app.Main"]);
+        assert_eq!(
+            summary(&keeps),
+            "2 class(es) kept: 1 by rule, 1 as entry points"
+        );
+    }
+
+    #[test]
+    fn follow_names_the_rule_or_entry_point() {
+        let keeps = sample();
+        assert_eq!(
+            follow(&keeps, "Foo").as_deref(),
+            Some("com.app.Foo <- kept by rule 'keep class com.app.Foo'")
+        );
+        assert_eq!(
+            follow(&keeps, "Bar").as_deref(),
+            Some("com.app.Bar <- kept because it is an entry point")
+        );
+        assert_eq!(follow(&keeps, "Nope"), None);
+    }
+
+    #[test]
+    fn report_follows_a_query_or_groups_everything() {
+        let keeps = sample();
+        assert_eq!(
+            report(&keeps, "Qux"),
+            vec!["com.app.Qux <- kept because it is an entry point".to_string()]
+        );
+        assert_eq!(
+            report(&keeps, "Nope"),
+            vec!["Nope is not kept.".to_string()]
+        );
+
+        let lines = report(&keeps, " ");
+        assert_eq!(lines[0], "4 class(es) kept: 2 by rule, 2 as entry points");
+        assert!(lines.contains(&"(no rule):".to_string()));
+        assert!(lines.contains(&"  com.app.Bar".to_string()));
+        assert!(lines.contains(&"keep class com.app.Foo:".to_string()));
     }
 }

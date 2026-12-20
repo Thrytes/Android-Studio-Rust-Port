@@ -113,6 +113,45 @@ fn request_body(text: &str) -> &str {
     trimmed
 }
 
+/// The submitted form fields of a raw HTTP request dump.
+///
+/// Headers end at the first blank line; the body after it is decoded as
+/// `application/x-www-form-urlencoded`. A request whose content type is
+/// something else (JSON, multipart) is refused because its bytes are not form
+/// fields. Text without a blank line is treated as a bare body, which keeps the
+/// inspector useful for a pasted payload.
+pub fn submitted_fields(request: &str) -> Result<Vec<(String, String)>, String> {
+    let mut headers: Vec<&str> = Vec::new();
+    let mut body: Vec<&str> = Vec::new();
+    let mut in_body = false;
+    for line in request.lines() {
+        if in_body {
+            body.push(line);
+        } else if line.trim().is_empty() {
+            in_body = true;
+        } else {
+            headers.push(line);
+        }
+    }
+    if !in_body {
+        return Ok(parse_form(request));
+    }
+    let content_type = headers.iter().find_map(|line| {
+        let lowered = line.to_ascii_lowercase();
+        lowered
+            .strip_prefix("content-type:")
+            .map(|value| value.trim().to_string())
+    });
+    if let Some(kind) = content_type {
+        if !kind.starts_with("application/x-www-form-urlencoded") {
+            return Err(format!("unsupported content type '{kind}'"));
+        }
+    }
+    let mut parsed = fields(&body.join("\n"));
+    parsed.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(parsed)
+}
+
 /// One percent-encoded component, decoded as UTF-8.
 fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -270,6 +309,33 @@ mod tests {
         assert_eq!(
             summary(&pairs(&[("user", "alice"), ("pass", "secret")])),
             "2 field(s): pass, user"
+        );
+    }
+
+    #[test]
+    fn submitted_fields_reads_a_raw_request() {
+        let request = "POST /login HTTP/1.1\r\nHost: example.com\r\n\
+Content-Type: application/x-www-form-urlencoded\r\n\r\nuser=alice&pass=secret";
+        assert_eq!(
+            submitted_fields(request),
+            Ok(pairs(&[("pass", "secret"), ("user", "alice")]))
+        );
+    }
+
+    #[test]
+    fn submitted_fields_refuses_a_non_form_body() {
+        let request = "POST /api body\r\nContent-Type: application/json\r\n\r\n{\"user\":\"alice\"}";
+        assert_eq!(
+            submitted_fields(request),
+            Err("unsupported content type 'application/json'".to_string())
+        );
+    }
+
+    #[test]
+    fn submitted_fields_accepts_a_bare_body() {
+        assert_eq!(
+            submitted_fields("user=alice&pass=secret"),
+            Ok(pairs(&[("pass", "secret"), ("user", "alice")]))
         );
     }
 

@@ -115,6 +115,28 @@ pub fn merge_identical(a: &str, b: &str) -> Vec<(String, String)> {
     shared
 }
 
+/// Whether moving `moved` into a style kept every attribute of `tag`.
+///
+/// Rendering equality is approximated by attribute equality: the rewritten
+/// tag's remaining attributes plus the style's items must cover the original
+/// tag exactly (the generated `style` reference itself is ignored, and the old
+/// style reference with it). This is the check behind "verify identical
+/// rendering" before the user commits the move.
+pub fn preserves_attributes(tag: &str, moved: &[(String, String)], rewritten: &str) -> bool {
+    let without_style = |pairs: Vec<(String, String)>| -> Vec<(String, String)> {
+        pairs
+            .into_iter()
+            .filter(|(name, _)| name != "style")
+            .collect()
+    };
+    let mut original = without_style(parse_attributes(tag));
+    let mut remaining = without_style(parse_attributes(rewritten));
+    remaining.extend(moved.iter().cloned());
+    original.sort();
+    remaining.sort();
+    original == remaining
+}
+
 /// One-line summary such as `Widget.App.Button: 3 attribute(s)`.
 ///
 /// The name comes from the `<style>` element and the count from its
@@ -426,5 +448,20 @@ mod tests {
         assert!(merge_identical("", "").is_empty());
         assert_eq!(replace_attributes("", &[], "Widget.App.Button"), "");
         assert_eq!(summary(""), "0 attribute(s)");
+    }
+
+    #[test]
+    fn moved_attributes_preserve_the_view() {
+        let tag = r#"<Button android:id="@+id/btn" android:text="Hello" android:padding="8dp" />"#;
+        let moved = attrs(&[("android:text", "Hello"), ("android:padding", "8dp")]);
+        let rewritten = replace_attributes(tag, &moved, "Widget.App.Button");
+        assert!(preserves_attributes(tag, &moved, &rewritten));
+        // Dropping one moved attribute changes the result.
+        assert!(!preserves_attributes(tag, &moved[..1], &rewritten));
+        // A replaced style reference is not an attribute loss.
+        let styled = r#"<Button style="@style/Old" android:text="Hi" />"#;
+        let moved = attrs(&[("android:text", "Hi")]);
+        let rewritten = replace_attributes(styled, &moved, "Widget.App.New");
+        assert!(preserves_attributes(styled, &moved, &rewritten));
     }
 }

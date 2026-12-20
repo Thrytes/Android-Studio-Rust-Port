@@ -4,9 +4,10 @@
 //! `a.b.b`. The matching ProGuard/R8 mapping file pairs every original class
 //! and member with its short obfuscated name and records line-number ranges
 //! for inlined code. Parsing is line based and pure: the caller owns reading
-//! the mapping and the trace, this module only rewrites text. A frame that
-//! cannot be matched is returned unchanged so retracing never hides part of
-//! the original crash.
+//! the mapping and the trace, this module only rewrites text. Both the original
+//! method name and the original line number are recovered; a frame that cannot
+//! be matched is returned unchanged so retracing never hides part of the
+//! original crash.
 
 /// One obfuscated class and the members renamed inside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,14 +18,41 @@ pub struct Mapping {
     pub obfuscated: String,
     /// `(original signature, obfuscated name)` pairs.
     pub members: Vec<(String, String)>,
+    /// Line-number ranges attached to member lines, in file order.
+    pub lines: Vec<LineRange>,
+}
+
+/// One `originalStart:originalEnd:signature:obfuscatedStart:obfuscatedEnd`
+/// range from a mapping member line.
+///
+/// R8 records these for moved and inlined code: the obfuscated range in the
+/// shipped method corresponds to the original range in `signature`, which may
+/// name a different method when the frame was inlined.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineRange {
+    /// First original line of the range.
+    pub original_start: u32,
+    /// Last original line of the range.
+    pub original_end: u32,
+    /// Original signature this range belongs to, e.g. `void onClick(int)`.
+    pub signature: String,
+    /// First obfuscated line of the range.
+    pub obfuscated_start: u32,
+    /// Last obfuscated line of the range.
+    pub obfuscated_end: u32,
+    /// Obfuscated member the range was listed under.
+    pub obfuscated: String,
 }
 
 /// Parse a ProGuard/R8 mapping file into classes sorted by obfuscated name.
 ///
 /// `com.app.Main -> a.b:` starts a class and every following `->` line without
-/// a trailing `:` is one of its members. Blank lines and `#` comments are
-/// ignored. Members are sorted by obfuscated name too, so retracing does not
-/// depend on the order R8 happened to write them in.
+/// a trailing `:` is one of its members. Member lines that start with
+/// `originalStart:originalEnd:signature:obfuscatedStart:obfuscatedEnd` also
+/// contribute a [`LineRange`], which is what lets retracing restore the
+/// original line number instead of only the name. Blank lines and `#` comments
+/// are ignored. Members are sorted by obfuscated name too, so retracing does
+/// not depend on the order R8 happened to write them in.
 pub fn parse_mapping(text: &str) -> Vec<Mapping> {
     let mut mappings: Vec<Mapping> = Vec::new();
     for raw in text.lines() {
@@ -32,7 +60,9 @@ pub fn parse_mapping(text: &str) -> Vec<Mapping> {
         if line.is_empty() {
             continue;
         }
-        let Some((left, right)) = line.split_once("->") else {
+        // The obfuscated name is after the last arrow: a signature can itself
+        // contain `->` in generic types.
+        let Some((left, right)) = line.rsplit_once("->") else {
             continue;
         };
         let original = left.trim();
@@ -49,6 +79,7 @@ pub fn parse_mapping(text: &str) -> Vec<Mapping> {
                 original: original.to_string(),
                 obfuscated: class_name.to_string(),
                 members: Vec::new(),
+                lines: Vec::new(),
             });
         } else if let Some(current) = mappings.last_mut() {
             // A member without a preceding class header has nothing to attach
@@ -56,6 +87,9 @@ pub fn parse_mapping(text: &str) -> Vec<Mapping> {
             current
                 .members
                 .push((original.to_string(), obfuscated.to_string()));
+            if let Some(range) = parse_line_range(original, obfuscated) {
+                current.lines.push(range);
+            }
         }
     }
     for mapping in &mut mappings {
@@ -81,12 +115,15 @@ pub fn parse_frame(line: &str) -> Option<(String, String, usize)> {
     ))
 }
 
-/// Retrace one frame, restoring its class and member and keeping its location.
+/// Retrace one frame, restoring its class, member and line number.
 ///
-/// `at a.b.b(SourceFile:12)` becomes `at com.app.Main.onClick(SourceFile:12)`
-/// when `a.b` maps to `com.app.Main` and `b` maps to `void onClick(int)`. The
-/// source file, line number and any trailing text are passed through byte for
-/// byte. A line whose class or member is unknown is returned unchanged.
+/// `at a.b.b(SourceFile:12)` becomes `at com.app.Main.onClick(SourceFile:4)`
+/// when `a.b` maps to `com.app.Main`, `b` maps to `void onClick(int)` and the
+/// mapping records that obfuscated line 12 came from original line 4. The
+/// source file and any trailing text are passed through byte for byte. A line
+/// whose class or member is unknown is returned unchanged; a known member whose
+/// line is outside every recorded range keeps the obfuscated line number rather
+/// than inventing one.
 pub fn retrace_line(mappings: &[Mapping], line: &str) -> String {
     let Some(parts) = frame_parts(line) else {
         return line.to_string();
@@ -104,13 +141,34 @@ pub fn retrace_line(mappings: &[Mapping], line: &str) -> String {
     else {
         return line.to_string();
     };
+    let mut method = member_name(signature);
+    let mut line_number = parts.line;
+    if parts.line > 0 {
+        if let Some((range_signature, original)) =
+            mapping.retrace_line_number(parts.method, parts.line)
+        {
+            let range_method = member_name(&range_signature);
+            if !range_method.is_empty() {
+                method = range_method;
+            }
+            line_number = original;
+        }
+    }
+    let location = if line_number == parts.line {
+        parts.location.to_string()
+    } else {
+        replace_location_line(parts.location, line_number)
+    };
     format!(
         "{}at {}.{}{}",
-        parts.indent,
-        mapping.original,
-        member_name(signature),
-        parts.location
+        parts.indent, mapping.original, method, location
     )
+}
+
+/// Count classes and members in a mapping, for a dialog header.
+pub fn summary(mappings: &[Mapping]) -> String {
+    let members: usize = mappings.iter().map(|mapping| mapping.members.len()).sum();
+    format!("{} class(es), {} member(s)", mappings.len(), members)
 }
 
 /// `(original start line, obfuscated start line)` pairs from mapping entries.
@@ -148,6 +206,7 @@ pub fn line_map(text: &str) -> Vec<(u32, u32)> {
 
 /// Retrace every frame in `text`, keeping non-frame lines exactly as written.
 ///
+/// Names and line numbers are restored per frame (see [`retrace_line`]).
 /// The text is split on `\n` only, so `\r\n` endings and a trailing newline
 /// survive the round trip.
 pub fn retrace(text: &str, mapping: &str) -> String {
@@ -156,6 +215,85 @@ pub fn retrace(text: &str, mapping: &str) -> String {
         .map(|line| retrace_line(&mappings, line))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+impl Mapping {
+    /// Original `(signature, line)` for obfuscated `line` in `method`.
+    ///
+    /// Several ranges can cover one line because inlined code shares the
+    /// obfuscated method body. The narrowest range is the most specific frame;
+    /// on a tie the later entry wins, matching R8's outer-then-inlined order.
+    fn retrace_line_number(&self, method: &str, line: usize) -> Option<(&str, usize)> {
+        let line = u32::try_from(line).ok()?;
+        let mut best: Option<&LineRange> = None;
+        for range in &self.lines {
+            if range.obfuscated != method
+                || line < range.obfuscated_start
+                || line > range.obfuscated_end
+            {
+                continue;
+            }
+            let span = |range: &LineRange| range.obfuscated_end - range.obfuscated_start;
+            match best {
+                Some(current) if span(current) < span(range) => {}
+                _ => best = Some(range),
+            }
+        }
+        let range = best?;
+        let offset = line - range.obfuscated_start;
+        let original =
+            (range.original_start + offset).min(range.original_end.max(range.original_start));
+        Some((range.signature.as_str(), original as usize))
+    }
+}
+
+/// Parse the line-number fields of one mapping member line.
+///
+/// `12:12:void onClick(int):42:42` yields `LineRange { original_start: 12,
+/// original_end: 12, signature: "void onClick(int)", obfuscated_start: 42,
+/// obfuscated_end: 42 }`. Lines without at least five fields are plain member
+/// entries and contribute no range.
+fn parse_line_range(original: &str, obfuscated: &str) -> Option<LineRange> {
+    let fields: Vec<&str> = original.split(':').collect();
+    if fields.len() < 5 {
+        return None;
+    }
+    let original_start = fields[0].trim().parse().ok()?;
+    let original_end = fields[1].trim().parse().ok()?;
+    let signature = fields[2..fields.len() - 2].join(":");
+    let obfuscated_start = fields[fields.len() - 2].trim().parse().ok()?;
+    let obfuscated_end = fields[fields.len() - 1].trim().parse().ok()?;
+    Some(LineRange {
+        original_start,
+        original_end,
+        signature,
+        obfuscated_start,
+        obfuscated_end,
+        obfuscated: obfuscated.to_string(),
+    })
+}
+
+/// Replace the line number inside a frame location, keeping file and tail.
+///
+/// `(Main.kt:12)` becomes `(Main.kt:4)`. A location without a numeric line
+/// (`Unknown Source`, `Native Method`, `(Foo.kt)`) is returned unchanged.
+fn replace_location_line(location: &str, line: usize) -> String {
+    if !location.starts_with('(') {
+        return location.to_string();
+    }
+    let Some(close) = location.find(')') else {
+        return location.to_string();
+    };
+    let inside = &location[1..close];
+    let tail = &location[close + 1..];
+    match inside.rsplit_once(':') {
+        Some((file, number))
+            if !file.trim().is_empty() && number.trim().parse::<usize>().is_ok() =>
+        {
+            format!("({file}:{line}){tail}")
+        }
+        _ => location.to_string(),
+    }
 }
 
 /// Code part of a line, before any `#` comment.
@@ -370,5 +508,81 @@ Caused by: java.lang.IllegalStateException: bad
             retrace_line(&[], "at a.b.c(Main.kt:1)"),
             "at a.b.c(Main.kt:1)"
         );
+    }
+
+    /// Line-number mapping for moved and inlined code: the outer method spans
+    /// obfuscated 100..102, an inlined method claims 101, and a field has no
+    /// line information at all.
+    const LINE_MAPPING: &str = "\
+com.app.Main -> a.b:
+    1:1:int count -> a
+    10:12:void outer():100:102 -> b
+    2:2:void inlined():101:101 -> b
+";
+
+    fn line_mappings() -> Vec<Mapping> {
+        parse_mapping(LINE_MAPPING)
+    }
+
+    #[test]
+    fn retrace_remaps_line_number_through_the_mapping() {
+        let mappings = line_mappings();
+        assert_eq!(
+            retrace_line(&mappings, "at a.b.b(Main.kt:100)"),
+            "at com.app.Main.outer(Main.kt:10)"
+        );
+        // Inside a range the offset is kept: 102 is two past the start.
+        assert_eq!(
+            retrace_line(&mappings, "at a.b.b(Main.kt:102)"),
+            "at com.app.Main.outer(Main.kt:12)"
+        );
+    }
+
+    #[test]
+    fn inline_range_wins_over_the_enclosing_method() {
+        // 101 is inside both ranges; the inlined entry is narrower.
+        assert_eq!(
+            retrace_line(&line_mappings(), "at a.b.b(Main.kt:101)"),
+            "at com.app.Main.inlined(Main.kt:2)"
+        );
+    }
+
+    #[test]
+    fn member_without_line_information_keeps_its_line() {
+        assert_eq!(
+            retrace_line(&line_mappings(), "at a.b.a(Main.kt:7)"),
+            "at com.app.Main.count(Main.kt:7)"
+        );
+    }
+
+    #[test]
+    fn line_outside_every_range_is_kept() {
+        // The name is known but the line is not: do not invent one.
+        assert_eq!(
+            retrace_line(&line_mappings(), "at a.b.b(Main.kt:999)"),
+            "at com.app.Main.outer(Main.kt:999)"
+        );
+    }
+
+    #[test]
+    fn unknown_source_keeps_its_location() {
+        assert_eq!(
+            retrace_line(&line_mappings(), "at a.b.b(Unknown Source)"),
+            "at com.app.Main.outer(Unknown Source)"
+        );
+    }
+
+    #[test]
+    fn retrace_keeps_crlf_and_the_trailing_newline() {
+        assert_eq!(
+            retrace("at a.b.b(Main.kt:100)\r\n", LINE_MAPPING),
+            "at com.app.Main.outer(Main.kt:10)\r\n"
+        );
+    }
+
+    #[test]
+    fn mapping_summary_counts_classes_and_members() {
+        assert_eq!(summary(&line_mappings()), "1 class(es), 3 member(s)");
+        assert_eq!(summary(&[]), "0 class(es), 0 member(s)");
     }
 }

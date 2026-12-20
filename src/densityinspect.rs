@@ -23,7 +23,9 @@ const TOLERANCE_DP: f32 = 1.0;
 pub fn parse_density(folder: &str) -> Option<f32> {
     for segment in folder.split('-') {
         match segment.trim().to_ascii_lowercase().as_str() {
+            "ldpi" => return Some(0.75),
             "mdpi" => return Some(1.0),
+            "tvdpi" => return Some(1.33),
             "hdpi" => return Some(1.5),
             "xhdpi" => return Some(2.0),
             "xxhdpi" => return Some(3.0),
@@ -146,7 +148,9 @@ mod tests {
 
     #[test]
     fn parses_known_densities_and_rejects_density_independent_ones() {
+        assert_eq!(parse_density("ldpi"), Some(0.75));
         assert_eq!(parse_density("mdpi"), Some(1.0));
+        assert_eq!(parse_density("tvdpi"), Some(1.33));
         assert_eq!(parse_density("hdpi"), Some(1.5));
         assert_eq!(parse_density("xhdpi"), Some(2.0));
         assert_eq!(parse_density("xxhdpi"), Some(3.0));
