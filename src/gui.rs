@@ -44,6 +44,13 @@ pub fn apply_theme(ctx: &egui::Context) {
     apply_theme_mode(ctx, false);
 }
 
+/// Apply the reduce-motion setting to egui's transition time (RS-772).
+pub fn apply_motion(ctx: &egui::Context, motion: &crate::reducemotion::Motion) {
+    ctx.global_style_mut(|style| {
+        style.animation_time = crate::reducemotion::animation_seconds(motion);
+    });
+}
+
 /// Apply the high-contrast palette: colors collapse, shape cues remain.
 pub fn apply_high_contrast(ctx: &egui::Context) {
     let palette = crate::highcontrast::parse("");
@@ -145,6 +152,7 @@ fn icon_for(name: &str, is_dir: bool) -> (&'static str, Color32) {
 
 pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     studio.poll_logcat();
+    studio.poll_location_replay();
     studio.poll_sync();
     studio.maintain_android_view();
     shortcuts(ui, studio);
@@ -183,6 +191,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     implement_members_dialog(ui, studio);
     getters_setters_dialog(ui, studio);
     auto_import_dialog(ui, studio);
+    manifest_placeholder_dialog(ui, studio);
     file_history_dialog(ui, studio);
     gradle_jdk_dialog(ui, studio);
     build_analyzer_dialog(ui, studio);
@@ -192,10 +201,12 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     agp_upgrade_dialog(ui, studio);
     add_dependency_dialog(ui, studio);
     lockfile_dialog(ui, studio);
+    cellular_dialog(ui, studio);
     task_output_dialog(ui, studio);
     render_failures_dialog(ui, studio);
     compose_preview_dialog(ui, studio);
     preview_run_dialog(ui, studio);
+    signing_wizard_dialog(ui, studio);
     ui_check_dialog(ui, studio);
     recomposition_dialog(ui, studio);
     native_alloc_dialog(ui, studio);
@@ -241,6 +252,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     dependency_scope_dialog(ui, studio);
     dependencies_dialog(ui, studio);
     apk_analyzer_dialog(ui, studio);
+    dex_inspector_dialog(ui, studio);
     device_manager_dialog(ui, studio);
     wireless_pairing_dialog(ui, studio);
     avd_wizard_dialog(ui, studio);
@@ -1272,6 +1284,21 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             studio.pending = None;
                             studio.request_project(&dir);
+                        }
+                        ui.close();
+                    }
+                    if ui.button("Open Project in Another Window…").clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            let app_data = std::env::var_os("APPDATA")
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| std::env::temp_dir());
+                            let workspace = crate::multiwindow::settings_file(&app_data, &dir);
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = std::process::Command::new(exe)
+                                    .args(crate::multiwindow::spawn_args(&dir))
+                                    .env(crate::multiwindow::WORKSPACE_ENV, workspace)
+                                    .spawn();
+                            }
                         }
                         ui.close();
                     }
@@ -2392,6 +2419,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                             },
                         };
                         ui.label(RichText::new(status).size(11.0).color(color));
+                        if ui
+                            .small_button("Sign")
+                            .on_hover_text("Signed release artifact")
+                            .clicked()
+                        {
+                            studio.open_signing_wizard();
+                        }
 
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
@@ -2403,6 +2437,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                     &mut studio.autoscroll,
                                     RichText::new("Follow").size(10.5),
                                 );
+                                if ui
+                                    .small_button("Placeholders")
+                                    .on_hover_text("Manifest placeholders")
+                                    .clicked()
+                                {
+                                    studio.open_manifest_placeholders();
+                                }
                                 if ui
                                     .small_button("Gradle")
                                     .on_hover_text("Task list")
@@ -2423,6 +2464,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .clicked()
                                 {
                                     studio.open_lockfile_dialog();
+                                }
+                                if ui
+                                    .small_button("Cellular")
+                                    .on_hover_text("Simulate the cellular radio state")
+                                    .clicked()
+                                {
+                                    studio.open_cellular_dialog();
                                 }
                                 if ui.small_button("Clear").clicked() {
                                     if studio.build_tab == BuildTab::Logcat {
@@ -3107,6 +3155,40 @@ fn cpu_profile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     });
             }
+            if !studio.cpu_edges.is_empty() {
+                ui.separator();
+                ui.label(
+                    RichText::new(crate::stackviews::summary(&studio.cpu_edges))
+                        .size(10.0)
+                        .color(MUTED),
+                );
+                egui::CollapsingHeader::new(
+                    RichText::new("Top-down (from entry)").strong().size(11.0),
+                )
+                .default_open(true)
+                .show(ui, |ui| {
+                    for (depth, frame, count) in &studio.cpu_top_down {
+                        ui.label(
+                            RichText::new(format!("{}{frame} {count}", "  ".repeat(*depth)))
+                                .monospace()
+                                .size(10.0),
+                        );
+                    }
+                });
+                egui::CollapsingHeader::new(
+                    RichText::new("Bottom-up (from hottest leaf)").strong().size(11.0),
+                )
+                .default_open(true)
+                .show(ui, |ui| {
+                    for (depth, frame, count) in &studio.cpu_bottom_up {
+                        ui.label(
+                            RichText::new(format!("{}{frame} {count}", "  ".repeat(*depth)))
+                                .monospace()
+                                .size(10.0),
+                        );
+                    }
+                });
+            }
         });
     if !open {
         studio.cpu_profile_open = false;
@@ -3735,8 +3817,110 @@ fn device_files_view(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// RS-302: three-way merge editor with base, left and right panes.
+fn merge_editor_window(ui: &mut egui::Ui, studio: &mut Studio) {
+    if studio.merge_editor.is_none() {
+        return;
+    }
+    let title = studio
+        .merge_editor_path
+        .as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "Merge".to_string());
+    let mut save = false;
+    let mut close = false;
+    {
+        let session = studio.merge_editor.as_mut().expect("checked above");
+        egui::Window::new(format!("Merge Editor - {title}"))
+            .collapsible(false)
+            .resizable(true)
+            .default_width(960.0)
+            .show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(session.summary()).size(10.5).color(MUTED));
+                    if ui.small_button("◀").clicked() {
+                        session.prev_pending();
+                    }
+                    if ui.small_button("▶").clicked() {
+                        session.next_pending();
+                    }
+                });
+                if let Some(index) = session.active() {
+                    if let Some(hunk) = session.hunk(index) {
+                        ui.columns(3, |columns| {
+                            let panes = [
+                                (crate::mergethree::Pane::Base, &hunk.conflict.base),
+                                (crate::mergethree::Pane::Left, &hunk.conflict.left),
+                                (crate::mergethree::Pane::Right, &hunk.conflict.right),
+                            ];
+                            for (column, (pane, lines)) in columns.iter_mut().zip(panes) {
+                                column.label(RichText::new(pane.label()).strong().size(11.0));
+                                egui::ScrollArea::vertical()
+                                    .id_salt(format!("merge-pane-{index}-{}", pane.label()))
+                                    .max_height(200.0)
+                                    .show(column, |ui| {
+                                        for line in lines {
+                                            ui.label(RichText::new(line).monospace().size(10.5));
+                                        }
+                                    });
+                            }
+                        });
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Use Left").clicked() {
+                        session.resolve_active("left");
+                    }
+                    if ui.button("Use Right").clicked() {
+                        session.resolve_active("right");
+                    }
+                    if ui.button("Use Base").clicked() {
+                        session.resolve_active("base");
+                    }
+                    if ui.button("Reset Hunk").clicked() {
+                        if let Some(index) = session.active() {
+                            session.reset(index);
+                        }
+                    }
+                    if ui.button("Resolve All Left").clicked() {
+                        session.resolve_all("left");
+                    }
+                });
+                ui.separator();
+                ui.label(RichText::new("Merged").strong().size(11.0));
+                egui::ScrollArea::vertical()
+                    .id_salt("merge-editor-output")
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(session.merged()).monospace().size(10.5));
+                    });
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(session.all_resolved(), egui::Button::new("Save"))
+                        .clicked()
+                    {
+                        save = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
+            });
+    }
+    if save {
+        match studio.save_merge_editor() {
+            Ok(()) => studio.banner = Some(Banner::Info("Merge saved.".to_string())),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    } else if close {
+        studio.merge_editor = None;
+        studio.merge_editor_path = None;
+    }
+}
+
 /// VCS panel: changed files from `git status`, click to open.
 fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    stage_lines_window(ui, studio);
     ui.horizontal(|ui| {
         if ui
             .small_button("Fetch…")
@@ -3769,6 +3953,14 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         {
             studio.open_file_history();
         }
+        // RS-303: reorder, squash or reword commits above the upstream.
+        if ui
+            .small_button("Rebase…")
+            .on_hover_text("Reorder, squash or reword commits above the upstream")
+            .clicked()
+        {
+            studio.open_rebase();
+        }
         ui.label(
             RichText::new(crate::pluralize::plural_auto(
                 studio.git_files.len(),
@@ -3782,6 +3974,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
     if let Some(error) = studio.git_error.clone() {
         ui.label(RichText::new(error).size(11.0).color(ERROR));
     }
+    merge_editor_window(ui, studio);
     if studio.commit_open {
         egui::Window::new("Commit Changes")
             .collapsible(false)
@@ -3837,6 +4030,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let files = studio.git_files.clone();
     let project = studio.project.clone();
     let mut open = None;
+    let mut merge_request: Option<String> = None;
     let mut diff_request: Option<String> = None;
     let mut untracked_diff: Option<String> = None;
     let mut copy_hash: Option<String> = None;
@@ -3874,6 +4068,12 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                             diff_request = Some(file.path.clone());
                         }
                     }
+                    // RS-302: a conflicted path has base/left/right stages.
+                    if file.status == crate::gitparse::GitStatus::Conflict
+                        && ui.small_button("Merge").clicked()
+                    {
+                        merge_request = Some(file.path.clone());
+                    }
                     // RS-319: ignore an untracked path from the panel.
                     if file.status == crate::gitparse::GitStatus::Untracked
                         && ui.small_button("Ignore").clicked()
@@ -3885,9 +4085,19 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     if !owners.is_empty() {
                         ui.label(RichText::new(owners.join(", ")).size(9.5).color(MUTED));
                     }
+                    if ui
+                        .small_button("Stage…")
+                        .on_hover_text("Choose lines of this file to stage")
+                        .clicked()
+                    {
+                        studio.open_stage(&file.path);
+                    }
                 });
             }
         });
+    if let Some(path) = merge_request {
+        studio.open_merge_editor(&path);
+    }
     if !studio.git_branches.is_empty() {
         ui.separator();
         ui.horizontal(|ui| {
@@ -4220,6 +4430,139 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if let Some(hash) = copy_hash {
         ui.ctx().copy_text(hash);
+    }
+    rebase_window(ui, studio);
+}
+
+/// RS-303: edit and run an interactive rebase plan.
+fn rebase_window(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.rebase_open {
+        return;
+    }
+    let mut close = false;
+    let mut start = false;
+    let mut recover: Option<&'static str> = None;
+    egui::Window::new("Interactive Rebase")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(720.0)
+        .show(ui.ctx(), |ui| {
+            let output = studio.rebase_output.clone();
+            let Some(plan) = studio.rebase_plan.as_mut() else {
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(plan.summary()).size(10.5).color(MUTED));
+                if ui.small_button("▲").on_hover_text("Move up").clicked() {
+                    plan.move_up();
+                }
+                if ui.small_button("▼").on_hover_text("Move down").clicked() {
+                    plan.move_down();
+                }
+                if ui.small_button("Cycle op").clicked() {
+                    if let Some(index) = plan.active() {
+                        plan.cycle_op(index);
+                    }
+                }
+            });
+            let mut select = None;
+            for (index, step) in plan.steps().iter().enumerate() {
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(plan.active() == Some(index), format!("{:>2}", index + 1))
+                        .clicked()
+                    {
+                        select = Some(index);
+                    }
+                    ui.label(RichText::new(step.commit.clone()).monospace().size(10.5));
+                    ui.label(RichText::new(step.op.word()).size(10.5).color(MUTED));
+                    ui.label(
+                        RichText::new(step.message.lines().next().unwrap_or(""))
+                            .size(10.5)
+                            .color(TEXT),
+                    );
+                });
+            }
+            if let Some(index) = select {
+                plan.select(index);
+            }
+            if let Some(index) = plan.active() {
+                let (commit, op, mut message) = {
+                    let step = &plan.steps()[index];
+                    (step.commit.clone(), step.op, step.message.clone())
+                };
+                if matches!(
+                    op,
+                    crate::interactiverebase::Op::Reword | crate::interactiverebase::Op::Squash
+                ) {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("Message for {commit}"))
+                            .size(10.5)
+                            .color(MUTED),
+                    );
+                    if ui
+                        .add(
+                            egui::TextEdit::multiline(&mut message)
+                                .desired_rows(2)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .changed()
+                    {
+                        plan.set_message(index, &message);
+                    }
+                }
+            }
+            let problems = plan.problems();
+            for problem in &problems {
+                ui.label(RichText::new(problem).size(10.0).color(WARNING));
+            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(problems.is_empty() && !plan.steps().is_empty(), egui::Button::new("Start Rebase"))
+                    .clicked()
+                {
+                    start = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+            if !output.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("rebase-output")
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(&output).monospace().size(10.0));
+                    });
+                ui.horizontal(|ui| {
+                    if ui.button("Continue").clicked() {
+                        recover = Some("continue");
+                    }
+                    if ui.button("Skip").clicked() {
+                        recover = Some("skip");
+                    }
+                    if ui.button("Abort").clicked() {
+                        recover = Some("abort");
+                    }
+                });
+            }
+        });
+    if start {
+        if let Err(message) = studio.run_rebase() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if let Some(action) = recover {
+        if let Err(message) = studio.rebase_recover(action) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if close {
+        studio.rebase_open = false;
+        studio.rebase_plan = None;
+        studio.rebase_output.clear();
     }
 }
 
@@ -7076,6 +7419,107 @@ fn gradle_jdk_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 /// Built Artifact: the APKs for the active variant, with Reveal.
+/// Signed release artifact: plan, commands and signature verification.
+fn signing_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.signing_open {
+        return;
+    }
+    let mut plan = false;
+    let mut verify = false;
+    let mut run = false;
+    let mut close = false;
+    egui::Window::new("Signed Release Artifact")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(
+                    "Signing configuration (storeFile=..., storePassword=..., keyAlias=..., keyPassword=...)",
+                )
+                .size(11.0)
+                .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.signing_config_text)
+                    .code_editor()
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Module").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.signing_module)
+                        .hint_text("app")
+                        .desired_width(120.0),
+                );
+            });
+            if let Some(steps) = &studio.signing_plan {
+                for (label, command) in [
+                    ("Block", &steps.block),
+                    ("Build", &steps.build),
+                    ("Output", &steps.output),
+                    ("Verify", &steps.verify),
+                    ("Keystore", &steps.keystore),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(label).size(10.5).color(MUTED));
+                        ui.label(RichText::new(command).monospace().size(10.0));
+                        if ui.small_button("Copy").clicked() {
+                            ui.ctx().copy_text(command.clone());
+                        }
+                    });
+                }
+            }
+            if !studio.signing_message.is_empty() {
+                ui.label(RichText::new(&studio.signing_message).size(11.0));
+            }
+            ui.label(
+                RichText::new("apksigner verify output")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.signing_verify_output)
+                    .code_editor()
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Plan").clicked() {
+                    plan = true;
+                }
+                if ui.button("Verify signature").clicked() {
+                    verify = true;
+                }
+                if ui
+                    .add_enabled(studio.signing_plan.is_some(), egui::Button::new("Run build"))
+                    .clicked()
+                {
+                    run = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if plan {
+        studio.plan_signing();
+    }
+    if verify {
+        studio.verify_signing_output();
+    }
+    if run {
+        if let Err(error) = studio.run_signing_build() {
+            studio.signing_message = error;
+        }
+    }
+    if close {
+        studio.signing_open = false;
+    }
+}
+
 fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.artifact_open {
         return;
@@ -8435,6 +8879,92 @@ fn compose_animations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
 /// Live Edit: the patches an editor change would push to a running app, with
 /// unsupported edits called out before anything is sent.
+/// Manifest placeholders: change one value per flavor and expand the manifest.
+fn manifest_placeholder_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.manifestplace_open {
+        return;
+    }
+    let mut apply = false;
+    let mut close = false;
+    egui::Window::new("Manifest Placeholders")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("build.gradle(.kts)").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.manifestplace_gradle)
+                    .code_editor()
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label(
+                RichText::new("AndroidManifest.xml (merged)")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.manifestplace_manifest)
+                    .code_editor()
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Flavor").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.manifestplace_flavor)
+                        .hint_text("free (empty = global)")
+                        .desired_width(140.0),
+                );
+                ui.label(RichText::new("Key").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.manifestplace_key).desired_width(120.0),
+                );
+                ui.label(RichText::new("Value").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.manifestplace_value)
+                        .desired_width(160.0),
+                );
+            });
+            if !studio.manifestplace_message.is_empty() {
+                ui.label(RichText::new(&studio.manifestplace_message).size(11.0));
+            }
+            if !studio.manifestplace_expanded.is_empty() {
+                ui.label(RichText::new("Expanded manifest").size(11.0).color(MUTED));
+                ui.label(
+                    RichText::new(&studio.manifestplace_expanded)
+                        .monospace()
+                        .size(10.0),
+                );
+            }
+            if !studio.manifestplace_unresolved.is_empty() {
+                ui.label(
+                    RichText::new(format!(
+                        "Unresolved: {}",
+                        studio.manifestplace_unresolved.join(", ")
+                    ))
+                    .size(10.5)
+                    .color(ERROR),
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Apply and expand").clicked() {
+                    apply = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if apply {
+        studio.update_manifest_placeholders();
+    }
+    if close {
+        studio.manifestplace_open = false;
+    }
+}
+
 fn live_edit_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.live_edit_open {
         return;
@@ -8732,6 +9262,96 @@ fn render_failures_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 /// Task Output: the failed task's log, isolated from the rest of the build.
+/// Cellular radio: change the voice state and show the callback it fires.
+fn cellular_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.cellular_open {
+        return;
+    }
+    let mut preview = false;
+    let mut send = false;
+    let mut close = false;
+    egui::Window::new("Cellular Radio")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(600.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Serial").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.cellular_serial)
+                        .desired_width(150.0),
+                );
+                ui.label(RichText::new("Voice state").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.cellular_voice)
+                        .desired_width(140.0)
+                        .hint_text("in-service"),
+                );
+            });
+            ui.label(
+                RichText::new("Paste the fixture's dumpsys service-state line (optional)")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.cellular_dump_text)
+                    .code_editor()
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY),
+            );
+            if let Some(error) = &studio.cellular_error {
+                ui.label(RichText::new(error.as_str()).size(11.0).color(ERROR));
+            }
+            if let Some(change) = &studio.cellular_change {
+                ui.separator();
+                ui.label(
+                    RichText::new(format!(
+                        "{} -> {}",
+                        crate::cellular::summary(&change.before),
+                        crate::cellular::summary(&change.after)
+                    ))
+                    .size(11.0),
+                );
+                ui.label(
+                    RichText::new(&change.callback)
+                        .monospace()
+                        .size(10.5)
+                        .color(RUN_GREEN),
+                );
+                if change.changed.is_empty() {
+                    ui.label(
+                        RichText::new("The state did not change.")
+                            .size(10.5)
+                            .color(WARNING),
+                    );
+                }
+                ui.label(RichText::new(&change.command).monospace().size(10.0));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Preview").clicked() {
+                    preview = true;
+                }
+                if ui.button("Send").clicked() {
+                    send = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if preview {
+        studio.preview_cellular();
+    }
+    if send {
+        if let Err(message) = studio.send_cellular_change() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if close {
+        studio.cellular_open = false;
+    }
+}
 fn task_output_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.task_output_open {
         return;
@@ -10996,6 +11616,18 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new("Trim trailing whitespace on save").size(11.5),
                 );
             }
+            if matches("Interface animations") {
+                let mut animations = studio.motion.animations;
+                if ui
+                    .checkbox(
+                        &mut animations,
+                        RichText::new("Interface animations").size(11.5),
+                    )
+                    .changed()
+                {
+                    studio.set_interface_animations(animations);
+                }
+            }
             if matches("Ensure final newline") {
                 ui.checkbox(
                     &mut studio.save_actions.ensure_final_newline,
@@ -11628,6 +12260,68 @@ fn apk_size_columns(entries: &[crate::apkentries::ApkEntry]) -> Vec<crate::sizec
         .collect()
 }
 
+/// DEX inspection: classes, methods and references from dexdump text.
+fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.dex_open {
+        return;
+    }
+    let mut parse_dump = false;
+    let mut close = false;
+    egui::Window::new("DEX Inspector")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("dexdump -d output").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.dex_dump)
+                    .code_editor()
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label(
+                RichText::new("ProGuard/R8 mapping (optional)")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.dex_mapping)
+                    .code_editor()
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Class filter").size(11.0).color(MUTED));
+                ui.add(egui::TextEdit::singleline(&mut studio.dex_query).desired_width(220.0));
+            });
+            if !studio.dex_message.is_empty() {
+                ui.label(RichText::new(&studio.dex_message).size(11.0));
+            }
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .show(ui, |ui| {
+                    for line in studio.dex_matches() {
+                        ui.label(RichText::new(line).monospace().size(10.0));
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui.button("Parse dump").clicked() {
+                    parse_dump = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if parse_dump {
+        studio.parse_dex_dump();
+    }
+    if close {
+        studio.dex_open = false;
+    }
+}
+
 /// APK Analyzer: entry sizes from the ZIP central directory, largest first.
 fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.apk_analyzer_open {
@@ -11724,6 +12418,13 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     studio.stop_share();
                 }
             });
+            if ui
+                .button("Inspect DEX")
+                .on_hover_text("Classes, methods and references")
+                .clicked()
+            {
+                studio.open_dex_inspector();
+            }
             if let Some(share) = studio.share_info.clone() {
                 ui.label(
                     RichText::new(format!(
@@ -13874,6 +14575,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         let available = studio.resource_choice_names();
         let mut apply: Option<(&'static str, String)> = None;
         let mut margin_apply: Option<(String, String)> = None;
+        let mut generate_id = false;
         for property in properties {
             let buffer = match property.name {
                 "android:text" => &mut studio.layout_attr_text,
@@ -13895,6 +14597,9 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui.small_button("Apply").clicked() || enter {
                     apply = Some((property.name, buffer.clone()));
+                }
+                if property.name == "android:id" && ui.small_button("Generate").clicked() {
+                    generate_id = true;
                 }
             });
             let choices = typed
@@ -13967,6 +14672,12 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         if let Some((name, value)) = apply {
             if let Err(message) = studio.apply_layout_attribute(name, &value) {
                 studio.banner = Some(Banner::Error(message));
+            }
+        }
+        if generate_id {
+            match studio.assign_layout_id() {
+                Ok(id) => studio.banner = Some(Banner::Info(format!("Assigned id {id}."))),
+                Err(message) => studio.banner = Some(Banner::Error(message)),
             }
         }
     }
@@ -15620,6 +16331,96 @@ fn close_others_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// RS-306: stage individual lines of one changed file.
+fn stage_lines_window(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.stage_open {
+        return;
+    }
+    let path = studio.stage_path.clone().unwrap_or_default();
+    let mut close = false;
+    let mut apply = false;
+    let mut toggled: Option<(usize, usize)> = None;
+    let mut select_all: Option<usize> = None;
+    egui::Window::new(format!("Stage Lines - {path}"))
+        .collapsible(false)
+        .resizable(true)
+        .default_width(760.0)
+        .show(ui.ctx(), |ui| {
+            let Some(session) = studio.stage_session.as_ref() else {
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(session.summary()).size(10.5).color(MUTED));
+            });
+            if let Some(error) = &studio.stage_error {
+                ui.label(RichText::new(error).size(10.0).color(ERROR));
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("stage-lines")
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for (hunk_index, hunk) in session.hunks().iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&hunk.header).monospace().size(10.5).color(ACCENT),
+                            );
+                            if ui.small_button("All").clicked() {
+                                select_all = Some(hunk_index);
+                            }
+                        });
+                        for (line_index, line) in hunk.lines.iter().enumerate() {
+                            let mut selected = session.is_selected(hunk_index, line_index);
+                            let changed = !line.starts_with(' ');
+                            let color = match line.chars().next() {
+                                Some('+') => RUN_GREEN,
+                                Some('-') => ERROR,
+                                _ => MUTED,
+                            };
+                            ui.horizontal(|ui| {
+                                if ui.add_enabled(changed, egui::Checkbox::without_text(&mut selected)).changed() {
+                                    toggled = Some((hunk_index, line_index));
+                                }
+                                ui.label(RichText::new(line).monospace().size(10.0).color(color));
+                            });
+                        }
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!session.is_empty(), egui::Button::new("Stage Selected"))
+                    .clicked()
+                {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if let Some((hunk, line)) = toggled {
+        if let Err(message) = studio.stage_toggle(hunk, line) {
+            studio.stage_error = Some(message);
+        }
+    }
+    if let Some(hunk) = select_all {
+        if let Some(session) = studio.stage_session.as_mut() {
+            session.select_all(hunk);
+        }
+    }
+    if apply {
+        match studio.run_stage() {
+            Ok(()) => close = true,
+            Err(message) => studio.stage_error = Some(message),
+        }
+    }
+    if close {
+        studio.stage_open = false;
+        studio.stage_session = None;
+        studio.stage_path = None;
+        studio.stage_error = None;
+    }
+}
+
 fn save_conflict_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let Some(conflict) = studio.save_conflict.clone() else {
         return;
@@ -16609,6 +17410,10 @@ impl eframe::App for StudioApp {
         if self.studio.theme_dirty {
             apply_theme_mode(ui.ctx(), self.studio.editor_light_theme);
             self.studio.theme_dirty = false;
+        }
+        if self.studio.motion_dirty {
+            apply_motion(ui.ctx(), &self.studio.motion);
+            self.studio.motion_dirty = false;
         }
         if self.studio.is_running() || self.studio.sync.is_running() {
             ui.ctx().request_repaint_after(Duration::from_millis(120));

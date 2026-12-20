@@ -889,7 +889,7 @@ impl Document {
 /// built-in configurations: an unsynced project has none rather than a fixture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunConfig {
-    /// What the toolbar shows, e.g. `mobile · demoDebug`.
+    /// What the toolbar shows, e.g. `mobile Â· demoDebug`.
     pub label: String,
     /// The exact assemble task, e.g. `:mobile:assembleDemoDebug`.
     pub task: String,
@@ -1878,6 +1878,25 @@ fn write_settings(value: &serde_json::Value) {
     let _ = fs::write(path, value.to_string());
 }
 
+/// Interface motion setting saved with the workspace settings (RS-772).
+fn load_motion() -> crate::reducemotion::Motion {
+    crate::reducemotion::parse(
+        settings_json()
+            .get("motion")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default(),
+    )
+}
+
+fn save_motion(motion: &crate::reducemotion::Motion) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    value["motion"] = serde_json::json!(crate::reducemotion::setting(motion));
+    write_settings(&value);
+}
+
 /// User file-type associations (extension -> editor), persisted with the
 /// workspace settings (RS-765).
 fn load_file_associations() -> Vec<(String, String)> {
@@ -2416,6 +2435,13 @@ pub struct Studio {
     pub autoscroll: bool,
     /// Build tool window tab.
     pub build_tab: BuildTab,
+    /// Signed release artifact wizard.
+    pub signing_open: bool,
+    pub signing_config_text: String,
+    pub signing_module: String,
+    pub signing_verify_output: String,
+    pub signing_plan: Option<crate::signingwizard::Plan>,
+    pub signing_message: String,
     /// Devices reported by ADB for the device selector and Logcat.
     pub devices: Vec<crate::adb::Device>,
     pub devices_loaded: bool,
@@ -2700,6 +2726,16 @@ pub struct Studio {
     pub composite_builds_open: bool,
     /// AGP Upgrade Assistant window.
     pub agp_upgrade_open: bool,
+    /// Manifest placeholder dialog.
+    pub manifestplace_open: bool,
+    pub manifestplace_gradle: String,
+    pub manifestplace_manifest: String,
+    pub manifestplace_flavor: String,
+    pub manifestplace_key: String,
+    pub manifestplace_value: String,
+    pub manifestplace_expanded: String,
+    pub manifestplace_unresolved: Vec<String>,
+    pub manifestplace_message: String,
     pub agp_current: Option<(String, usize, crate::agpupgrade::AgpVersion)>,
     pub agp_plan: Vec<crate::agpupgrade::Edit>,
     /// Per-plan-row checkbox state; defaults to every edit selected.
@@ -2717,6 +2753,13 @@ pub struct Studio {
     pub lockfile_version: String,
     pub lockfile_plan: Option<crate::lockfile::UpgradePlan>,
     pub lockfile_error: Option<String>,
+    /// Cellular radio simulation dialog (RS-565).
+    pub cellular_open: bool,
+    pub cellular_dump_text: String,
+    pub cellular_serial: String,
+    pub cellular_voice: String,
+    pub cellular_change: Option<crate::cellular::VoiceChange>,
+    pub cellular_error: Option<String>,
     /// Task Output window: the failed task's log, isolated.
     pub task_output_open: bool,
     /// Render failures collected from the last run log.
@@ -2799,6 +2842,12 @@ pub struct Studio {
     pub cpu_sample_rows: Vec<(String, u32)>,
     /// Indented flame tree with inclusive sample counts.
     pub cpu_flame: Vec<String>,
+    /// Aggregated call edges of the last CPU attribution (RS-250).
+    pub cpu_edges: Vec<crate::stackviews::Edge>,
+    /// Top-down rows from the entry frame and bottom-up rows from the
+    /// hottest leaf, as `(depth, frame, inclusive count)`.
+    pub cpu_top_down: Vec<(usize, String, u32)>,
+    pub cpu_bottom_up: Vec<(usize, String, u32)>,
     /// ART method-trace capture (RS-243).
     pub method_trace_open: bool,
     pub method_trace_title: String,
@@ -2826,8 +2875,14 @@ pub struct Studio {
     pub snapshot_result: Option<crate::emulatorsnapshot::SnapshotResult>,
     pub location_route_text: String,
     pub location_route_points: Vec<crate::locationroute::GeoPoint>,
-    /// Paced replay of the loaded route, once it is started.
+    /// Running GPX/KML replay, advanced one throttled step per frame.
     pub location_replay: Option<crate::locationroute::Replay>,
+    /// Earliest time the next replay step may run.
+    pub location_replay_at: Option<std::time::Instant>,
+    /// Replay start, for the schedule's elapsed time.
+    pub location_replay_started: Option<std::time::Instant>,
+    /// Last step result shown by the panel.
+    pub location_replay_step: Option<crate::locationroute::Step>,
     pub posture_name: String,
     pub image_listing: String,
     pub system_images: Vec<crate::imagefilter::SystemImage>,
@@ -3058,6 +3113,10 @@ pub struct Studio {
     pub markdown_preview_open: bool,
     /// Editor settings (Settings dialog) and the clipboard ring.
     pub editor_settings: crate::editorsettings::EditorSettings,
+    /// Interface motion (Settings dialog), applied to egui transitions.
+    pub motion: crate::reducemotion::Motion,
+    /// Set when `motion` changed and the GUI must apply it.
+    pub motion_dirty: bool,
     /// User file-type associations, extension -> editor (RS-765).
     pub file_associations: Vec<(String, String)>,
     /// Editable keymap shown in the Settings dialog.
@@ -3089,6 +3148,9 @@ pub struct Studio {
     /// VCS panel.
     pub git_files: Vec<crate::gitparse::GitFile>,
     pub git_error: Option<String>,
+    /// Three-way merge editor (RS-302): open session and its project-relative file.
+    pub merge_editor: Option<crate::mergethree::Session>,
+    pub merge_editor_path: Option<PathBuf>,
     /// Commit review dialog (RS-301): open flag, message and selected changes.
     pub commit_open: bool,
     pub commit_message: String,
@@ -3099,11 +3161,21 @@ pub struct Studio {
     pub git_commits: Vec<crate::gitlog::Commit>,
     branch_rx: Option<Receiver<Result<Vec<crate::branchlist::Branch>, String>>>,
     log_rx: Option<Receiver<Result<Vec<crate::gitlog::Commit>, String>>>,
+    /// Interactive rebase editor (RS-303).
+    pub rebase_open: bool,
+    pub rebase_base: String,
+    pub rebase_plan: Option<crate::interactiverebase::Plan>,
+    pub rebase_output: String,
     /// Per-file revision history (RS-316).
     pub file_history_open: bool,
     pub file_history_title: String,
     pub file_history_commits: Vec<crate::gitlog::Commit>,
     file_history_rx: Option<Receiver<Result<Vec<crate::gitlog::Commit>, String>>>,
+    /// Line-level staging of one changed file (RS-306).
+    pub stage_open: bool,
+    pub stage_path: Option<String>,
+    pub stage_session: Option<crate::hunkstage::Session>,
+    pub stage_error: Option<String>,
     /// Editor macro (RS-423): recording flag, captured actions and the
     /// text/caret snapshot the next capture is diffed against.
     pub macro_recording: bool,
@@ -3115,6 +3187,13 @@ pub struct Studio {
     pub apk_path: Option<PathBuf>,
     pub apk_entries: Vec<crate::apkentries::ApkEntry>,
     pub apk_analyzer_open: bool,
+    /// DEX code inspection dialog.
+    pub dex_open: bool,
+    pub dex_dump: String,
+    pub dex_mapping: String,
+    pub dex_query: String,
+    pub dex_classes: Vec<crate::dexinspect::DexClass>,
+    pub dex_message: String,
     /// Test Results panel, loaded from JUnit XML reports.
     pub test_suites: Vec<crate::testreport::TestSuite>,
     pub test_results_error: Option<String>,
@@ -3266,6 +3345,12 @@ impl Studio {
             show_structure: false,
             autoscroll: true,
             build_tab: BuildTab::Build,
+            signing_open: false,
+            signing_config_text: String::new(),
+            signing_module: String::new(),
+            signing_verify_output: String::new(),
+            signing_plan: None,
+            signing_message: String::new(),
             devices: Vec::new(),
             devices_loaded: false,
             density_open: false,
@@ -3465,6 +3550,15 @@ impl Studio {
             source_roots: Vec::new(),
             composite_builds_open: false,
             agp_upgrade_open: false,
+            manifestplace_open: false,
+            manifestplace_gradle: String::new(),
+            manifestplace_manifest: String::new(),
+            manifestplace_flavor: String::new(),
+            manifestplace_key: String::new(),
+            manifestplace_value: String::new(),
+            manifestplace_expanded: String::new(),
+            manifestplace_unresolved: Vec::new(),
+            manifestplace_message: String::new(),
             agp_current: None,
             agp_plan: Vec::new(),
             agp_upgrade_selected: Vec::new(),
@@ -3479,6 +3573,12 @@ impl Studio {
             lockfile_version: String::new(),
             lockfile_plan: None,
             lockfile_error: None,
+            cellular_open: false,
+            cellular_dump_text: String::new(),
+            cellular_serial: String::new(),
+            cellular_voice: "in-service".to_string(),
+            cellular_change: None,
+            cellular_error: None,
             task_output_open: false,
             render_failures_open: false,
             render_failures: Vec::new(),
@@ -3530,6 +3630,9 @@ impl Studio {
             cpu_sample_text: String::new(),
             cpu_sample_rows: Vec::new(),
             cpu_flame: Vec::new(),
+            cpu_edges: Vec::new(),
+            cpu_top_down: Vec::new(),
+            cpu_bottom_up: Vec::new(),
             method_trace_open: false,
             method_trace_title: String::new(),
             method_trace_hottest: Vec::new(),
@@ -3551,6 +3654,9 @@ impl Studio {
             location_route_text: String::new(),
             location_route_points: Vec::new(),
             location_replay: None,
+            location_replay_at: None,
+            location_replay_started: None,
+            location_replay_step: None,
             posture_name: "Closed".to_string(),
             image_listing: String::new(),
             system_images: Vec::new(),
@@ -3714,6 +3820,8 @@ impl Studio {
             project_poll_at: None,
             markdown_preview_open: false,
             editor_settings: load_editor_settings(),
+            motion: load_motion(),
+            motion_dirty: true,
             file_associations: load_file_associations(),
             keymap: crate::keymap::default_keymap(),
             keymap_edit_action: String::new(),
@@ -3743,6 +3851,8 @@ impl Studio {
             gradle_run_pid: None,
             git_files: Vec::new(),
             git_error: None,
+            merge_editor: None,
+            merge_editor_path: None,
             git_rx: None,
             git_branches: Vec::new(),
             git_commits: Vec::new(),
@@ -3751,10 +3861,18 @@ impl Studio {
             commit_changes: Vec::new(),
             branch_rx: None,
             log_rx: None,
+            rebase_open: false,
+            rebase_base: String::new(),
+            rebase_plan: None,
+            rebase_output: String::new(),
             file_history_open: false,
             file_history_title: String::new(),
             file_history_commits: Vec::new(),
             file_history_rx: None,
+            stage_open: false,
+            stage_path: None,
+            stage_session: None,
+            stage_error: None,
             macro_recording: false,
             macro_actions: Vec::new(),
             macro_snapshot: None,
@@ -3762,6 +3880,12 @@ impl Studio {
             apk_path: None,
             apk_entries: Vec::new(),
             apk_analyzer_open: false,
+            dex_open: false,
+            dex_dump: String::new(),
+            dex_mapping: String::new(),
+            dex_query: String::new(),
+            dex_classes: Vec::new(),
+            dex_message: String::new(),
             test_suites: Vec::new(),
             test_results_error: None,
             test_build_started: 0,
@@ -4158,7 +4282,7 @@ impl Studio {
             SyncState::Ready { model, .. } => {
                 let agp = model.agp.clone().unwrap_or_else(|| "AGP ?".into());
                 Some(format!(
-                    "Gradle {} · AGP {} · {} app variant(s), {} library module(s)",
+                    "Gradle {} Â· AGP {} Â· {} app variant(s), {} library module(s)",
                     model.gradle,
                     agp,
                     model.variants.len(),
@@ -4234,6 +4358,49 @@ impl Studio {
     }
 
     /// The variant behind the selected run configuration.
+    /// Open the signed release artifact wizard.
+    pub fn open_signing_wizard(&mut self) {
+        self.signing_open = true;
+        self.signing_plan = None;
+        self.signing_message.clear();
+    }
+
+    /// Validate the selected signing configuration and build the plan.
+    pub fn plan_signing(&mut self) {
+        let config = crate::signingwizard::parse(&self.signing_config_text);
+        match crate::signingwizard::plan(&config, &self.signing_module, false) {
+            Ok(plan) => {
+                self.signing_message = format!("Ready: {}", plan.build);
+                self.signing_plan = Some(plan);
+            }
+            Err(error) => {
+                self.signing_plan = None;
+                self.signing_message = error;
+            }
+        }
+    }
+
+    /// Verify the pasted apksigner output.
+    pub fn verify_signing_output(&mut self) {
+        match crate::signingwizard::verify_apk(&self.signing_verify_output) {
+            Ok(()) => self.signing_message = "Signature verified (v2/v3).".to_string(),
+            Err(error) => self.signing_message = error,
+        }
+    }
+
+    /// Run the planned Gradle task through the existing runner.
+    pub fn run_signing_build(&mut self) -> Result<(), String> {
+        let Some(plan) = self.signing_plan.as_ref() else {
+            return Err("Plan the signing configuration first.".to_string());
+        };
+        let task = plan
+            .build
+            .rsplit_once(' ')
+            .map(|(_, task)| task.to_string())
+            .unwrap_or_else(|| plan.build.clone());
+        self.run_gradle_task(&task)
+    }
+
     pub fn active_variant(&self) -> Option<&crate::sync::Variant> {
         let SyncState::Ready { model, .. } = &self.sync else {
             return None;
@@ -5294,9 +5461,9 @@ impl Studio {
             .into_iter()
             .map(|ranked| {
                 let member = ranked.member;
-                let mut detail = format!("{} · {}", member.owner, member.kind);
+                let mut detail = format!("{} Â· {}", member.owner, member.kind);
                 if ranked.ambiguous {
-                    detail.push_str(" · receiver unresolved");
+                    detail.push_str(" Â· receiver unresolved");
                 }
                 crate::lsp::CompletionItem {
                     label: member.name.clone(),
@@ -9063,7 +9230,7 @@ impl Studio {
             self.open_at_line(&PathBuf::from(item.path), item.line);
         } else {
             self.banner = Some(Banner::Info(format!(
-                "{} · {}",
+                "{} Â· {}",
                 item.group.label(),
                 item.name
             )));
@@ -10098,6 +10265,52 @@ impl Studio {
         self.run_gradle_task_args("dependencies", &["--update-locks", module.as_str()])
     }
 
+    /// Open the cellular radio simulation dialog for the selected device.
+    pub fn open_cellular_dialog(&mut self) {
+        self.cellular_open = true;
+        self.cellular_change = None;
+        self.cellular_error = None;
+        self.cellular_serial = self.selected_device.clone().unwrap_or_default();
+    }
+
+    /// Prepare the voice-state change and the callback it will fire.
+    pub fn preview_cellular(&mut self) {
+        self.cellular_error = None;
+        if self.cellular_serial.trim().is_empty() {
+            self.cellular_change = None;
+            self.cellular_error = Some("Select a device first.".to_string());
+            return;
+        }
+        let before = crate::cellular::parse(&self.cellular_dump_text);
+        match crate::cellular::voice_change(
+            &before,
+            &self.cellular_voice,
+            self.cellular_serial.trim(),
+        ) {
+            Ok(change) => self.cellular_change = Some(change),
+            Err(message) => {
+                self.cellular_change = None;
+                self.cellular_error = Some(message);
+            }
+        }
+    }
+
+    /// Send the previewed voice-state change to the emulator.
+    pub fn send_cellular_change(&mut self) -> Result<(), String> {
+        if self.cellular_change.is_none() {
+            self.preview_cellular();
+        }
+        let Some(change) = &self.cellular_change else {
+            return Err(self
+                .cellular_error
+                .clone()
+                .unwrap_or_else(|| "Preview the change first.".to_string()));
+        };
+        let command = change.command.clone();
+        let output = self.run_adb_command(&command)?;
+        self.banner = Some(Banner::Info(output.trim().to_string()));
+        Ok(())
+    }
     /// Dependency listing for `module`, running the Gradle sync if needed.
     ///
     /// A listing already loaded by the Dependencies window is reused; without
@@ -11843,6 +12056,24 @@ impl Studio {
         let samples = crate::cpusample::parse(&self.cpu_sample_text);
         self.cpu_sample_rows = crate::cpusample::top(&samples, 50);
         self.cpu_flame = crate::cpusample::flame_lines(&samples);
+        // The same samples as a call graph for the top-down/bottom-up views.
+        let pairs: Vec<(Vec<String>, u32)> = samples
+            .iter()
+            .map(|sample| (sample.stack.clone(), sample.count))
+            .collect();
+        self.cpu_edges = crate::stackviews::from_samples(&pairs);
+        let root = samples
+            .first()
+            .and_then(|sample| sample.stack.first())
+            .cloned()
+            .unwrap_or_default();
+        let leaf = self
+            .cpu_sample_rows
+            .first()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_default();
+        self.cpu_top_down = crate::stackviews::top_down(&self.cpu_edges, &root);
+        self.cpu_bottom_up = crate::stackviews::bottom_up(&self.cpu_edges, &leaf);
     }
 
     /// Open the Method Trace dialog (RS-243).
@@ -11868,7 +12099,7 @@ impl Studio {
             Ok(trace) => {
                 self.method_trace_hottest = crate::methodtrace::hottest(&trace, 50);
                 self.method_trace_summary = format!(
-                    "v{} · {} · {} ms · {} method(s), {} event(s)",
+                    "v{} Â· {} Â· {} ms Â· {} method(s), {} event(s)",
                     trace.version,
                     trace.clock,
                     trace.duration_us / 1000,
@@ -11907,7 +12138,7 @@ impl Studio {
         match crate::hprof::parse(&bytes) {
             Ok(summary) => {
                 self.heap_dump_summary = format!(
-                    "{}-byte ids · {} instance(s) · {} shallow · {} class(es)",
+                    "{}-byte ids Â· {} instance(s) Â· {} shallow Â· {} class(es)",
                     summary.id_size,
                     summary.total_instances,
                     crate::byteunit::human(summary.total_shallow_bytes),
@@ -12225,7 +12456,7 @@ impl Studio {
     /// Fixes are scheduled by great-circle distance at `speed_mps` and never
     /// sent closer than 250 ms apart; the guest must report within 50 m of a
     /// fix before the next one is sent.
-    pub fn start_location_replay(&mut self, speed_mps: f64) -> Result<(), String> {
+    pub fn start_location_replay_with_speed(&mut self, speed_mps: f64) -> Result<(), String> {
         let serial = self
             .selected_device
             .clone()
@@ -12263,6 +12494,78 @@ impl Studio {
         let step = crate::locationroute::step(&mut replay, elapsed_ms, &mut run, &mut observe);
         self.location_replay = Some(replay);
         step
+    }
+
+    /// Start replaying the parsed route on the selected emulator.
+    ///
+    /// Refuses a non-emulator, a missing selection or an empty route before
+    /// anything runs. Pacing and confirmation happen in
+    /// [`Self::poll_location_replay`], so this only creates the state.
+    pub fn start_location_replay(&mut self) -> Result<(), String> {
+        if self.location_replay.is_some() {
+            return Err("A location replay is already running.".to_string());
+        }
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        let is_emulator = serial.starts_with("emulator-")
+            || self.device_infos.iter().any(|info| {
+                info.serial == serial && info.kind == crate::devices::DeviceKind::Emulator
+            });
+        if !is_emulator {
+            return Err(format!("{serial} is not an emulator."));
+        }
+        if self.location_route_points.is_empty() {
+            return Err("Load a route first.".to_string());
+        }
+        self.start_location_replay_with_speed(100.0)?;
+        let now = std::time::Instant::now();
+        self.location_replay_started = Some(now);
+        self.location_replay_at = Some(now);
+        self.location_replay_step = None;
+        Ok(())
+    }
+
+    /// Stop the running replay, keeping the parsed route.
+    pub fn stop_location_replay(&mut self) {
+        self.location_replay = None;
+        self.location_replay_at = None;
+        self.location_replay_started = None;
+    }
+
+    /// Advance the location replay by at most one step.
+    ///
+    /// Called every frame; the `location_replay_at` gate paces the fixes so
+    /// one adb round trip is not issued per frame. The step itself is
+    /// [`Self::step_location_replay`], which takes the replay out while the
+    /// adb closures borrow the studio.
+    pub fn poll_location_replay(&mut self) {
+        let Some(at) = self.location_replay_at else {
+            return;
+        };
+        if std::time::Instant::now() < at {
+            return;
+        }
+        let elapsed = self
+            .location_replay_started
+            .map(|started| started.elapsed().as_millis() as u64)
+            .unwrap_or(0);
+        let outcome = self.step_location_replay(elapsed);
+        let keep_running = !matches!(
+            outcome,
+            crate::locationroute::Step::Done { .. }
+                | crate::locationroute::Step::Elsewhere { .. }
+                | crate::locationroute::Step::Failed { .. }
+        );
+        self.location_replay_step = Some(outcome);
+        if keep_running {
+            self.location_replay_at =
+                Some(std::time::Instant::now() + std::time::Duration::from_millis(500));
+        } else {
+            self.location_replay = None;
+            self.location_replay_at = None;
+        }
     }
 
     /// Cycle the selected foldable posture, keeping it only if the guest agrees.
@@ -15765,6 +16068,44 @@ impl Studio {
     // ------------------------------------------------------------ apk sharing
 
     /// Serve one APK over the local network and remember its URL.
+    /// Open the DEX inspection dialog.
+    pub fn open_dex_inspector(&mut self) {
+        self.dex_open = true;
+        self.dex_classes.clear();
+        self.dex_message.clear();
+    }
+
+    /// Parse the pasted dexdump text and apply the mapping if one is given.
+    pub fn parse_dex_dump(&mut self) {
+        let classes = crate::dexinspect::parse_dexdump(&self.dex_dump);
+        if classes.is_empty() {
+            self.dex_classes.clear();
+            self.dex_message = "No classes found in the dexdump output.".to_string();
+            return;
+        }
+        self.dex_classes = if self.dex_mapping.trim().is_empty() {
+            classes
+        } else {
+            crate::dexinspect::apply_mapping(&classes, &self.dex_mapping)
+        };
+        self.dex_message = crate::dexinspect::summary(&self.dex_classes);
+    }
+
+    /// Class lines matching the query, for the browse list.
+    pub fn dex_matches(&self) -> Vec<String> {
+        crate::dexinspect::find(&self.dex_classes, &self.dex_query)
+            .iter()
+            .map(|class| {
+                format!(
+                    "{}  ({} method(s), {} reference(s))",
+                    class.name,
+                    class.methods.len(),
+                    class.references.len()
+                )
+            })
+            .collect()
+    }
+
     pub fn share_apk(&mut self, apk: &Path) -> Result<(), String> {
         self.stop_share();
         let bytes =
@@ -15820,6 +16161,13 @@ impl Studio {
         self.editor_settings = self.editor_settings.clone().clamped();
         save_editor_settings(&self.editor_settings);
         save_file_associations(&self.file_associations);
+        save_motion(&self.motion);
+    }
+
+    /// Turn interface animations on or off (RS-772); the GUI applies it.
+    pub fn set_interface_animations(&mut self, animations: bool) {
+        self.motion.animations = animations;
+        self.motion_dirty = true;
     }
 
     /// Bind `extension` to `editor` and update open buffers (RS-765).
@@ -16476,6 +16824,90 @@ impl Studio {
 
     // ------------------------------------------------------------------ git
 
+    /// Open line-level staging for a changed file (RS-306).
+    ///
+    /// The unstaged diff (`git diff -- <path>`) becomes a
+    /// [`crate::hunkstage::Session`]; a file with no unstaged changes only
+    /// shows an info banner.
+    pub fn open_stage(&mut self, path: &str) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let mut command = Command::new("git");
+        command.args(["diff", "--", path]);
+        crate::processext::hide_window(&mut command);
+        let output = match command.current_dir(&project).output() {
+            Ok(output) => output,
+            Err(error) => {
+                self.banner = Some(Banner::Error(format!("Could not run git: {error}")));
+                return;
+            }
+        };
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            self.banner = Some(Banner::Error(stderr.trim().to_string()));
+            return;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let session = crate::hunkstage::Session::new(path, &text);
+        if session.hunks().is_empty() {
+            self.banner = Some(Banner::Info(format!("{path} has no unstaged changes")));
+            return;
+        }
+        self.stage_path = Some(path.to_string());
+        self.stage_session = Some(session);
+        self.stage_error = None;
+        self.stage_open = true;
+    }
+
+    /// Select or deselect one line in the staging view.
+    pub fn stage_toggle(&mut self, hunk: usize, line: usize) -> Result<(), String> {
+        let Some(session) = self.stage_session.as_mut() else {
+            return Err("no staging session".to_string());
+        };
+        session.toggle(hunk, line)?;
+        self.stage_error = None;
+        Ok(())
+    }
+
+    /// Write the selected lines as a patch and stage them with
+    /// `git apply --cached` (RS-306).
+    pub fn run_stage(&mut self) -> Result<(), String> {
+        let Some(session) = &self.stage_session else {
+            return Err("no staging session".to_string());
+        };
+        session.validate()?;
+        let patch = session.patch();
+        if patch.is_empty() {
+            return Err("nothing selected".to_string());
+        }
+        let project = self.project.clone().ok_or("no project open")?;
+        let dir = std::env::temp_dir().join("rust-studio-stage");
+        std::fs::create_dir_all(&dir)
+            .map_err(|error| format!("Could not create {}: {error}", dir.display()))?;
+        let patch_path = dir.join("changes.patch");
+        std::fs::write(&patch_path, patch)
+            .map_err(|error| format!("Could not write {}: {error}", patch_path.display()))?;
+        let args = crate::hunkstage::stage_args(&patch_path.display().to_string());
+        let mut command = Command::new("git");
+        command.args(&args);
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .current_dir(&project)
+            .output()
+            .map_err(|error| format!("Could not run git: {error}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(stderr.trim().to_string());
+        }
+        self.stage_open = false;
+        self.stage_session = None;
+        self.stage_path = None;
+        self.stage_error = None;
+        self.refresh_git_status();
+        Ok(())
+    }
+
     /// Refresh the changed-file list in the background.
     /// Open the commit review for the current changed files (RS-301).
     ///
@@ -16639,6 +17071,72 @@ impl Studio {
         }
     }
 
+    /// Open the three-way merge editor for a conflicted file (RS-302).
+    ///
+    /// Git keeps the three stages of a conflicted path: `:1:` base, `:2:` ours
+    /// (left) and `:3:` theirs (right). A path without all three stages is not
+    /// a merge conflict, so nothing opens and the reason goes to the banner.
+    pub fn open_merge_editor(&mut self, path: &str) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let stage = |number: u8| -> Result<String, String> {
+            let mut command = Command::new("git");
+            command.arg("show").arg(format!(":{number}:{path}"));
+            crate::processext::hide_window(&mut command);
+            let output = command
+                .current_dir(&project)
+                .output()
+                .map_err(|error| format!("Could not run git: {error}"))?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(stderr.trim().to_string());
+            }
+            Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        };
+        match (stage(1), stage(2), stage(3)) {
+            (Ok(base), Ok(left), Ok(right)) => {
+                self.merge_editor = Some(crate::mergethree::Session::new(&base, &left, &right));
+                self.merge_editor_path = Some(PathBuf::from(path));
+            }
+            _ => {
+                self.merge_editor = None;
+                self.merge_editor_path = None;
+                self.banner = Some(Banner::Error(format!(
+                    "{path} has no merge conflict stages"
+                )));
+            }
+        }
+    }
+
+    /// Write the merge editor result back through the workspace (RS-302).
+    ///
+    /// Refuses while conflicts remain: markers must not reach the file. An
+    /// open buffer becomes an undoable edit; a closed file is written.
+    pub fn save_merge_editor(&mut self) -> Result<(), String> {
+        let Some(session) = &self.merge_editor else {
+            return Err("no merge in progress".to_string());
+        };
+        if !session.all_resolved() {
+            return Err(format!(
+                "{} conflict(s) still unresolved",
+                session.unresolved()
+            ));
+        }
+        let Some(relative) = self.merge_editor_path.clone() else {
+            return Err("no merge file".to_string());
+        };
+        let Some(project) = self.project.clone() else {
+            return Err("no project open".to_string());
+        };
+        let merged = session.merged();
+        self.write_source_text(&project.join(&relative), &merged)?;
+        self.merge_editor = None;
+        self.merge_editor_path = None;
+        self.refresh_git_status();
+        Ok(())
+    }
+
     /// Load the branch list in the background.
     pub fn refresh_branches(&mut self) {
         if self.branch_rx.is_some() {
@@ -16731,6 +17229,172 @@ impl Studio {
         self.log_rx = Some(spawn_output(project, command, |text| {
             Ok(crate::gitlog::parse_pipe(&text))
         }));
+    }
+
+    /// Open the interactive rebase editor for commits above the upstream
+    /// (RS-303).
+    ///
+    /// The todo starts as one pick per commit, oldest first, which is the
+    /// order `git rebase -i` shows. Messages keep their full body so a later
+    /// reword does not lose it.
+    pub fn open_rebase(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let mut command = Command::new("git");
+        command.args([
+            "log",
+            "--reverse",
+            "--pretty=format:%h%x00%B%x00",
+            "@{upstream}..HEAD",
+        ]);
+        crate::processext::hide_window(&mut command);
+        match command.current_dir(&project).output() {
+            Ok(output) if output.status.success() => {
+                let text = String::from_utf8_lossy(&output.stdout);
+                let mut fields = text.split('\0');
+                let mut steps = Vec::new();
+                while let (Some(commit), Some(message)) = (fields.next(), fields.next()) {
+                    let commit = commit.trim();
+                    if commit.is_empty() {
+                        continue;
+                    }
+                    steps.push(crate::interactiverebase::Step {
+                        op: crate::interactiverebase::Op::Pick,
+                        commit: commit.to_string(),
+                        message: message.trim_end().to_string(),
+                    });
+                }
+                self.rebase_base = "@{upstream}".to_string();
+                let base = self.rebase_base.clone();
+                self.rebase_plan = Some(crate::interactiverebase::Plan::new(&base, steps));
+                self.rebase_output.clear();
+                self.rebase_open = true;
+            }
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                self.banner = Some(Banner::Error(format!(
+                    "Could not list commits: {}",
+                    stderr.trim()
+                )));
+            }
+            Err(error) => {
+                self.banner = Some(Banner::Error(format!("Could not run git: {error}")));
+            }
+        }
+    }
+
+    /// Start the planned rebase hidden (RS-303).
+    ///
+    /// The todo is handed to git through a sequence-editor script, so no
+    /// window opens. `reword` and `squash` become `pick`/`fixup` plus an
+    /// `exec` amend that writes the planned message: git's own editor never
+    /// runs.
+    pub fn run_rebase(&mut self) -> Result<(), String> {
+        let Some(plan) = self.rebase_plan.clone() else {
+            return Err("no rebase plan".to_string());
+        };
+        let problems = plan.problems();
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        let project = self.project.clone().ok_or("no project open")?;
+        let dir = std::env::temp_dir().join("rust-studio-rebase");
+        std::fs::create_dir_all(&dir)
+            .map_err(|error| format!("Could not create {}: {error}", dir.display()))?;
+
+        // Expand each step into todo lines. A `fixup` keeps the earlier
+        // message, so the following amend always writes the intended one.
+        let mut todo = String::new();
+        let mut last_message = String::new();
+        for step in plan.steps() {
+            let subject = step.message.replace(['\n', '\r'], " ");
+            let keyword = match step.op {
+                crate::interactiverebase::Op::Pick => "pick",
+                crate::interactiverebase::Op::Drop => "drop",
+                crate::interactiverebase::Op::Reword => "pick",
+                crate::interactiverebase::Op::Squash => "fixup",
+            };
+            todo.push_str(&format!("{keyword} {} {}\n", step.commit, subject.trim()));
+            match step.op {
+                crate::interactiverebase::Op::Pick => last_message = step.message.clone(),
+                crate::interactiverebase::Op::Reword => {
+                    last_message = step.message.clone();
+                    todo.push_str(&format!(
+                        "exec git commit --amend -m {}\n",
+                        crate::shquote::posix(&last_message)
+                    ));
+                }
+                crate::interactiverebase::Op::Squash => {
+                    if !step.message.trim().is_empty() {
+                        last_message =
+                            format!("{}\n\n{}", last_message.trim_end(), step.message.trim());
+                    }
+                    todo.push_str(&format!(
+                        "exec git commit --amend -m {}\n",
+                        crate::shquote::posix(&last_message)
+                    ));
+                }
+                crate::interactiverebase::Op::Drop => {}
+            }
+        }
+
+        let todo_path = dir.join("todo");
+        std::fs::write(&todo_path, &todo)
+            .map_err(|error| format!("Could not write {}: {error}", todo_path.display()))?;
+        let script_path = dir.join("sequence-editor.ps1");
+        std::fs::write(
+            &script_path,
+            "param([string]$TodoPath)\r\nCopy-Item -LiteralPath (Join-Path $PSScriptRoot 'todo') -Destination $TodoPath -Force\r\n",
+        )
+        .map_err(|error| format!("Could not write {}: {error}", script_path.display()))?;
+
+        let mut command = Command::new("git");
+        command.args(plan.command());
+        command.env(
+            "GIT_SEQUENCE_EDITOR",
+            format!(
+                "powershell -NoProfile -ExecutionPolicy Bypass -File {}",
+                crate::shquote::posix(&script_path.display().to_string())
+            ),
+        );
+        command.env("GIT_EDITOR", "true");
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .current_dir(&project)
+            .output()
+            .map_err(|error| format!("Could not run git: {error}"))?;
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        self.rebase_output = text.trim_end().to_string();
+        self.refresh_git_status();
+        Ok(())
+    }
+
+    /// Continue, skip or abort a stopped rebase (RS-303).
+    pub fn rebase_recover(&mut self, action: &str) -> Result<(), String> {
+        if !matches!(action, "continue" | "skip" | "abort") {
+            return Err(format!("unknown rebase action: {action}"));
+        }
+        let project = self.project.clone().ok_or("no project open")?;
+        let flag = format!("--{action}");
+        let mut command = Command::new("git");
+        command.args(["rebase", flag.as_str()]);
+        command.env("GIT_EDITOR", "true");
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .current_dir(&project)
+            .output()
+            .map_err(|error| format!("Could not run git: {error}"))?;
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        self.rebase_output = text.trim_end().to_string();
+        self.refresh_git_status();
+        if action == "abort" {
+            self.rebase_plan = None;
+            self.rebase_open = false;
+        }
+        Ok(())
     }
 
     /// Open the revision history of the active file (RS-316).
@@ -17002,6 +17666,47 @@ impl Studio {
     /// Main blocker, its target and its source location as one line.
     pub fn config_cache_main_blocker(&self) -> Option<String> {
         crate::configcache::locate(&self.config_cache_problems)
+    }
+
+    /// Open the manifest placeholder dialog.
+    pub fn open_manifest_placeholders(&mut self) {
+        self.manifestplace_open = true;
+        self.manifestplace_expanded.clear();
+        self.manifestplace_unresolved.clear();
+        self.manifestplace_message.clear();
+    }
+
+    /// Apply the key/value change for the chosen flavor and expand the manifest.
+    pub fn update_manifest_placeholders(&mut self) {
+        self.manifestplace_expanded.clear();
+        self.manifestplace_unresolved.clear();
+        let flavor = self.manifestplace_flavor.trim();
+        let flavor = if flavor.is_empty() { None } else { Some(flavor) };
+        let updated = match crate::manifestplace::set(
+            &self.manifestplace_gradle,
+            self.manifestplace_key.trim(),
+            &self.manifestplace_value,
+            flavor,
+        ) {
+            Some(updated) => updated,
+            None => {
+                self.manifestplace_message = format!(
+                    "No placeholder '{}' in that scope.",
+                    self.manifestplace_key.trim()
+                );
+                return;
+            }
+        };
+        self.manifestplace_gradle = updated;
+        let placeholders = crate::manifestplace::parse(&self.manifestplace_gradle);
+        let report = crate::manifestplace::flavor_report(
+            &self.manifestplace_manifest,
+            &placeholders,
+            flavor.unwrap_or(""),
+        );
+        self.manifestplace_expanded = report.expanded;
+        self.manifestplace_unresolved = report.unresolved;
+        self.manifestplace_message = crate::manifestplace::summary(&placeholders);
     }
 
     /// Load the dependency list for the selected module in the background.
@@ -19878,7 +20583,7 @@ mod tests {
     /// One default run configuration for `root`, for run-path tests.
     fn app_config(root: &Path) -> RunConfig {
         RunConfig {
-            label: "app · debug".into(),
+            label: "app Â· debug".into(),
             task: ":app:assembleDebug".into(),
             module: ":app".into(),
             variant: "debug".into(),
@@ -19948,7 +20653,7 @@ mod tests {
         studio.doc_mut().unwrap().text = "edited".into();
         // Run needs a synced configuration before it can try to save.
         studio.configs = vec![RunConfig {
-            label: "app · debug".into(),
+            label: "app Â· debug".into(),
             task: ":app:assembleDebug".into(),
             module: ":app".into(),
             variant: "debug".into(),
@@ -21690,6 +22395,20 @@ val url = \"https://example.com/XXX\"
         studio.reopen_closed_tab().unwrap();
         assert_eq!(studio.tabs.len(), 1);
         assert_eq!(studio.doc().unwrap().caret, 5);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn interface_animations_toggle_updates_the_motion_setting() {
+        let root = scratch("reduce-motion");
+        let mut studio = studio_for(&root);
+        studio.motion = crate::reducemotion::parse("animations=on duration=350");
+
+        studio.set_interface_animations(false);
+        assert_eq!(crate::reducemotion::animation_seconds(&studio.motion), 0.0);
+        studio.set_interface_animations(true);
+        assert_eq!(crate::reducemotion::animation_seconds(&studio.motion), 0.35);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -23862,7 +24581,7 @@ val url = \"https://example.com/XXX\"
         let mut studio = studio_for(&root);
         studio.open_tab(&file);
         studio.configs = vec![RunConfig {
-            label: "app · debug".into(),
+            label: "app Â· debug".into(),
             task: ":app:assembleDebug".into(),
             module: ":app".into(),
             variant: "debug".into(),
@@ -24425,6 +25144,46 @@ not a snapshot line
                 ("libbar.so".to_string(), 4608),
                 ("libfoo.so".to_string(), 1024)
             ]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cpu_profile_builds_top_down_and_bottom_up_views() {
+        let root = scratch("cpu-views");
+        let mut studio = studio_for(&root);
+        studio.cpu_sample_text = "main;work 3\nmain;idle 1\nwork;deep 2\n".to_string();
+
+        studio.load_cpu_samples();
+
+        let edge = |parent: &str, child: &str, count: u32| crate::stackviews::Edge {
+            parent: parent.to_string(),
+            child: child.to_string(),
+            count,
+        };
+        assert_eq!(
+            studio.cpu_edges,
+            vec![
+                edge("main", "idle", 1),
+                edge("main", "work", 3),
+                edge("work", "deep", 2)
+            ]
+        );
+        // Top-down starts at the entry frame, children most expensive first.
+        assert_eq!(
+            studio.cpu_top_down,
+            vec![
+                (0, "main".to_string(), 4),
+                (1, "work".to_string(), 3),
+                (2, "deep".to_string(), 2),
+                (1, "idle".to_string(), 1)
+            ]
+        );
+        // Bottom-up starts at the hottest leaf and walks its callers.
+        assert_eq!(
+            studio.cpu_bottom_up,
+            vec![(0, "work".to_string(), 3), (1, "main".to_string(), 3)]
         );
 
         let _ = fs::remove_dir_all(&root);
@@ -26140,7 +26899,7 @@ annotation class MyPreviews {
             crate::locationroute::Step::Failed { .. }
         ));
 
-        studio.start_location_replay(1.0).expect("starts");
+        studio.start_location_replay_with_speed(1.0).expect("starts");
         match studio.step_location_replay(0) {
             crate::locationroute::Step::Sent { command, .. } => {
                 assert!(command.contains("emu geo fix 20.000000 10.000000"), "{command}")
@@ -26181,7 +26940,7 @@ annotation class MyPreviews {
 
         // A route is required before a replay starts.
         studio.location_route_points.clear();
-        assert!(studio.start_location_replay(1.0).is_err());
+        assert!(studio.start_location_replay_with_speed(1.0).is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

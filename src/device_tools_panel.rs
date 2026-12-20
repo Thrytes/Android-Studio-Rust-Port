@@ -41,6 +41,8 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut install_splits: Option<Vec<String>> = None;
     let mut load_snapshots = false;
     let mut load_route = false;
+    let mut start_replay = false;
+    let mut stop_replay = false;
     let mut next_posture = false;
     let mut load_images = false;
     let mut rotate = false;
@@ -197,6 +199,37 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         if ui.button("Replay plan").clicked() {
                             load_route = true;
                         }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !studio.location_route_points.is_empty()
+                                        && studio.location_replay.is_none(),
+                                    egui::Button::new("Replay"),
+                                )
+                                .on_hover_text(
+                                    "Send the fixes and verify the guest location",
+                                )
+                                .clicked()
+                            {
+                                start_replay = true;
+                            }
+                            if ui
+                                .add_enabled(
+                                    studio.location_replay.is_some(),
+                                    egui::Button::new("Stop replay"),
+                                )
+                                .clicked()
+                            {
+                                stop_replay = true;
+                            }
+                            if let Some(step) = &studio.location_replay_step {
+                                ui.label(
+                                    RichText::new(location_step_text(step))
+                                        .size(10.0)
+                                        .color(MUTED),
+                                );
+                            }
+                        });
                         if !studio.location_route_points.is_empty() {
                             let distance = crate::locationroute::total_distance(
                                 &studio.location_route_points,
@@ -932,6 +965,14 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if load_route {
         studio.load_location_route();
     }
+    if start_replay {
+        if let Err(message) = studio.start_location_replay() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if stop_replay {
+        studio.stop_location_replay();
+    }
     if next_posture {
         studio.next_posture();
     }
@@ -1005,5 +1046,30 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if close {
         studio.device_tools_open = false;
+    }
+}
+
+/// One-line progress for the location replay controls.
+fn location_step_text(step: &crate::locationroute::Step) -> String {
+    use crate::locationroute::Step;
+    match step {
+        Step::Waiting { next_at_ms } => match next_at_ms {
+            Some(at) => format!("Waiting for the next fix at {at} ms."),
+            None => "Waiting for the next fix.".to_string(),
+        },
+        Step::Sent { command, .. } => format!("Sent {command}"),
+        Step::Applied { point } => {
+            format!("Guest confirmed {:.6},{:.6}.", point.lat, point.lon)
+        }
+        Step::Unchanged { point } => format!(
+            "Guest still at the previous point; waiting for {:.6},{:.6}.",
+            point.lat, point.lon
+        ),
+        Step::Elsewhere { point, reported } => format!(
+            "Guest reports {:.6},{:.6} instead of {:.6},{:.6}.",
+            reported.lat, reported.lon, point.lat, point.lon
+        ),
+        Step::Failed { message, .. } => format!("Replay stopped: {message}"),
+        Step::Done { applied, total } => format!("{applied} of {total} fixes confirmed."),
     }
 }
