@@ -184,6 +184,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     change_signature_dialog(ui, studio);
     move_class_dialog(ui, studio);
     extract_method_dialog(ui, studio);
+    style_preview_dialog(ui, studio);
     inline_var_dialog(ui, studio);
     introduce_var_dialog(ui, studio);
     safe_delete_dialog(ui, studio);
@@ -211,6 +212,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     user_uninstall_dialog(ui, studio);
     source_roots_dialog(ui, studio);
     config_cache_dialog(ui, studio);
+    overlay_provenance_dialog(ui, studio);
     composite_builds_dialog(ui, studio);
     build_type_dialog(ui, studio);
     agp_upgrade_dialog(ui, studio);
@@ -243,6 +245,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     artifact_dialog(ui, studio);
     foreground_service_dialog(ui, studio);
     resource_browser_dialog(ui, studio);
+    anim_vector_dialog(ui, studio);
     res_rename_dialog(ui, studio);
     manifest_inspector_dialog(ui, studio);
     merged_manifest_dialog(ui, studio);
@@ -313,6 +316,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     recent_files_dialog(ui, studio);
     find_in_files_dialog(ui, studio);
     new_project_dialog(ui, studio);
+    shrink_report_dialog(ui, studio);
 }
 
 fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -524,6 +528,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::I)) {
         studio.open_implement_members();
     }
+    // Resource overlay provenance: competing versions and the winner.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::O)) {
+        studio.overlay_open = true;
+    }
     // APK Analyzer: pick a package and list its entries.
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -613,6 +621,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         )
     }) {
         studio.open_blame();
+    }
+    // Create a style from the selected view's attributes (RS-527).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::G)) {
+        studio.style_open = true;
     }
     // Copy the caret's file:line:column reference.
     if ctx.input_mut(|i| {
@@ -721,6 +733,12 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Delete)) {
         // Android Studio binds Alt+Delete to Safe Delete of the symbol.
         if let Err(message) = studio.safe_delete_at_caret() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    // View binding: jump from a binding field to its XML view (RS-524).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::B)) {
+        if let Err(message) = studio.goto_binding_view() {
             studio.banner = Some(Banner::Error(message));
         }
     }
@@ -887,6 +905,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.undo();
             clear_widget_undo(ui, studio);
         }
+    }
+    // Resource shrinker report: explain why a resource survived (RS-525).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::S)) {
+        studio.shrink_open = true;
     }
     let move_up = ctx.input_mut(|i| {
         i.consume_key(
@@ -1073,6 +1095,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.emojis_open = true;
     }
+    // Animated vector timeline preview (RS-530).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::A)) {
+        studio.anim_open = true;
+    }
     if ctx.input_mut(|i| {
         i.consume_key(
             egui::Modifiers::COMMAND
@@ -1151,6 +1177,29 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             let symbol = qualified_symbol_at(&doc.text, doc.caret);
             if !symbol.is_empty() {
                 ctx.copy_text(symbol);
+            }
+        }
+    }
+    // Insert toggles overwrite mode; typed text then replaces existing text.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Insert)) {
+        studio.toggle_overwrite_mode();
+    }
+    if studio.overwrite_mode {
+        let editor_id = studio.doc().map(|d| egui::Id::unique(("code-editor", &d.path)));
+        if editor_id.map(|id| ctx.memory(|m| m.has_focus(id))).unwrap_or(false) {
+            let typed: Vec<String> = ctx.input_mut(|i| {
+                let mut typed = Vec::new();
+                i.events.retain(|event| match event {
+                    egui::Event::Text(text) => {
+                        typed.push(text.clone());
+                        false
+                    }
+                    _ => true,
+                });
+                typed
+            });
+            for text in typed {
+                studio.type_overwrite(&text);
             }
         }
     }
@@ -3199,12 +3248,13 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
         query_text.push_str(&format!(" level:{}", studio.logcat_level.label()));
     }
     let query = crate::logcatfilter::Query::parse(&query_text);
-    // Studio keeps no `adb ps` output, so process and package filters cannot
-    // resolve; pid, tag, level and text still do.
-    let processes = crate::logcatfilter::ProcessTable::new();
-    if !query.processes.is_empty() || !query.packages.is_empty() {
+    // Resolve `proc:`/`app:` conditions against the process list captured
+    // when the stream started; Studio keeps it in `logcat_processes`.
+    if (!query.processes.is_empty() || !query.packages.is_empty())
+        && studio.logcat_processes.is_empty()
+    {
         ui.label(
-            RichText::new("Process/package filters need adb ps output, which is not loaded.")
+            RichText::new("Process/package filters need adb ps output; press Start to load it.")
                 .size(9.5)
                 .color(MUTED),
         );
@@ -3227,7 +3277,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
 
-    let kept: Vec<String> = logcat_kept_lines(active_lines.iter(), &query, &processes)
+    let kept: Vec<String> = logcat_kept_lines(active_lines.iter(), &query, &studio.logcat_processes)
         .into_iter()
         .cloned()
         .collect();
@@ -5658,6 +5708,41 @@ fn commit_row_text(short: &str, author: &str, message: &str) -> String {
     format!("{short} {author} - {message}")
 }
 
+/// Resource shrinker report (RS-525): load `resources.txt` and explain why a
+/// resource survived.
+fn shrink_report_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.shrink_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Shrinker report")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .show(ui.ctx(), |ui| {
+            if ui.button("Open report...").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Shrinker report", &["txt"])
+                    .pick_file()
+                {
+                    if let Err(message) = studio.load_shrink_report(&path) {
+                        studio.banner = Some(Banner::Error(message));
+                    }
+                }
+            }
+            ui.horizontal(|ui| {
+                ui.label("Resource");
+                ui.text_edit_singleline(&mut studio.shrink_query);
+            });
+            ui.separator();
+            ui.label(egui::RichText::new(studio.shrink_explain()).monospace());
+        });
+    if !open {
+        studio.shrink_open = false;
+    }
+}
+
 /// Push preview (RS-314): outgoing commits before `git push`.
 fn push_window(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.push_open {
@@ -7505,6 +7590,45 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
             }
         });
+}
+
+/// Create style from view attributes (RS-527): moves the selected view's
+/// attributes into a style and shows the rewritten tag.
+fn style_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.style_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Create style")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Style name");
+                ui.text_edit_singleline(&mut studio.style_name);
+            });
+            ui.separator();
+            let Some((style, _, report)) = studio.style_preview() else {
+                ui.label("Select a view with attributes in a layout.");
+                return;
+            };
+            for line in report {
+                ui.label(egui::RichText::new(line).monospace().size(10.0));
+            }
+            if ui.button("Copy style XML").clicked() {
+                ui.ctx().copy_text(style.clone());
+            }
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(style).monospace().size(10.0));
+                });
+        });
+    if !open {
+        studio.style_open = false;
+    }
 }
 
 /// Underline a diagnostic range below the laid-out text. Ranges that span
@@ -9477,6 +9601,13 @@ fn launcher_icon_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             field_row(ui, "Background", &mut studio.launcher_icon_background, "ic_launcher_background");
             field_row(ui, "Color", &mut studio.launcher_icon_color, "#3DDC84");
             ui.checkbox(&mut studio.launcher_icon_round, "Round icon");
+            field_row(ui, "Monochrome", &mut studio.launcher_icon_monochrome, "ic_launcher_monochrome");
+            if ui.button("Add monochrome layer to open icon").clicked() {
+                match studio.add_monochrome_layer() {
+                    Ok(summary) => studio.banner = Some(Banner::Info(summary)),
+                    Err(message) => studio.banner = Some(Banner::Error(message)),
+                }
+            }
             ui.horizontal(|ui| {
                 if ui.button("Generate").clicked() {
                     generate = true;
@@ -9506,6 +9637,40 @@ pub(crate) fn field_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint
                 .hint_text(hint),
         );
     });
+}
+
+/// Animated vector timeline (RS-530): scrub a vector path animation.
+fn anim_vector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.anim_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Animated vector")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(480.0)
+        .show(ui.ctx(), |ui| {
+            if ui.button("Open animation...").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Animated vector", &["xml"])
+                    .pick_file()
+                {
+                    if let Err(message) = studio.load_anim_vector(&path) {
+                        studio.banner = Some(Banner::Error(message));
+                    }
+                }
+            }
+            let duration = studio.anim_duration();
+            ui.add(egui::Slider::new(&mut studio.anim_time_ms, 0..=duration).text("time (ms)"));
+            let (path, label) = studio.anim_frame();
+            ui.label(RichText::new(label).size(10.0).color(MUTED));
+            ui.separator();
+            ui.label(egui::RichText::new(path).monospace().size(10.5));
+        });
+    if !open {
+        studio.anim_open = false;
+    }
 }
 
 /// New Resource: file, values entry or qualified directory.
@@ -16893,6 +17058,27 @@ fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(RichText::new("Class filter").size(11.0).color(MUTED));
                 ui.add(egui::TextEdit::singleline(&mut studio.dex_query).desired_width(220.0));
             });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Known constant").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.dex_export_constant)
+                        .desired_width(120.0),
+                );
+                if ui.button("Export").clicked() {
+                    studio.export_dex_class();
+                }
+            });
+            if !studio.dex_export_output.is_empty() {
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&studio.dex_export_output)
+                                .monospace()
+                                .size(9.5),
+                        );
+                    });
+            }
             if !studio.dex_message.is_empty() {
                 ui.label(RichText::new(&studio.dex_message).size(11.0));
             }
@@ -19019,6 +19205,41 @@ fn second_window_command(project: &std::path::Path) -> (Vec<String>, PathBuf) {
     )
 }
 
+/// Resource overlay provenance (RS-526): competing versions of one resource
+/// and the winner for the active variant.
+fn overlay_provenance_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.overlay_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Overlay provenance")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .show(ui.ctx(), |ui| {
+            egui::Grid::new("overlay-provenance-grid")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label("Resource type");
+                    ui.text_edit_singleline(&mut studio.overlay_kind);
+                    ui.end_row();
+                    ui.label("Name");
+                    ui.text_edit_singleline(&mut studio.overlay_name);
+                    ui.end_row();
+                });
+            ui.separator();
+            let kind = studio.overlay_kind.clone();
+            let name = studio.overlay_name.clone();
+            for line in studio.resource_overlay_report(&kind, &name) {
+                ui.label(egui::RichText::new(line).monospace().size(10.5));
+            }
+        });
+    if !open {
+        studio.overlay_open = false;
+    }
+}
+
 /// Margin sides the one-side control offers, in `MARGIN_ATTRIBUTES` order.
 fn margin_sides() -> Vec<&'static str> {
     crate::layout_props::MARGIN_ATTRIBUTES
@@ -19496,6 +19717,23 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 Ok(id) => studio.banner = Some(Banner::Info(format!("Assigned id {id}."))),
                 Err(message) => studio.banner = Some(Banner::Error(message)),
             }
+        }
+        // Prefixes used in this layout but not declared on its root.
+        let text = studio.doc().map(|doc| doc.text.clone()).unwrap_or_default();
+        let missing = crate::xmlnsdeclare::missing(&text);
+        if !missing.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("Missing {}", missing.join(", ")))
+                        .size(10.0)
+                        .color(WARNING),
+                );
+                if ui.small_button("Declare").clicked() {
+                    if let Err(message) = studio.declare_missing_namespaces() {
+                        studio.banner = Some(Banner::Error(message));
+                    }
+                }
+            });
         }
     }
 
