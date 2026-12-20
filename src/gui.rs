@@ -254,6 +254,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     extract_string_dialog(ui, studio);
     guidelines_dialog(ui, studio);
     widget_palette_dialog(ui, studio);
+    ninepatch_dialog(ui, studio);
     constraint_editor_dialog(ui, studio);
     signature_popup(ui, studio);
     symbol_search_dialog(ui, studio);
@@ -283,6 +284,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     avd_wizard_dialog(ui, studio);
     ignore_rules_dialog(ui, studio);
     convert_dialog(ui, studio);
+    theme_explorer_dialog(ui, studio);
     live_templates_dialog(ui, studio);
     blame_dialog(ui, studio);
     emoji_dialog(ui, studio);
@@ -358,6 +360,15 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.live_template_tab(backward);
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             studio.finish_live_template();
+        }
+    }
+    // Shift+Enter in the editor opens an indented blank line above.
+    if let Some(path) = studio.doc().map(|d| d.path.clone()) {
+        let editor_id = egui::Id::unique(("code-editor", &path));
+        if ctx.memory(|m| m.has_focus(editor_id))
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter))
+        {
+            studio.insert_line_above();
         }
     }
     // Quick fixes / intentions.
@@ -465,6 +476,15 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         )
     }) {
         studio.apply_line_operation(crate::studio::LineOperation::ToggleLineEndings);
+    }
+    // Reverse the selected lines, or the whole document without a selection.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::R,
+        )
+    }) {
+        studio.reverse_lines();
     }
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -699,6 +719,12 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+    // View binding: jump from a binding field to its XML view (RS-524).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::B)) {
+        if let Err(message) = studio.goto_binding_view() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F12)) {
         studio.open_file_structure();
     }
@@ -743,6 +769,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+    // Select the caret's whole logical line, soft-wrapped or not.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::L)) {
+        studio.select_current_line();
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
         studio.open_goto_line();
     }
@@ -760,6 +790,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     // Type Hierarchy for the type at the caret (Ctrl+H).
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::H)) {
         studio.open_type_hierarchy();
+    }
+    // Theme inheritance explorer for the active preview theme.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::H)) {
+        studio.theme_explorer_open = true;
     }
     // Call Hierarchy for the function at the caret (Ctrl+Alt+C).
     if ctx.input_mut(|i| {
@@ -1076,6 +1110,10 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.color_picker_open = true;
     }
+    // Nine-patch regions: markers, patch map and corner preservation.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::N)) {
+        studio.ninepatch_open = true;
+    }
     // ConstraintLayout anchor editor for the selected view.
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -1102,6 +1140,29 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             let symbol = qualified_symbol_at(&doc.text, doc.caret);
             if !symbol.is_empty() {
                 ctx.copy_text(symbol);
+            }
+        }
+    }
+    // Insert toggles overwrite mode; typed text then replaces existing text.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Insert)) {
+        studio.toggle_overwrite_mode();
+    }
+    if studio.overwrite_mode {
+        let editor_id = studio.doc().map(|d| egui::Id::unique(("code-editor", &d.path)));
+        if editor_id.map(|id| ctx.memory(|m| m.has_focus(id))).unwrap_or(false) {
+            let typed: Vec<String> = ctx.input_mut(|i| {
+                let mut typed = Vec::new();
+                i.events.retain(|event| match event {
+                    egui::Event::Text(text) => {
+                        typed.push(text.clone());
+                        false
+                    }
+                    _ => true,
+                });
+                typed
+            });
+            for text in typed {
+                studio.type_overwrite(&text);
             }
         }
     }
@@ -18951,6 +19012,10 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 _ => None,
             }
         };
+        // Data binding: variables and setter-type mismatches in this layout.
+        for line in studio.databinding_report() {
+            ui.label(RichText::new(line).size(9.5).color(MUTED));
+        }
         let properties = crate::layout_props::editable_for(&tag);
         let typed = crate::layout_props::typed_for(&tag);
         let available = studio.resource_choice_names();
@@ -19274,6 +19339,41 @@ fn json_path_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         });
     if !open {
         studio.json_path_open = false;
+    }
+}
+
+/// Theme inheritance explorer (RS-522): the chain, the winning declaration and
+/// the framework default for one widget attribute.
+fn theme_explorer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.theme_explorer_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Theme inheritance")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(460.0)
+        .show(ui.ctx(), |ui| {
+            egui::Grid::new("theme-explorer-grid")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label("Widget");
+                    ui.text_edit_singleline(&mut studio.theme_explorer_widget);
+                    ui.end_row();
+                    ui.label("Attribute");
+                    ui.text_edit_singleline(&mut studio.theme_explorer_attr);
+                    ui.end_row();
+                });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(studio.theme_inheritance_report()).monospace());
+                });
+        });
+    if !open {
+        studio.theme_explorer_open = false;
     }
 }
 
@@ -21886,6 +21986,35 @@ impl eframe::App for StudioApp {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
         draw(ui, &mut self.studio);
+    }
+}
+
+/// Nine-patch regions (RS-521): markers, the ASCII patch map and whether an
+/// enlarged fixture keeps the content box.
+fn ninepatch_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.ninepatch_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Nine-patch regions")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(460.0)
+        .show(ui.ctx(), |ui| {
+            ui.label("Original: WxH then black border pixels, e.g. 9x9 2,0 3,0 0,3");
+            ui.text_edit_singleline(&mut studio.ninepatch_border);
+            ui.label("Enlarged fixture (same format)");
+            ui.text_edit_singleline(&mut studio.ninepatch_enlarged);
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(studio.ninepatch_report()).monospace());
+                });
+        });
+    if !open {
+        studio.ninepatch_open = false;
     }
 }
 
