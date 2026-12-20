@@ -65,7 +65,7 @@ pub fn expected(text: &str) -> Vec<String> {
         // Stop at the end of the block/argument list so unrelated quoted
         // strings later on the line stay out of the result.
         let rest = rest
-            .split(|ch: char| ch == '}' || ch == ')')
+            .split(['}', ')'])
             .next()
             .unwrap_or(rest.as_str());
         filters.extend(quoted_strings(rest));

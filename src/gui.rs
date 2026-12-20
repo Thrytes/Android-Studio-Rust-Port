@@ -361,6 +361,10 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
 
 fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     let ctx = ui.ctx().clone();
+    // String-array reorder: move items in the active values file (RS-536).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::R)) {
+        studio.array_open = true;
+    }
     // Keep a clipboard ring: the native copy still happens, we only observe it.
     let copied = ctx.input(|i| {
         i.events

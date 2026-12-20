@@ -63,7 +63,7 @@ fn parse_line(line: &str) -> Option<Label> {
 }
 
 /// Label of `object_id`, if the object has one.
-pub fn label_for<'a>(labels: &'a [Label], object_id: u64) -> Option<&'a str> {
+pub fn label_for(labels: &[Label], object_id: u64) -> Option<&str> {
     labels
         .iter()
         .find(|label| label.object_id == object_id)

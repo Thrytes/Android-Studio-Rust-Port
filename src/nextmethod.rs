@@ -200,7 +200,7 @@ fn is_type_name(token: &str) -> bool {
     ) || token
         .chars()
         .next()
-        .map_or(false, |c| c.is_uppercase())
+        .is_some_and(|c| c.is_uppercase())
 }
 
 /// Kotlin declaration: optional modifiers, `fun`, a name and `(`.

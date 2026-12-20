@@ -142,7 +142,7 @@ fn equal_ignore_case(left: &[char], right: &[char]) -> bool {
 fn is_whole_word(chars: &[char], start: usize, end: usize) -> bool {
     let before = start.checked_sub(1).and_then(|index| chars.get(index));
     let after = chars.get(end);
-    !before.map_or(false, |&c| is_word_char(c)) && !after.map_or(false, |&c| is_word_char(c))
+    !before.is_some_and(|&c| is_word_char(c)) && !after.is_some_and(|&c| is_word_char(c))
 }
 
 /// Render replacement pairs as `foo -> bar, Foo -> Bar`.

@@ -106,7 +106,7 @@ impl Parser {
             if self
                 .current
                 .as_ref()
-                .map_or(false, |file| !file.hunks.is_empty())
+                .is_some_and(|file| !file.hunks.is_empty())
             {
                 self.finish_file();
             }

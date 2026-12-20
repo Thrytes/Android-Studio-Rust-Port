@@ -88,7 +88,7 @@ pub fn render(entries: &[Entry]) -> String {
 pub fn sorted(entries: &[Entry]) -> Vec<Entry> {
     let mut result = entries.to_vec();
     // `sort_by` is stable, which keeps related Gradle keys in their file order.
-    result.sort_by(|left, right| left.key.to_lowercase().cmp(&right.key.to_lowercase()));
+    result.sort_by_key(|left| left.key.to_lowercase());
     result
 }
 

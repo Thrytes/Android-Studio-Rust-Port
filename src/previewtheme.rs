@@ -165,7 +165,7 @@ pub fn resolve_color(
 /// True when the theme name or its parent marks a dark variant.
 pub fn is_dark(theme: &Theme) -> bool {
     let dark = |text: &str| text.contains("Dark") || text.contains("Night");
-    dark(&theme.name) || theme.parent.as_deref().map_or(false, dark)
+    dark(&theme.name) || theme.parent.as_deref().is_some_and(dark)
 }
 
 /// Explicit parent wins; a dotted name supplies one only when none is named.
@@ -202,7 +202,7 @@ fn starts_tag(text: &str, name: &str) -> bool {
         Some(rest) => rest
             .chars()
             .next()
-            .map_or(true, |ch| ch.is_whitespace() || ch == '>' || ch == '/'),
+            .is_none_or(|ch| ch.is_whitespace() || ch == '>' || ch == '/'),
         None => false,
     }
 }

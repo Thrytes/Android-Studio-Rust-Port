@@ -63,7 +63,7 @@ fn placeholder_at(text: &str, start: usize) -> Option<(usize, Option<u8>)> {
             let mut i = start + 1;
             // Flags, width, precision and positional markers can precede the
             // conversion letter (`%-10.2f`, `%1$s`, `%02d`).
-            while bytes.get(i).map_or(false, |b| {
+            while bytes.get(i).is_some_and(|b| {
                 b.is_ascii_digit() || matches!(b, b'$' | b'.' | b'-' | b'+' | b' ' | b'#' | b',')
             }) {
                 i += 1;
@@ -79,7 +79,7 @@ fn placeholder_at(text: &str, start: usize) -> Option<(usize, Option<u8>)> {
         }
         b'{' => {
             let mut i = start + 1;
-            while bytes.get(i).map_or(false, |b| b.is_ascii_digit()) {
+            while bytes.get(i).is_some_and(|b| b.is_ascii_digit()) {
                 i += 1;
             }
             // `{}` and `{name}` are not positional placeholders.

@@ -50,7 +50,7 @@ fn parse_line(line: &str) -> Option<Problem> {
     let mut found: Option<(usize, &str, &str)> = None;
     for (marker, severity) in MARKERS {
         if let Some(pos) = line.find(marker) {
-            if found.map_or(true, |(best, _, _)| pos < best) {
+            if found.is_none_or(|(best, _, _)| pos < best) {
                 found = Some((pos, severity, marker));
             }
         }

@@ -66,7 +66,7 @@ pub fn by_origin<'a>(packages: &'a [Package], origin: &str) -> Vec<&'a Package> 
 }
 
 /// Packages that are not disabled for the selected user.
-pub fn enabled<'a>(packages: &'a [Package]) -> Vec<&'a Package> {
+pub fn enabled(packages: &[Package]) -> Vec<&Package> {
     packages.iter().filter(|p| !p.disabled).collect()
 }
 

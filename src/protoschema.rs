@@ -123,7 +123,7 @@ fn generated_base(generated: &str) -> &str {
     // Nested classes arrive as `Outer$Inner` and package-qualified names as
     // `com.example.Outer`; only the last segment names the message.
     let simple = name
-        .rsplit(|c| c == '.' || c == '$')
+        .rsplit(['.', '$'])
         .next()
         .unwrap_or(name);
     simple.strip_suffix("OuterClass").unwrap_or(simple)
@@ -454,11 +454,11 @@ fn class_keyword(line: &str) -> Option<usize> {
         let before_ok = line[..start]
             .chars()
             .next_back()
-            .map_or(true, |c| !is_ident_continue(c));
+            .is_none_or(|c| !is_ident_continue(c));
         let after_ok = line[start + keyword.len()..]
             .chars()
             .next()
-            .map_or(true, |c| !is_ident_continue(c));
+            .is_none_or(|c| !is_ident_continue(c));
         if before_ok && after_ok {
             return Some(start);
         }
@@ -492,11 +492,11 @@ fn implements_message(header: &str) -> bool {
         let before_ok = header[..start]
             .chars()
             .next_back()
-            .map_or(true, |c| !is_ident_continue(c) && c != '.');
+            .is_none_or(|c| !is_ident_continue(c) && c != '.');
         let after_ok = header[end..]
             .chars()
             .next()
-            .map_or(true, |c| !is_ident_continue(c));
+            .is_none_or(|c| !is_ident_continue(c));
         if before_ok && after_ok {
             return true;
         }

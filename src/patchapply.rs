@@ -205,7 +205,7 @@ impl Parser {
             if self
                 .current
                 .as_ref()
-                .map_or(false, |section| !section.hunks.is_empty())
+                .is_some_and(|section| !section.hunks.is_empty())
             {
                 self.finish_section();
             }

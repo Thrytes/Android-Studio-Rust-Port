@@ -2565,6 +2565,35 @@ fn watch_evaluates_a_supported_expression_against_the_suspended_frame() {
 }
 
 #[test]
+fn watchpoint_rejects_a_malformed_spec_and_reports_a_missing_session() {
+    let root = project_with("debugger-watchpoint", &[("src/Main.kt", "")]);
+    let mut h = harness(&root);
+    h.state_mut().studio.debug.state = rstudio::debugger::SessionState::Paused;
+    h.run();
+
+    h.get_by_label("watchpoint field")
+        .set_text_value_accesskit("watch count");
+    h.run();
+    h.get_by_label("Set watchpoint").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("not a dotted name").is_some(),
+        "a field without a class should be rejected before any command"
+    );
+
+    h.get_by_label("watchpoint field")
+        .set_text_value_accesskit("watch access com.example.Main.count");
+    h.run();
+    h.get_by_label("Set watchpoint").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("No debugger attached").is_some(),
+        "without an attached VM the request cannot be prepared"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn copy_reference_shortcut_copies_the_qualified_symbol() {
     let kotlin = "\
 package com.example

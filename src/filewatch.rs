@@ -98,7 +98,17 @@ fn walk(directory: &Path, excluded: &[&str], entries: &mut Vec<TreeEntry>) {
     };
     for entry in read.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        // The directory entry already knows what it is on most platforms, so
+        // asking the path again would be a second metadata call per file -
+        // the expensive part of a project-wide snapshot on Windows. Only a
+        // link needs the path query: `file_type` does not follow it, while
+        // the walk (as before) treats a link to a directory as a directory.
+        let is_dir = match entry.file_type() {
+            Ok(file_type) if file_type.is_symlink() => path.is_dir(),
+            Ok(file_type) => file_type.is_dir(),
+            Err(_) => path.is_dir(),
+        };
+        if is_dir {
             let name = entry.file_name().to_string_lossy().to_string();
             if excluded.iter().any(|skip| *skip == name) {
                 continue;

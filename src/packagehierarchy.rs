@@ -72,7 +72,7 @@ pub fn directory_chain(package: &str) -> Vec<String> {
 
 /// Join a source root and a relative directory, avoiding a double separator.
 fn join_root(source_root: &str, relative: &str) -> String {
-    let root = source_root.trim_end_matches(|c| c == '/' || c == '\\');
+    let root = source_root.trim_end_matches(['/', '\\']);
     if root.is_empty() {
         return relative.to_string();
     }

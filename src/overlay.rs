@@ -31,7 +31,7 @@ pub fn parse(text: &str) -> Overlay {
         scale: 1.0,
     };
 
-    for entry in text.split(|c| c == ';' || c == '\n') {
+    for entry in text.split([';', '\n']) {
         let Some((key, value)) = entry.split_once('=') else {
             continue;
         };

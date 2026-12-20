@@ -40,7 +40,7 @@ pub fn normalize(locale: &str) -> String {
         None => locale,
     };
     let mut parts = locale
-        .split(|c| c == '-' || c == '_')
+        .split(['-', '_'])
         .filter(|part| !part.is_empty());
     let Some(language) = parts.next() else {
         return String::new();
@@ -315,7 +315,7 @@ fn xml_attribute(text: &str, key: &str) -> Option<String> {
 /// The RTL languages are the ones Android's locale data marks as RTL.
 pub fn text_direction(locale: &str) -> &'static str {
     let language = locale
-        .split(|c| c == '-' || c == '_')
+        .split(['-', '_'])
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();

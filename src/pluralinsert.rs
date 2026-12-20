@@ -48,7 +48,7 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
             || tag[..start]
                 .chars()
                 .next_back()
-                .map_or(false, char::is_whitespace);
+                .is_some_and(char::is_whitespace);
         if boundary {
             let after = tag[start + name.len()..].trim_start();
             if let Some(after) = after.strip_prefix('=') {
@@ -84,7 +84,7 @@ fn item_spans(text: &str) -> Vec<(String, usize, usize)> {
             let is_item = region[name_end..]
                 .chars()
                 .next()
-                .map_or(false, |c| c.is_whitespace() || c == '>');
+                .is_some_and(|c| c.is_whitespace() || c == '>');
             if !is_item {
                 search = name_end;
                 continue;

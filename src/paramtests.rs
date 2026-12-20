@@ -123,7 +123,7 @@ pub fn distinct_display_names(results: &[MethodResult]) -> bool {
 /// Base method: the display name before `[` or `(`.
 fn base_method(display: &str) -> &str {
     let end = display
-        .find(|character| character == '[' || character == '(')
+        .find(['[', '('])
         .unwrap_or(display.len());
     display[..end].trim_end()
 }
