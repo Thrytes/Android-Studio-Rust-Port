@@ -237,6 +237,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     method_trace_dialog(ui, studio);
     device_tools_dialog(ui, studio);
     r8_mapping_dialog(ui, studio);
+    bundle_targeting_dialog(ui, studio);
     compose_animations_dialog(ui, studio);
     seam_lint_dialog(ui, studio);
     device_users_dialog(ui, studio);
@@ -17160,6 +17161,13 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             {
                 studio.open_manifest_inspector();
             }
+            if !studio.apk_page_alignment.is_empty() {
+                ui.label(
+                    RichText::new(&studio.apk_page_alignment)
+                        .size(10.5)
+                        .color(MUTED),
+                );
+            }
             let groups = crate::apkentries::by_component(&entries);
             egui::CollapsingHeader::new(RichText::new("By component").strong().size(11.0))
                 .default_open(true)
@@ -17383,6 +17391,68 @@ fn r8_mapping_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Bundle targeting: which configuration splits two device specs receive.
+fn bundle_targeting_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.bundle_targeting_open {
+        return;
+    }
+    let mut explain = false;
+    let mut close = false;
+    egui::Window::new("Bundle Targeting")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Splits (one per line: name: condition ...)")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.bundle_target_splits)
+                    .code_editor()
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Device A").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.bundle_target_spec_a)
+                        .desired_width(300.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Device B").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.bundle_target_spec_b)
+                        .desired_width(300.0),
+                );
+            });
+            if ui.button("Explain").clicked() {
+                explain = true;
+            }
+            if !studio.bundle_target_report.is_empty() {
+                egui::ScrollArea::vertical()
+                    .max_height(260.0)
+                    .show(ui, |ui| {
+                        for line in &studio.bundle_target_report {
+                            ui.label(RichText::new(line).monospace().size(10.0));
+                        }
+                    });
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if explain {
+        studio.explain_bundle_targeting();
+    }
+    if close {
+        studio.bundle_targeting_open = false;
+    }
+}
+
 /// Device Manager: SDK status, physical devices, virtual devices with
 /// launch/stop, and a wireless pairing entry point.
 fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -17424,6 +17494,9 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
                 if ui.button("Foreground service…").clicked() {
                     studio.open_foreground_service();
+                }
+                if ui.button("Bundle targeting...").clicked() {
+                    studio.open_bundle_targeting();
                 }
                 if ui.button("Pair Devices Using Wi-Fi").clicked() {
                     pair = true;

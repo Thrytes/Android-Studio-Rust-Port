@@ -14,6 +14,31 @@ success.
 | 4 | 100 projects | Not started. |
 | 5 | 250+ projects | Not started. |
 
+## Verified surface (2026-12-20)
+
+Latest gate run on Windows at HEAD `6096fa9` (shared checkout):
+
+- Full suite `cargo test --locked --no-fail-fast`: **11175 passed, 0 failed,
+  6 ignored**.
+- `scripts/verify.ps1`: **8/8 steps passed** (`check`, `lib`, `gui`, `cli`,
+  `workflow_e2e`, `terminal`, `lsp`, `subprocess_output`).
+- Release build `cargo build --locked --release`: **PASS**; the produced
+  `rstudio.exe --help` exits 0.
+- Release-mode library tests: **11047 passed, 0 failed**.
+
+These are build and test results for this checkout, not a real-project
+compatibility tier. The six ignored tests are the documented real-environment
+checks (Android SDK, JDK, warm Gradle cache, authorized device serial).
+
+## Not verified
+
+- Device and emulator rows (deployment, debugging, logcat, profiling).
+- Compose preview rendering (needs an external Kotlin/Compose host).
+- Signed packaging (the packaging output is an unsigned candidate; no signing
+  credentials exist).
+- Linux and macOS.
+- Compatibility tiers 1-5: no pinned real project has been executed.
+
 ## What gets recorded per project
 
 Revision, environment (JDK/SDK/Gradle), baseline build result with the

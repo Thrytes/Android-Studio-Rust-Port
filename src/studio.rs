@@ -2674,6 +2674,8 @@ pub struct Studio {
     pub density_target: String,
     pub density_plan: Option<crate::densityoverride::Plan>,
     pub density_message: String,
+    /// Bitmap name for the density variant inspector (RS-531).
+    pub density_name: String,
     /// Display density override dialog.
     pub device_error: Option<String>,
     pub selected_device: Option<String>,
@@ -2922,6 +2924,12 @@ pub struct Studio {
     pub json_path_open: bool,
     pub json_path_query: String,
     pub json_path_result: String,
+    /// JSON schema assistance: dialog flag, schema text, prefix and results.
+    pub json_schema_open: bool,
+    pub json_schema_text: String,
+    pub json_schema_prefix: String,
+    pub json_schema_completions: Vec<String>,
+    pub json_schema_problems: Vec<String>,
     /// Color picker dialog.
     pub color_picker_open: bool,
     pub color_hex: String,
@@ -2960,8 +2968,6 @@ pub struct Studio {
     /// Inline Variable dialog (Ctrl+Alt+N).
     pub inline_var_open: bool,
     pub inline_var_name: String,
-    pub macro_recording: bool,
-    macro_snapshot: Option<(String, usize)>,
     /// Introduce Variable dialog (Ctrl+Alt+V).
     pub introduce_var_open: bool,
     pub introduce_var_name: String,
@@ -3751,6 +3757,15 @@ pub struct Studio {
     pub template_contexts: String,
     /// Linked-editing session for the live template just inserted.
     pub live_template: Option<crate::livetemplates::Session>,
+    /// Macro recording (A2.051): captured actions while recording.
+    pub macro_recording: Option<Vec<crate::macrorecord::MacroAction>>,
+    /// Last captured frame: document path, text and caret.
+    macro_snapshot: Option<(std::path::PathBuf, String, usize)>,
+    /// Legacy Alt+M macro toggle: boolean flag and last text/caret frame.
+    macro_legacy_recording: bool,
+    macro_legacy_snapshot: Option<(String, usize)>,
+    /// Last finished macro, replayed by `replay_last_macro`.
+    pub last_macro: Option<Vec<crate::macrorecord::MacroAction>>,
     /// Interactive terminal in the Build window.
     pub terminal: Option<crate::terminal::Terminal>,
     pub terminal_input: String,
@@ -4039,6 +4054,8 @@ pub struct Studio {
     /// Gradle dependency list window.
     pub dependency_lines: Vec<String>,
     pub dependencies_open: bool,
+    /// Resolved libraries and their attached source jars (RS-391).
+    pub libraries: Vec<crate::libsources::Library>,
     dependencies_rx: Option<Receiver<Result<Vec<String>, String>>>,
     /// Device Manager tool window.
     pub device_manager_open: bool,
@@ -4475,6 +4492,7 @@ impl Studio {
             density_target: String::new(),
             density_plan: None,
             density_message: String::new(),
+            density_name: String::new(),
             device_error: None,
             selected_device: None,
             secondary_open: false,
@@ -4633,6 +4651,11 @@ impl Studio {
             location_replay_step: None,
             json_path_query: String::new(),
             json_path_result: String::new(),
+            json_schema_open: false,
+            json_schema_text: String::new(),
+            json_schema_prefix: String::new(),
+            json_schema_completions: Vec::new(),
+            json_schema_problems: Vec::new(),
             color_picker_open: false,
             color_hex: "#589DF6".to_string(),
             command_palette_open: false,
@@ -5205,8 +5228,11 @@ impl Studio {
             templates_query: String::new(),
             template_contexts: String::new(),
             live_template: None,
-            macro_recording: false,
+            macro_recording: None,
             macro_snapshot: None,
+            macro_legacy_recording: false,
+            macro_legacy_snapshot: None,
+            last_macro: None,
             terminal: None,
             terminal_input: String::new(),
             terminal_focus: false,
@@ -5416,6 +5442,7 @@ impl Studio {
             patch_apply_error: None,
             dependency_lines: Vec::new(),
             dependencies_open: false,
+            libraries: Vec::new(),
             dependencies_rx: None,
             device_manager_open: false,
             bugreport_open: false,
@@ -5952,6 +5979,7 @@ impl Studio {
     /// list is shared with the editor layouter by `Arc`, so a frame costs one
     /// pointer clone instead of copying the whole document's tokens.
     pub fn refresh_highlight(&mut self) {
+        self.capture_macro_frame();
         let Some(doc) = self.doc() else {
             self.highlight_tokens = std::sync::Arc::new(Vec::new());
             self.highlight_text.clear();
@@ -6029,10 +6057,14 @@ impl Studio {
     }
 
     /// Verify the pasted apksigner output.
+    ///
+    /// The v2/v3 release check decides pass/fail; `apksig` adds the measured
+    /// per-scheme verdict and the reason a modified file was rejected.
     pub fn verify_signing_output(&mut self) {
+        let measured = crate::apksig::summary(&self.signing_verify_output);
         match crate::signingwizard::verify_apk(&self.signing_verify_output) {
-            Ok(()) => self.signing_message = "Signature verified (v2/v3).".to_string(),
-            Err(error) => self.signing_message = error,
+            Ok(()) => self.signing_message = format!("Signature verified (v2/v3). {measured}"),
+            Err(error) => self.signing_message = format!("{error} ({measured})"),
         }
     }
 
@@ -6178,6 +6210,8 @@ impl Studio {
         doc.overwrite_disk()
             .map_err(|error| format!("{}: {error}", path.display()))
     }
+
+
 
     /// Show package leaf labels in the Android view (RS-407).
     ///
@@ -7139,12 +7173,6 @@ impl Studio {
         if extension == "java" {
             return self.format_java_active();
         }
-        // Kotlin without a language server still formats locally: the same
-        // brace-aware formatter, with raw-string interiors left untouched.
-        if (extension == "kt" || extension == "kts") && self.lsp.is_none() {
-            return self.format_kotlin_active();
-        }
-        let mut range_failed = false;
         // Kotlin without a language server still formats locally: the same
         // brace-aware formatter, with raw-string interiors left untouched.
         if (extension == "kt" || extension == "kts") && self.lsp.is_none() {
@@ -9438,6 +9466,7 @@ impl Studio {
             Err(error) => self.secondary_message = error,
         }
     }
+
 
 
 
@@ -18086,6 +18115,7 @@ impl Studio {
         )
     }
 
+
     /// Parse an ART method trace and fill the capture details (RS-243).
     ///
     /// The file is binary after its text header, so it is read as bytes. A
@@ -18218,6 +18248,10 @@ impl Studio {
             configurations.join(", ")
         )
     }
+
+
+
+
 
 
 
@@ -18380,6 +18414,9 @@ impl Studio {
         // Resolve the target's string references for the annotation locale,
         // naming the locale that supplied each text.
         let values = self.preview_values_files();
+        let pseudo_locale = locale
+            .as_deref()
+            .filter(|locale| matches!(*locale, "en-XA" | "ar-XB"));
         for resolved in crate::previewlocale::resolve_for_preview(&params, &source, &values) {
             lines.push(match (&resolved.text, &resolved.origin) {
                 (Some(text), Some(origin)) => {
@@ -18387,6 +18424,12 @@ impl Studio {
                 }
                 _ => format!("string {} = <missing>", resolved.key),
             });
+            if let (Some(locale), Some(text)) = (pseudo_locale, &resolved.text) {
+                lines.push(format!(
+                    "{locale}: {}",
+                    crate::pseudolocalize::pseudo(text, locale)
+                ));
+            }
         }
         if !self.compose_strings.is_empty() {
             lines.push(format!("strings: {}", self.compose_strings.join(", ")));
@@ -18753,6 +18796,9 @@ impl Studio {
             self.location_replay_at = None;
         }
     }
+
+
+
 
 
 
@@ -19719,22 +19765,22 @@ impl Studio {
 
     /// Start or stop recording an editor macro (Alt+M); returns the new state.
     pub fn toggle_macro_recording(&mut self) -> bool {
-        self.macro_recording = !self.macro_recording;
-        if self.macro_recording {
+        self.macro_legacy_recording = !self.macro_legacy_recording;
+        if self.macro_legacy_recording {
             self.macro_actions.clear();
-            self.macro_snapshot = self.doc().map(|doc| (doc.text.clone(), doc.caret));
+            self.macro_legacy_snapshot = self.doc().map(|doc| (doc.text.clone(), doc.caret));
         } else {
-            self.macro_snapshot = None;
+            self.macro_legacy_snapshot = None;
         }
-        self.macro_recording
+        self.macro_legacy_recording
     }
 
     /// Capture the editor change since the last frame into the recording.
     pub fn capture_macro_step(&mut self) {
-        if !self.macro_recording {
+        if !self.macro_legacy_recording {
             return;
         }
-        let Some((old, old_caret)) = self.macro_snapshot.clone() else {
+        let Some((old, old_caret)) = self.macro_legacy_snapshot.clone() else {
             return;
         };
         let Some(doc) = self.doc() else {
@@ -19746,7 +19792,7 @@ impl Studio {
         }
         self.macro_actions
             .extend(crate::macrorecord::capture(&old, &new, old_caret, new_caret));
-        self.macro_snapshot = Some((new, new_caret));
+        self.macro_legacy_snapshot = Some((new, new_caret));
     }
 
     /// Replay the recorded macro on the active document as one undo step.
@@ -19770,7 +19816,7 @@ impl Studio {
         let after = doc.caret_state();
         doc.record_command(&old, before, after);
         let snapshot = self.doc().map(|doc| (doc.text.clone(), doc.caret));
-        self.macro_snapshot = snapshot;
+        self.macro_legacy_snapshot = snapshot;
         actions.len()
     }
 
@@ -21175,6 +21221,72 @@ impl Studio {
 
 
 
+    /// Start capturing editor changes as a macro.
+    pub fn start_macro_recording(&mut self) {
+        self.macro_recording = Some(Vec::new());
+        self.macro_snapshot = self
+            .doc()
+            .map(|doc| (doc.path.clone(), doc.text.clone(), doc.caret));
+        self.banner = Some(Banner::Info(
+            "Recording macro - Ctrl+Alt+Shift+R stops.".to_string(),
+        ));
+    }
+
+    /// Stop recording, compact the stream and keep it for replay.
+    pub fn stop_macro_recording(&mut self) {
+        let Some(raw) = self.macro_recording.take() else {
+            return;
+        };
+        let actions = crate::macrorecord::record(&raw);
+        self.banner = Some(Banner::Info(crate::macrorecord::summary(&actions)));
+        if !actions.is_empty() {
+            self.last_macro = Some(actions);
+        }
+    }
+
+    /// Replay the last macro in the active document as one undo step.
+    pub fn replay_last_macro(&mut self) {
+        let Some(actions) = self.last_macro.clone() else {
+            self.banner = Some(Banner::Info("No recorded macro.".to_string()));
+            return;
+        };
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let old = doc.text.clone();
+        let before = doc.caret_state();
+        let (new, caret) = crate::macrorecord::replay_with_caret(&old, &actions);
+        if new == old {
+            return;
+        }
+        doc.text = new;
+        doc.set_caret(caret, caret);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+    }
+
+    /// Feed the macro recorder with the change since the previous frame.
+    fn capture_macro_frame(&mut self) {
+        if self.macro_recording.is_none() {
+            return;
+        }
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let path = doc.path.clone();
+        let text = doc.text.clone();
+        let caret = doc.caret;
+        if let Some((old_path, old_text, old_caret)) = self.macro_snapshot.take() {
+            if old_path == path {
+                let actions = crate::macrorecord::capture(&old_text, &text, old_caret, caret);
+                if let Some(recording) = self.macro_recording.as_mut() {
+                    recording.extend(actions);
+                }
+            }
+        }
+        self.macro_snapshot = Some((path, text, caret));
+    }
+
     /// Insert a picked emoji at the caret as one undo step.
     pub fn insert_emoji(&mut self, glyph: &str) {
         let Some(doc) = self.doc_mut() else {
@@ -21926,6 +22038,7 @@ impl Studio {
             None => format!("{view}.{name} is not declared"),
         }
     }
+
 
     /// Filtered hits for the current query, capped for the list view.
     pub fn class_search_results(&self) -> Vec<crate::symbolindex::Declaration> {
@@ -23706,6 +23819,7 @@ impl Studio {
 
 
 
+
     pub fn send_device_text(&mut self) -> Result<(), String> {
         let (adb, serial) = self.device_target()?;
         let text = std::mem::take(&mut self.device_text);
@@ -24295,6 +24409,10 @@ impl Studio {
             .unwrap_or_default();
         crate::buildtype::task(&module, self.buildtype_name.trim())
     }
+
+
+
+
 
 
 
@@ -25991,6 +26109,44 @@ impl Studio {
         self.dependencies_open = true;
     }
 
+    /// Load the dependency metadata feed (RS-391).
+    ///
+    /// One line per library: `coordinate binary=<jar> [sources=<jar>]`.
+    pub fn load_libraries(&mut self, metadata: &str) {
+        self.libraries = crate::libsources::parse_metadata(metadata);
+    }
+
+    /// Attach a sources jar to one library by coordinate.
+    pub fn attach_sources(&mut self, name: &str, sources: &str) {
+        self.libraries = crate::libsources::attach(&self.libraries, name, sources);
+    }
+
+    /// Open the sources of the library at `index`, or explain why not.
+    ///
+    /// A library without a sources jar never opens its binary as if it were
+    /// readable source: the fallback message is shown instead.
+    pub fn open_library_source(&mut self, index: usize) {
+        let Some(library) = self.libraries.get(index).cloned() else {
+            return;
+        };
+        match crate::libsources::resolve(&library) {
+            Some(sources) => self.open_at_line(Path::new(sources), 1),
+            None => {
+                self.banner = Some(Banner::Info(crate::libsources::open_target(&library)));
+            }
+        }
+    }
+
+    /// Conventional sources jar name for a Maven coordinate.
+    pub fn inferred_source_jar(&self, coordinate: &str) -> String {
+        crate::libsources::source_jar_name(coordinate)
+    }
+
+    /// Header line for the library list.
+    pub fn library_summary(&self) -> String {
+        crate::libsources::summary(&self.libraries)
+    }
+
     // ------------------------------------------------------- device manager
 
     /// Refresh device rows through `adb`, restarting a dead server once.
@@ -26736,6 +26892,54 @@ impl Studio {
         crate::overlay::parse(text).normalized().to_text()
     }
 
+    /// Density variants of the bitmap `name` in the project, with their pixel
+    /// sizes read from the file headers (RS-531).
+    pub fn density_variants(&self, name: &str) -> Vec<(String, (u32, u32))> {
+        let mut variants = Vec::new();
+        for node in self.tree.iter().filter(|node| !node.is_dir) {
+            let Some(file) = node.path.file_name().and_then(|file| file.to_str()) else {
+                continue;
+            };
+            if file.split('.').next().unwrap_or("") != name {
+                continue;
+            }
+            let Some(folder) = node
+                .path
+                .parent()
+                .and_then(|dir| dir.file_name())
+                .and_then(|dir| dir.to_str())
+            else {
+                continue;
+            };
+            if crate::densityinspect::parse_density(folder).is_none() {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&node.path) else {
+                continue;
+            };
+            let Some(info) = crate::drawablepreview::image_info(file, &bytes) else {
+                continue;
+            };
+            variants.push((folder.to_string(), (info.width, info.height)));
+        }
+        variants.sort_by(|a, b| a.0.cmp(&b.0));
+        variants
+    }
+
+    /// Side-by-side dp sizes for two density variants of a bitmap.
+    pub fn density_compare(&self, name: &str) -> Vec<String> {
+        let variants = self.density_variants(name);
+        let mut lines = match (variants.first(), variants.get(1)) {
+            (Some(first), Some(second)) => crate::densityinspect::compare(
+                (first.0.as_str(), first.1),
+                (second.0.as_str(), second.1),
+            ),
+            _ => Vec::new(),
+        };
+        lines.push(crate::densityinspect::summary(&variants));
+        lines
+    }
+
     /// Background work currently running, for the Monitor.
     pub fn active_workers(&self) -> usize {
         let mut workers = 0;
@@ -27433,6 +27637,71 @@ impl Studio {
             })
             .unwrap_or_else(|| "No value at this path".to_string());
         self.json_path_result = result;
+    }
+
+    /// Open JSON schema assistance for the active JSON buffer (RS-387).
+    pub fn open_json_schema_assistance(&mut self) {
+        if self.doc().map(|doc| doc.extension() == "json").unwrap_or(false) {
+            self.json_schema_open = true;
+            self.run_json_schema_check();
+            self.refresh_json_schema_completions();
+        } else {
+            self.banner = Some(Banner::Info(
+                "Open a JSON file for schema assistance.".to_string(),
+            ));
+        }
+    }
+
+    /// Validate the active document against the schema text.
+    ///
+    /// Scalar members are checked with their declared types; objects and
+    /// arrays only by their opening bracket, matching `validate_value`.
+    pub fn run_json_schema_check(&mut self) {
+        self.json_schema_problems.clear();
+        fn pairs(value: &serde_json::Value) -> Vec<(String, String)> {
+            let serde_json::Value::Object(map) = value else {
+                return Vec::new();
+            };
+            map.iter()
+                .map(|(key, value)| {
+                    let text = match value {
+                        serde_json::Value::String(text) => text.clone(),
+                        serde_json::Value::Array(_) => "[".to_string(),
+                        serde_json::Value::Object(_) => "{".to_string(),
+                        other => other.to_string(),
+                    };
+                    (key.clone(), text)
+                })
+                .collect()
+        }
+        let Some(text) = self.doc().map(|doc| doc.text.clone()) else {
+            return;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            self.json_schema_problems
+                .push("Document is not valid JSON.".to_string());
+            return;
+        };
+        let schema = crate::jsonschema::parse_schema(&self.json_schema_text);
+        let document = pairs(&value);
+        self.json_schema_problems = crate::jsonschema::validate(&schema, &document);
+        for name in crate::jsonschema::required_fields(&self.json_schema_text) {
+            if !document.iter().any(|(key, _)| key == &name) {
+                self.json_schema_problems.push(format!("missing required {name}"));
+            }
+        }
+    }
+
+    /// Property completions for the typed prefix, from the schema text.
+    pub fn refresh_json_schema_completions(&mut self) {
+        let schema = crate::jsonschema::parse_schema(&self.json_schema_text);
+        self.json_schema_completions =
+            crate::jsonschema::completions(&schema, &self.json_schema_prefix);
+    }
+
+    /// One-line schema description for the dialog header.
+    pub fn json_schema_summary(&self) -> String {
+        crate::jsonschema::summary(&crate::jsonschema::parse_schema(&self.json_schema_text))
     }
 
     // ------------------------------------------------------- layout editor
@@ -28764,45 +29033,6 @@ impl Studio {
 }
 
 impl Studio {
-    /// Parse both Room schema texts and check the version direction.
-    fn room_schema_pair(&self) -> Result<(crate::roommigration::Schema, crate::roommigration::Schema), String> {
-        let from = crate::roommigration::parse_schema(&self.room_schema_from);
-        let to = crate::roommigration::parse_schema(&self.room_schema_to);
-        crate::roommigration::validate(&from, &to)?;
-        Ok((from, to))
-    }
-
-    /// Columns the migration must add (`table.column`).
-    pub fn room_missing_columns(&self) -> Vec<String> {
-        self.room_schema_pair()
-            .map(|(from, to)| crate::roommigration::missing_columns(&from, &to))
-            .unwrap_or_default()
-    }
-
-    /// Columns dropped between the versions.
-    pub fn room_extra_columns(&self) -> Vec<String> {
-        self.room_schema_pair()
-            .map(|(from, to)| crate::roommigration::extra_columns(&from, &to))
-            .unwrap_or_default()
-    }
-
-    /// Lines of the instrumented Room migration test.
-    pub fn room_test_plan(&self) -> Vec<String> {
-        self.room_schema_pair()
-            .map(|(from, to)| crate::roommigration::test_plan(&from, &to))
-            .unwrap_or_default()
-    }
-
-    /// One-line migration summary, or the version error.
-    pub fn room_migration_summary(&self) -> String {
-        match self.room_schema_pair() {
-            Ok((from, to)) => crate::roommigration::summary(&from, &to),
-            Err(message) => message,
-        }
-    }
-}
-
-impl Studio {
     /// Load generated Safe Args Directions text (RS-543).
     pub fn load_safe_directions(&mut self, text: &str) {
         self.safe_directions = crate::safeargs::parse_directions(text);
@@ -28911,6 +29141,45 @@ impl Studio {
     }
 }
 
+impl Studio {
+    /// Parse both Room schema texts and check the version direction.
+    fn room_schema_pair(&self) -> Result<(crate::roommigration::Schema, crate::roommigration::Schema), String> {
+        let from = crate::roommigration::parse_schema(&self.room_schema_from);
+        let to = crate::roommigration::parse_schema(&self.room_schema_to);
+        crate::roommigration::validate(&from, &to)?;
+        Ok((from, to))
+    }
+
+    /// Columns the migration must add (`table.column`).
+    pub fn room_missing_columns(&self) -> Vec<String> {
+        self.room_schema_pair()
+            .map(|(from, to)| crate::roommigration::missing_columns(&from, &to))
+            .unwrap_or_default()
+    }
+
+    /// Columns dropped between the versions.
+    pub fn room_extra_columns(&self) -> Vec<String> {
+        self.room_schema_pair()
+            .map(|(from, to)| crate::roommigration::extra_columns(&from, &to))
+            .unwrap_or_default()
+    }
+
+    /// Lines of the instrumented Room migration test.
+    pub fn room_test_plan(&self) -> Vec<String> {
+        self.room_schema_pair()
+            .map(|(from, to)| crate::roommigration::test_plan(&from, &to))
+            .unwrap_or_default()
+    }
+
+    /// One-line migration summary, or the version error.
+    pub fn room_migration_summary(&self) -> String {
+        match self.room_schema_pair() {
+            Ok((from, to)) => crate::roommigration::summary(&from, &to),
+            Err(message) => message,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -28944,6 +29213,29 @@ mod tests {
         let byte = text.find(needle).expect("needle in text");
         let start = text[..byte].chars().count();
         (start, start + needle.chars().count())
+    }
+
+    #[test]
+    fn creating_a_package_writes_the_directory_chain_once() {
+        let root = scratch("new-package");
+        fs::create_dir_all(root.join("app/src/main/java/com")).unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_new_package(&root.join("app/src/main/java"));
+        assert_eq!(studio.new_package_root, "app/src/main/java");
+        studio.new_package_query = "com.app.ui".into();
+        studio.create_package().unwrap();
+        assert!(root.join("app/src/main/java/com/app/ui").is_dir());
+
+        // A second run finds the chain on disk and creates nothing.
+        studio.new_package_query = "com.app.ui".into();
+        studio.create_package().unwrap();
+        assert!(root.join("app/src/main/java/com/app/ui").is_dir());
+
+        // An invalid name is refused before anything is written.
+        studio.new_package_query = "Com.app".into();
+        assert!(studio.create_package().is_err());
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -29907,6 +30199,70 @@ mod tests {
     }
 
     #[test]
+    fn json_schema_assistance_completes_and_validates() {
+        let root = scratch("json-schema");
+        let file = root.join("data.json");
+        fs::write(&file, r#"{"name": "Ada", "age": "old", "extra": 1}"#).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.json_schema_text = r#"{"properties": {"name": {"type": "string"}, "age": {"type": "integer"}}, "required": ["name", "email"]}"#.to_string();
+        studio.json_schema_prefix = "na".to_string();
+        studio.open_json_schema_assistance();
+
+        assert!(studio.json_schema_open);
+        assert_eq!(studio.json_schema_completions, vec!["name"]);
+        let problems = studio.json_schema_problems.join("\n");
+        assert!(problems.contains("age"), "{problems}");
+        assert!(problems.contains("extra"), "{problems}");
+        assert!(problems.contains("missing required email"), "{problems}");
+        assert!(studio.json_schema_summary().contains("2 property(ies)"));
+
+        // An invalid document is reported, not guessed.
+        studio.doc_mut().unwrap().text = "not json".into();
+        studio.run_json_schema_check();
+        assert!(studio.json_schema_problems[0].contains("not valid JSON"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn library_sources_attach_and_open() {
+        let root = scratch("lib-sources");
+        let dir = root.join("caches");
+        fs::create_dir_all(&dir).unwrap();
+        let sources = dir.join("core-sources.jar");
+        fs::write(&sources, "source").unwrap();
+        let mut studio = studio_for(&root);
+        studio.load_libraries(
+            "androidx.core:core-ktx:1.12.0 binary=C:/caches/core.jar\ncom.google.guava:guava:33.0.0-jre binary=C:/caches/guava.jar\n",
+        );
+        assert_eq!(studio.libraries.len(), 2);
+        assert_eq!(studio.library_summary(), "2 librar(ies), 0 with sources");
+
+        studio.attach_sources(
+            "androidx.core:core-ktx:1.12.0",
+            &sources.display().to_string(),
+        );
+        assert_eq!(studio.library_summary(), "2 librar(ies), 1 with sources");
+        studio.open_library_source(0);
+        assert!(studio
+            .doc()
+            .is_some_and(|doc| doc.path.ends_with("core-sources.jar")));
+
+        // A library without sources explains instead of opening the binary.
+        studio.open_library_source(1);
+        assert!(studio.banner.as_ref().is_some_and(|banner| {
+            matches!(banner, Banner::Info(message) if message.contains("decompiled"))
+        }));
+        assert_eq!(
+            studio.inferred_source_jar("androidx.core:core-ktx:1.12.0"),
+            "core-ktx-1.12.0-sources.jar"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn tree_skips_generated_directories() {
         let root = scratch("tree");
         fs::create_dir_all(root.join("app/src/main")).unwrap();
@@ -29951,6 +30307,7 @@ mod tests {
             None
         );
     }
+
 
     #[test]
     fn layout_inspector_finds_the_tapped_view() {
@@ -30368,28 +30725,6 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn creating_a_package_writes_the_directory_chain_once() {
-        let root = scratch("new-package");
-        fs::create_dir_all(root.join("app/src/main/java/com")).unwrap();
-        let mut studio = studio_for(&root);
-        studio.open_new_package(&root.join("app/src/main/java"));
-        assert_eq!(studio.new_package_root, "app/src/main/java");
-        studio.new_package_query = "com.app.ui".into();
-        studio.create_package().unwrap();
-        assert!(root.join("app/src/main/java/com/app/ui").is_dir());
-
-        // A second run finds the chain on disk and creates nothing.
-        studio.new_package_query = "com.app.ui".into();
-        studio.create_package().unwrap();
-        assert!(root.join("app/src/main/java/com/app/ui").is_dir());
-
-        // An invalid name is refused before anything is written.
-        studio.new_package_query = "Com.app".into();
-        assert!(studio.create_package().is_err());
-
-        let _ = fs::remove_dir_all(&root);
-    }
 
     #[test]
     fn creating_a_sibling_directory_stays_beside_the_selected_folder() {
@@ -31046,6 +31381,7 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         );
     }
 
+
     #[test]
     fn breadcrumbs_follow_the_active_file() {
         let root = scratch("breadcrumbs");
@@ -31649,6 +31985,49 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
 
 
     #[test]
+    fn recorded_macro_replays_two_edits_and_a_caret_move() {
+        let root = scratch("macro-replay");
+        let first = root.join("a.kt");
+        fs::write(&first, "hello world\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&first);
+
+        studio.start_macro_recording();
+        // Edit 1: prefix the line; the caret follows the typed text.
+        {
+            let doc = studio.doc_mut().unwrap();
+            doc.text = "> hello world\n".to_string();
+            doc.set_caret(2, 2);
+        }
+        studio.refresh_highlight();
+        // A pure cursor movement between the two edits.
+        studio.doc_mut().unwrap().set_caret(5, 5);
+        studio.refresh_highlight();
+        // Edit 2: insert one character at the caret.
+        {
+            let doc = studio.doc_mut().unwrap();
+            doc.text = "> helXlo world\n".to_string();
+            doc.set_caret(6, 6);
+        }
+        studio.refresh_highlight();
+        studio.stop_macro_recording();
+
+        let actions = studio.last_macro.clone().unwrap();
+        assert!(actions
+            .iter()
+            .any(|action| matches!(action, crate::macrorecord::MacroAction::MoveCaret(_))));
+
+        // Replay the same sequence in a second file.
+        let second = root.join("b.kt");
+        fs::write(&second, "hello world\n").unwrap();
+        studio.request_file(&second);
+        studio.replay_last_macro();
+        assert_eq!(studio.doc().unwrap().text, "> helXlo world\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn refresh_highlight_tracks_edits_and_reuses_the_cache() {
         let root = scratch("highlight-incremental");
         let file = root.join("Big.kt");
@@ -32178,6 +32557,7 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         assert!(shown.contains("-let··x·=·1;"), "unexpected view: {shown}");
         assert!(shown.contains("+let·x·=·1;"), "unexpected view: {shown}");
     }
+
 
     #[test]
     fn heap_reference_path_reaches_the_nearest_root() {
@@ -36198,6 +36578,73 @@ not a snapshot line
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn asset_packs_model_delivery_and_validation() {
+        let root = scratch("asset-packs");
+        let mut studio = studio_for(&root);
+        studio.load_asset_packs(
+            ":sample install-time assets/level1.png\n:extra on-demand assets/skin.png\n",
+        );
+        assert_eq!(studio.asset_packs.len(), 2);
+        assert_eq!(
+            studio.asset_pack_delivery("sample").as_deref(),
+            Some("install-time")
+        );
+        assert_eq!(
+            studio.asset_pack_delivery("extra").as_deref(),
+            Some("on-demand")
+        );
+        assert!(studio.asset_pack_summary().contains("2 pack(s)"));
+        let note = studio.asset_pack_gradle_note();
+        assert!(note.contains("sample"), "{note}");
+        assert!(note.contains("extra"), "{note}");
+        assert!(studio.asset_pack_errors().is_empty());
+
+        // A reload takes the new modes and reports a pack that cannot ship.
+        studio.load_asset_packs(
+            ":sample fast-follow assets/level2.png\n:bad sideways b.png\n",
+        );
+        assert_eq!(
+            studio.asset_pack_delivery("sample").as_deref(),
+            Some("fast-follow")
+        );
+        assert!(studio
+            .asset_pack_errors()
+            .iter()
+            .any(|error| error.contains("bad")));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn safe_args_factories_resolve_to_nav_xml() {
+        let root = scratch("safeargs");
+        fs::create_dir_all(root.join("app/src/main/res/navigation")).unwrap();
+        fs::write(
+            root.join("app/src/main/res/navigation/nav_main.xml"),
+            "<navigation>\n  <fragment android:id=\"@+id/home\">\n    <action android:id=\"@+id/action_home_to_detail\" app:destination=\"@id/detail\"/>\n  </fragment>\n</navigation>\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        let generated = "class HomeFragmentDirections {\n    fun actionHomeToDetail(id: Int, title: String): NavDirections = action(...)\n}\n";
+        studio.load_safe_directions(generated);
+        assert_eq!(studio.safe_directions.len(), 1);
+        assert_eq!(studio.safe_directions[0].action, "actionHomeToDetail");
+        assert!(studio.safeargs_summary().contains("home_to_detail"));
+
+        let xml = studio.safe_direction_xml("actionHomeToDetail").unwrap();
+        assert!(xml.iter().any(|line| line.contains("action_home_to_detail")));
+        assert!(xml.iter().any(|line| line.contains("argType=\"integer\"")));
+
+        studio.open_safe_direction("actionHomeToDetail").unwrap();
+        assert_eq!(studio.cursor.0, 3, "the action declaration line");
+
+        // Unknown factories are refused with a name.
+        assert!(studio.open_safe_direction("actionMissing").is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
 
 
 
@@ -38249,34 +38696,6 @@ annotation class MyPreviews {
         let _ = fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn safe_args_factories_resolve_to_nav_xml() {
-        let root = scratch("safeargs");
-        fs::create_dir_all(root.join("app/src/main/res/navigation")).unwrap();
-        fs::write(
-            root.join("app/src/main/res/navigation/nav_main.xml"),
-            "<navigation>\n  <fragment android:id=\"@+id/home\">\n    <action android:id=\"@+id/action_home_to_detail\" app:destination=\"@id/detail\"/>\n  </fragment>\n</navigation>\n",
-        )
-        .unwrap();
-        let mut studio = studio_for(&root);
-        let generated = "class HomeFragmentDirections {\n    fun actionHomeToDetail(id: Int, title: String): NavDirections = action(...)\n}\n";
-        studio.load_safe_directions(generated);
-        assert_eq!(studio.safe_directions.len(), 1);
-        assert_eq!(studio.safe_directions[0].action, "actionHomeToDetail");
-        assert!(studio.safeargs_summary().contains("home_to_detail"));
-
-        let xml = studio.safe_direction_xml("actionHomeToDetail").unwrap();
-        assert!(xml.iter().any(|line| line.contains("action_home_to_detail")));
-        assert!(xml.iter().any(|line| line.contains("argType=\"integer\"")));
-
-        studio.open_safe_direction("actionHomeToDetail").unwrap();
-        assert_eq!(studio.cursor.0, 3, "the action declaration line");
-
-        // Unknown factories are refused with a name.
-        assert!(studio.open_safe_direction("actionMissing").is_err());
-
-        let _ = fs::remove_dir_all(&root);
-    }
 
 
     #[test]
@@ -38398,43 +38817,7 @@ annotation class MyPreviews {
         let _ = fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn asset_packs_model_delivery_and_validation() {
-        let root = scratch("asset-packs");
-        let mut studio = studio_for(&root);
-        studio.load_asset_packs(
-            ":sample install-time assets/level1.png\n:extra on-demand assets/skin.png\n",
-        );
-        assert_eq!(studio.asset_packs.len(), 2);
-        assert_eq!(
-            studio.asset_pack_delivery("sample").as_deref(),
-            Some("install-time")
-        );
-        assert_eq!(
-            studio.asset_pack_delivery("extra").as_deref(),
-            Some("on-demand")
-        );
-        assert!(studio.asset_pack_summary().contains("2 pack(s)"));
-        let note = studio.asset_pack_gradle_note();
-        assert!(note.contains("sample"), "{note}");
-        assert!(note.contains("extra"), "{note}");
-        assert!(studio.asset_pack_errors().is_empty());
 
-        // A reload takes the new modes and reports a pack that cannot ship.
-        studio.load_asset_packs(
-            ":sample fast-follow assets/level2.png\n:bad sideways b.png\n",
-        );
-        assert_eq!(
-            studio.asset_pack_delivery("sample").as_deref(),
-            Some("fast-follow")
-        );
-        assert!(studio
-            .asset_pack_errors()
-            .iter()
-            .any(|error| error.contains("bad")));
-
-        let _ = fs::remove_dir_all(&root);
-    }
 
 
 
@@ -40078,6 +40461,7 @@ annotation class MyPreviews {
 
         let _ = fs::remove_dir_all(&root);
     }
+
 
     #[test]
     fn coverage_lines_are_kept_for_the_gutter() {
@@ -41910,4 +42294,78 @@ R100\told/Old.kt\tnew/New.kt
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Minimal PNG carrying only the signature and IHDR size fields.
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        bytes.extend(13u32.to_be_bytes());
+        bytes.extend(b"IHDR");
+        bytes.extend(width.to_be_bytes());
+        bytes.extend(height.to_be_bytes());
+        bytes.extend([8, 6, 0, 0, 0]);
+        bytes.extend([0, 0, 0, 0]);
+        bytes
+    }
+
+    #[test]
+    fn density_compare_reports_two_bitmap_variants() {
+        let root = scratch("density-inspect");
+        let hdpi = root.join("res/drawable-hdpi/icon.png");
+        let xhdpi = root.join("res/drawable-xhdpi/icon.png");
+        fs::create_dir_all(hdpi.parent().unwrap()).unwrap();
+        fs::create_dir_all(xhdpi.parent().unwrap()).unwrap();
+        // 48x48 at hdpi and 64x64 at xhdpi are both 32dp.
+        fs::write(&hdpi, png_header(48, 48)).unwrap();
+        fs::write(&xhdpi, png_header(64, 64)).unwrap();
+
+        let studio = studio_for(&root);
+        let variants = studio.density_variants("icon");
+        assert_eq!(variants.len(), 2, "{variants:?}");
+        assert_eq!(variants[0].0, "drawable-hdpi");
+        assert_eq!(variants[0].1, (48, 48));
+        let report = studio.density_compare("icon");
+        assert_eq!(report[0], "drawable-hdpi: 48x48 px = 32.0x32.0 dp");
+        assert_eq!(report[1], "drawable-xhdpi: 64x64 px = 32.0x32.0 dp");
+        assert_eq!(report.last().unwrap(), "2 variant(s), 0 mismatch");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pseudo_locale_renders_strings_without_writing_resources() {
+        let root = scratch("pseudo-locale");
+        let values = root.join("res/values");
+        fs::create_dir_all(&values).unwrap();
+        fs::write(
+            values.join("strings.xml"),
+            "<resources>\n    <string name=\"title\">Hello world</string>\n</resources>\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Home.kt"),
+            "@Preview(locale = \"en-XA\")\n@Composable\nfun Home() {\n    Text(R.string.title)\n}\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_compose_preview();
+        let index = studio
+            .compose_targets
+            .iter()
+            .position(|target| target.function == "Home")
+            .unwrap();
+        studio.select_compose_target(index);
+
+        let config = studio.compose_config(index);
+        // The accented form is shown next to the real value; no values-en-XA
+        // file exists and none is written.
+        assert!(
+            config
+                .iter()
+                .any(|line| line.starts_with("en-XA: [Ĥéļļó wórļd]")),
+            "{config:?}"
+        );
+        assert!(!root.join("res/values-en-XA").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
 }
+

@@ -5,6 +5,25 @@ Built 2026-12-18 from the evidence notes (`.coding-progress/evidence/`), the
 proposals (`.coding-progress/proposals/`), the state written inside claim
 markers (`.coding-progress/claims/`), and the last 80 commits.
 
+## Artifact map (2026-12-20)
+
+`.coding-progress/` is a local, gitignored working directory; these artifacts
+are not committed.
+
+| Claim | Artifact |
+|---|---|
+| Full suite green: 11175 passed / 0 failed / 6 ignored | `.coding-progress/GATE-REPORT-2.md` (HEAD `6096fa9`) |
+| `verify.ps1` 8/8 steps passed | `.coding-progress/GATE-REPORT-2.md`, section 1 |
+| Release build PASS, binary smoke test, release lib tests 11047 | `.coding-progress/RELEASE-BUILD-REPORT.md` |
+| Earlier full-suite sweep (10848 lib tests at `cbedbec`) | `.coding-progress/FULL-SUITE-REPORT.md` |
+| Earlier gate with 2 gui failures (superseded by gate 2) | `.coding-progress/GATE-REPORT.md` |
+| Ledger totals: 800 rows - 9 passed, 387 wired, 231 partial, 173 helper | `.coding-progress/features.json` |
+| 404 partial+helper rows: 201 partial with proposal, 30 partial without, 170 helper without claim | `.coding-progress/GAP-REPORT.md` |
+| GUI proposal queue: 56 ids - 16 apply, 17 already present, 23 conflict | `.coding-progress/APPLY-BACKLOG.md` |
+| Passed-row audit: 9 solid, 10 proposed demotions | `.coding-progress/passed-audit.md` |
+| Consolidated patch notes (`a2`, `a2-studio`, `a4`, `a4-studio`, `debug`, `gui`, `gui-2`, `studio`, `studio-2`, `studio-3`) | `.coding-progress/proposals/CONSOLIDATED-*.md` (with matching `.patch`) |
+| Per-row evidence in the tables below | `.coding-progress/evidence/`, `claims/`, `proposals/` |
+
 ## Vocabulary
 
 - **verified working** - the behavior works today and the source names a passing check.
