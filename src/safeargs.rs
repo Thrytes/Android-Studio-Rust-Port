@@ -238,7 +238,7 @@ fn snake_case(text: &str) -> String {
             // acronym so `HTTPServer` splits as `HTTP` | `Server`.
             let boundary = previous.is_lowercase()
                 || previous.is_numeric()
-                || (previous.is_uppercase() && next.map_or(false, |n| n.is_lowercase()));
+                || (previous.is_uppercase() && next.is_some_and(|n| n.is_lowercase()));
             if boundary {
                 out.push('_');
             }

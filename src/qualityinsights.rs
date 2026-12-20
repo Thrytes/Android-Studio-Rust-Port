@@ -93,7 +93,7 @@ fn looks_like_version(token: &str) -> bool {
 pub fn current_release<'a>(issues: &'a [Issue], version: &str) -> Vec<&'a Issue> {
     issues
         .iter()
-        .filter(|issue| issue.version.as_deref().map_or(true, |tag| tag == version))
+        .filter(|issue| issue.version.as_deref().is_none_or(|tag| tag == version))
         .collect()
 }
 

@@ -341,7 +341,7 @@ impl Parser {
                             .chars
                             .get(self.pos + 1)
                             .copied()
-                            .map_or(false, |next| next != ']');
+                            .is_some_and(|next| next != ']');
                     if range_end {
                         self.pos += 1;
                         match self.parse_class_item()? {

@@ -88,7 +88,7 @@ pub fn parse_objects(text: &str) -> Vec<Object> {
 /// References whose target is `target`, i.e. the objects holding it directly.
 ///
 /// Sorted by source object so the list is stable regardless of transcript order.
-pub fn immediate<'a>(refs: &'a [Reference], target: u64) -> Vec<&'a Reference> {
+pub fn immediate(refs: &[Reference], target: u64) -> Vec<&Reference> {
     let mut found: Vec<&Reference> = refs.iter().filter(|reference| reference.to == target).collect();
     found.sort_by(|left, right| {
         (left.from, left.to, &left.field).cmp(&(right.from, right.to, &right.field))

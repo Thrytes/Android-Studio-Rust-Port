@@ -129,7 +129,7 @@ pub fn rename_file(path: &str, kind: &str, old: &str, new: &str) -> Option<Strin
         return None;
     }
     let file_start = path
-        .rfind(|c| c == '/' || c == '\\')
+        .rfind(['/', '\\'])
         .map_or(0, |index| index + 1);
     Some(format!("{}{}{}", &path[..file_start], new, suffix))
 }
@@ -326,7 +326,7 @@ fn xml_ref_ranges<'a>(text: &'a str, name: &str) -> Vec<(usize, usize, &'a str)>
                 if text[name_start..].starts_with(name) {
                     let name_end = name_start + name.len();
                     // Whole token: `old` must not be the start of `older`.
-                    if !bytes.get(name_end).map_or(false, |byte| is_name_byte(*byte)) {
+                    if !bytes.get(name_end).is_some_and(|byte| is_name_byte(*byte)) {
                         ranges.push((name_start, name_end, type_name));
                         index = name_end;
                         continue;
@@ -362,7 +362,7 @@ fn code_ref_ranges<'a>(text: &'a str, name: &str) -> Vec<(usize, usize, &'a str)
                     let name_start = cursor + 1;
                     if text[name_start..].starts_with(name) {
                         let name_end = name_start + name.len();
-                        if !bytes.get(name_end).map_or(false, |byte| is_name_byte(*byte)) {
+                        if !bytes.get(name_end).is_some_and(|byte| is_name_byte(*byte)) {
                             ranges.push((name_start, name_end, type_name));
                             index = name_end;
                             continue;
@@ -454,9 +454,9 @@ fn declares_kind(text: &str, position: usize, kind: &str) -> bool {
         .map_or(tag.len(), |offset| offset + 1);
     let element = &tag[1..element_end];
     if element == "item" {
-        return tag_attribute(tag, "type").map_or(false, |value| value == kind);
+        return tag_attribute(tag, "type") == Some(kind);
     }
-    declared_type(element).map_or(false, |declared| declared == kind)
+    declared_type(element) == Some(kind)
 }
 
 /// Whether `position` is between a start tag's `<` and its closing `>`.
@@ -464,13 +464,13 @@ fn inside_start_tag(text: &str, position: usize) -> bool {
     let Some(open) = text[..position].rfind('<') else {
         return false;
     };
-    let closed = text[..position].rfind('>').map_or(true, |close| open > close);
+    let closed = text[..position].rfind('>').is_none_or(|close| open > close);
     // `</`, `<!` and `<?` are not start tags; only `<tag` opens attributes.
     closed
         && text[open + 1..]
             .chars()
             .next()
-            .map_or(false, |c| c.is_ascii_alphabetic())
+            .is_some_and(|c| c.is_ascii_alphabetic())
 }
 
 /// Replace sorted, non-overlapping byte ranges with `replacement`.
@@ -502,7 +502,7 @@ fn replace_ranges(text: &str, ranges: &[(usize, usize)], replacement: &str) -> (
 /// resource file, matching how aapt lays out resource directories.
 fn resource_file(path: &str) -> Option<(&str, &str, &str)> {
     let segments: Vec<&str> = path
-        .split(|c| c == '/' || c == '\\')
+        .split(['/', '\\'])
         .filter(|segment| !segment.is_empty())
         .collect();
     let res = segments.iter().position(|segment| *segment == "res")?;
@@ -569,15 +569,15 @@ fn would_rename(path: &str, text: &str, kind: &str, old: &str) -> bool {
 
 /// Whether `path` names an Android manifest.
 fn is_manifest(path: &str) -> bool {
-    path.rsplit(|c| c == '/' || c == '\\')
+    path.rsplit(['/', '\\'])
         .next()
-        .map_or(false, |name| name.eq_ignore_ascii_case("AndroidManifest.xml"))
+        .is_some_and(|name| name.eq_ignore_ascii_case("AndroidManifest.xml"))
 }
 
 /// Whether `path` is XML text handled by [`rename_in_xml`].
 fn is_xml_path(path: &str) -> bool {
     path.rsplit_once('.')
-        .map_or(false, |(_, extension)| extension.eq_ignore_ascii_case("xml"))
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("xml"))
 }
 
 /// Characters that can continue a resource name or identifier.

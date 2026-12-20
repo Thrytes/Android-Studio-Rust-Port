@@ -147,7 +147,7 @@ fn qualifier_order(a: &str, b: &str) -> Ordering {
 }
 
 fn path_segments(path: &str) -> Vec<&str> {
-    path.split(|c| c == '/' || c == '\\')
+    path.split(['/', '\\'])
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect()
 }

@@ -91,7 +91,7 @@ fn normalize_remote(host: &str, path: &str) -> Option<String> {
 
     // A query or fragment belongs to the URL, not to the repository path.
     let path = path
-        .split(|ch| ch == '?' || ch == '#')
+        .split(['?', '#'])
         .next()
         .unwrap_or(path)
         .trim_matches('/');

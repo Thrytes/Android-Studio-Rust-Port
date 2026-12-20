@@ -1,10 +1,10 @@
 # Wiring queue
 
 Verdicts recorded 2026-12-20 against HEAD `6096fa9` after the
-proposal-consolidation and gui-rebase commits; HEAD has since moved
-(`99e459b` at this read) and proposal commits landed in between, so re-check a
-row before acting on it. Originally generated 2026-12-17 from features.json:
-29 `studio.rs` rows, 10 `gui.rs` rows, 62 unique RS ids.
+proposal-consolidation and gui-rebase commits; HEAD has since moved and
+proposal commits landed in between, so re-check a row before acting on it.
+Originally generated 2026-12-17 from features.json: 29 `studio.rs` rows, 10
+`gui.rs` rows, 62 unique RS ids.
 
 Shared files (`src/studio.rs`, `src/gui.rs`) are single-owner: one worker edits a
 file at a time, so every row below waits for that owner.
@@ -42,52 +42,58 @@ corrupt and must be regenerated), **blocked** (external dependency), **queued**
 | RS-142 | `toggle_compose_state()` | Toggles parsed state entries. There is no running composition receiving gestures. | `composeinteract.rs` | patch applied | SUPPORT-RS-142 adds the typed-value gesture; `compose_preview_delivers_typed_state_values` in `tests/gui.rs` (5ed36cf). |
 | RS-144 | `live_edit_patches()` | Computes source differences. No device patch application was found. | `liveedit.rs` | already covered | SUPPORT-RS-144 is test-only: `apply_live_edit` already runs the stored plan. Real-device application still unproven. |
 | RS-145 | `run_ui_check()` | Analyzes source text without a rendered Compose tree. | `uicheck.rs` | patch applied | SUPPORT-RS-145 passes the selected preview's surface, font scale and resolved strings into `uicheck::check_preview`. Rendered-tree limit remains. |
-| RS-147 | `select_compose_target()` | Sample data is described. Providers are not executed in a compiled host for each rendered case. | `previewparams.rs` | queued | No recorded verdict. |
-| RS-148 | `plan_preview_run()` | The UI displays a proposed run. It does not build, install and launch the preview. | `runpreview.rs` | queued | No recorded verdict. |
-| RS-150 | `open_recomposition()` | Counts come from the last run log. No live composable tree is attached. | `recomposition.rs` | queued | No recorded verdict. |
-| RS-154, RS-155, RS-156, RS-157, RS-158 | `compose_config()` | Describes night mode. No differently themed rendered output was found. Parses locale configuration. No host resource resolution against the selected locale. Captures a scale parameter. No rendered text layout at the changed scale. Captures size metadata without measuring a compiled preview. The requested background is configuration data without a rendered composable. | `composepreview.rs`, `previewlocale.rs`, `fontscale.rs`, `previewdims.rs`, `previewbackground.rs` | queued | No recorded verdict; the missing piece is the compiled Compose host. |
-| RS-161 | `refresh_device_manager()` | SDK discovery and package helpers exist. No complete install, license and disk-space workflow was found. | `sdk.rs` | queued | No recorded verdict. |
+| RS-147 | `select_compose_target()` | Sample data is described; providers would be executed by the compiled Compose host, which is absent. | `previewparams.rs` | already covered | `select_compose_target` calls `previewparams::cases` / `case_label` (`src/studio.rs`). Remaining limit: no compiled host to execute providers per rendered case. |
+| RS-148 | `plan_preview_run()` | The UI displays a proposed run. Building, installing and launching it needs a device. | `runpreview.rs` | already covered | `plan_preview_run` calls `runpreview::activity_name` and `runpreview::plan` (`src/studio.rs`). Remaining limit: the actual launch needs an authorized device. |
+| RS-150 | `open_recomposition()` | Counters come from the last run log and are attributed to the open composable source; no live composition tree is attached. | `recomposition.rs` | already covered | `open_recomposition` calls `recomposition::parse`, `source_tree`, `attribute`, `ordered`, `source_rows`, `summary` and `coverage` (`src/studio.rs`). Remaining limit: a running composition is still needed for live counts. |
+| RS-154, RS-155, RS-156, RS-157, RS-158 | `compose_config()` | Night mode, locale, font scale, dimensions and background are resolved as configuration; nothing renders a differently themed composable. | `composepreview.rs`, `previewlocale.rs`, `fontscale.rs`, `previewdims.rs`, `previewbackground.rs` | already covered | `compose_config` / `select_compose_target` call `previewdims::of`, `previewlocale::locale_of` / `resolve_for_preview` / `text_direction`, `fontscale::of` and `previewbackground` helpers (`src/studio.rs`). Remaining limit: rendered output at those settings needs the compiled Compose host. |
+| RS-161 | `refresh_device_manager()` | SDK discovery, license acceptance and disk-space checks are combined into one install plan. | `sdk.rs` | already covered | `refresh_device_manager` calls `sdk::discover` and builds `sdk::plan_install` (license + disk headroom); `run_sdk_install` refuses while the plan has blockers (`src/studio.rs`, `src/sdk.rs`). |
 | RS-166 | `reserve_remote_device()` | Local reservation state and connection hints were found. No authenticated provider lifecycle was established. | `remotedevice.rs` | blocked | A4.058: needs a hosted remote-device provider account/credential; no provider API client exists. |
 | RS-167 | `load_snapshots()` | Parses supplied snapshot output and offers copyable commands for save and restore. | `emulatorsnapshot.rs` | already covered | SUPPORT-RS-167 test applied; production wiring already existed. |
 | RS-168 | `load_location_route()` | GPX or KML is parsed. The UI copies replay commands instead of scheduling and checking updates. | `locationroute.rs` | patch applied | SUPPORT-RS-168 wires `start_location_replay` / `step_location_replay` through hidden adb; A4-060 retired (replay functions and controls already live). |
 | RS-169 | `next_posture()` | Cycles a local label and prepares a command. No guest response is checked. | `foldableposture.rs` | already covered | A4.061 mark: already covered on HEAD. Needs an emulator for guest proof. |
 | RS-173 | `load_system_images()` | The helper filters a provided SDK listing by host ABI. API and ABI selection inside creation remains incomplete. | `avd.rs` | already covered | A4.063 mark; SUPPORT-RS-173 also applied (`create_avd` honours the selected image). Remaining scan/filter limit noted in `SUPPORT-RS-173.md`. |
-| RS-195 | `run_active()` | The toolbar reuses current settings. No immutable last-run record was found. | none named in the row | queued | No recorded verdict. |
+| RS-195 | `run_active()` | The toolbar reuses current settings. The immutable last-run record now exists and `rerun_last` repeats it, but no GUI path calls `rerun_last`. | none named in the row | queued | `last_run` + `rerun_last` are implemented and unit-tested (`rerun_repeats_the_recorded_task_and_module`, `rerun_without_a_record_is_refused`, `rerun_refuses_a_record_from_another_project`). Next step: prepared patch `.coding-progress\proposals\SUPPORT-RS-195-2.patch` (palette action). |
 | RS-201, RS-211, RS-215, RS-218 | `start_debug()` | The handler forwards a port, reads VM identity and removes the forward. It retains no debug loop or source association. Step logic exists in the model. The UI attach path closes the connection before a user can step. Resume and pause require a live session. The current attach path returns after reading VM identity. No running thread selector backed by an active debugger was found. | `debugger_client.rs`, `debugger.rs` | patch applied | SUPPORT-RS-201 adds `poll_debug_event` (the missing debug loop) and is in the debugger batch (5ed36cf). A5-039 (watch evaluation) is still blocked by drift -> needs-author for that part. |
-| RS-202 | `toggle_breakpoint_at_line()` | Gutter clicks update a local model. Attach does not bind requests to running classes or listen for later loads. | `debugger.rs` | queued | No recorded verdict. |
-| RS-282 | `lsp_did_change()` | Kotlin LSP diagnostics are conditional on a configured server. The standalone inspection engine is disconnected. | `lsp.rs` | queued | Ledger still `partial`; commit bcfa53e merged local and server diagnostics but the disconnect has no recorded verdict. |
+| RS-202 | `toggle_breakpoint_at_line()` | Gutter clicks update the model; ClassPrepare events bind breakpoints to running classes. | `debugger.rs` | already covered | `toggle_breakpoint_at_line` calls `debug.toggle_breakpoint` (`src/studio.rs`), and `studio_debug` handles ClassPrepare via `debugger::bind_class` (`src/studio_debug.rs`). |
+| RS-282 | `lsp_did_change()` | Local diagnostics are computed with or without a Kotlin server; server diagnostics stay conditional. | `lsp.rs` | already covered | `lsp_did_change` always fills `local_diagnostics` via `lsp::local_diagnostics` and merges them in `lsp_diagnostics` (`src/studio.rs`); the server `did_change` is sent only when a client exists. |
 | RS-390 | `poll()` | The polling path handles changed open documents. It does not establish project-wide create, remove and rename tracking. | `filewatch.rs` | patch applied | A1-RS390 is recorded as already applied in the A7 status ledger. |
-| RS-398 | `scan_todos()` | The comment scan takes the first 2,000 files. Later markers can be missing. | none named in the row | queued | No recorded verdict. |
+| RS-398 | `scan_todos()` | Bounded scan: 500 todos / 200,000 visited files, with `.gitignore` filtering; markers beyond the caps can still be missing. | none named in the row | already covered | `scan_todos` no longer stops at 2,000 files (`src/studio.rs`); the remaining caps are explicit and counted. |
 | RS-444 | `create_new_file()` | Finding code, templates and documentation Custom file templates Standard templates are used by file extension. No custom template editor with prompted fields was found. | `filetemplate.rs` | already covered | SUPPORT-RS-444 test applied; production wiring already existed. |
 
 ## gui.rs queue
 
 | RS id | Function | Gap | Module | Verdict | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| RS-165 | `embedded_view()` | The embedded view paints frames without routing pointer gestures to the device. External scrcpy is available separately. | `mirror.rs` | queued | No recorded verdict. |
+| RS-165 | `embedded_view()` | Pointer drags and key presses are routed to the device; the embedded pipeline still needs a live device session. | `mirror.rs` | already covered | `embedded_view` forwards drag phases through `forward_mirror_input` and focused keys through `device_key_named` (`src/gui.rs`), which reach `mirror` commands in `src/studio.rs`. Remaining limit: a running mirror session. |
 | RS-175, RS-176, RS-177, RS-179, RS-180, RS-183, RS-186, RS-187, RS-191, RS-192, RS-193 | `device_tools_dialog()` | The UI prepares a wipe command and warning. No confirmed execution or post-wipe check was found. A rename plan is displayed. Persistent AVD changes were not established. The rotation button prepares a command. No orientation change is sent and checked. Start and stop commands are generated. No full recording, pull and playback workflow was found. Battery state is modeled locally. Apply and restoration on the guest were not established. Generates installation commands with a placeholder APK. No per-device execution or results were found. The panel summarizes default tasks. No selected task gates actual deployment. Selects splits from supplied metadata and prepares an install command. No installation outcome is tracked. Generates an activity command for copying. The chosen component is not executed in this dialog. The URI is validated and a command is generated. The handling activity is not checked. The panel builds an install plan. An install-only execution path was not established. | `avdwipe.rs`, `avdrename.rs`, `devicerotate.rs`, `sessionrecord.rs`, `batterycontrol.rs`, `multidevice.rs`, `prelaunch.rs`, `splitinstall.rs`, `launchactivity.rs`, `deeplink.rs`, `deployonly.rs` | already covered (partial row) | A4 lane: RS-175 (wipe AVD), RS-179 (record session) and RS-192 (deep link) already covered. RS-176/177/180/183/186/187/191/193 queued. |
-| RS-184, RS-188 | `logcat_view()` | Logcat streams into a capped buffer but rows lack source links. Regular repaint requests in StudioApp are limited to build and sync activity. Text, tag and level filters exist. Reusable compound process and package queries are incomplete. | `adb.rs`, `logcatfilter.rs` | needs-author | A4-052 was truncated; a gui-only patch was hand-merged in a copy but is not applied (no `logcat_processes` in live `gui.rs`). RS-184 has no recorded verdict. |
+| RS-184, RS-188 | `logcat_view()` | Process/package table is wired; text, tag and level filters exist. | `adb.rs`, `logcatfilter.rs` | already covered | `studio.logcat_processes` is populated (`src/studio.rs`) and used by `logcat_view` filtering (`src/gui.rs`); rows resolve source links via `adb::previous_source`. The earlier needs-author reason ("no logcat_processes in live gui.rs") no longer holds. |
 | RS-224 | `coverage_dialog()` | The UI summarizes imported JaCoCo data. No revision-bound source line painting was established. | `coverage.rs` | patch applied | SUPPORT-RS-224 binds the loaded JaCoCo report to document revisions (4bee350 / 5ed36cf). |
-| RS-229, RS-237 | `test_results_view()` | Load Reports scans the current build directory. It has no chooser for an exported run. A failure frame can be opened. Passing and skipped methods lack general declaration links. | `testreport.rs` | queued | No recorded verdict. The exported-run chooser test is one of the two pre-existing/flaky gui failures. |
-| RS-304 | `git_view()` | Basic log rows are present. No full filter and selected-revision inspection workflow was found. | `gitlog.rs` | queued | The A6 git batch landed around it (5ed36cf) but no per-row verdict is recorded. |
+| RS-229, RS-237 | `test_results_view()` | Exported-run chooser/reopen are wired, and every status resolves a declaration link that jumps to source. | `testreport.rs` | already covered | `testreport::reports_in` / `reopen` back the "Exported runs" chooser, and `testreport::declaration(case, &source_files)` runs for every case (passed, failed, skipped), with the clicked `file:line` passed to `studio.open_file_by_name` (`src/gui.rs:22660` at this read). |
+| RS-304 | `git_view()` | Log rows, filtering and selected-revision diff are wired. | `gitlog.rs` | already covered | `git_view` builds `gitlog::CommitEntry` / `Filter`, calls `gitlog::filter` and shows the `base..selected` diff (`src/gui.rs`). |
 | RS-323, RS-333 | `apk_analyzer_dialog()` | ZIP entries and uncompressed sizes are shown. Component-level attribution is incomplete. Lists uncompressed sizes only. The separate sizecolumns helper is not connected. | `apkentries.rs` | patch applied / already covered | RS-323: SUPPORT-RS-323 connects `sizecolumns` (5ed36cf). RS-333: A4-097 retired as already present. |
-| RS-386 | `markdown_preview_dialog()` | The preview renders headings and code as blocks. Local link handling was not established. | `markdown.rs` | queued | No recorded verdict. |
-| RS-392, RS-771 | `shortcuts()` | The command copies a file, line and column. The qualified symbol helper is separate. Accessibility, settings and Windows integration Increase interface text scale Global zoom also changes the editor. The requested independent workbench scaling is missing. | `pathactions.rs` | queued | A1-A1.079 (RS-392) has no recorded verdict in the rebase passes. |
-| RS-534 | `design_panel()` | Android resources, images and XML Convert dp and px for a density The preview shows calculated dimensions. It does not expose arbitrary value and density input. | `density.rs` | queued | No recorded verdict. |
+| RS-386 | `markdown_preview_dialog()` | Local link targets in preview blocks are clickable and open the target file. | `markdown.rs` | already covered | The dialog collects `markdown::links` and resolves each with `markdown::local_path`, then calls `studio.open_at_line` for a clicked local target (`src/gui.rs:17671`, `17700` at this read). `mdlink` remains a separate symbol-link helper. |
+| RS-392, RS-771 | `shortcuts()` | File/line/column and qualified-symbol copy are wired; workbench zoom scales the UI while the editor font is compensated. | `pathactions.rs` | already covered | `pathactions::file_reference` / `explorer_command` / `qualified_symbol` are called (`src/gui.rs`). Workbench zoom is `ctx.set_zoom_factor(zoomfit::step(...))` with `editor_font_points` dividing the zoom back out of the editor font (`src/gui.rs:1140-1151`, `8075-8091` at this read). `textscale` itself still has zero callers: that is an unused helper module, not the RS-771 user path. |
+| RS-534 | `design_panel()` | Editable Value and Density inputs convert dp/px in the design panel. | `density.rs` | already covered | `design_panel` has Value/Density text fields and calls `density_line` -> `density::describe` (`src/gui.rs`). |
 
 ## Summary
 
 | Verdict | Rows |
 | --- | ---: |
-| already covered | 10 |
+| already covered | 25 |
 | patch applied | 12 |
-| needs-author | 1 |
+| needs-author | 0 |
 | blocked | 1 |
-| queued | 15 |
+| queued | 1 |
 | **Total** | **39** |
 
 Rows merge several RS ids by function, so the RS-id count is larger than the row
 count. The already-covered count includes one partial row
 (`device_tools_dialog`: RS-175/179/192 covered, remaining ids queued) and the
 patch-applied count includes two mixed rows (`rebuild_active`,
-`apk_analyzer_dialog`).
+`apk_analyzer_dialog`). Several covered rows are still end-to-end blocked by the
+Compose host or a device; their Evidence column says so.
+
+The one queued row is RS-195: `last_run` / `rerun_last` exist and are
+unit-tested, but no GUI caller is wired yet; `.coding-progress\proposals\SUPPORT-RS-195-2.patch`
+is prepared for that. `textscale` has no caller, but the RS-771 workbench-scaling
+behaviour is implemented through `zoomfit` + `editor_font_points`.

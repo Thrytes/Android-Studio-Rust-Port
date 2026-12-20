@@ -145,7 +145,7 @@ fn references(entry: &str, handler: &str) -> bool {
         let before = rest[..index].chars().next_back();
         let after = rest[index + handler.len()..].chars().next();
         let bounded = |ch: Option<char>| {
-            ch.map_or(true, |ch| !(ch.is_alphanumeric() || ch == '_'))
+            ch.is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_'))
         };
         if bounded(before) && bounded(after) {
             return true;

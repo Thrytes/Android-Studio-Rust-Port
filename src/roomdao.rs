@@ -301,7 +301,7 @@ fn next_method(text: &str, from: usize) -> Option<(String, usize)> {
         if text[after_keyword..]
             .chars()
             .next()
-            .map_or(false, char::is_whitespace)
+            .is_some_and(char::is_whitespace)
         {
             let name_start = skip_ws(text, after_keyword);
             let mut name_end = name_start;

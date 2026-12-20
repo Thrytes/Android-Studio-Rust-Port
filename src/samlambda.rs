@@ -106,7 +106,7 @@ fn lambda_parameters(params: &[String], bound: &[String]) -> Vec<String> {
             }
         })
         .collect();
-    while names.last().map_or(false, |name| name == "_") {
+    while names.last().is_some_and(|name| name == "_") {
         names.pop();
     }
     names

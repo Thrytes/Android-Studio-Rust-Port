@@ -350,7 +350,7 @@ fn find_line(text: &str) -> Option<usize> {
 fn find_class(text: &str) -> Option<String> {
     let rest = text.split_once(INFLATE_MARKER)?.1;
     let token = rest.trim_start().split_whitespace().next()?;
-    let token = token.trim_end_matches(|c: char| matches!(c, ':' | ',' | ';' | ')'));
+    let token = token.trim_end_matches([':', ',', ';', ')']);
 
     // `<unknown>` is Android's placeholder when inflation failed before a
     // class could be named; there is nothing to jump to in that case.
@@ -377,7 +377,7 @@ fn find_resource(text: &str) -> Option<String> {
 
     let rest = text.split_once(RESOURCE_REF_MARKER)?.1;
     let token = rest.trim_start().split_whitespace().next()?;
-    let token = token.trim_end_matches(|c: char| matches!(c, ',' | ';' | ')' | ':'));
+    let token = token.trim_end_matches([',', ';', ')', ':']);
 
     if token.is_empty() {
         None

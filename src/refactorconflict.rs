@@ -81,7 +81,7 @@ pub fn parse(text: &str) -> Vec<Decl> {
         // parameter list or a method body are not member declarations.
         let in_body = frames
             .last()
-            .map_or(false, |frame| frame.body_depth == depth);
+            .is_some_and(|frame| frame.body_depth == depth);
         if in_body && class.is_none() && paren == 0 {
             let owner = frames
                 .last()
@@ -111,7 +111,7 @@ pub fn parse(text: &str) -> Vec<Decl> {
                 }
                 '}' => {
                     depth = (depth - 1).max(0);
-                    while frames.last().map_or(false, |frame| frame.body_depth > depth) {
+                    while frames.last().is_some_and(|frame| frame.body_depth > depth) {
                         frames.pop();
                     }
                 }
@@ -313,7 +313,7 @@ fn members_on(line: &str, class_name: &str) -> Vec<String> {
 
     if let Some(open) = paren {
         // `int x = call();` is a field initializer, not a method head.
-        if equals.map_or(true, |at| open < at) && semicolon.map_or(true, |at| open < at) {
+        if equals.is_none_or(|at| open < at) && semicolon.is_none_or(|at| open < at) {
             let before = code[..open].trim_end();
             if is_constructor(before, class_name) {
                 return Vec::new();

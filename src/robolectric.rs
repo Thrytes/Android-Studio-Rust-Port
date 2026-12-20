@@ -65,7 +65,7 @@ pub fn command(test: &str, level: u32) -> String {
 /// slash styles are accepted because paths arrive from Windows and Gradle.
 pub fn is_host_test(path: &str) -> bool {
     !path
-        .split(|c| c == '/' || c == '\\')
+        .split(['/', '\\'])
         .any(|segment| segment.eq_ignore_ascii_case("androidTest"))
 }
 
@@ -92,8 +92,8 @@ fn sdk_values(text: &str) -> Option<Vec<u32>> {
         let (before, after_key) = rest.split_at(index);
         let after_key = &after_key["sdk".len()..];
         // Reject identifiers that merely contain "sdk", e.g. enabledSdks.
-        let starts_word = before.chars().next_back().map_or(true, |c| !is_ident(c));
-        let ends_word = after_key.chars().next().map_or(true, |c| !is_ident(c));
+        let starts_word = before.chars().next_back().is_none_or(|c| !is_ident(c));
+        let ends_word = after_key.chars().next().is_none_or(|c| !is_ident(c));
         if starts_word && ends_word {
             if let Some(value) = assignment_value(after_key) {
                 return Some(numbers(value));
@@ -114,7 +114,7 @@ fn assignment_value(text: &str) -> Option<&str> {
         return Some(&inner[..end]);
     }
     let end = text
-        .find(|c| c == ',' || c == ')' || c == '\n')
+        .find([',', ')', '\n'])
         .unwrap_or(text.len());
     Some(text[..end].trim())
 }

@@ -248,7 +248,7 @@ fn is_identifier_char(c: char) -> bool {
 fn is_whole_word(chars: &[char], start: usize, end: usize) -> bool {
     let before = start.checked_sub(1).map(|index| chars[index]);
     let after = chars.get(end).copied();
-    !before.map_or(false, is_identifier_char) && !after.map_or(false, is_identifier_char)
+    !before.is_some_and(is_identifier_char) && !after.is_some_and(is_identifier_char)
 }
 
 #[cfg(test)]

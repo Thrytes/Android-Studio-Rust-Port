@@ -171,7 +171,7 @@ pub fn variants(entries: &[ResourceEntry]) -> Vec<VariantSet> {
                 .then_with(|| left.0.cmp(&right.0))
         });
     }
-    sets.sort_by(|left, right| left.id.cmp(&right.id));
+    sets.sort_by_key(|left| left.id);
     sets
 }
 

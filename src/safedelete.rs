@@ -534,7 +534,7 @@ const KNOWN_TEXT_EXTENSIONS: &[&str] = &[
 
 /// File extension of `path`, without the dot, if any.
 fn extension(path: &str) -> Option<&str> {
-    let name = path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let (stem, extension) = name.rsplit_once('.')?;
     if stem.is_empty() || extension.is_empty() {
         None
@@ -635,7 +635,7 @@ fn property_name<'a>(code: &str, words: &[Word<'a>], keyword: usize) -> Option<&
     let first = words.get(keyword + 1)?;
     let tail = &code[first.start..];
     let stop = tail
-        .find(|ch| ch == '=' || ch == ':')
+        .find(['=', ':'])
         .map(|offset| first.start + offset)
         .or_else(|| {
             words[keyword + 1..]
@@ -673,7 +673,7 @@ fn has_whole_word(code: &str, symbol: &str) -> bool {
 fn whole_word_at(chars: &[char], start: usize, end: usize) -> bool {
     let before = start.checked_sub(1).map(|index| chars[index]);
     let after = chars.get(end).copied();
-    !before.map_or(false, is_word_char) && !after.map_or(false, is_word_char)
+    !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char)
 }
 
 #[cfg(test)]

@@ -118,7 +118,7 @@ pub fn summary(tree: &[TreeNode], open: &str) -> String {
 
 /// Last path component, used for the header label.
 fn file_name(path: &str) -> &str {
-    path.rsplit(|ch| ch == '/' || ch == '\\')
+    path.rsplit(['/', '\\'])
         .next()
         .unwrap_or(path)
 }

@@ -182,7 +182,7 @@ fn line_pairs(line: &str) -> Vec<(String, u64)> {
 fn parse_value(text: &str) -> Option<u64> {
     let text = text
         .trim()
-        .trim_end_matches(|character| character == ',' || character == ';');
+        .trim_end_matches([',', ';']);
     match text
         .strip_prefix("0x")
         .or_else(|| text.strip_prefix("0X"))
