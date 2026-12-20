@@ -191,6 +191,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     implement_members_dialog(ui, studio);
     getters_setters_dialog(ui, studio);
     auto_import_dialog(ui, studio);
+    gradle_home_dialog(ui, studio);
     sensor_dialog(ui, studio);
     vehicle_dialog(ui, studio);
     dex_dialog(ui, studio);
@@ -270,6 +271,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     surround_dialog(ui, studio);
     diff_dialog(ui, studio);
     revert_window(ui, studio);
+    review_checks_dialog(ui, studio);
     class_search_dialog(ui, studio);
     markdown_preview_dialog(ui, studio);
     settings_dialog(ui, studio);
@@ -4433,6 +4435,13 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         {
             studio.open_commit();
         }
+        if ui
+            .small_button("Amend")
+            .on_hover_text("Edit the tip commit's message and verify its parent stays fixed")
+            .clicked()
+        {
+            studio.open_amend();
+        }
         if ui.small_button("Branches").clicked() {
             studio.refresh_branches();
         }
@@ -4489,13 +4498,22 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 studio.banner = Some(Banner::Error(message));
             }
         }
+        if ui
+            .small_button("Verify Sigs")
+            .on_hover_text("Classify recent commit signatures as trusted, unknown or unsigned")
+            .clicked()
+        {
+            studio.open_sigverify();
+        }
     });
     fetch_window(ui, studio);
+    sigverify_window(ui, studio);
     if let Some(error) = studio.git_error.clone() {
         ui.label(RichText::new(error).size(11.0).color(ERROR));
     }
     shelves_window(ui, studio);
     merge_editor_window(ui, studio);
+    amend_window(ui, studio);
     if studio.commit_open {
         egui::Window::new("Commit Changes")
             .collapsible(false)
@@ -4523,6 +4541,13 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_rows(3)
                         .desired_width(f32::INFINITY),
                 );
+                ui.checkbox(
+                    &mut studio.commit_sign,
+                    RichText::new("Sign commit").size(10.5),
+                );
+                if let Some(note) = studio.signing_note.clone() {
+                    ui.label(RichText::new(note).size(10.0).color(MUTED));
+                }
                 let planned = studio.commit_plan();
                 match &planned {
                     Ok(command) => {
@@ -4632,7 +4657,42 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             {
                 studio.open_new_branch();
             }
+            if ui
+                .small_button("Carry")
+                .on_hover_text("Move uncommitted changes to another branch")
+                .clicked()
+            {
+                studio.open_carry();
+            }
         });
+        if studio.carry_open {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Carry to").size(10.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.carry_target)
+                        .id(ui.make_persistent_id("carry-target"))
+                        .desired_width(120.0)
+                        .hint_text("branch"),
+                );
+                if ui
+                    .add_enabled(
+                        !studio.carry_target.trim().is_empty(),
+                        egui::Button::new("Carry"),
+                    )
+                    .clicked()
+                {
+                    if let Err(message) = studio.run_carry() {
+                        studio.banner = Some(Banner::Error(message));
+                    }
+                }
+                if ui.small_button("Cancel").clicked() {
+                    studio.carry_open = false;
+                }
+            });
+            if let Some(note) = studio.carry_note.clone() {
+                ui.label(RichText::new(note).size(10.0).color(MUTED));
+            }
+        }
         let mut create = false;
         let mut cancel = false;
         if let Some(mut dialog) = studio.new_branch_dialog.clone() {
@@ -15043,6 +15103,102 @@ fn surround_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Hosted review checks (RS-684): one revision, failing jobs, their logs.
+fn review_checks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.review_open {
+        return;
+    }
+    let review = crate::checkstatus::Review::new(
+        &studio.review_revision,
+        &studio.review_remote,
+        &studio.review_text,
+    );
+    let mut open = true;
+    let mut copy_url: Option<String> = None;
+    egui::Window::new("Review Checks")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Revision").size(10.5).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.review_revision)
+                        .desired_width(90.0),
+                );
+                ui.label(RichText::new("Remote").size(10.5).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.review_remote)
+                        .desired_width(180.0),
+                );
+            });
+            ui.label(RichText::new(review.summary()).size(10.5).color(MUTED));
+            if !review.provider().is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(review.provider())
+                            .monospace()
+                            .size(9.5)
+                            .color(ACCENT),
+                    );
+                    if ui.small_button("Copy provider page").clicked() {
+                        copy_url = Some(review.provider());
+                    }
+                });
+            }
+            ui.label(
+                RichText::new("Paste the provider's check lines (name status [log url]):")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.review_text)
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace),
+            );
+            ui.separator();
+            for check in &review.checks {
+                ui.horizontal(|ui| {
+                    let color = match check.status.as_str() {
+                        "pass" => RUN_GREEN,
+                        "fail" => ERROR,
+                        "skipped" => MUTED,
+                        _ => ACCENT,
+                    };
+                    ui.label(
+                        RichText::new(&check.name)
+                            .monospace()
+                            .size(10.5)
+                            .color(TEXT),
+                    );
+                    ui.label(RichText::new(&check.status).size(10.0).color(color));
+                    match review.check_url(&check.name) {
+                        Some(url) => {
+                            ui.label(RichText::new(&url).monospace().size(9.5).color(MUTED));
+                            if ui.small_button("Copy").clicked() {
+                                copy_url = Some(url);
+                            }
+                        }
+                        None => {
+                            ui.label(RichText::new("no log").size(9.5).color(MUTED));
+                        }
+                    }
+                });
+            }
+            if let Some(note) = studio.review_note.clone() {
+                ui.label(RichText::new(note).size(10.0).color(MUTED));
+            }
+        });
+    if let Some(url) = copy_url {
+        ui.ctx().copy_text(url);
+    }
+    if !open {
+        studio.review_open = false;
+    }
+}
+
 /// Add to ignore rules (RS-319): one untracked path, one `.gitignore` rule.
 fn ignore_rules_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let Some(plan) = studio.ignore_plan.clone() else {
@@ -22202,6 +22358,70 @@ fn ninepatch_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Commit signature verification (RS-685): trusted, unknown signer, unsigned.
+fn sigverify_window(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.sigverify_open {
+        return;
+    }
+    let commits = studio.sigverify_commits.clone();
+    let trusted = studio.sigverify_trusted.clone();
+    let mut open = true;
+    egui::Window::new("Commit Signatures")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if let Some(note) = studio.sigverify_note.clone() {
+                ui.label(RichText::new(note).size(10.5).color(MUTED));
+            }
+            ui.label(
+                RichText::new(format!("{} trusted signer(s)", trusted.len()))
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("sigverify-rows")
+                .max_height(320.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if commits.is_empty() {
+                        ui.label(
+                            RichText::new("No signed log loaded (is this a git repository?)")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                    for commit in &commits {
+                        let class = crate::sigverify::classify(commit, &trusted);
+                        let color = match class {
+                            "trusted" => RUN_GREEN,
+                            "unknown signer" => WARNING,
+                            _ => MUTED,
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&commit.hash)
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(TEXT),
+                            );
+                            ui.label(RichText::new(class).size(10.0).color(color));
+                            ui.label(
+                                RichText::new(commit.signer.as_deref().unwrap_or("-"))
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                        });
+                    }
+                });
+        });
+    if !open {
+        studio.sigverify_open = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -23643,5 +23863,68 @@ fn sync_scroll_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         });
     if !open {
         studio.sync_open = false;
+    }
+}
+
+
+/// Amend the tip commit (RS-687): message edit plus a parent-fixed check.
+fn amend_window(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.amend_open {
+        return;
+    }
+    let before = studio.amend_commit.clone();
+    let mut open = true;
+    let mut cancel = false;
+    let mut run = false;
+    egui::Window::new("Amend Commit")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            if let Some(before) = &before {
+                ui.label(
+                    RichText::new(crate::amendcommit::summary(before))
+                        .size(10.5)
+                        .color(MUTED),
+                );
+            }
+            ui.label(
+                RichText::new(crate::amendcommit::warning(studio.amend_ahead))
+                    .size(10.0)
+                    .color(if crate::amendcommit::is_local_only(studio.amend_ahead) {
+                        RUN_GREEN
+                    } else {
+                        ERROR
+                    }),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.amend_message)
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY),
+            );
+            if let Some(note) = studio.amend_note.clone() {
+                ui.label(RichText::new(note).size(10.5).color(MUTED));
+            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(before.is_some(), egui::Button::new("Amend"))
+                    .clicked()
+                {
+                    run = true;
+                }
+                if ui.small_button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if run {
+        if let Err(message) = studio.run_amend() {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if !open || cancel {
+        studio.amend_open = false;
     }
 }
