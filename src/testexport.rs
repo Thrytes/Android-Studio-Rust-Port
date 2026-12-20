@@ -114,14 +114,7 @@ fn seconds(ms: u64) -> String {
 /// seconds; failed and skipped cases get the child element CI tools look for.
 /// The document always ends with a newline so it can be concatenated safely.
 pub fn junit_xml(run_name: &str, cases: &[(String, String, String, u64)]) -> String {
-    let failures = cases
-        .iter()
-        .filter(|case| is_outcome(&case.2, "failed"))
-        .count();
-    let skipped = cases
-        .iter()
-        .filter(|case| is_outcome(&case.2, "skipped"))
-        .count();
+    let (_, failures, skipped) = totals(cases);
     let mut out = String::new();
     out.push_str(&format!(
         "<testsuite name=\"{}\" tests=\"{}\" failures=\"{failures}\" skipped=\"{skipped}\">\n",
@@ -213,22 +206,41 @@ pub fn export(
 /// Unknown outcomes still count toward the total, so the numbers never hide a
 /// case the runner reported.
 pub fn summary(cases: &[(String, String, String, u64)]) -> String {
-    let passed = cases
-        .iter()
-        .filter(|case| is_outcome(&case.2, "passed"))
-        .count();
-    let failed = cases
-        .iter()
-        .filter(|case| is_outcome(&case.2, "failed"))
-        .count();
-    let skipped = cases
-        .iter()
-        .filter(|case| is_outcome(&case.2, "skipped"))
-        .count();
+    let (passed, failed, skipped) = totals(cases);
     format!(
         "{} case(s): {passed} passed, {failed} failed, {skipped} skipped",
         cases.len()
     )
+}
+
+/// Passed, failed and skipped counts. Unknown outcomes count only in the total.
+pub fn totals(cases: &[(String, String, String, u64)]) -> (usize, usize, usize) {
+    let count = |expected: &str| {
+        cases
+            .iter()
+            .filter(|case| is_outcome(&case.2, expected))
+            .count()
+    };
+    (count("passed"), count("failed"), count("skipped"))
+}
+
+/// Render the report and hand it to `save`, returning the written path.
+///
+/// The module stays free of file IO: the caller passes a writer (a real file
+/// in the IDE, a temporary buffer in a test). An empty path is refused before
+/// anything is rendered, because the report could not be reopened.
+pub fn export_to(
+    options: &ExportOptions,
+    run_name: &str,
+    cases: &[(String, String, String, u64)],
+    mut save: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Result<String, String> {
+    if options.path.trim().is_empty() {
+        return Err("export path is empty".to_string());
+    }
+    let report = export(options, run_name, cases);
+    save(&options.path, &report)?;
+    Ok(options.path.clone())
 }
 
 #[cfg(test)]
@@ -378,5 +390,45 @@ mod tests {
             "3 case(s): 1 passed, 1 failed, 1 skipped"
         );
         assert_eq!(summary(&[]), "0 case(s): 0 passed, 0 failed, 0 skipped");
+    }
+
+    #[test]
+    fn totals_count_known_outcomes_case_insensitively() {
+        let cases = vec![
+            case("A", "a", "PASSED", 1),
+            case("A", "b", "failed", 2),
+            case("A", "c", "Skipped", 3),
+            case("A", "d", "unknown", 4),
+        ];
+        assert_eq!(totals(&cases), (1, 1, 1));
+        assert_eq!(totals(&[]), (0, 0, 0));
+    }
+
+    #[test]
+    fn export_to_saves_the_rendered_report() {
+        let options = ExportOptions {
+            format: String::from("markdown"),
+            include_passed: true,
+            path: String::from("report.md"),
+        };
+        let mut saved: Option<(String, String)> = None;
+        let path = export_to(&options, "run", &sample(), |path, text| {
+            saved = Some((path.to_string(), text.to_string()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(path, "report.md");
+        let (saved_path, text) = saved.unwrap();
+        assert_eq!(saved_path, "report.md");
+        assert!(text.starts_with("| Class | Test | Outcome | Time |"));
+
+        // A writer error is propagated, and an empty path is refused first.
+        let error = export_to(&options, "run", &sample(), |_, _| Err("disk full".to_string()));
+        assert_eq!(error, Err("disk full".to_string()));
+        let no_path = ExportOptions {
+            path: String::new(),
+            ..options
+        };
+        assert!(export_to(&no_path, "run", &sample(), |_, _| Ok(())).is_err());
     }
 }

@@ -301,6 +301,70 @@ pub fn exists(text: &str, name: &str) -> bool {
         || create_names(text).iter().any(|declared| declared == name)
 }
 
+/// Why [`try_create`] could not add a build type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateError {
+    /// No `buildTypes { }` block in the script.
+    NoBuildTypes,
+    /// The name is not a usable Gradle identifier.
+    InvalidName(String),
+    /// A build type with this name already exists.
+    Exists(String),
+    /// The base build type is not declared.
+    UnknownBase(String),
+}
+
+impl CreateError {
+    /// Short message for the dialog.
+    pub fn message(&self) -> String {
+        match self {
+            CreateError::NoBuildTypes => {
+                "No buildTypes { } block in this build script.".to_string()
+            }
+            CreateError::InvalidName(name) => {
+                format!("'{name}' is not a valid build type name.")
+            }
+            CreateError::Exists(name) => format!("Build type '{name}' already exists."),
+            CreateError::UnknownBase(base) => {
+                format!("Base build type '{base}' does not exist.")
+            }
+        }
+    }
+}
+
+/// True when `name` is a Gradle identifier: a letter or underscore first,
+/// then letters, digits or underscores.
+pub fn valid_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Add `name` derived from `from`, reporting why it cannot be added.
+///
+/// Same rewrite as [`create`], but each refusal is distinguished so the UI can
+/// explain it instead of silently doing nothing.
+pub fn try_create(text: &str, name: &str, from: &str) -> Result<String, CreateError> {
+    if block_range(text, "buildTypes").is_none() {
+        return Err(CreateError::NoBuildTypes);
+    }
+    if !valid_name(name) {
+        return Err(CreateError::InvalidName(name.to_string()));
+    }
+    if exists(text, name) {
+        return Err(CreateError::Exists(name.to_string()));
+    }
+    if !exists(text, from) {
+        return Err(CreateError::UnknownBase(from.to_string()));
+    }
+    // The checks above leave only the insertion itself, which cannot fail for
+    // an existing block; keep a typed error instead of unwrapping.
+    create(text, name, from).ok_or(CreateError::NoBuildTypes)
+}
+
 /// Add `name`, derived from `from`, to the `buildTypes` block.
 ///
 /// Returns the rewritten script, or `None` when there is no `buildTypes`
@@ -347,6 +411,67 @@ pub fn variants(flavors: &[String], build_types: &[String]) -> Vec<String> {
     }
     result.sort();
     result
+}
+
+/// Assemble task for every flavor/build type pair, sorted.
+pub fn assemble_tasks(module: &str, flavors: &[String], build_types: &[String]) -> Vec<String> {
+    let mut tasks: Vec<String> = variants(flavors, build_types)
+        .iter()
+        .map(|variant| task(module, variant))
+        .collect();
+    tasks.sort();
+    tasks
+}
+
+/// A previewed build-type addition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// Rewritten build script.
+    pub text: String,
+    /// Every assemble task after the change, sorted.
+    pub tasks: Vec<String>,
+    /// Assemble tasks of the new build type across the flavors.
+    pub new_tasks: Vec<String>,
+    /// `summary` of the rewritten script.
+    pub summary: String,
+}
+
+/// Preview adding `name` (derived from `from`) and the tasks it creates.
+///
+/// Nothing is written: the caller applies `text` and can run one of
+/// `new_tasks`. `flavors` is the module's flavor list; an empty list still
+/// yields the plain `assemble<Name>` task.
+pub fn plan(
+    text: &str,
+    module: &str,
+    name: &str,
+    from: &str,
+    flavors: &[String],
+) -> Result<Plan, CreateError> {
+    let rewritten = try_create(text, name, from)?;
+    let mut build_types = block_entries(&rewritten);
+    build_types.sort();
+    build_types.dedup();
+    // With no flavors Android still creates one variant per build type, so an
+    // empty flavor list is one empty flavor, not zero variants.
+    let flavors: Vec<String> = if flavors.is_empty() {
+        vec![String::new()]
+    } else {
+        flavors.to_vec()
+    };
+    let suffix = capitalize(name);
+    let tasks = assemble_tasks(module, &flavors, &build_types);
+    let new_tasks = tasks
+        .iter()
+        .filter(|task| task.ends_with(&suffix))
+        .cloned()
+        .collect();
+    Ok(Plan {
+        summary: summary(&rewritten),
+        text: rewritten,
+        tasks,
+        new_tasks,
+    })
 }
 
 /// One-line header such as `2 build type(s): debug, release`.
@@ -460,5 +585,113 @@ mod tests {
         assert_eq!(summary(""), "0 build type(s):");
         assert!(variants(&[], &[]).is_empty());
         assert_eq!(task("", "staging"), ":assembleStaging");
+    }
+
+    #[test]
+    fn try_create_reports_each_refusal() {
+        assert_eq!(
+            try_create("android {\n}\n", "staging", "debug"),
+            Err(CreateError::NoBuildTypes)
+        );
+        assert_eq!(
+            try_create(BUILD_SCRIPT, "staging-2", "debug"),
+            Err(CreateError::InvalidName("staging-2".to_string()))
+        );
+        assert_eq!(
+            try_create(BUILD_SCRIPT, "debug", "release"),
+            Err(CreateError::Exists("debug".to_string()))
+        );
+        assert_eq!(
+            try_create(BUILD_SCRIPT, "staging", "qa"),
+            Err(CreateError::UnknownBase("qa".to_string()))
+        );
+    }
+
+    #[test]
+    fn try_create_matches_create_on_success() {
+        let updated = try_create(BUILD_SCRIPT, "staging", "debug").unwrap();
+        assert_eq!(
+            Some(updated.clone()),
+            create(BUILD_SCRIPT, "staging", "debug")
+        );
+        assert!(updated.contains("create(\"staging\")"));
+        assert!(updated.contains("initWith(getByName(\"debug\"))"));
+    }
+
+    #[test]
+    fn valid_name_requires_an_identifier() {
+        assert!(valid_name("staging"));
+        assert!(valid_name("_qa2"));
+        assert!(!valid_name(""));
+        assert!(!valid_name("1staging"));
+        assert!(!valid_name("staging-2"));
+        assert!(!valid_name("staging qa"));
+    }
+
+    #[test]
+    fn error_messages_name_the_problem() {
+        assert!(CreateError::NoBuildTypes.message().contains("buildTypes"));
+        assert!(CreateError::InvalidName("bad-name".to_string())
+            .message()
+            .contains("bad-name"));
+        assert!(CreateError::Exists("debug".to_string())
+            .message()
+            .contains("debug"));
+        assert!(CreateError::UnknownBase("qa".to_string())
+            .message()
+            .contains("qa"));
+    }
+
+    #[test]
+    fn assemble_tasks_cover_the_variant_matrix() {
+        let flavors = ["demo".to_string(), "full".to_string()];
+        let types = ["debug".to_string(), "staging".to_string()];
+        assert_eq!(
+            assemble_tasks("app", &flavors, &types),
+            [
+                ":app:assembleDemoDebug",
+                ":app:assembleDemoStaging",
+                ":app:assembleFullDebug",
+                ":app:assembleFullStaging",
+            ]
+        );
+        assert!(assemble_tasks("", &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn plan_adds_the_type_and_names_its_tasks() {
+        let flavors = ["demo".to_string(), "full".to_string()];
+        let plan = plan(BUILD_SCRIPT, "app", "staging", "debug", &flavors).unwrap();
+        assert!(plan.text.contains("create(\"staging\")"));
+        assert!(plan.text.contains("initWith(getByName(\"debug\"))"));
+        assert_eq!(
+            plan.new_tasks,
+            [":app:assembleDemoStaging", ":app:assembleFullStaging"]
+        );
+        assert!(plan.tasks.contains(&":app:assembleDemoDebug".to_string()));
+        assert!(plan.tasks.contains(&":app:assembleDemoStaging".to_string()));
+        assert_eq!(plan.summary, "3 build type(s): debug, release, staging");
+    }
+
+    #[test]
+    fn plan_without_flavors_has_the_plain_task() {
+        let plan = plan(BUILD_SCRIPT, "app", "staging", "debug", &[]).unwrap();
+        assert_eq!(plan.new_tasks, [":app:assembleStaging"]);
+    }
+
+    #[test]
+    fn plan_propagates_refusals() {
+        assert_eq!(
+            plan(BUILD_SCRIPT, "app", "staging", "qa", &[]),
+            Err(CreateError::UnknownBase("qa".to_string()))
+        );
+        assert_eq!(
+            plan(BUILD_SCRIPT, "app", "debug", "release", &[]),
+            Err(CreateError::Exists("debug".to_string()))
+        );
+        assert_eq!(
+            plan("android {\n}\n", "app", "staging", "debug", &[]),
+            Err(CreateError::NoBuildTypes)
+        );
     }
 }

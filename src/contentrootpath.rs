@@ -31,6 +31,22 @@ pub fn content_roots(project: &str, modules: &[String]) -> Vec<(String, String)>
     roots
 }
 
+/// Content roots from actual module directories.
+///
+/// [`content_roots`] derives `project/module`, but a synced variant can report
+/// a remapped directory (`:mobile` -> `products/client`), so wiring keeps the
+/// real ones. Labels are cleaned like Gradle names, duplicates dropped, and the
+/// result sorted by label.
+pub fn roots_from_dirs(dirs: &[(String, String)]) -> Vec<(String, String)> {
+    let mut roots: Vec<(String, String)> = dirs
+        .iter()
+        .map(|(module, dir)| (module_name(module), normalize(dir)))
+        .collect();
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
 /// The longest root that contains `path`, or `None` when no root matches.
 ///
 /// A nested module's root is longer than its parent's, so it wins and the
@@ -286,6 +302,25 @@ mod tests {
         assert_eq!(
             summary("D:/proj/app/src/main/kotlin/Main.kt", &roots),
             "app: src/main/kotlin/Main.kt (from D:/proj/app)"
+        );
+    }
+
+    #[test]
+    fn roots_from_dirs_keeps_remapped_directories() {
+        let dirs = vec![
+            (":app".to_string(), r"D:\proj\app".to_string()),
+            (":mobile".to_string(), r"D:\proj\products\client".to_string()),
+            (":mobile".to_string(), r"D:\proj\products\client\".to_string()),
+        ];
+        assert_eq!(
+            roots_from_dirs(&dirs),
+            vec![
+                ("app".to_string(), "D:/proj/app".to_string()),
+                (
+                    "mobile".to_string(),
+                    "D:/proj/products/client".to_string()
+                ),
+            ]
         );
     }
 

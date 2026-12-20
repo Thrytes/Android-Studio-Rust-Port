@@ -6,6 +6,8 @@
 //! window exists, which one has focus and what closing one does. The eframe
 //! viewport wiring (one native window per `WindowState`) lives in the GUI.
 
+use std::path::{Path, PathBuf};
+
 /// One top-level window and the project root it shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowState {
@@ -96,6 +98,36 @@ pub fn summary(windows: &[WindowState]) -> String {
         }
         None => format!("{} window(s), no active window", windows.len()),
     }
+}
+
+/// Environment variable that points a window at its own settings file.
+///
+/// The main window keeps the historical `%APPDATA%\RustStudio\workspace.json`;
+/// a window opened for another project gets a separate file, so the two
+/// windows never overwrite each other's persisted state.
+pub const WORKSPACE_ENV: &str = "RUSTSTUDIO_WORKSPACE";
+
+/// Settings file for the window showing `project`, under `app_data`.
+///
+/// The name carries a CRC-32 of the project path: reopening the same project
+/// in a second window restores the same settings, while two different
+/// projects stay independent even when their folder names collide.
+pub fn settings_file(app_data: &Path, project: &Path) -> PathBuf {
+    let key = crate::crc32::crc32_hex(project.to_string_lossy().as_bytes());
+    app_data
+        .join("RustStudio")
+        .join(format!("workspace-{key}.json"))
+}
+
+/// Command-line arguments for a second window process showing `project`.
+///
+/// `--open` is the documented startup route, and the path stays one argument
+/// so spaces in the project directory survive.
+pub fn spawn_args(project: &Path) -> Vec<String> {
+    vec![
+        "--open".to_string(),
+        project.display().to_string(),
+    ]
 }
 
 /// Clone `windows` with focus on `id` (or nowhere when `id` is `None`).
@@ -207,5 +239,27 @@ mod tests {
         let windows = open(&open(&[], "app"), "lib");
         assert_eq!(summary(&windows), "2 window(s), active: lib");
         assert_eq!(summary(&[]), "0 window(s), no active window");
+    }
+
+    #[test]
+    fn settings_file_is_stable_and_project_specific() {
+        let app_data = Path::new("C:/Users/me/AppData/Roaming");
+        let app = settings_file(app_data, Path::new("D:/work/app"));
+        assert_eq!(app, settings_file(app_data, Path::new("D:/work/app")));
+        assert_ne!(app, settings_file(app_data, Path::new("D:/work/lib")));
+        assert!(app.starts_with(app_data.join("RustStudio")));
+        assert_eq!(app.extension().and_then(|e| e.to_str()), Some("json"));
+    }
+
+    #[test]
+    fn spawn_args_keep_a_spaced_path_in_one_argument() {
+        let args = spawn_args(Path::new("D:/Android Studio Projects/My App"));
+        assert_eq!(
+            args,
+            vec![
+                "--open".to_string(),
+                "D:/Android Studio Projects/My App".to_string()
+            ]
+        );
     }
 }

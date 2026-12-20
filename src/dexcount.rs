@@ -89,6 +89,51 @@ pub fn needs_multidex(counts: &[DexCount], limit: u32) -> bool {
     counts.iter().any(|count| exceeds_limit(count, limit))
 }
 
+/// One DEX as shown in the inspector table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub dex: String,
+    pub defined: u32,
+    pub referenced: u32,
+    /// Defined plus referenced, what the 64K limit constrains.
+    pub combined: u32,
+    /// Room left before `limit`; zero once it is exceeded.
+    pub headroom: u32,
+    pub over_limit: bool,
+}
+
+/// Everything the DEX inspector shows for one parsed report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub rows: Vec<Row>,
+    pub defined: u32,
+    pub referenced: u32,
+    pub needs_multidex: bool,
+    pub summary: String,
+}
+
+/// Build the inspector report for `counts` against `limit`.
+pub fn report(counts: &[DexCount], limit: u32) -> Report {
+    let (defined, referenced) = total(counts);
+    Report {
+        rows: counts
+            .iter()
+            .map(|count| Row {
+                dex: count.dex.clone(),
+                defined: count.defined,
+                referenced: count.referenced,
+                combined: count_of(count),
+                headroom: headroom(count, limit),
+                over_limit: exceeds_limit(count, limit),
+            })
+            .collect(),
+        defined,
+        referenced,
+        needs_multidex: needs_multidex(counts, limit),
+        summary: summary(counts),
+    }
+}
+
 /// One-line status for a details pane or status bar.
 pub fn summary(counts: &[DexCount]) -> String {
     let (defined, referenced) = total(counts);
@@ -207,5 +252,33 @@ mod tests {
             summary(&[]),
             "0 dex, 0 defined, 0 referenced (0 / 65536 per dex limit)"
         );
+    }
+
+    #[test]
+    fn report_fills_each_row_and_the_totals() {
+        let counts = [dex("classes.dex", 1000, 2000), dex("classes2.dex", 40_000, 30_000)];
+        let report = report(&counts, DEFAULT_LIMIT);
+        assert_eq!(report.rows.len(), 2);
+        assert_eq!(report.rows[0].combined, 3000);
+        assert_eq!(report.rows[0].headroom, DEFAULT_LIMIT - 3000);
+        assert!(!report.rows[0].over_limit);
+        assert_eq!(report.rows[1].combined, 70_000);
+        assert_eq!(report.rows[1].headroom, 0);
+        assert!(report.rows[1].over_limit);
+        assert_eq!(report.defined, 41_000);
+        assert_eq!(report.referenced, 32_000);
+        assert!(report.needs_multidex);
+        assert_eq!(report.summary, summary(&counts));
+    }
+
+    #[test]
+    fn report_with_a_custom_limit_and_empty_input() {
+        let counts = [dex("classes.dex", 80, 20)];
+        assert!(!report(&counts, 100).needs_multidex);
+        assert!(report(&counts, 99).needs_multidex);
+        let empty = report(&[], DEFAULT_LIMIT);
+        assert!(empty.rows.is_empty());
+        assert!(!empty.needs_multidex);
+        assert_eq!(empty.defined, 0);
     }
 }

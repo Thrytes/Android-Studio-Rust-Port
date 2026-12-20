@@ -203,8 +203,58 @@ pub fn still_present(run: &ImportedRun, current: &[String]) -> usize {
 }
 
 /// Stable identity of a case: `class.method`.
-fn identity(case: &Case) -> String {
+pub fn identity(case: &Case) -> String {
     format!("{}.{}", case.class, case.method)
+}
+
+/// Identities of failed cases, in report order and unique.
+pub fn failed_identities(run: &ImportedRun) -> Vec<String> {
+    let mut identities: Vec<String> = Vec::new();
+    for case in run.cases.iter().filter(|case| case.outcome == "failed") {
+        let identity = identity(case);
+        if !identities.contains(&identity) {
+            identities.push(identity);
+        }
+    }
+    identities
+}
+
+/// One row per `class.method`, keeping the strongest outcome.
+///
+/// An export can repeat a case after a retry; counting both would double the
+/// summary, and keeping a later pass would hide the earlier failure.
+pub fn dedupe(run: &ImportedRun) -> ImportedRun {
+    let mut cases: Vec<Case> = Vec::new();
+    for case in &run.cases {
+        match cases
+            .iter_mut()
+            .find(|known| known.class == case.class && known.method == case.method)
+        {
+            Some(known) => {
+                if strength(&case.outcome) > strength(&known.outcome) {
+                    known.outcome = case.outcome.clone();
+                }
+            }
+            None => cases.push(case.clone()),
+        }
+    }
+    ImportedRun {
+        path: run.path.clone(),
+        cases,
+    }
+}
+
+/// Parse each `(path, xml)` pair, skipping reports without test cases.
+pub fn import_reports(reports: &[(String, String)]) -> Vec<ImportedRun> {
+    reports
+        .iter()
+        .filter_map(|(path, xml)| parse_junit(path, xml))
+        .collect()
+}
+
+/// Failed identities across runs, merged by identity, in first-seen order.
+pub fn merged_failures(runs: &[ImportedRun]) -> Vec<String> {
+    failed_identities(&merge(runs))
 }
 
 /// Element name at the start of a tag body, before attributes or `/`.
@@ -461,5 +511,61 @@ mod tests {
     fn still_present_with_empty_current_is_zero() {
         let imported = run("run.xml", vec![case("A", "a", "passed")]);
         assert_eq!(still_present(&imported, &[]), 0);
+    }
+
+    #[test]
+    fn dedupe_keeps_the_worst_outcome_per_identity() {
+        let duplicated = run(
+            "run.xml",
+            vec![
+                case("A", "a", "passed"),
+                case("A", "a", "failed"),
+                case("A", "a", "skipped"),
+                case("A", "b", "skipped"),
+                case("A", "b", "passed"),
+            ],
+        );
+        let unique = dedupe(&duplicated);
+        assert_eq!(unique.path, "run.xml");
+        assert_eq!(unique.cases.len(), 2);
+        // A retry cannot hide the first failure, and a skip beats a pass.
+        assert_eq!(unique.cases[0].outcome, "failed");
+        assert_eq!(unique.cases[1].outcome, "skipped");
+    }
+
+    #[test]
+    fn failed_identities_are_unique_and_ordered() {
+        let imported = run(
+            "run.xml",
+            vec![
+                case("A", "b", "failed"),
+                case("A", "a", "passed"),
+                case("A", "b", "failed"),
+            ],
+        );
+        assert_eq!(failed_identities(&imported), ["A.b"]);
+    }
+
+    #[test]
+    fn import_reports_skips_empty_documents() {
+        let runs = import_reports(&[
+            ("a.xml".to_string(), SAMPLE.to_string()),
+            ("empty.xml".to_string(), "<testsuite name=\"A\"/>".to_string()),
+            ("b.xml".to_string(), "<testsuite name=\"B\"><testcase name=\"x\"/></testsuite>".to_string()),
+        ]);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].path, "a.xml");
+        assert_eq!(runs[1].cases.len(), 1);
+    }
+
+    #[test]
+    fn merged_failures_span_runs_once() {
+        let first = run("first.xml", vec![case("A", "a", "passed")]);
+        let second = run(
+            "second.xml",
+            vec![case("A", "a", "failed"), case("B", "b", "failed")],
+        );
+        assert_eq!(merged_failures(&[first, second]), ["A.a", "B.b"]);
+        assert!(merged_failures(&[]).is_empty());
     }
 }

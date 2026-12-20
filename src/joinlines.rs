@@ -112,6 +112,161 @@ pub fn summary(joined: &str) -> String {
     format!("joined {joined} ({count} char(s))")
 }
 
+/// Join the line containing `caret` with the line below it (IDE Join Lines).
+///
+/// `caret` is a character index - the unit the editor's caret state uses -
+/// and the returned caret is in the same unit. A Java string continuation
+/// (`"abc" +` followed by `"def";`) merges into one literal only when the
+/// decoded value is unchanged (`preserve_value`); any other pair joins as
+/// text, dropping the break and the continuation indent and keeping one
+/// space where two word characters would otherwise touch. `None` means
+/// there is no line below (last line, or a trailing newline).
+pub fn join_at(text: &str, caret: usize) -> Option<(String, usize)> {
+    let caret = char_to_byte(text, caret);
+    let line_start = text[..caret].rfind('\n').map(|at| at + 1).unwrap_or(0);
+    let line_end = text[caret..]
+        .find('\n')
+        .map(|at| caret + at)
+        .unwrap_or(text.len());
+    // The caret line is the last line, or only a trailing newline follows.
+    if line_end + 1 >= text.len() {
+        return None;
+    }
+    let next_start = line_end + 1;
+    let next_end = text[next_start..]
+        .find('\n')
+        .map(|at| next_start + at)
+        .unwrap_or(text.len());
+    // A CR before the LF is part of the break, not of the line content.
+    let left_end = if text[..line_end].ends_with('\r') {
+        line_end - 1
+    } else {
+        line_end
+    };
+    let (joined, seam) = join_pair(&text[line_start..left_end], &text[next_start..next_end]);
+    let caret_byte = line_start + seam;
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&text[..line_start]);
+    out.push_str(&joined);
+    // Keeping the slice from the next line's end preserves its ending
+    // (LF or CRLF) and everything after it byte for byte.
+    out.push_str(&text[next_end..]);
+    let caret = out[..caret_byte].chars().count();
+    Some((out, caret))
+}
+
+/// Join two line contents, returning `(joined, seam)` where `seam` is the
+/// byte offset in `joined` that the caret moves to.
+fn join_pair(left: &str, right: &str) -> (String, usize) {
+    let left = left.trim_end();
+    let right = right.trim_start();
+    if let Some(pair) = merge_literals(left, right) {
+        return pair;
+    }
+    let spaced = needs_space(left, right);
+    let mut joined = String::with_capacity(left.len() + right.len() + 1);
+    joined.push_str(left);
+    if spaced {
+        joined.push(' ');
+    }
+    let seam = joined.len();
+    joined.push_str(right);
+    (joined, seam)
+}
+
+/// Merge `"abc" +` with `"def";` into `"abcdef";` when the value survives.
+fn merge_literals(left: &str, right: &str) -> Option<(String, usize)> {
+    let left = left.strip_suffix('+')?.trim_end();
+    let (start, first) = trailing_literal(left)?;
+    let (second, rest) = leading_literal(right)?;
+    if !preserve_value(first, second) {
+        return None;
+    }
+    let (joined, _) = join_two(first, second)?;
+    let mut out = String::with_capacity(left.len() + joined.len() + rest.len());
+    out.push_str(&left[..start]);
+    out.push_str(&joined);
+    let seam = out.len();
+    out.push_str(rest);
+    Some((out, seam))
+}
+
+/// Whether a plain text join needs one separating space.
+fn needs_space(left: &str, right: &str) -> bool {
+    let (Some(a), Some(b)) = (left.chars().last(), right.chars().next()) else {
+        return false;
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    if word(a) && word(b) {
+        return true;
+    }
+    if a == ',' {
+        return true;
+    }
+    // Operators stay readable next to an operand (`= 1`, `+ "x"`), while
+    // `==`, `->` and `::` keep their two halves together.
+    let operator = matches!(
+        a,
+        '+' | '-' | '*' | '/' | '%' | '=' | '<' | '>' | '!' | '&' | '|' | '?' | ':'
+    );
+    operator && (word(b) || b == '"')
+}
+
+/// The quoted literal ending `text`, with its byte start, if there is one.
+fn trailing_literal(text: &str) -> Option<(usize, &str)> {
+    let mut open = None;
+    let mut escaped = false;
+    for (at, ch) in text.char_indices() {
+        match open {
+            None => {
+                if ch == '"' {
+                    open = Some(at);
+                    escaped = false;
+                }
+            }
+            Some(start) => {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    if text[at + 1..].trim().is_empty() {
+                        return Some((start, &text[start..=at]));
+                    }
+                    open = None;
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The quoted literal starting `text`, with the text after it.
+fn leading_literal(text: &str) -> Option<(&str, &str)> {
+    if !text.starts_with('"') {
+        return None;
+    }
+    let mut escaped = false;
+    for (at, ch) in text.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return Some((&text[..=at], &text[at + 1..]));
+        }
+    }
+    None
+}
+
+/// Byte offset of a character index, clamped to the end of `text`.
+fn char_to_byte(text: &str, caret: usize) -> usize {
+    text.char_indices()
+        .nth(caret)
+        .map(|(at, _)| at)
+        .unwrap_or(text.len())
+}
+
 /// The text inside a quoted literal, or `None` when `text` is not exactly one.
 ///
 /// A single trailing `+` is tolerated because continued lines carry it. The
@@ -277,5 +432,57 @@ mod tests {
         // A `+` that is not followed by a literal is left alone.
         let arithmetic = "let y = 1 +\n2;\n";
         assert_eq!(join_lines(arithmetic), (arithmetic.to_string(), 0));
+    }
+
+    #[test]
+    fn join_at_merges_java_string_literals_and_keeps_the_value() {
+        let text = "String s = \"abc\" +\n    \"def\";\nint n = 1;\n";
+        let (joined, caret) = join_at(text, 5).unwrap();
+        assert_eq!(joined, "String s = \"abcdef\";\nint n = 1;\n");
+        let before_caret: String = joined.chars().take(caret).collect();
+        assert!(before_caret.ends_with("\"abcdef\""), "{before_caret:?}");
+        // Same compiled value as the two original literals concatenated.
+        let originals = format!("{}{}", unescape("\"abc\""), unescape("\"def\""));
+        assert_eq!(unescape("\"abcdef\""), originals);
+    }
+
+    #[test]
+    fn join_at_preserves_escaped_literal_values() {
+        let text = "String s = \"a\\n\" +\n  \"b\\t\";\n";
+        let (joined, _) = join_at(text, 0).unwrap();
+        assert_eq!(joined, "String s = \"a\\nb\\t\";\n");
+        assert_eq!(unescape("\"a\\nb\\t\""), "a\nb\t");
+    }
+
+    #[test]
+    fn join_at_inserts_one_space_between_words() {
+        let (joined, _) = join_at("int x =\n    1;\n", 0).unwrap();
+        assert_eq!(joined, "int x = 1;\n");
+    }
+
+    #[test]
+    fn join_at_keeps_punctuation_tight() {
+        let (joined, _) = join_at("foo(\n    bar)\n", 0).unwrap();
+        assert_eq!(joined, "foo(bar)\n");
+    }
+
+    #[test]
+    fn join_at_keeps_crlf() {
+        let (joined, _) = join_at("\"a\" +\r\n  \"b\"\r\n", 0).unwrap();
+        assert_eq!(joined, "\"ab\"\r\n");
+    }
+
+    #[test]
+    fn join_at_last_line_does_nothing() {
+        assert_eq!(join_at("a\nb", 3), None);
+        assert_eq!(join_at("a\n", 0), None);
+    }
+
+    #[test]
+    fn join_at_caret_is_a_character_index() {
+        let text = "val s = \"héllo\" +\n    \"wörld\"\n";
+        let caret = text[..text.find('+').unwrap()].chars().count();
+        let (joined, _) = join_at(text, caret).unwrap();
+        assert_eq!(joined, "val s = \"héllowörld\"\n");
     }
 }

@@ -7,6 +7,8 @@
 //! tokens and paths. Both parsers are line oriented, tolerate CRLF, and skip
 //! malformed lines instead of panicking.
 
+use std::collections::BTreeMap;
+
 /// Minimum length of an abbreviated commit hash (`--oneline` uses 7).
 const MIN_HASH_LEN: usize = 7;
 /// A full SHA-1 hash is 40 hex characters.
@@ -160,6 +162,153 @@ pub fn pretty_refs(commit: &GraphCommit) -> String {
         .chain(branches)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// One commit with its parent hashes from `git log --pretty=format:%H %P`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub hash: String,
+    pub parents: Vec<String>,
+}
+
+/// Parse `%H %P` lines into nodes; lines without a valid hash are skipped.
+pub fn parse_parents(text: &str) -> Vec<Node> {
+    text.split('\n')
+        .filter_map(|raw| {
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            let mut tokens = line.split_whitespace();
+            let hash = tokens.next()?;
+            if !is_abbrev_hash(hash) {
+                return None;
+            }
+            Some(Node {
+                hash: hash.to_string(),
+                parents: tokens
+                    .filter(|parent| is_abbrev_hash(parent))
+                    .map(str::to_string)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// Parent relationships across merges, built from `%H %P` lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Topology {
+    /// Commit -> its parents, in the order git printed them.
+    parents: BTreeMap<String, Vec<String>>,
+}
+
+impl Topology {
+    pub fn from_nodes(nodes: &[Node]) -> Topology {
+        let mut parents = BTreeMap::new();
+        for node in nodes {
+            parents
+                .entry(node.hash.clone())
+                .or_insert_with(|| node.parents.clone());
+        }
+        Topology { parents }
+    }
+
+    pub fn from_text(text: &str) -> Topology {
+        Self::from_nodes(&parse_parents(text))
+    }
+
+    pub fn commits(&self) -> usize {
+        self.parents.len()
+    }
+
+    pub fn parents(&self, hash: &str) -> &[String] {
+        self.parents.get(hash).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Commits that name `hash` as a parent, sorted.
+    pub fn children(&self, hash: &str) -> Vec<String> {
+        self.parents
+            .iter()
+            .filter(|(_, parents)| parents.iter().any(|parent| parent == hash))
+            .map(|(child, _)| child.clone())
+            .collect()
+    }
+
+    pub fn is_merge(&self, hash: &str) -> bool {
+        self.parents(hash).len() > 1
+    }
+
+    /// Merge commits, sorted.
+    pub fn merge_points(&self) -> Vec<String> {
+        self.parents
+            .keys()
+            .filter(|hash| self.is_merge(hash))
+            .cloned()
+            .collect()
+    }
+
+    /// Commits whose parents are all outside the graph (the oldest shown).
+    pub fn roots(&self) -> Vec<String> {
+        self.parents
+            .iter()
+            .filter(|(_, parents)| {
+                parents
+                    .iter()
+                    .all(|parent| !self.parents.contains_key(parent))
+            })
+            .map(|(hash, _)| hash.clone())
+            .collect()
+    }
+
+    /// Commits that no other commit names as a parent (the tips).
+    pub fn heads(&self) -> Vec<String> {
+        self.parents
+            .keys()
+            .filter(|hash| self.children(hash).is_empty())
+            .cloned()
+            .collect()
+    }
+
+    /// Longest distance to a root; 0 for a root. Malformed cycles stop at the
+    /// repeated commit instead of recursing forever.
+    pub fn depth(&self, hash: &str) -> usize {
+        let mut visiting = Vec::new();
+        self.depth_inner(hash, &mut visiting)
+    }
+
+    fn depth_inner(&self, hash: &str, visiting: &mut Vec<String>) -> usize {
+        if visiting.iter().any(|seen| seen == hash) {
+            return 0;
+        }
+        visiting.push(hash.to_string());
+        let depth = self
+            .parents(hash)
+            .iter()
+            .map(|parent| 1 + self.depth_inner(parent, visiting))
+            .max()
+            .unwrap_or(0);
+        visiting.pop();
+        depth
+    }
+
+    /// All `(parent, child)` edges, sorted.
+    pub fn edges(&self) -> Vec<(String, String)> {
+        let mut edges = Vec::new();
+        for (child, parents) in &self.parents {
+            for parent in parents {
+                edges.push((parent.clone(), child.clone()));
+            }
+        }
+        edges.sort();
+        edges
+    }
+
+    /// One-line totals for the graph window header.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} commit(s), {} merge(s), {} head(s)",
+            self.commits(),
+            self.merge_points().len(),
+            self.heads().len()
+        )
+    }
 }
 
 /// Parse `git diff --name-status` output.
@@ -494,5 +643,101 @@ mod tests {
     fn name_status_unquotes_paths() {
         let changes = parse_name_status("M\t\"dir/my file.txt\"\n");
         assert_eq!(changes[0].path, "dir/my file.txt");
+    }
+
+    #[test]
+    fn parse_parents_reads_hashes_and_skips_junk() {
+        let text = "d1e2f3a 9a8b7c6 5d4c3b2\n\
+                    1f2e3d4\n\
+                    not-a-hash zzz\n\
+                    \n";
+        let nodes = parse_parents(text);
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].hash, "d1e2f3a");
+        assert_eq!(nodes[0].parents, vec!["9a8b7c6", "5d4c3b2"]);
+        assert!(nodes[1].parents.is_empty());
+    }
+
+    /// d (merge) -> b, c; b -> a; c -> a. Hashes are 7 hex chars like git's.
+    fn diamond() -> Topology {
+        Topology::from_text(
+            "ddddddd bbbbbbb ccccccc\nbbbbbbb aaaaaaa\nccccccc aaaaaaa\naaaaaaa\n",
+        )
+    }
+
+    #[test]
+    fn topology_reads_parents_children_and_merges() {
+        let graph = diamond();
+        assert_eq!(graph.commits(), 4);
+        assert_eq!(
+            graph.parents("ddddddd"),
+            ["bbbbbbb".to_string(), "ccccccc".to_string()]
+        );
+        assert_eq!(
+            graph.children("aaaaaaa"),
+            ["bbbbbbb".to_string(), "ccccccc".to_string()]
+        );
+        assert!(graph.is_merge("ddddddd"));
+        assert!(!graph.is_merge("bbbbbbb"));
+        assert_eq!(graph.merge_points(), vec!["ddddddd".to_string()]);
+    }
+
+    #[test]
+    fn topology_roots_heads_and_depth() {
+        let graph = diamond();
+        assert_eq!(graph.roots(), vec!["aaaaaaa".to_string()]);
+        assert_eq!(graph.heads(), vec!["ddddddd".to_string()]);
+        assert_eq!(graph.depth("aaaaaaa"), 0);
+        assert_eq!(graph.depth("ddddddd"), 2);
+    }
+
+    #[test]
+    fn topology_depth_is_cycle_safe() {
+        let graph = Topology::from_text("aaaaaaa bbbbbbb\nbbbbbbb aaaaaaa\n");
+        assert!(graph.depth("aaaaaaa") <= 2);
+        assert!(graph.depth("bbbbbbb") <= 2);
+    }
+
+    #[test]
+    fn topology_edges_are_sorted() {
+        assert_eq!(
+            diamond().edges(),
+            vec![
+                ("aaaaaaa".to_string(), "bbbbbbb".to_string()),
+                ("aaaaaaa".to_string(), "ccccccc".to_string()),
+                ("bbbbbbb".to_string(), "ddddddd".to_string()),
+                ("ccccccc".to_string(), "ddddddd".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn topology_summary_counts() {
+        assert_eq!(diamond().summary(), "4 commit(s), 1 merge(s), 1 head(s)");
+    }
+
+    #[test]
+    fn topology_empty_is_quiet() {
+        let graph = Topology::default();
+        assert_eq!(graph.commits(), 0);
+        assert_eq!(graph.depth("missing"), 0);
+        assert!(graph.parents("missing").is_empty());
+        assert_eq!(graph.summary(), "0 commit(s), 0 merge(s), 0 head(s)");
+    }
+
+    #[test]
+    fn topology_keeps_the_first_node_for_a_repeated_hash() {
+        let nodes = vec![
+            Node {
+                hash: "a".to_string(),
+                parents: vec!["b".to_string()],
+            },
+            Node {
+                hash: "a".to_string(),
+                parents: vec!["c".to_string()],
+            },
+        ];
+        let graph = Topology::from_nodes(&nodes);
+        assert_eq!(graph.parents("a"), ["b".to_string()]);
     }
 }

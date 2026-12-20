@@ -102,6 +102,60 @@ pub fn explain(decl: &Decl, consumer: bool) -> String {
     }
 }
 
+/// The two classpath answers for one declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    /// Reaches the declaring module's compile classpath.
+    pub declaring: bool,
+    /// Reaches a consumer's compile classpath.
+    pub consumer: bool,
+    /// The consumer-facing sentence from [`explain`].
+    pub text: String,
+}
+
+/// Answer both classpath questions for one declaration.
+pub fn answer(decl: &Decl) -> Answer {
+    Answer {
+        declaring: reaches_compile_classpath(&decl.config),
+        consumer: visible_to_consumer(&decl.config),
+        text: explain(decl, true),
+    }
+}
+
+/// Modules that reach consumers, sorted and unique.
+pub fn exports(decls: &[Decl]) -> Vec<String> {
+    let mut modules: Vec<String> = decls
+        .iter()
+        .filter(|decl| visible_to_consumer(&decl.config))
+        .map(|decl| decl.module.clone())
+        .collect();
+    modules.sort();
+    modules.dedup();
+    modules
+}
+
+/// Every declaration of `module`, across scopes, in slice order.
+pub fn declarations_of<'a>(decls: &'a [Decl], module: &str) -> Vec<&'a Decl> {
+    decls.iter().filter(|decl| decl.module == module).collect()
+}
+
+/// One line per declaration: `module (config) -> reach`.
+pub fn scope_table(decls: &[Decl]) -> Vec<String> {
+    decls
+        .iter()
+        .map(|decl| {
+            let reach = if visible_to_consumer(&decl.config) {
+                "exported to consumers"
+            } else if reaches_compile_classpath(&decl.config) {
+                "module compile only"
+            } else {
+                "not on the main compile classpath"
+            };
+            format!("{} ({}) -> {reach}", decl.module, decl.config)
+        })
+        .collect()
+}
+
 /// Short overview such as `4 declaration(s): 2 api, 1 implementation, 1 runtimeOnly`.
 pub fn summary(decls: &[Decl]) -> String {
     // BTreeMap both counts and orders the scopes alphabetically.
@@ -297,5 +351,63 @@ runtimeOnly(\"com.example:zulu:2.0\")
         assert!(parse("dependencies {\n}\n").is_empty());
         assert_eq!(summary(&[]), "0 declaration(s)");
         assert!(!reaches_compile_classpath(""));
+    }
+
+    #[test]
+    fn answer_reports_both_classpaths() {
+        let api = answer(&decl("a:a", "api"));
+        assert!(api.declaring && api.consumer);
+        assert_eq!(api.text, explain(&decl("a:a", "api"), true));
+
+        let implementation = answer(&decl("b:b", "implementation"));
+        assert!(implementation.declaring);
+        assert!(!implementation.consumer);
+
+        let runtime = answer(&decl("c:c", "runtimeOnly"));
+        assert!(!runtime.declaring);
+        assert!(!runtime.consumer);
+    }
+
+    #[test]
+    fn exports_lists_only_api_modules_sorted_unique() {
+        let decls = vec![
+            decl("z:z", "api"),
+            decl("a:a", "implementation"),
+            decl("m:m", "api"),
+            decl("m:m", "api"),
+        ];
+        assert_eq!(exports(&decls), vec!["m:m", "z:z"]);
+        assert!(exports(&[]).is_empty());
+    }
+
+    #[test]
+    fn declarations_of_collects_every_scope_for_one_module() {
+        let decls = vec![
+            decl("x:x", "implementation"),
+            decl("y:y", "api"),
+            decl("x:x", "testImplementation"),
+        ];
+        let found = declarations_of(&decls, "x:x");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].config, "implementation");
+        assert_eq!(found[1].config, "testImplementation");
+        assert!(declarations_of(&decls, "missing:missing").is_empty());
+    }
+
+    #[test]
+    fn scope_table_labels_each_reach() {
+        let decls = vec![
+            decl("a:a", "api"),
+            decl("b:b", "implementation"),
+            decl("c:c", "runtimeOnly"),
+        ];
+        assert_eq!(
+            scope_table(&decls),
+            vec![
+                "a:a (api) -> exported to consumers",
+                "b:b (implementation) -> module compile only",
+                "c:c (runtimeOnly) -> not on the main compile classpath",
+            ]
+        );
     }
 }

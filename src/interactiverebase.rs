@@ -31,7 +31,7 @@ pub enum Op {
 
 impl Op {
     /// Todo keyword for this op.
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Op::Pick => "pick",
             Op::Squash => "squash",
@@ -224,6 +224,152 @@ pub fn summary(steps: &[Step]) -> String {
     }
 }
 
+/// Editable interactive-rebase plan (RS-303).
+///
+/// A [`Plan`] is the todo list plus the upstream revision and the selected
+/// row. The window reorders and rewrites steps through the methods here and
+/// hands [`Plan::todo`] to the sequence editor when the rebase starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// Upstream revision passed to `git rebase -i`.
+    pub base: String,
+    steps: Vec<Step>,
+    /// Selected row in the todo editor.
+    active: usize,
+}
+
+impl Plan {
+    /// Start from parsed steps.
+    pub fn new(base: &str, steps: Vec<Step>) -> Plan {
+        Plan {
+            base: base.to_string(),
+            steps,
+            active: 0,
+        }
+    }
+
+    /// Start from a todo text, as `git rebase -i` writes it.
+    pub fn from_todo(base: &str, text: &str) -> Plan {
+        Plan::new(base, parse(text))
+    }
+
+    /// The todo list in rebase order.
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    /// Selected row, when the plan has one.
+    pub fn active(&self) -> Option<usize> {
+        (!self.steps.is_empty()).then_some(self.active)
+    }
+
+    /// Selected step.
+    pub fn active_step(&self) -> Option<&Step> {
+        self.steps.get(self.active)
+    }
+
+    /// Select a row; out-of-range indices are ignored.
+    pub fn select(&mut self, index: usize) -> bool {
+        if index < self.steps.len() {
+            self.active = index;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Move the selected step one row earlier; false at the top.
+    pub fn move_up(&mut self) -> bool {
+        if self.steps.is_empty() || self.active == 0 {
+            return false;
+        }
+        self.steps.swap(self.active, self.active - 1);
+        self.active -= 1;
+        true
+    }
+
+    /// Move the selected step one row later; false at the bottom.
+    pub fn move_down(&mut self) -> bool {
+        if self.active + 1 >= self.steps.len() {
+            return false;
+        }
+        self.steps.swap(self.active, self.active + 1);
+        self.active += 1;
+        true
+    }
+
+    /// Replace one step's op; reordering is separate.
+    pub fn set_op(&mut self, index: usize, op: Op) -> bool {
+        let Some(step) = self.steps.get_mut(index) else {
+            return false;
+        };
+        step.op = op;
+        true
+    }
+
+    /// Cycle one step through pick -> reword -> squash -> drop.
+    pub fn cycle_op(&mut self, index: usize) -> Option<Op> {
+        let step = self.steps.get_mut(index)?;
+        step.op = match step.op {
+            Op::Pick => Op::Reword,
+            Op::Reword => Op::Squash,
+            Op::Squash => Op::Drop,
+            Op::Drop => Op::Pick,
+        };
+        Some(step.op)
+    }
+
+    /// Replace one step's message.
+    pub fn set_message(&mut self, index: usize, message: &str) -> bool {
+        let Some(step) = self.steps.get_mut(index) else {
+            return false;
+        };
+        step.message = message.to_string();
+        true
+    }
+
+    /// Everything that stops the plan from applying as written.
+    ///
+    /// Extends [`conflicts`] with structural errors: a `squash` first has no
+    /// commit to combine with, and dropping every commit would only reset the
+    /// branch.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out: Vec<String> = conflicts(&self.steps)
+            .into_iter()
+            .map(|commit| format!("{commit}: kept step has no message"))
+            .collect();
+        if let Some(step) = self.steps.first() {
+            if step.op == Op::Squash {
+                out.push(format!("{}: squash has no previous commit", step.commit));
+            }
+        }
+        if !self.steps.is_empty() && self.steps.iter().all(|step| step.op == Op::Drop) {
+            out.push("every commit is dropped".to_string());
+        }
+        out
+    }
+
+    /// The todo text the sequence editor receives.
+    pub fn todo(&self) -> String {
+        todo(&self.steps)
+    }
+
+    /// Arguments of the rebase process, after `git`: `rebase -i <base>`.
+    pub fn command(&self) -> Vec<String> {
+        vec![
+            "rebase".to_string(),
+            "-i".to_string(),
+            self.base.clone(),
+        ]
+    }
+
+    /// One-line status for the window header.
+    pub fn summary(&self) -> String {
+        summary(&self.steps)
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,5 +531,89 @@ label onto
             "4 step(s): 1 pick, 1 squash, 1 reword, 1 drop"
         );
         assert_eq!(summary(&[]), "0 step(s)");
+    }
+
+    #[test]
+    fn plan_reorders_the_selected_step() {
+        let mut plan = Plan::from_todo("main", TODO);
+        assert_eq!(plan.active(), Some(0));
+        assert!(!plan.move_up(), "first row cannot move up");
+
+        assert!(plan.select(2));
+        assert!(plan.move_up());
+        assert_eq!(plan.active(), Some(1));
+        assert_eq!(plan.steps()[1].commit, "0123abc");
+        assert_eq!(plan.steps()[2].commit, "def5678");
+
+        assert!(plan.move_down());
+        assert_eq!(plan.active(), Some(2));
+        assert_eq!(plan.steps()[2].commit, "0123abc");
+
+        assert!(plan.select(3));
+        assert!(!plan.move_down(), "last row cannot move down");
+        assert!(!plan.select(9));
+    }
+
+    #[test]
+    fn plan_cycles_and_sets_ops() {
+        let mut plan = Plan::from_todo("main", TODO);
+        assert_eq!(plan.cycle_op(0), Some(Op::Reword));
+        assert_eq!(plan.cycle_op(0), Some(Op::Squash));
+        assert_eq!(plan.cycle_op(0), Some(Op::Drop));
+        assert_eq!(plan.cycle_op(0), Some(Op::Pick));
+        assert_eq!(plan.cycle_op(9), None);
+
+        assert!(plan.set_op(1, Op::Drop));
+        assert_eq!(plan.steps()[1].op, Op::Drop);
+        assert!(!plan.set_op(9, Op::Pick));
+    }
+
+    #[test]
+    fn plan_edits_a_message() {
+        let mut plan = Plan::from_todo("main", TODO);
+        assert!(plan.set_message(0, "Better subject"));
+        assert_eq!(plan.steps()[0].message, "Better subject");
+        assert_eq!(plan.todo().lines().next(), Some("pick abc1234 Better subject"));
+        assert!(!plan.set_message(9, "nope"));
+    }
+
+    #[test]
+    fn plan_problems_extend_conflicts() {
+        let mut plan = Plan::new(
+            "main",
+            vec![
+                step(Op::Squash, "abc1234", "first"),
+                step(Op::Pick, "def5678", ""),
+            ],
+        );
+        let problems = plan.problems();
+        assert!(problems.iter().any(|problem| problem.contains("squash has no previous commit")));
+        assert!(problems.iter().any(|problem| problem.contains("kept step has no message")));
+
+        plan.set_op(0, Op::Pick);
+        plan.set_message(1, "fixed");
+        assert!(plan.problems().is_empty());
+
+        let dropped = Plan::new(
+            "main",
+            vec![step(Op::Drop, "abc1234", ""), step(Op::Drop, "def5678", "")],
+        );
+        assert_eq!(dropped.problems(), vec!["every commit is dropped"]);
+    }
+
+    #[test]
+    fn plan_command_and_summary() {
+        let plan = Plan::from_todo("origin/main", TODO);
+        assert_eq!(plan.command(), vec!["rebase", "-i", "origin/main"]);
+        assert_eq!(
+            plan.summary(),
+            "4 step(s): 1 pick, 1 squash, 1 reword, 1 drop"
+        );
+    }
+
+    #[test]
+    fn plan_todo_round_trips() {
+        let plan = Plan::from_todo("main", TODO);
+        assert_eq!(Plan::from_todo("main", &plan.todo()), plan);
     }
 }

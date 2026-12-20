@@ -221,6 +221,198 @@ pub fn keystore_command(store_file: &str, alias: &str) -> String {
     format!("keytool -list -v -keystore \"{store_file}\" -alias \"{alias}\"")
 }
 
+/// One signing-scheme toggle exposed by the wizard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemeToggle {
+    /// Scheme name as apksigner prints it: `v1`, `v2`, `v3`, `v4`.
+    pub id: String,
+    /// Gradle property that toggles it.
+    pub property: String,
+    /// Why the scheme matters.
+    pub purpose: String,
+}
+
+/// Major version of an AGP version string (`8.3.0` -> 8).
+fn agp_major(version: &str) -> Option<u32> {
+    version.trim().split('.').next()?.parse().ok()
+}
+
+/// Signing schemes the wizard exposes for this AGP version.
+///
+/// The `enableV*Signing` properties exist since AGP 7.0; an older or
+/// unparsable version returns no toggles so the wizard hides the section
+/// instead of writing a property Gradle would reject.
+pub fn scheme_toggles(agp_version: &str) -> Vec<SchemeToggle> {
+    let major = agp_major(agp_version).unwrap_or(0);
+    if major < 7 {
+        return Vec::new();
+    }
+    [
+        ("v1", "enableV1Signing", "JAR signing for Android 6 and older"),
+        ("v2", "enableV2Signing", "APK Signature Scheme v2, Android 7+"),
+        ("v3", "enableV3Signing", "APK Signature Scheme v3, supports key rotation"),
+        ("v4", "enableV4Signing", "APK Signature Scheme v4, fast incremental install"),
+    ]
+    .into_iter()
+    .map(|(id, property, purpose)| SchemeToggle {
+        id: id.to_string(),
+        property: property.to_string(),
+        purpose: purpose.to_string(),
+    })
+    .collect()
+}
+
+/// Explicit `enableV*Signing` lines for the chosen schemes.
+///
+/// Every exposed scheme is written, so a disabled one is an explicit `false`
+/// instead of an inherited default. Unknown ids are ignored.
+pub fn scheme_lines(agp_version: &str, enabled: &[&str]) -> Vec<String> {
+    scheme_toggles(agp_version)
+        .into_iter()
+        .map(|toggle| {
+            let on = enabled.iter().any(|id| *id == toggle.id);
+            format!("{} = {on}", toggle.property)
+        })
+        .collect()
+}
+
+/// Commands and paths for one signed release build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// Redacted `signingConfigs` block.
+    pub block: String,
+    /// Gradle command producing the artifact.
+    pub build: String,
+    /// Expected artifact path.
+    pub output: String,
+    /// Command that verifies the produced signature.
+    pub verify: String,
+    /// Command that lists the selected alias.
+    pub keystore: String,
+}
+
+/// Build the plan for a configuration, refusing an incomplete one.
+pub fn plan(config: &SigningConfig, module: &str, bundle: bool) -> Result<Plan, String> {
+    validate(config)?;
+    let output = output_path(module, &config.variant, bundle);
+    Ok(Plan {
+        block: gradle_block(config, true),
+        build: build_command(module, &config.variant, bundle),
+        verify: apksigner_command(&output),
+        output,
+        keystore: keystore_command(&config.store_file, &config.key_alias),
+    })
+}
+
+/// Command that verifies the produced APK's signature.
+pub fn apksigner_command(apk: &str) -> String {
+    format!("apksigner verify --print-certs \"{apk}\"")
+}
+
+/// Alias names listed by `keytool -list -v`, sorted and unique.
+pub fn aliases(keytool_output: &str) -> Vec<String> {
+    let mut names: Vec<String> = keytool_output
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let rest = line
+                .strip_prefix("Alias name:")
+                .or_else(|| line.strip_prefix("Alias:"))?;
+            let name = rest.trim();
+            if name.is_empty() {
+                None
+            } else {
+                Some(name.to_string())
+            }
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// One alias listed by `keytool -list -v`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AliasInfo {
+    pub name: String,
+    /// `PrivateKeyEntry`, `trustedCertEntry`, `SecretKeyEntry` or empty.
+    pub entry_type: String,
+}
+
+/// `keytool -list -v` command for a whole keystore (no alias filter).
+pub fn list_command(store_file: &str) -> String {
+    format!("keytool -list -v -keystore \"{store_file}\"")
+}
+
+/// Aliases and entry types in listing order.
+pub fn alias_entries(keytool_output: &str) -> Vec<AliasInfo> {
+    let mut entries: Vec<AliasInfo> = Vec::new();
+    for line in keytool_output.lines() {
+        let line = line.trim();
+        if let Some(rest) = line
+            .strip_prefix("Alias name:")
+            .or_else(|| line.strip_prefix("Alias:"))
+        {
+            let name = rest.trim();
+            if !name.is_empty() {
+                entries.push(AliasInfo {
+                    name: name.to_string(),
+                    entry_type: String::new(),
+                });
+            }
+        } else if let Some(rest) = line.strip_prefix("Entry type:") {
+            if let Some(last) = entries.last_mut() {
+                last.entry_type = rest.trim().to_string();
+            }
+        }
+    }
+    entries
+}
+
+/// Aliases that can sign: `PrivateKeyEntry` only, in listing order.
+pub fn signing_aliases(keytool_output: &str) -> Vec<String> {
+    alias_entries(keytool_output)
+        .into_iter()
+        .filter(|entry| entry.entry_type == "PrivateKeyEntry")
+        .map(|entry| entry.name)
+        .collect()
+}
+
+/// Select `wanted` from the available aliases, explaining a miss.
+pub fn choose_alias(available: &[String], wanted: &str) -> Result<String, String> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return Err("Choose a signing alias.".to_string());
+    }
+    if available.iter().any(|alias| alias == wanted) {
+        return Ok(wanted.to_string());
+    }
+    if available.is_empty() {
+        return Err(format!(
+            "No signing aliases in this keystore (wanted '{wanted}')."
+        ));
+    }
+    Err(format!(
+        "Alias '{wanted}' is not in the keystore (available: {}).",
+        available.join(", ")
+    ))
+}
+
+/// Check that the configured alias is one of the keystore's aliases.
+///
+/// An empty list means the keystore has not been listed yet, so there is
+/// nothing to check the explicit selection against.
+pub fn validate_alias(config: &SigningConfig, available: &[String]) -> Result<(), String> {
+    if available.is_empty() || available.iter().any(|alias| alias == &config.key_alias) {
+        return Ok(());
+    }
+    Err(format!(
+        "keyAlias '{}' is not in the keystore (available: {})",
+        config.key_alias,
+        available.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,5 +603,148 @@ mod tests {
             keystore_command("release.jks", "upload"),
             "keytool -list -v -keystore \"release.jks\" -alias \"upload\""
         );
+    }
+
+    #[test]
+    fn plan_collects_every_step() {
+        let steps = plan(&sample(), "app", false).unwrap();
+        assert!(!steps.block.contains("store-secret"));
+        assert_eq!(steps.build, "./gradlew :app:assembleRelease");
+        assert_eq!(
+            steps.output,
+            "app/build/outputs/apk/release/app-release.apk"
+        );
+        assert!(steps.verify.contains(&steps.output));
+        assert!(steps.keystore.contains("upload"));
+
+        let bundle_steps = plan(&sample(), "lib", true).unwrap();
+        assert_eq!(bundle_steps.build, "./gradlew :lib:bundleRelease");
+        assert_eq!(
+            bundle_steps.output,
+            "lib/build/outputs/bundle/release/lib-release.aab"
+        );
+    }
+
+    #[test]
+    fn plan_refuses_an_incomplete_config() {
+        let mut config = sample();
+        config.key_password.clear();
+        assert!(plan(&config, "app", false).is_err());
+    }
+
+    #[test]
+    fn apksigner_command_quotes_the_path() {
+        assert_eq!(
+            apksigner_command("app/build/outputs/apk/release/app release.apk"),
+            "apksigner verify --print-certs \"app/build/outputs/apk/release/app release.apk\""
+        );
+    }
+
+    #[test]
+    fn aliases_are_sorted_and_unique() {
+        let output = "\
+Keystore type: PKCS12
+Alias name: upload
+Alias name: debug
+Alias name: upload
+Alias: legacy
+";
+        assert_eq!(aliases(output), vec!["debug", "legacy", "upload"]);
+        assert!(aliases("").is_empty());
+    }
+
+    #[test]
+    fn validate_alias_checks_the_explicit_choice() {
+        let available = vec!["debug".to_string(), "upload".to_string()];
+        assert_eq!(validate_alias(&sample(), &available), Ok(()));
+        // Nothing listed yet: nothing to check.
+        assert_eq!(validate_alias(&sample(), &[]), Ok(()));
+        let error = validate_alias(&sample(), &["debug".to_string()]).unwrap_err();
+        assert!(error.contains("upload"), "{error}");
+        assert!(error.contains("debug"), "{error}");
+    }
+
+    const KEYTOOL_LISTING: &str = "\
+Keystore type: PKCS12
+Alias name: upload
+Entry type: PrivateKeyEntry
+Certificate chain length: 3
+Alias name: debug
+Entry type: PrivateKeyEntry
+Alias name: old-ca
+Entry type: trustedCertEntry
+";
+
+    #[test]
+    fn alias_entries_keep_names_and_types() {
+        let entries = alias_entries(KEYTOOL_LISTING);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].name, "upload");
+        assert_eq!(entries[0].entry_type, "PrivateKeyEntry");
+        assert_eq!(entries[2].name, "old-ca");
+        assert_eq!(entries[2].entry_type, "trustedCertEntry");
+        // A listing without entry types still yields the names.
+        let bare = alias_entries("Alias name: only\n");
+        assert_eq!(bare[0].name, "only");
+        assert!(bare[0].entry_type.is_empty());
+        assert!(alias_entries("").is_empty());
+    }
+
+    #[test]
+    fn signing_aliases_need_a_private_key() {
+        assert_eq!(
+            signing_aliases(KEYTOOL_LISTING),
+            vec!["upload".to_string(), "debug".to_string()]
+        );
+        // A trusted certificate cannot sign.
+        assert!(signing_aliases("Alias name: ca\nEntry type: trustedCertEntry\n").is_empty());
+    }
+
+    #[test]
+    fn choose_alias_explains_a_miss() {
+        let available = vec!["debug".to_string(), "upload".to_string()];
+        assert_eq!(choose_alias(&available, " upload "), Ok("upload".to_string()));
+        let error = choose_alias(&available, "release").unwrap_err();
+        assert!(error.contains("release"), "{error}");
+        assert!(error.contains("debug"), "{error}");
+        assert!(choose_alias(&[], "x").unwrap_err().contains("No signing aliases"));
+        assert!(choose_alias(&available, "  ").unwrap_err().contains("Choose"));
+    }
+
+    #[test]
+    fn list_command_quotes_the_store() {
+        assert_eq!(
+            list_command("C:\\keys\\release.jks"),
+            "keytool -list -v -keystore \"C:\\keys\\release.jks\""
+        );
+    }
+
+    #[test]
+    fn scheme_toggles_follow_the_agp_version() {
+        let modern = scheme_toggles("8.3.0");
+        assert_eq!(modern.len(), 4);
+        assert_eq!(modern[0].id, "v1");
+        assert_eq!(modern[0].property, "enableV1Signing");
+        assert_eq!(scheme_toggles("7.0").len(), 4);
+        // AGP before 7 does not understand the properties.
+        assert!(scheme_toggles("6.8.3").is_empty());
+        assert!(scheme_toggles("").is_empty());
+        assert!(scheme_toggles("preview").is_empty());
+    }
+
+    #[test]
+    fn scheme_lines_write_every_scheme_explicitly() {
+        assert_eq!(
+            scheme_lines("8.3.0", &["v2", "v3"]),
+            vec![
+                "enableV1Signing = false".to_string(),
+                "enableV2Signing = true".to_string(),
+                "enableV3Signing = true".to_string(),
+                "enableV4Signing = false".to_string(),
+            ]
+        );
+        // Unknown ids and old AGP produce nothing to write.
+        assert_eq!(scheme_lines("8.3.0", &["nope"]).len(), 4);
+        assert!(scheme_lines("6.0", &["v2"]).is_empty());
     }
 }

@@ -91,6 +91,14 @@ fn unquote(text: &str) -> &str {
     }
 }
 
+/// Check a condition expression before it is stored in the target VM.
+pub fn validate_condition(condition: &str) -> Result<(), String> {
+    if condition.trim().is_empty() {
+        return Err("condition is empty".to_string());
+    }
+    check_condition(condition)
+}
+
 /// Check a breakpoint before it is handed to the debugger.
 pub fn validate(breakpoint: &ConditionalBreakpoint) -> Result<(), String> {
     if breakpoint.path.trim().is_empty() {
@@ -186,6 +194,84 @@ pub fn log_text(template: &str, vars: &[(String, String)]) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// `JDWP.EventKind.BREAKPOINT`.
+const EVENT_BREAKPOINT: u8 = 2;
+
+/// `JDWP.SuspendPolicy.ALL`.
+const SUSPEND_ALL: u8 = 2;
+
+/// `JDWP.ModifierKind.CONDITIONAL`.
+const MODIFIER_CONDITIONAL: u8 = 2;
+
+/// `JDWP.ModifierKind.LOCATION_ONLY`.
+const MODIFIER_LOCATION_ONLY: u8 = 7;
+
+/// `JDWP.TypeTag.CLASS`.
+const TYPE_TAG_CLASS: u8 = 1;
+
+/// Payload for `VirtualMachine.CreateString` (command set 1, command 11).
+///
+/// The VM stores the condition and returns the string object id that a
+/// [`conditional_modifier`] references. A JDWP string is a u4 byte length
+/// followed by its UTF-8 bytes, so the length counts bytes, not characters.
+pub fn create_string_payload(expression: &str) -> Vec<u8> {
+    let mut data = Vec::with_capacity(4 + expression.len());
+    data.extend_from_slice(&(expression.len() as u32).to_be_bytes());
+    data.extend_from_slice(expression.as_bytes());
+    data
+}
+
+/// `Conditional` modifier: kind (u1) then the expression string's object id.
+///
+/// `id_size` is the object id width the VM negotiated, exactly as for the
+/// location modifier.
+pub fn conditional_modifier(expression_id: u64, id_size: usize) -> Vec<u8> {
+    let mut data = Vec::with_capacity(1 + id_size.min(8));
+    data.push(MODIFIER_CONDITIONAL);
+    push_id(&mut data, expression_id, id_size);
+    data
+}
+
+/// `EventRequest.Set` payload for one conditional line breakpoint.
+///
+/// Two modifiers: LocationOnly (class, method and bytecode index) and
+/// Conditional (the expression string id). The condition is checked first,
+/// so an unbalanced expression never produces a request the VM would have to
+/// evaluate. This is the conditional counterpart of the plain breakpoint
+/// request; packet framing belongs to the transport.
+pub fn event_request(
+    condition: &str,
+    class_id: u64,
+    method_id: u64,
+    index: u64,
+    expression_id: u64,
+    id_size: usize,
+) -> Result<Vec<u8>, String> {
+    validate_condition(condition)?;
+    let mut data = Vec::with_capacity(10 + id_size.min(8) * 3 + 8);
+    data.push(EVENT_BREAKPOINT);
+    data.push(SUSPEND_ALL);
+    data.extend_from_slice(&2u32.to_be_bytes()); // two modifiers
+    data.push(MODIFIER_LOCATION_ONLY);
+    data.push(TYPE_TAG_CLASS);
+    push_id(&mut data, class_id, id_size);
+    push_id(&mut data, method_id, id_size);
+    data.extend_from_slice(&index.to_be_bytes());
+    data.extend_from_slice(&conditional_modifier(expression_id, id_size));
+    Ok(data)
+}
+
+/// Write an ID in the width the VM negotiated through `VirtualMachine.IDSizes`.
+///
+/// The protocol only defines 4- and 8-byte IDs; anything else writes the full
+/// 8 bytes so the payload stays well formed instead of dropping the high half.
+fn push_id(out: &mut Vec<u8>, value: u64, id_size: usize) {
+    match id_size {
+        4 => out.extend_from_slice(&(value as u32).to_be_bytes()),
+        _ => out.extend_from_slice(&value.to_be_bytes()),
+    }
 }
 
 /// One-line description for the breakpoints list.
@@ -324,6 +410,65 @@ mod tests {
         assert_eq!(log_text("missing={other}", &vars), "missing={other}");
         assert_eq!(log_text("plain", &vars), "plain");
         assert_eq!(log_text("open {brace", &vars), "open {brace");
+    }
+
+    #[test]
+    fn create_string_counts_utf8_bytes() {
+        assert_eq!(create_string_payload(""), vec![0, 0, 0, 0]);
+        assert_eq!(
+            create_string_payload("a\u{e9}"),
+            vec![0, 0, 0, 3, b'a', 0xC3, 0xA9]
+        );
+    }
+
+    #[test]
+    fn conditional_modifier_follows_id_size() {
+        assert_eq!(
+            conditional_modifier(0x1122_3344, 4),
+            vec![2, 0x11, 0x22, 0x33, 0x44]
+        );
+        assert_eq!(
+            conditional_modifier(0x1122_3344_5566_7788, 8),
+            vec![2, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]
+        );
+    }
+
+    #[test]
+    fn event_request_encodes_location_then_condition() {
+        let data = event_request(
+            "count > 3",
+            0x1122_3344,
+            0x5566_7788,
+            0x0102_0304_0506_0708,
+            0x99AA_BBCC,
+            4,
+        )
+        .unwrap();
+        assert_eq!(
+            data,
+            vec![
+                2, 2, // BREAKPOINT, suspend all
+                0, 0, 0, 2, // two modifiers
+                7, 1, // LocationOnly, class
+                0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, //
+                0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, //
+                2, 0x99, 0xAA, 0xBB, 0xCC, // Conditional
+            ]
+        );
+    }
+
+    #[test]
+    fn validates_conditions() {
+        assert_eq!(validate_condition("count > 3 && (ready || retry)"), Ok(()));
+        assert!(validate_condition("   ").is_err());
+        assert!(validate_condition("(count > 3").is_err());
+    }
+
+    #[test]
+    fn event_request_rejects_an_unusable_condition() {
+        assert!(event_request("   ", 1, 2, 3, 4, 4).is_err());
+        assert!(event_request("(count > 3", 1, 2, 3, 4, 4).is_err());
+        assert!(event_request("name == \"abc", 1, 2, 3, 4, 4).is_err());
     }
 
     #[test]

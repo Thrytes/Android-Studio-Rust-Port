@@ -127,6 +127,52 @@ pub fn clipped(bounds: &Bounds, parent: &Bounds) -> Bounds {
     }
 }
 
+/// Fraction of `bounds` that is visible inside `parent`, in `0.0..=1.0`.
+///
+/// Zero for an empty or inverted rectangle, so a fully clipped view never
+/// reports a NaN or a negative share.
+pub fn visible_fraction(bounds: &Bounds, parent: &Bounds) -> f32 {
+    let area = width(bounds) as i64 * height(bounds) as i64;
+    if area <= 0 {
+        return 0.0;
+    }
+    let visible = clipped(bounds, parent);
+    let seen = width(&visible) as i64 * height(&visible) as i64;
+    (seen as f32 / area as f32).clamp(0.0, 1.0)
+}
+
+/// Distance from each parent edge to `bounds` as `(left, top, right, bottom)`.
+///
+/// A view outside its parent reports the overshoot as a negative inset, and
+/// saturating subtraction keeps extreme reports finite.
+pub fn insets(bounds: &Bounds, parent: &Bounds) -> (i32, i32, i32, i32) {
+    (
+        bounds.left.saturating_sub(parent.left),
+        bounds.top.saturating_sub(parent.top),
+        parent.right.saturating_sub(bounds.right),
+        parent.bottom.saturating_sub(bounds.bottom),
+    )
+}
+
+/// Convert a dp rectangle `(x, y, width, height)` back to pixels.
+///
+/// The inverse of [`dp`] for display purposes; a nonsensical density falls
+/// back to 1x exactly as it does there.
+pub fn to_px(x: f32, y: f32, width: f32, height: f32, density: f32) -> Bounds {
+    let density = if density.is_finite() && density > 0.0 {
+        density
+    } else {
+        1.0
+    };
+    let px = |value: f32| (value * density).round() as i32;
+    Bounds {
+        left: px(x),
+        top: px(y),
+        right: px(x).saturating_add(px(width)),
+        bottom: px(y).saturating_add(px(height)),
+    }
+}
+
 /// Exactly four integers in `text`, in order.
 ///
 /// Brackets, parentheses and commas are only separators, so one scanner
@@ -346,5 +392,34 @@ mod tests {
             clipped(&bounds(100, 0, 200, 100), &parent),
             bounds(0, 0, 0, 0)
         );
+    }
+
+    #[test]
+    fn visible_fraction_measures_the_clipped_share() {
+        let parent = bounds(0, 0, 100, 100);
+        assert_eq!(visible_fraction(&bounds(10, 10, 20, 20), &parent), 1.0);
+        // Half of the view is outside the parent.
+        assert_eq!(visible_fraction(&bounds(50, 0, 150, 100), &parent), 0.5);
+        // Completely outside, and an empty view, are zero.
+        assert_eq!(visible_fraction(&bounds(200, 200, 300, 300), &parent), 0.0);
+        assert_eq!(visible_fraction(&bounds(10, 10, 10, 10), &parent), 0.0);
+    }
+
+    #[test]
+    fn insets_measure_each_edge() {
+        let parent = bounds(0, 0, 100, 200);
+        assert_eq!(insets(&bounds(10, 20, 90, 180), &parent), (10, 20, 10, 20));
+        assert_eq!(insets(&parent, &parent), (0, 0, 0, 0));
+        // Outside the parent reports the overshoot as negative.
+        assert_eq!(insets(&bounds(-5, 10, 110, 190), &parent), (-5, 10, -10, 10));
+    }
+
+    #[test]
+    fn dp_round_trips_through_pixels() {
+        let original = bounds(0, 10, 108, 240);
+        let (x, y, width, height) = dp(&original, 2.0);
+        assert_eq!(to_px(x, y, width, height, 2.0), original);
+        // A nonsensical density behaves like 1x.
+        assert_eq!(to_px(1.0, 2.0, 3.0, 4.0, 0.0), bounds(1, 2, 4, 6));
     }
 }

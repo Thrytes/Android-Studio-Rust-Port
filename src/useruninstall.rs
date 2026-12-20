@@ -77,6 +77,57 @@ pub fn remove(entries: &[Installed], package: &str, user: u32) -> Vec<Installed>
         .collect()
 }
 
+/// Distinct user ids, sorted, for a user picker.
+pub fn users(entries: &[Installed]) -> Vec<u32> {
+    let mut users: Vec<u32> = entries.iter().map(|entry| entry.user).collect();
+    users.sort_unstable();
+    users.dedup();
+    users
+}
+
+/// Packages installed for `user`, sorted.
+pub fn packages_for(entries: &[Installed], user: u32) -> Vec<&str> {
+    let mut packages: Vec<&str> = entries
+        .iter()
+        .filter(|entry| entry.user == user)
+        .map(|entry| entry.package.as_str())
+        .collect();
+    packages.sort_unstable();
+    packages.dedup();
+    packages
+}
+
+/// Check the list after uninstalling `package` from `user`.
+///
+/// The package must be gone for that user, the owner's copy must not have
+/// disappeared, and no other install may be lost: an uninstall that also
+/// removed something else is a failure even when the target is gone.
+pub fn verify_removal(
+    before: &[Installed],
+    after: &[Installed],
+    package: &str,
+    user: u32,
+) -> Result<(), String> {
+    if installed_for(after, package, user) {
+        return Err(format!("{package} is still installed for user {user}"));
+    }
+    if remains_for_owner(before, package) && !remains_for_owner(after, package) {
+        return Err(format!("owner copy of {package} disappeared"));
+    }
+    for entry in before {
+        if entry.user == user && entry.package == package {
+            continue;
+        }
+        if !installed_for(after, &entry.package, entry.user) {
+            return Err(format!(
+                "{} for user {} disappeared",
+                entry.package, entry.user
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// One-line overview, e.g.
 /// `6 install(s) for 3 package(s) across 2 user(s)`.
 ///
@@ -181,6 +232,42 @@ User 10:
             summary(&entries),
             "6 install(s) for 4 package(s) across 3 user(s)"
         );
+    }
+
+    #[test]
+    fn users_and_packages_for_one_user() {
+        let entries = parse(TWO_USERS);
+        assert_eq!(users(&entries), vec![0, 10]);
+        assert_eq!(packages_for(&entries, 10), vec!["com.secondary", "com.shared"]);
+        assert!(packages_for(&entries, 99).is_empty());
+        assert!(users(&[]).is_empty());
+    }
+
+    #[test]
+    fn verify_removal_accepts_a_clean_secondary_uninstall() {
+        let before = parse(TWO_USERS);
+        let after = remove(&before, "com.shared", 10);
+        assert_eq!(verify_removal(&before, &after, "com.shared", 10), Ok(()));
+    }
+
+    #[test]
+    fn verify_removal_rejects_side_effects() {
+        let before = parse(TWO_USERS);
+        // Still there for the secondary user.
+        let unchanged = before.clone();
+        assert!(verify_removal(&before, &unchanged, "com.shared", 10)
+            .unwrap_err()
+            .contains("still installed"));
+        // The owner copy vanished too.
+        let owner_gone = remove(&remove(&before, "com.shared", 10), "com.shared", 0);
+        assert!(verify_removal(&before, &owner_gone, "com.shared", 10)
+            .unwrap_err()
+            .contains("owner copy"));
+        // An unrelated install disappeared.
+        let collateral = remove(&remove(&before, "com.shared", 10), "com.secondary", 10);
+        assert!(verify_removal(&before, &collateral, "com.shared", 10)
+            .unwrap_err()
+            .contains("com.secondary"));
     }
 
     #[test]

@@ -65,6 +65,63 @@ impl ProcessTable {
         self.processes.push(info);
     }
 
+    /// Number of recorded processes.
+    pub fn len(&self) -> usize {
+        self.processes.len()
+    }
+
+    /// True when no process has been recorded.
+    pub fn is_empty(&self) -> bool {
+        self.processes.is_empty()
+    }
+
+    /// Build a table from `adb shell ps -A` output.
+    ///
+    /// The `PID` and `NAME` header columns are used when present; otherwise
+    /// the first numeric field is the pid and the last field is the process
+    /// name. Header and malformed lines are skipped rather than guessed at.
+    pub fn from_ps_output(ps_output: &str) -> Self {
+        let mut table = Self::new();
+        let mut columns: Option<(usize, usize)> = None;
+        for line in ps_output.lines() {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.is_empty() {
+                continue;
+            }
+            if columns.is_none() {
+                if let Some(pid_column) =
+                    fields.iter().position(|field| field.eq_ignore_ascii_case("PID"))
+                {
+                    let name_column = fields
+                        .iter()
+                        .position(|field| field.eq_ignore_ascii_case("NAME"))
+                        .unwrap_or(fields.len() - 1);
+                    columns = Some((pid_column, name_column));
+                    continue;
+                }
+            }
+            let (pid, name) = match columns {
+                Some((pid_column, name_column)) => (
+                    fields.get(pid_column).and_then(|field| field.parse::<u32>().ok()),
+                    fields.get(name_column).copied(),
+                ),
+                None => (
+                    fields.iter().find_map(|field| field.parse::<u32>().ok()),
+                    fields.last().copied(),
+                ),
+            };
+            let (Some(pid), Some(name)) = (pid, name) else {
+                continue;
+            };
+            table.add(ProcessInfo {
+                pid,
+                name: name.to_string(),
+                package: package_of(name),
+            });
+        }
+        table
+    }
+
     fn find(&self, pid: u32) -> Option<&ProcessInfo> {
         self.processes.iter().rev().find(|info| info.pid == pid)
     }
@@ -77,6 +134,26 @@ impl ProcessTable {
     /// Package for `pid`, when the process belongs to an app.
     pub fn package_of(&self, pid: u32) -> Option<&str> {
         self.find(pid).and_then(|info| info.package.as_deref())
+    }
+}
+
+/// Package for an Android process name, or `None` for a native process.
+///
+/// App processes are named after their package, optionally with a `:suffix`
+/// for a secondary process, so `com.app:remote` belongs to `com.app`.
+/// Best effort: `ps` does not report packages, so a dotted native name such
+/// as `media.extractor` is the only kind of mistake this can make.
+fn package_of(name: &str) -> Option<String> {
+    let package = name.split(':').next().unwrap_or(name);
+    let first = package.chars().next();
+    let looks_like_package = package.contains('.')
+        && !package.contains('/')
+        && !package.contains('@')
+        && first.is_some_and(|c| c.is_ascii_alphabetic());
+    if looks_like_package {
+        Some(package.to_string())
+    } else {
+        None
     }
 }
 
@@ -670,5 +747,65 @@ mod tests {
         assert_eq!(table.name_of(7), Some("new"));
         assert_eq!(table.package_of(7), None);
         assert_eq!(table.name_of(8), None);
+    }
+
+    const PS: &str = "\
+USER           PID  PPID     VSZ    RSS WCHAN            ADDR S NAME
+root             1     0   12345   6789 0                   0 S init
+u0_a123       1234   567   123456  12345 0                   0 S com.app
+u0_a123       1250   567   123456  12345 0                   0 S com.app:remote
+u0_a124       2222   567   123456  12345 0                   0 S com.other
+media            77     1   12345   6789 0                   0 S media.extractor
+";
+
+    #[test]
+    fn process_table_from_android_ps_output() {
+        let table = ProcessTable::from_ps_output(PS);
+        assert_eq!(table.len(), 5);
+        assert_eq!(table.name_of(1234), Some("com.app"));
+        assert_eq!(table.package_of(1234), Some("com.app"));
+        assert_eq!(table.name_of(1250), Some("com.app:remote"));
+        // A secondary process belongs to the package before the colon.
+        assert_eq!(table.package_of(1250), Some("com.app"));
+        assert_eq!(table.name_of(1), Some("init"));
+        assert_eq!(table.package_of(1), None);
+    }
+
+    #[test]
+    fn process_table_from_desktop_ps_output() {
+        let table = ProcessTable::from_ps_output(
+            "  PID TTY          TIME CMD\n 4242 pts/0    00:00:00 com.example.tool\n",
+        );
+        assert_eq!(table.len(), 1);
+        assert_eq!(table.name_of(4242), Some("com.example.tool"));
+        assert_eq!(table.package_of(4242), Some("com.example.tool"));
+    }
+
+    #[test]
+    fn process_table_skips_headers_and_malformed_rows() {
+        let table = ProcessTable::from_ps_output("PID NAME\nnot a row\n1234\n");
+        assert!(table.is_empty());
+        assert_eq!(ProcessTable::from_ps_output("").len(), 0);
+    }
+
+    #[test]
+    fn query_resolves_process_and_package_from_ps_output() {
+        let entries = sample_entries();
+        let table = ProcessTable::from_ps_output(
+            "USER PID PPID NAME\nu0_a1 100 1 com.example.app\nu0_a2 200 1 com.example.net:remote\n",
+        );
+        let kept = Query::parse("app:com.example.net level:I request").apply(&entries, &table);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].pid, Some(200));
+        assert_eq!(
+            Query::parse("proc:com.example.net:remote tag:Net")
+                .apply(&entries, &table)
+                .len(),
+            1
+        );
+        // An unknown package excludes everything instead of falling open.
+        assert!(Query::parse("app:com.missing")
+            .apply(&entries, &table)
+            .is_empty());
     }
 }

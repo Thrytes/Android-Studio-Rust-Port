@@ -162,6 +162,54 @@ pub fn summary(layers: &[Layer]) -> String {
     format!("{} layer(s), deepest overlap {}", layers.len(), deepest)
 }
 
+/// Area of one layer in square pixels, never negative.
+pub fn area(layer: &Layer) -> f32 {
+    (layer.width * layer.height).max(0.0)
+}
+
+/// Bounding box of every layer as `(min x, min y, max x, max y)`.
+///
+/// `None` for an empty snapshot; the 3D view uses it to frame the capture.
+pub fn extent(layers: &[Layer]) -> Option<(f32, f32, f32, f32)> {
+    let mut iter = layers.iter();
+    let first = iter.next()?;
+    let mut rect = (
+        first.x,
+        first.y,
+        first.x + first.width,
+        first.y + first.height,
+    );
+    for layer in iter {
+        rect.0 = rect.0.min(layer.x);
+        rect.1 = rect.1.min(layer.y);
+        rect.2 = rect.2.max(layer.x + layer.width);
+        rect.3 = rect.3.max(layer.y + layer.height);
+    }
+    Some(rect)
+}
+
+/// Topmost other layer completely covering `layer`, if any.
+///
+/// A fully covered view is invisible and cannot receive touches, so the
+/// inspector should name the view hiding it. Candidates are compared by name
+/// (the snapshot's identity) and must be above the target in stacking order;
+/// an equal rectangle at a higher elevation or `z` counts.
+pub fn occluder<'a>(layers: &'a [Layer], layer: &Layer) -> Option<&'a Layer> {
+    stacked(layers).into_iter().find(|candidate| {
+        candidate.name != layer.name
+            && above(candidate, layer)
+            && candidate.x <= layer.x
+            && candidate.y <= layer.y
+            && candidate.x + candidate.width >= layer.x + layer.width
+            && candidate.y + candidate.height >= layer.y + layer.height
+    })
+}
+
+/// Whether `a` is drawn above `b`.
+fn above(a: &Layer, b: &Layer) -> bool {
+    a.elevation > b.elevation || (a.elevation == b.elevation && a.z > b.z)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +344,37 @@ not a layer";
         assert!(overlapping_at(&layers, 0.0, 0.0).is_empty());
         assert_eq!(depth(&layers, 0), 0);
         assert_eq!(summary(&layers), "0 layer(s), deepest overlap 0");
+        assert_eq!(extent(&layers), None);
+    }
+
+    #[test]
+    fn extent_frames_every_layer() {
+        let layers = vec![
+            layer("a", 10.0, 20.0, 30.0, 40.0, 0, 0.0),
+            layer("b", -5.0, 25.0, 10.0, 10.0, 0, 0.0),
+        ];
+        assert_eq!(extent(&layers), Some((-5.0, 20.0, 40.0, 60.0)));
+        assert_eq!(area(&layers[0]), 1200.0);
+    }
+
+    #[test]
+    fn occluder_names_the_covering_layer() {
+        let layers = vec![
+            layer("hidden", 10.0, 10.0, 20.0, 20.0, 1, 0.0),
+            layer("cover", 0.0, 0.0, 100.0, 100.0, 0, 4.0),
+            layer("partial", 25.0, 25.0, 50.0, 50.0, 2, 8.0),
+        ];
+        // The full cover hides `hidden` even though `partial` has higher z.
+        assert_eq!(occluder(&layers, &layers[0]).unwrap().name, "cover");
+        // Nothing above `cover` covers it completely.
+        assert_eq!(occluder(&layers, &layers[1]), None);
+
+        // A lower layer never hides a higher one.
+        let below = layer("below", -10.0, -10.0, 200.0, 200.0, 0, 0.0);
+        let mut with_below = layers.clone();
+        with_below.push(below.clone());
+        assert_eq!(occluder(&with_below, &layers[1]), None);
+        // The same view does not occlude itself.
+        assert_eq!(occluder(&layers, &layers[1].clone()), None);
     }
 }

@@ -89,7 +89,10 @@ enum Command {
         project: PathBuf,
         file: Option<PathBuf>,
     },
-    Mcp,
+    Mcp {
+        session: Option<PathBuf>,
+        token: Option<String>,
+    },
 }
 
 fn parse_args(raw: Vec<String>) -> Result<Command, String> {
@@ -102,6 +105,8 @@ fn parse_args(raw: Vec<String>) -> Result<Command, String> {
     let mut adb = None;
     let mut module = None;
     let mut file = None;
+    let mut session = None;
+    let mut token = None;
     let mut offline = false;
     let mut rerun = false;
     let mut json = false;
@@ -136,6 +141,12 @@ fn parse_args(raw: Vec<String>) -> Result<Command, String> {
             }
             "--module" => module = Some(iter.next().ok_or("--module needs a Gradle path")?),
             "--file" => file = Some(PathBuf::from(iter.next().ok_or("--file needs a path")?)),
+            "--session" => {
+                session = Some(PathBuf::from(
+                    iter.next().ok_or("--session needs a directory")?,
+                ))
+            }
+            "--token" => token = Some(iter.next().ok_or("--token needs a value")?),
             "--device" | "-d" => device = Some(iter.next().ok_or("--device needs a serial")?),
             "--adb" => adb = Some(PathBuf::from(iter.next().ok_or("--adb needs a path")?)),
             other => return Err(format!("unknown argument `{other}`")),
@@ -189,7 +200,7 @@ fn parse_args(raw: Vec<String>) -> Result<Command, String> {
             }
             Ok(Command::Profile { project, file })
         }
-        _ => Ok(Command::Mcp),
+        _ => Ok(Command::Mcp { session, token }),
     }
 }
 
@@ -227,7 +238,9 @@ fn main() {
         Command::Inspect { project, json } => inspect_command(&project, json),
         Command::Dependencies { project, module } => dependencies_command(&project, module),
         Command::Profile { project, file } => profile_command(&project, file),
-        Command::Mcp => mcp_server(),
+        Command::Mcp { session, token } => {
+            mcp_server(session.as_deref(), token.as_deref())
+        }
     };
     std::process::exit(code);
 }
@@ -738,7 +751,7 @@ fn profile_command(dir: &Path, file: Option<PathBuf>) -> i32 {
 }
 
 /// Minimal MCP stdio server exposing the read-only headless operations.
-fn mcp_server() -> i32 {
+fn mcp_server(session: Option<&Path>, token: Option<&str>) -> i32 {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -839,7 +852,7 @@ fn mcp_server() -> i32 {
             })),
             "tools/call" => {
                 let params = request.get("params").cloned().unwrap_or_default();
-                mcp_call(&params)
+                mcp_call_session(&params, session, token)
             }
             other => Err((-32601, format!("method not found: {other}"))),
         };
@@ -862,6 +875,14 @@ fn mcp_server() -> i32 {
 }
 
 fn mcp_call(params: &serde_json::Value) -> Result<serde_json::Value, (i32, String)> {
+    mcp_call_session(params, None, None)
+}
+
+fn mcp_call_session(
+    params: &serde_json::Value,
+    session: Option<&Path>,
+    token: Option<&str>,
+) -> Result<serde_json::Value, (i32, String)> {
     let name = params
         .get("name")
         .and_then(|n| n.as_str())
@@ -870,9 +891,24 @@ fn mcp_call(params: &serde_json::Value) -> Result<serde_json::Value, (i32, Strin
     let text = match name {
         "workspace_sync" => {
             let project = mcp_project(&arguments)?;
-            let model = rstudio::sync::sync_project(&project)
-                .map_err(|m| (-32603, format!("sync failed: {m}")))?;
-            model_summary(&project, &model)
+            match mcp_session_snapshot(&project, session, token)? {
+                Some(snapshot) => format!(
+                    "session {} ({} open document(s)):\n{}",
+                    snapshot.info.pid,
+                    snapshot.documents.len(),
+                    snapshot
+                        .documents
+                        .iter()
+                        .map(|(path, _)| path.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ),
+                None => {
+                    let model = rstudio::sync::sync_project(&project)
+                        .map_err(|m| (-32603, format!("sync failed: {m}")))?;
+                    model_summary(&project, &model)
+                }
+            }
         }
         "inspect_problems" => {
             let project = mcp_project(&arguments)?;
@@ -891,8 +927,8 @@ fn mcp_call(params: &serde_json::Value) -> Result<serde_json::Value, (i32, Strin
             text.push_str(&format!("{} finding(s)\n", findings.len()));
             text
         }
-        "find_symbol" => mcp_find_symbol(&arguments)?,
-        "read_source" => mcp_read_source(&arguments)?,
+        "find_symbol" => mcp_find_symbol(&arguments, session, token)?,
+        "read_source" => mcp_read_source(&arguments, session, token)?,
         "type_hierarchy" => mcp_type_hierarchy(&arguments)?,
         "change_impact" => mcp_change_impact(&arguments)?,
         other => return Err((-32602, format!("unknown tool: {other}"))),
@@ -911,6 +947,60 @@ fn mcp_project(arguments: &serde_json::Value) -> Result<PathBuf, (i32, String)> 
         .map(PathBuf::from)
         .ok_or((-32602, "missing project argument".to_string()))?;
     resolve_project(&project).map_err(|message| (-32602, message))
+}
+
+/// The live session snapshot for `project`, when a session was requested.
+///
+/// `Missing` means no session is publishing there, so the caller falls back
+/// to disk. A wrong token, a stale heartbeat or an outside root is an error:
+/// silently using the disk would hide that the live state was not trusted.
+fn mcp_session_snapshot(
+    project: &Path,
+    session: Option<&Path>,
+    token: Option<&str>,
+) -> Result<Option<rstudio::sessionbridge::Snapshot>, (i32, String)> {
+    let Some(dir) = session else {
+        return Ok(None);
+    };
+    let token = token.ok_or((-32602, "missing --token for --session".to_string()))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0);
+    match rstudio::sessionbridge::read_snapshot(
+        dir,
+        token,
+        &project.display().to_string(),
+        now,
+        30_000,
+    ) {
+        Ok(snapshot) => Ok(Some(snapshot)),
+        Err(rstudio::sessionbridge::Denial::Missing) => Ok(None),
+        Err(denial) => Err((-32603, format!("session: {denial}"))),
+    }
+}
+
+/// Project sources with the live session's unsaved buffers winning.
+fn mcp_sources(
+    project: &Path,
+    session: Option<&Path>,
+    token: Option<&str>,
+) -> Result<Vec<(String, String)>, (i32, String)> {
+    let mut files = project_sources(project);
+    let Some(snapshot) = mcp_session_snapshot(project, session, token)? else {
+        return Ok(files);
+    };
+    for (path, text) in snapshot.documents {
+        let normalized = path.replace('\\', "/");
+        match files
+            .iter_mut()
+            .find(|(known, _)| known.replace('\\', "/").eq_ignore_ascii_case(&normalized))
+        {
+            Some((_, slot)) => *slot = text,
+            None => files.push((path, text)),
+        }
+    }
+    Ok(files)
 }
 
 /// A required string argument.
@@ -939,10 +1029,14 @@ fn project_sources(project: &Path) -> Vec<(String, String)> {
 }
 
 /// `find_symbol`: best project-index matches as `name [kind] path:line`.
-fn mcp_find_symbol(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
+fn mcp_find_symbol(
+    arguments: &serde_json::Value,
+    session: Option<&Path>,
+    token: Option<&str>,
+) -> Result<String, (i32, String)> {
     let project = mcp_project(arguments)?;
     let query = mcp_string(arguments, "query")?;
-    let files = project_sources(&project);
+    let files = mcp_sources(&project, session, token)?;
     let borrowed: Vec<(String, &str)> = files
         .iter()
         .map(|(path, text)| (path.clone(), text.as_str()))
@@ -966,7 +1060,11 @@ fn mcp_find_symbol(arguments: &serde_json::Value) -> Result<String, (i32, String
 }
 
 /// `read_source`: numbered lines around a 1-based line, inside the project root.
-fn mcp_read_source(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
+fn mcp_read_source(
+    arguments: &serde_json::Value,
+    session: Option<&Path>,
+    token: Option<&str>,
+) -> Result<String, (i32, String)> {
     let project = mcp_project(arguments)?;
     let requested = mcp_string(arguments, "path")?;
     let line = arguments
@@ -983,6 +1081,7 @@ fn mcp_read_source(arguments: &serde_json::Value) -> Result<String, (i32, String
         .unwrap_or(3)
         .min(1000) as usize;
 
+    let files = mcp_sources(&project, session, token)?;
     let root = std::fs::canonicalize(&project)
         .map_err(|e| (-32603, format!("could not resolve project root: {e}")))?;
     let candidate = if Path::new(&requested).is_absolute() {
@@ -990,20 +1089,27 @@ fn mcp_read_source(arguments: &serde_json::Value) -> Result<String, (i32, String
     } else {
         project.join(&requested)
     };
-    let resolved = std::fs::canonicalize(&candidate)
-        .map_err(|e| (-32603, format!("could not resolve {requested}: {e}")))?;
-    if !resolved.starts_with(&root) {
-        return Err((
-            -32602,
-            format!("path escapes the project root: {requested}"),
-        ));
+    let normalized = candidate.display().to_string().replace('\\', "/");
+    let resolved = std::fs::canonicalize(&candidate);
+    if let Ok(resolved) = &resolved {
+        if !resolved.starts_with(&root) {
+            return Err((
+                -32602,
+                format!("path escapes the project root: {requested}"),
+            ));
+        }
     }
-    let text = std::fs::read_to_string(&resolved).map_err(|e| {
-        (
-            -32603,
-            format!("could not read {}: {e}", resolved.display()),
-        )
-    })?;
+    // A live session's unsaved text wins over the (possibly older) disk file.
+    let text = files
+        .iter()
+        .find(|(path, _)| path.replace('\\', "/").eq_ignore_ascii_case(&normalized))
+        .map(|(_, text)| text.clone())
+        .or_else(|| {
+            resolved
+                .ok()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+        })
+        .ok_or_else(|| (-32603, format!("could not read {requested}")))?;
 
     let lines: Vec<&str> = text.lines().collect();
     if line > lines.len() {
@@ -1017,9 +1123,9 @@ fn mcp_read_source(arguments: &serde_json::Value) -> Result<String, (i32, String
     }
     let start = line.saturating_sub(context).max(1);
     let end = line.saturating_add(context).min(lines.len());
-    let shown = resolved
+    let shown = candidate
         .strip_prefix(&root)
-        .unwrap_or(&resolved)
+        .unwrap_or(&candidate)
         .display()
         .to_string()
         .replace('\\', "/");

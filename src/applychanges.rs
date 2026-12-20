@@ -55,15 +55,18 @@ pub fn classify(path: &str, patch_supported: bool) -> ChangeKind {
 ///
 /// Returns `None` when every change can be applied to the running app.
 pub fn requires_rerun(changes: &[(String, bool)]) -> Option<String> {
-    for (path, patch_supported) in changes {
-        let reason = match classify(path, *patch_supported) {
-            ChangeKind::Manifest => "manifest changes need a full rerun",
-            ChangeKind::Unsupported => "unsupported change needs a full rerun",
-            ChangeKind::Resource | ChangeKind::Code => continue,
-        };
-        return Some(format!("{path}: {reason}"));
+    changes
+        .iter()
+        .find_map(|(path, patch_supported)| rerun_reason(path, *patch_supported))
+}
+
+/// Why one change blocks Apply Changes, or `None` when it can be applied.
+fn rerun_reason(path: &str, patch_supported: bool) -> Option<String> {
+    match classify(path, patch_supported) {
+        ChangeKind::Manifest => Some(format!("{path}: manifest changes need a full rerun")),
+        ChangeKind::Unsupported => Some(format!("{path}: unsupported change needs a full rerun")),
+        ChangeKind::Resource | ChangeKind::Code => None,
     }
-    None
 }
 
 /// Ordered steps to apply `changes` to a running app.
@@ -144,6 +147,58 @@ pub fn summary(changes: &[(String, bool)]) -> String {
 /// Whether every change can be applied without a full rerun.
 pub fn is_applyable(changes: &[(String, bool)]) -> bool {
     requires_rerun(changes).is_none()
+}
+
+/// What to do with a batch of changes for the app that is (or is not) running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    /// Whether [`Decision::steps`] can be applied to the running app as-is.
+    pub applyable: bool,
+    /// Ordered steps for the running app; empty when a rerun is required.
+    pub steps: Vec<String>,
+    /// Why Apply Changes cannot run, in input order.
+    pub rerun_reasons: Vec<String>,
+}
+
+/// Decide how to apply `changes` to the app, explaining every blocker.
+///
+/// [`requires_rerun`] stops at the first blocking path and knows nothing about
+/// whether the app is running; this reports all blockers plus the running
+/// state, so the UI can explain the decision instead of only refusing.
+pub fn decide(changes: &[(String, bool)], app_running: bool) -> Decision {
+    if changes.is_empty() {
+        return Decision {
+            applyable: true,
+            steps: Vec::new(),
+            rerun_reasons: Vec::new(),
+        };
+    }
+    if !app_running {
+        return Decision {
+            applyable: false,
+            steps: Vec::new(),
+            rerun_reasons: vec!["the app is not running: build, install and launch it".to_string()],
+        };
+    }
+    let rerun_reasons: Vec<String> = changes
+        .iter()
+        .filter_map(|(path, patch_supported)| rerun_reason(path, *patch_supported))
+        .collect();
+    if rerun_reasons.is_empty() {
+        Decision {
+            applyable: true,
+            steps: apply_plan(changes),
+            rerun_reasons,
+        }
+    } else {
+        // A rerun is the only step: pushing or hot-swapping on top of it
+        // would be misleading, exactly as in `apply_plan`.
+        Decision {
+            applyable: false,
+            steps: apply_plan(changes),
+            rerun_reasons,
+        }
+    }
 }
 
 /// Last path segment, accepting both `/` and `\` separators.
@@ -292,5 +347,66 @@ mod tests {
         assert_eq!(apply_plan(&list), Vec::<String>::new());
         assert_eq!(summary(&list), "0 change(s)");
         assert!(is_applyable(&list));
+        // Nothing to do is applyable even when no app is running.
+        assert_eq!(
+            decide(&list, false),
+            Decision {
+                applyable: true,
+                steps: Vec::new(),
+                rerun_reasons: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn decide_applies_to_a_running_app() {
+        let list = changes(&[
+            ("app/src/main/res/values/strings.xml", false),
+            ("app/src/main/java/MainActivity.kt", true),
+        ]);
+        let decision = decide(&list, true);
+        assert!(decision.applyable);
+        assert_eq!(
+            decision.steps,
+            vec![
+                "Push 1 resource change(s)".to_string(),
+                "Hot-swap 1 code change(s)".to_string(),
+            ]
+        );
+        assert!(decision.rerun_reasons.is_empty());
+    }
+
+    #[test]
+    fn decide_explains_every_blocker() {
+        let list = changes(&[
+            ("app/src/main/AndroidManifest.xml", false),
+            ("app/src/main/java/MainActivity.kt", false),
+        ]);
+        let decision = decide(&list, true);
+        assert!(!decision.applyable);
+        assert_eq!(
+            decision.steps,
+            vec!["Full rerun required: app/src/main/AndroidManifest.xml".to_string()]
+        );
+        assert_eq!(
+            decision.rerun_reasons,
+            vec![
+                "app/src/main/AndroidManifest.xml: manifest changes need a full rerun".to_string(),
+                "app/src/main/java/MainActivity.kt: unsupported change needs a full rerun"
+                    .to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn decide_refuses_without_a_running_app() {
+        let list = changes(&[("app/src/main/res/values/strings.xml", false)]);
+        let decision = decide(&list, false);
+        assert!(!decision.applyable);
+        assert!(decision.steps.is_empty());
+        assert_eq!(
+            decision.rerun_reasons,
+            vec!["the app is not running: build, install and launch it".to_string()]
+        );
     }
 }

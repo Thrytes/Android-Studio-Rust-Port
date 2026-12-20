@@ -264,6 +264,47 @@ pub fn zero_size_nodes(node: &UiNode) -> Vec<&UiNode> {
         .collect()
 }
 
+/// Deepest node containing the device point, topmost child first.
+///
+/// Children are painted in order, so a later sibling sits above an earlier one
+/// when their bounds overlap; the search tries them in reverse. `None` when the
+/// point is outside the tree.
+pub fn node_at(node: &UiNode, x: i32, y: i32) -> Option<&UiNode> {
+    if !node.bounds.contains(x, y) {
+        return None;
+    }
+    for child in node.children.iter().rev() {
+        if let Some(hit) = node_at(child, x, y) {
+            return Some(hit);
+        }
+    }
+    Some(node)
+}
+
+/// Child-index path from `node` to `target`, when `target` is in its subtree.
+///
+/// Identity is the node's address, so two nodes with equal fields are still
+/// distinguished; pass a reference obtained from [`flatten`].
+pub fn path_of(node: &UiNode, target: &UiNode) -> Option<Vec<usize>> {
+    if std::ptr::eq(node, target) {
+        return Some(Vec::new());
+    }
+    for (index, child) in node.children.iter().enumerate() {
+        if let Some(mut path) = path_of(child, target) {
+            path.insert(0, index);
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Select the view at a device point: its index path and the node itself.
+pub fn locate(node: &UiNode, x: i32, y: i32) -> Option<(Vec<usize>, &UiNode)> {
+    let hit = node_at(node, x, y)?;
+    let path = path_of(node, hit)?;
+    Some((path, hit))
+}
+
 // ---------------------------------------------------------------------------
 // XML scanning
 // ---------------------------------------------------------------------------
@@ -1072,5 +1113,48 @@ mod tests {
         assert!(invalid.bounds.is_empty());
         let missing = parse(r#"<hierarchy><node class="B"/></hierarchy>"#).unwrap();
         assert_eq!(missing.bounds, Bounds::default());
+    }
+
+    #[test]
+    fn a_point_selects_the_deepest_view() {
+        let root = parse(DUMP).unwrap();
+        // Inside the pay label, which is nested in the button.
+        let hit = node_at(&root, 200, 1650).unwrap();
+        assert_eq!(
+            hit.resource_id.as_deref(),
+            Some("com.example.shop:id/pay_label")
+        );
+        // Outside every child: the toolbar title.
+        assert_eq!(
+            node_at(&root, 100, 100).unwrap().text.as_deref(),
+            Some("Checkout")
+        );
+        // Not on any node.
+        assert!(node_at(&root, 5000, 5000).is_none());
+    }
+
+    #[test]
+    fn the_topmost_overlapping_sibling_wins() {
+        let xml = r#"<hierarchy><node class="Root" bounds="[0,0][100,100]"><node class="Below" bounds="[0,0][50,50]"/><node class="Above" bounds="[0,0][50,50]"/></node></hierarchy>"#;
+        let root = parse(xml).unwrap();
+        // Later children are painted above earlier ones.
+        assert_eq!(node_at(&root, 10, 10).unwrap().class, "Above");
+    }
+
+    #[test]
+    fn locate_returns_the_index_path() {
+        let root = parse(DUMP).unwrap();
+        let (path, hit) = locate(&root, 200, 1650).unwrap();
+        assert_eq!(path, vec![1, 0]);
+        assert_eq!(
+            hit.resource_id.as_deref(),
+            Some("com.example.shop:id/pay_label")
+        );
+        assert!(locate(&root, 5000, 5000).is_none());
+
+        // A node outside the tree has no path.
+        let other = parse(r#"<hierarchy><node class="X" bounds="[0,0][10,10]"/></hierarchy>"#).unwrap();
+        assert_eq!(path_of(&root, &other), None);
+        assert_eq!(path_of(&root, &root), Some(Vec::new()));
     }
 }

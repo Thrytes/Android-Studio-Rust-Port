@@ -52,6 +52,9 @@ pub fn poll(view: &TableView, committed: &[(u64, String)]) -> TableView {
         .filter(|(id, _)| *id > view.last_seen)
         .collect();
     fresh.sort_by_key(|entry| entry.0);
+    // One row per id: a poll can repeat a row (reconnect, retried query), and
+    // appending it twice would corrupt the view.
+    fresh.dedup_by(|a, b| a.0 == b.0);
     let mut next = copy(view);
     for (id, row) in fresh {
         next.rows.push(row.clone());
@@ -61,11 +64,54 @@ pub fn poll(view: &TableView, committed: &[(u64, String)]) -> TableView {
 }
 
 /// Committed rows newer than `last_seen`, i.e. what a paused view holds back.
+///
+/// Counts distinct row ids, so a repeated committed row is one pending row.
 pub fn paused_rows(view: &TableView, committed: &[(u64, String)]) -> usize {
-    committed
+    let mut ids: Vec<u64> = committed
         .iter()
         .filter(|(id, _)| *id > view.last_seen)
-        .count()
+        .map(|(id, _)| *id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.len()
+}
+
+/// Turn live updates back on and append the backlog in one step.
+pub fn resume(view: &TableView, committed: &[(u64, String)]) -> TableView {
+    let mut resumed = copy(view);
+    resumed.live = true;
+    poll(&resumed, committed)
+}
+
+/// Poll, then keep at most `max_rows` newest rows (`0` keeps everything).
+///
+/// A long-lived view must not grow with every commit; dropping the oldest rows
+/// keeps `last_seen` (and therefore the "never append twice" rule) intact.
+pub fn poll_bounded(
+    view: &TableView,
+    committed: &[(u64, String)],
+    max_rows: usize,
+) -> TableView {
+    let mut next = poll(view, committed);
+    if max_rows > 0 && next.rows.len() > max_rows {
+        let excess = next.rows.len() - max_rows;
+        next.rows.drain(..excess);
+    }
+    next
+}
+
+/// Parse polled rows written as `id|row` lines.
+///
+/// Lines without a numeric id are skipped, so a header or a note from the
+/// database console does not become a row.
+pub fn parse_committed(text: &str) -> Vec<(u64, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (id, row) = line.split_once('|')?;
+            Some((id.trim().parse().ok()?, row.to_string()))
+        })
+        .collect()
 }
 
 /// One-line status for the table header, e.g. `users: 120 row(s), live (last id 340)`.
@@ -190,5 +236,55 @@ mod tests {
         let next = poll(&view, &[]);
         assert_eq!(next.rows, rows(&["a"]));
         assert_eq!(next.last_seen, 1);
+    }
+
+    #[test]
+    fn repeated_ids_in_one_batch_append_once() {
+        let view = new("users", rows(&["a"]), 1);
+        let next = poll(&view, &committed(&[(2, "b"), (2, "b-again"), (3, "c")]));
+        assert_eq!(next.rows, rows(&["a", "b", "c"]));
+        assert_eq!(next.last_seen, 3);
+    }
+
+    #[test]
+    fn paused_rows_counts_distinct_ids() {
+        let view = toggle(&new("users", rows(&["a"]), 1));
+        let pending = committed(&[(2, "b"), (2, "b"), (3, "c")]);
+        assert_eq!(paused_rows(&view, &pending), 2);
+    }
+
+    #[test]
+    fn resume_flushes_the_backlog() {
+        let view = toggle(&new("users", rows(&["a"]), 1));
+        let backlog = committed(&[(3, "c"), (2, "b")]);
+        let resumed = resume(&view, &backlog);
+        assert!(resumed.live);
+        assert_eq!(resumed.rows, rows(&["a", "b", "c"]));
+        assert_eq!(resumed.last_seen, 3);
+        assert_eq!(paused_rows(&resumed, &backlog), 0);
+    }
+
+    #[test]
+    fn bounded_poll_keeps_the_newest_rows() {
+        let view = new("users", rows(&["a", "b"]), 2);
+        let next = poll_bounded(&view, &committed(&[(3, "c"), (4, "d")]), 3);
+        assert_eq!(next.rows, rows(&["b", "c", "d"]));
+        assert_eq!(next.last_seen, 4);
+        // Zero keeps everything.
+        assert_eq!(
+            poll_bounded(&view, &committed(&[(3, "c"), (4, "d")]), 0)
+                .rows
+                .len(),
+            4
+        );
+    }
+
+    #[test]
+    fn parses_polled_rows() {
+        assert_eq!(
+            parse_committed("2|b\n3|c\nid|header\nx|bad\n"),
+            vec![(2, "b".to_string()), (3, "c".to_string())]
+        );
+        assert!(parse_committed("").is_empty());
     }
 }

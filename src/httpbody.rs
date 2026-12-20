@@ -182,6 +182,62 @@ pub fn human_size(bytes: usize) -> String {
     }
 }
 
+/// Hex bytes for a binary body, capped with a remainder note.
+///
+/// Two-digit uppercase pairs separated by one space, so a byte above 127 is
+/// unambiguous. `limit` counts bytes, not characters.
+pub fn hex_preview(body: &str, limit: usize) -> String {
+    let bytes = body.as_bytes();
+    let shown: Vec<String> = bytes
+        .iter()
+        .take(limit)
+        .map(|byte| format!("{byte:02X}"))
+        .collect();
+    let mut text = shown.join(" ");
+    if bytes.len() > limit {
+        text.push_str(&format!(" … {} more byte(s)", bytes.len() - limit));
+    }
+    text
+}
+
+/// What the body viewer shows for one payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyView {
+    /// MIME type without parameters, lowercased.
+    pub mime: String,
+    /// Rendered text: pretty/raw text, or hex for a binary body.
+    pub text: String,
+    /// True when the payload is not text.
+    pub binary: bool,
+    /// Size of the whole body in bytes.
+    pub total_bytes: usize,
+}
+
+/// Prepare one payload for the viewer: MIME, text or hex, and its size.
+///
+/// Text is rendered (JSON pretty when asked) and then cut to `limit`
+/// characters; binary is always shown as a capped hex preview, never as text.
+pub fn view(payload: &Payload, pretty: bool, limit: usize) -> BodyView {
+    let binary = !is_text(&payload.mime);
+    let mime = essence(&payload.mime).to_ascii_lowercase();
+    let text = if binary {
+        hex_preview(&payload.body, limit)
+    } else {
+        let rendered = render(payload, pretty);
+        let cut = Payload {
+            mime: payload.mime.clone(),
+            body: rendered,
+        };
+        preview(&cut, limit)
+    };
+    BodyView {
+        mime,
+        text,
+        binary,
+        total_bytes: payload.body.len(),
+    }
+}
+
 /// Decode an `application/x-www-form-urlencoded` body into key/value pairs.
 ///
 /// `+` means a space and `%XX` is a hex-escaped byte; escapes are decoded as
@@ -378,5 +434,38 @@ mod tests {
                 ("bad".to_string(), "%ZZ".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn hex_preview_caps_and_counts_the_rest() {
+        let body = "\u{0}\u{01}\u{ff}";
+        assert_eq!(hex_preview(body, 10), "00 01 C3 BF");
+        assert_eq!(hex_preview(body, 2), "00 01 … 2 more byte(s)");
+        assert_eq!(hex_preview("", 5), "");
+    }
+
+    #[test]
+    fn view_prepares_text_for_the_panel() {
+        let payload = payload_with("application/json; charset=utf-8", r#"{"a":1}"#);
+        let shown = view(&payload, true, 100);
+        assert_eq!(shown.mime, "application/json");
+        assert!(!shown.binary);
+        assert_eq!(shown.text, "{\n  \"a\": 1\n}");
+        assert_eq!(shown.total_bytes, 7);
+
+        // A limit cuts the rendered text and keeps its note.
+        let short = view(&payload, false, 3);
+        assert_eq!(short.text, "{\"a… (4 more byte(s))");
+    }
+
+    #[test]
+    fn view_never_shows_binary_as_text() {
+        let payload = payload_with("image/png", "\u{89}PNG");
+        let shown = view(&payload, true, 2);
+        assert!(shown.binary);
+        assert_eq!(shown.mime, "image/png");
+        // U+0089 is two UTF-8 bytes (C2 89), then PNG.
+        assert_eq!(shown.text, "C2 89 … 3 more byte(s)");
+        assert_eq!(shown.total_bytes, 5);
     }
 }

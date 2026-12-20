@@ -167,6 +167,117 @@ pub fn is_locked(text: &str) -> bool {
     })
 }
 
+/// Gradle command that refreshes the lock state of one module.
+///
+/// `--update-locks` takes the module selector, not the version: the new
+/// version comes from the dependency declaration, so the caller edits that
+/// first. An empty selector produces nothing rather than an unbounded update.
+pub fn update_command(module: &str) -> String {
+    let module = module.trim();
+    if module.is_empty() {
+        return String::new();
+    }
+    format!("./gradlew dependencies --update-locks {module}")
+}
+
+/// Rewrite the pinned version of `module` inside a `gradle.lockfile` text.
+///
+/// Only the coordinates change: the configuration list after `=`, comments,
+/// `empty=` lines, other modules and the original line endings stay
+/// byte-identical. A module that is not locked is an error instead of an
+/// appended line, because a new line without its configurations would not be
+/// a valid lock entry.
+pub fn apply_upgrade(text: &str, module: &str, version: &str) -> Result<String, String> {
+    let module = module.trim();
+    let version = version.trim();
+    if module.is_empty() || !module.contains(':') {
+        return Err(format!("invalid module: {module:?}"));
+    }
+    if version.is_empty() {
+        return Err("version is empty".to_string());
+    }
+    let mut found = false;
+    let mut out = String::with_capacity(text.len());
+    for raw in text.split_inclusive('\n') {
+        // Keep CRLF and a missing final newline exactly as they were.
+        let (line, ending) = if let Some(line) = raw.strip_suffix("\r\n") {
+            (line, "\r\n")
+        } else if let Some(line) = raw.strip_suffix('\n') {
+            (line, "\n")
+        } else {
+            (raw, "")
+        };
+        let trimmed = line.trim();
+        let Some((coordinates, configurations)) = trimmed.split_once('=') else {
+            out.push_str(raw);
+            continue;
+        };
+        let coordinates = coordinates.trim();
+        let Some((line_module, _old)) = coordinates.rsplit_once(':') else {
+            out.push_str(raw);
+            continue;
+        };
+        if line_module == module {
+            found = true;
+            let indent = &line[..line.len() - line.trim_start().len()];
+            out.push_str(&format!("{indent}{module}:{version}={configurations}{ending}"));
+        } else {
+            out.push_str(raw);
+        }
+    }
+    if !found {
+        return Err(format!("{module} is not locked; run --write-locks first"));
+    }
+    Ok(out)
+}
+
+/// A proposed upgrade of one locked module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpgradePlan {
+    pub module: String,
+    /// Version currently pinned.
+    pub from: String,
+    pub to: String,
+    /// `diff` lines between the old and the upgraded lock state.
+    pub diff: Vec<String>,
+    /// `summary` of `diff`.
+    pub summary: String,
+    /// Gradle command that refreshes the lock state for the module.
+    pub command: String,
+    /// Full lockfile text after the upgrade.
+    pub text: String,
+    /// Parsed entries after the upgrade.
+    pub entries: Vec<LockEntry>,
+}
+
+/// Preview upgrading one locked module to `version`.
+///
+/// Nothing is written: the returned plan carries the new text, the exact diff
+/// and the Gradle command the user still has to run so the real resolution
+/// agrees with the edited lockfile.
+pub fn plan_upgrade(text: &str, module: &str, version: &str) -> Result<UpgradePlan, String> {
+    let old = parse(text);
+    let text = apply_upgrade(text, module, version)?;
+    let entries = parse(&text);
+    let module = module.trim();
+    let from = old
+        .iter()
+        .find(|entry| entry.module == module)
+        .map(|entry| entry.version.clone())
+        .unwrap_or_default();
+    let diff = diff(&old, &entries);
+    Ok(UpgradePlan {
+        module: module.to_string(),
+        from,
+        to: version.trim().to_string(),
+        summary: summary(&diff),
+        diff,
+        command: update_command(module),
+        text,
+        entries,
+    })
+}
+
 /// Sort by module then version and drop exact duplicates.
 fn sort_dedupe(entries: &mut Vec<LockEntry>) {
     entries.sort_by(|a, b| {
@@ -339,5 +450,63 @@ com.example:lib:1.0.0=compileClasspath
         assert_eq!(diff(&[], &[]), Vec::<String>::new());
         assert_eq!(summary(&[]), "+0 -0 ~0");
         assert_eq!(upgrade(&[], "com.example:alpha", "1.0.0"), vec![entry("com.example:alpha", "1.0.0")]);
+    }
+
+    const LOCK: &str = "\
+# Gradle generated
+androidx.core:core:1.12.0=compileClasspath,runtimeClasspath
+com.example:alpha:1.0.0=compileClasspath
+
+empty=annotationProcessor
+";
+
+    #[test]
+    fn apply_upgrade_changes_only_the_target_coordinates() {
+        let text = apply_upgrade(LOCK, "com.example:alpha", "2.0.0").unwrap();
+        assert!(text.contains("com.example:alpha:2.0.0=compileClasspath"));
+        assert!(text.contains("androidx.core:core:1.12.0=compileClasspath,runtimeClasspath"));
+        assert!(text.contains("# Gradle generated"));
+        assert!(text.contains("empty=annotationProcessor"));
+        assert_eq!(text.lines().count(), LOCK.lines().count());
+    }
+
+    #[test]
+    fn apply_upgrade_keeps_line_endings() {
+        let text = "a:b:1.0=compile\r\nc:d:1.0=compile\r\n";
+        assert_eq!(
+            apply_upgrade(text, "a:b", "2.0").unwrap(),
+            "a:b:2.0=compile\r\nc:d:1.0=compile\r\n"
+        );
+        let no_final_newline = "a:b:1.0=compile";
+        assert_eq!(apply_upgrade(no_final_newline, "a:b", "2.0").unwrap(), "a:b:2.0=compile");
+    }
+
+    #[test]
+    fn apply_upgrade_rejects_unknown_module_and_bad_input() {
+        assert!(apply_upgrade(LOCK, "missing:module", "1.0").is_err());
+        assert!(apply_upgrade(LOCK, "nocolon", "1.0").is_err());
+        assert!(apply_upgrade(LOCK, "com.example:alpha", " ").is_err());
+    }
+
+    #[test]
+    fn plan_upgrade_shows_the_exact_diff_and_command() {
+        let plan = plan_upgrade(LOCK, "com.example:alpha", "2.0.0").unwrap();
+        assert_eq!(plan.from, "1.0.0");
+        assert_eq!(plan.to, "2.0.0");
+        assert_eq!(plan.diff, vec!["~ com.example:alpha: 1.0.0 -> 2.0.0".to_string()]);
+        assert_eq!(plan.summary, "+0 -0 ~1");
+        assert_eq!(plan.command, "./gradlew dependencies --update-locks com.example:alpha");
+        assert_eq!(parse(&plan.text), plan.entries);
+        assert_eq!(plan.entries.len(), 2);
+        assert!(plan_upgrade(LOCK, "missing:module", "1.0").is_err());
+    }
+
+    #[test]
+    fn update_command_needs_a_selector() {
+        assert_eq!(
+            update_command(" com.example:alpha "),
+            "./gradlew dependencies --update-locks com.example:alpha"
+        );
+        assert_eq!(update_command("  "), "");
     }
 }

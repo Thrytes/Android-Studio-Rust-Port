@@ -101,6 +101,36 @@ pub fn caught_flags(rule: &ExceptionRule) -> (bool, bool) {
     }
 }
 
+/// `JDWP.EventKind.EXCEPTION`.
+const EVENT_EXCEPTION: u8 = 4;
+
+/// `JDWP.SuspendPolicy.ALL`: suspend every thread when the rule matches.
+const SUSPEND_ALL: u8 = 2;
+
+/// `JDWP.ModifierKind.CLASS_MATCH`.
+const MODIFIER_CLASS_MATCH: u8 = 5;
+
+/// `EventRequest.Set` payload for one exception breakpoint.
+///
+/// Layout: event kind (u1), suspend policy (u1), caught (u1), uncaught (u1),
+/// modifier count (u4) and one class-match modifier (kind u1, pattern as a
+/// JDWP string). The bytes are command data only; packet framing belongs to
+/// the transport. An invalid rule is rejected before any byte is produced.
+pub fn event_request(rule: &ExceptionRule) -> Result<Vec<u8>, String> {
+    validate(rule)?;
+    let (caught, uncaught) = caught_flags(rule);
+    let mut data = Vec::with_capacity(13 + rule.class.len());
+    data.push(EVENT_EXCEPTION);
+    data.push(SUSPEND_ALL);
+    data.push(u8::from(caught));
+    data.push(u8::from(uncaught));
+    data.extend_from_slice(&1u32.to_be_bytes()); // one modifier
+    data.push(MODIFIER_CLASS_MATCH);
+    data.extend_from_slice(&(rule.class.len() as u32).to_be_bytes());
+    data.extend_from_slice(rule.class.as_bytes());
+    Ok(data)
+}
+
 /// First rule that matches `exception_class` and suspends on this event.
 ///
 /// `caught` says whether the exception was caught by user code. Rules are
@@ -246,6 +276,40 @@ mod tests {
         let rules = vec![rule("java.lang.Exception", "caught")];
         assert!(suspend(&rules, "java.lang.Exception", false).is_none());
         assert!(suspend(&rules, "java.io.IOException", true).is_none());
+    }
+
+    #[test]
+    fn event_request_encodes_caught_policy() {
+        let data = event_request(&rule("java.lang.Exception", "caught")).unwrap();
+        let mut expected = vec![4, 2, 1, 0];
+        expected.extend_from_slice(&1u32.to_be_bytes());
+        expected.push(5);
+        expected.extend_from_slice(&19u32.to_be_bytes());
+        expected.extend_from_slice(b"java.lang.Exception");
+        assert_eq!(data, expected);
+    }
+
+    #[test]
+    fn event_request_flags_follow_the_policy() {
+        assert_eq!(&event_request(&rule("E", "caught")).unwrap()[2..4], &[1, 0]);
+        assert_eq!(
+            &event_request(&rule("E", "uncaught")).unwrap()[2..4],
+            &[0, 1]
+        );
+        assert_eq!(&event_request(&rule("E", "both")).unwrap()[2..4], &[1, 1]);
+    }
+
+    #[test]
+    fn event_request_encodes_the_class_pattern() {
+        let data = event_request(&rule("*", "both")).unwrap();
+        assert_eq!(data, vec![4, 2, 1, 1, 0, 0, 0, 1, 5, 0, 0, 0, 1, b'*']);
+    }
+
+    #[test]
+    fn event_request_rejects_an_invalid_rule() {
+        assert!(event_request(&rule("", "caught")).is_err());
+        assert!(event_request(&rule("A B", "caught")).is_err());
+        assert!(event_request(&rule("E", "sometimes")).is_err());
     }
 
     #[test]

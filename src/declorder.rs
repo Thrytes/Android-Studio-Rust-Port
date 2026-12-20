@@ -121,9 +121,10 @@ pub fn classify(line: &str) -> Option<&'static str> {
 /// Members of the first class body in `text`.
 ///
 /// A member is a declaration line plus every line of its brace-balanced block,
-/// so a multi-line method stays one member. Comment lines directly above a
-/// member fold into it (`start_line` points at the first comment), which keeps
-/// a doc comment travelling with its declaration during a reorder.
+/// so a multi-line method stays one member. Comment lines and single-line
+/// annotations directly above a member fold into it (`start_line` points at the
+/// first of them), which keeps a doc comment or `@Deprecated` travelling with
+/// its declaration during a reorder.
 pub fn parse(text: &str) -> Vec<Member> {
     let lines: Vec<&str> = text.lines().collect();
     let mut in_block_comment = false;
@@ -136,7 +137,7 @@ pub fn parse(text: &str) -> Vec<Member> {
     let mut depth = 0i32;
     let mut class_seen = false;
     let mut class_body_depth: Option<i32> = None;
-    let mut pending_comment: Option<usize> = None;
+    let mut pending_prefix: Option<usize> = None;
     let mut index = 0;
     while index < lines.len() {
         let trimmed = lines[index].trim();
@@ -163,28 +164,28 @@ pub fn parse(text: &str) -> Vec<Member> {
                     continue;
                 }
                 if trimmed.is_empty() {
-                    // A blank line ends comment attachment.
-                    pending_comment = None;
+                    // A blank line ends prefix attachment.
+                    pending_prefix = None;
                     depth += deltas[index];
                     index += 1;
                     continue;
                 }
-                if is_comment_line(trimmed) {
-                    if pending_comment.is_none() {
-                        pending_comment = Some(index);
+                if is_comment_line(trimmed) || trimmed.starts_with('@') {
+                    if pending_prefix.is_none() {
+                        pending_prefix = Some(index);
                     }
                     depth += deltas[index];
                     index += 1;
                     continue;
                 }
                 let Some(kind) = classify(trimmed) else {
-                    // Nested class, annotation or closing brace: comments stop attaching.
-                    pending_comment = None;
+                    // Nested class, call or closing brace: prefixes stop attaching.
+                    pending_prefix = None;
                     depth += deltas[index];
                     index += 1;
                     continue;
                 };
-                let start = pending_comment.take().unwrap_or(index);
+                let start = pending_prefix.take().unwrap_or(index);
                 let mut end = index;
                 let mut block_depth = 0i32;
                 let mut saw_accessor = false;
@@ -560,6 +561,39 @@ mod tests {
         let text = "class Foo {\n    fun b() {}\n    val a = 1\n}\n";
         let expected = "class Foo {\n    val a = 1\n    fun b() {}\n}\n";
         assert_eq!(rearrange(text), expected);
+    }
+
+    #[test]
+    fn rearrange_groups_fields_before_constructors() {
+        let text = "class Foo {\n    constructor(x: Int)\n    val b = 2\n    init {\n        println(b)\n    }\n    val a = 1\n}\n";
+        let expected = "class Foo {\n    val b = 2\n    val a = 1\n    init {\n        println(b)\n    }\n    constructor(x: Int)\n}\n";
+        assert_eq!(rearrange(text), expected);
+    }
+
+    #[test]
+    fn rearrange_puts_every_group_in_configured_order() {
+        let text = "class Foo {\n    fun m() {}\n    companion object {\n    }\n    val p get() = 1\n    constructor()\n    init {\n    }\n    val f = 1\n}\n";
+        let expected = "class Foo {\n    val f = 1\n    init {\n    }\n    constructor()\n    val p get() = 1\n    companion object {\n    }\n    fun m() {}\n}\n";
+        assert_eq!(rearrange(text), expected);
+    }
+
+    #[test]
+    fn rearrange_twice_is_the_same() {
+        let text = "class Foo {\n    fun b() {}\n    val a = 1\n}\n";
+        let once = rearrange(text);
+        assert_eq!(rearrange(&once), once);
+    }
+
+    #[test]
+    fn parse_attaches_annotations_and_rearrange_moves_them() {
+        let text = "class Foo {\n    fun b() {}\n    @Deprecated(\"old\")\n    // use a instead\n    val a = 1\n}\n";
+        let members = parse(text);
+        assert_eq!(members.len(), 2);
+        assert_eq!((members[1].start_line, members[1].end_line), (3, 5));
+        assert_eq!(
+            rearrange(text),
+            "class Foo {\n    @Deprecated(\"old\")\n    // use a instead\n    val a = 1\n    fun b() {}\n}\n"
+        );
     }
 
     #[test]

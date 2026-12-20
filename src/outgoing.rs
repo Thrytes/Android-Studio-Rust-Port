@@ -86,6 +86,45 @@ fn module_id(module: &str) -> &str {
     module.trim_start_matches(':')
 }
 
+/// All artifacts published by `module`, in their original order.
+///
+/// The module id is compared with or without its leading colon, like
+/// [`locate`].
+pub fn by_module<'a>(artifacts: &'a [Artifact], module: &str) -> Vec<&'a Artifact> {
+    let wanted = module_id(module);
+    artifacts
+        .iter()
+        .filter(|artifact| module_id(&artifact.module) == wanted)
+        .collect()
+}
+
+/// A located artifact with its file path and the listing summary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub artifact: Artifact,
+    /// Full path below the outputs directory.
+    pub path: String,
+    /// `summary` of the whole listing.
+    pub summary: String,
+}
+
+/// Resolve `module`/`variant` to one artifact and its file path.
+///
+/// `None` when that variant published nothing.
+pub fn report(
+    artifacts: &[Artifact],
+    module: &str,
+    variant: &str,
+    outputs_dir: &str,
+) -> Option<Report> {
+    let artifact = locate(artifacts, module, variant)?.clone();
+    Some(Report {
+        path: path(&artifact, outputs_dir),
+        summary: summary(artifacts),
+        artifact,
+    })
+}
+
 /// All artifacts of `kind`, in their original order.
 pub fn by_kind<'a>(artifacts: &'a [Artifact], kind: &str) -> Vec<&'a Artifact> {
     artifacts
@@ -245,5 +284,34 @@ mod tests {
         assert_eq!(summary(&[]), "0 artifact(s)");
         assert!(by_kind(&[], "apk").is_empty());
         assert_eq!(locate(&[], ":app", "debug"), None);
+        assert!(by_module(&[], ":app").is_empty());
+        assert_eq!(report(&[], ":app", "debug", ""), None);
+    }
+
+    #[test]
+    fn by_module_accepts_both_module_spellings() {
+        let artifacts = vec![
+            artifact(":app", "debug", "app-debug.apk", "apk"),
+            artifact(":lib", "release", "lib-release.aar", "aar"),
+            artifact("app", "release", "app-release.apk", "apk"),
+        ];
+        assert_eq!(by_module(&artifacts, "app").len(), 2);
+        assert_eq!(by_module(&artifacts, ":app").len(), 2);
+        assert_eq!(by_module(&artifacts, ":lib").len(), 1);
+        assert!(by_module(&artifacts, ":other").is_empty());
+    }
+
+    #[test]
+    fn report_locates_one_variant_and_its_path() {
+        let artifacts = vec![
+            artifact(":app", "debug", "app-debug.apk", "apk"),
+            artifact(":lib", "release", "lib-release.aar", "aar"),
+        ];
+        let found = report(&artifacts, "app", "Debug", "build/outputs").unwrap();
+        assert_eq!(found.artifact.file, "app-debug.apk");
+        assert_eq!(found.path, "build/outputs/debug/app-debug.apk");
+        assert_eq!(found.summary, "2 artifact(s): 1 aar, 1 apk");
+        // A variant that published nothing resolves to nothing.
+        assert_eq!(report(&artifacts, ":app", "release", "build/outputs"), None);
     }
 }

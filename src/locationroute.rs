@@ -212,6 +212,36 @@ pub fn replay_commands(serial: &str, points: &[GeoPoint], delay_ms: u64) -> Vec<
     commands
 }
 
+/// Last known location in `adb shell dumpsys location` output.
+///
+/// Modern dumps print `Location[gps 37.4219983,-122.084 ...]` (provider,
+/// then latitude,longitude); older ones prefix the line with
+/// `last location=` or `mLastLocation=`. The last parsable entry wins because
+/// the dump lists older records first. Malformed text is skipped, never
+/// panicked on.
+pub fn parse_guest_location(dumpsys: &str) -> Option<GeoPoint> {
+    let mut found = None;
+    let mut rest = dumpsys;
+    while let Some(start) = rest.find("Location[") {
+        let after = &rest[start + "Location[".len()..];
+        let end = after.find(']').unwrap_or(after.len());
+        let body = &after[..end];
+        let mut fields = body.split_whitespace();
+        let _provider = fields.next();
+        if let Some(coords) = fields.next() {
+            let mut parts = coords.split(',');
+            if let (Some(lat), Some(lon)) = (
+                parts.next().and_then(parse_coord),
+                parts.next().and_then(parse_coord),
+            ) {
+                found = Some(GeoPoint { lat, lon });
+            }
+        }
+        rest = &after[end.min(after.len())..];
+    }
+    found
+}
+
 /// One fix on a replay schedule.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScheduledFix {
@@ -294,6 +324,8 @@ pub struct Replay {
     fixes: Vec<ScheduledFix>,
     next: usize,
     pending: Option<GeoPoint>,
+    /// Command that produced `pending`, kept for error messages.
+    pending_command: Option<String>,
     last: GeoPoint,
     tolerance_m: f64,
     applied: usize,
@@ -314,6 +346,7 @@ impl Replay {
             fixes: schedule(points, speed_mps, min_interval_ms),
             next: 0,
             pending: None,
+            pending_command: None,
             last,
             tolerance_m,
             applied: 0,
@@ -334,12 +367,24 @@ impl Replay {
         }
         self.next += 1;
         self.pending = Some(fix.point);
-        Some(geo_fix_command(&self.serial, &fix.point))
+        let command = geo_fix_command(&self.serial, &fix.point);
+        self.pending_command = Some(command.clone());
+        Some(command)
     }
 
     /// The fix sent and not yet confirmed.
     pub fn pending(&self) -> Option<GeoPoint> {
         self.pending
+    }
+
+    /// The command that produced the pending fix.
+    pub fn pending_command(&self) -> Option<&str> {
+        self.pending_command.as_deref()
+    }
+
+    /// Time of the next unsent fix, relative to the replay start.
+    pub fn next_at_ms(&self) -> Option<u64> {
+        self.fixes.get(self.next).map(|fix| fix.at_ms)
     }
 
     /// Check the location the guest reports against the pending fix.
@@ -352,6 +397,7 @@ impl Replay {
         let state = check_fix(&expected, &self.last, reported, self.tolerance_m);
         if state == FixState::Applied {
             self.pending = None;
+            self.pending_command = None;
             self.last = expected;
             self.applied += 1;
         }
@@ -381,6 +427,80 @@ impl Replay {
     /// One-line progress, e.g. `2 of 3 fixes applied`.
     pub fn summary(&self) -> String {
         format!("{} of {} fixes applied", self.applied, self.fixes.len())
+    }
+}
+
+/// Outcome of one [`step`] against a live emulator.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// Nothing is due yet; `next_at_ms` is when the next fix wants sending.
+    Waiting { next_at_ms: Option<u64> },
+    /// The command ran; the guest still has to be observed on the next step.
+    Sent { command: String, point: GeoPoint },
+    /// The guest confirmed the pending fix.
+    Applied { point: GeoPoint },
+    /// The guest still reports the previous fix.
+    Unchanged { point: GeoPoint },
+    /// The guest reports a different location than the one sent.
+    Elsewhere { point: GeoPoint, reported: GeoPoint },
+    /// adb or the location dump failed; nothing was confirmed.
+    Failed { command: Option<String>, message: String },
+    /// Every scheduled fix was confirmed.
+    Done { applied: usize, total: usize },
+}
+
+/// Advance a replay by one frame: send a due command or confirm the pending one.
+///
+/// `run` executes one adb command (its output is ignored), `observe` returns
+/// `adb shell dumpsys location` output. A pending fix is always confirmed or
+/// classified before a new command is handed out, so the guest can never fall
+/// silently behind the schedule. Both closures are injected so the whole loop
+/// is testable without a device.
+pub fn step(
+    replay: &mut Replay,
+    elapsed_ms: u64,
+    run: &mut dyn FnMut(&str) -> Result<String, String>,
+    observe: &mut dyn FnMut() -> Result<String, String>,
+) -> Step {
+    if replay.is_done() {
+        return Step::Done {
+            applied: replay.applied(),
+            total: replay.total(),
+        };
+    }
+    if let Some(point) = replay.pending() {
+        let command = replay.pending_command().map(str::to_string);
+        return match observe() {
+            Ok(dump) => match parse_guest_location(&dump) {
+                Some(reported) => match replay.check(&reported) {
+                    Some(FixState::Applied) => Step::Applied { point },
+                    Some(FixState::Unchanged) => Step::Unchanged { point },
+                    Some(FixState::Elsewhere) => Step::Elsewhere { point, reported },
+                    None => Step::Failed {
+                        command,
+                        message: "no pending fix".to_string(),
+                    },
+                },
+                None => Step::Failed {
+                    command,
+                    message: "no location in dumpsys output".to_string(),
+                },
+            },
+            Err(message) => Step::Failed { command, message },
+        };
+    }
+    let Some(command) = replay.next_command(elapsed_ms) else {
+        return Step::Waiting {
+            next_at_ms: replay.next_at_ms(),
+        };
+    };
+    let point = replay.pending().unwrap_or(GeoPoint { lat: 0.0, lon: 0.0 });
+    match run(&command) {
+        Ok(_) => Step::Sent { command, point },
+        Err(message) => Step::Failed {
+            command: Some(command),
+            message,
+        },
     }
 }
 
@@ -578,5 +698,120 @@ mod tests {
         assert_eq!(replay.next_command(0), None);
         assert!(replay.is_done());
         assert_eq!(replay.summary(), "0 of 0 fixes applied");
+    }
+
+    fn dump(point: GeoPoint) -> String {
+        format!(
+            "  last location=Location[gps {},{} hAcc=5 et=+1d]\n",
+            point.lat, point.lon
+        )
+    }
+
+    #[test]
+    fn parse_guest_location_reads_the_last_record() {
+        let text = "last location=Location[gps 1.0,2.0 hAcc=1]\n  Location[fused 3.0,4.0 hAcc=2]\n";
+        assert_eq!(parse_guest_location(text), Some(point(3.0, 4.0)));
+        assert_eq!(parse_guest_location("no location here"), None);
+        assert_eq!(parse_guest_location("Location[gps bad]"), None);
+        assert_eq!(parse_guest_location(""), None);
+    }
+
+    #[test]
+    fn step_sends_waits_and_confirms() {
+        let track = [point(0.0, 0.0), point(0.0, 0.001)];
+        let mut replay = Replay::new("serial", &track, 100.0, 0, 1.0);
+        let mut sent = Vec::new();
+        // First confirmation, then the guest still at the old point, then the
+        // new one.
+        let mut reports = vec![track[0], track[0], track[1]];
+        {
+            let mut run = |command: &str| {
+                sent.push(command.to_string());
+                Ok(String::new())
+            };
+            let mut observe = || {
+                let next = reports.remove(0);
+                Ok(dump(next))
+            };
+            assert_eq!(
+                step(&mut replay, 0, &mut run, &mut observe),
+                Step::Sent {
+                    command: geo_fix_command("serial", &track[0]),
+                    point: track[0]
+                }
+            );
+            assert_eq!(
+                step(&mut replay, 0, &mut run, &mut observe),
+                Step::Applied { point: track[0] }
+            );
+            // Second fix is not due yet at time zero.
+            assert!(matches!(
+                step(&mut replay, 0, &mut run, &mut observe),
+                Step::Waiting { next_at_ms: Some(_) }
+            ));
+            let sent_second = step(&mut replay, 2_000, &mut run, &mut observe);
+            assert!(matches!(sent_second, Step::Sent { .. }), "{sent_second:?}");
+            // Guest still reports the old point: unchanged, still pending.
+            assert_eq!(
+                step(&mut replay, 2_000, &mut run, &mut observe),
+                Step::Unchanged { point: track[1] }
+            );
+            assert_eq!(
+                step(&mut replay, 2_000, &mut run, &mut observe),
+                Step::Applied { point: track[1] }
+            );
+            assert!(replay.is_done());
+            assert_eq!(
+                step(&mut replay, 2_000, &mut run, &mut observe),
+                Step::Done {
+                    applied: 2,
+                    total: 2
+                }
+            );
+        }
+        // A pending fix is never resent, so exactly one command per point.
+        assert_eq!(sent.len(), 2);
+    }
+
+    #[test]
+    fn step_reports_a_wrong_guest_location() {
+        let track = [point(10.0, 10.0)];
+        let mut replay = Replay::new("serial", &track, 1.0, 0, 1.0);
+        let mut run = |_: &str| Ok(String::new());
+        let mut observe = || Ok(dump(point(50.0, 50.0)));
+        assert!(matches!(
+            step(&mut replay, 0, &mut run, &mut observe),
+            Step::Sent { .. }
+        ));
+        assert_eq!(
+            step(&mut replay, 0, &mut run, &mut observe),
+            Step::Elsewhere {
+                point: track[0],
+                reported: point(50.0, 50.0)
+            }
+        );
+    }
+
+    #[test]
+    fn step_surfaces_run_and_observe_failures() {
+        let track = [point(1.0, 1.0)];
+        let mut replay = Replay::new("serial", &track, 1.0, 0, 1.0);
+        let mut run = |_: &str| Err("adb missing".to_string());
+        let mut observe = || Err("no device".to_string());
+        assert_eq!(
+            step(&mut replay, 0, &mut run, &mut observe),
+            Step::Failed {
+                command: Some(geo_fix_command("serial", &track[0])),
+                message: "adb missing".to_string()
+            }
+        );
+        // The command is pending, so the next step asks the guest instead.
+        assert_eq!(
+            step(&mut replay, 0, &mut run, &mut observe),
+            Step::Failed {
+                command: Some(geo_fix_command("serial", &track[0])),
+                message: "no device".to_string()
+            }
+        );
     }
 }

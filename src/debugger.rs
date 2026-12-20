@@ -33,6 +33,11 @@ pub struct Breakpoint {
     /// JDWP request id from the `EventRequest.Set` reply, once it arrives.
     pub request_id: Option<u32>,
     pub state: BreakpointState,
+    /// Optional condition; the VM suspends only when it evaluates true.
+    pub condition: Option<String>,
+    /// Object id of the condition string in the target VM, from
+    /// `VirtualMachine.CreateString`.
+    pub expression_id: Option<u64>,
 }
 
 /// Connection state of the debugger front end.
@@ -153,6 +158,8 @@ impl DebugSession {
                     line,
                     request_id: None,
                     state: BreakpointState::Pending,
+                    condition: None,
+                    expression_id: None,
                 });
                 true
             }
@@ -484,6 +491,52 @@ impl DebugSession {
         }
     }
 
+    /// Store a condition on the pending breakpoint at `path:line`.
+    ///
+    /// Only pending breakpoints are accepted: a request already sent to the
+    /// VM keeps its old modifier until it is cleared. Returns `false` when no
+    /// pending breakpoint matches.
+    pub fn set_breakpoint_condition(
+        &mut self,
+        path: &Path,
+        line: usize,
+        condition: Option<String>,
+    ) -> bool {
+        match self.breakpoints.iter_mut().find(|breakpoint| {
+            breakpoint.path.as_path() == path
+                && breakpoint.line == line
+                && breakpoint.state == BreakpointState::Pending
+        }) {
+            Some(breakpoint) => {
+                breakpoint.condition = condition;
+                breakpoint.expression_id = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Attach the target VM's condition-string id to the breakpoint at
+    /// `path:line`, so the next bind uses a Conditional modifier.
+    pub fn record_breakpoint_expression(
+        &mut self,
+        path: &Path,
+        line: usize,
+        expression_id: u64,
+    ) -> bool {
+        match self
+            .breakpoints
+            .iter_mut()
+            .find(|breakpoint| breakpoint.path.as_path() == path && breakpoint.line == line)
+        {
+            Some(breakpoint) => {
+                breakpoint.expression_id = Some(expression_id);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Remember the request id of the active single-step request so
     /// [`Self::stop`] can clear it.
     pub fn record_step_request(&mut self, request_id: u32) {
@@ -547,16 +600,41 @@ impl DebugSession {
             else {
                 continue;
             };
-            bound.push(BoundBreakpoint {
-                path: breakpoint.path.clone(),
-                line: breakpoint.line,
-                command: breakpoint_request(
+            // A conditional breakpoint needs the condition string's object id
+            // in the target VM; without it the request would stop on every
+            // hit, so the breakpoint stays pending until the id arrives.
+            let command = match &breakpoint.condition {
+                Some(condition) => {
+                    let Some(expression_id) = breakpoint.expression_id else {
+                        continue;
+                    };
+                    match crate::condbreak::event_request(
+                        condition,
+                        class.class_id,
+                        executable.method_id,
+                        executable.index,
+                        expression_id,
+                        id_size,
+                    ) {
+                        Ok(data) => command(15, 1, data),
+                        Err(_) => {
+                            breakpoint.state = BreakpointState::Rejected;
+                            continue;
+                        }
+                    }
+                }
+                None => breakpoint_request(
                     0,
                     class.class_id,
                     executable.method_id,
                     executable.index,
                     id_size,
                 ),
+            };
+            bound.push(BoundBreakpoint {
+                path: breakpoint.path.clone(),
+                line: breakpoint.line,
+                command,
             });
             breakpoint.state = BreakpointState::Verified {
                 line: executable.line,
@@ -1091,6 +1169,35 @@ mod tests {
 
         assert_eq!(session.breakpoints.len(), 1);
         assert_eq!(session.breakpoints[0].line, 2);
+    }
+
+    #[test]
+    fn conditional_breakpoint_binds_with_a_conditional_modifier() {
+        let mut session = DebugSession::new();
+        let path = Path::new("Main.kt");
+        session.toggle_breakpoint(path, 2);
+        assert!(session.set_breakpoint_condition(path, 2, Some("count > 3".to_string())));
+        assert!(session.record_breakpoint_expression(path, 2, 0x0102_0304));
+
+        let bound = session.bind_class(&loaded("Main.kt", &[(2, 0xBB, 5)]), 4);
+        assert_eq!(bound.len(), 1);
+        assert_eq!(
+            bound[0].command.data,
+            crate::condbreak::event_request("count > 3", 0xAA, 0xBB, 5, 0x0102_0304, 4).unwrap()
+        );
+    }
+
+    #[test]
+    fn conditional_breakpoint_without_a_string_id_stays_pending() {
+        let mut session = DebugSession::new();
+        let path = Path::new("Main.kt");
+        session.toggle_breakpoint(path, 2);
+        assert!(session.set_breakpoint_condition(path, 2, Some("count > 3".to_string())));
+
+        assert!(session
+            .bind_class(&loaded("Main.kt", &[(2, 0xBB, 5)]), 4)
+            .is_empty());
+        assert_eq!(session.breakpoints[0].state, BreakpointState::Pending);
     }
 
     #[test]

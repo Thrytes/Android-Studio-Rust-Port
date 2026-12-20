@@ -6,6 +6,8 @@
 //! import resolves against them, and the task/repository lines involved. Those
 //! rules live here so they can be checked without running Gradle.
 
+use std::path::{Path, PathBuf};
+
 /// One Maven publication and the repository it is published to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Publication {
@@ -68,6 +70,62 @@ pub fn consumer_repo_line(repository: &str) -> String {
 /// One-line publication summary used by the parity report.
 pub fn summary(publication: &Publication) -> String {
     format!("{} -> {}", coordinates(publication), publication.repository)
+}
+
+/// Directory Maven uses for a publication inside a repository.
+///
+/// The group is a path (`com.app` -> `com/app`), then the artifact and the
+/// version: `<root>/com/app/lib/1.0`. Empty coordinate parts are skipped so a
+/// half-typed publication does not produce separator-only paths.
+pub fn artifact_dir(repository_root: &Path, publication: &Publication) -> PathBuf {
+    let mut dir = repository_root.to_path_buf();
+    for segment in publication.group.split('.').filter(|part| !part.is_empty()) {
+        dir.push(segment);
+    }
+    if !publication.artifact.is_empty() {
+        dir.push(&publication.artifact);
+    }
+    if !publication.version.is_empty() {
+        dir.push(&publication.version);
+    }
+    dir
+}
+
+/// The JAR and POM a local publication produces, in that order.
+pub fn artifact_files(repository_root: &Path, publication: &Publication) -> (PathBuf, PathBuf) {
+    let dir = artifact_dir(repository_root, publication);
+    let stem = format!("{}-{}", publication.artifact, publication.version);
+    (
+        dir.join(format!("{stem}.jar")),
+        dir.join(format!("{stem}.pom")),
+    )
+}
+
+/// Publish-and-consume steps for one publication, as the dialog displays them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// Gradle task that publishes the release publication.
+    pub task: String,
+    /// `group:artifact:version` the consumer imports.
+    pub coordinates: String,
+    /// Repository block the consumer build needs.
+    pub consumer: String,
+    /// Expected JAR in the local repository.
+    pub jar: PathBuf,
+    /// Expected POM next to the JAR.
+    pub pom: PathBuf,
+}
+
+/// Build the [`Plan`] for `publication` published from `module`.
+pub fn plan(publication: &Publication, module: &str, repository_root: &Path) -> Plan {
+    let (jar, pom) = artifact_files(repository_root, publication);
+    Plan {
+        task: publish_task(publication, module),
+        coordinates: coordinates(publication),
+        consumer: consumer_repo_line(&publication.repository),
+        jar,
+        pom,
+    }
 }
 
 /// Repository name for the publication.
@@ -275,5 +333,58 @@ mod tests {
         assert_eq!(publication.artifact, "");
         assert_eq!(publication.version, "");
         assert_eq!(publication.repository, "local");
+    }
+
+    #[test]
+    fn artifact_dir_follows_the_group_path() {
+        let expected = Path::new("repo")
+            .join("com")
+            .join("app")
+            .join("lib")
+            .join("1.0");
+        assert_eq!(artifact_dir(Path::new("repo"), &sample()), expected);
+    }
+
+    #[test]
+    fn artifact_files_are_jar_and_pom() {
+        let dir = Path::new("repo")
+            .join("com")
+            .join("app")
+            .join("lib")
+            .join("1.0");
+        let (jar, pom) = artifact_files(Path::new("repo"), &sample());
+        assert_eq!(jar, dir.join("lib-1.0.jar"));
+        assert_eq!(pom, dir.join("lib-1.0.pom"));
+    }
+
+    #[test]
+    fn single_segment_group_and_empty_parts() {
+        let publication = Publication {
+            group: "app".into(),
+            artifact: "core".into(),
+            version: "2".into(),
+            repository: "local".into(),
+        };
+        assert_eq!(
+            artifact_dir(Path::new("m2"), &publication),
+            Path::new("m2").join("app").join("core").join("2")
+        );
+        // A half-typed publication keeps the repository root instead of
+        // producing separator-only segments.
+        assert_eq!(
+            artifact_dir(Path::new("m2"), &parse("")),
+            PathBuf::from("m2")
+        );
+    }
+
+    #[test]
+    fn plan_collects_task_coordinates_and_paths() {
+        let plan = plan(&sample(), "lib", Path::new("repo"));
+        assert_eq!(plan.task, ":lib:publishReleasePublicationToLocalRepository");
+        assert_eq!(plan.coordinates, "com.app:lib:1.0");
+        assert_eq!(plan.consumer, r#"maven { url = uri("local") }"#);
+        assert!(plan.jar.ends_with("lib-1.0.jar"));
+        assert!(plan.pom.ends_with("lib-1.0.pom"));
+        assert_eq!(plan.jar.parent(), plan.pom.parent());
     }
 }

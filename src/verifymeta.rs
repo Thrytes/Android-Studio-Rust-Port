@@ -163,6 +163,121 @@ pub fn summary(expected: &[Verification], problems: &[String]) -> String {
     )
 }
 
+/// One artifact that failed Gradle's dependency verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// `group:name` of the artifact; empty when the line named none.
+    pub module: String,
+    pub version: String,
+    /// Checksum recorded in the metadata, when the line printed it.
+    pub expected: Option<String>,
+    /// Checksum of the resolved artifact, when the line printed it.
+    pub actual: Option<String>,
+    /// The failure line, trimmed, for display.
+    pub reason: String,
+}
+
+/// The `(group:name:version)` component named by an artifact line, if any.
+///
+/// Gradle writes it in parentheses after the file name, e.g.
+/// `- On artifact core-1.9.0.aar (androidx.core:core:1.9.0) in repository`.
+fn component_in(line: &str) -> Option<(String, String)> {
+    let start = line.rfind('(')?;
+    let end = line[start..].find(')')? + start;
+    let text = line[start + 1..end].trim();
+    let (module, version) = text.rsplit_once(':')?;
+    if module.is_empty() || version.is_empty() || !module.contains(':') {
+        return None;
+    }
+    Some((module.to_string(), version.to_string()))
+}
+
+/// Long hex runs in a line, in order. Short numbers such as a version are not
+/// digests, so anything under 32 hex digits is ignored.
+fn hex_digests(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for ch in line.chars() {
+        if ch.is_ascii_hexdigit() {
+            current.push(ch);
+        } else {
+            if current.len() >= 32 {
+                out.push(current.clone());
+            }
+            current.clear();
+        }
+    }
+    if current.len() >= 32 {
+        out.push(current);
+    }
+    out
+}
+
+/// Parse the artifact failures Gradle prints when verification rejects a build.
+///
+/// The block is free-form and differs between Gradle versions, so this tracks
+/// the last `(group:name:version)` component and attaches the following
+/// checksum lines to it. Digests are taken in printed order: Gradle writes the
+/// expected value before the actual one ("expected X but was Y"). Lines that
+/// name no artifact are still kept with an empty module so nothing is hidden.
+pub fn parse_failures(output: &str) -> Vec<Failure> {
+    let mut failures = Vec::new();
+    let mut component: Option<(String, String)> = None;
+    for raw in output.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(found) = component_in(line) {
+            component = Some(found);
+        }
+        let lower = line.to_ascii_lowercase();
+        let relevant = lower.contains("checksum")
+            || lower.contains("not trusted")
+            || lower.contains("failed verification");
+        if !relevant {
+            continue;
+        }
+        let digests = hex_digests(line);
+        if digests.is_empty() && !lower.contains("not trusted") && component.is_none() {
+            continue;
+        }
+        let (module, version) = component.clone().unwrap_or_default();
+        let (expected, actual) = match digests.len() {
+            0 => (None, None),
+            1 => (None, digests.first().cloned()),
+            _ => (digests.first().cloned(), digests.get(1).cloned()),
+        };
+        failures.push(Failure {
+            module,
+            version,
+            expected,
+            actual,
+            reason: line.to_string(),
+        });
+    }
+    failures
+}
+
+/// One-line overview of parsed verification failures.
+pub fn failures_summary(failures: &[Failure]) -> String {
+    if failures.is_empty() {
+        return "no verification failure".to_string();
+    }
+    let names = failures
+        .iter()
+        .map(|failure| {
+            if failure.module.is_empty() {
+                failure.reason.clone()
+            } else {
+                format!("{}:{}", failure.module, failure.version)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{} verification failure(s): {names}", failures.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +417,49 @@ mod tests {
     fn parses_empty_xml() {
         assert!(parse("").is_empty());
         assert!(parse("<verification-metadata/>").is_empty());
+    }
+
+    const FAILED_BUILD: &str = "\
+> Task :app:checkDebugRuntimeClasspath
+Dependency verification failed for configuration ':app:debugRuntimeClasspath'
+One artifact failed verification of 1 artifact(s) checked.
+- On artifact core-1.9.0.aar (androidx.core:core:1.9.0) in repository 'Google':
+  > Checksum failed: expected 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' but was 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+";
+
+    #[test]
+    fn parses_a_checksum_failure_with_its_component() {
+        let failures = parse_failures(FAILED_BUILD);
+        assert_eq!(failures.len(), 1);
+        let failure = &failures[0];
+        assert_eq!(failure.module, "androidx.core:core");
+        assert_eq!(failure.version, "1.9.0");
+        assert_eq!(failure.expected.as_deref(), Some("a".repeat(64).as_str()));
+        assert_eq!(failure.actual.as_deref(), Some("b".repeat(64).as_str()));
+        assert!(failure.reason.contains("Checksum failed"));
+        assert_eq!(
+            failures_summary(&failures),
+            "1 verification failure(s): androidx.core:core:1.9.0"
+        );
+    }
+
+    #[test]
+    fn failure_without_a_component_is_still_reported() {
+        let output = "artifact com.example:lib:1.0 is not trusted";
+        let failures = parse_failures(output);
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].module.is_empty());
+        assert!(failures[0].reason.contains("not trusted"));
+        assert_eq!(parse_failures("BUILD SUCCESSFUL").len(), 0);
+        assert_eq!(failures_summary(&[]), "no verification failure");
+    }
+
+    #[test]
+    fn hex_digests_ignore_versions_and_short_runs() {
+        assert_eq!(
+            hex_digests("expected 'deadbeef' but was '0123456789abcdef0123456789abcdef'"),
+            vec!["0123456789abcdef0123456789abcdef"]
+        );
+        assert!(hex_digests("version 1.9.0").is_empty());
     }
 }

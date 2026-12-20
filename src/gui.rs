@@ -12,6 +12,7 @@ use egui::{Color32, CornerRadius, FontId, Margin, RichText, Stroke};
 
 use crate::history::Caret;
 use crate::newproject::{Field, WizardStep, MIN_SDKS, TEMPLATE_NAME};
+use crate::device_tools_panel::device_tools_dialog;
 use crate::studio::{
     line_col_at, offset_of, Banner, BuildTab, PendingSwitch, ProjectView, RunPhase, Studio,
     SwitchChoice,
@@ -23,12 +24,12 @@ const HEADER: Color32 = Color32::from_rgb(0x35, 0x38, 0x3A);
 const BORDER: Color32 = Color32::from_rgb(0x32, 0x32, 0x32);
 const TEXT: Color32 = Color32::from_rgb(0xBB, 0xBB, 0xBB);
 const BRIGHT: Color32 = Color32::from_rgb(0xE8, 0xE8, 0xE8);
-const MUTED: Color32 = Color32::from_rgb(0x8A, 0x8F, 0x94);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(0x8A, 0x8F, 0x94);
 const GUTTER: Color32 = Color32::from_rgb(0x60, 0x64, 0x68);
 const ACCENT: Color32 = Color32::from_rgb(0x58, 0x9D, 0xF6);
-const RUN_GREEN: Color32 = Color32::from_rgb(0x39, 0x7D, 0x3C);
-const ERROR: Color32 = Color32::from_rgb(0xF2, 0x7B, 0x72);
-const WARNING: Color32 = Color32::from_rgb(0xE5, 0xC0, 0x7B);
+pub(crate) const RUN_GREEN: Color32 = Color32::from_rgb(0x39, 0x7D, 0x3C);
+pub(crate) const ERROR: Color32 = Color32::from_rgb(0xF2, 0x7B, 0x72);
+pub(crate) const WARNING: Color32 = Color32::from_rgb(0xE5, 0xC0, 0x7B);
 const EDITOR_FONT: f32 = 13.0;
 
 // Welcome screen palette, close to the supplied Android Studio screenshot.
@@ -250,6 +251,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     type_hierarchy_dialog(ui, studio);
     project_intelligence_dialog(ui, studio);
     change_impact_dialog(ui, studio);
+    debugger_window(ui, studio);
     recent_files_dialog(ui, studio);
     find_in_files_dialog(ui, studio);
     new_project_dialog(ui, studio);
@@ -946,6 +948,75 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             }
         }
     }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::T,
+        )
+    }) {
+        if let Some(path) = studio.doc().map(|doc| doc.path.clone()) {
+            let files: Vec<String> = studio
+                .tree
+                .iter()
+                .filter(|node| !node.is_dir)
+                .map(|node| node.path.display().to_string())
+                .collect();
+            match related_class(&path.display().to_string(), &files) {
+                Some(target) => studio.open_at_line(std::path::Path::new(&target), 1),
+                None => {
+                    studio.banner = Some(Banner::Info(
+                        "No related test or production class.".to_string(),
+                    ))
+                }
+            }
+        }
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::Z,
+        )
+    }) {        let active_id = egui::Id::unique("distraction-free-active");
+        let saved_id = egui::Id::unique("distraction-free-saved");
+        let active = ctx.data(|data| data.get_temp::<bool>(active_id)).unwrap_or(false);
+        let saved: (bool, bool, bool, Option<egui::Id>) = ctx
+            .data(|data| data.get_temp(saved_id))
+            .unwrap_or((true, true, true, None));
+        if active {
+            // Returning: bring back the previous arrangement and focus.
+            (studio.show_project, studio.show_build, studio.show_structure) =
+                distraction_layout(true, (saved.0, saved.1, saved.2));
+            if let Some(id) = saved.3 {
+                ctx.memory_mut(|memory| memory.request_focus(id));
+            }
+        } else {
+            // Entering: remember the arrangement, then leave only the editor.
+            let focus = ctx.memory(|memory| memory.focused());
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    saved_id,
+                    (
+                        studio.show_project,
+                        studio.show_build,
+                        studio.show_structure,
+                        focus,
+                    ),
+                )
+            });
+            studio.show_project = false;
+            studio.show_build = false;
+            studio.show_structure = false;
+            if let Some(doc) = studio.doc() {
+                let id = egui::Id::unique(("code-editor", &doc.path));
+                ctx.memory_mut(|memory| memory.request_focus(id));
+            }
+        }
+        ctx.data_mut(|data| data.insert_temp(active_id, !active));
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         if studio.find_in_files.open {
             studio.close_find_in_files();
@@ -1079,6 +1150,40 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             studio.pending = None;
                             studio.request_project(&dir);
+                        }
+                        ui.close();
+                    }
+                    if ui.button("Open Project in Another Window…").clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            let (args, workspace) = second_window_command(&dir);
+                            match std::env::current_exe() {
+                                Ok(executable) => {
+                                    let mut command = std::process::Command::new(executable);
+                                    command
+                                        .args(args)
+                                        .env(crate::multiwindow::WORKSPACE_ENV, workspace);
+                                    // The child is a GUI binary; never flash a console.
+                                    crate::processext::hide_window(&mut command);
+                                    match command.spawn() {
+                                        Ok(_) => {
+                                            studio.banner = Some(Banner::Info(format!(
+                                                "Opened {} in another window.",
+                                                dir.display()
+                                            )))
+                                        }
+                                        Err(error) => {
+                                            studio.banner = Some(Banner::Error(format!(
+                                                "Could not open another window: {error}"
+                                            )))
+                                        }
+                                    }
+                                }
+                                Err(error) => {
+                                    studio.banner = Some(Banner::Error(format!(
+                                        "Could not locate the application: {error}"
+                                    )))
+                                }
+                            }
                         }
                         ui.close();
                     }
@@ -1417,6 +1522,11 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             }
             if studio.show_project {
+            let sources_only_id = ui.make_persistent_id("project-sources-only");
+            let mut sources_only: bool = ui
+                .ctx()
+                .data(|data| data.get_temp(sources_only_id))
+                .unwrap_or(false);
             egui::Frame::NONE
                 .fill(HEADER)
                 .inner_margin(Margin::symmetric(8, 3))
@@ -1436,6 +1546,8 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                         if project.clicked() {
                             studio.project_view = ProjectView::Project;
                         }
+                        ui.checkbox(&mut sources_only, RichText::new("Sources").size(10.0))
+                            .on_hover_text("Hide compiled outputs, keep source files");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if named_close_button(ui, "Hide Project").clicked() {
                                 studio.show_project = false;
@@ -1443,6 +1555,8 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                         });
                     });
                 });
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(sources_only_id, sources_only));
             ui.separator();
             // RS-397: speed search activates on demand; typing a name reveals
             // and opens the first matching file.
@@ -1660,6 +1774,9 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
 
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (path, name, depth, is_dir, flag, opened) in nodes {
+                        if !is_dir && sources_only && is_compiled_file(&name) {
+                            continue;
+                        }
                         ui.horizontal(|ui| {
                             ui.add_space(4.0 + depth as f32 * 12.0);
                             if is_dir {
@@ -1760,6 +1877,31 @@ fn project_relative_path(
     project
         .map(|project| crate::pathactions::relative_display(project, path))
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// Whether a file name is a compiled output rather than source.
+fn is_compiled_file(name: &str) -> bool {
+    const COMPILED: [&str; 12] = [
+        "class",
+        "jar",
+        "dex",
+        "apk",
+        "aab",
+        "so",
+        "dll",
+        "exe",
+        "o",
+        "a",
+        "pyc",
+        "kotlin_module",
+    ];
+    name.rsplit_once('.')
+        .map(|(_, extension)| {
+            COMPILED
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+        .unwrap_or(false)
 }
 
 /// Whether a project-tree row matches the speed-search query.
@@ -2305,6 +2447,8 @@ fn logcat_color(level: Option<crate::adb::LogLevel>) -> Color32 {
 
 fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.add_space(2.0);
+    let mut crash_jump = false;
+    let filter_result_id = ui.make_persistent_id("logcat-filter-result");
     ui.horizontal(|ui| {
         let running = studio.logcat.is_some();
         let action = if running { "Stop" } else { "Start" };
@@ -2361,11 +2505,65 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "Log level")
         });
         ui.checkbox(&mut studio.autoscroll, RichText::new("Follow").size(10.5));
+        if ui
+            .small_button(logcat_pause_label(studio.logcat_paused))
+            .on_hover_text("Freeze the view; new lines keep arriving")
+            .clicked()
+        {
+            studio.logcat_paused = !studio.logcat_paused;
+        }
         if ui.small_button("Clear").clicked() {
-            studio.logcat_log.clear();
-            studio.logcat_error = None;
+            studio.clear_logcat();
+        }
+        if ui
+            .add_enabled(
+                !studio.logcat_ps_output.trim().is_empty(),
+                egui::Button::new("Filter to app"),
+            )
+            .on_hover_text("Keep only lines of the app package (needs adb ps output)")
+            .clicked()
+        {
+            let removed = studio.filter_logcat_to_package();
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(filter_result_id, logcat_filter_text(removed))
+            });
+        }
+        if let Some(text) = ui
+            .ctx()
+            .data(|data| data.get_temp::<String>(filter_result_id))
+        {
+            ui.label(RichText::new(text).size(9.5).color(MUTED));
+        }
+        ui.label(
+            RichText::new(format!("gen {}", studio.logcat_generation))
+                .size(9.0)
+                .color(MUTED),
+        );
+        if ui
+            .small_button("Crash source")
+            .on_hover_text("Open the first app frame of a crash in the log")
+            .clicked()
+        {
+            crash_jump = true;
         }
     });
+
+    if crash_jump {
+        let text = studio.logcat_log.text();
+        let packages: Vec<String> = studio
+            .active_variant()
+            .map(|variant| vec![variant.application_id.clone()])
+            .unwrap_or_default();
+        let (target, summary) = crash_source(&text, &packages);
+        match target {
+            Some((file, line)) => {
+                if let Err(message) = studio.open_file_by_name(&file, line) {
+                    studio.banner = Some(Banner::Error(message));
+                }
+            }
+            None => studio.banner = Some(Banner::Info(format!("{summary}; no app frame to open."))),
+        }
+    }
 
     if let Some(error) = studio.logcat_error.clone() {
         ui.label(RichText::new(error).size(11.0).color(ERROR));
@@ -2495,6 +2693,29 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.ctx().data_mut(|data| data.insert_temp(nav_id, nav_index));
 }
 
+/// Toolbar text for the logcat pause toggle.
+fn logcat_pause_label(paused: bool) -> &'static str {
+    if paused {
+        "Resume"
+    } else {
+        "Pause"
+    }
+}
+
+/// Status line after filtering logcat to the app package.
+fn logcat_filter_text(removed: usize) -> String {
+    format!("{removed} unrelated line(s) removed")
+}
+
+/// First app frame of a crash as `(file, line)`, with the one-line summary.
+fn crash_source(text: &str, packages: &[String]) -> (Option<(String, usize)>, String) {
+    let frames = crate::crashsource::parse_crash(text);
+    let summary = crate::crashsource::summary(&frames);
+    let target = crate::crashsource::first_app_frame(&frames, packages)
+        .map(|frame| (frame.file.clone(), frame.line));
+    (target, summary)
+}
+
 /// Raw log lines that survive the compound Logcat query.
 ///
 /// Parsed threadtime lines are checked with the query's `apply`; lines that
@@ -2615,6 +2836,37 @@ fn collect_problems(studio: &Studio) -> Vec<(PathBuf, usize, String, crate::lsp:
     found
 }
 
+/// Catalog problems for Next/Previous navigation, in the module's order.
+fn problems_for_navigation(
+    problems: &[(PathBuf, usize, String, crate::lsp::Severity)],
+) -> Vec<crate::problemnext::Problem> {
+    let mut catalog: Vec<crate::problemnext::Problem> = problems
+        .iter()
+        .map(|(path, number, message, severity)| crate::problemnext::Problem {
+            path: path.display().to_string(),
+            line: *number,
+            severity: match severity {
+                crate::lsp::Severity::Error => "error",
+                crate::lsp::Severity::Warning => "warning",
+                crate::lsp::Severity::Info => "info",
+                crate::lsp::Severity::Hint => "hint",
+            }
+            .to_string(),
+            message: message.clone(),
+        })
+        .collect();
+    catalog.sort_by(|a, b| {
+        a.path
+            .cmp(&b.path)
+            .then(a.line.cmp(&b.line))
+            .then(
+                crate::problemnext::rank(&a.severity)
+                    .cmp(&crate::problemnext::rank(&b.severity)),
+            )
+    });
+    catalog
+}
+
 fn problems_view(
     ui: &mut egui::Ui,
     studio: &mut Studio,
@@ -2629,6 +2881,39 @@ fn problems_view(
         );
         return;
     }
+    let navigation = problems_for_navigation(problems);
+    let nav_id = ui.make_persistent_id("problems-next-cursor");
+    let mut cursor: Option<(String, usize)> = ui.ctx().data(|data| data.get_temp(nav_id));
+    let mut nav_jump: Option<(PathBuf, usize)> = None;
+    ui.horizontal(|ui| {
+        if ui.small_button("Next problem").clicked() {
+            if let Some(next) = crate::problemnext::next(
+                &navigation,
+                cursor.as_ref().map(|(path, line)| (path.as_str(), *line)),
+                "info",
+            ) {
+                cursor = Some((next.path.clone(), next.line));
+                nav_jump = Some((PathBuf::from(&next.path), next.line));
+            }
+        }
+        if ui.small_button("Previous problem").clicked() {
+            if let Some(previous) = crate::problemnext::previous(
+                &navigation,
+                cursor.as_ref().map(|(path, line)| (path.as_str(), *line)),
+                "info",
+            ) {
+                cursor = Some((previous.path.clone(), previous.line));
+                nav_jump = Some((PathBuf::from(&previous.path), previous.line));
+            }
+        }
+        ui.label(
+            RichText::new(crate::problemnext::summary(&navigation))
+                .size(9.5)
+                .color(MUTED),
+        );
+    });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(nav_id, cursor.clone()));
     let mut jump: Option<(PathBuf, usize)> = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -2681,7 +2966,7 @@ fn problems_view(
                 });
             }
         });
-    if let Some((path, number)) = jump {
+    if let Some((path, number)) = jump.or(nav_jump) {
         studio.open_at_line(&path, number);
     }
 }
@@ -2901,6 +3186,8 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = None;
     let mut diff_request: Option<String> = None;
     let mut untracked_diff: Option<String> = None;
+    let mut copy_hash: Option<String> = None;
+    let mut compare: Option<(String, String, Option<String>)> = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -2964,14 +3251,20 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.separator();
         ui.label(RichText::new("Recent commits").strong().size(11.0));
         for commit in &studio.git_commits {
-            ui.label(
-                RichText::new(format!(
-                    "{} {} - {}",
-                    commit.short, commit.author, commit.message
-                ))
-                .size(10.5)
-                .color(TEXT),
-            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(commit_row_text(
+                        &commit.short,
+                        &commit.author,
+                        &commit.message,
+                    ))
+                    .size(10.5)
+                    .color(TEXT),
+                );
+                if ui.small_button("Copy hash").clicked() {
+                    copy_hash = Some(commit.hash.clone());
+                }
+            });
         }
     }
     // Commit history with files and refs, from one decorated log.
@@ -2984,6 +3277,9 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.ctx().data(|data| data.get_temp(filter_id)).unwrap_or_default();
     let mut selected: Option<String> =
         ui.ctx().data(|data| data.get_temp(selected_id)).unwrap_or(None);
+    let base_id = ui.make_persistent_id("git-history-base");
+    let mut compare_base: Option<String> =
+        ui.ctx().data(|data| data.get_temp(base_id)).unwrap_or(None);
     ui.separator();
     ui.horizontal(|ui| {
         ui.label(RichText::new("History").strong().size(11.0));
@@ -3026,15 +3322,53 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     entry.commit.short, entry.commit.author, entry.commit.message
                 );
                 let is_selected = selected.as_deref() == Some(entry.commit.hash.as_str());
-                if ui.selectable_label(is_selected, label).clicked() {
-                    selected = Some(entry.commit.hash.clone());
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(is_selected, label).clicked() {
+                        selected = Some(entry.commit.hash.clone());
+                    }
+                    if ui.small_button("Base").clicked() {
+                        compare_base = Some(entry.commit.hash.clone());
+                    }
+                });
+            }
+        });
+    if let Some(base) = compare_base.clone() {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Base {}", &base[..base.len().min(7)]))
+                    .size(9.5)
+                    .color(MUTED),
+            );
+            if ui.small_button("Clear").clicked() {
+                compare_base = None;
+            }
+            if let Some(target) = &selected {
+                if base != *target
+                    && ui
+                        .button("Compare")
+                        .on_hover_text("Diff base..selected (path filter applies)")
+                        .clicked()
+                {
+                    compare = Some((base.clone(), target.clone(), filter.path.clone()));
                 }
             }
         });
+    }
     if let Some(entry) = selected
         .as_ref()
         .and_then(|hash| entries.iter().find(|entry| &entry.commit.hash == hash))
     {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(&entry.commit.hash)
+                    .monospace()
+                    .size(9.5)
+                    .color(MUTED),
+            );
+            if ui.small_button("Copy hash").clicked() {
+                copy_hash = Some(entry.commit.hash.clone());
+            }
+        });
         ui.label(
             RichText::new(format!(
                 "refs: {}",
@@ -3068,6 +3402,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         data.insert_temp(entries_id, entries);
         data.insert_temp(filter_id, filter);
         data.insert_temp(selected_id, selected);
+        data.insert_temp(base_id, compare_base);
     });
     if let Some(path) = untracked_diff {
         let full = project
@@ -3096,6 +3431,20 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         if let Err(message) = studio.open_git_diff(&path) {
             studio.banner = Some(Banner::Error(message));
         }
+    }
+    if let Some((base, target, path)) = compare {
+        match studio.project.as_deref() {
+            Some(project) => match compare_revisions(project, &base, &target, path.as_deref()) {
+                Ok(view) => studio.diff_view = Some(view),
+                Err(message) => studio.banner = Some(Banner::Error(message)),
+            },
+            None => {
+                studio.banner = Some(Banner::Error("Open a project first.".to_string()))
+            }
+        }
+    }
+    if let Some(hash) = copy_hash {
+        ui.ctx().copy_text(hash);
     }
 }
 
@@ -3205,6 +3554,129 @@ fn untracked_diff_lines(text: &str) -> Vec<crate::diff::DiffLine> {
             right_line: Some(index + 1),
         })
         .collect()
+}
+
+/// One commit row: `short author - message`.
+fn commit_row_text(short: &str, author: &str, message: &str) -> String {
+    format!("{short} {author} - {message}")
+}
+
+/// Run a hidden `git diff base target` and open it as a diff view.
+fn compare_revisions(
+    project: &std::path::Path,
+    base: &str,
+    target: &str,
+    path: Option<&str>,
+) -> Result<crate::studio::DiffView, String> {
+    let mut command = std::process::Command::new("git");
+    command
+        .arg("diff")
+        .arg("--no-color")
+        .arg(base)
+        .arg(target);
+    if let Some(path) = path.filter(|path| !path.trim().is_empty()) {
+        command.arg("--").arg(path);
+    }
+    command.current_dir(project);
+    crate::processext::hide_window(&mut command);
+    let output = command
+        .output()
+        .map_err(|error| format!("Could not run git: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git diff failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let lines = diff_lines_from_patch(&String::from_utf8_lossy(&output.stdout));
+    if lines.is_empty() {
+        return Err("No changes between those revisions.".to_string());
+    }
+    Ok(crate::studio::DiffView {
+        title: format!("{}..{}", &base[..base.len().min(7)], &target[..target.len().min(7)]),
+        lines,
+    })
+}
+
+/// Flatten a unified patch into diff-viewer lines.
+fn diff_lines_from_patch(text: &str) -> Vec<crate::diff::DiffLine> {
+    let mut lines = Vec::new();
+    for file in crate::patchparser::parse(text) {
+        for hunk in &file.hunks {
+            for line in &hunk.lines {
+                let (kind, text) = match line {
+                    crate::patchparser::PatchLine::Context(text) => {
+                        (crate::diff::DiffKind::Equal, text)
+                    }
+                    crate::patchparser::PatchLine::Add(text) => {
+                        (crate::diff::DiffKind::Insert, text)
+                    }
+                    crate::patchparser::PatchLine::Remove(text) => {
+                        (crate::diff::DiffKind::Delete, text)
+                    }
+                };
+                lines.push(crate::diff::DiffLine {
+                    kind,
+                    text: text.clone(),
+                    left_line: None,
+                    right_line: None,
+                });
+            }
+        }
+    }
+    lines
+}
+
+/// Render spaces and tabs visibly for the diff viewer.
+fn visible_whitespace(text: &str) -> String {
+    text.chars()
+        .map(|ch| match ch {
+            ' ' => '·',
+            '\t' => '→',
+            other => other,
+        })
+        .collect()
+}
+
+/// Drop delete/insert runs whose non-whitespace content is unchanged.
+fn ignore_whitespace_changes(
+    lines: &[crate::diff::DiffLine],
+) -> Vec<crate::diff::DiffLine> {
+    use crate::diff::DiffKind;
+
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        if lines[index].kind == DiffKind::Equal {
+            out.push(lines[index].clone());
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < lines.len() && lines[index].kind == DiffKind::Delete {
+            index += 1;
+        }
+        let removed = &lines[start..index];
+        let insert_start = index;
+        while index < lines.len() && lines[index].kind == DiffKind::Insert {
+            index += 1;
+        }
+        let added = &lines[insert_start..index];
+        if removed.is_empty() || added.is_empty() {
+            // Not a replacement pair: keep it as it is.
+            out.extend_from_slice(&lines[start..index]);
+            continue;
+        }
+        let squeeze = |line: &crate::diff::DiffLine| {
+            line.text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let before: Vec<String> = removed.iter().map(squeeze).collect();
+        let after: Vec<String> = added.iter().map(squeeze).collect();
+        if before != after {
+            out.extend_from_slice(&lines[start..index]);
+        }
+    }
+    out
 }
 
 /// Running Devices: the selected device plus Android navigation controls.
@@ -4716,6 +5188,14 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                 .collect()
         })
         .unwrap_or_default();
+    // Runnable test/main markers for the gutter run action, enabled only for
+    // test sources.
+    let gutter_markers: Vec<(usize, &'static str)> = studio
+        .doc()
+        .map(|doc| gutter_run_rows(&doc.text))
+        .unwrap_or_default();
+    let run_path = active_path.display().to_string();
+    let doc_is_test = crate::testpair::is_test(&run_path);
 
     egui::ScrollArea::both()
         .auto_shrink([false, false])
@@ -4841,6 +5321,35 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                         .size(editor_font)
                                         .color(color),
                                 );
+                                if let Some((_, icon_text)) =
+                                    gutter_markers.iter().find(|(marker_line, _)| *marker_line == line)
+                                {
+                                    let icon = RichText::new(*icon_text)
+                                        .monospace()
+                                        .size(9.0)
+                                        .color(if doc_is_test { RUN_GREEN } else { MUTED });
+                                    let response = ui.add(
+                                        egui::Label::new(icon).sense(if doc_is_test {
+                                            egui::Sense::click()
+                                        } else {
+                                            egui::Sense::hover()
+                                        }),
+                                    );
+                                    if doc_is_test
+                                        && response.on_hover_text("Run this test").clicked()
+                                    {
+                                        match studio.run_test_file(&run_path) {
+                                            Ok(()) => {
+                                                studio.banner = Some(Banner::Info(format!(
+                                                    "Launched tests for {run_path}"
+                                                )))
+                                            }
+                                            Err(message) => {
+                                                studio.banner = Some(Banner::Error(message))
+                                            }
+                                        }
+                                    }
+                                }
                             });
                         }
                     },
@@ -5104,16 +5613,28 @@ fn references_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let references = studio.references.clone();
     let mut choice = None;
     let mut close = false;
-    egui::Window::new("Usages")
+    let semantic = studio.lsp.is_some();
+    egui::Window::new(if semantic {
+        "Usages"
+    } else {
+        "Usages (local text search)"
+    })
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.label(
-                RichText::new(format!("{} usages", references.len()))
-                    .size(11.0)
-                    .color(MUTED),
+                RichText::new(if semantic {
+                    format!("{} usages", references.len())
+                } else {
+                    format!(
+                        "{} matches: no language server, scope-filtered text search",
+                        references.len()
+                    )
+                })
+                .size(11.0)
+                .color(MUTED),
             );
             egui::ScrollArea::vertical()
                 .max_height(320.0)
@@ -6008,7 +6529,7 @@ fn launcher_icon_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 /// One label + text field row shared by the resource dialogs.
-fn field_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
+pub(crate) fn field_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).size(11.0).color(MUTED));
         ui.add(
@@ -6075,7 +6596,7 @@ fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 /// Text and colour for a banner message, for dialogs that repeat the outcome.
-fn banner_line(banner: &Banner) -> Option<(String, Color32)> {
+pub(crate) fn banner_line(banner: &Banner) -> Option<(String, Color32)> {
     match banner {
         Banner::Info(message) => Some((message.clone(), RUN_GREEN)),
         Banner::Error(message) => Some((message.clone(), ERROR)),
@@ -6083,7 +6604,7 @@ fn banner_line(banner: &Banner) -> Option<(String, Color32)> {
 }
 
 /// A completed AVD wipe as one line.
-fn wipe_outcome_text(outcome: &crate::avdwipe::WipeOutcome) -> String {
+pub(crate) fn wipe_outcome_text(outcome: &crate::avdwipe::WipeOutcome) -> String {
     format!(
         "{} file(s) removed, {}",
         outcome.removed,
@@ -6096,7 +6617,7 @@ fn wipe_outcome_text(outcome: &crate::avdwipe::WipeOutcome) -> String {
 }
 
 /// (start, retry save, play) enabled for a recording phase.
-fn recording_actions(phase: crate::sessionrecord::Phase) -> (bool, bool, bool) {
+pub(crate) fn recording_actions(phase: crate::sessionrecord::Phase) -> (bool, bool, bool) {
     use crate::sessionrecord::Phase;
     match phase {
         Phase::Pulled => (false, true, false),
@@ -6106,7 +6627,7 @@ fn recording_actions(phase: crate::sessionrecord::Phase) -> (bool, bool, bool) {
 }
 
 /// Outcome line of the last battery simulation: error first, then restore.
-fn battery_outcome_text(
+pub(crate) fn battery_outcome_text(
     captured: Option<&crate::batterycontrol::Snapshot>,
     error: Option<&str>,
 ) -> Option<(String, bool)> {
@@ -6128,17 +6649,17 @@ fn avd_image_match_text(images: &[crate::avd::SystemImage], api: &str, abi: &str
 }
 
 /// One multi-device install result as a row.
-fn multi_outcome_text(outcome: &crate::multidevice::Outcome) -> String {
+pub(crate) fn multi_outcome_text(outcome: &crate::multidevice::Outcome) -> String {
     format!("{}  {}  {}", outcome.serial, outcome.status, outcome.detail)
 }
 
 /// Resolved launch component and the command behind it.
-fn launch_plan_text(plan: Option<&crate::launchactivity::LaunchPlan>) -> Option<String> {
+pub(crate) fn launch_plan_text(plan: Option<&crate::launchactivity::LaunchPlan>) -> Option<String> {
     plan.map(|plan| format!("{}  [{}]", plan.component, plan.command()))
 }
 
 /// Delivery line plus whether the resumed activity was the expected handler.
-fn deep_link_result_text(
+pub(crate) fn deep_link_result_text(
     delivery: Option<&crate::deeplink::Delivery>,
     check: Option<&crate::deeplink::DeliveryCheck>,
 ) -> Option<(String, bool)> {
@@ -6156,12 +6677,22 @@ fn deep_link_result_text(
 }
 
 /// One install-only result as a line.
-fn deploy_only_text(result: &crate::deployonly::Deployed) -> String {
+pub(crate) fn deploy_only_text(result: &crate::deployonly::Deployed) -> String {
     format!("Installed {} ({})", result.package, result.artifact)
 }
 
+/// Panel layout after a distraction-free toggle: saved when leaving, empty
+/// while entering.
+fn distraction_layout(active: bool, saved: (bool, bool, bool)) -> (bool, bool, bool) {
+    if active {
+        saved
+    } else {
+        (false, false, false)
+    }
+}
+
 /// Whether snapshot actions have an emulator target.
-fn snapshot_target_ready(
+pub(crate) fn snapshot_target_ready(
     serial: Option<&str>,
     device_infos: &[crate::devices::DeviceInfo],
 ) -> bool {
@@ -6175,7 +6706,7 @@ fn snapshot_target_ready(
 }
 
 /// Result line colour: green for OK, red for a KO reason.
-fn snapshot_result_color(success: bool) -> Color32 {
+pub(crate) fn snapshot_result_color(success: bool) -> Color32 {
     if success {
         RUN_GREEN
     } else {
@@ -6184,1006 +6715,13 @@ fn snapshot_result_color(success: bool) -> Color32 {
 }
 
 /// Session line for the remote device section.
-fn remote_session_text(signed_in: bool, devices: usize) -> String {
+pub(crate) fn remote_session_text(signed_in: bool, devices: usize) -> String {
     let state = if signed_in {
         "Signed in"
     } else {
         "Not signed in"
     };
     format!("{state} · {devices} device(s) reserved")
-}
-
-/// Device Tools: remote devices, snapshots, location routes, foldable
-/// postures and system-image filtering in one window.
-fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
-    if !studio.device_tools_open {
-        return;
-    }
-    let mut close = false;
-    let mut reserve = false;
-    let mut release: Option<usize> = None;
-    let mut sign_in = false;
-    let mut sign_out = false;
-    let mut snapshot_save = false;
-    let mut snapshot_restore = false;
-    let mut wipe = false;
-    let mut record = false;
-    let mut retry_save = false;
-    let mut play = false;
-    let mut apply_battery = false;
-    let mut deploy_multi = false;
-    let mut launch = false;
-    let mut deliver = false;
-    let mut install_only = false;
-    let mut rename_avd = false;
-    let mut install_splits: Option<Vec<String>> = None;
-    let mut load_snapshots = false;
-    let mut load_route = false;
-    let mut next_posture = false;
-    let mut load_images = false;
-    let mut rotate = false;
-    let mut copy: Option<String> = None;
-    egui::Window::new("Device Tools")
-        .collapsible(false)
-        .resizable(true)
-        .default_width(720.0)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ui.ctx(), |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("device-tools")
-                .max_height(520.0)
-                .show(ui, |ui| {
-                    egui::CollapsingHeader::new(
-                        RichText::new("Remote devices").strong().size(11.0),
-                    )
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        field_row(ui, "Provider", &mut studio.remote_provider, "firebase");
-                        field_row(ui, "Model", &mut studio.remote_model, "Pixel 7");
-                        field_row(ui, "Ticket", &mut studio.remote_ticket, "account ticket");
-                        ui.horizontal(|ui| {
-                            let signed_in = studio.remote_session.signed_in();
-                            ui.label(
-                                RichText::new(remote_session_text(
-                                    signed_in,
-                                    studio.remote_devices.len(),
-                                ))
-                                .size(10.5)
-                                .color(if signed_in { RUN_GREEN } else { MUTED }),
-                            );
-                            if ui.button("Sign in").clicked() {
-                                sign_in = true;
-                            }
-                            if ui.button("Sign out").clicked() {
-                                sign_out = true;
-                            }
-                        });
-                        if ui
-                            .add_enabled(
-                                !studio.remote_ticket.trim().is_empty(),
-                                egui::Button::new("Reserve"),
-                            )
-                            .on_hover_text("Reserve a device; a ticket signs in first")
-                            .clicked()
-                        {
-                            reserve = true;
-                        }
-                        for (index, device) in studio.remote_devices.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(crate::remotedevice::display(device))
-                                        .monospace()
-                                        .size(10.5),
-                                );
-                                if ui.small_button("Release").clicked() {
-                                    release = Some(index);
-                                }
-                            });
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Snapshots").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        field_row(ui, "AVD", &mut studio.snapshot_avd, "Pixel_10a");
-                        field_row(ui, "Snapshot", &mut studio.snapshot_name, "quickboot");
-                        let target_ready = snapshot_target_ready(
-                            studio.selected_device.as_deref(),
-                            &studio.device_infos,
-                        );
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(target_ready, egui::Button::new("Save snapshot"))
-                                .clicked()
-                            {
-                                snapshot_save = true;
-                            }
-                            if ui
-                                .add_enabled(target_ready, egui::Button::new("Restore snapshot"))
-                                .clicked()
-                            {
-                                snapshot_restore = true;
-                            }
-                        });
-                        if !target_ready {
-                            ui.label(
-                                RichText::new("Select an emulator to save or restore snapshots.")
-                                    .size(9.5)
-                                    .color(MUTED),
-                            );
-                        }
-                        if let Some(result) = &studio.snapshot_result {
-                            ui.label(
-                                RichText::new(&result.message)
-                                    .size(10.5)
-                                    .color(snapshot_result_color(result.success)),
-                            );
-                        }
-                        let caption = ui.label(
-                            RichText::new("Paste `adb -s <serial> emu avd snapshot list` output:")
-                                .size(10.0)
-                                .color(MUTED),
-                        );
-                        ui.add(
-                            egui::TextEdit::multiline(&mut studio.snapshot_output)
-                                .desired_rows(4)
-                                .code_editor()
-                                .desired_width(f32::INFINITY),
-                        )
-                        .labelled_by(caption.id);
-                        if ui.button("Parse").clicked() {
-                            load_snapshots = true;
-                        }
-                        for snapshot in &studio.snapshots {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(crate::emulatorsnapshot::display(snapshot))
-                                        .monospace()
-                                        .size(10.5),
-                                );
-                                if ui.small_button("Save cmd").clicked() {
-                                    copy = Some(crate::emulatorsnapshot::save_command(
-                                        "emulator-5554",
-                                        &snapshot.name,
-                                    ));
-                                }
-                                if ui.small_button("Restore cmd").clicked() {
-                                    copy = Some(crate::emulatorsnapshot::restore_command(
-                                        "emulator-5554",
-                                        &snapshot.name,
-                                    ));
-                                }
-                            });
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Location route").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        let caption = ui.label(
-                            RichText::new("Paste a GPX or KML track:")
-                                .size(10.0)
-                                .color(MUTED),
-                        );
-                        ui.add(
-                            egui::TextEdit::multiline(&mut studio.location_route_text)
-                                .desired_rows(5)
-                                .code_editor()
-                                .desired_width(f32::INFINITY),
-                        )
-                        .labelled_by(caption.id);
-                        if ui.button("Replay plan").clicked() {
-                            load_route = true;
-                        }
-                        if !studio.location_route_points.is_empty() {
-                            let distance = crate::locationroute::total_distance(
-                                &studio.location_route_points,
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} points, {distance:.0} m",
-                                    studio.location_route_points.len()
-                                ))
-                                .size(10.5)
-                                .color(MUTED),
-                            );
-                            let commands = crate::locationroute::replay_commands(
-                                "emulator-5554",
-                                &studio.location_route_points,
-                                500,
-                            );
-                            if ui.small_button("Copy commands").clicked() {
-                                copy = Some(commands.join("\n"));
-                            }
-                            for command in commands.iter().take(6) {
-                                ui.label(
-                                    RichText::new(command).monospace().size(10.0),
-                                );
-                            }
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Foldable posture").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&studio.posture_name).size(11.0));
-                            if ui.button("Next posture").clicked() {
-                                next_posture = true;
-                            }
-                        });
-                        if let Some(posture) =
-                            crate::foldableposture::by_name(&studio.posture_name)
-                        {
-                            ui.label(
-                                RichText::new(crate::foldableposture::config_description(
-                                    &posture,
-                                ))
-                                .size(10.5)
-                                .color(MUTED),
-                            );
-                            let command = crate::foldableposture::apply_command(
-                                "emulator-5554",
-                                &posture,
-                            );
-                            ui.label(RichText::new(&command).monospace().size(10.0));
-                            if ui.small_button("Copy command").clicked() {
-                                copy = Some(command);
-                            }
-                        }
-                        // The guest's confirmation (or the reason it refused)
-                        // is the banner set by next_posture().
-                        if let Some((message, color)) =
-                            studio.banner.as_ref().and_then(banner_line)
-                        {
-                            ui.label(RichText::new(message).size(10.0).color(color));
-                        }
-                        ui.label(
-                            RichText::new(format!("profile: {}", studio.snapshot_avd))
-                                .size(9.5)
-                                .color(MUTED),
-                        );
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Launch activity").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        field_row(
-                            ui,
-                            "Activity",
-                            &mut studio.launch_activity_name,
-                            ".MainActivity",
-                        );
-                        let package = studio
-                            .active_variant()
-                            .map(|variant| variant.application_id.clone())
-                            .unwrap_or_default();
-                        match crate::launchactivity::validate_activity(
-                            &studio.launch_activity_name,
-                        ) {
-                            Ok(()) if !package.is_empty() => {
-                                let component = crate::launchactivity::component(
-                                    &package,
-                                    &studio.launch_activity_name,
-                                );
-                                let serial = studio
-                                    .selected_device
-                                    .clone()
-                                    .unwrap_or_else(|| "emulator-5554".to_string());
-                                let command =
-                                    crate::launchactivity::am_start(&serial, &component, &[]);
-                                ui.label(RichText::new(&command).monospace().size(10.0));
-                                if ui.small_button("Copy am start").clicked() {
-                                    copy = Some(command);
-                                }
-                            }
-                            Ok(()) => {
-                                ui.label(
-                                    RichText::new("Sync the project to know the package.")
-                                        .size(10.0)
-                                        .color(MUTED),
-                                );
-                            }
-                            Err(message) => {
-                                ui.label(RichText::new(message).size(10.0).color(ERROR));
-                            }
-                        }
-                        if ui
-                            .add_enabled(
-                                studio.selected_device.is_some(),
-                                egui::Button::new("Launch"),
-                            )
-                            .on_hover_text("Resolve the activity in the manifest and start it")
-                            .clicked()
-                        {
-                            launch = true;
-                        }
-                        if let Some(text) = launch_plan_text(studio.launch_plan.as_ref()) {
-                            ui.label(RichText::new(text).size(10.0).color(RUN_GREEN));
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Deep link").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        field_row(ui, "URI", &mut studio.deep_link_uri, "myapp://host/path");
-                        let uri = studio.deep_link_uri.clone();
-                        match crate::deeplink::validate(&uri) {
-                            Ok(()) => {
-                                let serial = studio
-                                    .selected_device
-                                    .clone()
-                                    .unwrap_or_else(|| "emulator-5554".to_string());
-                                let command = crate::deeplink::am_command(&serial, &uri, None);
-                                ui.label(RichText::new(&command).monospace().size(10.0));
-                                if ui.small_button("Copy am start").clicked() {
-                                    copy = Some(command);
-                                }
-                            }
-                            Err(message) => {
-                                ui.label(RichText::new(message).size(10.0).color(MUTED));
-                            }
-                        }
-                        if ui
-                            .add_enabled(
-                                studio.selected_device.is_some(),
-                                egui::Button::new("Deliver"),
-                            )
-                            .on_hover_text("Send the link and check which activity resumed")
-                            .clicked()
-                        {
-                            deliver = true;
-                        }
-                        if let Some((message, handled)) = deep_link_result_text(
-                            studio.deep_link_delivery.as_ref(),
-                            studio.deep_link_check.as_ref(),
-                        ) {
-                            ui.label(
-                                RichText::new(message)
-                                    .size(10.0)
-                                    .color(if handled { RUN_GREEN } else { ERROR }),
-                            );
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Deploy only").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        let package = studio
-                            .active_variant()
-                            .map(|variant| variant.application_id.clone())
-                            .unwrap_or_default();
-                        if package.is_empty() {
-                            ui.label(
-                                RichText::new("Sync the project to know the package.")
-                                    .size(10.0)
-                                    .color(MUTED),
-                            );
-                        } else {
-                            let serial = studio
-                                .selected_device
-                                .clone()
-                                .unwrap_or_else(|| "emulator-5554".to_string());
-                            let variant = studio
-                                .active_variant()
-                                .map(|variant| variant.name.clone())
-                                .unwrap_or_default();
-                            let apk = format!(
-                                "<module>/build/outputs/apk/{variant}/<module>-{variant}.apk"
-                            );
-                            let plan = crate::deployonly::plan(&serial, &apk, &package);
-                            for step in &plan {
-                                ui.label(RichText::new(step).monospace().size(10.0));
-                            }
-                            ui.label(
-                                RichText::new(crate::deployonly::summary(&plan))
-                                    .size(10.0)
-                                    .color(MUTED),
-                            );
-                            if ui.small_button("Copy plan").clicked() {
-                                copy = Some(plan.join("\n"));
-                            }
-                            if ui
-                                .add_enabled(
-                                    studio.selected_device.is_some(),
-                                    egui::Button::new("Install"),
-                                )
-                                .on_hover_text("Install the APK and leave the app stopped")
-                                .clicked()
-                            {
-                                install_only = true;
-                            }
-                            if let Some(result) = &studio.deploy_only_result {
-                                ui.label(
-                                    RichText::new(deploy_only_text(result))
-                                        .size(10.0)
-                                        .color(RUN_GREEN),
-                                );
-                            }
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Split install").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        field_row(ui, "ABI", &mut studio.split_abi, "arm64-v8a");
-                        field_row(ui, "Density", &mut studio.split_density, "xxhdpi");
-                        field_row(ui, "Language", &mut studio.split_language, "en");
-                        ui.label(
-                            RichText::new("Paste output-metadata.json:")
-                                .size(10.0)
-                                .color(MUTED),
-                        );
-                        ui.add(
-                            egui::TextEdit::multiline(&mut studio.split_metadata)
-                                .desired_rows(3)
-                                .code_editor()
-                                .desired_width(f32::INFINITY),
-                        );
-                        let splits = crate::splitinstall::parse_metadata(&studio.split_metadata);
-                        if !splits.is_empty() {
-                            let selected = crate::splitinstall::select(
-                                &splits,
-                                &studio.split_abi,
-                                &studio.split_density,
-                                &studio.split_language,
-                            );
-                            let apks: Vec<String> =
-                                selected.iter().map(|split| split.path.clone()).collect();
-                            let serial = studio
-                                .selected_device
-                                .clone()
-                                .unwrap_or_else(|| "emulator-5554".to_string());
-                            let command = format!(
-                                "adb {}",
-                                crate::splitinstall::install_args(&serial, &apks).join(" ")
-                            );
-                            ui.label(RichText::new(&command).monospace().size(10.0));
-                            ui.label(
-                                RichText::new(crate::splitinstall::summary(&selected))
-                                    .size(10.0)
-                                    .color(MUTED),
-                            );
-                            if ui.small_button("Copy install-multiple").clicked() {
-                                copy = Some(command);
-                            }
-                            if ui
-                                .add_enabled(
-                                    !apks.is_empty() && studio.selected_device.is_some(),
-                                    egui::Button::new(split_install_text(apks.len())),
-                                )
-                                .on_hover_text("Install the selected splits as one operation")
-                                .clicked()
-                            {
-                                install_splits = Some(apks.clone());
-                            }
-                            if let Some((message, color)) =
-                                studio.banner.as_ref().and_then(banner_line)
-                            {
-                                ui.label(RichText::new(message).size(9.5).color(color));
-                            }
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Multiple devices").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        let serials: Vec<String> = studio
-                            .devices
-                            .iter()
-                            .map(|device| device.serial.clone())
-                            .collect();
-                        if serials.is_empty() {
-                            ui.label(
-                                RichText::new("No connected devices.")
-                                    .size(10.0)
-                                    .color(MUTED),
-                            );
-                        } else {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} device(s), same APK for each:",
-                                    serials.len()
-                                ))
-                                .size(10.5)
-                                .color(MUTED),
-                            );
-                            for command in
-                                crate::multidevice::install_commands(&serials, "<apk>")
-                            {
-                                ui.label(RichText::new(command).monospace().size(10.0));
-                            }
-                            if ui.button("Deploy").clicked() {
-                                deploy_multi = true;
-                            }
-                            for outcome in &studio.multi_device_outcomes {
-                                ui.label(
-                                    RichText::new(multi_outcome_text(outcome))
-                                        .monospace()
-                                        .size(10.0)
-                                        .color(if outcome.status == "failed" {
-                                            ERROR
-                                        } else {
-                                            MUTED
-                                        }),
-                                );
-                            }
-                            if !studio.multi_device_outcomes.is_empty() {
-                                ui.label(
-                                    RichText::new(crate::multidevice::summary(
-                                        &studio.multi_device_outcomes,
-                                    ))
-                                    .size(10.0)
-                                    .color(MUTED),
-                                );
-                            }
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Before-launch tasks").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        let tasks = crate::prelaunch::default_tasks();
-                        ui.label(
-                            RichText::new(crate::prelaunch::summary(&tasks)).size(10.5),
-                        );
-                        for task in &tasks {
-                            ui.label(RichText::new(&task.name).monospace().size(10.0));
-                        }
-                        ui.label(
-                            RichText::new("A failed task blocks deployment.")
-                                .size(9.5)
-                                .color(MUTED),
-                        );
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Screen rotation").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&studio.rotation_name).size(11.0));
-                            if ui
-                                .button("Apply rotation")
-                                .on_hover_text("Rotate the guest and verify it accepted")
-                                .clicked()
-                            {
-                                rotate = true;
-                            }
-                        });
-                        let (rotation_text, rotation_ok) = rotation_line(
-                            &studio.rotation_name,
-                            studio.rotation_error.as_deref(),
-                        );
-                        ui.label(
-                            RichText::new(rotation_text)
-                                .size(9.5)
-                                .color(if rotation_ok { MUTED } else { ERROR }),
-                        );
-                        let rotation = match studio.rotation_name.as_str() {
-                            "Portrait" => crate::devicerotate::Rotation::Portrait,
-                            "Landscape" => crate::devicerotate::Rotation::Landscape,
-                            "ReversePortrait" => crate::devicerotate::Rotation::ReversePortrait,
-                            _ => crate::devicerotate::Rotation::ReverseLandscape,
-                        };
-                        let serial = studio
-                            .selected_device
-                            .clone()
-                            .unwrap_or_else(|| "emulator-5554".to_string());
-                        let command = crate::devicerotate::command(&serial, rotation);
-                        ui.label(RichText::new(&command).monospace().size(10.0));
-                        if ui.small_button("Copy rotate").clicked() {
-                            copy = Some(command);
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Battery").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Slider::new(&mut studio.battery_level, 0..=100).text("level"),
-                        );
-                        ui.label(
-                            RichText::new(crate::batterycontrol::level_bar(
-                                studio.battery_level,
-                                12,
-                            ))
-                            .monospace()
-                            .size(10.5),
-                        );
-                        if crate::batterycontrol::is_low(studio.battery_level) {
-                            ui.label(RichText::new("Low battery").size(10.0).color(ERROR));
-                        }
-                        let serial = studio
-                            .selected_device
-                            .clone()
-                            .unwrap_or_else(|| "emulator-5554".to_string());
-                        let plan =
-                            crate::batterycontrol::low_battery_plan(&serial, studio.battery_level);
-                        for command in &plan {
-                            ui.label(RichText::new(command).monospace().size(10.0));
-                        }
-                        if ui.small_button("Copy plan").clicked() {
-                            copy = Some(plan.join("\n"));
-                        }
-                        if ui
-                            .add_enabled(
-                                studio.selected_device.is_some(),
-                                egui::Button::new("Apply"),
-                            )
-                            .on_hover_text("Apply the level, verify it, then restore the device")
-                            .clicked()
-                        {
-                            apply_battery = true;
-                        }
-                        if let Some((message, ok)) = battery_outcome_text(
-                            studio.battery_captured.as_ref(),
-                            studio.battery_error.as_deref(),
-                        ) {
-                            ui.label(
-                                RichText::new(message)
-                                    .size(10.0)
-                                    .color(if ok { RUN_GREEN } else { ERROR }),
-                            );
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Session recording").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        field_row(ui, "Bitrate", &mut studio.record_bitrate, "4M");
-                        ui.add(
-                            egui::Slider::new(&mut studio.record_time_limit, 0..=180)
-                                .text("time limit s"),
-                        );
-                        let serial = studio
-                            .selected_device
-                            .clone()
-                            .unwrap_or_else(|| "emulator-5554".to_string());
-                        let remote = crate::sessionrecord::default_remote();
-                        let bitrate = if studio.record_bitrate.trim().is_empty() {
-                            None
-                        } else {
-                            Some(studio.record_bitrate.trim())
-                        };
-                        let time_limit = if studio.record_time_limit == 0 {
-                            None
-                        } else {
-                            Some(studio.record_time_limit)
-                        };
-                        let args =
-                            crate::sessionrecord::start_args(&serial, remote, bitrate, time_limit);
-                        let start = format!("adb {}", args.join(" "));
-                        ui.label(RichText::new(&start).monospace().size(10.0));
-                        if ui.small_button("Copy start").clicked() {
-                            copy = Some(start);
-                        }
-                        let stop = crate::sessionrecord::stop_command(&serial);
-                        ui.label(RichText::new(&stop).monospace().size(10.0));
-                        if ui.small_button("Copy stop").clicked() {
-                            copy = Some(stop);
-                        }
-                        let (can_start, can_retry, can_play) =
-                            recording_actions(studio.record_phase);
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(
-                                    can_start && studio.selected_device.is_some(),
-                                    egui::Button::new("Start"),
-                                )
-                                .clicked()
-                            {
-                                record = true;
-                            }
-                            if ui
-                                .add_enabled(can_retry, egui::Button::new("Retry save"))
-                                .clicked()
-                            {
-                                retry_save = true;
-                            }
-                            if ui
-                                .add_enabled(can_play, egui::Button::new("Play"))
-                                .clicked()
-                            {
-                                play = true;
-                            }
-                        });
-                        ui.label(
-                            RichText::new(format!(
-                                "phase: {}",
-                                studio.record_phase.label()
-                            ))
-                            .size(10.0)
-                            .color(MUTED),
-                        );
-                        if let Some(path) = &studio.record_saved_path {
-                            ui.label(RichText::new(path).monospace().size(9.5).color(MUTED));
-                        }
-                        if let Some(error) = &studio.record_error {
-                            ui.label(RichText::new(error).size(10.0).color(ERROR));
-                        }
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("AVD maintenance").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        field_row(ui, "AVD", &mut studio.avd_name, "Pixel_10a");
-                        field_row(ui, "New name", &mut studio.avd_new_name, "Pixel_10a_copy");
-                        let home = "%USERPROFILE%\\.android\\avd";
-                        match crate::avdrename::rename_plan(
-                            home,
-                            &studio.avd_name,
-                            &studio.avd_new_name,
-                        ) {
-                            Ok(moves) => {
-                                for (from, to) in &moves {
-                                    ui.label(
-                                        RichText::new(format!("{from} -> {to}"))
-                                            .monospace()
-                                            .size(10.0),
-                                    );
-                                }
-                                if ui.small_button("Copy rename plan").clicked() {
-                                    copy = Some(
-                                        moves
-                                            .iter()
-                                            .map(|(from, to)| {
-                                                format!(
-                                                    "Move-Item -LiteralPath '{from}' -Destination '{to}'"
-                                                )
-                                            })
-                                            .collect::<Vec<_>>()
-                                            .join("\n"),
-                                    );
-                                }
-                            }
-                            Err(message) => {
-                                ui.label(RichText::new(message).size(10.0).color(ERROR));
-                            }
-                        }
-                        if ui.small_button("Wipe plan").clicked() {
-                            copy = Some(format!(
-                                "{}\n{}",
-                                crate::avdwipe::confirm_prompt(&studio.avd_name),
-                                crate::avdwipe::emulator_args(&studio.avd_name).join(" ")
-                            ));
-                        }
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(
-                                    !studio.avd_name.trim().is_empty()
-                                        && !studio.avd_new_name.trim().is_empty(),
-                                    egui::Button::new("Rename"),
-                                )
-                                .on_hover_text("Persist the new AVD name and keep its data")
-                                .clicked()
-                            {
-                                rename_avd = true;
-                            }
-                            if let Some((message, color)) =
-                                studio.banner.as_ref().and_then(banner_line)
-                            {
-                                ui.label(RichText::new(message).size(9.5).color(color));
-                            }
-                        });
-                        ui.label(
-                            RichText::new(avd_list_text(&studio.avd_names))
-                                .size(9.5)
-                                .color(MUTED),
-                        );
-                        ui.separator();
-                        field_row(ui, "Wipe AVD", &mut studio.avd_wipe_name, "Pixel_10a");
-                        ui.label(
-                            RichText::new(format!("Type {} to confirm:", studio.avd_wipe_name))
-                                .size(9.5)
-                                .color(MUTED),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut studio.avd_wipe_typed)
-                                .hint_text(&studio.avd_wipe_name)
-                                .desired_width(220.0),
-                        );
-                        let can_wipe = crate::avdwipe::confirm(
-                            studio.avd_wipe_name.trim(),
-                            &studio.avd_wipe_typed,
-                        )
-                        .is_ok();
-                        if ui
-                            .add_enabled(can_wipe, egui::Button::new("Wipe"))
-                            .on_hover_text("Delete this AVD's writable data (irreversible)")
-                            .clicked()
-                        {
-                            wipe = true;
-                        }
-                        if let Some(outcome) = &studio.avd_wipe_outcome {
-                            ui.label(
-                                RichText::new(wipe_outcome_text(outcome))
-                                    .size(10.0)
-                                    .color(if outcome.verified { RUN_GREEN } else { WARNING }),
-                            );
-                        }
-                        ui.label(
-                            RichText::new(crate::avdrename::retain_data_note())
-                                .size(9.5)
-                                .color(MUTED),
-                        );
-                    });
-                    egui::CollapsingHeader::new(
-                        RichText::new("System images").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new("Paste `sdkmanager --list` output:")
-                                .size(10.0)
-                                .color(MUTED),
-                        );
-                        ui.add(
-                            egui::TextEdit::multiline(&mut studio.image_listing)
-                                .desired_rows(4)
-                                .code_editor()
-                                .desired_width(f32::INFINITY),
-                        );
-                        if ui.button("Parse").clicked() {
-                            load_images = true;
-                        }
-                        let host = crate::imagefilter::host_abi();
-                        let filtered =
-                            crate::imagefilter::filter(&studio.system_images, None, host);
-                        for image in filtered.iter().take(20) {
-                            ui.label(
-                                RichText::new(crate::imagefilter::label(image))
-                                    .monospace()
-                                    .size(10.5),
-                            );
-                        }
-                        if let Some(best) =
-                            crate::imagefilter::default_choice(&studio.system_images)
-                        {
-                            ui.label(
-                                RichText::new(format!(
-                                    "Recommended: {}",
-                                    crate::imagefilter::label(best)
-                                ))
-                                .size(10.5)
-                                .color(MUTED),
-                            );
-                        }
-                    });
-                });
-            if ui.button("Close").clicked() {
-                close = true;
-            }
-        });
-    if sign_in {
-        match studio.sign_in_remote_device() {
-            Ok(()) => {
-                studio.banner = Some(Banner::Info(
-                    "Signed in to the remote device provider.".to_string(),
-                ));
-            }
-            Err(message) => studio.banner = Some(Banner::Error(message)),
-        }
-    }
-    if sign_out {
-        let released = studio.sign_out_remote_device();
-        let message = if released.is_empty() {
-            "Signed out; no remote devices were held.".to_string()
-        } else {
-            format!(
-                "Signed out; released {}.",
-                released
-                    .iter()
-                    .map(crate::remotedevice::display)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
-        studio.banner = Some(Banner::Info(message));
-    }
-    if reserve {
-        if let Err(message) = studio.reserve_remote_device() {
-            studio.banner = Some(Banner::Error(message));
-        }
-    }
-    if let Some(index) = release {
-        let command = studio.release_remote_device(index);
-        if !command.is_empty() {
-            copy = Some(command);
-        }
-    }
-    if snapshot_save {
-        if let Err(message) =
-            studio.run_snapshot_action(crate::emulatorsnapshot::SnapshotAction::Save)
-        {
-            studio.banner = Some(Banner::Error(message));
-        }
-    }
-    if snapshot_restore {
-        if let Err(message) =
-            studio.run_snapshot_action(crate::emulatorsnapshot::SnapshotAction::Restore)
-        {
-            studio.banner = Some(Banner::Error(message));
-        }
-    }
-    if load_snapshots {
-        studio.load_snapshots();
-    }
-    if load_route {
-        studio.load_location_route();
-    }
-    if next_posture {
-        studio.next_posture();
-    }
-    if wipe {
-        let _ = studio.wipe_avd();
-    }
-    if record {
-        let _ = studio.record_device_session();
-    }
-    if retry_save {
-        let _ = studio.retry_recording_save();
-    }
-    if play {
-        if let Err(message) = studio.play_recording() {
-            studio.banner = Some(Banner::Error(message));
-        }
-    }
-    if apply_battery {
-        let _ = studio.simulate_low_battery();
-    }
-    if deploy_multi {
-        let serials: Vec<String> = studio
-            .devices
-            .iter()
-            .map(|device| device.serial.clone())
-            .collect();
-        match studio.deploy_to_devices(&serials) {
-            Ok(()) => {}
-            // A partial failure keeps the summary banner and the per-device rows.
-            Err(message) if studio.multi_device_outcomes.is_empty() => {
-                studio.banner = Some(Banner::Error(message));
-            }
-            Err(_) => {}
-        }
-    }
-    if launch {
-        if let Err(message) = studio.launch_configured_activity() {
-            studio.banner = Some(Banner::Error(message));
-        }
-    }
-    if deliver {
-        if let Err(message) = studio.deliver_deep_link() {
-            studio.banner = Some(Banner::Error(message));
-        }
-    }
-    if install_only {
-        if let Err(message) = studio.deploy_only_to_device() {
-            studio.banner = Some(Banner::Error(message));
-        }
-    }
-    if load_images {
-        studio.load_system_images();
-    }
-    if rotate {
-        let _ = studio.apply_rotation();
-    }
-    if rename_avd {
-        let old = studio.avd_name.clone();
-        let new = studio.avd_new_name.clone();
-        if let Err(message) = studio.rename_avd(&old, &new) {
-            studio.banner = Some(Banner::Error(message));
-        }
-    }
-    if let Some(apks) = install_splits {
-        if let Err(message) = studio.install_split_apks(&apks) {
-            studio.banner = Some(Banner::Error(message));
-        }
-    }
-    if let Some(text) = copy.filter(|text| !text.is_empty()) {
-        ui.ctx().copy_text(text);
-    }
-    if close {
-        studio.device_tools_open = false;
-    }
 }
 
 /// Recomposition: which composables recomposed and which skipped, from the
@@ -8647,16 +8185,26 @@ fn move_class_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     });
             }
             ui.horizontal(|ui| {
+                let semantic = studio.lsp.is_some();
                 if ui.button("Preview").clicked() {
                     preview = true;
                 }
-                if ui.button("Apply").clicked() {
+                if ui.add_enabled(semantic, egui::Button::new("Apply")).clicked() {
                     apply = true;
                 }
                 if ui.button("Cancel").clicked() {
                     close = true;
                 }
             });
+            if studio.lsp.is_none() {
+                ui.label(
+                    RichText::new(
+                        "Move Class needs a Kotlin language server; the name-only plan is previewed but never applied.",
+                    )
+                    .size(10.5)
+                    .color(MUTED),
+                );
+            }
         });
     if preview {
         studio.preview_move_class();
@@ -8794,14 +8342,26 @@ fn rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 studio.rename_focus = false;
             }
             let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let semantic = studio.lsp.is_some();
             ui.horizontal(|ui| {
-                if ui.button("Rename").clicked() || enter {
+                if ui.add_enabled(semantic, egui::Button::new("Rename")).clicked()
+                    || (semantic && enter)
+                {
                     apply = true;
                 }
                 if ui.button("Cancel").clicked() {
                     close = true;
                 }
             });
+            if !semantic {
+                ui.label(
+                    RichText::new(
+                        "Rename needs a Kotlin language server; no textual rewrite is performed without it.",
+                    )
+                    .size(10.5)
+                    .color(MUTED),
+                );
+            }
         });
     if apply {
         if let Err(message) = studio.apply_rename() {
@@ -9462,25 +9022,49 @@ fn diff_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         )
         .show(ui.ctx(), |ui| {
             ui.label(RichText::new(&view.title).size(10.5).color(MUTED));
+            let show_id = ui.make_persistent_id("diff-show-whitespace");
+            let ignore_id = ui.make_persistent_id("diff-ignore-whitespace");
+            let mut show: bool = ui.ctx().data(|data| data.get_temp(show_id)).unwrap_or(true);
+            let mut ignore: bool =
+                ui.ctx().data(|data| data.get_temp(ignore_id)).unwrap_or(false);
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut show, RichText::new("Show whitespace").size(10.5));
+                ui.checkbox(
+                    &mut ignore,
+                    RichText::new("Ignore whitespace-only").size(10.5),
+                );
+            });
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(show_id, show);
+                data.insert_temp(ignore_id, ignore);
+            });
+            let lines = if ignore {
+                ignore_whitespace_changes(&view.lines)
+            } else {
+                view.lines.clone()
+            };
             ui.separator();
             egui::ScrollArea::both()
                 .max_height(420.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    for line in &view.lines {
+                    for line in &lines {
                         let (marker, color) = match line.kind {
                             crate::diff::DiffKind::Equal => (" ", TEXT),
                             crate::diff::DiffKind::Insert => ("+", RUN_GREEN),
                             crate::diff::DiffKind::Delete => ("-", ERROR),
                         };
+                        let text = line.text.trim_end_matches(['\n', '\r']);
+                        let text = if show {
+                            visible_whitespace(text)
+                        } else {
+                            text.to_string()
+                        };
                         ui.label(
-                            RichText::new(format!(
-                                "{marker} {}",
-                                line.text.trim_end_matches(['\n', '\r'])
-                            ))
-                            .monospace()
-                            .size(11.0)
-                            .color(color),
+                            RichText::new(format!("{marker} {text}"))
+                                .monospace()
+                                .size(11.0)
+                                .color(color),
                         );
                     }
                 });
@@ -9993,6 +9577,119 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(portable_path_id, path));
+            }
+            if matches("Monitor") {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Monitor").size(12.0).strong().color(BRIGHT));
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Mode: {}",
+                            studio.performance_mode.name()
+                        ))
+                        .size(10.5),
+                    );
+                    if ui.small_button("Cycle").clicked() {
+                        studio.cycle_performance_mode();
+                    }
+                });
+                ui.label(
+                    RichText::new(monitor_status_text(
+                        studio.performance_mode,
+                        &studio.performance_settings,
+                    ))
+                    .size(9.5)
+                    .color(MUTED),
+                );
+                for line in monitor_usage_text(&studio.resource_usage(), studio.active_workers()) {
+                    ui.label(RichText::new(line).size(9.5).color(TEXT));
+                }
+                let building = studio
+                    .run
+                    .as_ref()
+                    .map(|run| run.is_running())
+                    .unwrap_or(false);
+                if building {
+                    ui.label(
+                        RichText::new("Active build: background services stay protected.")
+                            .size(9.5)
+                            .color(WARNING),
+                    );
+                }
+                if studio.suspended_services.is_empty() {
+                    ui.label(RichText::new("No paused functions.").size(9.5).color(MUTED));
+                }
+                for service in studio.suspended_services.clone() {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Paused: {service:?}"))
+                                .size(10.0)
+                                .color(WARNING),
+                        );
+                        if ui.small_button("Resume").clicked() {
+                            studio.resume_service(service);
+                        }
+                    });
+                }
+                for service in studio.suspendable_services() {
+                    if studio.suspended_services.contains(&service) {
+                        continue;
+                    }
+                    if ui.small_button(format!("Pause {service:?}")).clicked() {
+                        if let Err(message) = studio.suspend_service(service) {
+                            studio.banner = Some(Banner::Error(message));
+                        }
+                    }
+                }
+            }
+            if matches("Follow system appearance") {
+                let follow_id = egui::Id::unique("follow-system-theme");
+                let at_id = egui::Id::unique("follow-system-theme-at");
+                let summary_id = egui::Id::unique("follow-system-theme-summary");
+                let mut follow: bool =
+                    ui.ctx().data(|data| data.get_temp(follow_id)).unwrap_or(false);
+                if ui
+                    .checkbox(
+                        &mut follow,
+                        RichText::new("Follow system appearance").size(11.5),
+                    )
+                    .changed()
+                {
+                    ui.ctx().data_mut(|data| data.insert_temp(follow_id, follow));
+                    // Read once immediately after opting in.
+                    ui.ctx().data_mut(|data| data.insert_temp(at_id, std::time::Instant::now()));
+                }
+                if follow {
+                    let due = ui
+                        .ctx()
+                        .data(|data| data.get_temp::<std::time::Instant>(at_id))
+                        .map(|at| at.elapsed() >= std::time::Duration::from_secs(2))
+                        .unwrap_or(true);
+                    if due {
+                        if let Some(light) = system_light(system_appearance(), true) {
+                            if light != studio.editor_light_theme {
+                                studio.editor_light_theme = light;
+                                studio.theme_dirty = true;
+                                apply_theme_mode(ui.ctx(), light);
+                            }
+                        }
+                        if let Some(appearance) = system_appearance() {
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    summary_id,
+                                    crate::systemtheme::summary(&appearance, true),
+                                )
+                            });
+                        }
+                        ui.ctx()
+                            .data_mut(|data| data.insert_temp(at_id, std::time::Instant::now()));
+                    }
+                    let summary: Option<String> =
+                        ui.ctx().data(|data| data.get_temp(summary_id));
+                    if let Some(summary) = summary {
+                        ui.label(RichText::new(summary).size(9.5).color(MUTED));
+                    }
+                }
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -11090,6 +10787,359 @@ fn live_templates_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 }
 
 /// Git Blame (Ctrl+Alt+B): per-line author and commit summary.
+/// Whether a debug session has controls to show.
+fn debugger_active(state: crate::debugger::SessionState) -> bool {
+    use crate::debugger::SessionState;
+    matches!(
+        state,
+        SessionState::Attaching
+            | SessionState::WaitingForVm
+            | SessionState::Running
+            | SessionState::Paused
+            | SessionState::Suspended
+            | SessionState::Stopping
+    )
+}
+
+/// Which debugger commands are usable in one session state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DebugControls {
+    step: bool,
+    resume: bool,
+    pause: bool,
+    detach: bool,
+}
+
+fn debug_controls(state: crate::debugger::SessionState) -> DebugControls {
+    use crate::debugger::SessionState;
+    let paused = matches!(state, SessionState::Paused | SessionState::Suspended);
+    let running = state == SessionState::Running;
+    DebugControls {
+        step: paused,
+        resume: paused,
+        pause: running
+            || matches!(state, SessionState::WaitingForVm | SessionState::Attaching),
+        detach: debugger_active(state) || state == SessionState::Failed,
+    }
+}
+
+/// Name of one JDWP command pair.
+fn debug_command_name(command: &crate::debugger::JdwpCommand) -> String {
+    format!("JDWP {}/{}", command.command_set, command.command)
+}
+
+/// Display text for a sent command: request id or error.
+fn debug_send_text(
+    command: Option<&crate::debugger::JdwpCommand>,
+    result: &Result<u32, String>,
+) -> String {
+    let Some(command) = command else {
+        return "No command prepared".to_string();
+    };
+    match result {
+        Ok(request_id) => format!("{}: request {request_id}", debug_command_name(command)),
+        Err(message) => format!("{} failed: {message}", debug_command_name(command)),
+    }
+}
+
+/// Send a prepared command through the live session and remember the outcome.
+fn transmit_debug(
+    ctx: &egui::Context,
+    command_id: egui::Id,
+    studio: &mut Studio,
+    command: Option<crate::debugger::JdwpCommand>,
+) {
+    let result = match &command {
+        Some(command) => studio.send_debug_command(command),
+        None => Err("No command prepared".to_string()),
+    };
+    let text = debug_send_text(command.as_ref(), &result);
+    if let Err(message) = &result {
+        studio.banner = Some(Banner::Error(message.clone()));
+    }
+    ctx.data_mut(|data| data.insert_temp(command_id, text));
+}
+
+/// One stack-frame row, with a marker for the selected frame.
+fn debug_frame_label(frame: &crate::debugger::StackFrame, selected: bool) -> String {
+    let location = match (frame.file.as_deref(), frame.line) {
+        (Some(file), Some(line)) => format!("{file}:{line}"),
+        (Some(file), None) => file.to_string(),
+        _ => "unknown source".to_string(),
+    };
+    format!(
+        "{} {}.{}  {location}",
+        if selected { ">" } else { " " },
+        frame.class,
+        frame.method
+    )
+}
+
+/// Debugger tool window: transport controls, threads, frames and variables.
+fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
+    use crate::debugger::SessionState;
+    if !debugger_active(studio.debug.state) && studio.debug.state != SessionState::Failed {
+        return;
+    }
+    let controls = debug_controls(studio.debug.state);
+    let command_id = egui::Id::unique("debugger-prepared-command");
+    let watch_id = egui::Id::unique("debugger-watch-expression");
+    egui::Window::new("Debugger")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-20.0, 80.0))
+        .show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{:?}", studio.debug.state))
+                        .size(10.5)
+                        .color(MUTED),
+                );
+                if ui
+                    .add_enabled(controls.step, egui::Button::new("Step Over"))
+                    .clicked()
+                {
+                    let command = studio.debug_step(crate::debugger::StepKind::Over);
+                    transmit_debug(ui.ctx(), command_id, studio, command);
+                }
+                if ui
+                    .add_enabled(controls.step, egui::Button::new("Step Into"))
+                    .clicked()
+                {
+                    let command = studio.debug_step(crate::debugger::StepKind::Into);
+                    transmit_debug(ui.ctx(), command_id, studio, command);
+                }
+                if ui
+                    .add_enabled(controls.step, egui::Button::new("Step Out"))
+                    .clicked()
+                {
+                    let command = studio.debug_step(crate::debugger::StepKind::Out);
+                    transmit_debug(ui.ctx(), command_id, studio, command);
+                }
+                if ui
+                    .add_enabled(controls.resume, egui::Button::new("Resume"))
+                    .clicked()
+                {
+                    let command = studio.debug_resume();
+                    transmit_debug(ui.ctx(), command_id, studio, command);
+                }
+                if ui
+                    .add_enabled(controls.pause, egui::Button::new("Pause"))
+                    .clicked()
+                {
+                    let command = studio.debug_pause();
+                    transmit_debug(ui.ctx(), command_id, studio, command);
+                }
+                if ui
+                    .add_enabled(controls.detach, egui::Button::new("Detach"))
+                    .clicked()
+                {
+                    studio.stop_debug_session();
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(command_id, "Detached.".to_string())
+                    });
+                }
+                if studio.debug.state == SessionState::Suspended {
+                    if let Some(thread) = studio.debug.paused_thread {
+                        if ui.button("Accept suspension").clicked() {
+                            studio.accept_debug_suspension(thread);
+                        }
+                    }
+                }
+            });
+
+            // Thread selector.
+            let threads: Vec<(usize, String, bool)> = studio
+                .debug
+                .threads
+                .iter()
+                .enumerate()
+                .map(|(index, thread)| (index, thread.name.clone(), thread.suspended))
+                .collect();
+            if !threads.is_empty() {
+                let mut choose_thread = None;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Thread").size(10.0).color(MUTED));
+                    let combo = egui::ComboBox::from_id_salt("debug-thread")
+                        .selected_text(
+                            threads
+                                .get(studio.debug.selected_thread)
+                                .map(|(_, name, _)| name.clone())
+                                .unwrap_or_default(),
+                        )
+                        .show_ui(ui, |ui| {
+                            for (index, name, suspended) in &threads {
+                                let label =
+                                    format!("{} {name}", if *suspended { "*" } else { " " });
+                                if ui
+                                    .selectable_label(
+                                        *index == studio.debug.selected_thread,
+                                        label,
+                                    )
+                                    .clicked()
+                                {
+                                    choose_thread = Some(*index);
+                                }
+                            }
+                        });
+                    combo.response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::accesskit::Role::ComboBox,
+                            true,
+                            "debug thread",
+                        )
+                    });
+                });
+                if let Some(index) = choose_thread {
+                    studio.select_debug_thread(index);
+                    // Ask the VM for the new thread's stack.
+                    let command = studio.debug_thread_frames_request();
+                    transmit_debug(ui.ctx(), command_id, studio, command);
+                }
+            }
+
+            // Frame list.
+            let frames = studio.debug.frames.clone();
+            if !frames.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Frames").size(11.0).strong());
+                let mut choose_frame = None;
+                for (index, frame) in frames.iter().enumerate() {
+                    let selected = index == studio.debug.selected_frame;
+                    if ui
+                        .selectable_label(
+                            selected,
+                            RichText::new(debug_frame_label(frame, selected))
+                                .monospace()
+                                .size(10.0),
+                        )
+                        .clicked()
+                    {
+                        choose_frame = Some((index, frame.file.clone(), frame.line));
+                    }
+                }
+                if let Some((index, file, line)) = choose_frame {
+                    studio.select_debug_frame(index);
+                    if let Some(file) = file {
+                        let _ = studio.open_file_by_name(&file, line.unwrap_or(1));
+                    }
+                }
+            }
+
+            // Variables and the last decoded evaluation.
+            if !studio.debug.variables.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Variables").size(11.0).strong());
+                for variable in &studio.debug.variables {
+                    ui.label(
+                        RichText::new(format!("{} = {}", variable.name, variable.value))
+                            .monospace()
+                            .size(10.0),
+                    );
+                }
+            }
+            if let Some(evaluation) = &studio.debug.evaluation {
+                ui.label(
+                    RichText::new(format!("= {evaluation}"))
+                        .monospace()
+                        .size(10.0)
+                        .color(RUN_GREEN),
+                );
+            }
+
+            // Watches: evaluate through the session API.
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Watch").size(10.0).color(MUTED));
+                let mut expression: String = ui
+                    .ctx()
+                    .data(|data| data.get_temp(watch_id))
+                    .unwrap_or_default();
+                let watch = ui.add(
+                    egui::TextEdit::singleline(&mut expression)
+                        .desired_width(240.0)
+                        .hint_text("expression"),
+                );
+                watch.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::accesskit::Role::TextInput,
+                        true,
+                        "watch expression",
+                    )
+                });
+                if ui.button("Evaluate").clicked() {
+                    // Answer what the static frame can answer; only the rest
+                    // goes to the JDWP Evaluate command.
+                    if studio.debug_evaluate_local(&expression).is_err() {
+                        let thread = studio
+                            .debug
+                            .threads
+                            .get(studio.debug.selected_thread)
+                            .map(|thread| thread.id);
+                        if let Some(thread) = thread {
+                            let command = studio.debug.evaluate(
+                                studio.debug.selected_frame,
+                                thread,
+                                &expression,
+                                8,
+                            );
+                            transmit_debug(ui.ctx(), command_id, studio, command);
+                        }
+                    }
+                }
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(watch_id, expression));
+            });
+
+            // Breakpoints known to the session, with their request ids.
+            if !studio.debug.breakpoints.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Breakpoints").size(11.0).strong());
+                let rows: Vec<(String, Option<u32>)> = studio
+                    .debug
+                    .breakpoints
+                    .iter()
+                    .map(|breakpoint| {
+                        (
+                            format!(
+                                "{}:{}  {:?}",
+                                breakpoint.path.display(),
+                                breakpoint.line,
+                                breakpoint.state
+                            ),
+                            breakpoint.request_id,
+                        )
+                    })
+                    .collect();
+                for (label, request) in rows {
+                    ui.label(
+                        RichText::new(format!(
+                            "{label}  request {}",
+                            request
+                                .map(|id| id.to_string())
+                                .unwrap_or_else(|| "-".to_string())
+                        ))
+                        .monospace()
+                        .size(9.5)
+                        .color(MUTED),
+                    );
+                }
+                if ui.button("Clear breakpoint requests").clicked() {
+                    for command in studio.debug.clear_breakpoint_requests() {
+                        transmit_debug(ui.ctx(), command_id, studio, Some(command));
+                    }
+                }
+            }
+
+            let prepared: Option<String> =
+                ui.ctx().data(|data| data.get_temp(command_id));
+            if let Some(prepared) = prepared {
+                ui.label(RichText::new(prepared).size(9.5).color(WARNING));
+            }
+        });
+}
+
 fn blame_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.blame_open {
         return;
@@ -11423,6 +11473,53 @@ fn density_line(text: &str, density: &str) -> Result<String, String> {
     })
 }
 
+/// Windows appearance preference from the Personalize registry key.
+///
+/// `None` outside Windows or when the query fails.
+fn system_appearance() -> Option<crate::systemtheme::Appearance> {
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("reg");
+        command.args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "/v",
+            "AppsUseLightTheme",
+        ]);
+        crate::processext::hide_window(&mut command);
+        let output = command.output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let value = text
+            .lines()
+            .find(|line| line.contains("AppsUseLightTheme"))?
+            .split_whitespace()
+            .last()?
+            .trim_start_matches("0x");
+        Some(crate::systemtheme::parse(&format!(
+            "AppsUseLightTheme={value}"
+        )))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Light-mode decision when following the system preference.
+fn system_light(
+    appearance: Option<crate::systemtheme::Appearance>,
+    opted_in: bool,
+) -> Option<bool> {
+    match crate::systemtheme::follow(appearance?, opted_in) {
+        "light" => Some(true),
+        "dark" => Some(false),
+        _ => None,
+    }
+}
+
 /// Percentage label for the workbench zoom control.
 fn zoom_percent(zoom: f32) -> String {
     format!("{:.0}%", zoom * 100.0)
@@ -11432,6 +11529,34 @@ fn zoom_percent(zoom: f32) -> String {
 fn settings_match(query: &str, label: &str) -> bool {
     let query = query.trim().to_lowercase();
     query.is_empty() || label.to_lowercase().contains(&query)
+}
+
+/// Status line for the monitor section: mode plus its derived summary.
+fn monitor_status_text(
+    mode: crate::perfmode::Mode,
+    settings: &crate::perfmode::Settings,
+) -> String {
+    format!("{}: {}", mode.name(), crate::perfmode::summary(settings))
+}
+
+/// Memory and worker lines for the monitor section.
+fn monitor_usage_text(
+    usage: &crate::studio::ResourceUsage,
+    workers: usize,
+) -> Vec<String> {
+    vec![
+        format!(
+            "IDE memory: {} private / {} working set",
+            crate::byteunit::human(usage.ide_private_bytes),
+            crate::byteunit::human(usage.ide_working_set_bytes)
+        ),
+        format!(
+            "Helpers: {} process(es), {}",
+            usage.helper_processes,
+            crate::byteunit::human(usage.helper_working_set_bytes)
+        ),
+        format!("Workers: {workers}"),
+    ]
 }
 
 /// Actions bound to `chord` in the active keymap, in binding order.
@@ -11465,7 +11590,7 @@ fn usage_ranges(text: &str, caret: usize) -> Vec<(usize, usize)> {
 }
 
 /// One-line AVD list for the maintenance section.
-fn avd_list_text(names: &[String]) -> String {
+pub(crate) fn avd_list_text(names: &[String]) -> String {
     if names.is_empty() {
         "AVDs: none".to_string()
     } else {
@@ -11474,7 +11599,7 @@ fn avd_list_text(names: &[String]) -> String {
 }
 
 /// Rotation status line and whether it is a confirmed state.
-fn rotation_line(name: &str, error: Option<&str>) -> (String, bool) {
+pub(crate) fn rotation_line(name: &str, error: Option<&str>) -> (String, bool) {
     match error {
         Some(error) => (error.to_string(), false),
         None => (format!("Verified rotation: {name}"), true),
@@ -11482,12 +11607,20 @@ fn rotation_line(name: &str, error: Option<&str>) -> (String, bool) {
 }
 
 /// Button text for installing `count` selected splits.
-fn split_install_text(count: usize) -> String {
+pub(crate) fn split_install_text(count: usize) -> String {
     if count == 0 {
         "No splits selected".to_string()
     } else {
         format!("Install {count} split(s)")
     }
+}
+
+/// Runnable gutter rows as `(line, icon)`.
+fn gutter_run_rows(text: &str) -> Vec<(usize, &'static str)> {
+    crate::gutterrun::markers(text)
+        .into_iter()
+        .map(|marker| (marker.line, crate::gutterrun::icon(&marker)))
+        .collect()
 }
 
 /// Gutter colour for one covered/missed source line.
@@ -11499,6 +11632,57 @@ fn coverage_color(line: &crate::coverage::LineCoverage) -> Option<Color32> {
     } else {
         None
     }
+}
+
+/// Why a probable test is affected: it references the symbol or is named after it.
+fn test_impact_reason(path: &str, symbol: &str, affected_paths: &[String]) -> String {
+    if affected_paths.iter().any(|affected| affected == path) {
+        format!("references {symbol}")
+    } else {
+        format!("named after {symbol}")
+    }
+}
+
+/// Explanation shown for a low-confidence impact result.
+fn low_confidence_note(confidence: crate::impact::Confidence) -> Option<&'static str> {
+    (confidence == crate::impact::Confidence::Low).then_some(
+        "Low confidence: no exact symbol match; the list is a broad fallback - verify by running the tests manually.",
+    )
+}
+
+/// The paired test or production file for `path` among `files`.
+///
+/// A test file maps to its production subject, any other file to its test;
+/// the result keeps the spelling of the matching tree entry.
+fn related_class(path: &str, files: &[String]) -> Option<String> {
+    let wanted = if crate::testpair::is_test(path) {
+        crate::testpair::production_for(path)
+    } else {
+        crate::testpair::test_for(path)
+    }?;
+    let key = crate::pathactions::normalize(std::path::Path::new(&wanted));
+    files
+        .iter()
+        .find(|file| {
+            crate::pathactions::normalize(std::path::Path::new(file))
+                .eq_ignore_ascii_case(&key)
+        })
+        .cloned()
+}
+
+/// Base directory for per-window workspace settings (`%APPDATA%`).
+fn workspace_app_data() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+/// Command line and workspace file for a second window on `project`.
+fn second_window_command(project: &std::path::Path) -> (Vec<String>, PathBuf) {
+    (
+        crate::multiwindow::spawn_args(project),
+        crate::multiwindow::settings_file(&workspace_app_data(), project),
+    )
 }
 
 /// Margin sides the one-side control offers, in `MARGIN_ATTRIBUTES` order.
@@ -12542,6 +12726,7 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
 fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut load = false;
     let mut reopen = false;
+    let mut rerun = false;
     ui.horizontal(|ui| {
         if ui.small_button("Load reports").clicked() {
             load = true;
@@ -12552,6 +12737,28 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 .size(10.5)
                 .color(MUTED),
         );
+        let hide_id = ui.make_persistent_id("test-results-hide-passing");
+        let ignored_id = ui.make_persistent_id("test-results-show-ignored");
+        let mut hide_passing: bool =
+            ui.ctx().data(|data| data.get_temp(hide_id)).unwrap_or(false);
+        let mut show_ignored: bool =
+            ui.ctx().data(|data| data.get_temp(ignored_id)).unwrap_or(true);
+        if ui
+            .checkbox(&mut hide_passing, RichText::new("Hide passing").size(10.0))
+            .changed()
+        {
+            ui.ctx().data_mut(|data| data.insert_temp(hide_id, hide_passing));
+        }
+        if ui
+            .checkbox(&mut show_ignored, RichText::new("Show ignored").size(10.0))
+            .changed()
+        {
+            ui.ctx().data_mut(|data| data.insert_temp(ignored_id, show_ignored));
+        }
+        let failed = failed_tests(&studio.test_suites);
+        if !failed.is_empty() && ui.button(rerun_failed_text(failed.len())).clicked() {
+            rerun = true;
+        }
     });
     if load {
         let directory = studio.test_results_directory();
@@ -12647,6 +12854,28 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
         })
         .collect();
     let suites = studio.test_suites.clone();
+    let cases: Vec<(String, bool)> = suites
+        .iter()
+        .flat_map(|suite| suite.cases.iter())
+        .map(|case| {
+            (
+                crate::testreport::identity(case),
+                case.status == crate::testreport::TestStatus::Passed,
+            )
+        })
+        .collect();
+    let hide_passing: bool = ui
+        .ctx()
+        .data(|data| data.get_temp(ui.make_persistent_id("test-results-hide-passing")))
+        .unwrap_or(false);
+    let show_ignored: bool = ui
+        .ctx()
+        .data(|data| data.get_temp(ui.make_persistent_id("test-results-show-ignored")))
+        .unwrap_or(true);
+    let visible_cases: Vec<String> = crate::hidepassing::visible(&cases, hide_passing)
+        .into_iter()
+        .map(|(identity, _)| identity.clone())
+        .collect();
     let mut jump: Option<(String, usize)> = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -12654,6 +12883,12 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
             for suite in &suites {
                 ui.label(RichText::new(&suite.name).strong().size(11.5).color(BRIGHT));
                 for case in &suite.cases {
+                    if !visible_cases.contains(&crate::testreport::identity(case)) {
+                        continue;
+                    }
+                    if !show_ignored && case.status == crate::testreport::TestStatus::Skipped {
+                        continue;
+                    }
                     let (marker, color) = case_marker(case.status);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(marker).monospace().size(10.0).color(color));
@@ -12703,11 +12938,55 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     }
                     if let Some(failure) = &case.failure {
-                        ui.label(RichText::new(failure).monospace().size(10.0).color(ERROR));
+                        match assertion_parts(failure) {
+                            Some((expected, actual)) => {
+                                let row = ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("expected: {expected}"))
+                                            .monospace()
+                                            .size(10.0)
+                                            .color(RUN_GREEN),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("actual: {actual}"))
+                                            .monospace()
+                                            .size(10.0)
+                                            .color(ERROR),
+                                    );
+                                })
+                                .response;
+                                row.on_hover_text(failure);
+                            }
+                            None => {
+                                ui.label(
+                                    RichText::new(failure).monospace().size(10.0).color(ERROR),
+                                );
+                            }
+                        }
                     }
                 }
             }
         });
+    if rerun {
+        let failed = failed_tests(&studio.test_suites);
+        let module = studio
+            .configs
+            .get(studio.selected_config)
+            .map(|config| config.module.clone())
+            .unwrap_or_default();
+        let variant = studio
+            .active_variant()
+            .map(|variant| variant.name.clone())
+            .unwrap_or_default();
+        let args = crate::rerunfailed::gradle_args(&failed, &module, &variant);
+        if let Some((task, extra)) = args.split_first() {
+            let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
+            match studio.run_gradle_task_args(task, &extra) {
+                Ok(()) => studio.banner = Some(Banner::Info(format!("Launched {task}"))),
+                Err(message) => studio.banner = Some(Banner::Error(message)),
+            }
+        }
+    }
     if let Some((file, line)) = jump {
         if let Err(message) = studio.open_file_by_name(&file, line) {
             studio.banner = Some(Banner::Error(message));
@@ -12731,6 +13010,57 @@ fn report_name(path: &std::path::Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// Failed test identities from the loaded suites, for Rerun failed.
+fn failed_tests(
+    suites: &[crate::testreport::TestSuite],
+) -> Vec<crate::rerunfailed::FailedTest> {
+    let results: Vec<(String, String, bool)> = suites
+        .iter()
+        .flat_map(|suite| suite.cases.iter())
+        .map(|case| {
+            (
+                case.class.clone(),
+                case.name.clone(),
+                case.status == crate::testreport::TestStatus::Passed,
+            )
+        })
+        .collect();
+    crate::rerunfailed::from_results(&results)
+}
+
+/// Label of the Rerun failed button.
+fn rerun_failed_text(count: usize) -> String {
+    if count == 0 {
+        "No failed tests".to_string()
+    } else {
+        format!("Rerun failed ({count})")
+    }
+}
+
+/// Expected and actual values embedded in a JUnit assertion message.
+fn assertion_parts(failure: &str) -> Option<(String, String)> {
+    let first = failure.lines().next().unwrap_or(failure);
+    if let Some(rest) = first.split_once("expected:<").map(|(_, rest)| rest) {
+        if let Some((expected, rest)) = rest.split_once("> but was:<") {
+            if let Some(actual) = rest.split('>').next() {
+                return Some((expected.to_string(), actual.to_string()));
+            }
+        }
+    }
+    let lower = failure.to_ascii_lowercase();
+    let at = lower.find("expected:")?;
+    let bt = lower.find("actual:")?;
+    if bt <= at {
+        return None;
+    }
+    let expected = failure[at + "expected:".len()..bt].trim();
+    let actual = failure[bt + "actual:".len()..].trim();
+    if expected.is_empty() || actual.is_empty() {
+        return None;
+    }
+    Some((expected.to_string(), actual.to_string()))
 }
 
 /// One-line summary of a reopened exported run.
@@ -13917,6 +14247,9 @@ fn change_impact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 );
             });
             ui.label(RichText::new(impact.summary()).size(10.5).color(MUTED));
+            if let Some(note) = low_confidence_note(impact.confidence) {
+                ui.label(RichText::new(note).size(9.5).color(ERROR));
+            }
             ui.separator();
 
             egui::ScrollArea::vertical()
@@ -13961,10 +14294,19 @@ fn change_impact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             if !impact.tests.is_empty() {
                 ui.separator();
                 ui.label(RichText::new("Probable tests").size(11.0).strong());
+                let affected: Vec<String> = impact
+                    .references
+                    .iter()
+                    .map(|reference| reference.path.clone())
+                    .collect();
                 for (index, path) in impact.tests.iter().enumerate() {
                     let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
+                    let reason = test_impact_reason(path, &impact.symbol, &affected);
                     if ui
-                        .selectable_label(false, RichText::new(file).size(10.5))
+                        .selectable_label(
+                            false,
+                            RichText::new(format!("{file}  ({reason})")).size(10.5),
+                        )
                         .on_hover_text(path)
                         .clicked()
                     {
@@ -15345,6 +15687,69 @@ mod tests {
     }
 
     #[test]
+    fn commit_row_text_names_hash_author_and_message() {
+        assert_eq!(
+            commit_row_text("abc1234", "Ada", "Add widget"),
+            "abc1234 Ada - Add widget"
+        );
+    }
+
+    #[test]
+    fn revision_diff_lines_keep_patch_kinds() {
+        let patch = concat!(
+            "diff --git a/A.kt b/A.kt\n",
+            "index 1111111..2222222 100644\n",
+            "--- a/A.kt\n",
+            "+++ b/A.kt\n",
+            "@@ -1,2 +1,3 @@\n",
+            " val a = 1\n",
+            "-val b = 2\n",
+            "+val b = 3\n",
+            "+val c = 4\n",
+        );
+        let lines = diff_lines_from_patch(patch);
+        let kinds: Vec<crate::diff::DiffKind> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                crate::diff::DiffKind::Equal,
+                crate::diff::DiffKind::Delete,
+                crate::diff::DiffKind::Insert,
+                crate::diff::DiffKind::Insert,
+            ]
+        );
+        assert_eq!(lines[0].text, "val a = 1");
+        assert_eq!(lines[2].text, "val b = 3");
+        assert!(diff_lines_from_patch("").is_empty());
+    }
+
+    #[test]
+    fn whitespace_helpers_mark_and_ignore_diffs() {
+        assert_eq!(visible_whitespace("a b\tc"), "a·b→c");
+
+        let line = |kind, text: &str| crate::diff::DiffLine {
+            kind,
+            text: text.to_string(),
+            left_line: None,
+            right_line: None,
+        };
+        let lines = vec![
+            line(crate::diff::DiffKind::Equal, "fun main() {"),
+            line(crate::diff::DiffKind::Delete, "    val x = 1"),
+            line(crate::diff::DiffKind::Insert, "  val x = 1"),
+            line(crate::diff::DiffKind::Delete, "    val y = 2"),
+            line(crate::diff::DiffKind::Insert, "    val y = 3"),
+            line(crate::diff::DiffKind::Equal, "}"),
+        ];
+        let kept = ignore_whitespace_changes(&lines);
+        // Only the indentation-only change disappears.
+        assert_eq!(kept.len(), 4, "{kept:?}");
+        assert!(kept.iter().any(|line| line.text == "    val y = 2"));
+        assert!(kept.iter().any(|line| line.text == "    val y = 3"));
+        assert!(!kept.iter().any(|line| line.text == "  val x = 1"));
+    }
+
+    #[test]
     fn high_contrast_cues_name_shape_states() {
         let lines = high_contrast_cues();
         assert!(lines[0].starts_with("contrast 21.00"), "{lines:?}");
@@ -15357,5 +15762,310 @@ mod tests {
             let cue = line.split_once(": ").map(|(_, cue)| cue).unwrap_or(line);
             assert!(crate::highcontrast::not_by_hue(cue), "{line}");
         }
+    }
+
+    #[test]
+    fn compiled_files_are_hidden_but_sources_stay() {
+        for name in [
+            "MainActivity.kt",
+            "App.java",
+            "layout.xml",
+            "strings.arsc",
+            "README.md",
+        ] {
+            assert!(!is_compiled_file(name), "{name}");
+        }
+        for name in [
+            "Main.class",
+            "lib.jar",
+            "classes.dex",
+            "app.apk",
+            "bundle.aab",
+            "libx.so",
+            "native.dll",
+            "rs.exe",
+            "unit.o",
+            "static.a",
+            "cache.pyc",
+            "META.kotlin_module",
+            "Upper.PYC",
+        ] {
+            assert!(is_compiled_file(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn distraction_free_hides_and_restores_the_panels() {
+        let saved = (true, false, true);
+        assert_eq!(distraction_layout(false, saved), (false, false, false));
+        assert_eq!(distraction_layout(true, saved), saved);
+    }
+
+    #[test]
+    fn impact_ui_explains_reasons_and_low_confidence() {
+        let affected = vec!["src/Main.kt".to_string()];
+        assert_eq!(
+            test_impact_reason("src/MainTest.kt", "add", &affected),
+            "named after add"
+        );
+        assert_eq!(
+            test_impact_reason("src/Main.kt", "add", &affected),
+            "references add"
+        );
+        use crate::impact::Confidence;
+        assert!(low_confidence_note(Confidence::Low)
+            .unwrap()
+            .contains("broad fallback"));
+        assert_eq!(low_confidence_note(Confidence::High), None);
+        assert_eq!(low_confidence_note(Confidence::Medium), None);
+    }
+
+    #[test]
+    fn related_class_pairs_tests_and_subjects() {
+        let files = vec![
+            "C:/project/app/src/main/java/com/app/Foo.kt".to_string(),
+            "C:/project/app/src/test/java/com/app/FooTest.kt".to_string(),
+            "C:/project/app/src/main/java/com/app/Bar.kt".to_string(),
+        ];
+        assert_eq!(
+            related_class(
+                "C:\\project\\app\\src\\test\\java\\com\\app\\FooTest.kt",
+                &files
+            ),
+            Some("C:/project/app/src/main/java/com/app/Foo.kt".to_string())
+        );
+        // And back from the subject to the test.
+        assert_eq!(
+            related_class("C:/project/app/src/main/java/com/app/Foo.kt", &files),
+            Some("C:/project/app/src/test/java/com/app/FooTest.kt".to_string())
+        );
+        // A subject without a test has no target.
+        assert_eq!(
+            related_class("C:/project/app/src/main/java/com/app/Bar.kt", &files),
+            None
+        );
+    }
+
+    #[test]
+    fn monitor_status_names_mode_and_summary() {
+        use crate::perfmode::Mode;
+        let settings = crate::perfmode::settings(Mode::Lite);
+        let text = monitor_status_text(Mode::Lite, &settings);
+        assert!(text.starts_with(&format!("{}: ", Mode::Lite.name())), "{text}");
+        assert!(text.contains(&crate::perfmode::summary(&settings)), "{text}");
+    }
+
+    #[test]
+    fn monitor_usage_text_formats_memory_and_workers() {
+        let usage = crate::studio::ResourceUsage {
+            ide_private_bytes: 512 * 1024 * 1024,
+            ide_working_set_bytes: 1024 * 1024 * 1024,
+            helper_processes: 3,
+            helper_working_set_bytes: 256 * 1024 * 1024,
+        };
+        assert_eq!(
+            monitor_usage_text(&usage, 2),
+            vec![
+                "IDE memory: 512 MB private / 1.0 GB working set".to_string(),
+                "Helpers: 3 process(es), 256 MB".to_string(),
+                "Workers: 2".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn system_light_only_when_opted_in() {
+        let dark = crate::systemtheme::Appearance { dark: true };
+        let light = crate::systemtheme::Appearance { dark: false };
+        assert_eq!(system_light(Some(dark), true), Some(false));
+        assert_eq!(system_light(Some(light), true), Some(true));
+        // Not opted in: the IDE keeps its own theme.
+        assert_eq!(system_light(Some(dark), false), None);
+        assert_eq!(system_light(None, true), None);
+    }
+
+    #[test]
+    fn debug_controls_follow_the_session_state() {
+        use crate::debugger::SessionState;
+        let paused = debug_controls(SessionState::Paused);
+        assert!(paused.step && paused.resume && !paused.pause && paused.detach);
+        let running = debug_controls(SessionState::Running);
+        assert!(!running.step && !running.resume && running.pause && running.detach);
+        assert!(!debugger_active(SessionState::Stopped));
+        assert!(debugger_active(SessionState::Paused));
+    }
+
+    #[test]
+    fn debug_labels_name_frames_and_prepared_commands() {
+        let frame = crate::debugger::StackFrame {
+            id: 7,
+            class: "com.example.Main".to_string(),
+            method: "run".to_string(),
+            file: Some("Main.kt".to_string()),
+            line: Some(12),
+        };
+        assert_eq!(
+            debug_frame_label(&frame, true),
+            "> com.example.Main.run  Main.kt:12"
+        );
+        assert_eq!(
+            debug_frame_label(&frame, false),
+            "  com.example.Main.run  Main.kt:12"
+        );
+        assert_eq!(debug_send_text(None, &Ok(1)), "No command prepared");
+        let command = crate::debugger::JdwpCommand {
+            command_set: 1,
+            command: 2,
+            data: vec![0, 1],
+        };
+        assert_eq!(debug_send_text(Some(&command), &Ok(7)), "JDWP 1/2: request 7");
+        assert_eq!(
+            debug_send_text(Some(&command), &Err("No debugger attached.".to_string())),
+            "JDWP 1/2 failed: No debugger attached."
+        );
+    }
+
+    #[test]
+    fn crash_source_picks_the_first_app_frame() {
+        let text = concat!(
+            "E/AndroidRuntime: FATAL EXCEPTION: main\n",
+            "java.lang.IllegalStateException: boom\n",
+            "\tat com.example.app.Main.run(Main.kt:42)\n",
+            "\tat androidx.core.Helper.call(Helper.kt:7)\n",
+        );
+        let packages = vec!["com.example.app".to_string()];
+        let (target, summary) = crash_source(text, &packages);
+        assert_eq!(target, Some(("Main.kt".to_string(), 42)));
+        assert!(summary.contains("Main.kt"), "{summary}");
+        // A library-only package selection has no app frame.
+        let (target, _) = crash_source(text, &["org.other".to_string()]);
+        assert_eq!(target, None);
+    }
+
+    #[test]
+    fn assertion_parts_reads_junit_and_plain_messages() {
+        assert_eq!(
+            assertion_parts("java.lang.AssertionError: expected:<2> but was:<3>\n at Foo.kt:1"),
+            Some(("2".to_string(), "3".to_string()))
+        );
+        assert_eq!(
+            assertion_parts("Expected: Hello\nActual: Hollo"),
+            Some(("Hello".to_string(), "Hollo".to_string()))
+        );
+        assert_eq!(assertion_parts("boom"), None);
+        assert_eq!(assertion_parts("Actual: x\nExpected: y"), None);
+    }
+
+    #[test]
+    fn problem_navigation_catalog_orders_by_location_and_severity() {
+        let problems = vec![
+            (
+                PathBuf::from("b/B.kt"),
+                3,
+                "warn".to_string(),
+                crate::lsp::Severity::Warning,
+            ),
+            (
+                PathBuf::from("a/A.kt"),
+                9,
+                "err".to_string(),
+                crate::lsp::Severity::Error,
+            ),
+            (
+                PathBuf::from("a/A.kt"),
+                2,
+                "hint".to_string(),
+                crate::lsp::Severity::Hint,
+            ),
+        ];
+        let catalog = problems_for_navigation(&problems);
+        let order: Vec<(&str, usize)> = catalog
+            .iter()
+            .map(|problem| (problem.path.as_str(), problem.line))
+            .collect();
+        assert_eq!(order, vec![("a/A.kt", 2), ("a/A.kt", 9), ("b/B.kt", 3)]);
+        let first = crate::problemnext::next(&catalog, None, "info").unwrap();
+        assert_eq!((first.path.as_str(), first.line), ("a/A.kt", 9));
+        let wrapped =
+            crate::problemnext::next(&catalog, Some(("b/B.kt", 3)), "info").unwrap();
+        assert_eq!((wrapped.path.as_str(), wrapped.line), ("a/A.kt", 9));
+    }
+
+    #[test]
+    fn hidden_passing_cases_disappear_from_the_visible_set() {
+        let cases = vec![("A.ok".to_string(), true), ("B.bad".to_string(), false)];
+        let visible: Vec<&str> = crate::hidepassing::visible(&cases, true)
+            .into_iter()
+            .map(|(identity, _)| identity.as_str())
+            .collect();
+        assert_eq!(visible, vec!["B.bad"]);
+        assert!(!crate::hidepassing::toggle(true));
+    }
+
+    #[test]
+    fn rerun_failed_text_counts_the_failures() {
+        assert_eq!(rerun_failed_text(0), "No failed tests");
+        assert_eq!(rerun_failed_text(2), "Rerun failed (2)");
+    }
+
+    #[test]
+    fn failed_tests_keeps_only_failures() {
+        let suite = crate::testreport::TestSuite {
+            name: "Suite".to_string(),
+            cases: vec![
+                crate::testreport::TestCase {
+                    class: "com.example.FooTest".to_string(),
+                    name: "ok".to_string(),
+                    status: crate::testreport::TestStatus::Passed,
+                    duration_ms: 1,
+                    failure: None,
+                    output: String::new(),
+                },
+                crate::testreport::TestCase {
+                    class: "com.example.FooTest".to_string(),
+                    name: "bad".to_string(),
+                    status: crate::testreport::TestStatus::Failed,
+                    duration_ms: 1,
+                    failure: Some("boom".to_string()),
+                    output: String::new(),
+                },
+            ],
+            timestamp: None,
+        };
+        let failed = failed_tests(&[suite]);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].class, "com.example.FooTest");
+        assert_eq!(failed[0].method, "bad");
+    }
+
+    #[test]
+    fn gutter_run_rows_mark_test_functions() {
+        let source = "class MainTest {\n    @Test\n    fun testAdds() {\n    }\n}\n";
+        let rows = gutter_run_rows(source);
+        assert!(rows.iter().any(|(_, icon)| *icon == "T"), "{rows:?}");
+        assert!(gutter_run_rows("fun helper() {}\n").is_empty());
+    }
+
+    #[test]
+    fn logcat_toolbar_labels_follow_state() {
+        assert_eq!(logcat_pause_label(false), "Pause");
+        assert_eq!(logcat_pause_label(true), "Resume");
+        assert_eq!(logcat_filter_text(0), "0 unrelated line(s) removed");
+        assert_eq!(logcat_filter_text(12), "12 unrelated line(s) removed");
+    }
+
+    #[test]
+    fn second_window_uses_a_per_project_workspace() {
+        let project = PathBuf::from("C:/work/app");
+        let (args, workspace) = second_window_command(&project);
+        assert_eq!(args, vec!["--open".to_string(), project.display().to_string()]);
+        let text = workspace.to_string_lossy();
+        assert!(text.contains("workspace-"), "{text}");
+        assert!(text.ends_with(".json"), "{text}");
+        // Different projects never share a workspace file.
+        assert_ne!(
+            workspace,
+            second_window_command(&PathBuf::from("C:/work/other")).1
+        );
     }
 }

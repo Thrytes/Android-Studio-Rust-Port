@@ -70,6 +70,34 @@ pub fn run(session: &Session, command: &str) -> (Session, String) {
     }
 }
 
+/// The one-shot adb command that runs `command` in the session's directory.
+///
+/// Every `adb shell` call is a new process, so the working directory is
+/// restored with a leading `cd` for the command that needs it. An empty
+/// command only changes directory, which is a harmless no-op.
+pub fn command_in(session: &Session, serial: &str, command: &str) -> String {
+    let command = command.trim();
+    if command.is_empty() {
+        one_shot(serial, &format!("cd {}", session.cwd))
+    } else {
+        one_shot(serial, &format!("cd {} && {}", session.cwd, command))
+    }
+}
+
+/// Run several related commands in order, keeping the session between them.
+///
+/// Returns the final session and one output per command.
+pub fn run_all(session: &Session, commands: &[&str]) -> (Session, Vec<String>) {
+    let mut current = session.clone();
+    let mut outputs = Vec::new();
+    for command in commands {
+        let (next, output) = run(&current, command);
+        current = next;
+        outputs.push(output);
+    }
+    (current, outputs)
+}
+
 /// The session's working directory after its last command.
 pub fn cwd_after(session: &Session) -> &str {
     &session.cwd
@@ -212,5 +240,37 @@ mod tests {
             one_shot("emulator-5554", "pwd"),
             "adb -s emulator-5554 shell pwd"
         );
+    }
+
+    #[test]
+    fn one_shot_restores_the_session_directory() {
+        let session = new("/data/local/tmp");
+        assert_eq!(
+            command_in(&session, "emulator-5554", "ls -l"),
+            "adb -s emulator-5554 shell cd /data/local/tmp && ls -l"
+        );
+        // An empty command only changes directory.
+        assert_eq!(
+            command_in(&session, "emulator-5554", "  "),
+            "adb -s emulator-5554 shell cd /data/local/tmp"
+        );
+    }
+
+    #[test]
+    fn run_all_keeps_the_directory_between_commands() {
+        let (session, outputs) = run_all(&new("/"), &["cd /sdcard", "pwd", "cd app", "pwd"]);
+        assert_eq!(
+            outputs,
+            vec![
+                String::new(),
+                "/sdcard".to_string(),
+                String::new(),
+                "/sdcard/app".to_string(),
+            ]
+        );
+        assert_eq!(cwd_after(&session), "/sdcard/app");
+        assert_eq!(session.history.len(), 4);
+        // The original session is untouched.
+        assert_eq!(new("/").cwd, "/");
     }
 }

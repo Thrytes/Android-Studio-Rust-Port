@@ -148,6 +148,50 @@ pub fn summary(edits: &[CellEdit]) -> String {
     format!("{} edit(s) across {} table(s)", edits.len(), tables.len())
 }
 
+/// One edit per cell, keeping the last approved value.
+///
+/// The grid can queue two changes for the same cell (the user corrected the
+/// value before applying); the last one is what should be sent.
+pub fn dedupe(edits: &[CellEdit]) -> Vec<CellEdit> {
+    let mut unique: Vec<CellEdit> = Vec::new();
+    for edit in edits {
+        match unique.iter_mut().find(|known| {
+            known.table == edit.table && known.rowid == edit.rowid && known.column == edit.column
+        }) {
+            Some(known) => *known = edit.clone(),
+            None => unique.push(edit.clone()),
+        }
+    }
+    unique
+}
+
+/// Statements for one atomic batch, or the first validation error.
+///
+/// Every edit is validated before any statement is produced, so a batch with
+/// one stale cell writes nothing. The edits run in one transaction; an edit
+/// whose old and new values are equal is skipped because it cannot change
+/// anything. An all-skipped batch is an error, not an empty transaction.
+pub fn plan(
+    edits: &[CellEdit],
+    schema: &[(String, Vec<String>)],
+) -> Result<Vec<String>, String> {
+    let mut statements = Vec::new();
+    for edit in dedupe(edits) {
+        validate(&edit, schema)?;
+        if edit.old == edit.new {
+            continue;
+        }
+        statements.push(sql(&edit));
+    }
+    if statements.is_empty() {
+        return Err("no changes to apply".to_string());
+    }
+    let mut batch = vec!["BEGIN;".to_string()];
+    batch.extend(statements);
+    batch.push("COMMIT;".to_string());
+    Ok(batch)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,5 +287,61 @@ mod tests {
         ];
         assert_eq!(summary(&edits), "3 edit(s) across 2 table(s)");
         assert_eq!(summary(&[]), "0 edit(s) across 0 table(s)");
+    }
+
+    #[test]
+    fn dedupe_keeps_the_last_value_per_cell() {
+        let edits = vec![
+            edit("notes", 1, "title", "a", "b"),
+            edit("notes", 2, "body", "c", "d"),
+            edit("notes", 1, "title", "a", "corrected"),
+        ];
+        assert_eq!(
+            dedupe(&edits),
+            vec![
+                edit("notes", 1, "title", "a", "corrected"),
+                edit("notes", 2, "body", "c", "d"),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_wraps_the_batch_in_one_transaction() {
+        let edits = vec![
+            edit("notes", 1, "title", "a", "b"),
+            edit("notes", 2, "body", "c", "d"),
+        ];
+        assert_eq!(
+            plan(&edits, &schema()).unwrap(),
+            vec![
+                "BEGIN;".to_string(),
+                "UPDATE \"notes\" SET \"title\" = 'b' WHERE rowid = 1;".to_string(),
+                "UPDATE \"notes\" SET \"body\" = 'd' WHERE rowid = 2;".to_string(),
+                "COMMIT;".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_refuses_before_writing_when_one_cell_is_stale() {
+        let edits = vec![
+            edit("notes", 1, "title", "a", "b"),
+            edit("gone", 1, "title", "a", "b"),
+        ];
+        assert!(plan(&edits, &schema()).is_err());
+    }
+
+    #[test]
+    fn plan_skips_no_ops_and_empty_batches() {
+        let same = vec![edit("notes", 1, "title", "a", "a")];
+        assert_eq!(plan(&same, &schema()), Err("no changes to apply".to_string()));
+        assert!(plan(&[], &schema()).is_err());
+
+        let mixed = vec![
+            edit("notes", 1, "title", "a", "a"),
+            edit("notes", 2, "body", "c", "d"),
+        ];
+        let batch = plan(&mixed, &schema()).unwrap();
+        assert_eq!(batch.len(), 3); // BEGIN, one UPDATE, COMMIT
     }
 }

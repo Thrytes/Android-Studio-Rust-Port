@@ -109,6 +109,112 @@ fn sanitize_selection(selection: &str) -> String {
     }
 }
 
+/// Magic at the start of every WAL header; bit 0 is the checksum byte order.
+const WAL_MAGIC: u32 = 0x377f_0682;
+
+/// Apply the committed frames of a SQLite write-ahead log to a database image.
+///
+/// A committed row can still live only in `-wal`, so reading the database file
+/// alone loses recent data. The header and each frame are validated (magic,
+/// page size, salt, rolling checksum) and only frames up to the last commit
+/// record are applied; a torn tail from a killed writer is ignored exactly as
+/// SQLite readers ignore it. An empty WAL returns the database unchanged, and
+/// `Err` (malformed header) tells the caller to fall back to the plain file.
+pub fn apply_wal(database: &[u8], wal: &[u8]) -> Result<Vec<u8>, String> {
+    if wal.is_empty() {
+        return Ok(database.to_vec());
+    }
+    if wal.len() < 32 {
+        return Err("truncated WAL header".to_string());
+    }
+    let magic = u32::from_be_bytes([wal[0], wal[1], wal[2], wal[3]]);
+    if magic & 0xffff_fffe != WAL_MAGIC {
+        return Err("not a SQLite WAL".to_string());
+    }
+    // The magic records whether the writer checksummed little- or big-endian.
+    let big_endian = magic & 1 == 1;
+    let page_size = u32::from_be_bytes([wal[8], wal[9], wal[10], wal[11]]) as usize;
+    if !(512..=65_536).contains(&page_size) || !page_size.is_power_of_two() {
+        return Err(format!("invalid WAL page size {page_size}"));
+    }
+    let salt = (&wal[16..20], &wal[20..24]);
+    let mut check = (0u32, 0u32);
+    check = wal_checksum(big_endian, check, &wal[..24]);
+    let stored = (
+        read_word(&wal[24..28], big_endian),
+        read_word(&wal[28..32], big_endian),
+    );
+    if check != stored {
+        return Err("bad WAL header checksum".to_string());
+    }
+
+    let mut image = database.to_vec();
+    let committed = image.len();
+    let mut size = committed;
+    let mut pending: Vec<(usize, &[u8])> = Vec::new();
+    let frame_size = 24 + page_size;
+
+    let mut offset = 32;
+    while offset + frame_size <= wal.len() {
+        let frame = &wal[offset..offset + frame_size];
+        let page = u32::from_be_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
+        let db_pages = u32::from_be_bytes([frame[4], frame[5], frame[6], frame[7]]) as usize;
+        // A different salt means a new WAL generation starts here; the rest
+        // of this file is stale.
+        if frame[8..12] != *salt.0 || frame[12..16] != *salt.1 || page == 0 {
+            break;
+        }
+        check = wal_checksum(big_endian, check, &frame[..8]);
+        check = wal_checksum(big_endian, check, &frame[24..]);
+        let stored = (
+            read_word(&frame[16..20], big_endian),
+            read_word(&frame[20..24], big_endian),
+        );
+        if check != stored {
+            break;
+        }
+        pending.push((page, &frame[24..]));
+        if db_pages != 0 {
+            // Commit: everything since the previous commit is durable and the
+            // database is exactly `db_pages` long after this frame.
+            size = db_pages * page_size;
+            image.resize(size, 0);
+            for (page, data) in pending.drain(..) {
+                if page <= db_pages {
+                    let start = (page - 1) * page_size;
+                    image[start..start + page_size].copy_from_slice(data);
+                }
+            }
+        }
+        offset += frame_size;
+    }
+
+    // No commit record: the WAL holds an unfinished transaction only.
+    image.truncate(size);
+    Ok(image)
+}
+
+fn read_word(bytes: &[u8], big_endian: bool) -> u32 {
+    let word = [bytes[0], bytes[1], bytes[2], bytes[3]];
+    if big_endian {
+        u32::from_be_bytes(word)
+    } else {
+        u32::from_le_bytes(word)
+    }
+}
+
+/// Rolling SQLite WAL checksum over whole 8-byte words.
+fn wal_checksum(big_endian: bool, start: (u32, u32), bytes: &[u8]) -> (u32, u32) {
+    let (mut s0, mut s1) = start;
+    for chunk in bytes.chunks_exact(8) {
+        let x0 = read_word(&chunk[..4], big_endian);
+        let x1 = read_word(&chunk[4..], big_endian);
+        s0 = s0.wrapping_add(x0).wrapping_add(s1);
+        s1 = s1.wrapping_add(x1).wrapping_add(s0);
+    }
+    (s0, s1)
+}
+
 /// What a snippet of SQL does, as far as the inspector needs to know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatementKind {
@@ -537,5 +643,90 @@ mod tests {
             classify("SELECT 'héllo; still a string'"),
             StatementKind::Read
         );
+    }
+
+    /// Build a WAL with a correct header and frame checksums.
+    fn wal(page_size: usize, salt: (u32, u32), frames: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
+        let mut header = Vec::new();
+        header.extend_from_slice(&0x377f_0682u32.to_be_bytes());
+        header.extend_from_slice(&3_007_000u32.to_be_bytes());
+        header.extend_from_slice(&(page_size as u32).to_be_bytes());
+        header.extend_from_slice(&1u32.to_be_bytes());
+        header.extend_from_slice(&salt.0.to_be_bytes());
+        header.extend_from_slice(&salt.1.to_be_bytes());
+        let mut check = wal_checksum(false, (0, 0), &header);
+        header.extend_from_slice(&check.0.to_le_bytes());
+        header.extend_from_slice(&check.1.to_le_bytes());
+
+        let mut out = header;
+        for (page, db_pages, data) in frames {
+            let mut frame = Vec::new();
+            frame.extend_from_slice(&page.to_be_bytes());
+            frame.extend_from_slice(&db_pages.to_be_bytes());
+            frame.extend_from_slice(&salt.0.to_be_bytes());
+            frame.extend_from_slice(&salt.1.to_be_bytes());
+            check = wal_checksum(false, check, &frame[..8]);
+            check = wal_checksum(false, check, data);
+            frame.extend_from_slice(&check.0.to_le_bytes());
+            frame.extend_from_slice(&check.1.to_le_bytes());
+            frame.extend_from_slice(data);
+            out.extend_from_slice(&frame);
+        }
+        out
+    }
+
+    fn page(byte: u8, size: usize) -> Vec<u8> {
+        vec![byte; size]
+    }
+
+    #[test]
+    fn committed_wal_frames_are_applied() {
+        let size = 512;
+        let database: Vec<u8> = [page(b'a', size), page(b'b', size)].concat();
+        // Page 2 is updated first; the commit frame ends the transaction and
+        // also replaces page 1. Both frames belong to the same transaction.
+        let wal = wal(
+            size,
+            (7, 9),
+            &[(2, 0, page(b'B', size)), (1, 2, page(b'A', size))],
+        );
+        let image = apply_wal(&database, &wal).unwrap();
+        assert_eq!(image.len(), size * 2);
+        assert_eq!(&image[..size], page(b'A', size).as_slice());
+        assert_eq!(&image[size..], page(b'B', size).as_slice());
+    }
+
+    #[test]
+    fn uncommitted_frames_are_ignored() {
+        let size = 512;
+        let database: Vec<u8> = [page(b'a', size), page(b'b', size)].concat();
+        let wal = wal(
+            size,
+            (1, 2),
+            &[(1, 2, page(b'A', size)), (1, 0, page(b'Z', size))],
+        );
+        let image = apply_wal(&database, &wal).unwrap();
+        assert_eq!(&image[..size], page(b'A', size).as_slice());
+        // The unfinished second transaction did not overwrite it.
+        assert_eq!(&image[size..], page(b'b', size).as_slice());
+    }
+
+    #[test]
+    fn torn_or_foreign_wal_falls_back_to_the_database() {
+        let size = 512;
+        let database = page(b'a', size);
+
+        // A frame whose checksum no longer matches is dropped.
+        let mut torn = wal(size, (1, 2), &[(1, 1, page(b'A', size))]);
+        let last = torn.len() - 1;
+        torn[last] ^= 0xff;
+        assert_eq!(apply_wal(&database, &torn).unwrap(), database);
+
+        // An empty WAL changes nothing.
+        assert_eq!(apply_wal(&database, &[]).unwrap(), database);
+
+        // A malformed header is an error, so the caller keeps the plain file.
+        assert!(apply_wal(&database, b"not a wal").is_err());
+        assert!(apply_wal(&database, &[0u8; 32]).is_err());
     }
 }

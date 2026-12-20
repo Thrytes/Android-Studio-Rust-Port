@@ -39,6 +39,14 @@ pub fn parse(text: &str) -> Template {
     }
 }
 
+/// Template text in the editable form accepted by [`parse`].
+///
+/// The `# name = ...` header carries the name, so a parse -> edit -> parse
+/// cycle keeps the same name and fields.
+pub fn to_text(template: &Template) -> String {
+    format!("# name = {}\n{}", template.name, template.text)
+}
+
 /// Render a template with the supplied field values.
 ///
 /// Returns an error naming the first field that has no value.
@@ -407,6 +415,15 @@ mod tests {
         let needing_body = parse("class ${NAME} { ${BODY} }");
         let error = generate(&needing_body, "com.example", "Main", &[], "src").unwrap_err();
         assert!(error.contains("BODY"), "{error}");
+    }
+
+    #[test]
+    fn to_text_round_trips_through_parse() {
+        let template = parse("# name = Screen\nclass ${NAME} { ${BODY} }\n");
+        let again = parse(&to_text(&template));
+        assert_eq!(again.name, template.name);
+        assert_eq!(again.text, template.text);
+        assert_eq!(again.fields, template.fields);
     }
 
     #[test]

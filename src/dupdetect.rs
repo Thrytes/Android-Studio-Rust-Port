@@ -71,24 +71,81 @@ pub fn paired_ranges(
     b: &str,
     window: usize,
 ) -> Vec<String> {
-    let a_lines = token_lines(a);
-    let b_lines = token_lines(b);
-    duplicates(a, b, window)
+    paired_from_tokens(
+        a_path,
+        b_path,
+        &tokenize(a),
+        &token_lines(a),
+        &tokenize(b),
+        &token_lines(b),
+        window,
+    )
+}
+
+/// Paired ranges for one already-tokenized pair.
+///
+/// Shared by [`paired_ranges`] and [`compare_all`] so a project scan
+/// tokenizes every file once instead of once per pair.
+fn paired_from_tokens(
+    a_path: &str,
+    b_path: &str,
+    a_tokens: &[String],
+    a_lines: &[usize],
+    b_tokens: &[String],
+    b_lines: &[usize],
+    window: usize,
+) -> Vec<String> {
+    if window == 0 || a_tokens.len() < window || b_tokens.len() < window {
+        return Vec::new();
+    }
+    let mut first_in_b: HashMap<String, usize> = HashMap::new();
+    for (start, key) in windows(b_tokens, window) {
+        first_in_b.entry(key).or_insert(start);
+    }
+    windows(a_tokens, window)
         .into_iter()
-        .map(|(a_start, b_start, length)| {
-            let a_end = a_start + length - 1;
-            let b_end = b_start + length - 1;
-            format!(
-                "{}:{}-{} <-> {}:{}-{}",
-                a_path,
-                a_lines[a_start],
-                a_lines[a_end],
-                b_path,
-                b_lines[b_start],
-                b_lines[b_end]
-            )
+        .filter_map(|(start, key)| {
+            first_in_b.get(&key).map(|&b_start| {
+                format!(
+                    "{}:{}-{} <-> {}:{}-{}",
+                    a_path,
+                    a_lines[start],
+                    a_lines[start + window - 1],
+                    b_path,
+                    b_lines[b_start],
+                    b_lines[b_start + window - 1]
+                )
+            })
         })
         .collect()
+}
+
+/// Paired ranges for every file pair in `files` (`path`, `text`).
+///
+/// Every file is tokenized once. The scan is quadratic in the file count, so
+/// callers cap the list they hand over; the order follows the input pairs.
+pub fn compare_all(files: &[(String, String)], window: usize) -> Vec<String> {
+    if window == 0 {
+        return Vec::new();
+    }
+    let scanned: Vec<(String, Vec<String>, Vec<usize>)> = files
+        .iter()
+        .map(|(path, text)| {
+            let (tokens, lines) = scan(text);
+            (path.clone(), tokens, lines)
+        })
+        .collect();
+    let mut out = Vec::new();
+    for left in 0..scanned.len() {
+        for right in left + 1..scanned.len() {
+            let (a_path, a_tokens, a_lines) = &scanned[left];
+            let (b_path, b_tokens, b_lines) = &scanned[right];
+            out.extend(paired_from_tokens(
+                a_path, b_path, a_tokens, a_lines, b_tokens, b_lines, window,
+            ));
+        }
+    }
+    out
 }
 
 /// One-line count for the UI, for example `2 duplicate block(s)`.
@@ -350,6 +407,33 @@ mod tests {
         );
         assert!(ranges.iter().all(|range| range.contains(" <-> ")));
         assert!(paired_ranges("Main.kt", "Util.kt", a, b, 0).is_empty());
+    }
+
+    #[test]
+    fn compare_all_pairs_renamed_files_once() {
+        let files = vec![
+            (
+                "A.kt".to_string(),
+                "fun one() {\n    val total = 0\n    return total\n}".to_string(),
+            ),
+            (
+                "B.kt".to_string(),
+                "fun two() {\n    val count = 0\n    return count\n}".to_string(),
+            ),
+            ("C.kt".to_string(), "package org.other".to_string()),
+        ];
+        let found = compare_all(&files, 4);
+        assert!(!found.is_empty());
+        assert!(
+            found
+                .iter()
+                .any(|range| range.starts_with("A.kt:") && range.contains("<-> B.kt:")),
+            "{found:?}"
+        );
+        // Only the renamed pair is reported; the unrelated file never appears.
+        assert!(found.iter().all(|range| !range.contains("C.kt")), "{found:?}");
+        assert!(compare_all(&files, 0).is_empty());
+        assert!(compare_all(&[], 4).is_empty());
     }
 
     #[test]

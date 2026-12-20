@@ -64,6 +64,29 @@ pub fn revokable(permission: &Permission) -> bool {
     permission.granted && !permission.policy
 }
 
+/// Permissions a revoke can actually take away, in dump order.
+pub fn revoke_targets(permissions: &[Permission]) -> Vec<&Permission> {
+    permissions.iter().filter(|p| revokable(p)).collect()
+}
+
+/// Commands that revoke every revokable permission.
+pub fn revoke_commands(package: &str, permissions: &[Permission]) -> Vec<String> {
+    revoke_targets(permissions)
+        .into_iter()
+        .map(|permission| revoke_command(package, &permission.name))
+        .collect()
+}
+
+/// Granted permissions fixed by device policy: they cannot be tested by a
+/// revoke, so the dialog lists them as blocked instead of pretending.
+pub fn policy_blocked(permissions: &[Permission]) -> Vec<String> {
+    permissions
+        .iter()
+        .filter(|p| p.granted && p.policy)
+        .map(|p| p.name.clone())
+        .collect()
+}
+
 /// Names granted before the revoke and not granted after it, sorted.
 ///
 /// A permission missing from `after` counts as not granted: the fixture only
@@ -197,5 +220,31 @@ com.app.permission.CAMERA granted=true policy=false
         assert!(parse("").is_empty());
         assert!(asks_again(&[], &[]).is_empty());
         assert_eq!(summary(&[], &[]), "0 permission(s): 0 revoked, 0 still granted");
+        assert!(revoke_targets(&[]).is_empty());
+        assert!(revoke_commands("pkg", &[]).is_empty());
+        assert!(policy_blocked(&[]).is_empty());
+    }
+
+    #[test]
+    fn revoke_plan_skips_policy_and_ungranted() {
+        let permissions = vec![
+            perm("com.app.permission.CAMERA", true, false),
+            perm("com.app.permission.CONTACTS", true, true),
+            perm("com.app.permission.LOCATION", false, false),
+        ];
+        let targets = revoke_targets(&permissions);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].name, "com.app.permission.CAMERA");
+        assert_eq!(
+            revoke_commands("dev.rstudio.fixture.free", &permissions),
+            vec![
+                "adb shell pm revoke dev.rstudio.fixture.free com.app.permission.CAMERA"
+                    .to_string()
+            ]
+        );
+        assert_eq!(
+            policy_blocked(&permissions),
+            vec!["com.app.permission.CONTACTS".to_string()]
+        );
     }
 }

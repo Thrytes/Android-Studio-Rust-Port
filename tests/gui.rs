@@ -2379,3 +2379,91 @@ fn arrow_keys_move_the_tree_selection_into_the_editor() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn debugger_window_lists_controls_threads_frames_and_variables() {
+    let root = project_with("debugger-panel", &[("src/Main.kt", "")]);
+    let mut h = harness(&root);
+    {
+        let debug = &mut h.state_mut().studio.debug;
+        debug.state = rstudio::debugger::SessionState::Paused;
+        debug.threads = vec![rstudio::debugger::ThreadInfo {
+            id: 1,
+            name: "main".to_string(),
+            suspended: true,
+        }];
+        debug.frames = vec![rstudio::debugger::StackFrame {
+            id: 7,
+            class: "com.example.Main".to_string(),
+            method: "run".to_string(),
+            file: Some("Main.kt".to_string()),
+            line: Some(3),
+        }];
+        debug.variables = vec![rstudio::debugger::LocalVariable {
+            name: "count".to_string(),
+            value: "2".to_string(),
+        }];
+    }
+    h.run();
+
+    for label in [
+        "Step Over",
+        "Step Into",
+        "Step Out",
+        "Resume",
+        "Pause",
+        "Detach",
+        "count = 2",
+    ] {
+        assert!(
+            h.query_all_by_label_contains(label).count() >= 1,
+            "{label} missing"
+        );
+    }
+    // The thread selector shows its choice as the widget value.
+    assert!(
+        h.query_all_by_value("main").count() >= 1,
+        "thread name missing"
+    );
+    assert!(h.query_by_label_contains("com.example.Main.run").is_some());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn watch_evaluates_a_supported_expression_against_the_suspended_frame() {
+    let root = project_with("debugger-watch", &[("src/Main.kt", "")]);
+    let mut h = harness(&root);
+    {
+        let debug = &mut h.state_mut().studio.debug;
+        debug.state = rstudio::debugger::SessionState::Paused;
+        debug.threads = vec![rstudio::debugger::ThreadInfo {
+            id: 1,
+            name: "main".to_string(),
+            suspended: true,
+        }];
+        debug.frames = vec![rstudio::debugger::StackFrame {
+            id: 7,
+            class: "com.example.Main".to_string(),
+            method: "run".to_string(),
+            file: Some("Main.kt".to_string()),
+            line: Some(3),
+        }];
+        debug.variables = vec![rstudio::debugger::LocalVariable {
+            name: "count".to_string(),
+            value: "41".to_string(),
+        }];
+    }
+    h.run();
+
+    h.get_by_label("watch expression")
+        .set_text_value_accesskit("count + 1");
+    h.run();
+    h.get_by_label("Evaluate").click();
+    h.run();
+
+    assert!(
+        h.query_by_label_contains("int 42").is_some(),
+        "a supported expression should evaluate against the suspended frame"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

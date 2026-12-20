@@ -6,9 +6,34 @@
 //! the whole install can be copied off the device.
 
 /// Base and split APK paths for one installed package.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
     pub base: String,
     pub splits: Vec<String>,
+}
+
+/// One package's installed APK paths on one device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Located {
+    pub serial: String,
+    pub package: String,
+    pub paths: Paths,
+    /// `adb pull` commands for the base and every split.
+    pub pull: Vec<String>,
+    /// `summary` of `paths`.
+    pub summary: String,
+}
+
+/// Parse `pm path` output for `package` on `serial` and prepare the pulls.
+pub fn locate(serial: &str, package: &str, output: &str) -> Located {
+    let paths = parse(output);
+    Located {
+        pull: pull_commands(&paths),
+        summary: summary(&paths),
+        serial: serial.to_string(),
+        package: package.to_string(),
+        paths,
+    }
 }
 
 /// Parse `pm path` output into base and split APK paths.
@@ -185,5 +210,26 @@ mod tests {
         assert_eq!(paths.base, "");
         assert!(paths.splits.is_empty());
         assert!(pull_commands(&paths).is_empty());
+        let located = locate("emulator-5554", "com.example.app", "");
+        assert_eq!(located.pull.len(), 0);
+        assert_eq!(located.summary, "0 base, 0 split(s)");
+    }
+
+    #[test]
+    fn locate_keeps_base_and_splits_with_their_pulls() {
+        let text = format!("package:{SPLIT_ARM}\npackage:{BASE}\n");
+        let located = locate("emulator-5554", "com.example.app", &text);
+        assert_eq!(located.serial, "emulator-5554");
+        assert_eq!(located.package, "com.example.app");
+        assert_eq!(located.paths.base, BASE);
+        assert_eq!(located.paths.splits, vec![SPLIT_ARM.to_string()]);
+        assert_eq!(
+            located.pull,
+            vec![
+                format!("adb pull {BASE} base.apk"),
+                format!("adb pull {SPLIT_ARM} split_config.arm64_v8a.apk"),
+            ]
+        );
+        assert_eq!(located.summary, "1 base, 1 split(s)");
     }
 }

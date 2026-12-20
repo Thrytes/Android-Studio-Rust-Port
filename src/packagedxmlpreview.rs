@@ -84,6 +84,35 @@ pub fn is_binary(text: &str) -> bool {
     })
 }
 
+/// What the analyzer dialog shows for one packaged XML entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Preview {
+    /// Compiled binary XML: the caller must run `aapt2 dump xmltree` first.
+    Binary,
+    /// Text dump parsed into pairs, a readable tree and a summary line.
+    Readable {
+        pairs: Vec<(String, String)>,
+        tree: String,
+        summary: String,
+    },
+}
+
+/// Build the preview for one entry.
+///
+/// Binary input is detected before parsing so mojibake is never shown as if
+/// it were a tree.
+pub fn preview(text: &str) -> Preview {
+    if is_binary(text) {
+        return Preview::Binary;
+    }
+    let pairs = parse_axml_text(text);
+    Preview::Readable {
+        tree: readable(&pairs),
+        summary: summary(&pairs),
+        pairs,
+    }
+}
+
 /// One-line description of a parsed entry for the analyzer header.
 pub fn summary(entry: &[(String, String)]) -> String {
     if entry.is_empty() {
@@ -348,5 +377,37 @@ E: LinearLayout (line=1)
             "3 element(s), 5 attribute(s): LinearLayout, TextView, requestFocus"
         );
         assert_eq!(summary(&[]), "empty XML entry");
+    }
+
+    #[test]
+    fn preview_of_a_text_dump_is_readable() {
+        let preview = preview(DUMP);
+        match preview {
+            Preview::Readable {
+                pairs,
+                tree,
+                summary,
+            } => {
+                assert_eq!(pairs, parse_axml_text(DUMP));
+                assert_eq!(tree, readable(&pairs));
+                assert!(summary.starts_with("3 element(s)"));
+                assert!(tree.contains("LinearLayout"));
+            }
+            Preview::Binary => panic!("a text dump is not binary"),
+        }
+    }
+
+    #[test]
+    fn preview_of_binary_input_asks_for_a_dump() {
+        assert_eq!(preview("abc\u{0}def"), Preview::Binary);
+        assert_eq!(preview("\u{3}\u{0}\u{8}\u{0}rest"), Preview::Binary);
+        assert_eq!(
+            preview(""),
+            Preview::Readable {
+                pairs: Vec::new(),
+                tree: String::new(),
+                summary: "empty XML entry".to_string(),
+            }
+        );
     }
 }

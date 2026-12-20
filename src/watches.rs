@@ -67,6 +67,75 @@ pub fn remove(watches: &[Watch], name: &str) -> Vec<Watch> {
         .collect()
 }
 
+/// Copy of `watches` with the expression of `name` replaced in place.
+///
+/// The name is the identity, so order is preserved. A missing name or an empty
+/// expression returns an unchanged copy instead of creating a broken watch.
+pub fn update(watches: &[Watch], name: &str, expression: &str) -> Vec<Watch> {
+    let expression = expression.trim();
+    if expression.is_empty() {
+        return watches.to_vec();
+    }
+    watches
+        .iter()
+        .map(|watch| {
+            if watch.name == name {
+                Watch {
+                    name: watch.name.clone(),
+                    expression: expression.to_string(),
+                }
+            } else {
+                watch.clone()
+            }
+        })
+        .collect()
+}
+
+/// Copy of `watches` with `old` renamed to `new`.
+///
+/// Refused (unchanged copy) when `new` is empty or already names another watch:
+/// names are the identity, so a collision would silently merge two entries.
+pub fn rename(watches: &[Watch], old: &str, new: &str) -> Vec<Watch> {
+    let new = new.trim();
+    if new.is_empty() || watches.iter().any(|watch| watch.name == new) {
+        return watches.to_vec();
+    }
+    watches
+        .iter()
+        .map(|watch| {
+            if watch.name == old {
+                Watch {
+                    name: new.to_string(),
+                    expression: watch.expression.clone(),
+                }
+            } else {
+                watch.clone()
+            }
+        })
+        .collect()
+}
+
+/// Names whose value differs between two refreshes, in current order.
+///
+/// A watch that appeared since the previous refresh or turned from a value
+/// into a failure counts as changed; equal values do not.
+pub fn changed(
+    previous: &[(String, Option<String>)],
+    current: &[(String, Option<String>)],
+) -> Vec<String> {
+    let mut names = Vec::new();
+    for (name, value) in current {
+        let old = previous
+            .iter()
+            .find(|(known, _)| known == name)
+            .and_then(|(_, old)| old.as_ref());
+        if old != value.as_ref() && !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
 /// Evaluate every watch, in list order.
 ///
 /// `evaluate` returns `None` when an expression cannot be evaluated (for
@@ -214,5 +283,44 @@ mod tests {
         assert!(parse("").is_empty());
         assert!(failed(&[]).is_empty());
         assert_eq!(summary(&[]), "0 watch(es): 0 evaluated, 0 failed");
+    }
+
+    #[test]
+    fn update_replaces_the_expression_in_place() {
+        let watches = vec![watch("a", "1"), watch("b", "2")];
+        assert_eq!(
+            update(&watches, "b", " 2 + 1 "),
+            vec![watch("a", "1"), watch("b", "2 + 1")]
+        );
+        // Missing name and empty expression leave the list untouched.
+        assert_eq!(update(&watches, "missing", "9"), watches);
+        assert_eq!(update(&watches, "a", "  "), watches);
+    }
+
+    #[test]
+    fn rename_moves_a_name_unless_it_collides() {
+        let watches = vec![watch("a", "1"), watch("b", "2")];
+        assert_eq!(rename(&watches, "a", "first"), vec![watch("first", "1"), watch("b", "2")]);
+        assert_eq!(rename(&watches, "a", "b"), watches);
+        assert_eq!(rename(&watches, "a", "  "), watches);
+    }
+
+    #[test]
+    fn changed_reports_only_moved_values() {
+        let previous = vec![
+            result("same", Some("1")),
+            result("moved", Some("1")),
+            result("failed", Some("1")),
+            result("gone", Some("1")),
+        ];
+        let current = vec![
+            result("same", Some("1")),
+            result("moved", Some("2")),
+            result("failed", None),
+            result("new", Some("3")),
+        ];
+        assert_eq!(changed(&previous, &current), vec!["moved", "failed", "new"]);
+        assert!(changed(&[], &[]).is_empty());
+        assert_eq!(changed(&current, &current), Vec::<String>::new());
     }
 }

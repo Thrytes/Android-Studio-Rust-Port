@@ -282,6 +282,85 @@ pub fn deobfuscate(mapping: &str, name: &str) -> Option<String> {
     None
 }
 
+/// Classes whose demangled name contains `query`, case-insensitively.
+pub fn find<'a>(classes: &'a [DexClass], query: &str) -> Vec<&'a DexClass> {
+    let query = query.trim().to_ascii_lowercase();
+    if query.is_empty() {
+        return classes.iter().collect();
+    }
+    classes
+        .iter()
+        .filter(|class| class.name.to_ascii_lowercase().contains(&query))
+        .collect()
+}
+
+/// Classes that reference `type_name`, compared demangled.
+pub fn referencing<'a>(classes: &'a [DexClass], type_name: &str) -> Vec<&'a DexClass> {
+    let wanted = demangle(type_name);
+    classes
+        .iter()
+        .filter(|class| class.references.iter().any(|reference| reference == &wanted))
+        .collect()
+}
+
+/// Every distinct reference across classes, sorted.
+pub fn all_references(classes: &[DexClass]) -> Vec<String> {
+    let mut references: Vec<String> = classes
+        .iter()
+        .flat_map(|class| class.references.iter().cloned())
+        .collect();
+    references.sort();
+    references.dedup();
+    references
+}
+
+/// Rename classes and references through the mapping file.
+///
+/// Only the forward direction (obfuscated -> original) is applied: a class
+/// that already has its original name must not be renamed back to the
+/// obfuscated one. Unmapped names stay as they are, and the result is sorted
+/// by class name like [`parse_dexdump`].
+pub fn apply_mapping(classes: &[DexClass], mapping: &str) -> Vec<DexClass> {
+    let mut result: Vec<DexClass> = classes
+        .iter()
+        .map(|class| {
+            let mut references: Vec<String> = class
+                .references
+                .iter()
+                .map(|reference| {
+                    original_name(mapping, reference).unwrap_or_else(|| reference.clone())
+                })
+                .collect();
+            references.sort();
+            references.dedup();
+            DexClass {
+                name: original_name(mapping, &class.name).unwrap_or_else(|| class.name.clone()),
+                methods: class.methods.clone(),
+                references,
+            }
+        })
+        .collect();
+    result.sort_by(|a, b| a.name.cmp(&b.name));
+    result
+}
+
+/// Original name for an obfuscated class, forward-only.
+fn original_name(mapping: &str, obfuscated: &str) -> Option<String> {
+    for line in mapping.lines() {
+        let line = line.trim();
+        let Some((original, rest)) = line.split_once("->") else {
+            continue;
+        };
+        let Some(name) = rest.trim().strip_suffix(':') else {
+            continue;
+        };
+        if name.trim() == obfuscated {
+            return Some(original.trim().to_string());
+        }
+    }
+    None
+}
+
 /// One-line overview such as `3 class(es), 12 method(s), 5 reference(s)`.
 pub fn summary(classes: &[DexClass]) -> String {
     let methods: usize = classes.iter().map(|class| class.methods.len()).sum();
@@ -455,5 +534,65 @@ Class #9 -
         assert!(classes[0].references.is_empty());
         // Completely unrelated input is ignored.
         assert!(parse_dexdump("not a dex dump").is_empty());
+    }
+
+    #[test]
+    fn find_matches_case_insensitive_substrings() {
+        let classes = parse_dexdump(SAMPLE);
+        assert_eq!(find(&classes, "main").len(), 1);
+        assert_eq!(find(&classes, "MAIN")[0].name, "com.app.Main");
+        assert_eq!(find(&classes, "com.app").len(), 2);
+        // An empty query lists everything.
+        assert_eq!(find(&classes, "  ").len(), 2);
+        assert!(find(&classes, "missing").is_empty());
+    }
+
+    #[test]
+    fn referencing_finds_users_of_a_type() {
+        let classes = parse_dexdump(SAMPLE);
+        let users = referencing(&classes, "com.app.Logger");
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].name, "com.app.Main");
+        // Raw descriptors are accepted too.
+        assert_eq!(referencing(&classes, "Lcom/app/Logger;").len(), 1);
+        assert!(referencing(&classes, "missing.Type").is_empty());
+    }
+
+    #[test]
+    fn all_references_are_unique_and_sorted() {
+        let classes = parse_dexdump(SAMPLE);
+        assert_eq!(
+            all_references(&classes),
+            [
+                "android.os.Bundle",
+                "com.app.Logger",
+                "java.lang.Object",
+                "java.lang.String"
+            ]
+        );
+        assert!(all_references(&[]).is_empty());
+    }
+
+    #[test]
+    fn apply_mapping_renames_forward_only() {
+        let classes = vec![DexClass {
+            name: "a.b".to_string(),
+            methods: vec!["run".to_string()],
+            references: vec!["c.d".to_string(), "java.lang.String".to_string()],
+        }];
+        let mapping = "com.app.Main -> a.b:\ncom.app.Logger -> c.d:\n";
+        let renamed = apply_mapping(&classes, mapping);
+        assert_eq!(renamed.len(), 1);
+        assert_eq!(renamed[0].name, "com.app.Main");
+        assert_eq!(renamed[0].methods, ["run"]);
+        assert!(renamed[0].references.contains(&"com.app.Logger".to_string()));
+        assert!(renamed[0].references.contains(&"java.lang.String".to_string()));
+        // An already-original name is never mapped back to the obfuscated one.
+        assert_eq!(apply_mapping(&renamed, mapping)[0].name, "com.app.Main");
+        // Unmapped names survive.
+        assert_eq!(
+            apply_mapping(&classes, "other.Thing -> x.y:\n")[0].name,
+            "a.b"
+        );
     }
 }

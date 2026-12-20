@@ -80,6 +80,45 @@ pub fn incompatible(problems: &[Problem]) -> Vec<&Problem> {
     result
 }
 
+/// The first blocker after sorting, or `None` when the report is clean.
+pub fn primary(problems: &[Problem]) -> Option<&Problem> {
+    incompatible(problems).into_iter().next()
+}
+
+/// The task path or property a problem points at, without the prose around it.
+///
+/// `task :app:compileDebugKotlin` yields `:app:compileDebugKotlin` and
+/// `invoking 'Task.project' at execution time` yields `Task.project`; anything
+/// else keeps its trimmed location.
+pub fn target(problem: &Problem) -> String {
+    let location = problem.location.trim();
+    if let Some(rest) = location.strip_prefix("task ") {
+        return rest.trim().trim_matches('\'').to_string();
+    }
+    if let Some(quoted) = first_quoted(location) {
+        return quoted;
+    }
+    location.to_string()
+}
+
+/// One-line location of the main blocker: `target (kind) at file:line`.
+pub fn locate(problems: &[Problem]) -> Option<String> {
+    let problem = primary(problems)?;
+    let mut line = format!("{} ({})", target(problem), problem.kind);
+    if let Some((file, line_number)) = source(problem) {
+        line.push_str(&format!(" at {file}:{line_number}"));
+    }
+    Some(line)
+}
+
+/// Text between the first pair of single quotes.
+fn first_quoted(text: &str) -> Option<String> {
+    let start = text.find('\'')?;
+    let rest = &text[start + 1..];
+    let end = rest.find('\'')?;
+    Some(rest[..end].to_string())
+}
+
 /// One sorted `location: message` line per problem, for a build log.
 pub fn blame(problems: &[Problem]) -> Vec<String> {
     let mut lines: Vec<String> = problems
@@ -360,5 +399,48 @@ at com.app.Main.kt:31
         assert!(parse("   \n\n").is_empty());
         assert!(incompatible(&[]).is_empty());
         assert!(blame(&[]).is_empty());
+    }
+
+    #[test]
+    fn target_extracts_task_and_property() {
+        let problems = parse(REPORT);
+        assert_eq!(target(&problems[0]), ":app:compileDebugKotlin");
+        assert_eq!(target(&problems[1]), "Task.project");
+    }
+
+    #[test]
+    fn target_prefers_a_quoted_name_then_falls_back() {
+        assert_eq!(
+            target(&problem("unknown", "plugin 'com.example' is not compatible")),
+            "com.example"
+        );
+        assert_eq!(target(&problem("unknown", "no quotes here")), "no quotes here");
+    }
+
+    #[test]
+    fn primary_is_the_first_sorted_blocker() {
+        let problems = vec![
+            problem("unknown", "z-plugin"),
+            problem("task", ":app:z"),
+            problem("property", "Task.project"),
+        ];
+        assert_eq!(
+            primary(&problems).map(|problem| problem.location.as_str()),
+            Some("Task.project")
+        );
+        assert_eq!(primary(&[]), None);
+    }
+
+    #[test]
+    fn locate_combines_target_kind_and_source() {
+        assert_eq!(
+            locate(&parse(REPORT)),
+            Some("Task.project (property) at com.app.Main.kt:31".to_string())
+        );
+        assert_eq!(locate(&[]), None);
+        assert_eq!(
+            locate(&[problem("task", ":app:x")]),
+            Some(":app:x (task)".to_string())
+        );
     }
 }

@@ -63,6 +63,26 @@ pub fn class_for<'a>(mappings: &'a [Mapping], obfuscated: &str) -> Option<&'a Ma
         .find(|mapping| mapping.obfuscated == obfuscated)
 }
 
+/// Original class name for an obfuscated one.
+pub fn original_class<'a>(mappings: &'a [Mapping], obfuscated: &str) -> Option<&'a str> {
+    class_for(mappings, obfuscated).map(|mapping| mapping.original.as_str())
+}
+
+/// Obfuscated class name for an original one, the search direction.
+pub fn obfuscated_for<'a>(mappings: &'a [Mapping], original: &str) -> Option<&'a str> {
+    mappings
+        .iter()
+        .find(|mapping| mapping.original == original)
+        .map(|mapping| mapping.obfuscated.as_str())
+}
+
+/// `(original signature, obfuscated name)` members of an obfuscated class.
+pub fn members_of(mappings: &[Mapping], obfuscated: &str) -> Vec<(String, String)> {
+    class_for(mappings, obfuscated)
+        .map(|mapping| mapping.members.clone())
+        .unwrap_or_default()
+}
+
 /// The original member signature renamed to `obfuscated_member`.
 ///
 /// Returns `None` when the class or member is not in the mapping.
@@ -251,6 +271,28 @@ com.app.Helper -> c:
 ",
         );
         assert_eq!(summary(&mappings), "2 class(es), 3 member(s)");
+    }
+
+    #[test]
+    fn class_names_resolve_in_both_directions() {
+        let mappings = one_class();
+        assert_eq!(original_class(&mappings, "a.b"), Some("com.app.Main"));
+        assert_eq!(original_class(&mappings, "a.c"), None);
+        assert_eq!(obfuscated_for(&mappings, "com.app.Main"), Some("a.b"));
+        assert_eq!(obfuscated_for(&mappings, "com.app.Missing"), None);
+    }
+
+    #[test]
+    fn members_of_lists_the_class_members() {
+        let mappings = one_class();
+        let members = members_of(&mappings, "a.b");
+        assert_eq!(members.len(), 2);
+        assert_eq!(members[0], ("int count".to_string(), "a".to_string()));
+        assert_eq!(
+            members[1],
+            ("void onClick(android.view.View)".to_string(), "b".to_string())
+        );
+        assert!(members_of(&mappings, "missing").is_empty());
     }
 
     #[test]

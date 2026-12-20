@@ -157,6 +157,64 @@ fn normalize_outcome(outcome: &str) -> &'static str {
     }
 }
 
+/// Record one result only if the cell has no finished outcome yet.
+///
+/// Results can arrive late or twice (a retried test, a stale worker). The
+/// first finished result wins, so a late pass cannot turn a fresh failure
+/// green; returns the matrix and whether the result was accepted.
+pub fn record_once(
+    cells: &[MatrixCell],
+    device: &str,
+    test: &str,
+    outcome: &str,
+) -> (Vec<MatrixCell>, bool) {
+    let finished = matches!(normalize_outcome(outcome), "passed" | "failed");
+    let already = cells.iter().any(|cell| {
+        cell.device == device
+            && cell.test == test
+            && matches!(cell.outcome.as_str(), "passed" | "failed")
+    });
+    if !finished || already {
+        return (cells.to_vec(), false);
+    }
+    (record(cells, device, test, outcome), true)
+}
+
+/// Fill a matrix from `device test outcome` lines, ignoring unknown pairs.
+///
+/// Every line goes through [`record_once`], so duplicate or late results do
+/// not overwrite the first outcome.
+pub fn apply_results(cells: &[MatrixCell], results: &str) -> Vec<MatrixCell> {
+    let mut matrix = cells.to_vec();
+    for line in results.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(device), Some(test), Some(outcome)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        matrix = record_once(&matrix, device, test, outcome).0;
+    }
+    matrix
+}
+
+/// Whether every cell has a finished outcome (`passed` or `failed`).
+pub fn complete(cells: &[MatrixCell]) -> bool {
+    !cells.is_empty()
+        && cells
+            .iter()
+            .all(|cell| matches!(cell.outcome.as_str(), "passed" | "failed"))
+}
+
+/// Finished and total cell counts, for a progress bar.
+pub fn progress(cells: &[MatrixCell]) -> (usize, usize) {
+    let finished = cells
+        .iter()
+        .filter(|cell| matches!(cell.outcome.as_str(), "passed" | "failed"))
+        .count();
+    (finished, cells.len())
+}
+
 /// Group outcomes per test: `(test, [(device, outcome)])`, both levels sorted.
 ///
 /// Sorting makes two runs comparable by position even when devices finished
@@ -388,5 +446,48 @@ mod tests {
         assert!(failures(&matrix).is_empty());
         assert!(flaky(&matrix).is_empty());
         assert_eq!(summary(&matrix), "0 cells: 0 passed, 0 failed, 0 pending");
+        assert!(!complete(&matrix));
+        assert_eq!(progress(&matrix), (0, 0));
+    }
+
+    #[test]
+    fn a_late_result_does_not_overwrite_the_first() {
+        let devices = [profile("A", 30, "x86_64")];
+        let matrix = cells(&devices, &test_names(&["t1"]));
+
+        let (matrix, accepted) = record_once(&matrix, "A", "t1", "failed");
+        assert!(accepted);
+        // A retry that passed later must not turn the failure green.
+        let (matrix, accepted) = record_once(&matrix, "A", "t1", "passed");
+        assert!(!accepted);
+        assert_eq!(matrix[0].outcome, "failed");
+        // Unknown states are not finished results.
+        assert!(!record_once(&matrix, "A", "t1", "skipped").1);
+    }
+
+    #[test]
+    fn apply_results_fills_known_cells_only() {
+        let devices = [profile("A", 30, "x86_64"), profile("B", 31, "arm64-v8a")];
+        let matrix = cells(&devices, &test_names(&["t1", "t2"]));
+        let filled = apply_results(
+            &matrix,
+            "A t1 passed\nB t2 failed\nA t1 failed\nghost t9 passed\nmalformed\n",
+        );
+
+        assert_eq!(filled[0].outcome, "passed");
+        assert_eq!(filled[1].outcome, "pending");
+        assert_eq!(filled[2].outcome, "pending");
+        assert_eq!(filled[3].outcome, "failed");
+        assert_eq!(progress(&filled), (2, 4));
+        assert!(!complete(&filled));
+    }
+
+    #[test]
+    fn a_fully_reported_matrix_is_complete() {
+        let devices = [profile("A", 30, "x86_64")];
+        let matrix = cells(&devices, &test_names(&["t1", "t2"]));
+        let filled = apply_results(&matrix, "A t1 passed\nA t2 failed\n");
+        assert!(complete(&filled));
+        assert_eq!(progress(&filled), (2, 2));
     }
 }

@@ -108,6 +108,30 @@ pub fn summary(associations: &[(String, String)]) -> String {
     )
 }
 
+/// Language extension the editor should use for `path`, when the user's
+/// associations change how the file would be treated.
+///
+/// Only real overrides are returned: `kt -> kotlin` is the built-in default
+/// and must not turn a `.kt` buffer into an unknown `kotlin` extension, while
+/// `myext -> xml` makes the file behave like XML. The associated editor name
+/// is canonicalised so `kotlin` means the same thing as `kt`.
+pub fn language_override(path: &str, associations: &[(String, String)]) -> Option<String> {
+    let extension = extension_of(path)?;
+    let assigned = editor_for(&extension, associations)?;
+    if editor_for(&extension, &[]) == Some(assigned.clone()) {
+        return None;
+    }
+    Some(canonical(&assigned).to_string())
+}
+
+/// Extension the editor uses for a language name.
+fn canonical(language: &str) -> &str {
+    match language {
+        "kotlin" => "kt",
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +270,40 @@ mod tests {
         assert_eq!(
             associate(&[], "xml", "xml"),
             pairs(&[("xml", "xml")])
+        );
+    }
+
+    #[test]
+    fn custom_extension_takes_the_associated_language() {
+        let associations = associate(&[], "myext", "xml");
+        assert_eq!(
+            language_override("res/layout/screen.myext", &associations),
+            Some("xml".to_string())
+        );
+        // Unassociated and extension-less files keep their own kind.
+        assert_eq!(language_override("notes.other", &associations), None);
+        assert_eq!(language_override("Makefile", &associations), None);
+    }
+
+    #[test]
+    fn default_association_is_not_an_override() {
+        // kt already behaves as kotlin; the buffer must keep the "kt" extension.
+        let associations = associate(&[], "kt", "kotlin");
+        assert_eq!(language_override("Main.kt", &associations), None);
+        // Changing a built-in extension is a real override.
+        let associations = associate(&associations, "kt", "xml");
+        assert_eq!(
+            language_override("Main.kt", &associations),
+            Some("xml".to_string())
+        );
+    }
+
+    #[test]
+    fn kotlin_editor_name_canonicalises_to_kt() {
+        let associations = associate(&[], "kts", "kotlin");
+        assert_eq!(
+            language_override("build.gradle.kts", &associations),
+            Some("kt".to_string())
         );
     }
 }

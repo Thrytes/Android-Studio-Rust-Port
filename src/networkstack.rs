@@ -76,6 +76,85 @@ pub fn request_trace(text: &str) -> Option<String> {
     Some(format!("{request} -> {symbol}"))
 }
 
+/// One correlated request/response exchange from a network log block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchange {
+    /// `METHOD /path` from the request line.
+    pub request: String,
+    /// HTTP status code from the response line, when it was captured.
+    pub status: Option<u16>,
+    /// First application frame that initiated the request.
+    pub frame: Option<Frame>,
+}
+
+impl Exchange {
+    /// One-line text for the event list, e.g. `GET /api 200 -> com.app.NetClient.fetch`.
+    pub fn summary(&self) -> String {
+        let status = self
+            .status
+            .map(|code| format!(" {code}"))
+            .unwrap_or_default();
+        let frame = self
+            .frame
+            .as_ref()
+            .map(|frame| {
+                if frame.method.is_empty() {
+                    frame.class.clone()
+                } else {
+                    format!("{}.{}", frame.class, frame.method)
+                }
+            })
+            .unwrap_or_else(|| "unattributed".to_string());
+        format!("{}{status} -> {frame}", self.request)
+    }
+}
+
+/// Correlate one recorded exchange: request line, response status and frame.
+///
+/// `None` without a request line; a missing response line or application frame
+/// leaves that field empty instead of dropping the event.
+pub fn exchange(text: &str) -> Option<Exchange> {
+    let request = text.lines().find_map(request_line)?;
+    let frame = parse_stack(text)
+        .into_iter()
+        .find(|frame| !is_library(&frame.class));
+    Some(Exchange {
+        request,
+        status: status_code(text),
+        frame,
+    })
+}
+
+/// HTTP status code from a response line.
+///
+/// Accepts the wire form (`HTTP/1.1 200 OK`) and the arrow form network logs
+/// use (`<-- 200`, `--> 200`). The code must be three digits in `100..=599`.
+pub fn status_code(text: &str) -> Option<u16> {
+    for raw in text.lines() {
+        let line = raw.trim();
+        let line = line
+            .strip_prefix("<--")
+            .or_else(|| line.strip_prefix("-->"))
+            .unwrap_or(line)
+            .trim();
+        let mut parts = line.split_whitespace();
+        let Some(first) = parts.next() else {
+            continue;
+        };
+        let candidate = if first.starts_with("HTTP/") {
+            parts.next().unwrap_or("")
+        } else {
+            first
+        };
+        if let Ok(code) = candidate.parse::<u16>() {
+            if (100..=599).contains(&code) {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
 /// One-line description, e.g. `4 frame(s), 2 with source`.
 pub fn summary(frames: &[Frame]) -> String {
     let with_source = frames
@@ -310,5 +389,40 @@ mod tests {
         assert!(first_source_frame(&[]).is_none());
         assert!(request_trace("").is_none());
         assert_eq!(summary(&[]), "0 frame(s), 0 with source");
+    }
+
+    #[test]
+    fn status_code_reads_wire_and_arrow_forms() {
+        assert_eq!(status_code("HTTP/1.1 200 OK"), Some(200));
+        assert_eq!(status_code("<-- 404 Not Found"), Some(404));
+        assert_eq!(status_code("--> 204"), Some(204));
+        // Request lines and out-of-range numbers are not statuses.
+        assert_eq!(status_code("GET /api HTTP/1.1"), None);
+        assert_eq!(status_code("HTTP/1.1 999 Nope"), None);
+        assert_eq!(status_code(""), None);
+    }
+
+    #[test]
+    fn exchange_correlates_request_status_and_frame() {
+        let text = concat!(
+            "GET /api HTTP/1.1\n",
+            "HTTP/1.1 200 OK\n",
+            "\tat okhttp3.RealCall.execute(RealCall.kt:12)\n",
+            "\tat com.app.NetClient.fetch(NetClient.kt:42)\n",
+        );
+        let event = exchange(text).unwrap();
+        assert_eq!(event.request, "GET /api");
+        assert_eq!(event.status, Some(200));
+        assert_eq!(event.frame.as_ref().unwrap().class, "com.app.NetClient");
+        assert_eq!(event.summary(), "GET /api 200 -> com.app.NetClient.fetch");
+    }
+
+    #[test]
+    fn exchange_keeps_an_event_without_status_or_frame() {
+        let event = exchange("POST /save HTTP/1.1\n").unwrap();
+        assert_eq!(event.status, None);
+        assert_eq!(event.frame, None);
+        assert_eq!(event.summary(), "POST /save -> unattributed");
+        assert!(exchange("no request here").is_none());
     }
 }

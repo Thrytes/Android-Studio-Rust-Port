@@ -110,6 +110,31 @@ pub fn supports(info: &SdkInfo, api: u32) -> bool {
     info.min.map_or(true, |min| api >= min)
 }
 
+/// What the packaged manifest declares, with consistency warnings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub info: SdkInfo,
+    /// `effective_target`, i.e. the level the app is built against.
+    pub effective_target: u32,
+    /// `min > target`: the app claims to need a newer device than it targets.
+    pub min_above_target: bool,
+    /// `target > compile`: usually a merge mistake, since the compile SDK
+    /// must know every targeted API.
+    pub target_above_compile: bool,
+    pub summary: String,
+}
+
+/// Build the report for one manifest's declarations.
+pub fn report(info: &SdkInfo) -> Report {
+    Report {
+        effective_target: effective_target(info),
+        min_above_target: matches!((info.min, info.target), (Some(min), Some(target)) if min > target),
+        target_above_compile: matches!((info.target, info.compile), (Some(target), Some(compile)) if target > compile),
+        summary: summary(info),
+        info: *info,
+    }
+}
+
 /// Compact one-line description, with `?` for undeclared levels.
 pub fn summary(info: &SdkInfo) -> String {
     format!(
@@ -406,5 +431,43 @@ mod tests {
         };
 
         assert_eq!(compare_min(&old, &new), "min SDK ? -> 26");
+    }
+
+    #[test]
+    fn report_flags_inconsistent_levels() {
+        let info = SdkInfo {
+            min: Some(26),
+            target: Some(24),
+            compile: Some(23),
+        };
+        let report = report(&info);
+        assert!(report.min_above_target);
+        assert!(report.target_above_compile);
+        assert_eq!(report.effective_target, 24);
+        assert_eq!(report.summary, "min 26, target 24, compile 23");
+    }
+
+    #[test]
+    fn report_accepts_a_consistent_manifest_and_falls_back() {
+        let info = SdkInfo {
+            min: Some(21),
+            target: Some(34),
+            compile: Some(34),
+        };
+        let consistent = report(&info);
+        assert!(!consistent.min_above_target);
+        assert!(!consistent.target_above_compile);
+        assert_eq!(consistent.effective_target, 34);
+
+        // No target: the minimum, then compile, then zero.
+        assert_eq!(
+            report(&SdkInfo {
+                min: Some(23),
+                ..SdkInfo::default()
+            })
+            .effective_target,
+            23
+        );
+        assert_eq!(report(&SdkInfo::default()).effective_target, 0);
     }
 }

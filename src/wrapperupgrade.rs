@@ -122,6 +122,36 @@ pub fn validate_version(version: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A previewed wrapper upgrade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// State read from the properties text.
+    pub current: Wrapper,
+    /// State after the upgrade (checksum dropped, flavor kept).
+    pub next: Wrapper,
+    /// The Gradle task that performs it.
+    pub command: String,
+    /// `summary` of `next`, i.e. what the next invocation will use.
+    pub summary: String,
+}
+
+/// Preview upgrading the wrapper to `new_version`.
+///
+/// Validates the version first, so a typo never reaches the URL or the task
+/// command. Nothing is written: the caller runs `command` and re-reads the
+/// properties file afterwards.
+pub fn plan(text: &str, new_version: &str) -> Result<Plan, String> {
+    validate_version(new_version)?;
+    let current = parse(text);
+    let next = upgrade(&current, new_version);
+    Ok(Plan {
+        summary: summary(&next),
+        command: command(new_version),
+        current,
+        next,
+    })
+}
+
 /// `Gradle 8.7 (bin)`, or `Gradle (bin)` when the URL carried no version.
 fn describe(wrapper: &Wrapper) -> String {
     let flavor = flavor_of(&wrapper.distribution_url);
@@ -304,5 +334,25 @@ zipStorePath=wrapper/dists";
             summary(&parse(ALL_PROPERTIES)),
             "Gradle 8.7 (all), checksum absent"
         );
+    }
+
+    #[test]
+    fn plan_validates_and_previews_the_next_invocation() {
+        let preview = plan(PROPERTIES, "8.9").unwrap();
+        assert_eq!(preview.current.version, "8.7");
+        assert_eq!(preview.next.version, "8.9");
+        assert!(preview.next.checksum.is_none());
+        assert_eq!(preview.command, "./gradlew wrapper --gradle-version 8.9");
+        assert!(
+            preview.summary.contains("Gradle 8.9 (bin)"),
+            "{}",
+            preview.summary
+        );
+        // A bad version is rejected before it reaches the URL or the task.
+        assert!(plan(PROPERTIES, "eight").is_err());
+        assert!(plan(PROPERTIES, "8.0-rc").is_err());
+        let empty = plan("", "8.9").unwrap();
+        assert_eq!(empty.current.version, "");
+        assert_eq!(empty.next.version, "8.9");
     }
 }

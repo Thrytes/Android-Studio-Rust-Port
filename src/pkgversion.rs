@@ -88,6 +88,30 @@ pub fn summary(installed: &Version, expected: &Version) -> String {
     format!("{} ({}): {verdict}", installed.name, installed.code)
 }
 
+/// adb command that prints the installed package's version metadata.
+pub fn inspect_command(serial: &str, package: &str) -> String {
+    format!("adb -s {serial} shell dumpsys package {package}")
+}
+
+/// Ordering by version code: `newer`, `same` or `older` than expected.
+pub fn upgrade_state(installed: &Version, expected: &Version) -> &'static str {
+    match installed.code.cmp(&expected.code) {
+        std::cmp::Ordering::Greater => "newer",
+        std::cmp::Ordering::Equal => "same",
+        std::cmp::Ordering::Less => "older",
+    }
+}
+
+/// Parse installed metadata and compare it with a fixture in one step.
+///
+/// Returns the parsed version and its mismatch lines, or `None` when the
+/// text carries no version code.
+pub fn check(text: &str, expected: &Version) -> Option<(Version, Vec<String>)> {
+    let installed = parse(text)?;
+    let mismatches = compare(&installed, expected);
+    Some((installed, mismatches))
+}
+
 /// Strip one matching pair of surrounding quotes, keeping everything else.
 fn unquote(value: &str) -> &str {
     let bytes = value.as_bytes();
@@ -167,6 +191,37 @@ mod tests {
     #[test]
     fn summary_reports_match() {
         assert_eq!(summary(&version(42, "1.4.2"), &version(42, "1.4.2")), "1.4.2 (42): match");
+    }
+
+    #[test]
+    fn inspect_command_names_device_and_package() {
+        assert_eq!(
+            inspect_command("emulator-5554", "com.app"),
+            "adb -s emulator-5554 shell dumpsys package com.app"
+        );
+    }
+
+    #[test]
+    fn upgrade_state_orders_by_code() {
+        assert_eq!(upgrade_state(&version(42, "x"), &version(41, "y")), "newer");
+        assert_eq!(upgrade_state(&version(41, "x"), &version(41, "y")), "same");
+        assert_eq!(upgrade_state(&version(40, "x"), &version(41, "y")), "older");
+    }
+
+    #[test]
+    fn check_parses_and_compares_a_fixture() {
+        let expected = version(42, "1.4.2");
+        let (installed, mismatches) =
+            check("versionCode=42 versionName=1.4.2", &expected).unwrap();
+        assert_eq!(installed, expected);
+        assert!(mismatches.is_empty());
+
+        let (_, mismatches) = check("versionCode=41 versionName=1.4.1", &expected).unwrap();
+        assert_eq!(
+            mismatches,
+            vec!["code 41 != 42".to_string(), "name 1.4.1 != 1.4.2".to_string()]
+        );
+        assert_eq!(check("minSdk=24", &expected), None);
     }
 
     #[test]

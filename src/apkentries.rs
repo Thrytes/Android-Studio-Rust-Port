@@ -77,6 +77,30 @@ pub fn size_explanation(entry: &ApkEntry) -> String {
 /// The central directory is authoritative for names and sizes, and it is the
 /// only part of the archive that has to be walked to build the Analyzer list.
 pub fn entries(bytes: &[u8]) -> Result<Vec<ApkEntry>, String> {
+    Ok(records(bytes)?
+        .into_iter()
+        .map(|record| ApkEntry {
+            name: record.name,
+            compressed: record.compressed,
+            uncompressed: record.uncompressed,
+        })
+        .collect())
+}
+
+/// One central-directory record with what extraction needs beyond the listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryRecord {
+    pub name: String,
+    pub method: u16,
+    pub crc32: u32,
+    pub compressed: u64,
+    pub uncompressed: u64,
+    /// Offset of the local file header in the archive.
+    pub local_offset: usize,
+}
+
+/// Read every central-directory record, keeping method, CRC and data offset.
+pub fn records(bytes: &[u8]) -> Result<Vec<EntryRecord>, String> {
     let eocd = find_eocd(bytes)?;
     let count = read_u16(bytes, eocd + 10, "central directory entry count")?;
     let cd_size = read_u32(bytes, eocd + 12, "central directory size")?;
@@ -122,6 +146,8 @@ pub fn entries(bytes: &[u8]) -> Result<Vec<ApkEntry>, String> {
             ));
         }
 
+        let method = read_u16(bytes, at + 10, "compression method")?;
+        let crc32 = read_u32(bytes, at + 16, "crc32")?;
         let compressed = read_u32(bytes, at + 20, "compressed size")?;
         let uncompressed = read_u32(bytes, at + 24, "uncompressed size")?;
         if compressed == ZIP64_U32 || uncompressed == ZIP64_U32 {
@@ -152,10 +178,14 @@ pub fn entries(bytes: &[u8]) -> Result<Vec<ApkEntry>, String> {
             ));
         }
 
-        result.push(ApkEntry {
+        let local_offset = read_u32(bytes, at + 42, "local header offset")? as usize;
+        result.push(EntryRecord {
             name,
+            method,
+            crc32,
             compressed: compressed as u64,
             uncompressed: uncompressed as u64,
+            local_offset,
         });
         at = record_end;
     }
@@ -169,6 +199,38 @@ pub fn total_uncompressed(entries: &[ApkEntry]) -> u64 {
     entries
         .iter()
         .fold(0u64, |total, entry| total.saturating_add(entry.uncompressed))
+}
+
+/// Total compressed (APK) size of every entry.
+pub fn total_compressed(entries: &[ApkEntry]) -> u64 {
+    entries
+        .iter()
+        .fold(0u64, |total, entry| total.saturating_add(entry.compressed))
+}
+
+/// `(compressed, uncompressed)` totals for the whole APK.
+pub fn apk_totals(entries: &[ApkEntry]) -> (u64, u64) {
+    (total_compressed(entries), total_uncompressed(entries))
+}
+
+/// One explanation line per entry, in archive order.
+pub fn compression_rows(entries: &[ApkEntry]) -> Vec<String> {
+    entries.iter().map(size_explanation).collect()
+}
+
+/// The `count` entries with the largest compression saving, largest first.
+///
+/// Ties fall back to the entry name so the list is deterministic; entries that
+/// grew stay at the end and only appear when `count` covers them.
+pub fn most_saved(entries: &[ApkEntry], count: usize) -> Vec<ApkEntry> {
+    let mut sorted = entries.to_vec();
+    sorted.sort_by(|a, b| {
+        b.saved()
+            .cmp(&a.saved())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    sorted.truncate(count);
+    sorted
 }
 
 /// The `count` largest entries by uncompressed size, largest first.
@@ -260,6 +322,341 @@ pub fn by_component(entries: &[ApkEntry]) -> Vec<ComponentSize> {
             .then_with(|| a.component.cmp(&b.component))
     });
     groups
+}
+
+/// Why an entry could not be extracted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtractError {
+    NotFound(String),
+    UnsupportedMethod(u16),
+    Truncated(String),
+    Corrupt(String),
+    CrcMismatch { expected: u32, actual: u32 },
+}
+
+impl ExtractError {
+    /// Short message for the dialog.
+    pub fn message(&self) -> String {
+        match self {
+            ExtractError::NotFound(name) => format!("{name} is not in this APK."),
+            ExtractError::UnsupportedMethod(method) => {
+                format!("Unsupported compression method {method}.")
+            }
+            ExtractError::Truncated(what) => format!("Truncated APK: {what}."),
+            ExtractError::Corrupt(what) => format!("Corrupt entry: {what}."),
+            ExtractError::CrcMismatch { expected, actual } => format!(
+                "CRC mismatch: expected 0x{expected:08x}, got 0x{actual:08x}."
+            ),
+        }
+    }
+}
+
+const LOCAL_SIG: u32 = 0x0403_4b50;
+
+/// Read one entry's bytes from the APK and verify them.
+///
+/// Stored entries are copied, deflated ones are inflated, and both are
+/// checked against the central directory's size and CRC so a saved file is
+/// byte-identical to what the APK holds.
+pub fn extract(bytes: &[u8], name: &str) -> Result<Vec<u8>, ExtractError> {
+    let record = records(bytes)
+        .map_err(ExtractError::Corrupt)?
+        .into_iter()
+        .find(|record| record.name == name)
+        .ok_or_else(|| ExtractError::NotFound(name.to_string()))?;
+
+    let local = record.local_offset;
+    let signature = read_u32(bytes, local, "local header").map_err(ExtractError::Truncated)?;
+    if signature != LOCAL_SIG {
+        return Err(ExtractError::Corrupt(format!(
+            "local header signature at {local}"
+        )));
+    }
+    let name_len = read_u16(bytes, local + 26, "local name length")
+        .map_err(ExtractError::Truncated)? as usize;
+    let extra_len = read_u16(bytes, local + 28, "local extra length")
+        .map_err(ExtractError::Truncated)? as usize;
+    let start = local + 30 + name_len + extra_len;
+    let end = start
+        .checked_add(record.compressed as usize)
+        .ok_or_else(|| ExtractError::Truncated("entry size".to_string()))?;
+    let data = bytes
+        .get(start..end)
+        .ok_or_else(|| ExtractError::Truncated(format!("entry data {start}..{end}")))?;
+
+    let raw = match record.method {
+        0 => data.to_vec(),
+        8 => inflate(data).map_err(ExtractError::Corrupt)?,
+        other => return Err(ExtractError::UnsupportedMethod(other)),
+    };
+    if raw.len() as u64 != record.uncompressed {
+        return Err(ExtractError::Corrupt(format!(
+            "size {} != declared {}",
+            raw.len(),
+            record.uncompressed
+        )));
+    }
+    let actual = crc32(&raw);
+    if actual != record.crc32 {
+        return Err(ExtractError::CrcMismatch {
+            expected: record.crc32,
+            actual,
+        });
+    }
+    Ok(raw)
+}
+
+/// CRC-32 (IEEE) as stored in a ZIP central directory.
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// LSB-first bit reader for a raw DEFLATE stream.
+struct Bits<'a> {
+    data: &'a [u8],
+    index: usize,
+    buffer: u32,
+    count: u32,
+}
+
+impl<'a> Bits<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Bits {
+            data,
+            index: 0,
+            buffer: 0,
+            count: 0,
+        }
+    }
+
+    /// Next `n` bits (`n <= 16`), low bit first.
+    fn need(&mut self, n: u32) -> Option<u32> {
+        while self.count < n {
+            let byte = *self.data.get(self.index)? as u32;
+            self.index += 1;
+            self.buffer |= byte << self.count;
+            self.count += 8;
+        }
+        let value = if n == 0 {
+            0
+        } else {
+            self.buffer & ((1u32 << n) - 1)
+        };
+        self.buffer >>= n;
+        self.count -= n;
+        Some(value)
+    }
+
+    /// Drop bits up to the next byte boundary.
+    fn align(&mut self) {
+        let drop = self.count % 8;
+        self.buffer >>= drop;
+        self.count -= drop;
+    }
+}
+
+/// Canonical Huffman table for one DEFLATE alphabet.
+struct Huffman {
+    /// Code count per bit length, index 1..=15.
+    counts: [u16; 16],
+    /// Symbols ordered by (length, symbol).
+    symbols: Vec<u16>,
+}
+
+impl Huffman {
+    fn new(lengths: &[u8]) -> Self {
+        let mut counts = [0u16; 16];
+        for &length in lengths {
+            counts[length as usize] += 1;
+        }
+        counts[0] = 0;
+        let mut offsets = [0u16; 16];
+        for length in 1..16 {
+            offsets[length] = offsets[length - 1] + counts[length - 1];
+        }
+        let mut symbols = vec![0u16; lengths.len()];
+        for (symbol, &length) in lengths.iter().enumerate() {
+            if length != 0 {
+                symbols[offsets[length as usize] as usize] = symbol as u16;
+                offsets[length as usize] += 1;
+            }
+        }
+        Huffman { counts, symbols }
+    }
+
+    fn decode(&self, bits: &mut Bits) -> Option<u16> {
+        let mut code = 0u32;
+        let mut first = 0u32;
+        let mut index = 0usize;
+        for length in 1..=15 {
+            code = (code << 1) | bits.need(1)?;
+            let count = self.counts[length] as u32;
+            if code >= first && code < first + count {
+                return self.symbols.get(index + (code - first) as usize).copied();
+            }
+            index += count as usize;
+            first = (first + count) << 1;
+        }
+        None
+    }
+}
+
+const LENGTH_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
+];
+const LENGTH_EXTRA: [u8; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u8; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
+];
+
+fn fixed_trees() -> (Huffman, Huffman) {
+    let mut litlen = [0u8; 288];
+    for (symbol, length) in litlen.iter_mut().enumerate() {
+        *length = match symbol {
+            0..=143 => 8,
+            144..=255 => 9,
+            256..=279 => 7,
+            _ => 8,
+        };
+    }
+    (Huffman::new(&litlen), Huffman::new(&[5u8; 32]))
+}
+
+fn dynamic_trees(bits: &mut Bits) -> Result<(Huffman, Huffman), String> {
+    const ORDER: [usize; 19] = [
+        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+    ];
+    let hlit = bits.need(5).ok_or("truncated dynamic header")? as usize + 257;
+    let hdist = bits.need(5).ok_or("truncated dynamic header")? as usize + 1;
+    let hclen = bits.need(4).ok_or("truncated dynamic header")? as usize + 4;
+    let mut code_lengths = [0u8; 19];
+    for &index in ORDER.iter().take(hclen) {
+        code_lengths[index] = bits.need(3).ok_or("truncated code lengths")? as u8;
+    }
+    let code_tree = Huffman::new(&code_lengths);
+    let mut lengths = vec![0u8; hlit + hdist];
+    let mut index = 0;
+    while index < lengths.len() {
+        let symbol = code_tree.decode(bits).ok_or("bad code-length code")?;
+        match symbol {
+            0..=15 => {
+                lengths[index] = symbol as u8;
+                index += 1;
+            }
+            16 => {
+                if index == 0 {
+                    return Err("repeat before first length".to_string());
+                }
+                let previous = lengths[index - 1];
+                let repeat = bits.need(2).ok_or("truncated repeat")? as usize + 3;
+                if index + repeat > lengths.len() {
+                    return Err("repeat overruns the lengths".to_string());
+                }
+                for _ in 0..repeat {
+                    lengths[index] = previous;
+                    index += 1;
+                }
+            }
+            17 | 18 => {
+                let (extra, base) = if symbol == 17 { (3, 3) } else { (7, 11) };
+                let repeat = bits.need(extra).ok_or("truncated repeat")? as usize + base;
+                if index + repeat > lengths.len() {
+                    return Err("repeat overruns the lengths".to_string());
+                }
+                index += repeat; // Zero-filled already.
+            }
+            _ => return Err("bad code-length symbol".to_string()),
+        }
+    }
+    Ok((
+        Huffman::new(&lengths[..hlit]),
+        Huffman::new(&lengths[hlit..]),
+    ))
+}
+
+fn decode_block(
+    bits: &mut Bits,
+    litlen: &Huffman,
+    dist: &Huffman,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    loop {
+        let symbol = litlen.decode(bits).ok_or("bad literal/length code")?;
+        match symbol {
+            0..=255 => out.push(symbol as u8),
+            256 => return Ok(()),
+            257..=285 => {
+                let index = (symbol - 257) as usize;
+                let length =
+                    LENGTH_BASE[index] as usize + bits.need(LENGTH_EXTRA[index] as u32).ok_or("truncated length")? as usize;
+                let dsym = dist.decode(bits).ok_or("bad distance code")? as usize;
+                if dsym >= 30 {
+                    return Err("invalid distance symbol".to_string());
+                }
+                let distance =
+                    DIST_BASE[dsym] as usize + bits.need(DIST_EXTRA[dsym] as u32).ok_or("truncated distance")? as usize;
+                if distance == 0 || distance > out.len() {
+                    return Err("distance past the output".to_string());
+                }
+                for _ in 0..length {
+                    let byte = out[out.len() - distance];
+                    out.push(byte);
+                }
+            }
+            _ => return Err("invalid length symbol".to_string()),
+        }
+    }
+}
+
+/// Inflate a raw DEFLATE stream (RFC 1951).
+pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut bits = Bits::new(data);
+    let mut out = Vec::new();
+    loop {
+        let last = bits.need(1).ok_or("truncated block header")?;
+        match bits.need(2).ok_or("truncated block header")? {
+            0 => {
+                bits.align();
+                let len = bits.need(16).ok_or("truncated stored length")? as usize;
+                let nlen = bits.need(16).ok_or("truncated stored length")? as usize;
+                if len != (!nlen & 0xffff) {
+                    return Err("stored length mismatch".to_string());
+                }
+                for _ in 0..len {
+                    out.push(bits.need(8).ok_or("truncated stored data")? as u8);
+                }
+            }
+            1 => {
+                let (litlen, dist) = fixed_trees();
+                decode_block(&mut bits, &litlen, &dist, &mut out)?;
+            }
+            2 => {
+                let (litlen, dist) = dynamic_trees(&mut bits)?;
+                decode_block(&mut bits, &litlen, &dist, &mut out)?;
+            }
+            _ => return Err("invalid block type".to_string()),
+        }
+        if last == 1 {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// Locate the end of central directory record by scanning backwards.
@@ -593,5 +990,191 @@ mod tests {
             uncompressed: 0,
         };
         assert_eq!(empty.ratio(), 0.0);
+    }
+
+    #[test]
+    fn totals_cover_both_sizes() {
+        let list = vec![
+            ApkEntry {
+                name: "a".into(),
+                compressed: 10,
+                uncompressed: 100,
+            },
+            ApkEntry {
+                name: "b".into(),
+                compressed: 5,
+                uncompressed: 5,
+            },
+        ];
+        assert_eq!(total_compressed(&list), 15);
+        assert_eq!(apk_totals(&list), (15, 105));
+        assert_eq!(apk_totals(&[]), (0, 0));
+    }
+
+    #[test]
+    fn compression_rows_explain_every_entry_in_order() {
+        let list = vec![
+            ApkEntry {
+                name: "res/x.xml".into(),
+                compressed: 40,
+                uncompressed: 100,
+            },
+            ApkEntry {
+                name: "assets/photo.png".into(),
+                compressed: 105,
+                uncompressed: 100,
+            },
+        ];
+        let rows = compression_rows(&list);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].starts_with("res/x.xml:") && rows[0].contains("60 bytes saved"));
+        assert!(rows[1].contains("already-compressed"));
+        assert!(compression_rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn most_saved_ranks_by_saved_bytes() {
+        let list = vec![
+            ApkEntry {
+                name: "grew".into(),
+                compressed: 12,
+                uncompressed: 10,
+            },
+            ApkEntry {
+                name: "small".into(),
+                compressed: 9,
+                uncompressed: 10,
+            },
+            ApkEntry {
+                name: "big".into(),
+                compressed: 1,
+                uncompressed: 100,
+            },
+        ];
+        let top = most_saved(&list, 2);
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].name, "big");
+        assert_eq!(top[1].name, "small");
+        // The input keeps its own order.
+        assert_eq!(list[0].name, "grew");
+        assert_eq!(most_saved(&list, 10).len(), 3);
+    }
+
+    #[test]
+    fn records_keep_method_crc_and_offset() {
+        let zip = sample();
+        let records = records(&zip).unwrap();
+        assert_eq!(records.len(), 2);
+        // The test builder writes stored entries with a zero CRC.
+        assert_eq!(records[0].method, 0);
+        assert_eq!(records[0].crc32, 0);
+        assert!(records[0].local_offset < records[1].local_offset);
+    }
+
+    #[test]
+    fn crc32_matches_the_known_check_value() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(crc32(b""), 0);
+    }
+
+    #[test]
+    fn inflates_stored_fixed_and_dynamic_blocks() {
+        // Stored block: BFINAL=1, BTYPE=00, len 3, nlen, "hi!".
+        let stored = [0x01, 0x03, 0x00, 0xfc, 0xff, b'h', b'i', b'!'];
+        assert_eq!(inflate(&stored).unwrap(), b"hi!");
+
+        // Fixed Huffman block for "hello hi" (raw deflate, .NET fixture).
+        let fixed = [0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0xc8, 0x04, 0x00];
+        assert_eq!(inflate(&fixed).unwrap(), b"hello hi");
+
+        // Dynamic Huffman block for the repeated pangram (50 bytes).
+        let dynamic = [
+            0x2b, 0xc9, 0x48, 0x55, 0x28, 0x2c, 0xcd, 0x4c, 0xce, 0x56, 0x48, 0x2a, 0xca, 0x2f, 0xcf,
+            0x53, 0x48, 0xcb, 0xaf, 0x50, 0xc8, 0x2a, 0xcd, 0x2d, 0x28, 0x56, 0xc8, 0x2f, 0x4b, 0x2d,
+            0x52, 0x28, 0x01, 0x4a, 0xe7, 0x24, 0x56, 0x55, 0x2a, 0xa4, 0xe4, 0xa7, 0x83, 0x39, 0xa3,
+            0x6a, 0x49, 0x53, 0x0b, 0x00,
+        ];
+        let expected = "the quick brown fox jumps over the lazy dog ".repeat(8);
+        assert_eq!(inflate(&dynamic).unwrap(), expected.as_bytes());
+    }
+
+    #[test]
+    fn inflate_rejects_bad_input() {
+        // BTYPE=11 is reserved.
+        assert!(inflate(&[0x07]).is_err());
+        assert!(inflate(&[]).is_err());
+        // Truncated fixed block.
+        assert!(inflate(&[0xcb, 0x48, 0xcd]).is_err());
+    }
+
+    #[test]
+    fn extracts_a_stored_entry_and_checks_the_crc() {
+        let data = b"manifest bytes";
+        let mut zip = build_zip(&[("AndroidManifest.xml", data)]);
+        // The builder writes a zero CRC; patch in the real one.
+        let eocd = zip.len() - EOCD_LEN;
+        let cd_offset = read_u32(&zip, eocd + 16, "test").unwrap() as usize;
+        zip[cd_offset + 16..cd_offset + 20].copy_from_slice(&crc32(data).to_le_bytes());
+        assert_eq!(extract(&zip, "AndroidManifest.xml").unwrap(), data);
+        assert_eq!(
+            extract(&zip, "missing.xml").unwrap_err(),
+            ExtractError::NotFound("missing.xml".to_string())
+        );
+        // A wrong CRC is reported, not ignored.
+        zip[cd_offset + 16..cd_offset + 20].copy_from_slice(&0u32.to_le_bytes());
+        match extract(&zip, "AndroidManifest.xml").unwrap_err() {
+            ExtractError::CrcMismatch { expected, actual } => {
+                assert_eq!(expected, 0);
+                assert_eq!(actual, crc32(data));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn extracts_a_deflated_entry() {
+        let original = b"hello hi";
+        let deflated = [0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0xc8, 0x04, 0x00];
+        let name = "classes.dex";
+        let mut out = Vec::new();
+        put_u32(&mut out, LOCAL_SIG);
+        put_u16(&mut out, 20);
+        put_u16(&mut out, 0);
+        put_u16(&mut out, 8); // deflated
+        put_u16(&mut out, 0);
+        put_u16(&mut out, 0);
+        put_u32(&mut out, crc32(original));
+        put_u32(&mut out, deflated.len() as u32);
+        put_u32(&mut out, original.len() as u32);
+        put_u16(&mut out, name.len() as u16);
+        put_u16(&mut out, 0);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&deflated);
+
+        let mut central = Vec::new();
+        put_u32(&mut central, CENTRAL_SIG);
+        put_u16(&mut central, 20);
+        put_u16(&mut central, 20);
+        put_u16(&mut central, 0);
+        put_u16(&mut central, 8); // deflated
+        put_u16(&mut central, 0);
+        put_u16(&mut central, 0);
+        put_u32(&mut central, crc32(original));
+        put_u32(&mut central, deflated.len() as u32);
+        put_u32(&mut central, original.len() as u32);
+        put_u16(&mut central, name.len() as u16);
+        put_u16(&mut central, 0);
+        put_u16(&mut central, 0);
+        put_u16(&mut central, 0);
+        put_u16(&mut central, 0);
+        put_u32(&mut central, 0);
+        put_u32(&mut central, 0); // local header offset
+        central.extend_from_slice(name.as_bytes());
+
+        let cd_offset = out.len() as u32;
+        let cd_size = central.len() as u32;
+        out.extend_from_slice(&central);
+        push_eocd(&mut out, 1, cd_size, cd_offset);
+        assert_eq!(extract(&out, name).unwrap(), original);
     }
 }

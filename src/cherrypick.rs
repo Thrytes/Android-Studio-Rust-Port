@@ -184,6 +184,92 @@ pub fn summary(commit: &str, conflicts: &[String]) -> String {
     }
 }
 
+/// State of one cherry-pick driven from the VCS window.
+///
+/// The module never runs Git itself: the window runs a command and hands the
+/// captured output plus the exit status to [`Session::record`]. The session
+/// then knows whether the sequencer is waiting for Continue or Abort.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Session {
+    /// Revision being picked, exactly as the user typed it.
+    pub commit: String,
+    /// Conflicted paths git reported; resolved ones are removed.
+    pub conflicts: Vec<String>,
+    /// True while git's sequencer waits for continue or abort.
+    pub in_progress: bool,
+    /// Last captured output, one entry per line, for the window.
+    pub output: Vec<String>,
+}
+
+impl Session {
+    /// Start a pick of `commit`; a blank revision starts nothing.
+    pub fn new(commit: &str) -> Option<Session> {
+        let commit = commit.trim();
+        if commit.is_empty() {
+            return None;
+        }
+        Some(Session {
+            commit: commit.to_string(),
+            ..Session::default()
+        })
+    }
+
+    /// The command the window should run for this session.
+    pub fn pick_command(&self) -> String {
+        command(&self.commit, false)
+    }
+
+    /// Record git's output after a run. `success` is the exit status.
+    ///
+    /// A failed pick with conflicts leaves the sequencer in progress; a
+    /// failure without conflicts (bad revision, dirty tree) does not.
+    pub fn record(&mut self, output: &str, success: bool) {
+        self.output = output.lines().map(|line| line.to_string()).collect();
+        self.conflicts = parse_conflict(output);
+        self.in_progress = !success && !self.conflicts.is_empty();
+    }
+
+    /// Mark one conflicted path as resolved. Returns whether it was listed.
+    pub fn resolve(&mut self, path: &str) -> bool {
+        let before = self.conflicts.len();
+        self.conflicts.retain(|conflict| conflict != path);
+        self.conflicts.len() != before
+    }
+
+    /// Continue is safe only once every reported conflict is resolved.
+    pub fn can_continue(&self) -> bool {
+        self.in_progress && self.conflicts.is_empty()
+    }
+
+    /// Abort is available while the sequencer runs.
+    pub fn can_abort(&self) -> bool {
+        self.in_progress
+    }
+
+    /// Recovery hint for the window, from [`keeps_local_work`].
+    pub fn abort_hint(&self) -> &'static str {
+        keeps_local_work(false)
+    }
+
+    /// Clear the sequencer state after a successful abort or continue.
+    pub fn finish(&mut self) {
+        self.in_progress = false;
+        self.conflicts.clear();
+    }
+
+    /// State plus [`summary`] for the window header.
+    pub fn status_line(&self) -> String {
+        let state = if self.in_progress {
+            "in progress"
+        } else if self.output.is_empty() {
+            "ready"
+        } else {
+            "finished"
+        };
+        format!("{state} - {}", summary(&self.commit, &self.conflicts))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +392,73 @@ Unmerged paths:
     #[test]
     fn summary_empty_commit_label() {
         assert_eq!(summary("  ", &[]), "cherry-pick (no commit): no conflicts");
+    }
+
+    #[test]
+    fn session_starts_from_a_trimmed_commit_and_rejects_blank() {
+        assert!(Session::new("  ").is_none());
+        let session = Session::new(" abc1234 ").unwrap();
+        assert_eq!(session.commit, "abc1234");
+        assert_eq!(session.pick_command(), "git cherry-pick abc1234");
+        assert_eq!(
+            session.status_line(),
+            "ready - cherry-pick abc1234: no conflicts"
+        );
+    }
+
+    #[test]
+    fn session_records_a_clean_pick() {
+        let mut session = Session::new("abc1234").unwrap();
+        session.record(
+            "[main def5678] Add the parser\n 1 file changed, 2 insertions(+)\n",
+            true,
+        );
+        assert!(session.conflicts.is_empty());
+        assert!(!session.in_progress);
+        assert_eq!(session.output.len(), 2);
+        assert_eq!(
+            session.status_line(),
+            "finished - cherry-pick abc1234: no conflicts"
+        );
+    }
+
+    #[test]
+    fn session_records_conflicts_and_blocks_continue() {
+        let mut session = Session::new("abc1234").unwrap();
+        session.record(CONFLICT_OUTPUT, false);
+        assert_eq!(session.conflicts, files(&["src/a.rs", "src/b.rs"]));
+        assert!(session.in_progress);
+        assert!(session.can_abort());
+        assert!(!session.can_continue());
+        assert!(session.abort_hint().contains("preserved"));
+    }
+
+    #[test]
+    fn session_resolves_paths_one_by_one() {
+        let mut session = Session::new("abc1234").unwrap();
+        session.record(CONFLICT_OUTPUT, false);
+        assert!(session.resolve("src/a.rs"));
+        assert!(!session.resolve("src/a.rs"));
+        assert!(!session.can_continue());
+        assert!(session.resolve("src/b.rs"));
+        assert!(session.can_continue());
+    }
+
+    #[test]
+    fn session_failure_without_conflicts_is_not_in_progress() {
+        let mut session = Session::new("badrev").unwrap();
+        session.record("fatal: bad revision 'badrev'\n", false);
+        assert!(!session.in_progress);
+        assert!(!session.can_abort());
+    }
+
+    #[test]
+    fn session_finish_clears_the_sequencer_state() {
+        let mut session = Session::new("abc1234").unwrap();
+        session.record(CONFLICT_OUTPUT, false);
+        session.finish();
+        assert!(!session.in_progress);
+        assert!(session.conflicts.is_empty());
+        assert_eq!(session.commit, "abc1234");
     }
 }

@@ -273,6 +273,76 @@ pub fn default_index(calls: &[CallSite], caret: usize) -> Option<usize> {
     after.or_else(|| calls.len().checked_sub(1))
 }
 
+/// Keyboard-addressable popup for choosing one call on a line.
+///
+/// `open` collects the candidates and preselects the one under the caret;
+/// `move_by` walks the list, `rows` renders it with a marker and `confirm`
+/// hands the chosen call back to the debugger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepPopup {
+    calls: Vec<CallSite>,
+    selected: usize,
+}
+
+impl StepPopup {
+    /// Open on a line, preselecting the candidate at `caret`.
+    ///
+    /// `None` when the line has no call to step into.
+    pub fn open(line: &str, caret: usize) -> Option<Self> {
+        let calls = calls_on_line(line);
+        let selected = default_index(&calls, caret)?;
+        Some(Self { calls, selected })
+    }
+
+    /// The candidates, in source order.
+    pub fn calls(&self) -> &[CallSite] {
+        &self.calls
+    }
+
+    /// Index of the highlighted candidate.
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    /// The highlighted candidate.
+    pub fn selected_call(&self) -> Option<&CallSite> {
+        self.calls.get(self.selected)
+    }
+
+    /// Popup rows, the selected one marked with `>`.
+    pub fn rows(&self) -> Vec<String> {
+        self.calls
+            .iter()
+            .enumerate()
+            .map(|(index, site)| {
+                let marker = if index == self.selected { ">" } else { " " };
+                format!("{marker} {}", label(site, ""))
+            })
+            .collect()
+    }
+
+    /// Move the highlight by `delta`, clamped to the list.
+    ///
+    /// Returns whether the selection changed.
+    pub fn move_by(&mut self, delta: isize) -> bool {
+        let Some(last) = self.calls.len().checked_sub(1) else {
+            return false;
+        };
+        let next = self.selected.saturating_add_signed(delta).min(last);
+        if next == self.selected {
+            return false;
+        }
+        self.selected = next;
+        true
+    }
+
+    /// The call to step into.
+    pub fn confirm(&self) -> Option<&CallSite> {
+        self.selected_call()
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +443,42 @@ mod tests {
         // Past every call: the last one.
         assert_eq!(default_index(&calls, 99), Some(1));
         assert_eq!(default_index(&[], 0), None);
+    }
+
+    #[test]
+    fn popup_opens_on_the_call_under_the_caret() {
+        let popup = StepPopup::open("outer(inner(x)); other()", 8).unwrap();
+        assert_eq!(popup.calls().len(), 3);
+        assert_eq!(popup.selected_call().unwrap().callee, "inner");
+        assert_eq!(
+            popup.rows(),
+            vec![
+                "  outer() at column 1".to_string(),
+                "> inner() at column 7".to_string(),
+                "  other() at column 18".to_string(),
+            ]
+        );
+        assert_eq!(StepPopup::open("plain text", 0), None);
+    }
+
+    #[test]
+    fn popup_moves_within_the_list() {
+        let mut popup = StepPopup::open("a(); b()", 0).unwrap();
+        assert_eq!(popup.selected(), 0);
+        assert!(popup.move_by(1));
+        assert_eq!(popup.selected(), 1);
+        // Already at the end: clamped, nothing changes.
+        assert!(!popup.move_by(1));
+        assert_eq!(popup.selected(), 1);
+        assert!(popup.move_by(-9));
+        assert_eq!(popup.selected(), 0);
+    }
+
+    #[test]
+    fn popup_confirms_the_highlighted_call() {
+        let mut popup = StepPopup::open("a(); b()", 0).unwrap();
+        assert_eq!(popup.confirm().unwrap().callee, "a");
+        popup.move_by(1);
+        assert_eq!(popup.confirm().unwrap().callee, "b");
     }
 }

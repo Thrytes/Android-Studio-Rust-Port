@@ -96,6 +96,27 @@ pub fn is_instant(motion: &Motion) -> bool {
     !motion.animations || motion.duration_ms == 0
 }
 
+/// Settings text for `motion`, the inverse of [`parse`].
+pub fn setting(motion: &Motion) -> String {
+    format!(
+        "animations={} duration={}",
+        if motion.animations { "on" } else { "off" },
+        motion.duration_ms
+    )
+}
+
+/// Transition length in seconds for egui's `Style::animation_time`.
+///
+/// Disabled motion always yields zero, so panel transitions become instant
+/// even when the saved duration is still non-zero.
+pub fn animation_seconds(motion: &Motion) -> f32 {
+    if is_instant(motion) {
+        0.0
+    } else {
+        motion.duration_ms as f32 / 1000.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +237,45 @@ mod tests {
                 animations: true,
                 duration_ms: DEFAULT_DURATION_MS,
             }
+        );
+    }
+
+    #[test]
+    fn setting_round_trips_through_parse() {
+        for motion in [
+            parse("animations=off"),
+            parse("animations=on duration=350"),
+            Motion {
+                animations: true,
+                duration_ms: 0,
+            },
+        ] {
+            assert_eq!(parse(&setting(&motion)), motion);
+        }
+    }
+
+    #[test]
+    fn animation_seconds_is_zero_when_instant() {
+        assert_eq!(
+            animation_seconds(&Motion {
+                animations: true,
+                duration_ms: 200,
+            }),
+            0.2
+        );
+        assert_eq!(
+            animation_seconds(&Motion {
+                animations: false,
+                duration_ms: 200,
+            }),
+            0.0
+        );
+        assert_eq!(
+            animation_seconds(&Motion {
+                animations: true,
+                duration_ms: 0,
+            }),
+            0.0
         );
     }
 }

@@ -60,6 +60,67 @@ pub fn summary(home: &str) -> String {
     format!("Gradle home: {} (cache {})", normalize(home), cache_dir(home))
 }
 
+/// Whether two home paths name the same directory.
+///
+/// Separators are normalized; on Windows the comparison ignores ASCII case
+/// because its file system does.
+pub fn same_path(left: &str, right: &str) -> bool {
+    let left = normalize(left);
+    let right = normalize(right);
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(&right)
+    } else {
+        left == right
+    }
+}
+
+/// Check that the home Gradle reported is the one that was requested.
+pub fn verify(requested: &str, reported: &str) -> Result<(), String> {
+    if same_path(requested, reported) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Gradle used {} instead of {}",
+            normalize(reported),
+            normalize(requested)
+        ))
+    }
+}
+
+/// Home Gradle prints in its output, e.g. `Gradle user home: D:/cache`.
+///
+/// Accepts the `--info` header spelling and the `gradleUserHome` property one.
+pub fn reported_home(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let line = line.trim();
+        let rest = line
+            .strip_prefix("Gradle user home:")
+            .or_else(|| line.strip_prefix("Gradle user home="))
+            .or_else(|| line.strip_prefix("gradleUserHome:"));
+        if let Some(rest) = rest {
+            let value = rest.trim();
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// PowerShell command that runs `task` against an isolated cache.
+///
+/// An empty task falls back to `help`, which resolves the cache without
+/// running a real build.
+pub fn command(home: &str, task: &str) -> String {
+    let task = task.trim();
+    let task = if task.is_empty() { "help" } else { task };
+    format!(
+        "$env:GRADLE_USER_HOME = '{}'; ./gradlew {}",
+        normalize(home),
+        task
+    )
+}
+
 /// Trimmed candidate, or `None` when absent or blank.
 fn usable(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
@@ -207,6 +268,49 @@ mod tests {
         assert_eq!(
             effective(None, None, Some("gradle.user.home=   "), "D:/default"),
             "D:/default"
+        );
+    }
+
+    #[test]
+    fn same_path_normalizes_separators_and_windows_case() {
+        assert!(same_path("D:/cache/", "D:\\cache"));
+        assert!(!same_path("D:/cache", "D:/other"));
+        if cfg!(windows) {
+            assert!(same_path("d:/CACHE", "D:\\cache"));
+        }
+    }
+
+    #[test]
+    fn verify_accepts_the_requested_home_and_explains_a_mismatch() {
+        assert!(verify("D:/cache", "D:\\cache\\").is_ok());
+        let error = verify("D:/cache", "C:/Users/me/.gradle").unwrap_err();
+        assert!(error.contains("C:/Users/me/.gradle"), "{error}");
+        assert!(error.contains("D:/cache"), "{error}");
+    }
+
+    #[test]
+    fn reported_home_reads_gradle_lines() {
+        assert_eq!(
+            reported_home("Starting a Gradle Daemon\nGradle user home: D:/cache\n"),
+            Some("D:/cache".to_string())
+        );
+        assert_eq!(
+            reported_home("gradleUserHome: C:\\Users\\me\\.gradle"),
+            Some("C:\\Users\\me\\.gradle".to_string())
+        );
+        assert_eq!(reported_home("BUILD SUCCESSFUL"), None);
+        assert_eq!(reported_home("Gradle user home:   "), None);
+    }
+
+    #[test]
+    fn command_pins_the_home_and_defaults_to_help() {
+        assert_eq!(
+            command("D:/cache", " assembleDebug "),
+            "$env:GRADLE_USER_HOME = 'D:/cache'; ./gradlew assembleDebug"
+        );
+        assert_eq!(
+            command("D:\\cache\\", ""),
+            "$env:GRADLE_USER_HOME = 'D:/cache'; ./gradlew help"
         );
     }
 }

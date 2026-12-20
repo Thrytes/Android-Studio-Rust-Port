@@ -58,6 +58,40 @@ pub fn result_ok(output: &str) -> bool {
     output.contains("Success")
 }
 
+/// Outcome of one clear-and-relaunch check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// `pm clear` reported success.
+    pub cleared: bool,
+    /// Preferences still present on the next launch.
+    pub remaining: Vec<(String, String)>,
+    /// True only when the clear succeeded and nothing survived.
+    pub verified: bool,
+    /// One-line description.
+    pub summary: String,
+}
+
+/// Decide whether a fixture reset worked.
+///
+/// `before` is the preference dump before the clear, `after` the dump from the
+/// next launch and `output` the `pm clear` answer. A failed clear or any
+/// surviving preference is not verified.
+pub fn outcome(
+    before: &[(String, String)],
+    after: &[(String, String)],
+    output: &str,
+) -> Outcome {
+    let cleared = result_ok(output);
+    let remaining = after.to_vec();
+    let verified = empty_after_clear(&remaining, cleared);
+    Outcome {
+        cleared,
+        summary: summary(before, verified),
+        remaining,
+        verified,
+    }
+}
+
 /// One-line outcome for the fixture check.
 pub fn summary(before: &[(String, String)], cleared: bool) -> String {
     if cleared {
@@ -147,5 +181,30 @@ mod tests {
     #[test]
     fn summary_of_empty_prefs_reports_zero() {
         assert_eq!(summary(&[], true), "0 preference(s) cleared");
+    }
+
+    #[test]
+    fn outcome_verifies_a_successful_clear_with_no_survivors() {
+        let before = prefs(&[("theme", "dark"), ("n", "1")]);
+        let result = outcome(&before, &[], "Success");
+        assert!(result.cleared);
+        assert!(result.verified);
+        assert!(result.remaining.is_empty());
+        assert_eq!(result.summary, "2 preference(s) cleared");
+    }
+
+    #[test]
+    fn outcome_rejects_survivors_or_a_failed_clear() {
+        let before = prefs(&[("theme", "dark")]);
+        let survivors = prefs(&[("theme", "dark")]);
+        let result = outcome(&before, &survivors, "Success");
+        assert!(!result.verified);
+        assert_eq!(result.remaining, survivors);
+        assert_eq!(result.summary, "1 preference(s) still present");
+
+        // An empty dump after a failed clear is not proof either.
+        let failed = outcome(&before, &[], "Error: package not installed");
+        assert!(!failed.cleared);
+        assert!(!failed.verified);
     }
 }

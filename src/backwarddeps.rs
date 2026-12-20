@@ -93,6 +93,11 @@ pub fn transitive(edges: &[Edge], library: &str) -> Vec<String> {
         let target = seen[next].clone();
         next += 1;
         for edge in edges {
+            // Test trees are not production callers; `referencers` filters
+            // them too, so both views agree on what is production.
+            if !production(&edge.path) {
+                continue;
+            }
             if covers(&edge.to, &target) && !seen.iter().any(|package| package == &edge.from) {
                 seen.push(edge.from.clone());
                 if edge.from != library {
@@ -294,6 +299,15 @@ mod tests {
             edge("com.a", "com.lib", "p", 1),
         ];
         assert_eq!(transitive(&edges, "com.lib"), vec!["com.a", "com.b"]);
+    }
+
+    #[test]
+    fn transitive_skips_test_sources() {
+        let edges = vec![
+            edge("com.app", "com.lib", "app/src/main/java/com/app/A.kt", 1),
+            edge("com.test", "com.lib", "app/src/test/java/com/test/T.kt", 1),
+        ];
+        assert_eq!(transitive(&edges, "com.lib"), vec!["com.app"]);
     }
 
     #[test]

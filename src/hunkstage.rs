@@ -172,6 +172,171 @@ pub fn stage_command(patch_path: &str) -> String {
     format!("git apply --cached \"{}\"", patch_path)
 }
 
+/// Process arguments that stage a saved patch, for a caller that spawns Git
+/// directly instead of going through a shell.
+pub fn stage_args(patch_path: &str) -> Vec<String> {
+    vec![
+        "apply".to_string(),
+        "--cached".to_string(),
+        patch_path.to_string(),
+    ]
+}
+
+/// One file's staged-line selection across its hunks (RS-306).
+///
+/// The session keeps the parsed hunks and, per hunk, the 0-based indices of
+/// the lines to stage. [`Session::patch`] renders only the hunks that have a
+/// selection, with unselected removals turned back into context, so the
+/// neighboring edits stay in the worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    file: String,
+    hunks: Vec<Hunk>,
+    selected: Vec<Vec<usize>>,
+}
+
+impl Session {
+    /// Parse a unified diff for `file` and start with nothing selected.
+    pub fn new(file: &str, patch: &str) -> Session {
+        let hunks = parse(patch);
+        let selected = vec![Vec::new(); hunks.len()];
+        Session {
+            file: file.to_string(),
+            hunks,
+            selected,
+        }
+    }
+
+    /// Path the patch is written for.
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    /// Every parsed hunk.
+    pub fn hunks(&self) -> &[Hunk] {
+        &self.hunks
+    }
+
+    /// Selected line indices of one hunk.
+    pub fn selected(&self, hunk: usize) -> &[usize] {
+        self.selected.get(hunk).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Whether a line is selected.
+    pub fn is_selected(&self, hunk: usize, line: usize) -> bool {
+        self.selected(hunk).contains(&line)
+    }
+
+    /// Select or deselect one line; returns its new state.
+    ///
+    /// Context lines and out-of-range indices are errors: context is already
+    /// in both versions, so staging it is meaningless.
+    pub fn toggle(&mut self, hunk: usize, line: usize) -> Result<bool, String> {
+        let source = self
+            .hunks
+            .get(hunk)
+            .ok_or_else(|| format!("hunk {hunk} is out of range"))?;
+        validate_selection(source, &[line])?;
+        let selection = self
+            .selected
+            .get_mut(hunk)
+            .ok_or_else(|| format!("hunk {hunk} is out of range"))?;
+        match selection.binary_search(&line) {
+            Ok(position) => {
+                selection.remove(position);
+                Ok(false)
+            }
+            Err(position) => {
+                selection.insert(position, line);
+                Ok(true)
+            }
+        }
+    }
+
+    /// Select every changed line of one hunk.
+    pub fn select_all(&mut self, hunk: usize) -> bool {
+        let Some(source) = self.hunks.get(hunk) else {
+            return false;
+        };
+        let lines = (0..source.lines.len())
+            .filter(|&index| !source.lines[index].starts_with(' '))
+            .collect();
+        if let Some(selection) = self.selected.get_mut(hunk) {
+            *selection = lines;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Drop every selection of one hunk.
+    pub fn clear(&mut self, hunk: usize) -> bool {
+        let Some(selection) = self.selected.get_mut(hunk) else {
+            return false;
+        };
+        selection.clear();
+        true
+    }
+
+    /// Drop every selection.
+    pub fn clear_all(&mut self) {
+        for selection in &mut self.selected {
+            selection.clear();
+        }
+    }
+
+    /// Total selected lines.
+    pub fn selected_count(&self) -> usize {
+        self.selected.iter().map(Vec::len).sum()
+    }
+
+    /// Hunks with at least one selected line.
+    pub fn staged_hunks(&self) -> usize {
+        self.selected.iter().filter(|lines| !lines.is_empty()).count()
+    }
+
+    /// Whether nothing is selected, so there is no patch to stage.
+    pub fn is_empty(&self) -> bool {
+        self.selected_count() == 0
+    }
+
+    /// Check every hunk's selection against its lines.
+    pub fn validate(&self) -> Result<(), String> {
+        for (index, selection) in self.selected.iter().enumerate() {
+            if let Some(hunk) = self.hunks.get(index) {
+                validate_selection(hunk, selection)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The patch for the current selection; empty when nothing is selected.
+    pub fn patch(&self) -> String {
+        let staged: Vec<Hunk> = self
+            .hunks
+            .iter()
+            .zip(&self.selected)
+            .filter(|(_, selection)| !selection.is_empty())
+            .map(|(hunk, selection)| select_lines(hunk, selection))
+            .collect();
+        if staged.is_empty() {
+            String::new()
+        } else {
+            to_patch(&self.file, &staged)
+        }
+    }
+
+    /// One-line status for the commit view.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} line(s) in {} of {} hunk(s) selected",
+            self.selected_count(),
+            self.staged_hunks(),
+            self.hunks.len()
+        )
+    }
+}
+
 /// Read `@@ -old_start,old_count +new_start,new_count @@`.
 fn parse_header(header: &str) -> Option<(usize, usize, usize, usize)> {
     let rest = header.strip_prefix("@@ -")?;
@@ -376,5 +541,86 @@ index 1111111..2222222 100644
             stage_command("changes.patch"),
             "git apply --cached \"changes.patch\""
         );
+        assert_eq!(
+            stage_args("changes.patch"),
+            vec!["apply", "--cached", "changes.patch"]
+        );
+    }
+
+    #[test]
+    fn session_starts_with_nothing_selected() {
+        let session = Session::new("src/demo.rs", TWO_HUNKS);
+        assert_eq!(session.hunks().len(), 2);
+        assert!(session.is_empty());
+        assert_eq!(session.patch(), "");
+        assert_eq!(session.summary(), "0 line(s) in 0 of 2 hunk(s) selected");
+        assert_eq!(session.validate(), Ok(()));
+    }
+
+    #[test]
+    fn session_toggles_only_changed_lines() {
+        let mut session = Session::new("notes.txt", ONE_HUNK);
+        assert_eq!(session.toggle(0, 1), Ok(true));
+        assert!(session.is_selected(0, 1));
+        assert_eq!(session.toggle(0, 1), Ok(false));
+        assert!(!session.is_selected(0, 1));
+
+        assert!(session.toggle(0, 0).is_err(), "context line");
+        assert!(session.toggle(0, 9).is_err(), "out of range line");
+        assert!(session.toggle(9, 0).is_err(), "out of range hunk");
+    }
+
+    #[test]
+    fn session_select_all_takes_changed_lines() {
+        let mut session = Session::new("notes.txt", ONE_HUNK);
+        assert!(session.select_all(0));
+        assert_eq!(session.selected(0), &[1, 2, 3]);
+        assert_eq!(session.selected_count(), 3);
+        assert!(!session.select_all(9));
+    }
+
+    #[test]
+    fn session_patch_contains_only_staged_hunks() {
+        let mut session = Session::new("src/demo.rs", TWO_HUNKS);
+        session.toggle(1, 1).expect("removal");
+        session.toggle(1, 2).expect("addition");
+        let patch = session.patch();
+        assert!(patch.starts_with("--- a/src/demo.rs\n+++ b/src/demo.rs\n"));
+        assert!(patch.contains("@@ -10,2 +11,2 @@"), "{patch}");
+        assert!(!patch.contains("fn main()"), "unstaged hunk leaked: {patch}");
+    }
+
+    #[test]
+    fn session_patch_matches_select_lines() {
+        let mut session = Session::new("notes.txt", ONE_HUNK);
+        session.toggle(0, 2).expect("addition");
+        let hunk = parse(ONE_HUNK).remove(0);
+        assert_eq!(
+            session.patch(),
+            to_patch("notes.txt", &[select_lines(&hunk, &[2])])
+        );
+    }
+
+    #[test]
+    fn session_clears_selections() {
+        let mut session = Session::new("src/demo.rs", TWO_HUNKS);
+        assert!(session.select_all(0));
+        assert!(session.select_all(1));
+        assert!(session.clear(1));
+        assert_eq!(session.staged_hunks(), 1);
+        session.clear_all();
+        assert!(session.is_empty());
+        assert!(!session.clear(9));
+    }
+
+    #[test]
+    fn session_validate_rejects_a_bad_selection() {
+        let hunk = parse(ONE_HUNK).remove(0);
+        let session = Session {
+            file: "notes.txt".to_string(),
+            hunks: vec![hunk],
+            selected: vec![vec![0]],
+        };
+        assert!(session.validate().is_err());
     }
 }

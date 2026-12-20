@@ -134,6 +134,63 @@ pub fn normalize(input: &str) -> String {
     out
 }
 
+/// Infer a value from text the variables view already formatted.
+///
+/// The debugger keeps only display text per local, so the kind is recovered
+/// from the shape: `true`/`false` are bools, an integer is an int, `null` is
+/// null, a `<tag> #<id>` reference is an object and everything else is a
+/// string. Floats, chars and hex fall back to string: they stay visible but
+/// cannot take part in arithmetic.
+pub fn value_from_text(text: &str) -> Value {
+    let trimmed = text.trim();
+    let kind = if matches!(trimmed, "true" | "false") {
+        "bool"
+    } else if trimmed == "null" {
+        "null"
+    } else if trimmed.parse::<i64>().is_ok() {
+        "int"
+    } else if is_reference(trimmed) {
+        "object"
+    } else {
+        "string"
+    };
+    Value {
+        kind: kind.to_string(),
+        text: trimmed.to_string(),
+    }
+}
+
+/// Whether `text` is a JDWP reference such as `object #12` or `array #7`.
+fn is_reference(text: &str) -> bool {
+    let Some((tag, id)) = text.split_once(" #") else {
+        return false;
+    };
+    matches!(tag, "object" | "string" | "array")
+        && !id.is_empty()
+        && id.chars().all(|ch| ch.is_ascii_digit())
+}
+
+/// Bind the variables of one suspended frame for [`evaluate`].
+///
+/// `variables` are `(name, displayed value)` pairs as the debugger stores
+/// them; later duplicates shadow earlier ones, matching nested scopes.
+pub fn frame_from_variables(variables: &[(String, String)]) -> Vec<(String, Value)> {
+    variables
+        .iter()
+        .map(|(name, text)| (name.clone(), value_from_text(text)))
+        .collect()
+}
+
+/// Parse, evaluate and render one expression against a suspended frame.
+///
+/// `variables` are `(name, displayed value)` pairs from the variables view.
+/// The result is the same text [`display`] produces, ready to show after `=`.
+pub fn evaluate_in_frame(input: &str, variables: &[(String, String)]) -> Result<String, String> {
+    let expr = parse(input)?;
+    let frame = frame_from_variables(variables);
+    Ok(display(&evaluate(&expr, &frame)?))
+}
+
 /// Apply one binary operator to already-evaluated operands.
 fn binary(left: &Value, op: &str, right: &Value) -> Result<Value, String> {
     match (left.kind.as_str(), right.kind.as_str()) {
@@ -554,5 +611,67 @@ mod tests {
     fn parse_errors_name_the_position() {
         let error = parse("1 +").unwrap_err();
         assert!(error.contains("position"), "{error}");
+    }
+
+    #[test]
+    fn value_from_text_recovers_the_variables_view_kinds() {
+        assert_eq!(value_from_text("42"), int("42"));
+        assert_eq!(value_from_text("-7"), int("-7"));
+        assert_eq!(
+            value_from_text("true"),
+            Value {
+                kind: "bool".to_string(),
+                text: "true".to_string(),
+            }
+        );
+        assert_eq!(value_from_text("null").kind, "null");
+        assert_eq!(value_from_text("object #12").kind, "object");
+        assert_eq!(value_from_text("string #3").kind, "object");
+        assert_eq!(value_from_text("array #7").kind, "object");
+        assert_eq!(value_from_text("Ada").kind, "string");
+        // Floats, hex and empty text stay strings: no arithmetic is invented.
+        assert_eq!(value_from_text("1.5").kind, "string");
+        assert_eq!(value_from_text("deadbeef").kind, "string");
+        assert_eq!(value_from_text("").kind, "string");
+    }
+
+    #[test]
+    fn evaluate_in_frame_reads_the_suspended_locals() {
+        let variables = vec![
+            ("count".to_string(), "41".to_string()),
+            ("name".to_string(), "Ada".to_string()),
+            ("ok".to_string(), "true".to_string()),
+        ];
+        assert_eq!(
+            evaluate_in_frame("count + 1", &variables).unwrap(),
+            "int 42"
+        );
+        assert_eq!(
+            evaluate_in_frame(r#""hi " + name"#, &variables).unwrap(),
+            r#"string "hi Ada""#
+        );
+        assert_eq!(evaluate_in_frame("ok", &variables).unwrap(), "bool true");
+    }
+
+    #[test]
+    fn evaluate_in_frame_prefers_the_innermost_binding() {
+        let variables = vec![
+            ("count".to_string(), "1".to_string()),
+            ("count".to_string(), "2".to_string()),
+        ];
+        assert_eq!(
+            evaluate_in_frame("count * 10", &variables).unwrap(),
+            "int 20"
+        );
+    }
+
+    #[test]
+    fn evaluate_in_frame_rejects_unknown_names_and_objects() {
+        let variables = vec![("obj".to_string(), "object #9".to_string())];
+        let error = evaluate_in_frame("missing + 1", &variables).unwrap_err();
+        assert!(error.contains("missing"), "{error}");
+        let error = evaluate_in_frame("obj.field", &variables).unwrap_err();
+        assert!(error.contains("unsupported"), "{error}");
+        assert!(evaluate_in_frame("1 +", &variables).is_err());
     }
 }

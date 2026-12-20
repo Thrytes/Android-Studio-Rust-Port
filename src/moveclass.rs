@@ -5,9 +5,12 @@
 //! declaration in the moved file plus every import that named the old
 //! location.
 //!
-//! Only explicit imports are repaired. A reference in the same package that
-//! needs no import stays untouched - it remains valid only if that file moves
-//! too, which this planner does not do.
+//! Explicit imports are rewritten, and a caller in the old package that used
+//! the type without an import gets one for the new location. A file that
+//! declares its own type of the same name is left alone: an import there would
+//! collide, so the move has to be resolved by the caller's semantic identity.
+//! Moving to the default package repairs no same-package caller, because
+//! Kotlin cannot import a declaration from the default package.
 //!
 //! Everything is string/char based: paths are split on `/` or `\`, no byte
 //! index is used that did not come from `str` itself, so non-ASCII identifiers
@@ -61,13 +64,40 @@ pub fn plan(files: &[(String, &str)], type_name: &str, target_package: &str) -> 
                 after: rewrite_package_line(before, &target),
             });
         }
-        // Only explicit imports are repaired: a same-package reference without
-        // an import stays valid only if its file moves too.
         for (path, text) in files.iter().map(|(path, text)| (path.as_str(), *text)) {
             if path == source_path {
                 continue;
             }
             collect_import_edits(path, text, &source, type_name, &target, &mut edits);
+        }
+        // A caller in the old package referred to the type without an import;
+        // after the move it needs one. Skip files already edited above (their
+        // import was rewritten), files that declare their own type of that
+        // name (an import would collide) and files that already import the
+        // target. A move to the default package has no importable name.
+        if !target.is_empty() {
+            for (path, text) in files.iter().map(|(path, text)| (path.as_str(), *text)) {
+                if path == source_path
+                    || edits.iter().any(|edit| edit.path == path)
+                    || declares_type(text, type_name)
+                    || !references_type(text, type_name)
+                    || already_imports(text, &target, type_name)
+                {
+                    continue;
+                }
+                let Some((line, before, package)) = package_declaration(text) else {
+                    continue;
+                };
+                if package != source {
+                    continue;
+                }
+                edits.push(Edit {
+                    path: path.to_string(),
+                    line: line + 1,
+                    before: before.to_string(),
+                    after: format!("{before}\nimport {target}.{type_name}"),
+                });
+            }
         }
     }
     Some(MovePlan { source, target, edits })
@@ -129,6 +159,26 @@ pub fn apply_edits(text: &str, edits: &[Edit]) -> String {
         }
     }
     result
+}
+
+/// Whether [`apply_edits`] would use every edit.
+///
+/// [`apply_edits`] skips an edit whose `before` line is no longer in the text,
+/// so a stale plan can apply partially. A caller that writes to the workspace
+/// checks this first and refuses instead.
+pub fn all_edits_applied(text: &str, edits: &[Edit]) -> bool {
+    let mut used = vec![false; edits.len()];
+    for line in text.split_inclusive('\n') {
+        let (content, _) = split_line_ending(line);
+        for (index, edit) in edits.iter().enumerate() {
+            if used[index] || content.trim() != edit.before.trim() {
+                continue;
+            }
+            used[index] = true;
+            break;
+        }
+    }
+    used.iter().all(|used| *used)
 }
 
 /// Split a line (with its terminator) into content and the exact terminator.
@@ -238,6 +288,29 @@ fn line_declares_type(line: &str, type_name: &str) -> bool {
 /// Keywords that introduce a named type declaration.
 fn is_type_keyword(word: &str) -> bool {
     matches!(word, "class" | "interface" | "object" | "enum" | "record")
+}
+
+/// Whether any code line uses `type_name` as an identifier.
+///
+/// Over-eager on purpose: a string that happens to read like the name only
+/// earns an unused import, while a missed use would stop compiling.
+fn references_type(text: &str, type_name: &str) -> bool {
+    text.lines().any(|line| {
+        strip_line_comment(line)
+            .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .any(|word| word == type_name)
+    })
+}
+
+/// Whether `text` already imports `type_name` from `package`, explicitly or
+/// through a wildcard (an alias import still has the same path token).
+fn already_imports(text: &str, package: &str, type_name: &str) -> bool {
+    let explicit = format!("{package}.{type_name}");
+    let wildcard = format!("{package}.*");
+    text.lines().any(|line| match import_path_span(line) {
+        Some((path, _, _)) => path == explicit || path == wildcard,
+        None => false,
+    })
 }
 
 /// Queue edits for imports of the moved type in one file.
@@ -518,5 +591,139 @@ mod tests {
             let files = [file("src/main/kotlin/com/a/Foo.kt", declaration)];
             assert!(plan(&files, "Foo", "com.b").is_some(), "{declaration}");
         }
+    }
+
+    #[test]
+    fn same_package_caller_gets_an_import() {
+        let files = [
+            file("src/main/kotlin/com/a/Foo.kt", "package com.a\n\nclass Foo\n"),
+            file(
+                "src/main/kotlin/com/a/Use.kt",
+                "package com.a\n\nfun use() = Foo()\n",
+            ),
+        ];
+        let plan = plan(&files, "Foo", "com.b").unwrap();
+        let edit = plan
+            .edits
+            .iter()
+            .find(|edit| edit.path.ends_with("Use.kt"))
+            .expect("the old-package caller needs an import");
+        assert_eq!(edit.line, 2);
+        assert_eq!(edit.before, "package com.a");
+        assert_eq!(edit.after, "package com.a\nimport com.b.Foo");
+        // Applying it keeps the caller's remaining lines byte-identical.
+        let text = "package com.a\n\nfun use() = Foo()\n";
+        assert_eq!(
+            apply_edits(text, std::slice::from_ref(edit)),
+            "package com.a\nimport com.b.Foo\n\nfun use() = Foo()\n"
+        );
+    }
+
+    #[test]
+    fn same_package_caller_without_a_reference_is_untouched() {
+        let files = [
+            file("src/main/kotlin/com/a/Foo.kt", "package com.a\nclass Foo\n"),
+            file("src/main/kotlin/com/a/Other.kt", "package com.a\nclass Other\n"),
+        ];
+        let plan = plan(&files, "Foo", "com.b").unwrap();
+        assert_eq!(plan.edits.len(), 1);
+        assert_eq!(plan.edits[0].path, "src/main/kotlin/com/a/Foo.kt");
+    }
+
+    #[test]
+    fn same_package_caller_with_an_explicit_import_is_rewritten_once() {
+        let files = [
+            file("src/main/kotlin/com/a/Foo.kt", "package com.a\nclass Foo\n"),
+            file(
+                "src/main/kotlin/com/a/Use.kt",
+                "package com.a\nimport com.a.Foo\nfun use() = Foo()\n",
+            ),
+        ];
+        let plan = plan(&files, "Foo", "com.b").unwrap();
+        let edits: Vec<&Edit> = plan
+            .edits
+            .iter()
+            .filter(|edit| edit.path.ends_with("Use.kt"))
+            .collect();
+        assert_eq!(edits.len(), 1, "one import line, not a rewrite plus an add");
+        assert_eq!(edits[0].after, "import com.b.Foo");
+    }
+
+    #[test]
+    fn same_package_caller_already_importing_the_target_is_untouched() {
+        let files = [
+            file("src/main/kotlin/com/a/Foo.kt", "package com.a\nclass Foo\n"),
+            file(
+                "src/main/kotlin/com/a/Use.kt",
+                "package com.a\nimport com.b.Foo as F\nfun use() = F()\n",
+            ),
+        ];
+        let plan = plan(&files, "Foo", "com.b").unwrap();
+        assert_eq!(plan.edits.len(), 1, "only the moved file's package line");
+    }
+
+    #[test]
+    fn same_package_file_declaring_its_own_type_is_untouched() {
+        let files = [
+            file("src/main/kotlin/com/a/Foo.kt", "package com.a\nclass Foo\n"),
+            file(
+                "src/main/kotlin/com/a/Foo2.kt",
+                "package com.a\nclass Foo\nfun use() = Foo()\n",
+            ),
+        ];
+        let plan = plan(&files, "Foo", "com.b").unwrap();
+        assert_eq!(plan.edits.len(), 1, "an import would collide with Foo2.kt");
+    }
+
+    #[test]
+    fn moving_to_the_default_package_repairs_no_caller() {
+        let files = [
+            file("src/main/kotlin/com/a/Foo.kt", "package com.a\nclass Foo\n"),
+            file(
+                "src/main/kotlin/com/a/Use.kt",
+                "package com.a\nfun use() = Foo()\n",
+            ),
+        ];
+        let plan = plan(&files, "Foo", "").unwrap();
+        assert_eq!(plan.edits.len(), 1, "the default package is not importable");
+    }
+
+    #[test]
+    fn all_edits_applied_detects_a_stale_edit() {
+        let text = "package com.a\nimport com.a.Foo\n";
+        let fresh = [
+            Edit {
+                path: "A.kt".into(),
+                line: 1,
+                before: "package com.a".into(),
+                after: "package com.b".into(),
+            },
+            Edit {
+                path: "A.kt".into(),
+                line: 2,
+                before: "import com.a.Foo".into(),
+                after: "import com.b.Foo".into(),
+            },
+        ];
+        assert!(all_edits_applied(text, &fresh));
+        let stale = [
+            fresh[0].clone(),
+            Edit {
+                path: "A.kt".into(),
+                line: 2,
+                before: "import com.a.Foo".into(),
+                after: "import com.b.Foo".into(),
+            },
+            Edit {
+                path: "A.kt".into(),
+                line: 3,
+                before: "import com.old.Bar".into(),
+                after: "import com.b.Bar".into(),
+            },
+        ];
+        assert!(!all_edits_applied(text, &stale));
+        // One edit used once: two identical edits need two matching lines.
+        let doubled = [fresh[0].clone(), fresh[0].clone()];
+        assert!(!all_edits_applied(text, &doubled));
     }
 }

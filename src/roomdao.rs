@@ -173,6 +173,51 @@ pub fn validate(sql: &str) -> Result<(), String> {
     }
 }
 
+/// Whether running the query changes the database.
+///
+/// The Database Inspector's connection is read-only, so the shortcut list
+/// must warn before a DAO `insert`/`update`/`delete` is offered.
+pub fn mutates(query: &DaoQuery) -> bool {
+    matches!(query.kind.as_str(), "insert" | "update" | "delete")
+}
+
+/// The values each placeholder currently has, in SQL order.
+///
+/// `None` marks a placeholder with no bound value yet, which the panel shows
+/// as an empty field.
+pub fn binding_rows(
+    sql: &str,
+    values: &[(String, String)],
+) -> Vec<(String, Option<String>)> {
+    params(sql)
+        .into_iter()
+        .map(|name| {
+            let value = values
+                .iter()
+                .find(|(key, _)| key == &name)
+                .map(|(_, value)| value.clone());
+            (name, value)
+        })
+        .collect()
+}
+
+/// Executable SQL for a query, or the reason it cannot run yet.
+///
+/// Validates the verb first, then requires a value for every placeholder:
+/// sending `:name` to SQLite would fail at execution with a less useful error.
+pub fn prepare(query: &DaoQuery, values: &[(String, String)]) -> Result<String, String> {
+    validate(&query.sql)?;
+    let missing: Vec<String> = binding_rows(&query.sql, values)
+        .into_iter()
+        .filter(|(_, value)| value.is_none())
+        .map(|(name, _)| format!(":{name}"))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("missing value(s) for {}", missing.join(", ")));
+    }
+    Ok(bind(&query.sql, values))
+}
+
 /// Counts per kind, e.g. `3 DAO query(ies): 2 select, 1 insert`.
 pub fn summary(queries: &[DaoQuery]) -> String {
     let mut counts: Vec<(String, usize)> = Vec::new();
@@ -495,5 +540,60 @@ interface UserDao {
             table: Some("users".to_string()),
         };
         assert_eq!(shortcut(&query), "allUsers: SELECT * FROM users (users)");
+    }
+
+    #[test]
+    fn only_write_kinds_mutate() {
+        let queries = parse_dao(DAO);
+        assert!(!mutates(&queries[0]));
+        assert!(mutates(&queries[1]));
+    }
+
+    #[test]
+    fn binding_rows_follow_the_sql() {
+        let values = vec![("id".to_string(), "42".to_string())];
+        assert_eq!(
+            binding_rows("WHERE id = :id AND name = :name", &values),
+            vec![
+                ("id".to_string(), Some("42".to_string())),
+                ("name".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn prepare_requires_every_placeholder() {
+        let query = DaoQuery {
+            method: "find".to_string(),
+            sql: "SELECT * FROM users WHERE id = :id AND name = :name".to_string(),
+            kind: "select".to_string(),
+            table: Some("users".to_string()),
+        };
+        assert_eq!(
+            prepare(&query, &[("id".to_string(), "42".to_string())]),
+            Err("missing value(s) for :name".to_string())
+        );
+        assert_eq!(
+            prepare(
+                &query,
+                &[
+                    ("id".to_string(), "42".to_string()),
+                    ("name".to_string(), "Ada".to_string())
+                ]
+            )
+            .unwrap(),
+            "SELECT * FROM users WHERE id = 42 AND name = 'Ada'"
+        );
+    }
+
+    #[test]
+    fn prepare_rejects_unsupported_sql() {
+        let query = DaoQuery {
+            method: "raw".to_string(),
+            sql: "PRAGMA table_info(users)".to_string(),
+            kind: "pragma".to_string(),
+            table: None,
+        };
+        assert!(prepare(&query, &[]).is_err());
     }
 }

@@ -17,6 +17,14 @@ pub struct Statement {
     pub text: String,
 }
 
+/// Result of moving a statement: the new document and the caret line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub text: String,
+    /// 1-based line that keeps the caret on the moved statement.
+    pub caret_line: usize,
+}
+
 /// Line suffixes that mean the statement continues on the next line.
 const CONTINUATION_SUFFIXES: &[&str] = &[
     ",", "+", "-", "*", "/", "%", "=", "==", "!=", "<=", ">=", "&&", "||", "&", "|", "^",
@@ -122,6 +130,38 @@ fn block_bounds(lines: &[&str]) -> Option<(usize, usize)> {
     None
 }
 
+/// Every brace block as inclusive 0-based line ranges, in closing order.
+///
+/// Unlike [`block_bounds`], nested blocks are kept, so a caret inside a method
+/// can be paired with the nearest enclosing body instead of the class body.
+fn blocks(lines: &[&str]) -> Vec<(usize, usize)> {
+    let mut state = ScanState::default();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut found = Vec::new();
+    for (line_index, line) in lines.iter().enumerate() {
+        for (_, ch) in code_events(line, &mut state) {
+            match ch {
+                '{' => stack.push(line_index),
+                '}' => {
+                    if let Some(open) = stack.pop() {
+                        found.push((open, line_index));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// The smallest block whose body strictly contains `line` (0-based).
+fn innermost_block(lines: &[&str], line: usize) -> Option<(usize, usize)> {
+    blocks(lines)
+        .into_iter()
+        .filter(|(open, close)| *open < line && line < *close)
+        .min_by_key(|(open, close)| close - open)
+}
+
 /// Bracket nesting while walking a statement line by line.
 #[derive(Clone, Copy, Default)]
 struct Depth {
@@ -220,6 +260,11 @@ pub fn statements(text: &str) -> Vec<Statement> {
     let Some((open, close)) = block_bounds(&lines) else {
         return Vec::new();
     };
+    statements_between(&lines, open, close)
+}
+
+/// Statements in the body of one block (0-based `open`/`close` line range).
+fn statements_between(lines: &[&str], open: usize, close: usize) -> Vec<Statement> {
     let mut found = Vec::new();
     let mut index = open + 1;
     let mut comments: Vec<usize> = Vec::new();
@@ -235,7 +280,7 @@ pub fn statements(text: &str) -> Vec<Statement> {
             index += 1;
             continue;
         }
-        let end = statement_end(&lines, index, close);
+        let end = statement_end(lines, index, close);
         let start = comments.first().copied().unwrap_or(index);
         found.push(Statement {
             start_line: start + 1,
@@ -249,8 +294,13 @@ pub fn statements(text: &str) -> Vec<Statement> {
 }
 
 /// The statement whose inclusive line range contains `line`.
+///
+/// The nearest enclosing block wins, so a line inside a nested method body
+/// resolves to that body's statement rather than to the method declaration.
 pub fn statement_at(text: &str, line: usize) -> Option<Statement> {
-    statements(text)
+    let lines: Vec<&str> = text.split('\n').collect();
+    let (open, close) = innermost_block(&lines, line.checked_sub(1)?)?;
+    statements_between(&lines, open, close)
         .into_iter()
         .find(|statement| statement.start_line <= line && line <= statement.end_line)
 }
@@ -274,10 +324,18 @@ pub fn with_comments(text: &str, statement: &Statement) -> (usize, usize) {
 
 /// Move the statement at `line` above its previous sibling.
 pub fn move_up(text: &str, line: usize) -> Option<String> {
-    let all = statements(text);
-    let index = all
-        .iter()
-        .position(|statement| statement.start_line <= line && line <= statement.end_line)?;
+    move_up_with_caret(text, line).map(|moved| moved.text)
+}
+
+/// Move the statement at `line` below its next sibling.
+pub fn move_down(text: &str, line: usize) -> Option<String> {
+    move_down_with_caret(text, line).map(|moved| moved.text)
+}
+
+/// Move the statement at `line` above its previous sibling, keeping the caret
+/// on the moved statement. Siblings are resolved inside the innermost block.
+pub fn move_up_with_caret(text: &str, line: usize) -> Option<Moved> {
+    let (index, all) = sibling_index(text, line)?;
     if index == 0 {
         return None;
     }
@@ -285,21 +343,26 @@ pub fn move_up(text: &str, line: usize) -> Option<String> {
     let current = &all[index];
     let (previous_start, previous_end) = with_comments(text, previous);
     let (current_start, current_end) = with_comments(text, current);
-    swap_blocks(
+    let new_text = swap_blocks(
         text,
         previous_start,
         previous_end,
         current_start,
         current_end,
-    )
+    )?;
+    let caret_line = line
+        .saturating_sub(current_start - previous_start)
+        .max(previous_start);
+    Some(Moved {
+        text: new_text,
+        caret_line,
+    })
 }
 
-/// Move the statement at `line` below its next sibling.
-pub fn move_down(text: &str, line: usize) -> Option<String> {
-    let all = statements(text);
-    let index = all
-        .iter()
-        .position(|statement| statement.start_line <= line && line <= statement.end_line)?;
+/// Move the statement at `line` below its next sibling, keeping the caret on
+/// the moved statement. Siblings are resolved inside the innermost block.
+pub fn move_down_with_caret(text: &str, line: usize) -> Option<Moved> {
+    let (index, all) = sibling_index(text, line)?;
     if index + 1 >= all.len() {
         return None;
     }
@@ -307,7 +370,24 @@ pub fn move_down(text: &str, line: usize) -> Option<String> {
     let next = &all[index + 1];
     let (current_start, current_end) = with_comments(text, current);
     let (next_start, next_end) = with_comments(text, next);
-    swap_blocks(text, current_start, current_end, next_start, next_end)
+    let new_text = swap_blocks(text, current_start, current_end, next_start, next_end)?;
+    let caret_line = (line + (next_end - current_end)).min(next_end);
+    Some(Moved {
+        text: new_text,
+        caret_line,
+    })
+}
+
+/// Sibling statements of the innermost block containing `line`, and the index
+/// of the statement that contains it.
+fn sibling_index(text: &str, line: usize) -> Option<(usize, Vec<Statement>)> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let (open, close) = innermost_block(&lines, line.checked_sub(1)?)?;
+    let all = statements_between(&lines, open, close);
+    let index = all
+        .iter()
+        .position(|statement| statement.start_line <= line && line <= statement.end_line)?;
+    Some((index, all))
 }
 
 /// Replace two ordered line blocks with the second followed by the first.
@@ -435,5 +515,56 @@ mod tests {
         assert!(statement_at("", 1).is_none());
         assert_eq!(move_up("", 1), None);
         assert_eq!(move_down("", 1), None);
+    }
+
+    const NESTED: &str = "fn main() {\n    if x {\n        one();\n        two();\n    }\n}\n";
+
+    #[test]
+    fn moves_inside_the_innermost_block() {
+        let expected = "fn main() {\n    if x {\n        two();\n        one();\n    }\n}\n";
+        assert_eq!(move_up(NESTED, 4), Some(expected.to_string()));
+        // `one` is the first sibling of the inner body: nothing to swap with,
+        // even though the enclosing `if` has a predecessor in the outer block.
+        assert_eq!(move_up(NESTED, 3), None);
+        assert_eq!(statement_at(NESTED, 3).unwrap().text, "        one();");
+    }
+
+    #[test]
+    fn moves_a_nested_block_with_its_comments_and_braces() {
+        let text =
+            "fun main() {\n    a()\n    // guard\n    if (ready) {\n        b()\n    }\n    c()\n}\n";
+        let moved = move_up_with_caret(text, 4).expect("the if block has a sibling above");
+        assert_eq!(
+            moved.text,
+            "fun main() {\n    // guard\n    if (ready) {\n        b()\n    }\n    a()\n    c()\n}\n"
+        );
+        // The caret stays on the `if` line, now one line higher.
+        assert_eq!(moved.caret_line, 3);
+        assert_eq!(moved.text.matches('{').count(), 2);
+        assert_eq!(moved.text.matches('}').count(), 2);
+    }
+
+    #[test]
+    fn move_down_reports_the_new_caret_line() {
+        let moved = move_down_with_caret(TWO, 2).expect("first statement has a successor");
+        assert_eq!(moved.text, "fn main() {\n    let b = 2;\n    let a = 1;\n}\n");
+        assert_eq!(moved.caret_line, 3);
+    }
+
+    #[test]
+    fn crlf_line_endings_survive_a_swap() {
+        let text = "fn main() {\r\n    let a = 1;\r\n    let b = 2;\r\n}\r\n";
+        assert_eq!(
+            move_up(text, 3),
+            Some("fn main() {\r\n    let b = 2;\r\n    let a = 1;\r\n}\r\n".to_string())
+        );
+    }
+
+    #[test]
+    fn braces_in_strings_and_char_literals_do_not_split_statements() {
+        let text = "fn main() {\n    let s = \"}{\";\n    let c = '{';\n}\n";
+        let found = statements(text);
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[1].start_line, found[1].end_line), (3, 3));
     }
 }

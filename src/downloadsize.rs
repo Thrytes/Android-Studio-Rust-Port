@@ -64,6 +64,21 @@ pub fn estimate(on_disk: u64, compression: f32) -> SizeReport {
     }
 }
 
+/// Exact bytes not expected to be downloaded, never negative.
+pub fn difference(report: &SizeReport) -> u64 {
+    report.on_disk.saturating_sub(report.estimated_download)
+}
+
+/// Combine two reports, e.g. the base APK and one split.
+pub fn merge(left: &SizeReport, right: &SizeReport) -> SizeReport {
+    SizeReport {
+        on_disk: left.on_disk.saturating_add(right.on_disk),
+        estimated_download: left
+            .estimated_download
+            .saturating_add(right.estimated_download),
+    }
+}
+
 /// Whether the estimate is the same as the exact on-disk size.
 pub fn is_exact(report: &SizeReport) -> bool {
     report.estimated_download == report.on_disk
@@ -241,5 +256,27 @@ mod tests {
             estimated_download: 13_000_000,
         };
         assert_eq!(summary(&report), "estimated: same as the APK");
+    }
+
+    #[test]
+    fn difference_and_merge_handle_splits() {
+        let base = SizeReport {
+            on_disk: 1_000,
+            estimated_download: 700,
+        };
+        let split = SizeReport {
+            on_disk: 500,
+            estimated_download: 900,
+        };
+        assert_eq!(difference(&base), 300);
+        // Never negative when the estimate is larger.
+        assert_eq!(difference(&split), 0);
+        assert_eq!(
+            merge(&base, &split),
+            SizeReport {
+                on_disk: 1_500,
+                estimated_download: 1_600
+            }
+        );
     }
 }

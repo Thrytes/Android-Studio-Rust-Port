@@ -163,6 +163,44 @@ pub fn summary(consumer: &Attributes, producers: &[Variant]) -> String {
     format!("{} of {} variant(s) match", matched, producers.len())
 }
 
+/// Everything one diagnostic view needs: per-producer lines, the count and the
+/// names that can actually be selected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub lines: Vec<String>,
+    pub summary: String,
+    /// Selectable producer names, sorted like [`select`].
+    pub selected: Vec<String>,
+}
+
+impl Report {
+    /// True when at least one producer can serve the request.
+    pub fn has_match(&self) -> bool {
+        !self.selected.is_empty()
+    }
+}
+
+/// Build a [`Report`] for a parsed request and producer list.
+pub fn report(consumer: &Attributes, producers: &[Variant]) -> Report {
+    Report {
+        lines: explain(consumer, producers),
+        summary: summary(consumer, producers),
+        selected: select(consumer, producers)
+            .iter()
+            .map(|variant| variant.name.clone())
+            .collect(),
+    }
+}
+
+/// Build a [`Report`] from raw text: request attributes and one producer per
+/// line, in the same format [`parse_variants`] accepts.
+pub fn report_text(consumer_text: &str, producers_text: &str) -> Report {
+    report(
+        &parse_attributes(consumer_text),
+        &parse_variants(producers_text),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +330,84 @@ mod tests {
         // An empty request is a wildcard, so any producer matches it.
         let producers = [variant("demoDebug", "buildType=debug")];
         assert_eq!(select(&consumer, &producers).len(), 1);
+    }
+
+    #[test]
+    fn report_text_end_to_end() {
+        let report = report_text(
+            "buildType=debug, abi=arm64-v8a",
+            "demoDebug buildType=debug, abi=arm64-v8a\n\
+             demoRelease buildType=release, abi=arm64-v8a\n\
+             demoDebugNoAbi buildType=debug",
+        );
+        assert_eq!(report.summary, "1 of 3 variant(s) match");
+        assert_eq!(report.selected, vec!["demoDebug"]);
+        assert!(report.has_match());
+        assert_eq!(report.lines[0], "compatible: demoDebug");
+        assert_eq!(
+            report.lines[1],
+            "cannot select demoRelease: buildType requested debug, offered release"
+        );
+        assert_eq!(
+            report.lines[2],
+            "cannot select demoDebugNoAbi\nmissing attribute abi"
+        );
+    }
+
+    #[test]
+    fn report_without_match() {
+        let report = report_text("buildType=debug", "releaseOnly buildType=release");
+        assert!(!report.has_match());
+        assert_eq!(report.summary, "0 of 1 variant(s) match");
+        assert!(report.selected.is_empty());
+        assert_eq!(
+            report.lines,
+            vec!["cannot select releaseOnly: buildType requested debug, offered release"]
+        );
+    }
+
+    #[test]
+    fn explain_reports_mismatch_and_missing_on_the_same_producer() {
+        let consumer = attrs("buildType=debug, abi=x86_64, minSdk=24");
+        let producers = [variant("demoDebug", "buildType=release, abi=x86_64")];
+        assert_eq!(
+            explain(&consumer, &producers),
+            vec![
+                "cannot select demoDebug: buildType requested debug, offered release\n\
+                 missing attribute minSdk"
+            ]
+        );
+    }
+
+    #[test]
+    fn consumer_attribute_order_does_not_matter() {
+        let one = attrs("buildType=debug, abi=arm64-v8a");
+        let two = attrs("abi=arm64-v8a, buildType=debug");
+        assert_eq!(one, two);
+        let producers = [variant("demoDebug", "buildType=debug, abi=arm64-v8a")];
+        assert_eq!(explain(&one, &producers), explain(&two, &producers));
+    }
+
+    #[test]
+    fn flag_attribute_without_value_participates() {
+        let consumer = attrs("minified");
+        let flag = variant("releaseMin", "minified");
+        let plain = variant("debug", "buildType=debug");
+        assert!(matches(&consumer, &flag));
+        assert!(!matches(&consumer, &plain));
+        assert_eq!(
+            explain(&consumer, &[plain]),
+            vec!["cannot select debug\nmissing attribute minified"]
+        );
+    }
+
+    #[test]
+    fn extra_producer_attributes_stay_compatible() {
+        let report = report_text(
+            "buildType=debug",
+            "demoDebug buildType=debug, abi=arm64-v8a, minSdk=24",
+        );
+        assert!(report.has_match());
+        assert_eq!(report.lines, vec!["compatible: demoDebug"]);
     }
 }

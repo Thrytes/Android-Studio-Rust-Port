@@ -137,6 +137,87 @@ pub fn commit_command(message: &str) -> Result<String, String> {
     Ok(format!("git commit -m \"{escaped}\""))
 }
 
+/// Build `git commit --only -m "<message>" -- "a" "b"`.
+///
+/// `--only` commits the working-tree content of exactly these paths and leaves
+/// anything else already staged in the index, so the review selection - not
+/// the whole index - decides what the commit contains.
+pub fn commit_paths_command(message: &str, paths: &[String]) -> Result<String, String> {
+    if paths.is_empty() {
+        return Err("no files selected".to_string());
+    }
+    let mut command = commit_command(message)?.replacen("git commit", "git commit --only", 1);
+    // `--` ends the options so a path starting with `-` is still a path.
+    command.push_str(" --");
+    for path in paths {
+        command.push_str(" \"");
+        for ch in path.chars() {
+            // A quote inside a path would end the shell argument early.
+            if ch == '"' {
+                command.push('\\');
+            }
+            command.push(ch);
+        }
+        command.push('"');
+    }
+    Ok(command)
+}
+
+/// Arguments for the planned commit, for callers that run Git directly.
+///
+/// Same rules as [`commit_paths_command`], but without shell quoting so a
+/// process can be spawned with one argument per element.
+pub fn commit_args(message: &str, paths: &[String]) -> Result<Vec<String>, String> {
+    if message.trim().is_empty() {
+        return Err("commit message is empty".to_string());
+    }
+    if paths.is_empty() {
+        return Err("no files selected".to_string());
+    }
+    let mut args = vec![
+        "commit".to_string(),
+        "--only".to_string(),
+        "-m".to_string(),
+        message.to_string(),
+        "--".to_string(),
+    ];
+    args.extend(paths.iter().cloned());
+    Ok(args)
+}
+
+/// The commit command for the current review selection, ready to run.
+///
+/// Errors keep the dialog open: nothing selected, or a message that
+/// [`commit_command`] rejects.
+pub fn plan(changes: &[Change], message: &str) -> Result<String, String> {
+    commit_paths_command(message, &selected_paths(changes))
+}
+
+/// Staged paths that are NOT selected.
+///
+/// A plain `git commit` would include them; [`plan`] uses `--only` to keep
+/// them out, and the dialog can show this list as a warning.
+pub fn staged_elsewhere(changes: &[Change]) -> Vec<String> {
+    let mut paths: Vec<String> = changes
+        .iter()
+        .filter(|change| change.staged && !change.selected)
+        .map(|change| change.path.clone())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// One-line review summary such as `3 change(s), 2 selected, 1 staged elsewhere`.
+pub fn summary(changes: &[Change]) -> String {
+    format!(
+        "{} change(s), {} selected, {} staged elsewhere",
+        changes.len(),
+        selected_paths(changes).len(),
+        staged_elsewhere(changes).len()
+    )
+}
+
 /// A usable summary: a non-blank first line of at most 72 characters.
 pub fn message_ok(message: &str) -> bool {
     let first = message.lines().next().unwrap_or("");
@@ -322,5 +403,73 @@ mod tests {
         assert!(!message_ok(&"x".repeat(73)));
         assert!(!message_ok(""));
         assert!(!message_ok("\nbody only"));
+    }
+
+    #[test]
+    fn plan_commits_only_the_selected_paths() {
+        let changes = vec![
+            Change {
+                path: "staged.rs".to_string(),
+                staged: true,
+                selected: false,
+            },
+            Change {
+                path: "picked.rs".to_string(),
+                staged: false,
+                selected: true,
+            },
+        ];
+
+        assert_eq!(
+            plan(&changes, "fix bug").unwrap(),
+            "git commit --only -m \"fix bug\" -- \"picked.rs\""
+        );
+        // The unselected staged path stays in the index instead of leaking in.
+        assert_eq!(staged_elsewhere(&changes), vec!["staged.rs".to_string()]);
+        assert_eq!(
+            summary(&changes),
+            "2 change(s), 1 selected, 1 staged elsewhere"
+        );
+    }
+
+    #[test]
+    fn plan_rejects_an_empty_selection_or_message() {
+        let changes = vec![change("a.rs", false)];
+        assert_eq!(plan(&changes, "msg").unwrap_err(), "no files selected");
+        let picked = select(&changes, "a.rs");
+        assert!(plan(&picked, "   ").is_err());
+        assert_eq!(
+            commit_paths_command("msg", &[]).unwrap_err(),
+            "no files selected"
+        );
+    }
+
+    #[test]
+    fn commit_paths_quotes_every_path() {
+        let paths = vec!["src/a.rs".to_string(), "say \"hi\".txt".to_string()];
+        assert_eq!(
+            commit_paths_command("msg", &paths).unwrap(),
+            "git commit --only -m \"msg\" -- \"src/a.rs\" \"say \\\"hi\\\".txt\""
+        );
+        assert_eq!(
+            commit_args("msg", &paths).unwrap(),
+            vec![
+                "commit",
+                "--only",
+                "-m",
+                "msg",
+                "--",
+                "src/a.rs",
+                "say \"hi\".txt",
+            ]
+        );
+        assert_eq!(
+            commit_args("msg", &[]).unwrap_err(),
+            "no files selected"
+        );
+        assert_eq!(
+            commit_args("", &paths).unwrap_err(),
+            "commit message is empty"
+        );
     }
 }

@@ -44,16 +44,90 @@ pub fn split_string(literal: &str, at: usize) -> Option<(String, String)> {
     } else {
         at.saturating_add(1).min(len)
     };
-    // Offsets are characters, slices are bytes: convert first so a multi-byte
-    // character is never cut in half.
-    let byte_at = content
-        .char_indices()
-        .nth(keep)
-        .map_or(content.len(), |(index, _)| index);
-    let (head, tail) = content.split_at(byte_at);
+    Some(split_content(content, keep))
+}
+
+/// Split a literal at a caret offset measured from its opening quote.
+///
+/// Unlike [`split_string`], whose offset names the last character kept, this
+/// takes a real caret position: exactly the characters before the caret stay
+/// in the first literal, so pressing Enter never moves a character across.
+pub fn split_at_caret(literal: &str, caret: usize) -> Option<(String, String)> {
+    let content = content_of(literal)?;
+    let keep = caret.saturating_sub(1).min(content.chars().count());
+    Some(split_content(content, keep))
+}
+
+/// Split `content` after `keep` characters into two quoted literals.
+fn split_content(content: &str, keep: usize) -> (String, String) {
+    let chars: Vec<char> = content.chars().collect();
+    let mut keep = keep.min(chars.len());
+    // Splitting inside an escape (`\` plus its target) would leave a dangling
+    // backslash in the first literal and an orphaned character in the second,
+    // so the escape's target moves into the first half instead.
+    while keep > 0 && keep < chars.len() {
+        let trailing_backslashes = chars[..keep].iter().rev().take_while(|c| **c == '\\').count();
+        if trailing_backslashes % 2 == 0 {
+            break;
+        }
+        keep += 1;
+    }
+    let head: String = chars[..keep].iter().collect();
+    let tail: String = chars[keep..].iter().collect();
     // The content is kept verbatim, escapes included, so both halves still
     // compile to the values they had before the split.
-    Some((format!("\"{head}\" +"), format!("\"{tail}\"")))
+    (format!("\"{head}\" +"), format!("\"{tail}\""))
+}
+
+/// Character range of the Java string literal containing `caret` in `line`.
+///
+/// The range includes both quotes. Escaped quotes stay inside the literal,
+/// char literals and `//` comments are skipped, and an unterminated literal
+/// still contains a caret at the end of the line. A caret before the opening
+/// quote or after the closing one is outside.
+pub fn literal_at(line: &str, caret: usize) -> Option<(usize, usize)> {
+    let chars: Vec<char> = line.chars().collect();
+    let caret = caret.min(chars.len());
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '/' if chars.get(index + 1) == Some(&'/') => return None,
+            '\'' => {
+                // Skip a char literal so its quote cannot open a string.
+                index += 1;
+                while index < chars.len() {
+                    if chars[index] == '\\' {
+                        index = (index + 2).min(chars.len());
+                    } else if chars[index] == '\'' {
+                        index += 1;
+                        break;
+                    } else {
+                        index += 1;
+                    }
+                }
+            }
+            '"' => {
+                let start = index;
+                index += 1;
+                while index < chars.len() {
+                    if chars[index] == '\\' {
+                        index = (index + 2).min(chars.len());
+                    } else if chars[index] == '"' {
+                        index += 1;
+                        break;
+                    } else {
+                        index += 1;
+                    }
+                }
+                let closed = index > start + 1 && chars[index - 1] == '"';
+                if caret > start && (caret < index || (!closed && caret == index)) {
+                    return Some((start, index));
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
 }
 
 /// Join two literals back into one, the inverse of `split_string`.
@@ -209,6 +283,66 @@ mod tests {
         // compares the value the Java compiler would see.
         let original = "\"say \\\"hi\\\"\"";
         let (first, second) = split_string(original, 4).unwrap();
+        assert!(preserves_value(original, &first, &second));
+    }
+
+    #[test]
+    fn finds_the_literal_containing_the_caret() {
+        let line = "String s = \"hello\";";
+        assert_eq!(literal_at(line, 13), Some((11, 18)));
+        // Before the opening quote or after the closing one is outside.
+        assert_eq!(literal_at(line, 11), None);
+        assert_eq!(literal_at(line, 18), None);
+    }
+
+    #[test]
+    fn finds_the_right_literal_on_a_line_with_several() {
+        let line = "\"a\" + \"b\"";
+        assert_eq!(literal_at(line, 1), Some((0, 3)));
+        assert_eq!(literal_at(line, 7), Some((6, 9)));
+    }
+
+    #[test]
+    fn literal_skips_escapes_char_literals_and_comments() {
+        // The escaped quote does not end the literal.
+        assert_eq!(literal_at("\"a\\\"b\"", 3), Some((0, 6)));
+        // A char literal containing a quote is not a string.
+        assert_eq!(literal_at("char c = '\"'; \"x\"", 16), Some((14, 17)));
+        // Anything after `//` is a comment.
+        assert_eq!(literal_at("// \"x\"", 5), None);
+    }
+
+    #[test]
+    fn unterminated_literal_contains_the_end_caret() {
+        assert_eq!(literal_at("\"hello", 3), Some((0, 6)));
+        assert_eq!(literal_at("\"hello", 6), Some((0, 6)));
+    }
+
+    #[test]
+    fn splits_at_a_real_caret_position() {
+        assert_eq!(
+            split_at_caret("\"hello world\"", 7).unwrap(),
+            ("\"hello \" +".to_string(), "\"world\"".to_string())
+        );
+        // Right after the opening quote / just before the closing one.
+        assert_eq!(
+            split_at_caret("\"hello\"", 1).unwrap(),
+            ("\"\" +".to_string(), "\"hello\"".to_string())
+        );
+        assert_eq!(
+            split_at_caret("\"hello\"", 6).unwrap(),
+            ("\"hello\" +".to_string(), "\"\"".to_string())
+        );
+        assert_eq!(split_at_caret("hello", 2), None);
+    }
+
+    #[test]
+    fn caret_split_never_leaves_a_dangling_escape() {
+        let original = "\"say \\\"hi\\\"\"";
+        // The caret sits between the backslash and the quote it escapes.
+        let (first, second) = split_at_caret(original, 6).unwrap();
+        assert_eq!(first, "\"say \\\"\" +");
+        assert_eq!(second, "\"hi\\\"\"");
         assert!(preserves_value(original, &first, &second));
     }
 

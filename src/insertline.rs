@@ -7,7 +7,8 @@
 //!
 //! Offsets are character offsets, matching the editor's caret model: the
 //! buffer may hold multi-byte characters, so an offset is converted to a byte
-//! index only at the point where a slice is taken.
+//! index only at the point where a slice is taken. The inserted line break
+//! follows the document: CRLF when it already uses Windows endings.
 
 /// Character offset of the start of the line containing `caret`.
 ///
@@ -40,10 +41,10 @@ pub fn insert_above(text: &str, caret: usize) -> (String, usize) {
     let indent_len = indent.chars().count();
     let byte = byte_of(text, start);
 
-    let mut out = String::with_capacity(text.len() + indent.len() + 1);
+    let mut out = String::with_capacity(text.len() + indent.len() + 2);
     out.push_str(&text[..byte]);
     out.push_str(&indent);
-    out.push('\n');
+    out.push_str(line_break(text));
     out.push_str(&text[byte..]);
 
     // The caret sits after the copied indent, before the new line break.
@@ -58,24 +59,25 @@ pub fn insert_below(text: &str, caret: usize) -> (String, usize) {
     let end = line_end(text, caret);
     let indent = indent_of(line_at(text, caret));
     let indent_len = indent.chars().count();
+    let newline = line_break(text);
     let has_break = end < total;
     // Insert after the existing line break when there is one; the last line
     // without a break first needs one before the new line.
     let at = if has_break { end + 1 } else { end };
     let byte = byte_of(text, at);
 
-    let mut out = String::with_capacity(text.len() + indent.len() + 1);
+    let mut out = String::with_capacity(text.len() + indent.len() + 2);
     out.push_str(&text[..byte]);
     if has_break {
         out.push_str(&indent);
-        out.push('\n');
+        out.push_str(newline);
     } else {
-        out.push('\n');
+        out.push_str(newline);
         out.push_str(&indent);
     }
     out.push_str(&text[byte..]);
 
-    let new_start = at + if has_break { 0 } else { 1 };
+    let new_start = at + if has_break { 0 } else { newline.chars().count() };
     (out, new_start + indent_len)
 }
 
@@ -89,6 +91,15 @@ pub fn summary(text: &str, caret: usize) -> String {
     let total = text.chars().filter(|ch| *ch == '\n').count() + 1;
     let indent = indent_of(line_at(text, caret)).chars().count();
     format!("line {} of {}, indent {}", before + 1, total, indent)
+}
+
+/// Line break this document already uses: CRLF when present, LF otherwise.
+fn line_break(text: &str) -> &'static str {
+    if text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
 }
 
 /// Byte index of a character offset, clamped to the end of `text`.
@@ -199,6 +210,17 @@ mod tests {
         assert_eq!(caret, 12);
         assert!(out[..caret].ends_with("    "));
         assert!(out[caret..].starts_with('\n'));
+    }
+
+    #[test]
+    fn crlf_documents_keep_windows_endings() {
+        let text = "fn main() {\r\n    let x = 1;\r\n}";
+        let (out, caret) = insert_above(text, 22);
+        assert_eq!(out, "fn main() {\r\n    \r\n    let x = 1;\r\n}");
+        assert_eq!(caret, 17);
+        let (out, caret) = insert_below(text, 22);
+        assert_eq!(out, "fn main() {\r\n    let x = 1;\r\n    \r\n}");
+        assert_eq!(caret, 33);
     }
 
     #[test]

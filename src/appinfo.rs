@@ -74,6 +74,50 @@ pub fn summary(package: &str) -> String {
     format!("details for {package}")
 }
 
+/// What opening the details page will do for one package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPlan {
+    pub package: String,
+    /// Intent command.
+    pub command: String,
+    /// Package and version read from the dump, when present.
+    pub installed: Option<(String, String)>,
+    /// True when the dump marks the package as preinstalled.
+    pub system: bool,
+    /// One-line state for the dialog.
+    pub summary: String,
+}
+
+/// Prepare the details intent for `package` against a `dumpsys package` dump.
+///
+/// An invalid identifier is refused before any command is built. A package
+/// the dump does not contain is still planned - the intent would open an
+/// error page on the device - but the summary says it was not found instead
+/// of pretending it is installed.
+pub fn open_plan(serial: &str, package: &str, dump: &str) -> Result<OpenPlan, String> {
+    let package = package.trim();
+    if !validate(package) {
+        return Err(format!("invalid package name: {package:?}"));
+    }
+    let installed = parse(dump);
+    let system = is_system(dump);
+    let summary = match &installed {
+        Some((name, version)) if name == package => format!(
+            "{package} {version}{}",
+            if system { " (system)" } else { "" }
+        ),
+        Some((name, version)) => format!("{package}: dump shows {name} {version}"),
+        None => format!("{package}: not found in the dump"),
+    };
+    Ok(OpenPlan {
+        command: command(serial, package),
+        installed,
+        system,
+        summary,
+        package: package.to_string(),
+    })
+}
+
 /// Whether the dump describes a system (preinstalled) package.
 ///
 /// Two spellings appear across Android releases: the `SYSTEM` token inside the
@@ -169,5 +213,37 @@ Packages:
         assert_eq!(parse(""), None);
         assert!(!is_system(""));
         assert!(!validate(""));
+        assert!(open_plan("emulator-5554", "", "").is_err());
+    }
+
+    #[test]
+    fn open_plan_names_the_installed_version() {
+        let plan = open_plan("emulator-5554", "com.example.app", DUMP).unwrap();
+        assert_eq!(
+            plan.command,
+            command("emulator-5554", "com.example.app")
+        );
+        assert_eq!(
+            plan.installed,
+            Some(("com.example.app".to_string(), "1.4.2".to_string()))
+        );
+        assert!(!plan.system);
+        assert_eq!(plan.summary, "com.example.app 1.4.2");
+    }
+
+    #[test]
+    fn open_plan_flags_system_and_missing_packages() {
+        let system = format!("{DUMP}    pkgFlags=[ SYSTEM HAS_CODE ]\n");
+        let plan = open_plan("serial", "com.example.app", &system).unwrap();
+        assert!(plan.system);
+        assert!(plan.summary.ends_with("(system)"));
+
+        let missing = open_plan("serial", "com.other.app", DUMP).unwrap();
+        assert_eq!(missing.installed.unwrap().0, "com.example.app");
+        assert!(missing.summary.contains("dump shows com.example.app"));
+
+        let absent = open_plan("serial", "com.other.app", "").unwrap();
+        assert!(absent.installed.is_none());
+        assert!(absent.summary.ends_with("not found in the dump"));
     }
 }

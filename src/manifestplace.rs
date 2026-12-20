@@ -10,6 +10,7 @@
 //! maps and blocks may span lines or share one.
 
 /// One manifest placeholder: `key` -> `value`, optionally scoped to a flavor.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placeholder {
     pub key: String,
     pub value: String,
@@ -169,6 +170,102 @@ pub fn summary(placeholders: &[Placeholder]) -> String {
     )
 }
 
+/// Change the value of an existing manifest placeholder.
+///
+/// `flavor` selects the scope: `Some("free")` edits only the declaration
+/// inside `productFlavors { free { ... } }`, `None` only a global one. Both
+/// assignment forms are handled and the original quote style is kept.
+/// Returns `None` when that key is not declared in that scope.
+pub fn set(text: &str, key: &str, value: &str, flavor: Option<&str>) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let tokens = tokenize_spans(&chars);
+    let mut blocks: Vec<String> = Vec::new();
+    let mut pending_block: Option<String> = None;
+    let mut index = 0;
+
+    while index < tokens.len() {
+        match &tokens[index].token {
+            Token::OpenBrace => {
+                blocks.push(pending_block.take().unwrap_or_default());
+                index += 1;
+            }
+            Token::CloseBrace => {
+                blocks.pop();
+                pending_block = None;
+                index += 1;
+            }
+            Token::Ident(name) if name == "manifestPlaceholders" => {
+                let in_scope = enclosing_flavor(&blocks).as_deref() == flavor;
+                index += 1;
+                if in_scope {
+                    if matches!(tokens.get(index).map(|span| &span.token), Some(Token::Equals)) {
+                        index += 1;
+                        if matches!(
+                            tokens.get(index).map(|span| &span.token),
+                            Some(Token::OpenBracket)
+                        ) {
+                            if let Some((start, end)) = map_value(&tokens, index + 1, key) {
+                                return Some(splice(
+                                    &chars,
+                                    start,
+                                    end,
+                                    &quoted_value(value, chars[start]),
+                                ));
+                            }
+                        }
+                    } else if matches!(
+                        tokens.get(index).map(|span| &span.token),
+                        Some(Token::OpenBracket)
+                    ) {
+                        if let Some((start, end)) = bracket_key_value(&tokens, index + 1, key) {
+                            return Some(splice(
+                                &chars,
+                                start,
+                                end,
+                                &quoted_value(value, chars[start]),
+                            ));
+                        }
+                    }
+                }
+            }
+            Token::Ident(name) => {
+                pending_block = Some(name.clone());
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// Expand a manifest for one flavor: flavor entries first, then globals.
+pub fn expand_for_flavor(manifest: &str, placeholders: &[Placeholder], flavor: &str) -> String {
+    let selected: Vec<Placeholder> = for_flavor(placeholders, flavor)
+        .into_iter()
+        .cloned()
+        .collect();
+    expand(manifest, &selected)
+}
+
+/// Expanded manifest plus the tokens still unresolved for a flavor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlavorReport {
+    pub expanded: String,
+    pub unresolved: Vec<String>,
+}
+
+/// Expand for `flavor` and list the tokens that remain.
+pub fn flavor_report(manifest: &str, placeholders: &[Placeholder], flavor: &str) -> FlavorReport {
+    let selected: Vec<Placeholder> = for_flavor(placeholders, flavor)
+        .into_iter()
+        .cloned()
+        .collect();
+    FlavorReport {
+        expanded: expand(manifest, &selected),
+        unresolved: unresolved(manifest, &selected),
+    }
+}
+
 /// Flavor name for the current block stack, if inside `productFlavors`.
 fn enclosing_flavor(blocks: &[String]) -> Option<String> {
     let position = blocks.iter().position(|block| block == "productFlavors")?;
@@ -276,22 +373,45 @@ fn manifest_keys(manifest: &str) -> Vec<String> {
     keys
 }
 
+/// One token with its character range in the source text.
+struct Spanned {
+    token: Token,
+    /// Inclusive start index.
+    start: usize,
+    /// Exclusive end index.
+    end: usize,
+}
+
 /// Split Gradle text into the tokens the placeholder parser cares about.
 /// Comments are dropped and quoted text is read whole so braces and commas
 /// inside a value never affect block tracking.
 fn tokenize(text: &str) -> Vec<Token> {
     let chars: Vec<char> = text.chars().collect();
+    tokenize_spans(&chars)
+        .into_iter()
+        .map(|spanned| spanned.token)
+        .collect()
+}
+
+/// Same scan as [`tokenize`], keeping each token's character range so an
+/// existing value can be spliced without re-parsing.
+fn tokenize_spans(chars: &[char]) -> Vec<Spanned> {
     let mut tokens = Vec::new();
     let mut index = 0;
 
     while index < chars.len() {
+        let start = index;
         let ch = chars[index];
-        match ch {
-            _ if ch.is_whitespace() => index += 1,
+        let token = match ch {
+            _ if ch.is_whitespace() => {
+                index += 1;
+                continue;
+            }
             '/' if chars.get(index + 1) == Some(&'/') => {
                 while index < chars.len() && chars[index] != '\n' {
                     index += 1;
                 }
+                continue;
             }
             '/' if chars.get(index + 1) == Some(&'*') => {
                 index += 2;
@@ -302,6 +422,7 @@ fn tokenize(text: &str) -> Vec<Token> {
                     }
                     index += 1;
                 }
+                continue;
             }
             '"' | '\'' => {
                 let quote = ch;
@@ -333,50 +454,136 @@ fn tokenize(text: &str) -> Vec<Token> {
                         }
                     }
                 }
-                tokens.push(Token::Text(value));
+                Token::Text(value)
             }
             ':' => {
-                tokens.push(Token::Colon);
                 index += 1;
+                Token::Colon
             }
             '=' => {
-                tokens.push(Token::Equals);
                 index += 1;
+                Token::Equals
             }
             ',' => {
-                tokens.push(Token::Comma);
                 index += 1;
+                Token::Comma
             }
             '[' => {
-                tokens.push(Token::OpenBracket);
                 index += 1;
+                Token::OpenBracket
             }
             ']' => {
-                tokens.push(Token::CloseBracket);
                 index += 1;
+                Token::CloseBracket
             }
             '{' => {
-                tokens.push(Token::OpenBrace);
                 index += 1;
+                Token::OpenBrace
             }
             '}' => {
-                tokens.push(Token::CloseBrace);
                 index += 1;
+                Token::CloseBrace
             }
             _ if is_ident_start(ch) => {
-                let start = index;
                 while index < chars.len() && is_ident_char(chars[index]) {
                     index += 1;
                 }
-                tokens.push(Token::Ident(chars[start..index].iter().collect()));
+                Token::Ident(chars[start..index].iter().collect())
             }
             _ => {
-                tokens.push(Token::Other);
                 index += 1;
+                Token::Other
             }
-        }
+        };
+        tokens.push(Spanned {
+            token,
+            start,
+            end: index,
+        });
     }
     tokens
+}
+
+/// Value range of `key` inside a `[key: value, ...]` map starting after `[`.
+fn map_value(tokens: &[Spanned], index: usize, key: &str) -> Option<(usize, usize)> {
+    let mut cursor = index;
+    let mut depth = 1usize;
+    while cursor < tokens.len() {
+        match &tokens[cursor].token {
+            Token::OpenBracket => {
+                depth += 1;
+                cursor += 1;
+            }
+            Token::CloseBracket => {
+                depth -= 1;
+                if depth == 0 {
+                    return None;
+                }
+                cursor += 1;
+            }
+            _ if depth == 1 => {
+                let matches_key = token_key(&tokens[cursor].token).as_deref() == Some(key)
+                    && matches!(
+                        tokens.get(cursor + 1).map(|span| &span.token),
+                        Some(Token::Colon)
+                    );
+                if matches_key {
+                    let value = tokens.get(cursor + 2)?;
+                    match value.token {
+                        Token::Text(_) | Token::Ident(_) => return Some((value.start, value.end)),
+                        _ => {}
+                    }
+                }
+                cursor += 1;
+            }
+            _ => cursor += 1,
+        }
+    }
+    None
+}
+
+/// Value range for `["key"] = value` starting after `[`.
+fn bracket_key_value(tokens: &[Spanned], index: usize, key: &str) -> Option<(usize, usize)> {
+    if token_key(&tokens.get(index)?.token).as_deref() != Some(key) {
+        return None;
+    }
+    let mut cursor = index + 1;
+    if matches!(
+        tokens.get(cursor).map(|span| &span.token),
+        Some(Token::CloseBracket)
+    ) {
+        cursor += 1;
+    } else {
+        return None;
+    }
+    if !matches!(
+        tokens.get(cursor).map(|span| &span.token),
+        Some(Token::Equals)
+    ) {
+        return None;
+    }
+    let value = tokens.get(cursor + 1)?;
+    match value.token {
+        Token::Text(_) | Token::Ident(_) => Some((value.start, value.end)),
+        _ => None,
+    }
+}
+
+/// Replace `chars[start..end]` with `replacement`.
+fn splice(chars: &[char], start: usize, end: usize, replacement: &str) -> String {
+    let mut out: String = chars[..start].iter().collect();
+    out.push_str(replacement);
+    out.extend(chars[end..].iter());
+    out
+}
+
+/// Quote `value` like the token it replaces: same quote character, escaped.
+fn quoted_value(value: &str, quote: char) -> String {
+    let quote = if quote == '\'' { '\'' } else { '"' };
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace(quote, &format!("\\{quote}"));
+    format!("{quote}{escaped}{quote}")
 }
 
 fn is_ident_start(ch: char) -> bool {
@@ -535,5 +742,81 @@ mod tests {
         assert!(unresolved("", &[]).is_empty());
         assert_eq!(expand("", &[]), "");
         assert!(for_flavor(&[], "free").is_empty());
+    }
+
+    #[test]
+    fn set_changes_only_the_flavor_value() {
+        let text = r#"
+            android {
+                manifestPlaceholders = [host: "global.example.com"]
+                productFlavors {
+                    free {
+                        manifestPlaceholders = [host: "free.example.com", appName: "Free"]
+                    }
+                }
+            }
+        "#;
+        let updated = set(text, "host", "changed.example.com", Some("free")).unwrap();
+        assert!(updated.contains(r#"host: "changed.example.com""#));
+        assert!(updated.contains(r#"host: "global.example.com""#));
+        assert!(updated.contains(r#"appName: "Free""#));
+        // The global entry is still editable on its own.
+        assert!(set(&updated, "host", "x", None)
+            .unwrap()
+            .contains(r#"host: "x""#));
+        // Unknown scope or key leaves the script alone.
+        assert_eq!(set(text, "host", "x", Some("paid")), None);
+        assert_eq!(set(text, "missing", "x", Some("free")), None);
+    }
+
+    #[test]
+    fn set_handles_the_bracket_form() {
+        let text = r#"manifestPlaceholders["x"] = "y""#;
+        assert_eq!(
+            set(text, "x", "z", None).unwrap(),
+            r#"manifestPlaceholders["x"] = "z""#
+        );
+        assert_eq!(set(text, "other", "z", None), None);
+    }
+
+    #[test]
+    fn set_keeps_the_quote_style_and_escapes() {
+        assert_eq!(
+            set("manifestPlaceholders = [x: 'old']", "x", "new", None).unwrap(),
+            "manifestPlaceholders = [x: 'new']"
+        );
+        // A double quote inside a single-quoted value needs no escape.
+        assert_eq!(
+            set("manifestPlaceholders = [x: 'old']", "x", "a\"b", None).unwrap(),
+            "manifestPlaceholders = [x: 'a\"b']"
+        );
+        assert_eq!(
+            set(r#"manifestPlaceholders = [x: "old"]"#, "x", "a\"b", None).unwrap(),
+            r#"manifestPlaceholders = [x: "a\"b"]"#
+        );
+    }
+
+    #[test]
+    fn expand_for_flavor_prefers_the_flavor_value() {
+        let placeholders = vec![
+            placeholder("host", "global.example.com", None),
+            placeholder("host", "free.example.com", Some("free")),
+        ];
+        assert_eq!(
+            expand_for_flavor("${host}", &placeholders, "free"),
+            "free.example.com"
+        );
+        assert_eq!(
+            expand_for_flavor("${host}", &placeholders, "paid"),
+            "global.example.com"
+        );
+    }
+
+    #[test]
+    fn flavor_report_expands_and_lists_remaining_tokens() {
+        let placeholders = vec![placeholder("appName", "My App", None)];
+        let report = flavor_report("${appName} ${host}", &placeholders, "free");
+        assert_eq!(report.expanded, "My App ${host}");
+        assert_eq!(report.unresolved, vec!["host"]);
     }
 }

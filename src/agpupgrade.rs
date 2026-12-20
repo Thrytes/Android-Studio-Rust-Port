@@ -226,9 +226,10 @@ pub fn compatibility_note(from: &AgpVersion, to: &AgpVersion) -> String {
             "AGP {} -> {}: bump the Gradle wrapper and re-sync the project.",
             from.raw, to.raw
         ),
-        // A downgrade is still a wrapper change, but "bump" would be wrong.
+        // The project is ahead of the assistant's known release: nothing to
+        // upgrade, and "bump the wrapper" would point the wrong way.
         Ordering::Greater => format!(
-            "AGP {} -> {}: check the Gradle wrapper and re-sync the project.",
+            "AGP {} is newer than the assistant's known {}; no upgrade is needed.",
             from.raw, to.raw
         ),
     }
@@ -298,14 +299,42 @@ pub fn summary(verified: &[String]) -> String {
 /// leftover names how many declarations still need attention first.
 pub fn resync_state(files: &[(String, &str)], latest: &AgpVersion) -> String {
     let remaining = upgrade_plan(files, latest);
-    if remaining.is_empty() {
-        format!("AGP {} is applied everywhere; re-sync the project.", latest.raw)
-    } else {
-        format!(
+    if !remaining.is_empty() {
+        return format!(
             "{} AGP declaration(s) still outdated; fix them before re-syncing.",
             remaining.len()
-        )
+        );
     }
+
+    // Nothing is outdated, but a declaration newer than `latest` is not
+    // "latest applied everywhere" either - the project is simply ahead of
+    // what this offline assistant knows.
+    let declared = declared_versions(files);
+    if declared.is_empty() {
+        return "No AGP declaration found; nothing to re-sync for the upgrade assistant."
+            .to_string();
+    }
+    match declared.iter().max_by(|a, b| compare(a, b)) {
+        Some(newest) if compare(newest, latest) == Ordering::Greater => format!(
+            "AGP {} is newer than the assistant's known {}; check the Gradle wrapper and re-sync the project.",
+            newest.raw, latest.raw
+        ),
+        _ => format!("AGP {} is applied everywhere; re-sync the project.", latest.raw),
+    }
+}
+
+/// Every AGP version declared in the given files, comments excluded.
+fn declared_versions(files: &[(String, &str)]) -> Vec<AgpVersion> {
+    let mut versions = Vec::new();
+    for (_, text) in files {
+        for line in text.lines() {
+            if is_comment(line) {
+                continue;
+            }
+            versions.extend(agp_spans(line).into_iter().map(|(_, _, version)| version));
+        }
+    }
+    versions
 }
 
 /// Newest AGP release this module knows about.
@@ -724,6 +753,33 @@ mod tests {
         assert_eq!(
             compatibility_note(&from, &from),
             "AGP 8.2.0 is already current."
+        );
+        assert_eq!(
+            compatibility_note(&version("9.3.1"), &from),
+            "AGP 9.3.1 is newer than the assistant's known 8.2.0; no upgrade is needed."
+        );
+    }
+
+    #[test]
+    fn resync_state_does_not_claim_a_newer_project_is_upgraded() {
+        let latest = version("8.7.0");
+        let files = [file(
+            "build.gradle",
+            "classpath 'com.android.tools.build:gradle:9.3.1'\n",
+        )];
+        let state = resync_state(&files, &latest);
+        assert!(state.contains("9.3.1"), "{state}");
+        assert!(state.contains("newer"), "{state}");
+        assert!(!state.contains("applied everywhere"), "{state}");
+    }
+
+    #[test]
+    fn resync_state_reports_a_missing_declaration() {
+        let latest = version("8.7.0");
+        let files = [file("settings.gradle", "rootProject.name = 'demo'\n")];
+        assert_eq!(
+            resync_state(&files, &latest),
+            "No AGP declaration found; nothing to re-sync for the upgrade assistant."
         );
     }
 

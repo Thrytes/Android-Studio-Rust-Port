@@ -75,6 +75,64 @@ pub fn blocked(jobs: &[Job]) -> Vec<&Job> {
     jobs.iter().filter(|job| job.state == "BLOCKED").collect()
 }
 
+/// Whether a job reached a terminal state.
+pub fn is_finished(job: &Job) -> bool {
+    matches!(job.state.as_str(), "SUCCEEDED" | "FAILED" | "CANCELLED")
+}
+
+/// Jobs that are still part of the live queue (not finished).
+pub fn active(jobs: &[Job]) -> Vec<&Job> {
+    jobs.iter().filter(|job| !is_finished(job)).collect()
+}
+
+/// One state transition observed between two dumps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    /// Job id.
+    pub id: String,
+    /// Previous state, or `NEW` for a job seen for the first time.
+    pub from: String,
+    /// Current state.
+    pub to: String,
+}
+
+impl Change {
+    /// One-line text for the inspector's update list.
+    pub fn summary(&self) -> String {
+        format!("{} {} -> {}", self.id, self.from, self.to)
+    }
+}
+
+/// Transitions between two dumps of the same queue.
+///
+/// Only jobs present in `current` are reported: WorkManager prunes finished
+/// jobs, so a vanished id is not a state change. A job seen for the first time
+/// starts from `NEW`. Order follows the current dump's lifecycle order, so the
+/// update list is stable while several jobs change at once.
+pub fn changes(previous: &[Job], current: &[Job]) -> Vec<Change> {
+    let mut changes: Vec<Change> = current
+        .iter()
+        .filter_map(|job| {
+            let from = previous
+                .iter()
+                .find(|known| known.id == job.id)
+                .map(|known| known.state.clone())
+                .unwrap_or_else(|| "NEW".to_string());
+            (from != job.state).then(|| Change {
+                id: job.id.clone(),
+                from,
+                to: job.state.clone(),
+            })
+        })
+        .collect();
+    changes.sort_by(|a, b| {
+        state_order(&a.to)
+            .cmp(&state_order(&b.to))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    changes
+}
+
 /// Number of jobs per state, sorted by lifecycle order.
 ///
 /// Only states that occur are returned; unknown states tie-break by name so
@@ -354,5 +412,59 @@ mod tests {
         assert!(running(&jobs).is_empty());
         assert!(blocked(&jobs).is_empty());
         assert!(state_counts(&jobs).is_empty());
+    }
+
+    #[test]
+    fn changes_report_state_transitions_and_arrivals() {
+        let previous = parse(
+            "ENQUEUED 1 com.app.A\n\
+             RUNNING 2 com.app.B\n\
+             RUNNING 3 com.app.C",
+        );
+        let current = parse(
+            "RUNNING 1 com.app.A\n\
+             SUCCEEDED 2 com.app.B\n\
+             ENQUEUED 4 com.app.D",
+        );
+
+        let transitions = changes(&previous, &current);
+        // Job 3 vanished (pruned), so it is not a change. Sorted by the new
+        // state's lifecycle order, then id.
+        assert_eq!(
+            transitions,
+            vec![
+                Change {
+                    id: "4".to_string(),
+                    from: "NEW".to_string(),
+                    to: "ENQUEUED".to_string(),
+                },
+                Change {
+                    id: "1".to_string(),
+                    from: "ENQUEUED".to_string(),
+                    to: "RUNNING".to_string(),
+                },
+                Change {
+                    id: "2".to_string(),
+                    from: "RUNNING".to_string(),
+                    to: "SUCCEEDED".to_string(),
+                },
+            ]
+        );
+        assert_eq!(transitions[0].summary(), "4 NEW -> ENQUEUED");
+        assert!(changes(&current, &current).is_empty());
+    }
+
+    #[test]
+    fn finished_jobs_leave_the_active_list() {
+        let jobs = vec![
+            job("1", "RUNNING", None),
+            job("2", "SUCCEEDED", None),
+            job("3", "BLOCKED", None),
+            job("4", "FAILED", None),
+        ];
+        let ids: Vec<&str> = active(&jobs).iter().map(|job| job.id.as_str()).collect();
+        assert_eq!(ids, vec!["1", "3"]);
+        assert!(is_finished(&jobs[1]));
+        assert!(!is_finished(&jobs[0]));
     }
 }

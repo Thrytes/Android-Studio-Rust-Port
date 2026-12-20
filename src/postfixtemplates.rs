@@ -57,6 +57,78 @@ pub fn apply(text: &str) -> Option<String> {
     expand(&text[..dot], template).ok()
 }
 
+/// Start of the expression that ends at `end` (a character offset).
+///
+/// Best effort, not a Kotlin parser: walks left over balanced brackets and
+/// stops at a statement boundary (line start, `;`, `{`, `}`, `,`), an
+/// assignment `=` (but not `==`, `!=`, `<=`, `>=`, `+=`, `->`, `=>`) or an
+/// unmatched opening bracket. Leading whitespace is not part of the result.
+pub fn expression_start(text: &str, end: usize) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    let end = end.min(chars.len());
+    let mut start = end;
+    let mut depth = 0usize;
+    while start > 0 {
+        let c = chars[start - 1];
+        match c {
+            ')' | ']' => {
+                depth += 1;
+                start -= 1;
+            }
+            '(' | '[' if depth > 0 => {
+                depth -= 1;
+                start -= 1;
+            }
+            '(' | '[' => break,
+            ';' | '{' | '}' | ',' | '\n' if depth == 0 => break,
+            '=' if depth == 0 && is_assignment(&chars, start - 1) => break,
+            _ => start -= 1,
+        }
+    }
+    while start < end && chars[start].is_whitespace() {
+        start += 1;
+    }
+    start
+}
+
+/// Whether the `=` at `index` is an assignment rather than part of a
+/// comparison (`==`, `!=`, `<=`, `>=`) or an arrow (`->`, `=>`).
+///
+/// Compound assignments (`+=`, `-=`, ...) still count as assignments.
+fn is_assignment(chars: &[char], index: usize) -> bool {
+    let before = index.checked_sub(1).and_then(|i| chars.get(i)).copied();
+    let after = chars.get(index + 1).copied();
+    if matches!(before, Some('=' | '!' | '<' | '>')) || after == Some('=') || after == Some('>') {
+        return false;
+    }
+    true
+}
+
+/// Expand the postfix template ending at `caret` in `text`.
+///
+/// Returns the character range to replace and the expanded text, so the
+/// editor can apply it as one undoable edit. The template suffix must end
+/// exactly at the caret (`expr.if`), and the expression before the dot is
+/// bounded by [`expression_start`]; its existing parentheses are preserved by
+/// [`expand`]. `None` when there is no known template or no expression.
+pub fn expand_at(text: &str, caret: usize) -> Option<(usize, usize, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let caret = caret.min(chars.len());
+    let mut end = caret;
+    while end > 0 && chars[end - 1].is_alphanumeric() {
+        end -= 1;
+    }
+    let template: String = chars[end..caret].iter().collect();
+    if end == 0 || chars[end - 1] != '.' || !validate_template(&template) {
+        return None;
+    }
+    let dot = end - 1;
+    let start = expression_start(text, dot);
+    let expression: String = chars[start..dot].iter().collect();
+    let expanded = expand(&expression, &template).ok()?;
+    Some((start, caret, expanded))
+}
+
 /// Whether `expression` is already wrapped in one matching pair of parens.
 ///
 /// Only parentheses count: this answers "would wrapping double up?", not
@@ -221,6 +293,43 @@ mod tests {
         );
         assert_eq!(summary("plain"), "expression, 5 char(s), 1 line(s)");
         assert_eq!(summary("a\nb"), "expression, 3 char(s), 2 line(s)");
+    }
+
+    #[test]
+    fn expression_start_stops_at_statement_boundaries() {
+        // The whole boolean expression, brackets balanced.
+        assert_eq!(expression_start("(a || b) && c", 13), 0);
+        // After an assignment: only the value is the expression.
+        assert_eq!(expression_start("val x = foo + bar", 17), 8);
+        // After a statement separator and after a newline.
+        assert_eq!(expression_start("a(); b + c", 10), 5);
+        assert_eq!(expression_start("first\nsecond", 12), 6);
+        // `==` is an operator, not an assignment; `+=` is an assignment.
+        assert_eq!(expression_start("a == b", 6), 0);
+        assert_eq!(expression_start("x += 1", 6), 5);
+        // A comma inside a call bounds the argument.
+        assert_eq!(expression_start("foo(a, b + c", 12), 7);
+    }
+
+    #[test]
+    fn expand_at_replaces_the_expression_and_template() {
+        let text = "val ok = (a || b) && c.if";
+        let caret = text.chars().count();
+        assert_eq!(
+            expand_at(text, caret),
+            Some((9, caret, "if ((a || b) && c) { }".to_string()))
+        );
+    }
+
+    #[test]
+    fn expand_at_requires_the_template_at_the_caret() {
+        let text = "x.if y";
+        assert_eq!(expand_at(text, 4), Some((0, 4, "if (x) { }".to_string())));
+        // The suffix must end exactly at the caret.
+        assert_eq!(expand_at(text, 6), None);
+        assert_eq!(expand_at("x.unknown", 9), None);
+        assert_eq!(expand_at("x.", 2), None);
+        assert_eq!(expand_at(".if", 3), None);
     }
 
     #[test]

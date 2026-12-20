@@ -110,6 +110,85 @@ pub fn summary(updates: &[(String, String, String)]) -> String {
     format!("{} ref(s) updated", updates.len())
 }
 
+/// What a fetch run did, read from its output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchOutcome {
+    /// Fetch ran; the parsed ref updates, possibly none.
+    Updated(Vec<(String, String, String)>),
+    /// Fetch failed; carries the last meaningful output line.
+    Failed(String),
+}
+
+impl FetchOutcome {
+    /// One-line result for the VCS window.
+    pub fn summary(&self) -> String {
+        match self {
+            FetchOutcome::Updated(updates) => summary(updates),
+            FetchOutcome::Failed(message) => format!("fetch failed: {message}"),
+        }
+    }
+}
+
+/// Read `git fetch` output into an outcome. `success` is the exit status.
+pub fn parse_result(output: &str, success: bool) -> FetchOutcome {
+    if success {
+        return FetchOutcome::Updated(parse_update(output));
+    }
+    let message = output
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("git fetch failed");
+    FetchOutcome::Failed(message.to_string())
+}
+
+/// State of the Fetch dialog: the configured remotes and the chosen one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub remotes: Vec<Remote>,
+    pub selected: String,
+}
+
+impl Session {
+    /// Start with the first remote selected (`parse_remotes` sorts by name).
+    pub fn new(remotes: Vec<Remote>) -> Session {
+        let selected = remotes
+            .first()
+            .map(|remote| remote.name.clone())
+            .unwrap_or_default();
+        Session { remotes, selected }
+    }
+
+    /// Choose a remote by name; false when it is not configured.
+    pub fn select(&mut self, name: &str) -> bool {
+        if self.remotes.iter().any(|remote| remote.name == name) {
+            self.selected = name.to_string();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Whether the selected remote still exists in the list.
+    pub fn is_ready(&self) -> bool {
+        self.remotes
+            .iter()
+            .any(|remote| remote.name == self.selected)
+    }
+
+    /// Command to run, or None without a remote.
+    pub fn command(&self) -> Option<String> {
+        self.is_ready().then(|| fetch_command(&self.selected))
+    }
+
+    /// Arguments for a shell-free spawn of the same command.
+    pub fn args(&self) -> Option<Vec<String>> {
+        self.command()
+            .map(|command| command.split_whitespace().map(str::to_string).collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +289,84 @@ upstream\thttps://github.com/a/b.git (push)
         assert!(parse_remotes("").is_empty());
         assert!(parse_update("").is_empty());
         assert_eq!(summary(&[]), "0 ref(s) updated");
+    }
+
+    fn remotes() -> Vec<Remote> {
+        parse_remotes(
+            "origin\thttps://github.com/x/y.git (fetch)\nupstream\thttps://github.com/a/b.git (fetch)\n",
+        )
+    }
+
+    #[test]
+    fn session_starts_on_the_first_remote() {
+        let session = Session::new(remotes());
+        assert_eq!(session.selected, "origin");
+        assert!(session.is_ready());
+        assert_eq!(
+            session.command().as_deref(),
+            Some("git fetch origin --prune")
+        );
+        assert_eq!(
+            session.args(),
+            Some(vec![
+                "git".to_string(),
+                "fetch".to_string(),
+                "origin".to_string(),
+                "--prune".to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn session_select_validates_the_name() {
+        let mut session = Session::new(remotes());
+        assert!(session.select("upstream"));
+        assert_eq!(session.selected, "upstream");
+        assert!(!session.select("missing"));
+        assert_eq!(session.selected, "upstream");
+    }
+
+    #[test]
+    fn session_without_remotes_has_no_command() {
+        let session = Session::new(Vec::new());
+        assert!(!session.is_ready());
+        assert_eq!(session.command(), None);
+        assert_eq!(session.args(), None);
+    }
+
+    #[test]
+    fn result_success_parses_updates() {
+        let output = "From https://github.com/x/y\n   abc123..def456  main -> origin/main\n";
+        assert_eq!(
+            parse_result(output, true),
+            FetchOutcome::Updated(vec![(
+                "main".to_string(),
+                "abc123".to_string(),
+                "def456".to_string()
+            )])
+        );
+    }
+
+    #[test]
+    fn result_success_without_updates_is_still_updated() {
+        let outcome = parse_result("From https://github.com/x/y\n", true);
+        assert_eq!(outcome, FetchOutcome::Updated(Vec::new()));
+        assert_eq!(outcome.summary(), "0 ref(s) updated");
+    }
+
+    #[test]
+    fn result_failure_keeps_the_last_line() {
+        let output = "fatal: unable to access 'https://github.com/x/y.git/':\n\
+                      Could not resolve host: github.com\n";
+        let outcome = parse_result(output, false);
+        assert_eq!(
+            outcome,
+            FetchOutcome::Failed("Could not resolve host: github.com".to_string())
+        );
+        assert!(outcome.summary().starts_with("fetch failed:"));
+        assert_eq!(
+            parse_result("", false),
+            FetchOutcome::Failed("git fetch failed".to_string())
+        );
     }
 }

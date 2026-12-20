@@ -15,6 +15,7 @@ const NUMBER: Color32 = Color32::from_rgb(0x2A, 0xAC, 0xB8);
 const ANNOTATION: Color32 = Color32::from_rgb(0xB3, 0xAE, 0x60);
 const TAG: Color32 = Color32::from_rgb(0xE8, 0xBF, 0x6A);
 const ATTR: Color32 = Color32::from_rgb(0xBA, 0xBA, 0xBA);
+const INJECTION: Color32 = Color32::from_rgb(0xC6, 0x7D, 0xB0);
 
 const JAVA_KEYWORDS: &[&str] = &[
     "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
@@ -171,10 +172,17 @@ pub fn layout_tokens(
     if tokens_text(tokens) != text {
         return layout(text, extension, font);
     }
+    // SQL/JSON embedded in Kotlin strings is resolved to its own token kinds;
+    // the token text stays identical, so the host string is never changed.
+    let tokens = if matches!(extension, "kt" | "kts") {
+        retag_injections(tokens, text)
+    } else {
+        tokens.to_vec()
+    };
     match extension {
-        "xml" => xml_tokens(tokens, font),
-        "java" | "kt" | "kts" | "gradle" => code_tokens(tokens, font, JAVA_KEYWORDS),
-        "rs" => code_tokens(tokens, font, RUST_KEYWORDS),
+        "xml" => xml_tokens(&tokens, font),
+        "java" | "kt" | "kts" | "gradle" => code_tokens(&tokens, font, JAVA_KEYWORDS),
+        "rs" => code_tokens(&tokens, font, RUST_KEYWORDS),
         _ => {
             let mut job = LayoutJob::default();
             job.append(text, 0.0, format(&font, BASE));
@@ -193,12 +201,66 @@ fn code_tokens(tokens: &[String], font: FontId, keywords: &[&str]) -> LayoutJob 
             "raw" | "str" => STRING,
             "ann" => ANNOTATION,
             "num" => NUMBER,
+            "injkw" => INJECTION,
+            "injnum" => NUMBER,
+            "injstr" => STRING,
             "id" if keywords.contains(&text) => KEYWORD,
             _ => BASE,
         };
         push(&mut job, &font, text, color);
     }
     job
+}
+
+/// Overlay injected-language token kinds on a Kotlin token stream.
+///
+/// `tokens` must reconstruct `text` exactly (the caller checks). Characters
+/// covered by a detected injection are re-tagged (`injkw`, `injnum`,
+/// `injstr`, `inj`) so the layouter can colour the embedded language
+/// differently. Only the tag changes; every token's text is preserved, so the
+/// host string is never edited.
+fn retag_injections(tokens: &[String], text: &str) -> Vec<String> {
+    let ranges = crate::injections::highlight_ranges(text);
+    if ranges.is_empty() {
+        return tokens.to_vec();
+    }
+    let total = text.chars().count();
+    let mut overrides: Vec<Option<&str>> = vec![None; total];
+    for (start, end, kind) in ranges {
+        let tag = match kind.as_str() {
+            "keyword" => "injkw",
+            "number" => "injnum",
+            "string" => "injstr",
+            _ => "inj",
+        };
+        for slot in overrides.iter_mut().take(end.min(total)).skip(start) {
+            *slot = Some(tag);
+        }
+    }
+
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut offset = 0;
+    for token in tokens {
+        let (kind, body) = token.split_once(':').unwrap_or(("raw", token.as_str()));
+        let mut run = String::new();
+        let mut run_kind: Option<String> = None;
+        for ch in body.chars() {
+            let tag = overrides.get(offset).copied().flatten().unwrap_or(kind);
+            if run_kind.as_deref() != Some(tag) {
+                if let Some(previous) = run_kind.take() {
+                    out.push(format!("{previous}:{run}"));
+                    run.clear();
+                }
+                run_kind = Some(tag.to_string());
+            }
+            run.push(ch);
+            offset += 1;
+        }
+        if let Some(previous) = run_kind {
+            out.push(format!("{previous}:{run}"));
+        }
+    }
+    out
 }
 
 /// Colour an XML token stream: tags inside `<...>`, attribute names outside.
@@ -1100,5 +1162,39 @@ mod tests {
         let old_tokens = vec!["id:zzz".to_string(), "ws:\n".to_string()];
         let result = incremental(&old_tokens, "abc\nXef", "abc\ndef");
         assert_eq!(result, all_tokens("abc\nXef"));
+    }
+
+    #[test]
+    fn kotlin_sql_injection_is_retagged_without_changing_text() {
+        let text = "val q = \"\"\"SELECT id FROM users\"\"\"\n";
+        let tokens = all_tokens(text);
+        let retagged = retag_injections(&tokens, text);
+        // Only the tags around the SQL change; every character is preserved.
+        assert_eq!(tokens_text(&retagged), text);
+        assert!(retagged.iter().any(|t| t == "injkw:SELECT"), "{retagged:?}");
+        assert!(retagged.iter().any(|t| t == "injkw:FROM"), "{retagged:?}");
+        assert!(retagged.iter().any(|t| t == "inj:id"), "{retagged:?}");
+
+        let job = layout_tokens(&tokens, text, "kt", FontId::monospace(13.0));
+        assert!(colors(&job).contains(&INJECTION));
+    }
+
+    #[test]
+    fn sql_in_strings_is_only_retagged_for_kotlin() {
+        let text = "val q = \"SELECT id\"\n";
+        let tokens = all_tokens(text);
+        let kotlin = layout_tokens(&tokens, text, "kt", FontId::monospace(13.0));
+        assert!(colors(&kotlin).contains(&INJECTION));
+        let java = layout_tokens(&tokens, text, "java", FontId::monospace(13.0));
+        assert!(!colors(&java).contains(&INJECTION));
+    }
+
+    #[test]
+    fn retag_preserves_text_with_multibyte_chars() {
+        let text = "val é = \"\"\"\nSELECT 'ü' FROM t\n\"\"\"\n";
+        let tokens = all_tokens(text);
+        let retagged = retag_injections(&tokens, text);
+        assert_eq!(tokens_text(&retagged), text);
+        assert!(retagged.iter().any(|t| t.starts_with("injkw:SELECT")));
     }
 }

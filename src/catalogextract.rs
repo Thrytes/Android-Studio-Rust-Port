@@ -80,6 +80,18 @@ pub fn replace(line: &str, module: &str) -> String {
     replaced
 }
 
+/// True when `token` is one whole token of `text`.
+///
+/// Catalog values are TOML fragments, so whitespace and TOML punctuation
+/// separate tokens. Whole-token comparison is what keeps `1.1` from matching
+/// `1.12.0`.
+fn has_token(text: &str, token: &str) -> bool {
+    text.split(|ch: char| {
+        ch.is_whitespace() || matches!(ch, ',' | '=' | '{' | '}' | '"' | '\'')
+    })
+    .any(|part| part == token)
+}
+
 /// True when the version declared for the coordinate still appears in the
 /// catalog text.
 ///
@@ -90,11 +102,74 @@ pub fn preserves_version(before: &str, catalog: &str) -> bool {
         return false;
     };
 
+    has_token(catalog, &version)
+}
+
+/// One completed extraction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extraction {
+    pub configuration: String,
+    pub module: String,
+    pub version: String,
+    pub alias: String,
+    pub accessor: String,
+    /// The rewritten build script line.
+    pub line: String,
+    /// Catalog text with the new entry (unchanged when already present).
+    pub catalog: String,
+}
+
+/// The catalog line declaring `alias`, if any.
+fn existing_entry(catalog: &str, alias: &str) -> Option<String> {
     catalog
-        .split(|ch: char| {
-            ch.is_whitespace() || matches!(ch, ',' | '=' | '{' | '}' | '"' | '\'')
+        .lines()
+        .find(|line| {
+            let trimmed = line.trim();
+            !trimmed.starts_with('#')
+                && trimmed.split('=').next().map(str::trim) == Some(alias)
         })
-        .any(|token| token == version)
+        .map(str::to_string)
+}
+
+/// Move one inline dependency into the version catalog.
+///
+/// Refuses when the line has no quoted coordinate or when the alias is
+/// already declared for another module or version. The catalog entry is only
+/// appended when the alias is new, and the exact version must survive in the
+/// resulting catalog text.
+pub fn extract(line: &str, catalog: &str) -> Result<Extraction, String> {
+    let (configuration, module, version) = parse_dependency(line)
+        .ok_or_else(|| "No quoted dependency coordinate on this line.".to_string())?;
+    let alias = alias(&module);
+    let mut updated = catalog.to_string();
+    match existing_entry(catalog, &alias) {
+        Some(existing) => {
+            if !has_token(&existing, &module) || !has_token(&existing, &version) {
+                return Err(format!(
+                    "Alias {alias} is already declared with another coordinate."
+                ));
+            }
+        }
+        None => {
+            if !updated.is_empty() && !updated.ends_with('\n') {
+                updated.push('\n');
+            }
+            updated.push_str(&catalog_entry(&module, &version));
+            updated.push('\n');
+        }
+    }
+    if !preserves_version(line, &updated) {
+        return Err(format!("The catalog would not keep version {version}."));
+    }
+    Ok(Extraction {
+        accessor: accessor(&module),
+        line: replace(line, &module),
+        configuration,
+        module,
+        version,
+        alias,
+        catalog: updated,
+    })
 }
 
 /// Count catalog entries and describe the extraction.
@@ -286,5 +361,55 @@ mod tests {
         assert_eq!(parse_dependency(""), None);
         assert_eq!(summary(""), "0 catalog entr(ies) extracted");
         assert_eq!(replace("", "androidx.core:core-ktx"), "");
+    }
+
+    const BUILD: &str = "dependencies {\n    implementation(\"androidx.core:core-ktx:1.12.0\")\n}\n";
+    const CATALOG: &str = "[versions]\n\n[libraries]\n";
+
+    #[test]
+    fn extract_moves_a_coordinate_and_keeps_the_version() {
+        let result = extract(BUILD.lines().nth(1).unwrap(), CATALOG).unwrap();
+        assert_eq!(result.configuration, "implementation");
+        assert_eq!(result.module, "androidx.core:core-ktx");
+        assert_eq!(result.version, "1.12.0");
+        assert_eq!(result.alias, "core-ktx");
+        assert_eq!(result.accessor, "libs.androidx.core.core.ktx");
+        assert_eq!(
+            result.line,
+            "    implementation(libs.androidx.core.core.ktx)"
+        );
+        assert!(result.catalog.contains(
+            "core-ktx = { module = \"androidx.core:core-ktx\", version = \"1.12.0\" }"
+        ));
+        assert!(preserves_version(BUILD, &result.catalog));
+    }
+
+    #[test]
+    fn extract_is_idempotent_for_the_same_entry() {
+        let first = extract(BUILD.lines().nth(1).unwrap(), CATALOG).unwrap();
+        let second = extract(BUILD.lines().nth(1).unwrap(), &first.catalog).unwrap();
+        assert_eq!(second.catalog, first.catalog);
+    }
+
+    #[test]
+    fn extract_rejects_a_conflicting_alias() {
+        let catalog =
+            "[libraries]\ncore-ktx = { module = \"androidx.core:core-ktx\", version = \"1.11.0\" }\n";
+        assert!(extract(BUILD.lines().nth(1).unwrap(), catalog).is_err());
+        let version_alias = "[versions]\ncore-ktx = \"1.11.0\"\n";
+        assert!(extract(BUILD.lines().nth(1).unwrap(), version_alias).is_err());
+    }
+
+    #[test]
+    fn extract_needs_a_real_dependency_line() {
+        assert!(extract("// implementation(\"g:a:1.0\")", CATALOG).is_err());
+        assert!(extract("implementation(\"nocolon\")", CATALOG).is_err());
+        assert!(extract("", CATALOG).is_err());
+    }
+
+    #[test]
+    fn version_prefix_does_not_count_as_preserved() {
+        let before = "implementation(\"g:a:1.1\")";
+        assert!(!preserves_version(before, "[libraries]\nother = \"1.12.0\"\n"));
     }
 }

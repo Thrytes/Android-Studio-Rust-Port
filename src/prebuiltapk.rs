@@ -172,6 +172,29 @@ pub fn debug_plan(prebuilt: &Prebuilt) -> Vec<String> {
     plan
 }
 
+/// Everything that blocks attaching this prebuilt app, empty when ready.
+///
+/// The checks mirror [`debug_plan`]'s refusals plus the source mapping the
+/// debugger needs to stop at a meaningful line.
+pub fn problems(prebuilt: &Prebuilt) -> Vec<String> {
+    let mut problems = Vec::new();
+    if prebuilt.apk.trim().is_empty() {
+        problems.push("APK path is empty".to_string());
+    }
+    if !prebuilt.debuggable {
+        problems.push("the APK is not debuggable (android:debuggable must be true)".to_string());
+    }
+    if prebuilt.source_roots.is_empty() {
+        problems.push("no source roots attached: frames cannot be mapped".to_string());
+    }
+    problems
+}
+
+/// True when [`problems`] is empty.
+pub fn ready(prebuilt: &Prebuilt) -> bool {
+    problems(prebuilt).is_empty()
+}
+
 /// One-line description for the attach dialog.
 pub fn summary(prebuilt: &Prebuilt) -> String {
     let apk = if prebuilt.apk.is_empty() {
@@ -293,6 +316,30 @@ note = ignored";
         assert_eq!(
             summary(&parse_metadata("apk=a.apk\nsource=s\n")),
             "a.apk: not debuggable, 1 source root (s)"
+        );
+    }
+
+    #[test]
+    fn problems_lists_each_missing_prerequisite() {
+        let empty = parse_metadata("");
+        assert_eq!(
+            problems(&empty),
+            vec![
+                "APK path is empty".to_string(),
+                "the APK is not debuggable (android:debuggable must be true)".to_string(),
+                "no source roots attached: frames cannot be mapped".to_string(),
+            ]
+        );
+        assert!(!ready(&empty));
+
+        let ready_app = parse_metadata(METADATA);
+        assert!(problems(&ready_app).is_empty());
+        assert!(ready(&ready_app));
+
+        let no_sources = parse_metadata("apk = app.apk\ndebuggable = true\n");
+        assert_eq!(
+            problems(&no_sources),
+            vec!["no source roots attached: frames cannot be mapped".to_string()]
         );
     }
 }

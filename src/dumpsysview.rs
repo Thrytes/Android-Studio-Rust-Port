@@ -126,6 +126,55 @@ pub fn summary(dump: &ServiceDump) -> String {
     format!("{}: {} line(s)", dump.service, dump.lines.len())
 }
 
+/// One narrowed view of a combined dumpsys report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct View {
+    /// Service name as printed by dumpsys; empty when it was absent.
+    pub service: String,
+    /// Section that was requested, when one was.
+    pub section: Option<String>,
+    /// Search term that was requested, when no section was.
+    pub needle: String,
+    /// Scoped section lines, grep matches, or the whole body.
+    pub lines: Vec<String>,
+    /// One-line description of what is shown.
+    pub summary: String,
+}
+
+/// Narrow a combined report to one service, then to a section or a term.
+///
+/// A non-empty section wins over the search term because a section is an exact
+/// structural range while a term merely matches lines. With neither, the
+/// service's whole body is returned.
+pub fn view(text: &str, service: &str, section: &str, needle: &str) -> View {
+    let dump = parse(text, service);
+    let lines: Vec<String> = if !section.trim().is_empty() {
+        scoped(&dump, section)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    } else if !needle.trim().is_empty() {
+        grep(&dump, needle)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    } else {
+        dump.lines.clone()
+    };
+    View {
+        summary: format!(
+            "{}: {} line(s) shown of {}",
+            dump.service,
+            lines.len(),
+            dump.lines.len()
+        ),
+        service: dump.service,
+        section: (!section.trim().is_empty()).then(|| section.trim().to_string()),
+        needle: needle.trim().to_string(),
+        lines,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +260,33 @@ DUMP OF SERVICE package:
         assert!(dump.lines.is_empty());
         assert!(scoped(&dump, "activity").is_empty());
         assert!(grep(&dump, "anything").is_empty());
+        let view = view("", "activity", "", "");
+        assert!(view.service.is_empty());
+        assert!(view.lines.is_empty());
+        assert!(view.section.is_none());
+        assert_eq!(view.summary, ": 0 line(s) shown of 0");
+    }
+
+    #[test]
+    fn view_prefers_a_section_over_a_needle() {
+        let view = view(SAMPLE, "activity", "Section One", "gamma");
+        assert_eq!(view.service, "activity");
+        assert_eq!(view.section.as_deref(), Some("Section One"));
+        assert_eq!(view.lines, vec!["  Section One:", "    alpha", "    beta"]);
+        assert_eq!(view.summary, "activity: 3 line(s) shown of 7");
+        // Outside the section the needle would match, but the section wins.
+        assert!(!view.lines.iter().any(|line| line.contains("gamma")));
+    }
+
+    #[test]
+    fn view_greps_without_a_section_and_returns_the_body_otherwise() {
+        let searched = view(SAMPLE, "activity", "", "GAMMA");
+        assert_eq!(searched.needle, "GAMMA");
+        assert_eq!(searched.lines, vec!["    gamma"]);
+
+        let body = view(SAMPLE, "package", "", "");
+        assert_eq!(body.service, "package");
+        assert_eq!(body.lines.len(), 3);
+        assert!(body.section.is_none());
     }
 }

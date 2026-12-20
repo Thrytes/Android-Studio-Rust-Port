@@ -46,8 +46,13 @@ pub fn parse(text: &str) -> Option<TestTarget> {
 /// `-e debug true` makes the test process wait for the debugger, and `-w`
 /// keeps adb attached until the run finishes.
 pub fn debug_command(serial: &str, package: &str, target: &TestTarget) -> String {
+    format!("adb -s {serial} shell {}", instrument_args(package, target))
+}
+
+/// The device-side `am instrument` arguments for one test under the debugger.
+pub fn instrument_args(package: &str, target: &TestTarget) -> String {
     format!(
-        "adb -s {serial} shell am instrument -e class {}#{} -e debug true -w {package}",
+        "am instrument -e class {}#{} -e debug true -w {package}",
         target.class, target.method
     )
 }
@@ -96,6 +101,80 @@ fn is_type_token(token: &str) -> bool {
         && token.chars().all(|c| {
             c.is_alphanumeric() || matches!(c, '_' | '<' | '>' | '[' | ']' | '?' | '.')
         })
+}
+
+/// 1-based line of the first statement inside `method`'s body.
+///
+/// Stopping there is "inside the body", unlike the declaration line where the
+/// breakpoint fires on entry. Falls back to the declaration line when the body
+/// is empty or expression-bodied (`fun x() = ...`), which is still a valid
+/// place to stop.
+pub fn body_line(source: &str, method: &str) -> Option<usize> {
+    let declaration = breakpoint_line(source, method)?;
+    let mut opened = false;
+
+    for (index, line) in source.lines().enumerate().skip(declaration - 1) {
+        if !opened {
+            let Some(brace) = line.find('{') else {
+                // An expression body has no brace: stop on the declaration.
+                if index > declaration - 1 && line.trim_start().starts_with('=') {
+                    return Some(declaration);
+                }
+                continue;
+            };
+            opened = true;
+            if is_statement(&line[brace + 1..]) {
+                return Some(index + 1);
+            }
+        } else if is_statement(line) {
+            return Some(index + 1);
+        }
+    }
+
+    Some(declaration)
+}
+
+/// Whether a line holds something the debugger could stop on.
+fn is_statement(line: &str) -> bool {
+    let line = line.trim();
+    !line.is_empty()
+        && !line.starts_with("//")
+        && !line.starts_with('*')
+        && !line.starts_with("/*")
+        && !line.starts_with('{')
+        && !line.starts_with('}')
+}
+
+/// One prepared single-test debug run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugTestPlan {
+    pub target: TestTarget,
+    /// 1-based line to arm before launching.
+    pub breakpoint_line: usize,
+    /// Full `adb -s ... shell am instrument ...` command.
+    pub command: String,
+}
+
+/// Prepare a single-test debug run: validate inputs and locate the stop line.
+pub fn plan(
+    serial: &str,
+    package: &str,
+    target: &TestTarget,
+    source: &str,
+) -> Result<DebugTestPlan, String> {
+    if serial.trim().is_empty() {
+        return Err("Select a device first.".to_string());
+    }
+    if package.trim().is_empty() {
+        return Err("Set the test package/runner first.".to_string());
+    }
+    let breakpoint_line = body_line(source, &target.method)
+        .ok_or_else(|| format!("{} not found in the open source.", target.method))?;
+    Ok(DebugTestPlan {
+        target: target.clone(),
+        breakpoint_line,
+        command: debug_command(serial, package, target),
+    })
 }
 
 /// One-line label for the target.
@@ -191,5 +270,59 @@ public class FooTest {
         };
 
         assert_eq!(summary(&target), "com.app.FooTest#testBar");
+    }
+
+    #[test]
+    fn body_line_is_inside_the_method() {
+        assert_eq!(body_line(KOTLIN, "testBar"), Some(5));
+        assert_eq!(body_line(JAVA, "testBar"), Some(4));
+        assert_eq!(body_line(KOTLIN, "testMissing"), None);
+    }
+
+    #[test]
+    fn body_line_falls_back_to_the_declaration() {
+        let expression = "class Foo {\n    fun testBar() = helper()\n}\n";
+        assert_eq!(body_line(expression, "testBar"), Some(2));
+        let empty = "class Foo {\n    fun testBar() {\n    }\n}\n";
+        assert_eq!(body_line(empty, "testBar"), Some(2));
+    }
+
+    #[test]
+    fn instrument_args_name_the_test_and_wait_for_the_debugger() {
+        let target = TestTarget {
+            class: "com.app.FooTest".to_string(),
+            method: "testBar".to_string(),
+        };
+        assert_eq!(
+            instrument_args("com.app.test/androidx.test.runner.AndroidJUnitRunner", &target),
+            "am instrument -e class com.app.FooTest#testBar -e debug true -w \
+             com.app.test/androidx.test.runner.AndroidJUnitRunner"
+        );
+    }
+
+    #[test]
+    fn plan_validates_then_locates_the_stop() {
+        let target = TestTarget {
+            class: "com.app.FooTest".to_string(),
+            method: "testBar".to_string(),
+        };
+        assert_eq!(
+            plan("", "pkg/runner", &target, KOTLIN),
+            Err("Select a device first.".to_string())
+        );
+        assert_eq!(
+            plan("emulator-5554", "", &target, KOTLIN),
+            Err("Set the test package/runner first.".to_string())
+        );
+        let missing = TestTarget {
+            class: target.class.clone(),
+            method: "testMissing".to_string(),
+        };
+        assert!(plan("emulator-5554", "pkg/runner", &missing, KOTLIN).is_err());
+
+        let ready = plan("emulator-5554", "pkg/runner", &target, KOTLIN).unwrap();
+        assert_eq!(ready.breakpoint_line, 5);
+        assert_eq!(ready.target, target);
+        assert!(ready.command.starts_with("adb -s emulator-5554 shell am instrument"));
     }
 }

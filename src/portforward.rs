@@ -86,6 +86,39 @@ pub fn remove(forwards: &[Forward], local: u16) -> Vec<Forward> {
     forwards.iter().filter(|f| f.local != local).cloned().collect()
 }
 
+/// Commands that create every requested forward.
+///
+/// The local port is the mapping identity, so two requests on the same host
+/// port are refused instead of letting adb silently replace one of them.
+pub fn add_commands(targets: &[Forward]) -> Result<Vec<String>, String> {
+    let mut locals: Vec<u16> = targets.iter().map(|forward| forward.local).collect();
+    locals.sort_unstable();
+    if let Some(pair) = locals.windows(2).find(|pair| pair[0] == pair[1]) {
+        return Err(format!("local port {} is requested twice", pair[0]));
+    }
+    Ok(targets
+        .iter()
+        .map(|forward| command(&forward.serial, forward.local, forward.remote))
+        .collect())
+}
+
+/// Remove one mapping: the adb command and the remaining list.
+pub fn plan_remove(forwards: &[Forward], local: u16) -> (String, Vec<Forward>) {
+    (remove_command(local), remove(forwards, local))
+}
+
+/// Smallest unused local port at or above `start`.
+///
+/// When every port up to 65535 is taken the last candidate is returned; the
+/// caller's conflict check then reports it instead of wrapping silently.
+pub fn next_local(forwards: &[Forward], start: u16) -> u16 {
+    let mut candidate = start;
+    while candidate < u16::MAX && forwards.iter().any(|forward| forward.local == candidate) {
+        candidate += 1;
+    }
+    candidate
+}
+
 /// One-line overview: total forwards, distinct devices, conflicted ports.
 pub fn summary(forwards: &[Forward]) -> String {
     let mut serials: Vec<&str> = forwards.iter().map(|f| f.serial.as_str()).collect();
@@ -197,5 +230,60 @@ mod tests {
         assert!(conflicts(&[]).is_empty());
         assert!(remove(&[], 8080).is_empty());
         assert_eq!(summary(&[]), "0 forward(s) on 0 device(s), 0 conflict(s)");
+    }
+
+    #[test]
+    fn add_commands_for_two_devices() {
+        let targets = vec![
+            Forward { serial: "phone-a".into(), local: 8080, remote: 8080 },
+            Forward { serial: "phone-b".into(), local: 9090, remote: 9090 },
+        ];
+        assert_eq!(
+            add_commands(&targets).unwrap(),
+            vec![
+                "adb -s phone-a forward tcp:8080 tcp:8080",
+                "adb -s phone-b forward tcp:9090 tcp:9090",
+            ]
+        );
+        assert!(add_commands(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn add_commands_refuses_a_duplicate_local_port() {
+        let targets = vec![
+            Forward { serial: "phone-a".into(), local: 8080, remote: 1 },
+            Forward { serial: "phone-b".into(), local: 8080, remote: 2 },
+        ];
+        let error = add_commands(&targets).unwrap_err();
+        assert!(error.contains("8080"), "{error}");
+    }
+
+    #[test]
+    fn plan_remove_drops_exactly_one_mapping() {
+        let forwards = vec![
+            Forward { serial: "phone-a".into(), local: 8080, remote: 1 },
+            Forward { serial: "phone-a".into(), local: 9090, remote: 2 },
+            Forward { serial: "phone-b".into(), local: 7070, remote: 3 },
+        ];
+        let (command, remaining) = plan_remove(&forwards, 9090);
+        assert_eq!(command, "adb forward --remove tcp:9090");
+        assert_eq!(
+            remaining,
+            vec![
+                Forward { serial: "phone-a".into(), local: 8080, remote: 1 },
+                Forward { serial: "phone-b".into(), local: 7070, remote: 3 },
+            ]
+        );
+    }
+
+    #[test]
+    fn next_local_skips_used_ports() {
+        let forwards = vec![
+            Forward { serial: "a".into(), local: 8080, remote: 1 },
+            Forward { serial: "b".into(), local: 8081, remote: 2 },
+        ];
+        assert_eq!(next_local(&forwards, 8080), 8082);
+        assert_eq!(next_local(&forwards, 9000), 9000);
+        assert_eq!(next_local(&[], 8080), 8080);
     }
 }

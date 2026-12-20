@@ -11,6 +11,7 @@
 //! rather than panicking.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 /// One nesting rule: files ending in `parent_suffix` may contain files ending
 /// in `child_suffix`.
@@ -134,6 +135,88 @@ pub fn apply(files: &[String], rules: &[Rule], enabled: bool) -> Vec<(String, Ve
         .into_iter()
         .map(|name| (name.to_string(), Vec::new()))
         .collect()
+}
+
+/// Serialize rules back to the text form accepted by [`parse`].
+///
+/// Used to keep a user-edited rule list in settings: parse, edit, write back.
+pub fn rules_to_text(rules: &[Rule]) -> String {
+    let mut text = String::new();
+    for rule in rules {
+        text.push_str(&rule.parent_suffix);
+        text.push_str(" -> ");
+        text.push_str(&rule.child_suffix);
+        text.push('\n');
+    }
+    text
+}
+
+/// Lines of a user-edited rule text that [`parse`] would silently skip.
+///
+/// Returns `(1-based line number, reason)`. Blank lines and comments are valid,
+/// so only a line that looks like a rule and cannot be used is reported. The
+/// settings UI shows these next to the text field instead of dropping a typo.
+pub fn invalid_lines(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        match line.split_once("->") {
+            None => out.push((index + 1, "missing '->'".to_string())),
+            Some((parent, child)) => {
+                if parent.trim().is_empty() {
+                    out.push((index + 1, "empty parent suffix".to_string()));
+                } else if child.trim().is_empty() {
+                    out.push((index + 1, "empty child suffix".to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Nest files inside each of their own directories.
+///
+/// [`nest`] compares bare names, so two modules that both contain `Main.kt`
+/// would be merged if the whole project were passed at once. This groups by
+/// parent directory first: every input path appears exactly once, as a
+/// top-level entry with its nested children or as a peer with none.
+pub fn nest_paths(paths: &[PathBuf], rules: &[Rule]) -> Vec<(PathBuf, Vec<PathBuf>)> {
+    let mut by_dir: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        by_dir.entry(dir).or_default().insert(name.to_string());
+    }
+    let mut out = Vec::new();
+    for (dir, names) in by_dir {
+        let names: Vec<String> = names.into_iter().collect();
+        for (parent, children) in nest(&names, rules) {
+            out.push((
+                dir.join(parent),
+                children.into_iter().map(|child| dir.join(child)).collect(),
+            ));
+        }
+    }
+    out
+}
+
+/// [`nest_paths`] with nesting either on or off; disabled shows every path as
+/// a peer, which is the tree after the user unchecks file nesting.
+pub fn apply_paths(
+    paths: &[PathBuf],
+    rules: &[Rule],
+    enabled: bool,
+) -> Vec<(PathBuf, Vec<PathBuf>)> {
+    if enabled {
+        return nest_paths(paths, rules);
+    }
+    let peers: BTreeSet<PathBuf> = paths.iter().cloned().collect();
+    peers.into_iter().map(|path| (path, Vec::new())).collect()
 }
 
 /// One-line status such as `5 file(s) in 3 group(s), 2 nested`.
@@ -267,5 +350,83 @@ mod tests {
         assert!(apply(&[], &default_rules(), true).is_empty());
         assert!(apply(&[], &default_rules(), false).is_empty());
         assert_eq!(summary(&[]), "0 file(s) in 0 group(s), 0 nested");
+    }
+
+    #[test]
+    fn rules_round_trip_through_text() {
+        let rules = parse(".xml -> .generated.xml\n.kt -> .test.kt");
+        let text = rules_to_text(&rules);
+        assert_eq!(parse(&text), rules);
+        assert!(rules_to_text(&[]).is_empty());
+    }
+
+    #[test]
+    fn invalid_lines_explains_bad_rules() {
+        let bad = invalid_lines("# comment\n\n.kt -> .test.kt\nbroken\n -> .x\n.kt ->\n");
+        assert_eq!(
+            bad,
+            vec![
+                (4, "missing '->'".to_string()),
+                (5, "empty parent suffix".to_string()),
+                (6, "empty child suffix".to_string()),
+            ]
+        );
+        assert!(invalid_lines(".kt -> .test.kt\n// note\n").is_empty());
+    }
+
+    #[test]
+    fn same_name_in_two_directories_does_not_nest() {
+        let paths: Vec<PathBuf> = [
+            "app/src/Main.kt",
+            "app/src/Main.test.kt",
+            "lib/src/Main.kt",
+            "lib/src/Main.test.kt",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        let groups = nest_paths(&paths, &default_rules());
+        assert_eq!(groups.len(), 2);
+        for (parent, children) in groups {
+            assert!(parent.ends_with("Main.kt"), "{parent:?}");
+            assert_eq!(children.len(), 1, "{parent:?}");
+            assert_eq!(
+                children[0].parent(),
+                parent.parent(),
+                "child must stay in its parent's directory"
+            );
+        }
+    }
+
+    #[test]
+    fn nest_paths_keeps_every_path_once() {
+        let paths: Vec<PathBuf> = ["src/Main.kt", "src/Main.test.kt", "src/Other.kt"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let groups = nest_paths(&paths, &default_rules());
+        let mut flattened: Vec<PathBuf> = Vec::new();
+        for (parent, children) in groups {
+            flattened.push(parent);
+            flattened.extend(children);
+        }
+        flattened.sort();
+        let mut expected = paths;
+        expected.sort();
+        assert_eq!(flattened, expected);
+    }
+
+    #[test]
+    fn apply_paths_disabled_shows_peers() {
+        let paths: Vec<PathBuf> = ["src/Main.kt", "src/Main.test.kt"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let groups = apply_paths(&paths, &default_rules(), false);
+        assert_eq!(groups.len(), 2);
+        assert!(groups.iter().all(|(_, children)| children.is_empty()));
+        let nested = apply_paths(&paths, &default_rules(), true);
+        assert_eq!(nested.len(), 1);
+        assert_eq!(nested[0].1.len(), 1);
     }
 }

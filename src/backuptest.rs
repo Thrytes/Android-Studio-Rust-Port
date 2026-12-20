@@ -121,6 +121,48 @@ pub fn summary(before: &[(String, String)], after: &[(String, String)]) -> Strin
     format!("{total} preference(s): {restored} restored, {changed} changed")
 }
 
+/// One prepared restore check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestorePlan {
+    /// Token `bmgr restore` takes.
+    pub token: u64,
+    /// `bmgr restore` command.
+    pub command: String,
+    /// Preferences that will not match after the restore.
+    pub differences: Vec<String>,
+    /// True when the snapshots match exactly.
+    pub restored: bool,
+    /// One-line verdict.
+    pub summary: String,
+}
+
+/// Prepare a restore for `package` from `bmgr list sets` output.
+///
+/// The backup header is checked first: a non-Android file must never reach a
+/// restore. Errors when no transport set belongs to the package, so a restore
+/// is never sent with a wrong or missing token.
+pub fn restore_plan(
+    sets: &str,
+    package: &str,
+    backup_header: &[u8],
+    before: &[(String, String)],
+    after: &[(String, String)],
+) -> Result<RestorePlan, String> {
+    parse_backup_header(backup_header)?;
+    let token = parse_tokens(sets)
+        .into_iter()
+        .find(|(_, name)| name == package)
+        .map(|(token, _)| token)
+        .ok_or_else(|| format!("no backup set for {package}"))?;
+    Ok(RestorePlan {
+        token,
+        command: restore_command(package, token),
+        differences: diff_prefs(before, after),
+        restored: prefs_restored(before, after),
+        summary: summary(before, after),
+    })
+}
+
 fn sorted(prefs: &[(String, String)]) -> Vec<(String, String)> {
     let mut sorted = prefs.to_vec();
     sorted.sort();
@@ -238,5 +280,42 @@ mod tests {
         assert!(prefs_restored(&[], &[]));
         assert!(diff_prefs(&[], &[]).is_empty());
         assert_eq!(summary(&[], &[]), "0 preference(s): 0 restored, 0 changed");
+    }
+
+    #[test]
+    fn restore_plan_finds_the_package_token() {
+        let sets = "1 : com.other (backup)\n7 : com.example.app (backup)\n";
+        let before = vec![pair("theme", "dark"), pair("n", "1")];
+        let after = vec![pair("n", "1"), pair("theme", "dark")];
+        let plan = restore_plan(sets, "com.example.app", b"ANDROID BACKUP\n5\n", &before, &after)
+            .unwrap();
+        assert_eq!(plan.token, 7);
+        assert_eq!(plan.command, "adb shell bmgr restore 7 com.example.app");
+        assert!(plan.restored);
+        assert!(plan.differences.is_empty());
+        assert_eq!(plan.summary, "2 preference(s): 2 restored, 0 changed");
+    }
+
+    #[test]
+    fn restore_plan_refuses_a_bad_header_or_missing_set() {
+        assert!(restore_plan("", "com.example.app", b"PK\x03\x04", &[], &[]).is_err());
+        assert!(restore_plan("1 : com.other", "com.example.app", b"ANDROID BACKUP", &[], &[])
+            .is_err());
+    }
+
+    #[test]
+    fn restore_plan_reports_changed_preferences() {
+        let plan = restore_plan(
+            "3 : com.example.app",
+            "com.example.app",
+            b"ANDROID BACKUP",
+            &[pair("a", "1"), pair("b", "2")],
+            &[pair("a", "9")],
+        )
+        .unwrap();
+        assert!(!plan.restored);
+        assert_eq!(plan.summary, "2 preference(s): 0 restored, 2 changed");
+        assert!(plan.differences.contains(&"a: 1 -> 9".to_string()));
+        assert!(plan.differences.contains(&"b: missing after restore".to_string()));
     }
 }

@@ -108,6 +108,56 @@ pub fn plugin_origin(origin: &str, plugins: &[(String, String)]) -> Option<Strin
         .map(|(id, _)| id.clone())
 }
 
+/// A warning's origin resolved against the plugin map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// Script path or project path from the warning.
+    pub script: String,
+    /// Plugin id when the script is known to be applied by one.
+    pub plugin: Option<String>,
+    /// 1-based line, `0` when the warning has no location.
+    pub line: usize,
+    /// Display form: `plugin (script:line)`, `script:line` or `script`.
+    pub text: String,
+}
+
+/// Resolve where one warning came from.
+///
+/// The plugin lookup uses the same normalized path comparison as
+/// [`plugin_origin`], so a plugin map keyed by either a build script path or a
+/// project path such as `:app` works.
+pub fn locate(warning: &Warning, plugins: &[(String, String)]) -> Origin {
+    let plugin = plugin_origin(&warning.origin, plugins);
+    let mut text = String::new();
+    if let Some(id) = &plugin {
+        text.push_str(id);
+        text.push_str(" (");
+    }
+    text.push_str(&warning.origin);
+    if warning.line > 0 {
+        text.push(':');
+        text.push_str(&warning.line.to_string());
+    }
+    if plugin.is_some() {
+        text.push(')');
+    }
+    Origin {
+        script: warning.origin.clone(),
+        plugin,
+        line: warning.line,
+        text,
+    }
+}
+
+/// The warning as one full line: `origin:line: message`, line omitted at 0.
+pub fn expand(warning: &Warning) -> String {
+    if warning.line == 0 {
+        format!("{}: {}", warning.origin, warning.message)
+    } else {
+        format!("{}:{}: {}", warning.origin, warning.line, warning.message)
+    }
+}
+
 /// One-line count, for example `3 deprecation warning(s) in 2 origin(s)`.
 pub fn summary(warnings: &[Warning]) -> String {
     let origins = origins(warnings);
@@ -281,5 +331,43 @@ mod tests {
         assert!(origins(&[]).is_empty());
         assert!(group(&[]).is_empty());
         assert!(plugin_origin("app/build.gradle.kts", &[]).is_none());
+    }
+
+    #[test]
+    fn locate_names_the_plugin_and_line() {
+        let plugins = vec![(
+            "com.android.application".to_string(),
+            "app/build.gradle.kts".to_string(),
+        )];
+        let warning = warning("'kapt' is deprecated", "app/build.gradle.kts", 12);
+        let origin = locate(&warning, &plugins);
+        assert_eq!(origin.plugin.as_deref(), Some("com.android.application"));
+        assert_eq!(origin.line, 12);
+        assert_eq!(origin.text, "com.android.application (app/build.gradle.kts:12)");
+    }
+
+    #[test]
+    fn locate_without_plugin_or_line() {
+        let warning = warning("old API is deprecated", ":lib", 0);
+        let origin = locate(&warning, &[]);
+        assert_eq!(origin.plugin, None);
+        assert_eq!(origin.text, ":lib");
+        // A project path can be mapped to a plugin too.
+        let plugins = vec![("kotlin-android".to_string(), ":lib".to_string())];
+        assert_eq!(
+            locate(&warning, &plugins).text,
+            "kotlin-android (:lib)"
+        );
+    }
+
+    #[test]
+    fn expand_restores_one_line_per_warning() {
+        let located = parse("build.gradle.kts:12: warning: 'kapt' is deprecated\n");
+        assert_eq!(
+            expand(&located[0]),
+            "build.gradle.kts:12: 'kapt' is deprecated"
+        );
+        let project = parse("> Configure project :app\nThe foo API is deprecated.\n");
+        assert_eq!(expand(&project[0]), ":app: The foo API is deprecated.");
     }
 }

@@ -155,16 +155,29 @@ pub fn missed(lines: &[LineCoverage]) -> Vec<&LineCoverage> {
     lines.iter().filter(|line| line.hits == 0).collect()
 }
 
+/// Lines belonging to the source file named by `path`.
+///
+/// JaCoCo records a package-relative path (`com/app/Foo.kt`) while the editor
+/// has a project path (`C:\proj\app\src\main\java\com\app\Foo.kt`), so a
+/// relative path is accepted as a suffix of an absolute one. Separators are
+/// normalised and the comparison is case-insensitive, as on Windows.
+pub fn for_source<'a>(lines: &'a [LineCoverage], path: &str) -> Vec<&'a LineCoverage> {
+    lines
+        .iter()
+        .filter(|line| same_source(&line.path, path))
+        .collect()
+}
+
 /// One gutter mark per source line: `+` covered, `-` missed, ` ` untouched.
 ///
 /// The result always has exactly `source_lines` entries. Rows past the end of
 /// the source belong to another revision and are ignored here; use
 /// [`stale_revision`] to detect them. When duplicate rows exist for one line,
-/// a covered row wins over a missed one.
+/// a covered row wins over a missed one. `path` matches like [`for_source`].
 pub fn marks(lines: &[LineCoverage], path: &str, source_lines: usize) -> Vec<String> {
     let mut marks = vec![" ".to_string(); source_lines];
 
-    for line in lines.iter().filter(|line| line.path == path) {
+    for line in lines.iter().filter(|line| same_source(&line.path, path)) {
         if line.line == 0 || line.line > source_lines {
             continue;
         }
@@ -208,6 +221,50 @@ pub fn summary(lines: &[LineCoverage]) -> String {
 pub fn stale_revision(lines: &[LineCoverage], source_lines: usize) -> bool {
     lines.iter().any(|line| line.line > source_lines)
 }
+
+/// Whether the report for one file mentions a line past the current source.
+///
+/// Scoped to the file: another source file from a longer revision must not
+/// mark this buffer stale.
+pub fn stale_revision_for(lines: &[LineCoverage], path: &str, source_lines: usize) -> bool {
+    for_source(lines, path)
+        .iter()
+        .any(|line| line.line > source_lines)
+}
+
+/// Gutter marks for one file plus whether its report is from another revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileMarks {
+    /// One mark per source line: `+`, `-` or ` `.
+    pub marks: Vec<String>,
+    /// True when the report has lines past the end of this source.
+    pub stale: bool,
+}
+
+/// Marks for one source file, with the revision check scoped to it.
+pub fn file_marks(lines: &[LineCoverage], path: &str, source_lines: usize) -> FileMarks {
+    FileMarks {
+        marks: marks(lines, path, source_lines),
+        stale: stale_revision_for(lines, path, source_lines),
+    }
+}
+
+/// Compare two source paths: separators normalised, case-insensitive, with a
+/// relative path allowed as a suffix of an absolute one.
+fn same_source(a: &str, b: &str) -> bool {
+    fn normalize(path: &str) -> String {
+        path.replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+    }
+    let a = normalize(a);
+    let b = normalize(b);
+    !a.is_empty()
+        && !b.is_empty()
+        && (a == b || a.ends_with(&format!("/{b}")) || b.ends_with(&format!("/{a}")))
+}
+
 
 /// Joining a package and a file name without producing `//` or a leading `/`.
 fn join_path(package: &str, file: &str) -> String {
@@ -490,6 +547,61 @@ mod tests {
         assert!(!stale_revision(&lines, 5));
         assert!(stale_revision(&lines, 4));
         assert!(!stale_revision(&[], 0));
+    }
+
+    #[test]
+    fn source_paths_match_by_suffix_and_case() {
+        let lines = parse_jacoco_line_hits(SAMPLE);
+
+        assert_eq!(for_source(&lines, "com/app/Foo.kt").len(), 3);
+        assert_eq!(
+            for_source(&lines, r"C:\proj\app\src\main\java\com\app\Foo.kt").len(),
+            3
+        );
+        assert_eq!(for_source(&lines, "COM/APP/FOO.KT").len(), 3);
+        assert!(for_source(&lines, "Other.kt").is_empty());
+
+        // The gutter works with the project path the editor actually has.
+        let gutter = marks(&lines, r"C:\proj\app\src\main\java\com\app\Foo.kt", 6);
+        assert_eq!(gutter[2], "+");
+        assert_eq!(gutter[3], "-");
+        assert_eq!(gutter[4], "+");
+    }
+
+    #[test]
+    fn staleness_is_scoped_to_the_matched_file() {
+        let lines = vec![
+            LineCoverage {
+                path: "com/app/Foo.kt".to_string(),
+                line: 3,
+                hits: 1,
+            },
+            LineCoverage {
+                path: "com/app/Bar.kt".to_string(),
+                line: 90,
+                hits: 1,
+            },
+        ];
+        // The whole report is stale because of Bar...
+        assert!(stale_revision(&lines, 10));
+        // ...but Foo is not: its highest line is 3.
+        assert!(!stale_revision_for(&lines, "com/app/Foo.kt", 10));
+        assert!(stale_revision_for(&lines, "com/app/Bar.kt", 10));
+        assert!(!stale_revision_for(&lines, "missing.kt", 10));
+    }
+
+    #[test]
+    fn file_marks_combines_gutter_and_revision() {
+        let lines = parse_jacoco_line_hits(SAMPLE);
+
+        let fresh = file_marks(&lines, "com/app/Foo.kt", 5);
+        assert!(!fresh.stale);
+        assert_eq!(fresh.marks.len(), 5);
+        assert_eq!(fresh.marks[2], "+");
+
+        let stale = file_marks(&lines, "com/app/Foo.kt", 4);
+        assert!(stale.stale);
+        assert_eq!(stale.marks.len(), 4);
     }
 
     #[test]

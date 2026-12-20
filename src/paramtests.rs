@@ -128,6 +128,72 @@ fn base_method(display: &str) -> &str {
     display[..end].trim_end()
 }
 
+/// Build one result from a framework display name and an outcome.
+///
+/// The base method is derived here, so a caller holding another report model
+/// does not duplicate the suffix rules. The outcome is trimmed and lowercased;
+/// unknown text is kept as-is and simply never counts as failed.
+pub fn from_display(display: &str, outcome: &str) -> MethodResult {
+    MethodResult {
+        method: base_method(display).to_string(),
+        display: display.trim().to_string(),
+        outcome: outcome.trim().to_ascii_lowercase(),
+    }
+}
+
+/// How much an outcome matters when the same case is reported twice.
+fn severity(outcome: &str) -> u8 {
+    match outcome {
+        FAILED => 2,
+        SKIPPED => 1,
+        _ => 0,
+    }
+}
+
+/// One row per display name, keeping the worst outcome of duplicates.
+///
+/// A retried parameterized case can be reported twice: counting both would
+/// double the summary, and keeping a later pass would hide the earlier
+/// failure. The first position and name are kept; failed beats skipped beats
+/// passed.
+pub fn dedupe(results: &[MethodResult]) -> Vec<MethodResult> {
+    let mut unique: Vec<MethodResult> = Vec::new();
+    for result in results {
+        match unique
+            .iter_mut()
+            .find(|known| known.display == result.display)
+        {
+            Some(known) => {
+                if severity(&result.outcome) > severity(&known.outcome) {
+                    known.outcome = result.outcome.clone();
+                }
+            }
+            None => unique.push(result.clone()),
+        }
+    }
+    unique
+}
+
+/// Every case of one base method, in report order.
+pub fn method_results<'a>(results: &'a [MethodResult], method: &str) -> Vec<&'a MethodResult> {
+    results
+        .iter()
+        .filter(|result| result.method == method)
+        .collect()
+}
+
+/// Base methods with at least one failed case, unique and sorted.
+pub fn failed_methods(results: &[MethodResult]) -> Vec<String> {
+    let mut methods: Vec<String> = Vec::new();
+    for result in results.iter().filter(|result| result.outcome == FAILED) {
+        if !methods.contains(&result.method) {
+            methods.push(result.method.clone());
+        }
+    }
+    methods.sort();
+    methods
+}
+
 /// Outcome from a case body.
 ///
 /// `<failure>` and `<error>` both mean the case did not pass; `<skipped>` is
@@ -340,5 +406,46 @@ mod tests {
             .expect("plain case");
         assert_eq!(plain.method, "plainTest");
         assert_eq!(plain.outcome, "passed");
+    }
+
+    #[test]
+    fn from_display_derives_the_base_method() {
+        assert_eq!(
+            from_display("testFoo[3]", " PASSED "),
+            MethodResult {
+                method: "testFoo".to_string(),
+                display: "testFoo[3]".to_string(),
+                outcome: "passed".to_string(),
+            }
+        );
+        assert_eq!(from_display("plainTest", "odd").method, "plainTest");
+        assert_eq!(from_display("plainTest", "odd").outcome, "odd");
+    }
+
+    #[test]
+    fn dedupe_keeps_the_worst_outcome_in_first_position() {
+        let results = vec![
+            from_display("testFoo[0]", "passed"),
+            from_display("testFoo[1]", "failed"),
+            from_display("testFoo[0]", "failed"),
+            from_display("testFoo[1]", "passed"),
+            from_display("testFoo[0]", "skipped"),
+        ];
+        let unique = dedupe(&results);
+        assert_eq!(unique.len(), 2);
+        assert_eq!(unique[0].display, "testFoo[0]");
+        // A later pass or skip cannot hide the first failure.
+        assert_eq!(unique[0].outcome, "failed");
+        assert_eq!(unique[1].outcome, "failed");
+        assert!(distinct_display_names(&unique));
+    }
+
+    #[test]
+    fn method_queries_are_scoped_and_sorted() {
+        let results = parse_junit(SAMPLE);
+        assert_eq!(method_results(&results, "testFoo").len(), 3);
+        assert!(method_results(&results, "missing").is_empty());
+        assert_eq!(failed_methods(&results), ["testFoo"]);
+        assert!(failed_methods(&[]).is_empty());
     }
 }

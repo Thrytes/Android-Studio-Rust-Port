@@ -9,13 +9,50 @@ Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`, and
 ## Features
 
 - **Welcome / open / new project** - no-argument launch opens Welcome; the New Project wizard generates an empty-activity Android app (layout, manifest, Gradle wrapper).
-- **Code editor** - tabs, recent files, syntax highlighting, per-document undo/redo, line commands, scroll-aware gutter.
-- **Project sync through the project's own Gradle wrapper** - module discovery, build variants, local resource resolution that follows the active variant, and the Android view tree with jump-to-declaration.
+- **Code editor** - tabs, recent files, syntax highlighting, per-document undo/redo, line commands, scroll-aware gutter, and incremental highlighting that re-tokenises only the changed lines (widened when a multi-line construct changed).
+- **Live templates with linked editing** - `Ctrl+J` expansion keeps `$NAME$` slots as markers; slot navigation visits each editable slot once and mirrored placeholders follow the first occurrence.
+- **Completion and formatting** - receiver-aware completion ranking, and selection-aware Java/Kotlin formatting that splices only the selected lines and leaves the surrounding text byte-identical.
+- **Project sync through the project's own Gradle wrapper** - module discovery, build variants, composite builds declared with `includeBuild` in `settings.gradle(.kts)`, the declared module dependency graph, local resource resolution that follows the active variant, and the Android view tree with jump-to-declaration.
 - **Structure tool window** - line-oriented file outline, no compiler front end required.
-- **Find in Files** - project-wide text search on a worker thread, using open editor buffers instead of stale disk contents.
+- **Find in Files** - project-wide text search on a worker thread, using open editor buffers instead of stale disk contents; Replace in Files previews each file with per-line checkboxes before applying.
+- **Find Usages** - when no Kotlin server runs, a scope-aware fallback keeps only references that belong to the declaration.
+- **Navigation** - Type Hierarchy (`Ctrl+H`), Project Intelligence (a grouped, searchable map of modules, activities and resources), and Change Impact (what a symbol change can reach, with file/line evidence and probable tests).
 - **Build and run** - `rstudio run` builds one variant with the project wrapper, resolves the APK and application ID from AGP's `output-metadata.json`, then installs and launches it through ADB. Any failed step stops the chain.
 - **Devices and logcat** - device listing and log streaming through the SDK's `adb.exe`.
+- **Debugger panel** - JDWP over a TCP transport forwarded with `adb forward tcp:<port> jdwp:<pid>`: breakpoints, threads, stack frames, locals, step and resume (the event loop is still partial).
+- **Performance modes** - Lite, Balanced and Performance set one resource policy for background work, worker count, cache memory and how eagerly previews and language services are built.
+- **Workspace time travel** - bounded local checkpoints of changed files, with preview, selective restore that refuses externally changed files, and undo around a successful restore.
+- **Extension SDK host** - extension manifests, explicit permissions, API-version checks and a lifecycle that contains a plugin crash instead of taking the host down.
+- **Benchmarks** - reproducible harnesses in `benchmarks/` (`cargo bench --bench ide`, plus the soak harness); recorded numbers are in [`BENCHMARKS.md`](BENCHMARKS.md).
 - **UTF-8-safe output** - build tools and logcat print localized text in the console code page; output reading survives undecodable bytes.
+
+## Screenshots
+
+Screenshots are captured from a real GUI session; fresh captures are not available while no window may be shown, so these are the recorded images in `docs/re/`.
+
+![Welcome screen](docs/re/day-08-welcome-first.png)
+
+*Welcome screen - new project, open, or import from version control.*
+
+![New Project wizard](docs/re/day-09-wizard-template.png)
+
+*New Project wizard - the Empty Views Activity template.*
+
+![Find in Files](docs/re/day-11-find-in-files.png)
+
+*Find in Files across a variant-aware project.*
+
+![Structure tool window](docs/re/06-structure-tool-window.png)
+
+*Structure tool window docked under the Project pane (no file selected).*
+
+![Failed build](docs/re/03-rust-studio-failed-build.png)
+
+*A failed build stops before deployment; the Build output names the error.*
+
+![ProDebug build without a device](docs/re/05-pro-build-no-device.png)
+
+*The ProDebug APK is built; deploy stops because no device is attached.*
 
 ## Documentation
 
@@ -29,6 +66,8 @@ Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`, and
 - [`CHANGELOG.md`](CHANGELOG.md) - changelog.
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) - dependency inventory and licenses.
 - [`docs/WIRING-QUEUE.md`](docs/WIRING-QUEUE.md) - outstanding wiring work per feature.
+- [`docs/mcp.md`](docs/mcp.md) - MCP server transport and tool reference.
+- [`docs/PERFORMANCE-MODES.md`](docs/PERFORMANCE-MODES.md) - the Lite / Balanced / Performance resource modes.
 
 ## Requirements
 
@@ -60,16 +99,17 @@ CLI build-and-launch:
 cargo run --bin rstudio -- run --project "D:\path\to\project" --task :app:assembleFreeDebug [--device SERIAL] [--adb PATH] [--module-dir DIR]
 ```
 
-Headless subcommands (the same library services the GUI uses):
+Subcommands (the `rstudio` CLI shares the library services with the GUI):
 
 | Command | What it does |
 |---|---|
+| `rstudio run --project <DIR> --task <TASK> [--module-dir <DIR>] [--device <SERIAL>] [--adb <PATH>]` | Build one variant, resolve the APK and application ID, then install and launch on a device. |
 | `rstudio open --project <DIR> [--json]` | Open a project and print its synced Gradle model. |
 | `rstudio sync --project <DIR> [--json]` | Sync the project and print modules, variants and dependencies. |
 | `rstudio build --project <DIR> (--variant <NAME> \| --task <TASK>) [--offline] [--rerun]` | Run one wrapper build task without deploying. |
 | `rstudio test --project <DIR> (--variant <NAME> \| --task <TASK>) [--offline]` | Run one test task without deploying. |
-| `rstudio inspect --project <DIR> [--json]` | Run the source inspections over the project. |
-| `rstudio dependencies --project <DIR> [--module <PATH>]` | Print the parsed Gradle dependency tree. |
+| `rstudio inspect --project <DIR> [--problems] [--json]` | Run the source inspections over the project. |
+| `rstudio dependencies --project <DIR> [--graph] [--module <PATH>]` | Print the parsed Gradle dependency tree, or the declared module graph with `--graph`. |
 | `rstudio profile --project <DIR> --memory [--file <HPROF>]` | Summarise a heap dump. |
 | `rstudio mcp` | Serve the read-only tools over MCP stdio. |
 
@@ -105,10 +145,11 @@ cargo test --test gui_real_run  -- --ignored --nocapture
 | `src/resources.rs` | Variant-aware local Android resource resolution. |
 | `src/main.rs` | The `rstudio` headless CLI: `run`/deploy plus `open`, `sync`, `build`, `test`, `inspect`, `dependencies`, `profile` and the MCP stdio server. |
 | `src/bin/rust_studio.rs` | The native window binary (`rust-studio`). |
-| `src/bin/fake_adb.rs`, `src/bin/fake_gradle.rs` | Test stand-ins for ADB and a build tool. |
+| `src/bin/fake_adb.rs`, `src/bin/fake_gradle.rs`, `src/bin/fake_lsp.rs`, `src/bin/fake_terminal.rs` | Test stand-ins for ADB, a build tool, the Kotlin language server and a terminal. |
 | `tests/` | Integration tests: fast CLI/GUI/subprocess tests and ignored real-Gradle proofs. |
 | `fixtures/demo-app` | Two-flavor Android fixture app (Free/Pro) with distinct application IDs and labels. |
 | `fixtures/modules-app`, `fixtures/variants-app` | Multi-module and variant-resolution fixtures. |
+| `benchmarks/` | Benchmark harnesses (`cargo bench --bench ide`, soak) and their README. |
 | `docs/re/` | Day-by-day reverse-engineering and implementation notes with screenshots. |
 | `FEATURES.md` | Everything ported so far, by area, with status. |
 | `DEVELOPING.md` | Contributor guide: setup, architecture, conventions, workflow. |

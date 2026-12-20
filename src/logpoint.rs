@@ -208,6 +208,203 @@ pub fn from_condition(path: &str, line: usize, condition: &str) -> Option<LogPoi
     })
 }
 
+/// Placeholder expressions of a template, in order of first appearance.
+///
+/// `{{` and `}}` are literal braces, so they are not placeholders. A `{` with
+/// no closing `}` is literal text, matching [`render`].
+pub fn placeholders(template: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        if after.starts_with('{') {
+            rest = &after[1..];
+            continue;
+        }
+        let Some(close) = after.find('}') else {
+            break;
+        };
+        let name = &after[..close];
+        if !name.is_empty() && !names.iter().any(|known: &String| known == name) {
+            names.push(name.to_string());
+        }
+        rest = &after[close + 1..];
+    }
+    names
+}
+
+/// Whether a hit must read frame values before the message can be printed.
+///
+/// A literal template can be printed from the event alone; a `{name}`
+/// placeholder needs the suspended frame to resolve it.
+pub fn needs_evaluation(logpoint: &LogPoint) -> bool {
+    !placeholders(&logpoint.template).is_empty()
+}
+
+/// `JDWP.SuspendPolicy` for the logpoint's breakpoint request.
+///
+/// `EVENT_THREAD` (1) when placeholders need the hit thread's frame, so only
+/// that thread pauses for the evaluation; `NONE` (0) for a literal message,
+/// which is printed without pausing the app at all.
+pub fn suspend_policy(logpoint: &LogPoint) -> u8 {
+    if needs_evaluation(logpoint) {
+        SUSPEND_EVENT_THREAD
+    } else {
+        SUSPEND_NONE
+    }
+}
+
+/// `JDWP.SuspendPolicy.NONE`: the event is reported but nothing pauses.
+const SUSPEND_NONE: u8 = 0;
+
+/// `JDWP.SuspendPolicy.EVENT_THREAD`: only the event thread pauses.
+const SUSPEND_EVENT_THREAD: u8 = 1;
+
+/// `JDWP.EventKind.BREAKPOINT`.
+const EVENT_BREAKPOINT: u8 = 2;
+
+/// `JDWP.ModifierKind.LOCATION_ONLY`.
+const MODIFIER_LOCATION_ONLY: u8 = 7;
+
+/// `JDWP.TypeTag.CLASS`.
+const TYPE_TAG_CLASS: u8 = 1;
+
+/// `EventRequest.Set` payload for one logpoint breakpoint.
+///
+/// One LocationOnly modifier (`modKind 7`, type tag, class id, method id,
+/// bytecode index). The suspend policy comes from [`suspend_policy`]: a
+/// non-suspending request for a literal message, an event-thread suspension
+/// when the template must be evaluated against the hit frame. The logpoint is
+/// validated first, so a bad template never produces a request.
+pub fn event_request(
+    logpoint: &LogPoint,
+    class_id: u64,
+    method_id: u64,
+    index: u64,
+    id_size: usize,
+) -> Result<Vec<u8>, String> {
+    validate(logpoint)?;
+    let mut data = Vec::with_capacity(10 + id_size.min(8) * 2 + 8);
+    data.push(EVENT_BREAKPOINT);
+    data.push(suspend_policy(logpoint));
+    data.extend_from_slice(&1u32.to_be_bytes()); // one modifier
+    data.push(MODIFIER_LOCATION_ONLY);
+    data.push(TYPE_TAG_CLASS);
+    push_id(&mut data, class_id, id_size);
+    push_id(&mut data, method_id, id_size);
+    data.extend_from_slice(&index.to_be_bytes());
+    Ok(data)
+}
+
+/// Write an ID in the width the VM negotiated through `VirtualMachine.IDSizes`.
+///
+/// The protocol only defines 4- and 8-byte IDs; anything else writes the full
+/// 8 bytes so the payload stays well formed instead of dropping the high half.
+fn push_id(out: &mut Vec<u8>, value: u64, id_size: usize) {
+    match id_size {
+        4 => out.extend_from_slice(&(value as u32).to_be_bytes()),
+        _ => out.extend_from_slice(&value.to_be_bytes()),
+    }
+}
+
+/// What a breakpoint hit at a logpoint does next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    /// Line to append to the debug console, prefixed with its location.
+    pub message: String,
+    /// Always false: a logpoint prints and lets the app continue.
+    pub suspend: bool,
+}
+
+/// Render one hit from the template and the frame's variables.
+///
+/// The result never asks for a suspension; the caller resumes an
+/// event-thread pause after printing when [`needs_evaluation`] was true.
+pub fn hit(logpoint: &LogPoint, vars: &[(String, String)]) -> Hit {
+    Hit {
+        message: format!(
+            "{}:{} {}",
+            logpoint.path,
+            logpoint.line,
+            render(&logpoint.template, vars)
+        ),
+        suspend: false,
+    }
+}
+
+/// Whether a runtime source location names this logpoint.
+///
+/// Both sides are normalised to forward slashes, and a relative class path is
+/// accepted as a suffix of an absolute project path. Windows paths compare
+/// case-insensitively, matching the file system.
+pub fn matches(logpoint: &LogPoint, path: &std::path::Path, line: usize) -> bool {
+    if logpoint.line != line {
+        return false;
+    }
+    let target = normalize(std::path::Path::new(&logpoint.path));
+    let source = normalize(path);
+    if target.is_empty() || source.is_empty() {
+        return false;
+    }
+    target == source
+        || target.ends_with(&format!("/{source}"))
+        || source.ends_with(&format!("/{target}"))
+}
+
+fn normalize(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+/// Bounded console for printed logpoint lines.
+///
+/// Old lines are dropped once the cap is reached, so a logpoint in a hot loop
+/// cannot grow the session without limit. `dropped` keeps the loss visible.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogBuffer {
+    lines: std::collections::VecDeque<String>,
+    capacity: usize,
+    dropped: usize,
+}
+
+impl LogBuffer {
+    /// A buffer keeping at most `capacity` lines (minimum one).
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            lines: std::collections::VecDeque::new(),
+            capacity: capacity.max(1),
+            dropped: 0,
+        }
+    }
+
+    /// Append one line, dropping the oldest when full.
+    pub fn push(&mut self, line: String) {
+        if self.lines.len() == self.capacity {
+            self.lines.pop_front();
+            self.dropped += 1;
+        }
+        self.lines.push_back(line);
+    }
+
+    /// Kept lines, oldest first.
+    pub fn lines(&self) -> impl Iterator<Item = &String> {
+        self.lines.iter()
+    }
+
+    /// Lines that no longer fit, for an "N earlier lines dropped" notice.
+    pub fn dropped(&self) -> usize {
+        self.dropped
+    }
+
+    pub fn clear(&mut self) {
+        self.lines.clear();
+        self.dropped = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +519,103 @@ mod tests {
         assert_eq!(from_condition("Main.kt", 12, "count > 3"), None);
         assert_eq!(from_condition("Main.kt", 12, "logger"), None);
         assert_eq!(from_condition("Main.kt", 12, "log"), None);
+    }
+
+    #[test]
+    fn lists_placeholders_in_order() {
+        assert_eq!(placeholders("count={count} name={name}"), vec!["count", "name"]);
+        assert_eq!(placeholders("{b} {a} {b}"), vec!["b", "a"]);
+        assert_eq!(placeholders("plain"), Vec::<String>::new());
+        assert_eq!(placeholders(""), Vec::<String>::new());
+    }
+
+    #[test]
+    fn escaped_and_unclosed_braces_are_not_placeholders() {
+        assert_eq!(placeholders("{{count}}"), Vec::<String>::new());
+        assert_eq!(placeholders("{{{count}}}"), vec!["count"]);
+        assert_eq!(placeholders("open {brace"), Vec::<String>::new());
+        assert_eq!(placeholders("{} {a}"), vec!["a"]);
+    }
+
+    #[test]
+    fn evaluation_is_needed_only_for_placeholders() {
+        assert!(needs_evaluation(&logpoint("Main.kt", 1, "count={count}")));
+        assert!(!needs_evaluation(&logpoint("Main.kt", 1, "started")));
+        assert!(!needs_evaluation(&logpoint("Main.kt", 1, "{{count}}")));
+    }
+
+    #[test]
+    fn suspend_policy_follows_the_template() {
+        assert_eq!(suspend_policy(&logpoint("Main.kt", 1, "started")), 0);
+        assert_eq!(suspend_policy(&logpoint("Main.kt", 1, "count={count}")), 1);
+    }
+
+    #[test]
+    fn event_request_encodes_a_non_suspending_breakpoint() {
+        let data = event_request(&logpoint("Main.kt", 4, "started"), 0x1122_3344, 0x5566_7788, 7, 4)
+            .unwrap();
+        assert_eq!(
+            data,
+            vec![
+                2, 0, // BREAKPOINT, suspend none
+                0, 0, 0, 1, // one modifier
+                7, 1, // LocationOnly, class
+                0x11, 0x22, 0x33, 0x44, //
+                0x55, 0x66, 0x77, 0x88, //
+                0, 0, 0, 0, 0, 0, 0, 7,
+            ]
+        );
+    }
+
+    #[test]
+    fn event_request_suspends_only_the_thread_for_a_template() {
+        let data =
+            event_request(&logpoint("Main.kt", 4, "c={count}"), 1, 2, 3, 4).unwrap();
+        assert_eq!(data[1], 1);
+        assert_eq!(data.len(), 2 + 4 + 2 + 4 + 4 + 8);
+    }
+
+    #[test]
+    fn event_request_rejects_an_invalid_logpoint() {
+        assert!(event_request(&logpoint("", 1, "x"), 1, 2, 3, 4).is_err());
+        assert!(event_request(&logpoint("Main.kt", 0, "x"), 1, 2, 3, 4).is_err());
+        assert!(event_request(&logpoint("Main.kt", 1, "{open"), 1, 2, 3, 4).is_err());
+    }
+
+    #[test]
+    fn hit_renders_and_never_suspends() {
+        let vars = vec![("count".to_string(), "5".to_string())];
+        assert_eq!(
+            hit(&logpoint("Main.kt", 12, "count={count}"), &vars),
+            Hit {
+                message: "Main.kt:12 count=5".to_string(),
+                suspend: false,
+            }
+        );
+        assert!(!hit(&logpoint("Main.kt", 12, "started"), &[]).suspend);
+    }
+
+    #[test]
+    fn matches_path_and_line() {
+        let point = logpoint(r"C:\proj\app\src\Main.kt", 12, "x");
+        assert!(matches(&point, std::path::Path::new(r"C:\proj\app\src\Main.kt"), 12));
+        assert!(matches(&point, std::path::Path::new("app/src/Main.kt"), 12));
+        assert!(matches(&point, std::path::Path::new("MAIN.KT"), 12));
+        assert!(!matches(&point, std::path::Path::new("Main.kt"), 11));
+        assert!(!matches(&point, std::path::Path::new("Other.kt"), 12));
+        assert!(!matches(&logpoint("", 12, "x"), std::path::Path::new("Main.kt"), 12));
+    }
+
+    #[test]
+    fn log_buffer_is_bounded_and_reports_drops() {
+        let mut buffer = LogBuffer::new(2);
+        buffer.push("one".to_string());
+        buffer.push("two".to_string());
+        buffer.push("three".to_string());
+        assert_eq!(buffer.lines().cloned().collect::<Vec<_>>(), vec!["two", "three"]);
+        assert_eq!(buffer.dropped(), 1);
+        buffer.clear();
+        assert_eq!(buffer.lines().count(), 0);
+        assert_eq!(buffer.dropped(), 0);
     }
 }

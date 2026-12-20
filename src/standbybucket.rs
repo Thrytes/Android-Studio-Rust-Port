@@ -94,6 +94,37 @@ pub fn observed(requested: u32, read_back: u32) -> bool {
     requested == read_back
 }
 
+/// Every named bucket, lowest priority first, for a picker.
+pub fn bucket_choices() -> Vec<(&'static str, u32)> {
+    NAMED_BUCKETS.to_vec()
+}
+
+/// Commands that request `bucket` and then read it back.
+///
+/// The read-back is part of the same plan because the platform may clamp the
+/// request; the caller must compare instead of trusting the write.
+pub fn apply_commands(serial: &str, package: &str, bucket: u32) -> Vec<String> {
+    vec![
+        set_command(serial, package, bucket),
+        get_command(serial, package),
+    ]
+}
+
+/// Outcome of a read-back, naming both values when they differ.
+pub fn outcome(requested: u32, read_back_text: &str) -> String {
+    match parse(read_back_text) {
+        Some((package, observed)) if observed == requested => {
+            format!("{package}: {}", summary(observed))
+        }
+        Some((package, observed)) => format!(
+            "{package}: requested {}, observed {}",
+            summary(requested),
+            summary(observed)
+        ),
+        None => "No bucket line in the device output.".to_string(),
+    }
+}
+
 /// One-line report such as `bucket 20 (working_set)`.
 pub fn summary(bucket: u32) -> String {
     format!("bucket {bucket} ({})", bucket_name(bucket))
@@ -171,5 +202,40 @@ mod tests {
     fn summary_lists_value_and_name() {
         assert_eq!(summary(20), "bucket 20 (working_set)");
         assert_eq!(summary(99), "bucket 99 (unknown)");
+    }
+
+    #[test]
+    fn bucket_choices_are_the_named_table() {
+        let choices = bucket_choices();
+        assert_eq!(choices.len(), 6);
+        assert_eq!(choices[0], ("active", 10));
+        assert_eq!(choices[5], ("never", 50));
+    }
+
+    #[test]
+    fn apply_commands_set_then_get() {
+        assert_eq!(
+            apply_commands("emulator-5554", "com.app", 20),
+            vec![
+                "adb -s emulator-5554 shell am set-standby-bucket com.app 20",
+                "adb -s emulator-5554 shell am get-standby-bucket com.app",
+            ]
+        );
+    }
+
+    #[test]
+    fn outcome_reports_match_and_mismatch() {
+        assert_eq!(
+            outcome(20, "20:com.app"),
+            "com.app: bucket 20 (working_set)"
+        );
+        assert_eq!(
+            outcome(20, "30:com.app"),
+            "com.app: requested bucket 20 (working_set), observed bucket 30 (frequent)"
+        );
+        assert_eq!(
+            outcome(20, "nothing"),
+            "No bucket line in the device output."
+        );
     }
 }

@@ -143,6 +143,33 @@ pub fn export_cert_command(path: &str, alias: &str, output: &str) -> String {
     )
 }
 
+/// Commands prepared for the keystore dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub spec: KeystoreSpec,
+    /// `keytool -genkeypair` line.
+    pub create: String,
+    /// `keytool -list` line for the created alias.
+    pub inspect: String,
+    /// `keytool -exportcert` line, writing `<alias>.cer`.
+    pub export: String,
+    /// `summary` of the spec.
+    pub summary: String,
+}
+
+/// Validate `spec` and prepare every command the dialog offers.
+pub fn plan(spec: &KeystoreSpec) -> Result<Plan, String> {
+    validate(spec)?;
+    let certificate = format!("{}.cer", spec.alias.trim());
+    Ok(Plan {
+        create: keytool_command(spec),
+        inspect: list_command(&spec.path, &spec.alias),
+        export: export_cert_command(&spec.path, &spec.alias, &certificate),
+        summary: summary(spec),
+        spec: spec.clone(),
+    })
+}
+
 /// One-line description of the keystore that will be created.
 pub fn summary(spec: &KeystoreSpec) -> String {
     format!(
@@ -284,5 +311,20 @@ mod tests {
             summary(&sample()),
             "release.jks: alias app, RSA 2048, 10000 day(s)"
         );
+    }
+
+    #[test]
+    fn plan_validates_and_carries_every_command() {
+        let prepared = plan(&sample()).unwrap();
+        assert_eq!(prepared.spec, sample());
+        assert!(prepared.create.starts_with("keytool -genkeypair"));
+        assert!(prepared.inspect.contains("-alias \"app\""));
+        assert!(prepared.export.ends_with("-file \"app.cer\""));
+        assert_eq!(prepared.summary, summary(&sample()));
+
+        let mut bad = sample();
+        bad.password = "short".to_string();
+        assert!(plan(&bad).is_err());
+        assert!(plan(&KeystoreSpec { validity_days: 0, ..sample() }).is_err());
     }
 }

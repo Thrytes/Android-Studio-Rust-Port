@@ -124,6 +124,176 @@ pub fn toggle_modification(watchpoint: &Watchpoint) -> Watchpoint {
     toggled
 }
 
+/// Which field event a watchpoint asks the debugger for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchEvent {
+    /// The VM read the watched field.
+    Access,
+    /// The VM wrote the watched field.
+    Modification,
+}
+
+/// JDWP event kinds for field access and field modification.
+const EVENT_FIELD_ACCESS: u8 = 10;
+const EVENT_FIELD_MODIFICATION: u8 = 11;
+
+/// JDWP `SuspendPolicy`: suspend every thread in the VM.
+const SUSPEND_ALL: u8 = 2;
+
+/// Modifier kinds from the `EventRequest.Set` modifier list.
+const MODIFIER_FIELD_ONLY: u8 = 9;
+const MODIFIER_INSTANCE_ONLY: u8 = 11;
+
+impl WatchEvent {
+    /// The JDWP event kind this event arrives as.
+    pub fn kind(self) -> u8 {
+        match self {
+            WatchEvent::Access => EVENT_FIELD_ACCESS,
+            WatchEvent::Modification => EVENT_FIELD_MODIFICATION,
+        }
+    }
+
+    /// Decode a JDWP event kind, or `None` for any other event.
+    pub fn from_kind(kind: u8) -> Option<Self> {
+        match kind {
+            EVENT_FIELD_ACCESS => Some(WatchEvent::Access),
+            EVENT_FIELD_MODIFICATION => Some(WatchEvent::Modification),
+            _ => None,
+        }
+    }
+
+    /// Whether this event is a write (modification) rather than a read.
+    pub fn is_modification(self) -> bool {
+        self == WatchEvent::Modification
+    }
+}
+
+/// The debugger-side identity of the watched field.
+///
+/// `class_id` and `field_id` name the field. `instance_id` narrows the
+/// watchpoint to one object, so the same field of another instance does not
+/// suspend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldTarget {
+    pub class_id: u64,
+    pub field_id: u64,
+    pub instance_id: Option<u64>,
+}
+
+/// `EventRequest.Set` payloads for the events `watchpoint` asks for.
+///
+/// One payload per enabled mode, access before modification, matching the
+/// order of [`WatchEvent`]. Validation runs first: an invalid watchpoint or an
+/// id size the protocol does not define yields an error and no payload, so a
+/// typo cannot install half a watchpoint.
+pub fn event_requests(
+    watchpoint: &Watchpoint,
+    target: &FieldTarget,
+    id_size: usize,
+) -> Result<Vec<Vec<u8>>, String> {
+    validate(watchpoint)?;
+    if id_size != 4 && id_size != 8 {
+        return Err(format!("unsupported id size {id_size}"));
+    }
+    let mut requests = Vec::new();
+    for event in [WatchEvent::Access, WatchEvent::Modification] {
+        if !suspends(watchpoint, event) {
+            continue;
+        }
+        let modifiers = 1 + u32::from(target.instance_id.is_some());
+        let mut data = Vec::with_capacity(2 + 4 + 1 + id_size * 2 + 1 + id_size);
+        data.push(event.kind());
+        data.push(SUSPEND_ALL);
+        data.extend_from_slice(&modifiers.to_be_bytes());
+        data.push(MODIFIER_FIELD_ONLY);
+        push_id(&mut data, target.class_id, id_size);
+        push_id(&mut data, target.field_id, id_size);
+        if let Some(instance_id) = target.instance_id {
+            data.push(MODIFIER_INSTANCE_ONLY);
+            push_id(&mut data, instance_id, id_size);
+        }
+        requests.push(data);
+    }
+    Ok(requests)
+}
+
+/// One decoded field access or modification event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchHit {
+    pub event: WatchEvent,
+    pub thread: u64,
+    pub field_id: u64,
+    pub object_id: u64,
+}
+
+/// Decode the body of a FIELD_ACCESS or FIELD_MODIFICATION event.
+///
+/// Layout: `threadID`, `location` (`typeTag`, `classID`, `methodID`,
+/// `index (8)`), `fieldID`, `objectID`. A modification event then carries the
+/// new value, which is not needed to decide suspension and is left unread.
+/// Returns `None` for a truncated body or an id size the protocol does not
+/// define, so a damaged event cannot be mistaken for a hit.
+pub fn parse_hit(event: WatchEvent, payload: &[u8], id_size: usize) -> Option<WatchHit> {
+    if id_size != 4 && id_size != 8 {
+        return None;
+    }
+    let mut offset = 0;
+    let thread = read_id(payload, &mut offset, id_size)?;
+    // location: type tag, class id, method id, index
+    read_u1(payload, &mut offset)?;
+    read_id(payload, &mut offset, id_size)?;
+    read_id(payload, &mut offset, id_size)?;
+    read_u64(payload, &mut offset)?;
+    let field_id = read_id(payload, &mut offset, id_size)?;
+    let object_id = read_id(payload, &mut offset, id_size)?;
+    Some(WatchHit {
+        event,
+        thread,
+        field_id,
+        object_id,
+    })
+}
+
+/// Whether the watchpoint asks to suspend for `event`.
+pub fn suspends(watchpoint: &Watchpoint, event: WatchEvent) -> bool {
+    if event.is_modification() {
+        watchpoint.modification
+    } else {
+        watchpoint.access
+    }
+}
+
+fn push_id(out: &mut Vec<u8>, value: u64, id_size: usize) {
+    match id_size {
+        4 => out.extend_from_slice(&(value as u32).to_be_bytes()),
+        _ => out.extend_from_slice(&value.to_be_bytes()),
+    }
+}
+
+fn read_u1(input: &[u8], offset: &mut usize) -> Option<u8> {
+    let byte = *input.get(*offset)?;
+    *offset += 1;
+    Some(byte)
+}
+
+fn read_u64(input: &[u8], offset: &mut usize) -> Option<u64> {
+    let end = offset.checked_add(8)?;
+    let bytes = input.get(*offset..end)?;
+    *offset = end;
+    Some(u64::from_be_bytes(bytes.try_into().ok()?))
+}
+
+fn read_id(input: &[u8], offset: &mut usize, id_size: usize) -> Option<u64> {
+    let end = offset.checked_add(id_size)?;
+    let bytes = input.get(*offset..end)?;
+    *offset = end;
+    match id_size {
+        4 => Some(u32::from_be_bytes(bytes.try_into().ok()?) as u64),
+        8 => Some(u64::from_be_bytes(bytes.try_into().ok()?)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +429,167 @@ mod tests {
         assert_eq!(still_modify, watchpoint("com.app.Model.count", false, true));
         let still_access = toggle_modification(&modify_only);
         assert_eq!(still_access, watchpoint("com.app.Model.count", true, false));
+    }
+
+    fn target() -> FieldTarget {
+        FieldTarget {
+            class_id: 0x0102,
+            field_id: 0x0304,
+            instance_id: None,
+        }
+    }
+
+    /// Event body as the VM sends it, before any modification value.
+    fn hit_payload(id_size: usize, thread: u64, field: u64, object: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        push_id(&mut out, thread, id_size);
+        out.push(1); // type tag: class
+        push_id(&mut out, 0x22, id_size);
+        push_id(&mut out, 0x33, id_size);
+        out.extend_from_slice(&0x44u64.to_be_bytes());
+        push_id(&mut out, field, id_size);
+        push_id(&mut out, object, id_size);
+        out
+    }
+
+    #[test]
+    fn event_kinds_match_the_protocol() {
+        assert_eq!(WatchEvent::Access.kind(), 10);
+        assert_eq!(WatchEvent::Modification.kind(), 11);
+        assert_eq!(WatchEvent::from_kind(10), Some(WatchEvent::Access));
+        assert_eq!(WatchEvent::from_kind(11), Some(WatchEvent::Modification));
+        assert_eq!(WatchEvent::from_kind(2), None);
+        assert!(!WatchEvent::Access.is_modification());
+        assert!(WatchEvent::Modification.is_modification());
+    }
+
+    #[test]
+    fn builds_one_request_per_enabled_mode() {
+        let both = watchpoint("com.app.Model.count", true, true);
+        let requests = event_requests(&both, &target(), 4).unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0][0], 10);
+        assert_eq!(requests[1][0], 11);
+
+        let access = watchpoint("com.app.Model.count", true, false);
+        let requests = event_requests(&access, &target(), 4).unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0][0], 10);
+
+        let modify = watchpoint("com.app.Model.count", false, true);
+        let requests = event_requests(&modify, &target(), 4).unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0][0], 11);
+    }
+
+    #[test]
+    fn encodes_the_field_only_modifier() {
+        let watch = watchpoint("com.app.Model.count", true, false);
+        let request = &event_requests(&watch, &target(), 4).unwrap()[0];
+        // event kind, suspend policy all
+        assert_eq!(&request[..2], &[10, 2]);
+        assert_eq!(u32::from_be_bytes(request[2..6].try_into().unwrap()), 1);
+        assert_eq!(request[6], 9);
+        assert_eq!(&request[7..11], &[0, 0, 1, 2]);
+        assert_eq!(&request[11..15], &[0, 0, 3, 4]);
+    }
+
+    #[test]
+    fn encodes_ids_at_the_negotiated_width() {
+        let target = FieldTarget {
+            class_id: 0x0102_0304_0506_0708,
+            field_id: 0x1112_1314_1516_1718,
+            instance_id: None,
+        };
+        let watch = watchpoint("com.app.Model.count", true, false);
+        let request = &event_requests(&watch, &target, 8).unwrap()[0];
+        assert_eq!(&request[7..15], &0x0102_0304_0506_0708u64.to_be_bytes());
+        assert_eq!(&request[15..23], &0x1112_1314_1516_1718u64.to_be_bytes());
+    }
+
+    #[test]
+    fn narrows_to_one_instance() {
+        let target = FieldTarget {
+            class_id: 1,
+            field_id: 2,
+            instance_id: Some(0x99),
+        };
+        let watch = watchpoint("com.app.Model.count", true, false);
+        let request = &event_requests(&watch, &target, 4).unwrap()[0];
+        assert_eq!(u32::from_be_bytes(request[2..6].try_into().unwrap()), 2);
+        assert_eq!(request[15], 11);
+        assert_eq!(&request[16..20], &[0, 0, 0, 0x99]);
+    }
+
+    #[test]
+    fn refuses_invalid_watchpoint_or_id_size() {
+        let no_mode = watchpoint("com.app.Model.count", false, false);
+        assert!(event_requests(&no_mode, &target(), 4)
+            .unwrap_err()
+            .contains("access or modification"));
+        let no_dot = watchpoint("count", true, true);
+        assert!(event_requests(&no_dot, &target(), 4).is_err());
+        let valid = watchpoint("com.app.Model.count", true, true);
+        assert!(event_requests(&valid, &target(), 2)
+            .unwrap_err()
+            .contains("id size"));
+    }
+
+    #[test]
+    fn parses_an_access_hit() {
+        let payload = hit_payload(4, 7, 9, 11);
+        assert_eq!(
+            parse_hit(WatchEvent::Access, &payload, 4),
+            Some(WatchHit {
+                event: WatchEvent::Access,
+                thread: 7,
+                field_id: 9,
+                object_id: 11,
+            })
+        );
+    }
+
+    #[test]
+    fn parses_a_modification_hit_with_wide_ids() {
+        let payload = hit_payload(8, 0x1_0000_0007, 9, 11);
+        let hit = parse_hit(WatchEvent::Modification, &payload, 8).unwrap();
+        assert_eq!(hit.thread, 0x1_0000_0007);
+        assert_eq!(hit.field_id, 9);
+        assert_eq!(hit.object_id, 11);
+        assert!(hit.event.is_modification());
+    }
+
+    #[test]
+    fn rejects_truncated_hits_and_other_id_sizes() {
+        let payload = hit_payload(4, 7, 9, 11);
+        for cut in 0..payload.len() {
+            assert_eq!(
+                parse_hit(WatchEvent::Access, &payload[..cut], 4),
+                None,
+                "cut at {cut}"
+            );
+        }
+        assert_eq!(parse_hit(WatchEvent::Access, &payload, 2), None);
+    }
+
+    #[test]
+    fn suspends_only_for_enabled_modes() {
+        let access = watchpoint("com.app.Model.count", true, false);
+        assert!(suspends(&access, WatchEvent::Access));
+        assert!(!suspends(&access, WatchEvent::Modification));
+        let modify = watchpoint("com.app.Model.count", false, true);
+        assert!(!suspends(&modify, WatchEvent::Access));
+        assert!(suspends(&modify, WatchEvent::Modification));
+    }
+
+    #[test]
+    fn request_kind_round_trips_through_the_parser() {
+        let both = watchpoint("com.app.Model.count", true, true);
+        for request in event_requests(&both, &target(), 4).unwrap() {
+            let event = WatchEvent::from_kind(request[0]).unwrap();
+            let hit = parse_hit(event, &hit_payload(4, 1, 2, 3), 4).unwrap();
+            assert_eq!(hit.event, event);
+            assert!(suspends(&both, hit.event));
+        }
     }
 }

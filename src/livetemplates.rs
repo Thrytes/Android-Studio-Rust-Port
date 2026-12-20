@@ -535,6 +535,32 @@ pub fn valid_code(expanded: &str) -> bool {
     stack.is_empty() && quote.is_none()
 }
 
+/// Remove remaining `$NAME$` markers, keeping unclosed `$NAME` text.
+///
+/// Used when a linked-editing session ends: a slot the user skipped must not
+/// leave a literal marker in the buffer. Half-typed slots (no closing dollar),
+/// empty `$$` pairs and dollars without a name are ordinary text and stay.
+pub fn strip_remaining_slots(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] == '$' {
+            let mut end = index + 1;
+            while end < chars.len() && is_name_char(chars[end]) {
+                end += 1;
+            }
+            if end > index + 1 && end < chars.len() && chars[end] == '$' {
+                index = end + 1;
+                continue;
+            }
+        }
+        out.push(chars[index]);
+        index += 1;
+    }
+    out
+}
+
 /// Whether `ch` can appear in a placeholder name.
 fn is_name_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
@@ -823,6 +849,23 @@ mod tests {
         assert_eq!(slot.name, "NAME");
         assert_eq!(slot.start, 4);
         assert_eq!(slot.end, 10);
+    }
+
+    #[test]
+    fn strip_remaining_slots_removes_every_closed_marker() {
+        assert_eq!(strip_remaining_slots("catch (e: $TYPE$)"), "catch (e: )");
+        // Mirrors of a skipped name go together.
+        assert_eq!(strip_remaining_slots("$A$ + $A$"), " + ");
+        assert_eq!(strip_remaining_slots("no markers"), "no markers");
+    }
+
+    #[test]
+    fn strip_remaining_slots_keeps_plain_dollars() {
+        // Unclosed, empty and nameless dollars are ordinary text.
+        assert_eq!(strip_remaining_slots("$NAME and $5"), "$NAME and $5");
+        assert_eq!(strip_remaining_slots("a $$ b"), "a $$ b");
+        assert_eq!(strip_remaining_slots("a $ b"), "a $ b");
+        assert_eq!(strip_remaining_slots("$a b$"), "$a b$");
     }
 
     #[test]

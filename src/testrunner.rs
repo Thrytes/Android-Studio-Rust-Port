@@ -190,6 +190,52 @@ pub fn failed(cases: &[TestCase]) -> Vec<&TestCase> {
         .collect()
 }
 
+/// Gradle unit-test task for one module and variant.
+///
+/// `:app` + `freeDebug` -> `:app:testFreeDebugUnitTest`, the task the wrapper
+/// exposes for that variant. An empty module falls back to the task name
+/// without a path, so a project without modules still gets a valid task.
+pub fn unit_test_task(module: &str, variant: &str) -> String {
+    let mut chars = variant.chars();
+    let capitalized = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    };
+    let module = module.trim_end_matches(':');
+    if module.is_empty() {
+        format!("test{capitalized}UnitTest")
+    } else {
+        format!("{module}:test{capitalized}UnitTest")
+    }
+}
+
+/// One test to run: a class, or one method of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestFilter {
+    /// Fully qualified class name, e.g. `com.example.NoteTest`.
+    pub class: String,
+    /// Optional method name; without it the whole class runs.
+    pub method: Option<String>,
+}
+
+impl TestFilter {
+    /// The pattern Gradle's `--tests` option matches.
+    pub fn pattern(&self) -> String {
+        match &self.method {
+            Some(method) if !method.is_empty() => format!("{}.{}", self.class, method),
+            _ => self.class.clone(),
+        }
+    }
+}
+
+/// Extra wrapper arguments that restrict a run to one test.
+///
+/// The pattern is passed as one argument, so a class or method with dots is
+/// never split by a shell.
+pub fn test_filter_args(filter: &TestFilter) -> Vec<String> {
+    vec!["--tests".to_string(), filter.pattern()]
+}
+
 /// Append a testcase to the innermost open suite and return where it landed.
 fn push_case(suites: &mut Vec<TestSuite>, open_suites: &[usize], tag: &str) -> (usize, usize) {
     let case = TestCase {
@@ -605,5 +651,41 @@ BUILD FAILED in 5s";
             .collect();
 
         assert_eq!(names, ["fail", "error"]);
+    }
+
+    #[test]
+    fn unit_test_task_uses_the_module_path_and_variant() {
+        assert_eq!(
+            unit_test_task(":app", "freeDebug"),
+            ":app:testFreeDebugUnitTest"
+        );
+        assert_eq!(unit_test_task(":app:", "debug"), ":app:testDebugUnitTest");
+        assert_eq!(unit_test_task("", "debug"), "testDebugUnitTest");
+        assert_eq!(unit_test_task(":app", ""), ":app:testUnitTest");
+    }
+
+    #[test]
+    fn test_filter_args_name_a_class_or_one_method() {
+        let class = TestFilter {
+            class: "com.example.NoteTest".to_string(),
+            method: None,
+        };
+        assert_eq!(class.pattern(), "com.example.NoteTest");
+        assert_eq!(
+            test_filter_args(&class),
+            vec!["--tests".to_string(), "com.example.NoteTest".to_string()]
+        );
+
+        let method = TestFilter {
+            class: "com.example.NoteTest".to_string(),
+            method: Some("noteFails".to_string()),
+        };
+        assert_eq!(method.pattern(), "com.example.NoteTest.noteFails");
+
+        let empty_method = TestFilter {
+            class: "com.example.NoteTest".to_string(),
+            method: Some(String::new()),
+        };
+        assert_eq!(empty_method.pattern(), "com.example.NoteTest");
     }
 }

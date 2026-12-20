@@ -132,6 +132,77 @@ pub fn summary(branches: &[Branch]) -> String {
     format!("{} branch(es), current {}", branches.len(), current)
 }
 
+/// State of the New Branch dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dialog {
+    /// Local branches shown in the list.
+    pub branches: Vec<Branch>,
+    /// Branch name being typed.
+    pub name: String,
+    /// Commit the branch starts at (the selected revision).
+    pub base: String,
+}
+
+impl Dialog {
+    /// Start at `base`, suggesting a free name derived from `feature`.
+    pub fn new(branches: Vec<Branch>, base: &str) -> Dialog {
+        let name = suggest(&branches, "feature");
+        Dialog {
+            branches,
+            name,
+            base: base.trim().to_string(),
+        }
+    }
+
+    /// Point the base at a listed branch's commit; false for a stale index.
+    pub fn select_base(&mut self, index: usize) -> bool {
+        match self.branches.get(index) {
+            Some(branch) => {
+                self.base = branch.commit.clone();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// First problem that blocks creation, or None when ready.
+    pub fn problem(&self) -> Option<String> {
+        if self.base.is_empty() {
+            return Some("choose a commit to branch from".to_string());
+        }
+        if let Err(message) = validate_name(&self.name) {
+            return Some(message);
+        }
+        if exists(&self.branches, &self.name) {
+            return Some(format!("branch {} already exists", self.name));
+        }
+        None
+    }
+
+    pub fn can_create(&self) -> bool {
+        self.problem().is_none()
+    }
+
+    /// Command to run, only when the dialog is valid.
+    pub fn command(&self) -> Option<String> {
+        self.can_create()
+            .then(|| create_command(&self.name, &self.base))
+    }
+
+    /// Header line: the blocking problem, or the command that will run.
+    pub fn status(&self) -> String {
+        match self.problem() {
+            Some(problem) => problem,
+            None => format!("ready: {}", create_command(&self.name, &self.base)),
+        }
+    }
+
+    /// Branch list summary plus the base revision.
+    pub fn summary(&self) -> String {
+        format!("{} at {}", summary(&self.branches), self.base)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,5 +324,67 @@ mod tests {
         assert_eq!(summary(&[]), "0 branch(es), current none");
         assert!(!exists(&[], "main"));
         assert_eq!(suggest(&[], "feature"), "feature");
+    }
+
+    #[test]
+    fn dialog_suggests_a_free_name_and_trims_base() {
+        let branches = parse("  feature aaa\n");
+        let dialog = Dialog::new(branches, "  abc123  ");
+        assert_eq!(dialog.name, "feature-2");
+        assert_eq!(dialog.base, "abc123");
+    }
+
+    #[test]
+    fn dialog_selects_a_base_from_the_list() {
+        let branches = parse("  main abc123\n  feature def456\n");
+        let mut dialog = Dialog::new(branches, "abc123");
+        // parse sorts by name: feature (def456) is index 0, main (abc123) is 1.
+        assert!(dialog.select_base(0));
+        assert_eq!(dialog.base, "def456");
+        assert!(!dialog.select_base(9));
+        assert_eq!(dialog.base, "def456");
+    }
+
+    #[test]
+    fn dialog_reports_an_invalid_name() {
+        let mut dialog = Dialog::new(parse("  main abc\n"), "abc");
+        dialog.name = "bad name".to_string();
+        assert_eq!(dialog.problem().as_deref(), Some("branch name must not contain spaces"));
+        assert!(!dialog.can_create());
+        assert!(dialog.command().is_none());
+    }
+
+    #[test]
+    fn dialog_reports_an_existing_branch() {
+        let mut dialog = Dialog::new(parse("  main abc\n"), "abc");
+        dialog.name = "main".to_string();
+        assert_eq!(dialog.problem().as_deref(), Some("branch main already exists"));
+    }
+
+    #[test]
+    fn dialog_reports_a_missing_base() {
+        let dialog = Dialog::new(Vec::new(), "   ");
+        assert_eq!(dialog.problem().as_deref(), Some("choose a commit to branch from"));
+    }
+
+    #[test]
+    fn dialog_command_only_when_ready() {
+        let mut dialog = Dialog::new(parse("  main abc\n"), "abc");
+        dialog.name = "feature/login".to_string();
+        assert!(dialog.can_create());
+        assert_eq!(
+            dialog.command().as_deref(),
+            Some("git branch feature/login abc")
+        );
+    }
+
+    #[test]
+    fn dialog_status_and_summary() {
+        let mut dialog = Dialog::new(parse("  main abc\n  dev def\n"), "abc");
+        dialog.name = "main".to_string();
+        assert!(dialog.status().contains("already exists"));
+        dialog.name = "feature".to_string();
+        assert_eq!(dialog.status(), "ready: git branch feature abc");
+        assert_eq!(dialog.summary(), "2 branch(es), current main at abc");
     }
 }

@@ -105,6 +105,55 @@ pub fn to_source(issue: &Issue) -> Option<String> {
         .map(|(file, line)| format!("{file}:{line}"))
 }
 
+/// Project file that contains the issue's frame, with its line number.
+///
+/// The export only carries a file name (`Main.kt`), so each project path is
+/// compared by suffix after normalising separators and case. The first match
+/// wins; `None` when the issue has no frame or nothing matches.
+pub fn resolve_source(issue: &Issue, files: &[String]) -> Option<String> {
+    let (file, line) = issue.source.as_ref()?;
+    let needle = normalize(file);
+    let matched = files.iter().find(|candidate| {
+        let candidate = normalize(candidate);
+        candidate == needle || candidate.ends_with(&format!("/{needle}"))
+    })?;
+    Some(format!("{matched}:{line}"))
+}
+
+/// Separators unified and lowercased, as on Windows.
+fn normalize(path: &str) -> String {
+    path.replace('\\', "/")
+        .trim_start_matches("./")
+        .to_ascii_lowercase()
+}
+
+/// One issue per id, keeping the first occurrence.
+///
+/// An export can repeat an issue (one line per frame or per device); keeping
+/// the first keeps the list stable and the summary honest.
+pub fn dedupe(issues: &[Issue]) -> Vec<Issue> {
+    let mut unique: Vec<Issue> = Vec::new();
+    for issue in issues {
+        if !unique.iter().any(|known| known.id == issue.id) {
+            unique.push(issue.clone());
+        }
+    }
+    unique
+}
+
+/// Counts per issue kind, sorted by kind name.
+pub fn by_kind(issues: &[Issue]) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for issue in issues {
+        match counts.iter_mut().find(|(kind, _)| kind == &issue.kind) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((issue.kind.clone(), 1)),
+        }
+    }
+    counts.sort_by(|a, b| a.0.cmp(&b.0));
+    counts
+}
+
 /// Whether an API credential is present.
 ///
 /// An empty or whitespace-only token is what a signed-out settings field
@@ -215,5 +264,51 @@ mod tests {
     fn empty() {
         assert!(parse("").is_empty());
         assert!(current_release(&[], "1.0").is_empty());
+    }
+
+    #[test]
+    fn resolve_source_matches_the_project_path() {
+        let issues = sample();
+        let files = vec![
+            r"C:\proj\app\src\main\java\com\example\Main.kt".to_string(),
+            r"C:\proj\app\src\main\java\com\example\SlowFragment.kt".to_string(),
+        ];
+        assert_eq!(
+            resolve_source(&issues[0], &files).as_deref(),
+            Some(r"C:\proj\app\src\main\java\com\example\Main.kt:12")
+        );
+        assert_eq!(
+            resolve_source(&issues[2], &files).as_deref(),
+            Some(r"C:\proj\app\src\main\java\com\example\SlowFragment.kt:88")
+        );
+        // No frame, or a file that is not in the project.
+        assert_eq!(resolve_source(&issues[1], &files), None);
+        assert_eq!(resolve_source(&issues[0], &[]), None);
+    }
+
+    #[test]
+    fn dedupe_keeps_the_first_issue_per_id() {
+        let issues = parse(
+            "CRASH-1 crash 1.4.2 Main.kt:12\n\
+             CRASH-1 crash 1.5.0 Other.kt:3\n\
+             CRASH-2 anr\n",
+        );
+        let unique = dedupe(&issues);
+        assert_eq!(unique.len(), 2);
+        assert_eq!(unique[0].version.as_deref(), Some("1.4.2"));
+        assert_eq!(unique[0].source, Some(("Main.kt".to_string(), 12)));
+    }
+
+    #[test]
+    fn by_kind_counts_and_sorts() {
+        assert_eq!(
+            by_kind(&sample()),
+            vec![
+                ("anr".to_string(), 1),
+                ("crash".to_string(), 2),
+                ("vitals".to_string(), 1),
+            ]
+        );
+        assert!(by_kind(&[]).is_empty());
     }
 }

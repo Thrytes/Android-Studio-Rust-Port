@@ -94,6 +94,45 @@ pub fn compare(before: &str, after: &str) -> Vec<String> {
     reexecuted
 }
 
+/// Command line for a forced rerun of `tasks`.
+pub fn rerun_command(tasks: &[String]) -> String {
+    let mut command = String::from("./gradlew");
+    for arg in rerun_args(tasks) {
+        command.push(' ');
+        command.push_str(&arg);
+    }
+    command
+}
+
+/// Evidence that a forced rerun really ignored the up-to-date state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proof {
+    /// Tasks up-to-date before and executed after.
+    pub reexecuted: Vec<String>,
+    /// Output marker value after the rerun.
+    pub marker: Option<String>,
+    /// True when a task re-executed and a fresh marker was printed.
+    pub proven: bool,
+    /// `summary` of the after log.
+    pub summary: String,
+}
+
+/// Compare the before/after logs of a forced rerun.
+///
+/// A rerun is proven only when at least one previously up-to-date task
+/// actually executed *and* the task printed a fresh output marker; either
+/// half alone could come from a stale log.
+pub fn proof(before: &str, after: &str) -> Proof {
+    let reexecuted = compare(before, after);
+    let marker = fresh_marker(after);
+    Proof {
+        proven: !reexecuted.is_empty() && marker.is_some(),
+        summary: summary(after),
+        reexecuted,
+        marker,
+    }
+}
+
 /// One-line human summary, e.g. `3 task(s) executed, 1 up-to-date`.
 ///
 /// `FROM-CACHE` tasks are neither executed nor up-to-date, so they are not
@@ -241,5 +280,32 @@ Output marker: new
             s(&["--rerun-tasks", "assembleDebug", "test"])
         );
         assert_eq!(rerun_args(&[]), s(&["--rerun-tasks"]));
+    }
+
+    #[test]
+    fn rerun_command_names_gradlew_and_tasks() {
+        assert_eq!(
+            rerun_command(&s(&["assembleDebug"])),
+            "./gradlew --rerun-tasks assembleDebug"
+        );
+        assert_eq!(rerun_command(&[]), "./gradlew --rerun-tasks");
+    }
+
+    #[test]
+    fn proof_needs_a_reexecuted_task_and_a_marker() {
+        let before = "> Task :app:a UP-TO-DATE\n> Task :app:b UP-TO-DATE\n";
+        let after = "> Task :app:a\n> Task :app:b UP-TO-DATE\nOutput marker: run-2\n";
+        let observed = proof(before, after);
+        assert_eq!(observed.reexecuted, s(&[":app:a"]));
+        assert_eq!(observed.marker.as_deref(), Some("run-2"));
+        assert!(observed.proven);
+        assert_eq!(observed.summary, "1 task(s) executed, 1 up-to-date");
+
+        // No marker: not proven even though a task ran.
+        assert!(!proof(before, "> Task :app:a\n").proven);
+        // No re-execution: not proven even with a marker.
+        assert!(!proof(before, "> Task :app:a UP-TO-DATE\nOutput marker: run-2\n").proven);
+        // Unchanged up-to-date state is never proof.
+        assert!(proof(before, before).reexecuted.is_empty());
     }
 }

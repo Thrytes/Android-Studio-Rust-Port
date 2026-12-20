@@ -1,10 +1,11 @@
 //! Build Analyzer: where a Gradle build spends its time.
 //!
-//! Two inputs are supported: the console log Gradle already prints
-//! (`> Task :app:compileDebugKotlin UP-TO-DATE`) and a simple whitespace
-//! separated profile dump. Both become [`TaskTiming`] values in milliseconds;
-//! the helpers then answer "what was slowest", "which module was slow" and
-//! "how did the build end" without pulling in a timing library.
+//! Three inputs are supported: the console log Gradle already prints
+//! (`> Task :app:compileDebugKotlin UP-TO-DATE`), a simple whitespace
+//! separated profile dump, and the HTML report written by `gradle --profile`.
+//! All become [`TaskTiming`] values in milliseconds; the helpers then answer
+//! "what was slowest", "which module was slow" and "how did the build end"
+//! without pulling in a timing library or an HTML parser.
 
 use std::collections::BTreeMap;
 
@@ -86,8 +87,15 @@ pub fn parse_build_output(text: &str) -> Vec<TaskTiming> {
 /// `<name> <duration> [outcome]`, whitespace separated.
 ///
 /// Blank lines and `#` comments are ignored. The duration may span two
-/// tokens (`1m 5s`), and the outcome defaults to `executed`.
+/// tokens (`1m 5s`), and the outcome defaults to `executed`. Gradle's HTML
+/// profile report is recognised and handed to [`parse_profile_html`].
 pub fn parse_profile(text: &str) -> Vec<TaskTiming> {
+    let start = text.trim_start();
+    let lower: String = start.chars().take(14).collect::<String>().to_ascii_lowercase();
+    if lower.starts_with("<!doctype html") || lower.starts_with("<html") {
+        return parse_profile_html(text);
+    }
+
     let mut timings = Vec::new();
 
     for line in text.lines() {
@@ -131,6 +139,142 @@ pub fn parse_profile(text: &str) -> Vec<TaskTiming> {
     timings
 }
 
+/// Parse the HTML report written by `gradle --profile`.
+///
+/// The report is a set of tables: Summary, Configuration, Dependency
+/// Resolution, Artifact Transforms and Task Execution. Two of them become
+/// [`TaskTiming`] values:
+///
+/// - summary phases become `:phase:<label>` (outcome `phase`);
+/// - task rows keep their Gradle path and result (`UP-TO-DATE`, ...).
+///
+/// The other tables describe the build rather than tasks, so they are
+/// skipped; their time is already part of the summary phases. `(total)` rows
+/// are dropped because they repeat the rows below them.
+pub fn parse_profile_html(text: &str) -> Vec<TaskTiming> {
+    let mut timings = Vec::new();
+    let mut section = String::new();
+    let mut cells: Vec<String> = Vec::new();
+    let mut in_row = false;
+
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(heading) = element_text(line, "h2") {
+            section = heading;
+            continue;
+        }
+        if in_row || line.starts_with("<tr") {
+            if line.starts_with("<tr") {
+                cells.clear();
+                in_row = true;
+            }
+            cells.extend(cell_texts(line));
+            if line.contains("</tr>") {
+                push_report_row(&mut timings, &section, &cells);
+                in_row = false;
+                cells.clear();
+            }
+        }
+    }
+
+    timings
+}
+
+/// Every `<td>...</td>` cell on one line, markup stripped and entities decoded.
+fn cell_texts(line: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut rest = line;
+
+    while let Some(start) = rest.find("<td") {
+        let after = &rest[start..];
+        let Some(open_end) = after.find('>') else {
+            break;
+        };
+        let inner = &after[open_end + 1..];
+        let Some(close) = inner.find("</td>") else {
+            break;
+        };
+        cells.push(unescape_html(&strip_tags(inner[..close].trim())));
+        rest = &inner[close + "</td>".len()..];
+    }
+
+    cells
+}
+
+/// Turn one report-table row into a timing, labelled by its section.
+fn push_report_row(timings: &mut Vec<TaskTiming>, section: &str, cells: &[String]) {
+    if cells.len() < 2 {
+        return;
+    }
+    let label = cells[0].trim();
+    // `All projects` and friends aggregate the rows that follow them.
+    if label.is_empty() || label.starts_with("All ") {
+        return;
+    }
+    let result = cells.get(2).map(|cell| cell.trim()).unwrap_or("");
+    if result == "(total)" {
+        return;
+    }
+    let Some(duration_ms) = parse_duration(&cells[1]) else {
+        return;
+    };
+
+    let (name, outcome) = match section {
+        "Summary" => (format!(":phase:{label}"), "phase".to_string()),
+        "Task Execution" => (
+            label.to_string(),
+            marker_outcome(result).unwrap_or("executed").to_string(),
+        ),
+        // Configuration, dependency-resolution and transform tables describe
+        // the build itself, not tasks; the summary phases already account for
+        // their time.
+        _ => return,
+    };
+
+    timings.push(TaskTiming {
+        name,
+        duration_ms,
+        outcome,
+    });
+}
+
+/// Inner text of a line that is exactly one `<tag ...>...</tag>` element.
+fn element_text(line: &str, tag: &str) -> Option<String> {
+    let rest = line.strip_prefix('<')?.strip_prefix(tag)?;
+    if !matches!(rest.chars().next(), Some('>' | ' ')) {
+        return None;
+    }
+    let content = &rest[rest.find('>')? + 1..];
+    let end = content.find(&format!("</{tag}>"))?;
+    let inner = content[..end].trim();
+    Some(unescape_html(&strip_tags(inner)))
+}
+
+/// Drop nested markup such as `<a href="...">:app</a>` from a table cell.
+fn strip_tags(text: &str) -> String {
+    let mut result = String::new();
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '<' => depth += 1,
+            '>' if depth > 0 => depth -= 1,
+            _ if depth == 0 => result.push(ch),
+            _ => {}
+        }
+    }
+    result
+}
+
+/// Decode the entities Gradle emits in task and project names.
+fn unescape_html(text: &str) -> String {
+    text.replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
 /// The `limit` slowest tasks, longest first and then by name.
 pub fn slowest(timings: &[TaskTiming], limit: usize) -> Vec<&TaskTiming> {
     let mut ordered: Vec<&TaskTiming> = timings.iter().collect();
@@ -149,7 +293,7 @@ pub fn slowest(timings: &[TaskTiming], limit: usize) -> Vec<&TaskTiming> {
 /// `:clean` belongs to `root`.
 pub fn by_module(timings: &[TaskTiming]) -> Vec<(String, u64)> {
     let mut totals: BTreeMap<String, u64> = BTreeMap::new();
-    for timing in timings {
+    for timing in timings.iter().filter(|t| t.outcome != "phase") {
         let module = module_of(&timing.name).to_string();
         *totals.entry(module).or_insert(0) += timing.duration_ms;
     }
@@ -162,7 +306,13 @@ pub fn by_module(timings: &[TaskTiming]) -> Vec<(String, u64)> {
 /// One-line digest, e.g.
 /// `12 tasks: 8 executed, 3 up-to-date, 1 failed; 4.2s total`.
 pub fn summary(timings: &[TaskTiming]) -> String {
-    let total_ms: u64 = timings.iter().map(|t| t.duration_ms).sum();
+    // An HTML profile carries Gradle's own total; phases overlap the details,
+    // so summing every row would count the same time twice.
+    let total_ms: u64 = timings
+        .iter()
+        .find(|t| t.name == ":phase:Total Build Time")
+        .map(|t| t.duration_ms)
+        .unwrap_or_else(|| timings.iter().map(|t| t.duration_ms).sum());
 
     let mut counts = Vec::new();
     for outcome in KNOWN_OUTCOMES {
@@ -172,7 +322,8 @@ pub fn summary(timings: &[TaskTiming]) -> String {
         }
     }
 
-    let mut result = format!("{} tasks", timings.len());
+    let task_count = timings.iter().filter(|t| t.outcome != "phase").count();
+    let mut result = format!("{task_count} tasks");
     if !counts.is_empty() {
         result.push_str(": ");
         result.push_str(&counts.join(", "));
@@ -544,5 +695,86 @@ FAILED
         assert_eq!(parse_duration("12"), None);
         assert_eq!(parse_duration("1x"), None);
         assert_eq!(parse_duration("1m 5"), None);
+    }
+
+    /// Trimmed copy of a real Gradle 9.5 profile report (`gradle --profile`).
+    const HTML_PROFILE: &str = r#"<!DOCTYPE html>
+<html><body>
+<div class="tab" id="tab0">
+<h2>Summary</h2>
+<table>
+<thead><tr><th>Description</th><th class="numeric">Duration</th></tr></thead>
+<tr><td>Total Build Time</td><td class="numeric">14.220s</td></tr>
+<tr><td>Startup</td><td class="numeric">8.203s</td></tr>
+<tr><td>Configuring Projects</td><td class="numeric">3.511s</td></tr>
+</table>
+</div>
+<div class="tab" id="tab1">
+<h2>Configuration</h2>
+<table>
+<tr><td>All projects</td><td class="numeric">3.511s</td></tr>
+<tr><td>:app</td><td class="numeric">3.308s</td></tr>
+<tr><td>:</td><td class="numeric">0.203s</td></tr>
+</table>
+</div>
+<div class="tab" id="tab4">
+<h2>Task Execution</h2>
+<table>
+<tr><td>:</td><td class="numeric">0.025s</td><td>(total)</td></tr>
+<tr><td class="indentPath">:help</td><td class="numeric">0.025s</td><td></td></tr>
+<tr><td>:app:compileDebugKotlin</td><td class="numeric">1.5s</td><td>UP-TO-DATE</td></tr>
+<tr><td>:app</td><td class="numeric">0s</td><td>(total)</td></tr>
+</table>
+</div>
+</body></html>"#;
+
+    #[test]
+    fn html_profile_reports_phases_projects_and_tasks() {
+        let timings = parse_profile_html(HTML_PROFILE);
+        let names: Vec<&str> = timings.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                ":phase:Total Build Time",
+                ":phase:Startup",
+                ":phase:Configuring Projects",
+                ":help",
+                ":app:compileDebugKotlin",
+            ]
+        );
+        let durations: Vec<u64> = timings.iter().map(|t| t.duration_ms).collect();
+        assert_eq!(durations, [14_220, 8_203, 3_511, 25, 1500]);
+        assert_eq!(timings[0].outcome, "phase");
+        assert_eq!(timings[3].outcome, "executed");
+        assert_eq!(timings[4].outcome, "up-to-date");
+    }
+
+    #[test]
+    fn parse_profile_dispatches_html_reports() {
+        assert_eq!(parse_profile(HTML_PROFILE), parse_profile_html(HTML_PROFILE));
+    }
+
+    #[test]
+    fn html_summary_uses_gradle_total_and_counts_tasks_only() {
+        let timings = parse_profile_html(HTML_PROFILE);
+        assert_eq!(
+            summary(&timings),
+            "2 tasks: 1 executed, 1 up-to-date; 14.2s total"
+        );
+    }
+
+    #[test]
+    fn html_module_view_skips_build_phases() {
+        let timings = parse_profile_html(HTML_PROFILE);
+        assert_eq!(
+            by_module(&timings),
+            [("app".to_string(), 1_500), ("root".to_string(), 25)]
+        );
+    }
+
+    #[test]
+    fn html_without_report_rows_yields_nothing() {
+        assert!(parse_profile_html("<html><body><h2>Summary</h2></body></html>").is_empty());
+        assert!(parse_profile_html("").is_empty());
     }
 }

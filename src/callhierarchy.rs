@@ -138,6 +138,71 @@ fn edge<'a>(site: &'a CallSite, forward: bool) -> (&'a str, &'a str) {
     }
 }
 
+/// One entry of a navigable call hierarchy: a function reached during a walk.
+///
+/// `depth` is the distance from the function the walk started at (its direct
+/// neighbours have depth 1); `path` and `line` locate the call that reached it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node {
+    pub name: String,
+    pub depth: usize,
+    pub path: String,
+    pub line: usize,
+}
+
+/// Callers of `callee` as a breadth-first tree, nearest first.
+///
+/// The start symbol is never returned, even when the graph has a cycle.
+pub fn caller_tree(sites: &[CallSite], callee: &str) -> Vec<Node> {
+    walk(sites, callee, false)
+}
+
+/// Callees of `caller` as a breadth-first tree, nearest first.
+///
+/// The start symbol is never returned, even when the graph has a cycle.
+pub fn callee_tree(sites: &[CallSite], caller: &str) -> Vec<Node> {
+    walk(sites, caller, true)
+}
+
+/// Breadth-first walk in first-seen order, recording depth and the call site
+/// that reached each node. `seen` makes cycles terminate.
+fn walk(sites: &[CallSite], start: &str, forward: bool) -> Vec<Node> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut queue: VecDeque<(&str, usize)> = VecDeque::new();
+    seen.insert(start);
+
+    for site in sites {
+        let (from, to) = edge(site, forward);
+        if from == start && to != start && seen.insert(to) {
+            out.push(Node {
+                name: to.to_string(),
+                depth: 1,
+                path: site.path.clone(),
+                line: site.line,
+            });
+            queue.push_back((to, 1));
+        }
+    }
+
+    while let Some((name, depth)) = queue.pop_front() {
+        for site in sites {
+            let (from, to) = edge(site, forward);
+            if from == name && to != start && seen.insert(to) {
+                out.push(Node {
+                    name: to.to_string(),
+                    depth: depth + 1,
+                    path: site.path.clone(),
+                    line: site.line,
+                });
+                queue.push_back((to, depth + 1));
+            }
+        }
+    }
+
+    out
+}
+
 /// A function whose brace block is still open.
 struct Frame {
     name: String,
@@ -428,6 +493,61 @@ fun work() {
         let sites = parse_calls("Comments.kt", source);
         assert_eq!(sites.len(), 1);
         assert_eq!(sites[0].callee, "visible");
+    }
+
+    #[test]
+    fn caller_tree_records_depth_and_call_site() {
+        let sites = vec![
+            site("a", "b", "A.kt", 3),
+            site("b", "c", "B.kt", 7),
+        ];
+
+        let nodes = caller_tree(&sites, "c");
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].name, "b");
+        assert_eq!(nodes[0].depth, 1);
+        assert_eq!(nodes[0].path, "B.kt");
+        assert_eq!(nodes[0].line, 7);
+        assert_eq!(nodes[1].name, "a");
+        assert_eq!(nodes[1].depth, 2);
+        assert_eq!(nodes[1].path, "A.kt");
+        assert_eq!(nodes[1].line, 3);
+    }
+
+    #[test]
+    fn callee_tree_records_depth_and_call_site() {
+        let sites = vec![
+            site("a", "b", "A.kt", 3),
+            site("b", "c", "B.kt", 7),
+        ];
+
+        let nodes = callee_tree(&sites, "a");
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].name, "b");
+        assert_eq!(nodes[0].depth, 1);
+        assert_eq!(nodes[0].path, "A.kt");
+        assert_eq!(nodes[0].line, 3);
+        assert_eq!(nodes[1].name, "c");
+        assert_eq!(nodes[1].depth, 2);
+        assert_eq!(nodes[1].path, "B.kt");
+        assert_eq!(nodes[1].line, 7);
+    }
+
+    #[test]
+    fn call_tree_cycle_does_not_repeat_the_start() {
+        let sites = vec![call("a", "b"), call("b", "a")];
+
+        assert_eq!(caller_tree(&sites, "a").len(), 1);
+        assert_eq!(callee_tree(&sites, "a").len(), 1);
+    }
+
+    fn site(caller: &str, callee: &str, path: &str, line: usize) -> CallSite {
+        CallSite {
+            caller: caller.to_string(),
+            callee: callee.to_string(),
+            path: path.to_string(),
+            line,
+        }
     }
 
     fn call(caller: &str, callee: &str) -> CallSite {

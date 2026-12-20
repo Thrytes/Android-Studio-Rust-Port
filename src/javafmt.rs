@@ -1,4 +1,4 @@
-//! Context-aware Java formatting for the editor's Reformat Code command.
+//! Context-aware JVM formatting for the editor's Reformat Code command.
 //!
 //! `format_java` re-indents a whole document by brace depth, while
 //! `format_selection` formats only the selected lines and splices the result
@@ -6,6 +6,11 @@
 //! byte-identical. Braces inside strings, characters, text blocks and comments
 //! never affect the depth, and a prefix/suffix line comparison feeds the
 //! status message shown after formatting.
+//!
+//! `format_kotlin` and `format_kotlin_selection` reuse the same brace scanner
+//! (Kotlin raw strings are the scanner's text-block state) but keep every line
+//! that starts inside a raw string byte-for-byte, because whitespace there is
+//! part of the string value.
 //!
 //! Selection offsets are character offsets (Unicode scalar values), matching
 //! what the editor reports for a caret or selection range.
@@ -29,6 +34,33 @@ pub fn format_java(text: &str) -> String {
 /// selected block is indented relative to the brace depth already open at
 /// that point.
 pub fn format_selection(text: &str, start: usize, end: usize) -> String {
+    splice_selection(text, start, end, format_block)
+}
+
+/// Format a whole Kotlin document with four-space brace indentation.
+///
+/// The scanner treats Kotlin raw strings (`"""`) like Java text blocks, so
+/// braces inside them never change the depth. Lines inside a raw string are
+/// kept byte-for-byte: their whitespace is part of the string value.
+pub fn format_kotlin(text: &str) -> String {
+    format_block_kotlin(text, Scanner::new(0))
+}
+
+/// Format only the Kotlin lines touched by `start..end`, leaving the rest alone.
+///
+/// Like [`format_selection`] the range expands to whole lines and the prefix
+/// and suffix stay byte-identical; raw string contents are never edited.
+pub fn format_kotlin_selection(text: &str, start: usize, end: usize) -> String {
+    splice_selection(text, start, end, format_block_kotlin)
+}
+
+/// Splice the formatted selected lines back into the untouched document.
+fn splice_selection(
+    text: &str,
+    start: usize,
+    end: usize,
+    format: impl Fn(&str, Scanner) -> String,
+) -> String {
     let (first, last) = selected_lines(text, start, end);
     let spans = line_spans(text);
     let (Some(&(block_start, _)), Some(&(_, block_end))) =
@@ -39,7 +71,7 @@ pub fn format_selection(text: &str, start: usize, end: usize) -> String {
 
     let mut scanner = Scanner::new(0);
     scanner.feed(&text[..block_start]);
-    let formatted = format_block(&text[block_start..block_end], scanner);
+    let formatted = format(&text[block_start..block_end], scanner);
 
     let mut out = String::with_capacity(text.len());
     out.push_str(&text[..block_start]);
@@ -119,6 +151,72 @@ fn format_block(text: &str, mut scanner: Scanner) -> String {
         if content.is_empty() {
             // Only remember a blank when it separates real content; leading
             // and trailing blank lines are dropped.
+            if !lines.is_empty() {
+                blank_pending = true;
+            }
+            continue;
+        }
+        if blank_pending {
+            lines.push(String::new());
+            blank_pending = false;
+        }
+
+        let indent = if content.starts_with('}') {
+            scanner.depth.saturating_sub(1)
+        } else {
+            scanner.depth
+        };
+        scanner.feed(content);
+
+        let mut formatted = String::with_capacity(indent * INDENT.len() + content.len());
+        for _ in 0..indent {
+            formatted.push_str(INDENT);
+        }
+        formatted.push_str(content);
+        lines.push(formatted);
+    }
+
+    let mut result = lines.join("\n");
+    if result.is_empty() {
+        return if final_newline && !text.is_empty() {
+            "\n".to_string()
+        } else {
+            String::new()
+        };
+    }
+    if final_newline {
+        result.push('\n');
+    }
+    result
+}
+
+/// Re-indent Kotlin `text` without ever editing a raw string's contents.
+///
+/// Only leading whitespace is replaced on ordinary lines; trailing whitespace
+/// is kept because it can be the start of a raw string's value. A line that
+/// begins inside a raw string is copied through untouched, blank lines
+/// included.
+fn format_block_kotlin(text: &str, mut scanner: Scanner) -> String {
+    let final_newline = text.ends_with('\n');
+    let mut lines: Vec<String> = Vec::new();
+    let mut blank_pending = false;
+
+    for raw in text.split('\n') {
+        // Whitespace inside a raw string is part of its value: no trimming,
+        // no re-indenting, no CRLF normalization on these lines.
+        if scanner.state == State::TextBlock {
+            if blank_pending {
+                lines.push(String::new());
+                blank_pending = false;
+            }
+            lines.push(raw.to_string());
+            scanner.feed(raw);
+            continue;
+        }
+
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        let content = line.trim_start();
+        if content.trim().is_empty() {
             if !lines.is_empty() {
                 blank_pending = true;
             }
@@ -431,5 +529,59 @@ mod tests {
         assert_eq!(summary("a\nb\n", "a\nb\nc\n"), "1 line(s) changed");
         assert_eq!(summary("a\nb\nc\n", "a\nc\n"), "1 line(s) changed");
         assert_eq!(summary("a\nb\nc\nd\n", "a\nX\nY\nd\n"), "2 line(s) changed");
+    }
+
+    #[test]
+    fn kotlin_reindents_when_blocks_and_lambdas() {
+        let input = "fun f(x: Int) {\nwhen (x) {\n1 -> {\na()\n}\nelse -> b()\n}\nlist.map { it }\n}\n";
+        let expected = "fun f(x: Int) {\n    when (x) {\n        1 -> {\n            a()\n        }\n        else -> b()\n    }\n    list.map { it }\n}\n";
+        assert_eq!(format_kotlin(input), expected);
+    }
+
+    #[test]
+    fn kotlin_raw_string_contents_are_untouched() {
+        let input = "fun f() {\nval s = \"\"\"\n  keep\n{\n}\n\"\"\"\ng()\n}\n";
+        let expected = "fun f() {\n    val s = \"\"\"\n  keep\n{\n}\n\"\"\"\n    g()\n}\n";
+        assert_eq!(format_kotlin(input), expected);
+    }
+
+    #[test]
+    fn kotlin_raw_string_keeps_crlf_and_blank_lines() {
+        let input = "fun f() {\r\nval s = \"\"\"\r\n\r\n  a  \r\n\"\"\"\r\n}\r\n";
+        let out = format_kotlin(input);
+        // Blank line, trailing spaces and CRLF inside the raw string survive.
+        assert!(out.contains("\n\r\n  a  \r\n\"\"\"\r\n"), "{out:?}");
+    }
+
+    #[test]
+    fn kotlin_string_templates_do_not_change_depth() {
+        let input = "fun f() {\nval a = \"${x}\"\nval b = \"}{\"\n}\n";
+        let expected = "fun f() {\n    val a = \"${x}\"\n    val b = \"}{\"\n}\n";
+        assert_eq!(format_kotlin(input), expected);
+    }
+
+    #[test]
+    fn kotlin_selection_preserves_surrounding_source() {
+        let input = "fun f() {\nval x = 1\n}\nfun g() {  }\n";
+        let start = input.find("val x").unwrap();
+        let end = input.find("fun g").unwrap();
+        let out = format_kotlin_selection(input, start, end);
+        assert_eq!(
+            out,
+            "fun f() {\n    val x = 1\n}\nfun g() {  }\n"
+        );
+    }
+
+    #[test]
+    fn kotlin_selection_offsets_are_character_offsets() {
+        let input = "// \u{1F600}\nfun f() {\nval x = 1\n}\n";
+        let start_byte = input.find("val x").unwrap();
+        let end_byte = input.find("}\n").unwrap() + 1;
+        let start = input[..start_byte].chars().count();
+        let end = input[..end_byte].chars().count();
+        assert_eq!(
+            format_kotlin_selection(input, start, end),
+            "// \u{1F600}\nfun f() {\n    val x = 1\n}\n"
+        );
     }
 }

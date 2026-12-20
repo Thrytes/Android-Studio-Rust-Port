@@ -120,6 +120,45 @@ pub fn plan(path: &str, text: &str, cursor_line: usize) -> Result<Vec<String>, S
     ])
 }
 
+/// Nearest executable line to `cursor`: forward first, then backward.
+///
+/// Forward matches "run to cursor" semantics (execution only moves down); the
+/// backward fallback keeps a cursor below the last statement usable.
+pub fn nearest_executable(text: &str, cursor: usize) -> Option<usize> {
+    if let Some(line) = next_executable(text, cursor) {
+        return Some(line);
+    }
+    let start = cursor.min(line_count(text));
+    (1..=start).rev().find(|&line| executable_line(text, line))
+}
+
+/// One run-to-cursor plan: where it will stop and the commands to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunToCursor {
+    /// Executable line chosen for the temporary breakpoint.
+    pub line: usize,
+    /// `tbreak ...` followed by `continue`.
+    pub commands: Vec<String>,
+}
+
+/// Like [`plan`], but snaps to the nearest executable line.
+///
+/// Clicking a blank, brace-only or comment line is common, so the IDE picks
+/// the nearest statement instead of refusing. `Err` when the file has no
+/// executable line at all.
+pub fn plan_nearest(
+    path: &str,
+    text: &str,
+    cursor_line: usize,
+) -> Result<RunToCursor, String> {
+    let line = nearest_executable(text, cursor_line.max(1))
+        .ok_or_else(|| format!("no executable line near {cursor_line}"))?;
+    Ok(RunToCursor {
+        line,
+        commands: vec![temporary_breakpoint(path, line), "continue".to_string()],
+    })
+}
+
 /// Command that removes the temporary breakpoint once execution stopped.
 pub fn restore_plan(temporary_id: &str) -> String {
     format!("delete {temporary_id}")
@@ -217,5 +256,33 @@ mod tests {
     #[test]
     fn restore_plan_deletes_temporary_breakpoint() {
         assert_eq!(restore_plan("3"), "delete 3");
+    }
+
+    #[test]
+    fn nearest_executable_prefers_forward_then_backward() {
+        let text = "// header\n\n    let x = 1;\n\n}\n";
+        assert_eq!(nearest_executable(text, 1), Some(3));
+        assert_eq!(nearest_executable(text, 3), Some(3));
+        // Past the last statement: the closest one above.
+        assert_eq!(nearest_executable(text, 99), Some(3));
+        assert_eq!(nearest_executable("// only\n", 1), None);
+    }
+
+    #[test]
+    fn plan_nearest_snaps_and_returns_the_chosen_line() {
+        let text = "fn main() {\n    // note\n    let x = 1;\n}\n";
+        assert_eq!(
+            plan_nearest("Main.kt", text, 2),
+            Ok(RunToCursor {
+                line: 3,
+                commands: vec!["tbreak Main.kt:3".to_string(), "continue".to_string()],
+            })
+        );
+        // A cursor on the last brace still finds the statement above.
+        assert_eq!(plan_nearest("Main.kt", text, 4).unwrap().line, 3);
+        assert_eq!(
+            plan_nearest("Main.kt", "// nothing\n", 1),
+            Err("no executable line near 1".to_string())
+        );
     }
 }

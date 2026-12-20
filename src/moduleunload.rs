@@ -128,6 +128,46 @@ fn is_loaded(index: &ModuleIndex, module: &str) -> bool {
         .any(|(name, loaded)| name == module && *loaded)
 }
 
+/// Module a path belongs to: its first segment (`app/src/Main.kt` -> `app`).
+pub fn module_of(path: &str) -> &str {
+    first_segment(path)
+}
+
+/// True when `path` may stay in the index.
+///
+/// A module the index does not know about stays indexed: an empty index must
+/// not hide the whole project. Only a module that is known and unloaded
+/// removes its files.
+pub fn is_indexed(index: &ModuleIndex, path: &str) -> bool {
+    let module = module_of(path);
+    !index
+        .modules
+        .iter()
+        .any(|(name, loaded)| name == module && !*loaded)
+}
+
+/// Rebuild the module list from a sync, keeping each module's loaded state.
+///
+/// Modules that disappeared are dropped, new ones start loaded, and a module
+/// that was unloaded stays unloaded across a resync.
+pub fn reindexed(index: &ModuleIndex, names: &[String]) -> ModuleIndex {
+    let mut modules: Vec<(String, bool)> = names
+        .iter()
+        .map(|name| {
+            let loaded = index
+                .modules
+                .iter()
+                .find(|(known, _)| known == name)
+                .map(|(_, loaded)| *loaded)
+                .unwrap_or(true);
+            (name.clone(), loaded)
+        })
+        .collect();
+    modules.sort_by(|a, b| a.0.cmp(&b.0));
+    modules.dedup_by(|a, b| a.0 == b.0);
+    ModuleIndex { modules }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,5 +330,27 @@ mod tests {
         let index = sample_index(&[("app", true)]);
         assert_eq!(indexed_files(&files, &index).len(), 2);
         assert_eq!(gradle_files(&files, "app"), vec![&r"app\build.gradle".to_string()]);
+    }
+
+    #[test]
+    fn is_indexed_only_hides_known_unloaded_modules() {
+        let index = sample_index(&[("app", true), ("lib", false)]);
+        assert!(is_indexed(&index, "app/src/Main.kt"));
+        assert!(!is_indexed(&index, "lib/src/Lib.kt"));
+        assert!(!is_indexed(&index, r"lib\src\Lib.kt"));
+        // Unknown modules and an empty index must not hide the project.
+        assert!(is_indexed(&index, "feature/src/Feature.kt"));
+        assert!(is_indexed(&ModuleIndex { modules: Vec::new() }, "app/src/Main.kt"));
+        assert_eq!(module_of(r"lib\src\Lib.kt"), "lib");
+    }
+
+    #[test]
+    fn reindexed_keeps_unloaded_state_and_updates_the_module_list() {
+        let index = sample_index(&[("app", true), ("lib", false), ("gone", true)]);
+        let names = ["app", "lib", "new"].map(str::to_string);
+        assert_eq!(
+            reindexed(&index, &names),
+            sample_index(&[("app", true), ("lib", false), ("new", true)])
+        );
     }
 }

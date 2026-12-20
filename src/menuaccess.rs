@@ -7,17 +7,42 @@
 
 /// The mnemonic of a menu label: the character after `&`, lowercased.
 ///
-/// `None` when the label has no `&`, or when the `&` is the last character so
-/// nothing follows it.
+/// A doubled `&&` is a literal ampersand, not an access key, so it is skipped.
+/// `None` when the label has no access key, or when the `&` is the last
+/// character so nothing follows it.
 pub fn mnemonic(item: &str) -> Option<char> {
-    let ampersand = item.find('&')?;
-    // `&` is one byte, so the index after it is always a char boundary.
-    item[ampersand + 1..]
-        .chars()
-        .next()
-        // Mnemonics are matched against single key presses, so fold case once
-        // here instead of at every comparison site.
-        .map(|c| c.to_ascii_lowercase())
+    let mut chars = item.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '&' {
+            continue;
+        }
+        match chars.next() {
+            // `&&` displays one ampersand; keep looking for a real mnemonic.
+            Some('&') => continue,
+            Some(next) => return Some(next.to_ascii_lowercase()),
+            None => return None,
+        }
+    }
+    None
+}
+
+/// The label as Windows displays it: `&&` becomes one `&`, an access-key `&`
+/// disappears, and its letter stays as written (`&File` -> `File`).
+pub fn display(item: &str) -> String {
+    let mut shown = String::new();
+    let mut chars = item.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '&' {
+            shown.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('&') => shown.push('&'),
+            Some(key) => shown.push(key),
+            None => shown.push('&'),
+        }
+    }
+    shown
 }
 
 /// Split menu text into items: one per line, trimmed, empty lines skipped.
@@ -54,6 +79,48 @@ pub fn invoke(items: &[String], key: char) -> Option<String> {
         .iter()
         .find(|item| mnemonic(item) == Some(key))
         .cloned()
+}
+
+/// What one Alt+key press did: the item, its displayed label and the focus
+/// target afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invocation {
+    /// Menu item exactly as stored, including its `&` markers.
+    pub item: String,
+    /// Label as the UI shows it, without access-key markers.
+    pub label: String,
+    /// Where focus goes after the action.
+    pub focus: &'static str,
+}
+
+/// Invoke the first matching item and report its label and the resulting
+/// focus.
+///
+/// This is the one call a menu bar needs for an Alt+key press: no match leaves
+/// the menu open (`None`) and a match always returns focus to the editor.
+pub fn activate(items: &[String], key: char) -> Option<Invocation> {
+    let item = invoke(items, key)?;
+    Some(Invocation {
+        label: display(&item),
+        focus: focus_after(&item),
+        item,
+    })
+}
+
+/// Unique mnemonics in menu order, for rendering underlines.
+///
+/// Items without an access key and repeated letters are skipped, so a menu
+/// bar can underline each key once.
+pub fn menu_keys(items: &[String]) -> Vec<char> {
+    let mut keys = Vec::new();
+    for item in items {
+        if let Some(key) = mnemonic(item) {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
 }
 
 /// Where focus goes after a menu action: always back to the editor.
@@ -145,5 +212,31 @@ mod tests {
     fn empty_text_parses_to_an_empty_menu() {
         assert!(parse_menu("").is_empty());
         assert_eq!(summary(&[]), "0 item(s): 0 with mnemonics");
+    }
+
+    #[test]
+    fn doubled_ampersand_is_a_literal_not_an_access_key() {
+        // Windows shows `Save & Close`; only a single `&` marks a mnemonic.
+        assert_eq!(mnemonic("Save && Close"), None);
+        assert_eq!(mnemonic("Save && &Close"), Some('c'));
+        assert_eq!(display("Save && Close"), "Save & Close");
+        assert_eq!(display("&File"), "File");
+        assert_eq!(display("Trailing&"), "Trailing&");
+    }
+
+    #[test]
+    fn activate_reports_the_label_and_focus() {
+        let menu = items(&["&File", "&Edit", "Save &As"]);
+        let invocation = activate(&menu, 'a').unwrap();
+        assert_eq!(invocation.item, "Save &As");
+        assert_eq!(invocation.label, "Save As");
+        assert_eq!(invocation.focus, "editor");
+        assert_eq!(activate(&menu, 'z'), None);
+    }
+
+    #[test]
+    fn menu_keys_are_unique_and_in_menu_order() {
+        let menu = items(&["&Save", "&Search", "&Edit", "Separator", "&&Literal"]);
+        assert_eq!(menu_keys(&menu), vec!['s', 'e']);
     }
 }

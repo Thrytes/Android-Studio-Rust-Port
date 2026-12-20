@@ -176,6 +176,59 @@ pub fn to_egui_rect(offset: (f32, f32), scale: f32, size: (f32, f32)) -> (f32, f
     (offset.0, offset.1, size.0 * scale, size.1 * scale)
 }
 
+impl Overlay {
+    /// Safe values for drawing: opacity in `0..=1`, positive finite scale,
+    /// finite offset. Invalid numbers fall back instead of poisoning a frame.
+    pub fn normalized(&self) -> Overlay {
+        Overlay {
+            image: self.image.clone(),
+            opacity: clamp_opacity(self.opacity),
+            offset: (
+                if self.offset.0.is_finite() { self.offset.0 } else { 0.0 },
+                if self.offset.1.is_finite() { self.offset.1 } else { 0.0 },
+            ),
+            scale: if self.scale.is_finite() && self.scale > 0.0 {
+                self.scale
+            } else {
+                1.0
+            },
+        }
+    }
+
+    /// Settings line that [`parse`] reads back to the same overlay.
+    ///
+    /// Kept as text so a run configuration or settings field can carry it.
+    pub fn to_text(&self) -> String {
+        let overlay = self.normalized();
+        format!(
+            "image = {}; opacity = {:.2}; offset = {:.1},{:.1}; scale = {:.2}",
+            overlay.image, overlay.opacity, overlay.offset.0, overlay.offset.1, overlay.scale
+        )
+    }
+}
+
+/// Move the opacity by `delta`, clamped to `0..=1` (a slider or arrow keys).
+pub fn nudge_opacity(overlay: &Overlay, delta: f32) -> Overlay {
+    let mut moved = overlay.normalized();
+    moved.opacity = clamp_opacity(moved.opacity + delta);
+    moved
+}
+
+/// Group ascending pixel indices into inclusive runs.
+///
+/// `[2, 3, 7]` becomes `[(2, 3), (7, 7)]`, which is what the inspector paints
+/// as mismatch bands instead of one marker per pixel.
+pub fn runs(indices: &[usize]) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &index in indices {
+        match runs.last_mut() {
+            Some((_, end)) if end.saturating_add(1) == index => *end = index,
+            _ => runs.push((index, index)),
+        }
+    }
+    runs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,5 +352,50 @@ mod tests {
             to_egui_rect((0.0, 0.0), 1.0, (320.0, 240.0)),
             (0.0, 0.0, 320.0, 240.0)
         );
+    }
+
+    #[test]
+    fn normalized_clamps_bad_numbers() {
+        let overlay = Overlay {
+            image: "ref.png".to_string(),
+            opacity: 5.0,
+            offset: (f32::NAN, 8.0),
+            scale: -2.0,
+        };
+        let safe = overlay.normalized();
+        assert_eq!(safe.opacity, 1.0);
+        assert_eq!(safe.offset, (0.0, 8.0));
+        assert_eq!(safe.scale, 1.0);
+        assert_eq!(safe.image, "ref.png");
+    }
+
+    #[test]
+    fn nudge_opacity_stays_in_range() {
+        let overlay = parse("opacity = 0.5");
+        assert!((nudge_opacity(&overlay, 0.25).opacity - 0.75).abs() < 1e-6);
+        assert_eq!(nudge_opacity(&overlay, 2.0).opacity, 1.0);
+        assert_eq!(nudge_opacity(&overlay, -2.0).opacity, 0.0);
+    }
+
+    #[test]
+    fn settings_text_round_trips() {
+        let overlay = Overlay {
+            image: "ref.png".to_string(),
+            opacity: 0.25,
+            offset: (4.0, -8.0),
+            scale: 2.0,
+        };
+        let text = overlay.to_text();
+        let reparsed = parse(&text);
+        assert_eq!(reparsed, overlay.normalized());
+    }
+
+    #[test]
+    fn runs_group_consecutive_pixels() {
+        assert_eq!(runs(&[]), Vec::new());
+        assert_eq!(runs(&[7]), vec![(7, 7)]);
+        assert_eq!(runs(&[2, 3, 4, 9, 11, 12]), vec![(2, 4), (9, 9), (11, 12)]);
+        // Unsorted input is not repaired; each new index starts a run.
+        assert_eq!(runs(&[5, 2]), vec![(5, 5), (2, 2)]);
     }
 }

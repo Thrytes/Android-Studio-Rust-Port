@@ -64,9 +64,15 @@ pub fn parse(files: &[(String, &str)]) -> Vec<Plugin> {
     plugins
 }
 
-/// Every `id("<id>")` application as `(path, 1-based line)`, sorted.
+/// Every application of `id` as `(path, 1-based line)`, sorted.
+///
+/// Both the plugins-block form `id("x")` and the script form
+/// `apply(plugin = "x")` count.
 pub fn apply_sites(files: &[(String, &str)], id: &str) -> Vec<(String, usize)> {
-    let needle = format!("id(\"{id}\")");
+    let needles = [
+        format!("id(\"{id}\")"),
+        format!("apply(plugin = \"{id}\")"),
+    ];
     let mut sites = Vec::new();
     for (path, text) in files {
         for (index, line) in text.lines().enumerate() {
@@ -74,13 +80,75 @@ pub fn apply_sites(files: &[(String, &str)], id: &str) -> Vec<(String, usize)> {
             if line.trim_start().starts_with("//") {
                 continue;
             }
-            if line.contains(&needle) {
+            if needles.iter().any(|needle| line.contains(needle)) {
                 sites.push((path.clone(), index + 1));
             }
         }
     }
     sites.sort();
     sites
+}
+
+/// Where a plugin is implemented: a file and a 1-based line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub path: String,
+    pub line: usize,
+}
+
+/// Implementation location for `id`, matching what [`parse`] paired.
+///
+/// A `register("id") { Class() }` line wins because it names the id itself;
+/// otherwise the `class Name` declaration of the paired class is located.
+pub fn implementation_location(files: &[(String, &str)], id: &str) -> Option<Location> {
+    let registered = format!("register(\"{id}\")");
+    for (path, text) in files {
+        for (index, line) in text.lines().enumerate() {
+            if line.contains(&registered) {
+                return Some(Location {
+                    path: path.clone(),
+                    line: index + 1,
+                });
+            }
+        }
+    }
+    let plugins = parse(files);
+    let plugin = implementation(&plugins, id)?;
+    let text = files
+        .iter()
+        .find(|(path, _)| path == &plugin.path)
+        .map(|(_, text)| *text)?;
+    let line = text
+        .lines()
+        .position(|line| declared_class(line).as_deref() == Some(plugin.class.as_str()))?
+        + 1;
+    Some(Location {
+        path: plugin.path.clone(),
+        line,
+    })
+}
+
+/// Resolve "go to implementation" at `path:line`.
+///
+/// Returns the id applied on that line and where it is implemented, or
+/// `None` for a commented line, an unknown file, a line without an id or an
+/// id without a discoverable implementation.
+pub fn jump_target(
+    files: &[(String, &str)],
+    path: &str,
+    line: usize,
+) -> Option<(String, Location)> {
+    let text = files
+        .iter()
+        .find(|(known, _)| known == path)
+        .map(|(_, text)| *text)?;
+    let clicked = text.lines().nth(line.checked_sub(1)?)?;
+    if clicked.trim_start().starts_with("//") {
+        return None;
+    }
+    let id = ids(clicked).into_iter().next()?;
+    let location = implementation_location(files, &id)?;
+    Some((id, location))
 }
 
 /// The plugin registered for `id`, if it was discovered.
@@ -159,7 +227,9 @@ fn call_name(text: &str) -> Option<String> {
     rest.starts_with('(').then_some(name)
 }
 
-/// Every distinct `id("...")` in a file, in source order.
+/// Every distinct applied id in a file, in source order.
+///
+/// Both `id("...")` and `apply(plugin = "...")` are applications.
 fn ids(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -167,17 +237,19 @@ fn ids(text: &str) -> Vec<String> {
         if line.trim_start().starts_with("//") {
             continue;
         }
-        let mut rest = line;
-        while let Some(start) = rest.find("id(\"") {
-            let after = &rest[start + "id(\"".len()..];
-            let Some(end) = after.find('"') else {
-                break;
-            };
-            let id = &after[..end];
-            if !out.iter().any(|known| known == id) {
-                out.push(id.to_string());
+        for pattern in ["id(\"", "apply(plugin = \""] {
+            let mut rest = line;
+            while let Some(start) = rest.find(pattern) {
+                let after = &rest[start + pattern.len()..];
+                let Some(end) = after.find('"') else {
+                    break;
+                };
+                let id = &after[..end];
+                if !out.iter().any(|known| known == id) {
+                    out.push(id.to_string());
+                }
+                rest = &after[end + 1..];
             }
-            rest = &after[end + 1..];
         }
     }
     out
@@ -350,5 +422,94 @@ mod tests {
         assert!(apply_sites(&files, "com.app.convention").is_empty());
         assert!(implementation(&[], "com.app.convention").is_none());
         assert_eq!(summary(&[]), "0 convention plugin(s)");
+        assert!(implementation_location(&files, "com.app.convention").is_none());
+        assert!(jump_target(&files, "app/build.gradle.kts", 1).is_none());
+    }
+
+    #[test]
+    fn apply_plugin_form_is_an_application() {
+        let files = [
+            file(
+                "app/build.gradle.kts",
+                "plugins {\n    id(\"com.app.convention\")\n}\napply(plugin = \"com.app.convention\")\n",
+            ),
+            file(
+                "build-logic/src/main/kotlin/convention.gradle.kts",
+                "register(\"com.app.convention\") { AppConventionPlugin() }\n",
+            ),
+        ];
+        assert_eq!(
+            apply_sites(&files, "com.app.convention"),
+            vec![
+                ("app/build.gradle.kts".to_string(), 2),
+                ("app/build.gradle.kts".to_string(), 4),
+            ]
+        );
+        assert_eq!(parse(&files).len(), 1);
+    }
+
+    #[test]
+    fn implementation_location_finds_the_registration_line() {
+        let files = [
+            file("app/build.gradle.kts", "plugins {\n    id(\"com.app.convention\")\n}\n"),
+            file(
+                "build-logic/src/main/kotlin/convention.gradle.kts",
+                "// registrations\nregister(\"com.app.convention\") { AppConventionPlugin() }\n",
+            ),
+        ];
+        assert_eq!(
+            implementation_location(&files, "com.app.convention"),
+            Some(Location {
+                path: "build-logic/src/main/kotlin/convention.gradle.kts".to_string(),
+                line: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn implementation_location_falls_back_to_the_class_declaration() {
+        let files = [file(
+            "build-logic/src/main/kotlin/AppConventionPlugin.kt",
+            "// header\n\nclass AppConventionPlugin : Plugin<Gradle>\n\nplugins {\n    id(\"com.app.convention\")\n}\n",
+        )];
+        assert_eq!(
+            implementation_location(&files, "com.app.convention"),
+            Some(Location {
+                path: "build-logic/src/main/kotlin/AppConventionPlugin.kt".to_string(),
+                line: 3,
+            })
+        );
+    }
+
+    #[test]
+    fn jump_target_goes_from_the_application_line_to_the_implementation() {
+        let files = [
+            file(
+                "app/build.gradle.kts",
+                "plugins {\n    id(\"com.app.convention\")\n}\n",
+            ),
+            file(
+                "build-logic/src/main/kotlin/convention.gradle.kts",
+                "register(\"com.app.convention\") { AppConventionPlugin() }\n",
+            ),
+        ];
+        assert_eq!(
+            jump_target(&files, "app/build.gradle.kts", 2),
+            Some((
+                "com.app.convention".to_string(),
+                Location {
+                    path: "build-logic/src/main/kotlin/convention.gradle.kts".to_string(),
+                    line: 1,
+                }
+            ))
+        );
+        // A comment, an id-less line and an unknown file have no target.
+        assert!(jump_target(&files, "app/build.gradle.kts", 1).is_none());
+        assert!(jump_target(&files, "app/build.gradle.kts", 999).is_none());
+        assert!(jump_target(&files, "missing.gradle.kts", 1).is_none());
+        let unpaired = [file("app/build.gradle.kts", "id(\"com.app.orphan\")\n")];
+        assert!(jump_target(&unpaired, "app/build.gradle.kts", 1).is_none());
+        let commented = [file("app/build.gradle.kts", "// id(\"com.app.convention\")\n")];
+        assert!(jump_target(&commented, "app/build.gradle.kts", 1).is_none());
     }
 }

@@ -61,10 +61,74 @@ pub fn record(actions: &[MacroAction]) -> Vec<MacroAction> {
                     out.push(action.clone());
                 }
             }
+            MacroAction::MoveCaret(position) => {
+                // Repeated identical moves carry no information.
+                if !matches!(out.last(), Some(MacroAction::MoveCaret(previous)) if previous == position)
+                {
+                    out.push(action.clone());
+                }
+            }
             other => out.push(other.clone()),
         }
     }
     out
+}
+
+/// Translate one editor change into macro actions.
+///
+/// `old`/`new` are the document text before and after the change and
+/// `old_caret`/`new_caret` the caret at those times. The common prefix and
+/// suffix localise the edit: a removal becomes `Delete`, an insertion becomes
+/// `MoveCaret` + `Insert`, and a final `MoveCaret` keeps the caret where the
+/// user left it for the next capture. A pure caret movement produces just the
+/// move. [`record`] compacts the resulting stream.
+pub fn capture(old: &str, new: &str, old_caret: usize, new_caret: usize) -> Vec<MacroAction> {
+    if old == new {
+        return if old_caret == new_caret {
+            Vec::new()
+        } else {
+            vec![MacroAction::MoveCaret(new_caret)]
+        };
+    }
+
+    let old_chars: Vec<char> = old.chars().collect();
+    let new_chars: Vec<char> = new.chars().collect();
+    let mut prefix = 0;
+    while prefix < old_chars.len()
+        && prefix < new_chars.len()
+        && old_chars[prefix] == new_chars[prefix]
+    {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < old_chars.len() - prefix
+        && suffix < new_chars.len() - prefix
+        && old_chars[old_chars.len() - 1 - suffix] == new_chars[new_chars.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let removed = old_chars.len() - prefix - suffix;
+    let inserted: String = new_chars[prefix..new_chars.len() - suffix].iter().collect();
+    let mut actions = Vec::new();
+    if removed > 0 {
+        actions.push(MacroAction::Delete {
+            from: prefix,
+            len: removed,
+        });
+    }
+    if removed > 0 || !inserted.is_empty() {
+        // Explicit move: Delete leaves the caret clamped, and an insertion
+        // must start at the edit even if an earlier action moved elsewhere.
+        actions.push(MacroAction::MoveCaret(prefix));
+    }
+    if !inserted.is_empty() {
+        actions.push(MacroAction::Insert(inserted.clone()));
+    }
+    if new_caret != prefix + inserted.chars().count() {
+        actions.push(MacroAction::MoveCaret(new_caret));
+    }
+    actions
 }
 
 /// Apply `actions` in order and return the edited text and the final caret.
@@ -362,5 +426,61 @@ mod tests {
         // ...then replay the same macro against a different document.
         assert_eq!(replay("hello world", &macro_actions), "> hello! world");
         assert_eq!(replay("HELLO WORLD", &macro_actions), "> HELLO! WORLD");
+    }
+
+    #[test]
+    fn capture_translates_edits_into_replayable_actions() {
+        // Typing: insert at the caret.
+        assert_eq!(
+            capture("abc", "abXc", 2, 3),
+            vec![MacroAction::MoveCaret(2), insert("X")]
+        );
+        // Backspace: delete, then normalise the caret.
+        assert_eq!(
+            capture("abc", "ab", 3, 2),
+            vec![
+                MacroAction::Delete { from: 2, len: 1 },
+                MacroAction::MoveCaret(2),
+            ]
+        );
+        // Replacing a selection deletes then inserts at the same place.
+        assert_eq!(
+            capture("abcdef", "abXYf", 6, 4),
+            vec![
+                MacroAction::Delete { from: 2, len: 3 },
+                MacroAction::MoveCaret(2),
+                insert("XY"),
+            ]
+        );
+        // A pure caret movement is a single move.
+        assert_eq!(capture("abc", "abc", 1, 3), vec![MacroAction::MoveCaret(3)]);
+        assert!(capture("abc", "abc", 1, 1).is_empty());
+    }
+
+    #[test]
+    fn captured_change_replays_to_the_same_text() {
+        let cases = [
+            ("abc", "abXc", 2, 3),
+            ("abc", "ab", 3, 2),
+            ("abcdef", "abXYf", 6, 4),
+            ("héllo", "hé", 5, 2),
+        ];
+        for (old, new, old_caret, new_caret) in cases {
+            let actions = record(&capture(old, new, old_caret, new_caret));
+            assert_eq!(replay(old, &actions), new, "case: {old:?} -> {new:?}");
+        }
+    }
+
+    #[test]
+    fn record_drops_repeated_identical_moves() {
+        assert_eq!(
+            record(&[
+                MacroAction::MoveCaret(2),
+                MacroAction::MoveCaret(2),
+                insert("x"),
+                MacroAction::MoveCaret(3),
+            ]),
+            vec![MacroAction::MoveCaret(2), insert("x"), MacroAction::MoveCaret(3)]
+        );
     }
 }

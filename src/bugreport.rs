@@ -68,6 +68,55 @@ pub fn section<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     Some(&text[start..end])
 }
 
+/// Section name and 1-based line of each unique header, in report order.
+///
+/// A repeated section keeps its first occurrence, which is the one a jump
+/// should land on.
+pub fn index_with_lines(text: &str) -> Vec<(String, usize)> {
+    let mut seen = BTreeSet::new();
+    let mut result = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        if let Some(name) = header_name(line) {
+            if seen.insert(name.to_string()) {
+                result.push((name.to_string(), number + 1));
+            }
+        }
+    }
+    result
+}
+
+/// 1-based line of the first header matching `name`, case-insensitively.
+pub fn section_line(text: &str, name: &str) -> Option<usize> {
+    text.lines()
+        .position(|line| {
+            matches!(header_name(line), Some(found) if found.eq_ignore_ascii_case(name))
+        })
+        .map(|index| index + 1)
+}
+
+/// What the report viewer shows for `query`.
+///
+/// An empty query shows the summary and the index with line numbers; a
+/// non-empty one shows the first matching section body, or a note naming the
+/// missing section so the index stays discoverable.
+pub fn view(text: &str, query: &str) -> String {
+    let query = query.trim();
+    if query.is_empty() {
+        if text.trim().is_empty() {
+            return "Empty bug report.".to_string();
+        }
+        let index: Vec<String> = index_with_lines(text)
+            .into_iter()
+            .map(|(name, line)| format!("{line:>6}  {name}"))
+            .collect();
+        return format!("{}:\n{}", summary(text), index.join("\n"));
+    }
+    match section(text, query) {
+        Some(body) => body.to_string(),
+        None => format!("No section named '{query}'."),
+    }
+}
+
 /// One-line size of a report text, e.g. `5 section(s), 1200 line(s)`.
 ///
 /// Every header counts as one section, so a repeated section name counts
@@ -233,5 +282,53 @@ mod tests {
         assert_eq!(section("", "ANY"), None);
         assert_eq!(summary(""), "0 section(s), 0 line(s)");
         assert!(zip_candidates(&[]).is_empty());
+    }
+
+    #[test]
+    fn index_with_lines_keeps_first_occurrence_in_order() {
+        let index = index_with_lines(sample_report());
+        assert_eq!(
+            index,
+            vec![
+                ("dumpstate".to_string(), 2),
+                ("SYSTEM LOG".to_string(), 4),
+                ("MEMORY INFO".to_string(), 7),
+            ]
+        );
+        // The repeated SYSTEM LOG header is not listed twice.
+        assert_eq!(
+            index
+                .iter()
+                .filter(|(name, _)| name == "SYSTEM LOG")
+                .count(),
+            1
+        );
+        assert!(index_with_lines("").is_empty());
+    }
+
+    #[test]
+    fn section_line_finds_the_first_header() {
+        assert_eq!(section_line(sample_report(), "memory info"), Some(7));
+        assert_eq!(section_line(sample_report(), "SYSTEM LOG"), Some(4));
+        assert_eq!(section_line(sample_report(), "missing"), None);
+        assert_eq!(section_line("", "any"), None);
+    }
+
+    #[test]
+    fn view_without_a_query_shows_the_index() {
+        let text = view(sample_report(), "");
+        assert!(text.starts_with("4 section(s), 11 line(s):"));
+        assert!(text.contains("     4  SYSTEM LOG"));
+        // Empty report is named instead of showing an empty index.
+        assert_eq!(view("  \n", ""), "Empty bug report.");
+    }
+
+    #[test]
+    fn view_with_a_query_shows_the_body_or_a_note() {
+        assert_eq!(
+            view(sample_report(), "MEMORY INFO"),
+            "MemTotal: 1000 kB\n\n"
+        );
+        assert_eq!(view(sample_report(), "NOPE"), "No section named 'NOPE'.");
     }
 }

@@ -33,6 +33,8 @@ pub struct EditorSettings {
     pub show_line_numbers: bool,
     /// Tint the line that holds the caret.
     pub highlight_current_line: bool,
+    /// Draw a ruler above each method after the first in a class body.
+    pub show_method_separators: bool,
 }
 
 impl Default for EditorSettings {
@@ -44,6 +46,7 @@ impl Default for EditorSettings {
             format_on_save: false,
             show_line_numbers: true,
             highlight_current_line: false,
+            show_method_separators: true,
         }
     }
 }
@@ -68,6 +71,7 @@ impl EditorSettings {
             format_on_save: self.format_on_save,
             show_line_numbers: self.show_line_numbers,
             highlight_current_line: self.highlight_current_line,
+            show_method_separators: self.show_method_separators,
         }
     }
 }
@@ -85,6 +89,7 @@ mod tests {
         assert!(!settings.format_on_save);
         assert!(settings.show_line_numbers);
         assert!(!settings.highlight_current_line);
+        assert!(settings.show_method_separators);
     }
 
     #[test]

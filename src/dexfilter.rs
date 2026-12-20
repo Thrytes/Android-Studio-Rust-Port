@@ -66,6 +66,31 @@ pub fn filter<'a>(classes: &'a [ClassNode], namespace: &str) -> Vec<&'a ClassNod
         .collect()
 }
 
+/// One namespace's filtered class tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct View {
+    /// Namespace after trimming dots; empty means everything.
+    pub namespace: String,
+    /// Classes inside the namespace.
+    pub classes: usize,
+    /// Methods summed over those classes.
+    pub methods: usize,
+    /// `tree` rows of the selected classes.
+    pub rows: Vec<(usize, String)>,
+}
+
+/// Narrow `classes` to `namespace` and render its tree.
+pub fn view(classes: &[ClassNode], namespace: &str) -> View {
+    let selected = filter(classes, namespace);
+    let owned: Vec<ClassNode> = selected.iter().map(|class| (*class).clone()).collect();
+    View {
+        namespace: namespace.trim_matches('.').to_string(),
+        classes: selected.len(),
+        methods: selected.iter().map(|class| class.methods).sum(),
+        rows: tree(&owned),
+    }
+}
+
 /// Package tree rows as `(depth, label)`, indented two spaces per level.
 ///
 /// Every package gets a row, with its classes listed under it and sorted by
@@ -294,5 +319,30 @@ com.application.Y 2
             summary(&classes, "com.app"),
             "0 class(es), 0 package(s) in com.app"
         );
+    }
+
+    #[test]
+    fn view_narrows_and_counts_the_namespace() {
+        let classes = parse(
+            "com.app.Main 12\ncom.app.ui.Screen 7\ncom.application.Other 5\ncom.other.X 3\n",
+        );
+        let narrowed = view(&classes, "com.app.");
+        assert_eq!(narrowed.namespace, "com.app");
+        assert_eq!(narrowed.classes, 2);
+        assert_eq!(narrowed.methods, 19);
+        assert!(narrowed.rows.iter().any(|(_, row)| row.trim() == "ui"));
+        assert!(!narrowed.rows.iter().any(|(_, row)| row.contains("Other")));
+    }
+
+    #[test]
+    fn empty_view_is_everything_or_nothing() {
+        let classes = parse("com.app.Main 12\n");
+        let all = view(&classes, "");
+        assert_eq!(all.classes, 1);
+        assert_eq!(all.methods, 12);
+        let none = view(&classes, "org.none");
+        assert_eq!(none.classes, 0);
+        assert_eq!(none.methods, 0);
+        assert!(none.rows.is_empty());
     }
 }

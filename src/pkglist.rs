@@ -80,6 +80,44 @@ pub fn uninstall_command(package: &str, user: u32) -> String {
     format!("adb shell pm uninstall --user {user} {package}")
 }
 
+/// Command enabling `package` for `user` only.
+pub fn enable_command(package: &str, user: u32) -> String {
+    format!("adb shell pm enable --user {user} {package}")
+}
+
+/// Command disabling `package` for `user` only.
+pub fn disable_command(package: &str, user: u32) -> String {
+    format!("adb shell pm disable-user --user {user} {package}")
+}
+
+/// One display line per package: name, origin and enabled state.
+pub fn rows(packages: &[Package]) -> Vec<String> {
+    packages
+        .iter()
+        .map(|package| {
+            format!(
+                "{:<40} {:<12} {}",
+                package.name,
+                package.origin,
+                if package.disabled { "disabled" } else { "enabled" }
+            )
+        })
+        .collect()
+}
+
+/// Combined filter: optional origin and whether disabled packages are kept.
+pub fn filter<'a>(
+    packages: &'a [Package],
+    origin: Option<&str>,
+    include_disabled: bool,
+) -> Vec<&'a Package> {
+    packages
+        .iter()
+        .filter(|package| origin.is_none_or(|origin| package.origin == origin))
+        .filter(|package| include_disabled || !package.disabled)
+        .collect()
+}
+
 /// One-line overview, e.g.
 /// `12 package(s): 8 system, 3 third-party, 1 disabled`.
 ///
@@ -196,6 +234,46 @@ package:com.z third-party disabled
         assert_eq!(
             summary(&packages),
             "0 package(s): 0 system, 0 third-party, 0 disabled"
+        );
+    }
+
+    #[test]
+    fn rows_mark_origin_and_state() {
+        let packages = parse("package:com.a system\npackage:com.b disabled\n");
+        let lines = rows(&packages);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("com.a"));
+        assert!(lines[0].contains("system"));
+        assert!(lines[0].ends_with("enabled"));
+        assert!(lines[1].contains("third-party"));
+        assert!(lines[1].ends_with("disabled"));
+        assert!(rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn filter_combines_origin_and_disabled() {
+        let packages = parse(
+            "package:com.sys1 system\npackage:com.sys2 system disabled\npackage:com.user\n",
+        );
+        let system = filter(&packages, Some("system"), true);
+        assert_eq!(system.len(), 2);
+        let system_enabled = filter(&packages, Some("system"), false);
+        assert_eq!(system_enabled.len(), 1);
+        assert_eq!(system_enabled[0].name, "com.sys1");
+        // No origin keeps every enabled package.
+        assert_eq!(filter(&packages, None, false).len(), 2);
+        assert_eq!(filter(&packages, Some("unknown"), true).len(), 0);
+    }
+
+    #[test]
+    fn enable_and_disable_commands_name_user() {
+        assert_eq!(
+            enable_command("com.app", 10),
+            "adb shell pm enable --user 10 com.app"
+        );
+        assert_eq!(
+            disable_command("com.app", 10),
+            "adb shell pm disable-user --user 10 com.app"
         );
     }
 }

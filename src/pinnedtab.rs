@@ -51,6 +51,24 @@ pub fn parse(text: &str) -> Vec<SearchTab> {
     tabs
 }
 
+/// Serialize tabs back to the line form accepted by [`parse`].
+///
+/// A query that itself ends in the word `pinned` is ambiguous with the state
+/// marker; the editor treats the last word as state, so such a query should
+/// not be stored through this round trip.
+pub fn to_text(tabs: &[SearchTab]) -> String {
+    tabs.iter()
+        .map(|tab| {
+            let mut line = format!("{} {}", tab.id, tab.query);
+            if tab.pinned {
+                line.push_str(" pinned");
+            }
+            line.trim_end().to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Toggle the pinned state of the tab with `id`.
 pub fn pin(tabs: &[SearchTab], id: &str) -> Vec<SearchTab> {
     tabs.iter()
@@ -187,6 +205,13 @@ mod tests {
     fn summary_counts_tabs_and_pins() {
         let tabs = parse("1 foo pinned\n2 bar\n3 baz pinned");
         assert_eq!(summary(&tabs), "3 tab(s), 2 pinned");
+    }
+
+    #[test]
+    fn text_round_trips_through_parse() {
+        let tabs = parse("1 foo pinned\n2 bar\n3 multi word query");
+        assert_eq!(parse(&to_text(&tabs)), tabs);
+        assert_eq!(to_text(&[]), "");
     }
 
     #[test]

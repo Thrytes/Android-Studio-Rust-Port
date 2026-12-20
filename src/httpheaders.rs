@@ -66,6 +66,82 @@ pub fn get<'a>(headers: &'a [Header], name: &str) -> Option<&'a str> {
         .map(|header| header.value.as_str())
 }
 
+/// Every value for `name`, in wire order (e.g. repeated `Set-Cookie`).
+pub fn get_all<'a>(headers: &'a [Header], name: &str) -> Vec<&'a str> {
+    headers
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case(name))
+        .map(|header| header.value.as_str())
+        .collect()
+}
+
+/// One captured request/response pair.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Event {
+    pub request: Vec<Header>,
+    pub response: Vec<Header>,
+}
+
+/// Parse a capture made of a request block and a response block.
+///
+/// Blocks are separated by a blank line; the first becomes the request and
+/// the second the response. Extra blocks are ignored, and a capture with one
+/// block leaves the response empty rather than guessing.
+pub fn parse_event(text: &str) -> Event {
+    let mut blocks: Vec<Vec<Header>> = Vec::new();
+    let mut current = String::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            if !current.is_empty() {
+                blocks.push(parse(&current));
+                current.clear();
+            }
+        } else {
+            current.push_str(line);
+            current.push('\n');
+        }
+    }
+    if !current.is_empty() {
+        blocks.push(parse(&current));
+    }
+    let mut blocks = blocks.into_iter();
+    Event {
+        request: blocks.next().unwrap_or_default(),
+        response: blocks.next().unwrap_or_default(),
+    }
+}
+
+/// Whether a header value must not be shown verbatim.
+pub fn is_sensitive(name: &str) -> bool {
+    [
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "set-cookie",
+        "x-api-key",
+    ]
+    .iter()
+    .any(|sensitive| name.eq_ignore_ascii_case(sensitive))
+}
+
+/// Copy of `headers` with sensitive values masked.
+///
+/// The name and position are kept, so the panel still shows that the header
+/// was present without leaking a token or session cookie.
+pub fn redact(headers: &[Header]) -> Vec<Header> {
+    headers
+        .iter()
+        .map(|header| Header {
+            name: header.name.clone(),
+            value: if is_sensitive(&header.name) {
+                "***".to_string()
+            } else {
+                header.value.clone()
+            },
+        })
+        .collect()
+}
+
 /// The mime type of the `Content-Type` header, lowercased and without
 /// parameters such as `; charset=utf-8`.
 pub fn content_type(headers: &[Header]) -> Option<String> {
@@ -240,5 +316,46 @@ mod tests {
         assert!(!is_binary(&[]));
         assert_eq!(summary(&[]), "0 header(s)");
         assert!(diff(&[], &[]).is_empty());
+        assert_eq!(parse_event(""), Event::default());
+        assert!(get_all(&[], "any").is_empty());
+        assert!(redact(&[]).is_empty());
+    }
+
+    #[test]
+    fn parses_request_and_response_blocks() {
+        let event = parse_event(
+            "GET /api HTTP/1.1\r\nAccept: */*\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: text/html\r\n",
+        );
+        assert_eq!(event.request.len(), 1);
+        assert_eq!(event.request[0].name, "Accept");
+        assert_eq!(event.response.len(), 1);
+        assert_eq!(event.response[0].value, "text/html");
+
+        // One block only: the response stays empty instead of repeating it.
+        let event = parse_event("A: 1\n");
+        assert_eq!(event.request.len(), 1);
+        assert!(event.response.is_empty());
+    }
+
+    #[test]
+    fn get_all_keeps_repeated_headers() {
+        let headers = parse("Set-Cookie: a=1\r\nSet-Cookie: b=2\r\nX-Other: x");
+        assert_eq!(get_all(&headers, "set-cookie"), vec!["a=1", "b=2"]);
+        assert!(get_all(&headers, "missing").is_empty());
+    }
+
+    #[test]
+    fn sensitive_values_are_redacted() {
+        let headers = parse(
+            "Authorization: Bearer secret\r\nCookie: session=1\r\nX-Api-Key: k\r\nAccept: */*",
+        );
+        let safe = redact(&headers);
+        assert_eq!(safe[0].value, "***");
+        assert_eq!(safe[1].value, "***");
+        assert_eq!(safe[2].value, "***");
+        assert_eq!(safe[3].value, "*/*");
+        // Names and order are kept.
+        assert_eq!(safe[0].name, "Authorization");
+        assert_eq!(safe.len(), 4);
     }
 }

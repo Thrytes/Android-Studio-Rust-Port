@@ -82,6 +82,37 @@ pub fn restore(current: u32, original: u32) -> String {
     }
 }
 
+/// What to run to apply a density and what to run to get back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// adb command setting the requested density.
+    pub apply: String,
+    /// adb command returning to the original state.
+    pub restore: String,
+    /// One-line state before the change.
+    pub before: String,
+    /// One-line state after the change.
+    pub after: String,
+}
+
+/// Plan a density change from the parsed device state.
+///
+/// The restore command is derived from the physical density, not from the
+/// requested one, so undo still works after several changes in a row.
+pub fn plan(serial: &str, state: &Override, target: u32) -> Result<Plan, String> {
+    validate(target)?;
+    let physical = state.original.unwrap_or(state.density);
+    Ok(Plan {
+        apply: apply_command(serial, target),
+        restore: format!("adb -s {serial} shell {}", restore(state.density, physical)),
+        before: summary(state),
+        after: summary(&Override {
+            density: target,
+            original: Some(physical),
+        }),
+    })
+}
+
 /// Whether a density override survives a reboot.
 ///
 /// It never does: `wm density` writes to transient window-manager settings,
@@ -207,6 +238,37 @@ mod tests {
         assert!(validate(119).is_err());
         assert!(validate(0).is_err());
         assert!(validate(641).is_err());
+    }
+
+    #[test]
+    fn plan_applies_and_restores_the_physical_density() {
+        let state = parse("Physical density: 440\nOverride density: 420\n").unwrap();
+        let plan = plan("emulator-5554", &state, 320).unwrap();
+        assert_eq!(plan.apply, "adb -s emulator-5554 shell wm density 320");
+        assert_eq!(plan.restore, "adb -s emulator-5554 shell wm density 440");
+        assert_eq!(plan.before, "density 420 (physical 440)");
+        assert_eq!(plan.after, "density 320 (physical 440)");
+    }
+
+    #[test]
+    fn plan_without_an_override_restores_with_reset() {
+        let state = parse("Physical density: 440\n").unwrap();
+        let plan = plan("phone", &state, 420).unwrap();
+        // Nothing was overridden before, so the undo clears the setting.
+        assert_eq!(plan.restore, "adb -s phone shell wm density reset");
+    }
+
+    #[test]
+    fn plan_restores_physical_after_several_changes() {
+        let state = parse("Physical density: 440\nOverride density: 320\n").unwrap();
+        let plan = plan("phone", &state, 480).unwrap();
+        assert_eq!(plan.restore, "adb -s phone shell wm density 440");
+    }
+
+    #[test]
+    fn plan_rejects_out_of_range_density() {
+        let state = parse("Physical density: 440\n").unwrap();
+        assert!(plan("phone", &state, 700).is_err());
     }
 
     #[test]

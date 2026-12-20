@@ -109,6 +109,35 @@ pub fn package_query(user: &User) -> String {
     format!("adb shell pm list packages --user {}", user.id)
 }
 
+/// adb command listing user profiles on `serial`.
+pub fn users_command(serial: &str) -> String {
+    format!("adb -s {serial} shell pm list users")
+}
+
+/// Serial-scoped package listing command for `user`.
+pub fn device_package_query(serial: &str, user: &User) -> String {
+    format!("adb -s {serial} shell pm list packages --user {}", user.id)
+}
+
+/// Profile with `id`, if listed.
+pub fn find(users: &[User], id: u32) -> Option<&User> {
+    users.iter().find(|user| user.id == id)
+}
+
+/// Select `id` and return the scoped package query for it.
+///
+/// An unknown id keeps the existing current profile, so the query never
+/// targets a user that is not on the device; with no profiles at all the
+/// query stays unscoped.
+pub fn scope_query(serial: &str, users: &[User], id: u32) -> (Vec<User>, String) {
+    let selected = select(users, id);
+    let query = match current(&selected) {
+        Some(user) => device_package_query(serial, user),
+        None => format!("adb -s {serial} shell pm list packages"),
+    };
+    (selected, query)
+}
+
 /// One-line overview, e.g. `2 user(s): 0 Owner (current), 10 Work profile`.
 pub fn summary(users: &[User]) -> String {
     let mut text = format!("{} user(s):", users.len());
@@ -210,5 +239,41 @@ mod tests {
         assert_eq!(current(&[]), None);
         assert!(select(&[], 0).is_empty());
         assert_eq!(summary(&[]), "0 user(s):");
+        assert_eq!(find(&[], 0), None);
+    }
+
+    #[test]
+    fn commands_name_the_device() {
+        assert_eq!(
+            users_command("emulator-5554"),
+            "adb -s emulator-5554 shell pm list users"
+        );
+        let users = parse(TWO_PROFILES);
+        assert_eq!(
+            device_package_query("emulator-5554", &users[1]),
+            "adb -s emulator-5554 shell pm list packages --user 10"
+        );
+    }
+
+    #[test]
+    fn find_matches_a_profile() {
+        let users = parse(TWO_PROFILES);
+        assert_eq!(find(&users, 10).map(|user| user.name.as_str()), Some("Work profile"));
+        assert_eq!(find(&users, 99), None);
+    }
+
+    #[test]
+    fn scope_query_selects_and_scopes() {
+        let users = parse(TWO_PROFILES);
+        let (selected, query) = scope_query("phone", &users, 10);
+        assert_eq!(current(&selected).map(|user| user.id), Some(10));
+        assert_eq!(query, "adb -s phone shell pm list packages --user 10");
+        // An unknown id keeps the current profile instead of querying 99.
+        let (kept, query) = scope_query("phone", &users, 99);
+        assert_eq!(current(&kept).map(|user| user.id), Some(0));
+        assert_eq!(query, "adb -s phone shell pm list packages --user 0");
+        // No profiles: no --user flag is invented.
+        let (_, query) = scope_query("phone", &[], 10);
+        assert_eq!(query, "adb -s phone shell pm list packages");
     }
 }

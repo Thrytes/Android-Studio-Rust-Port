@@ -79,6 +79,73 @@ pub fn toggle_enabled(breakpoints: &[Breakpoint], id: u32) -> Vec<Breakpoint> {
         .collect()
 }
 
+/// Flip the `muted` flag of every breakpoint with `id`.
+pub fn toggle_muted(breakpoints: &[Breakpoint], id: u32) -> Vec<Breakpoint> {
+    breakpoints
+        .iter()
+        .map(|breakpoint| {
+            let mut toggled = breakpoint.clone();
+            if toggled.id == id {
+                toggled.muted = !toggled.muted;
+            }
+            toggled
+        })
+        .collect()
+}
+
+/// Mute state captured before a global mute.
+///
+/// [`unmute_all`] clears the mute of every enabled breakpoint, which loses a
+/// per-breakpoint mute the user had set on purpose. Keeping the ids and flags
+/// lets [`restore`] put exactly those back.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MuteSnapshot {
+    states: Vec<(u32, bool)>,
+}
+
+impl MuteSnapshot {
+    /// Ids that were muted when the snapshot was taken.
+    pub fn muted_ids(&self) -> Vec<u32> {
+        self.states
+            .iter()
+            .filter(|(_, muted)| *muted)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+}
+
+/// Mute every breakpoint and return the previous mute state with the result.
+pub fn mute_all_snapshot(breakpoints: &[Breakpoint]) -> (Vec<Breakpoint>, MuteSnapshot) {
+    let snapshot = MuteSnapshot {
+        states: breakpoints
+            .iter()
+            .map(|breakpoint| (breakpoint.id, breakpoint.muted))
+            .collect(),
+    };
+    (mute_all(breakpoints), snapshot)
+}
+
+/// Restore the mute state captured by [`mute_all_snapshot`].
+///
+/// Every breakpoint that existed at capture time returns to exactly its
+/// previous flag, enabled or not. A breakpoint added since is left alone.
+pub fn restore(breakpoints: &[Breakpoint], snapshot: &MuteSnapshot) -> Vec<Breakpoint> {
+    breakpoints
+        .iter()
+        .map(|breakpoint| {
+            let mut restored = breakpoint.clone();
+            if let Some((_, was_muted)) = snapshot
+                .states
+                .iter()
+                .find(|(id, _)| *id == restored.id)
+            {
+                restored.muted = *was_muted;
+            }
+            restored
+        })
+        .collect()
+}
+
 /// One-line count for the breakpoints list, e.g.
 /// `5 breakpoint(s): 3 active, 1 muted, 1 disabled`.
 ///
@@ -192,5 +259,40 @@ mod tests {
             summary(&all),
             "5 breakpoint(s): 3 active, 1 muted, 1 disabled"
         );
+    }
+
+    #[test]
+    fn toggle_muted_flips_one_id() {
+        let toggled = toggle_muted(&[bp(1, true, false), bp(2, true, true)], 2);
+        assert_eq!(toggled, vec![bp(1, true, false), bp(2, true, false)]);
+        assert_eq!(
+            toggle_muted(&toggled, 2),
+            vec![bp(1, true, false), bp(2, true, true)]
+        );
+    }
+
+    #[test]
+    fn snapshot_restores_a_per_breakpoint_mute() {
+        let source = vec![bp(1, true, false), bp(2, true, true), bp(3, false, false)];
+        let (muted, snapshot) = mute_all_snapshot(&source);
+        assert_eq!(snapshot.muted_ids(), vec![2]);
+        assert!(muted.iter().all(|breakpoint| breakpoint.muted));
+
+        let restored = restore(&muted, &snapshot);
+        assert!(!restored[0].muted);
+        // The breakpoint the user had muted on purpose stays muted.
+        assert!(restored[1].muted);
+        // A disabled one returns to its own previous flag too.
+        assert!(!restored[2].muted);
+    }
+
+    #[test]
+    fn snapshot_restore_keeps_new_breakpoints_as_they_are() {
+        let (muted, snapshot) = mute_all_snapshot(&[bp(1, true, false)]);
+        let with_new = [muted, vec![bp(9, true, true)]].concat();
+        let restored = restore(&with_new, &snapshot);
+        assert!(!restored[0].muted);
+        // Not in the snapshot, so its own mute flag is left alone.
+        assert!(restored[1].muted);
     }
 }

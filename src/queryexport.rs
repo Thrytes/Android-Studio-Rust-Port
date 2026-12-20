@@ -203,6 +203,34 @@ pub fn export(set: &ResultSet, format: &str) -> Result<String, String> {
     }
 }
 
+/// Format named by a file extension, if it is one this module writes.
+pub fn format_for_path(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    match extension.as_str() {
+        "csv" => Some("csv"),
+        "tsv" | "tab" => Some("tsv"),
+        "json" => Some("json"),
+        _ => None,
+    }
+}
+
+/// Export `set` to `path`, using the format its extension names.
+///
+/// `save` receives the rendered text (a real file in the IDE, a buffer in a
+/// test). Returns the format used. An unknown extension is refused before
+/// anything is rendered, so a `.json` file never silently receives CSV.
+pub fn save(
+    set: &ResultSet,
+    path: &str,
+    mut save: impl FnMut(&str) -> Result<(), String>,
+) -> Result<&'static str, String> {
+    let format = format_for_path(path)
+        .ok_or_else(|| format!("unknown export format for {path}"))?;
+    let text = export(set, format)?;
+    save(&text)?;
+    Ok(format)
+}
+
 /// One-line size description: `3 row(s) x 2 column(s)`.
 pub fn summary(set: &ResultSet) -> String {
     format!(
@@ -347,5 +375,44 @@ mod tests {
         assert_eq!(to_json(&set), "[]");
         assert_eq!(summary(&set), "0 row(s) x 2 column(s)");
         assert_eq!(null_cells(&set), 0);
+    }
+
+    #[test]
+    fn format_follows_the_extension() {
+        assert_eq!(format_for_path("out.csv"), Some("csv"));
+        assert_eq!(format_for_path("OUT.TSV"), Some("tsv"));
+        assert_eq!(format_for_path("dir/report.tab"), Some("tsv"));
+        assert_eq!(format_for_path("report.json"), Some("json"));
+        assert_eq!(format_for_path("report.xml"), None);
+        assert_eq!(format_for_path("no-extension"), None);
+        assert_eq!(format_for_path(""), None);
+    }
+
+    #[test]
+    fn save_renders_the_format_the_path_names() {
+        let set = sample();
+        let mut saved = String::new();
+        let format = save(&set, "out.json", |text| {
+            saved = text.to_string();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(format, "json");
+        assert_eq!(saved, to_json(&set));
+
+        // An unknown extension writes nothing.
+        let mut written = false;
+        assert!(save(&set, "out.xml", |_| {
+            written = true;
+            Ok(())
+        })
+        .is_err());
+        assert!(!written);
+
+        // A writer error is propagated.
+        assert_eq!(
+            save(&set, "out.csv", |_| Err("disk full".to_string())),
+            Err("disk full".to_string())
+        );
     }
 }

@@ -110,6 +110,97 @@ pub fn manifest_summary(elements: &[Element]) -> (String, u32, Vec<String>) {
     (package, version_code, permissions)
 }
 
+/// One declared app component.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Component {
+    /// `activity`, `activity-alias`, `service`, `receiver` or `provider`.
+    pub kind: String,
+    pub name: String,
+    /// `android:exported`, when declared.
+    pub exported: Option<bool>,
+}
+
+/// Components declared in the manifest, in document order.
+pub fn components(elements: &[Element]) -> Vec<Component> {
+    let mut result = Vec::new();
+    for element in elements {
+        let kind = element.tag.as_str();
+        if !matches!(
+            kind,
+            "activity" | "activity-alias" | "service" | "receiver" | "provider"
+        ) {
+            continue;
+        }
+        let mut name = String::new();
+        let mut exported = None;
+        for (attribute, value) in &element.attributes {
+            match local_name(attribute) {
+                "name" => name = value.clone(),
+                "exported" => {
+                    exported = match value.as_str() {
+                        "true" => Some(true),
+                        "false" => Some(false),
+                        _ => None,
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !name.is_empty() {
+            result.push(Component {
+                kind: kind.to_string(),
+                name,
+                exported,
+            });
+        }
+    }
+    result
+}
+
+/// `(minSdk, targetSdk)` from `uses-sdk`, `0` when absent or unparsable.
+pub fn uses_sdk(elements: &[Element]) -> (u32, u32) {
+    let mut min = 0;
+    let mut target = 0;
+    for element in elements {
+        if element.tag != "uses-sdk" {
+            continue;
+        }
+        for (attribute, value) in &element.attributes {
+            match local_name(attribute) {
+                "minSdkVersion" => min = value.parse().unwrap_or(min),
+                "targetSdkVersion" => target = value.parse().unwrap_or(target),
+                _ => {}
+            }
+        }
+    }
+    (min, target)
+}
+
+/// Multi-line inspection block: package, SDK levels, permissions, components.
+pub fn report(elements: &[Element]) -> String {
+    let (package, version_code, permissions) = manifest_summary(elements);
+    let (min_sdk, target_sdk) = uses_sdk(elements);
+    let components = components(elements);
+    let mut lines = vec![
+        format!("package: {package}"),
+        format!("versionCode: {version_code}"),
+        format!("minSdk: {min_sdk}, targetSdk: {target_sdk}"),
+        format!("permissions ({}):", permissions.len()),
+    ];
+    for permission in &permissions {
+        lines.push(format!("  {permission}"));
+    }
+    lines.push(format!("components ({}):", components.len()));
+    for component in &components {
+        let exported = match component.exported {
+            Some(exported) => format!(" (exported={exported})"),
+            None => String::new(),
+        };
+        lines.push(format!("  {} {}{exported}", component.kind, component.name));
+    }
+    lines.join("\n")
+}
+
 /// Decode a manifest from either binary XML or plain XML text.
 pub fn decode(path: &str, bytes: &[u8]) -> Result<Vec<Element>, String> {
     if is_binary_manifest(bytes) {
@@ -707,5 +798,58 @@ mod tests {
         assert!(!is_binary_manifest(b"not a manifest"));
         assert!(string_pool(b"not a manifest").is_empty());
         assert!(elements(b"not a manifest").is_empty());
+    }
+
+    const COMPONENTS_XML: &str = r#"<manifest package="com.example.app">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application>
+        <activity android:name=".MainActivity" android:exported="true" />
+        <activity-alias android:name=".Alias" android:exported="false" />
+        <service android:name=".SyncService" />
+        <receiver android:name=".BootReceiver" android:exported="true" />
+        <provider android:name=".DataProvider" />
+    </application>
+</manifest>"#;
+
+    fn component_elements() -> Vec<Element> {
+        decode("AndroidManifest.xml", COMPONENTS_XML.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn components_keep_kind_name_and_exported() {
+        let components = components(&component_elements());
+        assert_eq!(components.len(), 5);
+        assert_eq!(components[0].kind, "activity");
+        assert_eq!(components[0].name, ".MainActivity");
+        assert_eq!(components[0].exported, Some(true));
+        assert_eq!(components[1].kind, "activity-alias");
+        assert_eq!(components[1].exported, Some(false));
+        // Not declared: keep None instead of guessing.
+        assert_eq!(components[2].exported, None);
+        assert_eq!(components[3].kind, "receiver");
+        assert_eq!(components[4].kind, "provider");
+    }
+
+    #[test]
+    fn uses_sdk_reads_both_levels() {
+        assert_eq!(uses_sdk(&component_elements()), (24, 34));
+        assert_eq!(uses_sdk(&[]), (0, 0));
+    }
+
+    #[test]
+    fn report_lists_the_inspected_values() {
+        let text = report(&component_elements());
+        assert!(text.contains("package: com.example.app"));
+        assert!(text.contains("minSdk: 24, targetSdk: 34"));
+        assert!(text.contains("permissions (1):"));
+        assert!(text.contains("android.permission.INTERNET"));
+        assert!(text.contains("components (5):"));
+        assert!(text.contains("activity .MainActivity (exported=true)"));
+        assert!(text.contains("service .SyncService"));
+        // A manifest with no components still reports the counts.
+        let empty = report(&[]);
+        assert!(empty.contains("components (0):"));
+        assert!(empty.contains("permissions (0):"));
     }
 }

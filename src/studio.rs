@@ -453,6 +453,86 @@ fn free_disk_bytes(_path: &Path) -> Option<u64> {
     None
 }
 
+/// Private bytes and working set of one process, when it can be opened.
+#[cfg(windows)]
+fn process_memory(pid: u32) -> Option<(u64, u64)> {
+    use std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+    }
+
+    #[link(name = "psapi")]
+    extern "system" {
+        fn GetProcessMemoryInfo(
+            process: *mut c_void,
+            counters: *mut ProcessMemoryCountersEx,
+            size: u32,
+        ) -> i32;
+    }
+
+    /// `PROCESS_MEMORY_COUNTERS_EX`; the EX form adds `private_usage`.
+    #[repr(C)]
+    struct ProcessMemoryCountersEx {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+        private_usage: usize,
+    }
+
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    let current = pid == std::process::id();
+    let handle = if current {
+        // The pseudo-handle of this process must not be closed.
+        unsafe { GetCurrentProcess() }
+    } else {
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }
+    };
+    if handle.is_null() {
+        return None;
+    }
+    let mut counters = ProcessMemoryCountersEx {
+        cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
+        page_fault_count: 0,
+        peak_working_set_size: 0,
+        working_set_size: 0,
+        quota_peak_paged_pool_usage: 0,
+        quota_paged_pool_usage: 0,
+        quota_peak_non_paged_pool_usage: 0,
+        quota_non_paged_pool_usage: 0,
+        pagefile_usage: 0,
+        peak_pagefile_usage: 0,
+        private_usage: 0,
+    };
+    let ok = unsafe { GetProcessMemoryInfo(handle, &mut counters, counters.cb) };
+    if !current {
+        unsafe { CloseHandle(handle) };
+    }
+    if ok == 0 {
+        None
+    } else {
+        Some((
+            counters.private_usage as u64,
+            counters.working_set_size as u64,
+        ))
+    }
+}
+
+#[cfg(not(windows))]
+fn process_memory(_pid: u32) -> Option<(u64, u64)> {
+    None
+}
+
 /// Run one `adb ...` argument vector hidden.
 fn run_adb_args(adb: &Path, args: &[String]) -> Result<(), String> {
     run_adb_args_output(adb, args).map(|_| ())
@@ -944,6 +1024,22 @@ pub enum RunPhase {
     Cancelled,
 }
 
+/// What one run attempt used, kept so Rerun repeats it exactly instead of
+/// reading the current configuration selection again (RS-195).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastRun {
+    /// Project root the run belonged to.
+    pub project: PathBuf,
+    /// Gradle task, including the variant.
+    pub task: String,
+    /// Module directory passed for the APK lookup.
+    pub module_dir: Option<PathBuf>,
+    /// Explicitly selected device serial.
+    pub device: Option<String>,
+    /// Extra Gradle flags (`--offline`, `--rerun`, ...).
+    pub extra: Vec<String>,
+}
+
 pub struct Run {
     pub task: String,
     pub phase: RunPhase,
@@ -1385,6 +1481,55 @@ fn parse_git_history(text: &str) -> Vec<crate::gitlog::CommitEntry> {
     entries
 }
 
+/// Milliseconds since the UNIX epoch, for the session heartbeat.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Capability token from time, process id and an address.
+///
+/// Not cryptographic: the snapshot file is protected by the user profile ACL,
+/// and the token only keeps another local tool from picking it up by accident.
+fn new_session_token() -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0)
+        .hash(&mut hasher);
+    std::process::id().hash(&mut hasher);
+    (&hasher as *const _ as usize).hash(&mut hasher);
+    format!("{:016x}{:08x}", hasher.finish(), std::process::id())
+}
+
+/// Stable name of an inspection severity for the profile.
+fn severity_name(severity: crate::inspections::Severity) -> String {
+    use crate::inspections::Severity;
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::WeakWarning => "Weak warning",
+        Severity::Hint => "hint",
+    }
+    .to_string()
+}
+
+/// Whether a compiler diagnostic path names `active`.
+///
+/// Absolute, relative and bare-file forms are accepted; an unrelated file
+/// with a different name never matches.
+fn diagnostic_for_path(reported: &str, active: &Path) -> bool {
+    let reported = reported.replace('\\', "/");
+    let active = active.display().to_string().replace('\\', "/");
+    reported == active
+        || active.ends_with(&format!("/{reported}"))
+        || reported.ends_with(&format!("/{active}"))
+}
+
 /// Parse a small extension manifest:
 /// `id`/`name`/`version`/`api`/`permissions`/`entry` key/value lines.
 fn parse_extension_manifest(text: &str) -> Result<crate::extsdk::Manifest, String> {
@@ -1693,6 +1838,11 @@ fn replace_file(temp: &Path, target: &Path) -> std::io::Result<()> {
 // ------------------------------------------------------------------ settings
 
 fn settings_path() -> Option<PathBuf> {
+    // A second window gets its own settings file (RS-010): the launcher sets
+    // RUSTSTUDIO_WORKSPACE so two windows never overwrite each other's state.
+    if let Ok(path) = std::env::var(crate::multiwindow::WORKSPACE_ENV) {
+        return Some(PathBuf::from(path));
+    }
     let base = std::env::var("APPDATA").ok()?;
     Some(
         PathBuf::from(base)
@@ -2080,6 +2230,46 @@ pub enum MirrorPointerPhase {
     Up,
 }
 
+/// Scope of one inspection run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InspectionScope {
+    ActiveFile,
+    Project,
+}
+
+/// One inspection finding with its source location.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InspectionHit {
+    pub rule: String,
+    pub path: String,
+    pub line: usize,
+    pub message: String,
+    pub severity: String,
+}
+
+/// Boxed JDWP transport, so Studio can hold one concrete client type.
+/// The field is `pub(crate)` so `studio_debug` can construct the wrapper.
+pub struct SessionTransport(pub(crate) Box<dyn crate::debugger_client::Transport>);
+
+impl crate::debugger_client::Transport for SessionTransport {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.0.send(bytes)
+    }
+
+    fn recv(&mut self) -> Result<Vec<u8>, String> {
+        self.0.recv()
+    }
+}
+
+/// Memory and worker usage for the Monitor UI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResourceUsage {
+    pub ide_private_bytes: u64,
+    pub ide_working_set_bytes: u64,
+    pub helper_processes: usize,
+    pub helper_working_set_bytes: u64,
+}
+
 pub struct Studio {
     pub project: Option<PathBuf>,
     /// Projects opened before, most recent first (Welcome screen).
@@ -2142,6 +2332,12 @@ pub struct Studio {
     pub logcat_tag: String,
     pub logcat_level: crate::adb::LogLevel,
     pub logcat_error: Option<String>,
+    /// `adb shell ps` text for the selected device, empty when unavailable.
+    pub logcat_ps_output: String,
+    /// Pausing keeps incoming lines out of the view.
+    pub logcat_paused: bool,
+    /// Bumped by Clear; lines from an older generation are rejected.
+    pub logcat_generation: u64,
     /// Find in file.
     pub find: FindState,
     /// Project-wide search dialog and its in-flight worker.
@@ -2167,6 +2363,13 @@ pub struct Studio {
     pub type_hierarchy_name: String,
     pub type_hierarchy_nodes: Vec<crate::typehierarchy::Node>,
     pub type_hierarchy_decls: Vec<crate::typehierarchy::TypeDecl>,
+    /// Call Hierarchy popup (Ctrl+Alt+C): the starting function, its caller or
+    /// callee tree and the call sites the tree was built from.
+    pub call_hierarchy_open: bool,
+    pub call_hierarchy_name: String,
+    pub call_hierarchy_show_callers: bool,
+    pub call_hierarchy_nodes: Vec<crate::callhierarchy::Node>,
+    pub call_hierarchy_sites: Vec<crate::callhierarchy::CallSite>,
     /// Project Intelligence popup (Ctrl+Alt+P): grouped project map.
     pub project_intel_open: bool,
     pub project_intel_query: String,
@@ -2225,6 +2428,14 @@ pub struct Studio {
     lsp_sent: HashMap<PathBuf, String>,
     /// Local inspection diagnostics per document, refreshed on every change.
     local_diagnostics: HashMap<PathBuf, Vec<crate::lsp::Diagnostic>>,
+    /// Project inspection runner: hits, grouped pairs and the active profile.
+    pub inspection_hits: Vec<InspectionHit>,
+    pub inspection_findings: Vec<(String, String)>,
+    pub inspection_profile: crate::inspectionrun::Profile,
+    /// Session bridge: snapshot directory and the in-memory token.
+    pub session_dir: Option<PathBuf>,
+    pub session_token: String,
+    session_snapshot_revision: u64,
     /// Variant analysis last handed to the Kotlin server, or queued for its
     /// next start. Compared on every variant switch so an unchanged variant
     /// never re-sends the configuration.
@@ -2348,6 +2559,8 @@ pub struct Studio {
     pub gradle_offline: bool,
     /// The next run should rerun every Gradle task (Rebuild).
     pub force_rebuild: bool,
+    /// What the last run attempt used, for Rerun. `None` until one starts.
+    pub last_run: Option<LastRun>,
     /// Gradle JDK selector window.
     pub gradle_jdk_open: bool,
     pub gradle_jdk_choice: Option<crate::gradlejdk::JdkChoice>,
@@ -2403,6 +2616,8 @@ pub struct Studio {
     pub compose_strings: Vec<String>,
     /// Text layout estimate at the selected preview's font scale.
     pub compose_layout: String,
+    /// Compiler errors and whether the preview was refreshed after them.
+    pub compile_state: crate::refreshaftererror::CompileState,
     pub compose_animations_open: bool,
     pub compose_animations: Vec<crate::composeanim::Animation>,
     /// Live Edit patch preview.
@@ -2455,6 +2670,8 @@ pub struct Studio {
     pub snapshot_result: Option<crate::emulatorsnapshot::SnapshotResult>,
     pub location_route_text: String,
     pub location_route_points: Vec<crate::locationroute::GeoPoint>,
+    /// Paced replay of the loaded route, once it is started.
+    pub location_replay: Option<crate::locationroute::Replay>,
     pub posture_name: String,
     pub image_listing: String,
     pub system_images: Vec<crate::imagefilter::SystemImage>,
@@ -2603,6 +2820,9 @@ pub struct Studio {
     pub coverage_report: Option<crate::coverage::Report>,
     /// Raw JaCoCo XML, kept for per-line gutter coverage.
     pub coverage_xml: Option<String>,
+    /// Document revisions when the report was loaded. A buffer edited since
+    /// then no longer matches the report, so its gutter is suppressed.
+    pub coverage_versions: Vec<(PathBuf, u64)>,
     /// Custom file templates and the fields of the create dialog.
     pub file_templates: Vec<crate::filetemplate::Template>,
     pub file_template_name: String,
@@ -2640,6 +2860,14 @@ pub struct Studio {
     pub preview_night: bool,
     /// Java debugger state (breakpoints, threads, frames, variables).
     pub debug: crate::debugger::DebugSession,
+    /// Live JDWP client kept after attach; `None` when detached.
+    /// `pub(crate)` so the debugger methods in `studio_debug` can reach it.
+    pub(crate) debug_client: Option<crate::debugger_client::DebuggerClient<SessionTransport>>,
+    /// Debuggee pid and the adb forward owned until detach.
+    pub(crate) debug_process: Option<u32>,
+    pub(crate) debug_forward: Option<(PathBuf, String, u16)>,
+    /// Next JDWP request id this Studio will use.
+    pub(crate) debug_request_id: u32,
     /// Binary file shown as a hex dump instead of an editor tab.
     pub hex_view: Option<(PathBuf, String)>,
     /// On-disk stamps of open tabs, to notice outside edits.
@@ -2835,6 +3063,9 @@ impl Studio {
             logcat_tag: String::new(),
             logcat_level: crate::adb::LogLevel::default(),
             logcat_error: None,
+            logcat_ps_output: String::new(),
+            logcat_paused: false,
+            logcat_generation: 0,
             find: FindState::default(),
             find_in_files: crate::findinfiles::FindInFilesState::default(),
             find_in_files_checked: Vec::new(),
@@ -2852,6 +3083,11 @@ impl Studio {
             type_hierarchy_name: String::new(),
             type_hierarchy_nodes: Vec::new(),
             type_hierarchy_decls: Vec::new(),
+            call_hierarchy_open: false,
+            call_hierarchy_name: String::new(),
+            call_hierarchy_show_callers: true,
+            call_hierarchy_nodes: Vec::new(),
+            call_hierarchy_sites: Vec::new(),
             project_intel_open: false,
             project_intel_query: String::new(),
             project_intel_items: Vec::new(),
@@ -2889,6 +3125,14 @@ impl Studio {
             lsp_error: None,
             lsp_sent: HashMap::new(),
             local_diagnostics: HashMap::new(),
+            inspection_hits: Vec::new(),
+            inspection_findings: Vec::new(),
+            inspection_profile: crate::inspectionrun::parse_profile(
+                "[profile]\nname = Default\n",
+            ),
+            session_dir: None,
+            session_token: String::new(),
+            session_snapshot_revision: 0,
             lsp_analysis: None,
             lsp_last_refresh: None,
             hover_text: None,
@@ -2973,6 +3217,7 @@ impl Studio {
             auto_import_candidates: Vec::new(),
             gradle_offline: false,
             force_rebuild: false,
+            last_run: None,
             gradle_jdk_open: false,
             gradle_jdk_choice: None,
             gradle_jdk_wrapper: None,
@@ -3008,6 +3253,10 @@ impl Studio {
             compose_render_request: None,
             compose_strings: Vec::new(),
             compose_layout: String::new(),
+            // Start clean; errors arrive through note_build_output.
+            compile_state: crate::refreshaftererror::after_repair(
+                &crate::refreshaftererror::CompileState::default(),
+            ),
             compose_animations_open: false,
             compose_animations: Vec::new(),
             live_edit_open: false,
@@ -3043,6 +3292,7 @@ impl Studio {
             snapshot_result: None,
             location_route_text: String::new(),
             location_route_points: Vec::new(),
+            location_replay: None,
             posture_name: "Closed".to_string(),
             image_listing: String::new(),
             system_images: Vec::new(),
@@ -3155,6 +3405,7 @@ impl Studio {
             coverage_title: String::new(),
             coverage_report: None,
             coverage_xml: None,
+            coverage_versions: Vec::new(),
             file_templates: Vec::new(),
             file_template_name: String::new(),
             file_template_package: String::new(),
@@ -3180,6 +3431,10 @@ impl Studio {
             preview_theme: String::new(),
             preview_night: false,
             debug: crate::debugger::DebugSession::new(),
+            debug_client: None,
+            debug_process: None,
+            debug_forward: None,
+            debug_request_id: 1,
             hex_view: None,
             disk_stamps: HashMap::new(),
             project_stamps: Vec::new(),
@@ -4025,6 +4280,192 @@ impl Studio {
         crate::lsp::merged_diagnostics(server, &local)
     }
 
+    // -------------------------------------------------------- inspections
+
+    /// Files an inspection run covers: the active buffer or the project.
+    ///
+    /// Open buffers win over their disk copies in both scopes.
+    fn inspection_files(&self, scope: InspectionScope) -> Vec<(String, String)> {
+        match scope {
+            InspectionScope::ActiveFile => self
+                .doc()
+                .map(|doc| vec![(doc.path.display().to_string(), doc.text.clone())])
+                .unwrap_or_default(),
+            InspectionScope::Project => {
+                let mut files = self.project_source_files();
+                for doc in &self.tabs {
+                    let path = doc.path.display().to_string();
+                    match files.iter_mut().find(|(known, _)| *known == path) {
+                        Some((_, text)) => *text = doc.text.clone(),
+                        None => files.push((path, doc.text.clone())),
+                    }
+                }
+                files
+            }
+        }
+    }
+
+    /// Run the current inspection profile over `scope` and store the results.
+    ///
+    /// Every rule met is added to the profile (enabled at its severity), so a
+    /// fresh profile reports findings instead of filtering everything out.
+    pub fn run_project_inspections(&mut self, scope: InspectionScope) {
+        let files = self.inspection_files(scope);
+        let mut hits: Vec<InspectionHit> = Vec::new();
+        for (path, text) in &files {
+            let extension = Path::new(path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or("");
+            for finding in crate::inspections::inspect(text, extension) {
+                hits.push(InspectionHit {
+                    rule: finding.rule.to_string(),
+                    path: path.clone(),
+                    line: finding.line,
+                    message: finding.message,
+                    severity: severity_name(finding.severity),
+                });
+            }
+        }
+
+        for hit in &hits {
+            if !self
+                .inspection_profile
+                .rules
+                .iter()
+                .any(|rule| rule.id == hit.rule)
+            {
+                self.inspection_profile.rules.push(crate::inspectionrun::Rule {
+                    id: hit.rule.clone(),
+                    enabled: true,
+                    severity: hit.severity.clone(),
+                });
+            }
+        }
+
+        let findings: Vec<(String, String)> = hits
+            .iter()
+            .map(|hit| (hit.rule.clone(), hit.path.clone()))
+            .collect();
+        let kept = crate::inspectionrun::run(&self.inspection_profile, &findings);
+        self.inspection_hits = hits
+            .into_iter()
+            .filter(|hit| kept.contains(&(hit.rule.clone(), hit.path.clone())))
+            .collect();
+        self.inspection_findings = kept;
+        self.banner = Some(Banner::Info(self.inspection_summary()));
+    }
+
+    /// Problems-view groups: rule name and its sorted paths.
+    pub fn inspection_groups(&self) -> Vec<(String, Vec<String>)> {
+        crate::inspectionrun::group(&self.inspection_findings)
+            .into_iter()
+            .map(|(rule, paths)| (rule, paths.into_iter().map(str::to_string).collect()))
+            .collect()
+    }
+
+    /// One-line Problems header.
+    pub fn inspection_summary(&self) -> String {
+        crate::inspectionrun::summary(&self.inspection_findings)
+    }
+
+    /// Open one stored finding at its path and line.
+    pub fn open_inspection(&mut self, index: usize) -> Result<(), String> {
+        let Some(hit) = self.inspection_hits.get(index).cloned() else {
+            return Err("No finding at that row.".to_string());
+        };
+        self.open_at_line(Path::new(&hit.path), hit.line);
+        Ok(())
+    }
+
+    // -------------------------------------------------------- session bridge
+
+    /// Start publishing unsaved documents into `dir`.
+    ///
+    /// Moving to another directory stops the old bridge first; an active
+    /// bridge to the same directory keeps its token.
+    pub fn start_session_bridge(&mut self, dir: &Path) {
+        if self.session_dir.as_deref() != Some(dir) {
+            self.stop_session_bridge();
+        }
+        self.session_dir = Some(dir.to_path_buf());
+        if self.session_token.is_empty() {
+            self.session_token = new_session_token();
+        }
+        self.session_snapshot_revision = 0;
+        self.write_session_snapshot();
+    }
+
+    /// Exact headless command a user can paste to read this session.
+    pub fn session_bridge_command(&self) -> Option<String> {
+        let dir = self.session_dir.as_ref()?;
+        if self.session_token.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "rstudio mcp --session \"{}\" --token {}",
+            dir.display(),
+            self.session_token
+        ))
+    }
+
+    /// Stop the bridge and remove its snapshot file.
+    pub fn stop_session_bridge(&mut self) {
+        if let Some(dir) = self.session_dir.take() {
+            let _ = fs::remove_file(dir.join("session.json"));
+        }
+        self.session_token.clear();
+        self.session_snapshot_revision = 0;
+    }
+
+    /// The in-memory capability token; empty when the bridge is off.
+    pub fn session_token(&self) -> &str {
+        &self.session_token
+    }
+
+    /// Write the open documents when the session changed since the last write.
+    ///
+    /// Debounced by a cheap revision (tab count, document versions and text
+    /// lengths), so calling it from every poll is harmless.
+    fn write_session_snapshot(&mut self) {
+        let Some(dir) = self.session_dir.clone() else {
+            return;
+        };
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let revision = self.session_revision();
+        if revision == self.session_snapshot_revision && dir.join("session.json").exists() {
+            return;
+        }
+        let documents: Vec<(String, String)> = self
+            .tabs
+            .iter()
+            .map(|doc| (doc.path.display().to_string(), doc.text.clone()))
+            .collect();
+        let info = crate::sessionbridge::SessionInfo {
+            pid: std::process::id(),
+            token: self.session_token.clone(),
+            project_root: project.display().to_string().replace('\\', "/"),
+            heartbeat_ms: now_ms(),
+        };
+        if crate::sessionbridge::write_snapshot(&dir, &info, &documents).is_ok() {
+            self.session_snapshot_revision = revision;
+        }
+    }
+
+    /// Cheap revision of the open documents.
+    fn session_revision(&self) -> u64 {
+        let mut revision = self.tabs.len() as u64;
+        for doc in &self.tabs {
+            revision = revision
+                .wrapping_mul(31)
+                .wrapping_add(doc.version)
+                .wrapping_add(doc.text.len() as u64);
+        }
+        revision
+    }
+
     /// Short status for the status bar.
     pub fn lsp_status(&self) -> Option<String> {
         if let Some(client) = self.lsp.as_ref() {
@@ -4183,6 +4624,12 @@ impl Studio {
         if extension == "java" {
             return self.format_java_active();
         }
+        // Kotlin without a language server still formats locally: the same
+        // brace-aware formatter, with raw-string interiors left untouched.
+        if (extension == "kt" || extension == "kts") && self.lsp.is_none() {
+            return self.format_kotlin_active();
+        }
+        let mut range_failed = false;
         let edits = {
             let Some(client) = self.lsp.as_ref() else {
                 return Ok(());
@@ -4195,11 +4642,22 @@ impl Studio {
             }
             let (start, end) = (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor));
             if start != end {
-                client.range_formatting(&doc.path, &doc.text, start, end)?
+                match client.range_formatting(&doc.path, &doc.text, start, end) {
+                    Ok(edits) => edits,
+                    // Servers without textDocument/rangeFormatting: fall
+                    // back to the local selection formatter below.
+                    Err(_) => {
+                        range_failed = true;
+                        Vec::new()
+                    }
+                }
             } else {
                 client.formatting(&doc.path)?
             }
         };
+        if range_failed {
+            return self.format_kotlin_active();
+        }
         if edits.is_empty() {
             return Ok(());
         }
@@ -4239,6 +4697,34 @@ impl Studio {
             crate::javafmt::format_java(&old)
         } else {
             crate::javafmt::format_selection(&old, start, end)
+        };
+        if new == old {
+            return Ok(());
+        }
+        let before = doc.caret_state();
+        doc.text = new;
+        let (caret, anchor) = (doc.caret, doc.anchor);
+        doc.set_caret(caret, anchor);
+        let after = doc.caret_state();
+        doc.record_command(&old, before, after);
+        Ok(())
+    }
+
+    /// Reformat the active Kotlin buffer, or only the selected lines.
+    ///
+    /// Used when no Kotlin language server is connected (or when it cannot
+    /// format a range). The selection path keeps everything outside the
+    /// selected lines byte-identical and never edits raw string contents.
+    fn format_kotlin_active(&mut self) -> Result<(), String> {
+        let Some(doc) = self.doc_mut() else {
+            return Ok(());
+        };
+        let old = doc.text.clone();
+        let (start, end) = (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor));
+        let new = if start == end {
+            crate::javafmt::format_kotlin(&old)
+        } else {
+            crate::javafmt::format_kotlin_selection(&old, start, end)
         };
         if new == old {
             return Ok(());
@@ -4615,7 +5101,9 @@ impl Studio {
                 return Ok(());
             };
             if crate::lsp::language_id(&doc.path) != Some("kotlin") {
-                return Ok(());
+                return Err(
+                    "Rename currently supports Kotlin files with a language server.".to_string(),
+                );
             }
             let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
             client.rename(&doc.path, line, character, &new_name)?
@@ -4956,6 +5444,19 @@ impl Studio {
                 self.project_view = layout.project_view;
                 self.show_build = layout.show_build;
             }
+        }
+        // The session snapshot follows the newly opened project. The default
+        // directory lives under .idea, which the tree scan already skips.
+        let session_dir = self
+            .project
+            .clone()
+            .unwrap_or_else(|| dir.to_path_buf())
+            .join(".idea")
+            .join("rstudio-session");
+        if self.session_dir.as_deref() == Some(session_dir.as_path()) {
+            self.write_session_snapshot();
+        } else {
+            self.start_session_bridge(&session_dir);
         }
     }
 
@@ -5393,7 +5894,56 @@ impl Studio {
             .clone()
             .ok_or_else(|| "Open a project first".to_string())?;
         let task = self.task()?;
+        self.save_dirty_for_run()?;
 
+        let module_dir = self.module_dir();
+        let mut extra = Vec::new();
+        if self.gradle_offline {
+            extra.push("--offline".to_string());
+        }
+        if self.force_rebuild {
+            extra.push("--rerun".to_string());
+            self.force_rebuild = false;
+        }
+        let device = self.selected_device.clone();
+        self.start_run(
+            &project,
+            &task,
+            module_dir.as_deref(),
+            device.as_deref(),
+            &extra,
+        )
+    }
+
+    /// Repeat the last run attempt with its recorded task, module, device and
+    /// flags, ignoring the current configuration selection (RS-195).
+    pub fn rerun_last(&mut self) -> Result<(), String> {
+        if self.is_running() {
+            return Err("A run is already in progress".into());
+        }
+        let Some(last) = self.last_run.clone() else {
+            return Err("Nothing to rerun yet; start a run first.".to_string());
+        };
+        let project = self
+            .project
+            .clone()
+            .ok_or_else(|| "Open a project first".to_string())?;
+        if project != last.project {
+            return Err("The last run belonged to another project.".to_string());
+        }
+        self.save_dirty_for_run()?;
+        self.start_run(
+            &project,
+            &last.task,
+            last.module_dir.as_deref(),
+            last.device.as_deref(),
+            &last.extra,
+        )
+    }
+
+    /// Save every dirty buffer before a run starts; a conflict or I/O error
+    /// stops the run instead of building stale sources.
+    fn save_dirty_for_run(&mut self) -> Result<(), String> {
         for index in 0..self.tabs.len() {
             if !self.tabs[index].dirty() {
                 continue;
@@ -5416,24 +5966,28 @@ impl Studio {
                 }
             }
         }
+        Ok(())
+    }
 
-        let module_dir = self.module_dir();
-        let mut extra = Vec::new();
-        if self.gradle_offline {
-            extra.push("--offline".to_string());
-        }
-        if self.force_rebuild {
-            extra.push("--rerun".to_string());
-            self.force_rebuild = false;
-        }
-        match Run::start(
-            &self.cli,
-            &project,
-            &task,
-            module_dir.as_deref(),
-            self.selected_device.as_deref(),
-            &extra,
-        ) {
+    /// Start one run and record exactly what it used, so Rerun can repeat it.
+    fn start_run(
+        &mut self,
+        project: &Path,
+        task: &str,
+        module_dir: Option<&Path>,
+        device: Option<&str>,
+        extra: &[String],
+    ) -> Result<(), String> {
+        // Record the attempt before spawning: Rerun repeats what was tried,
+        // even when the child could not start.
+        self.last_run = Some(LastRun {
+            project: project.to_path_buf(),
+            task: task.to_string(),
+            module_dir: module_dir.map(Path::to_path_buf),
+            device: device.map(str::to_string),
+            extra: extra.to_vec(),
+        });
+        match Run::start(&self.cli, project, task, module_dir, device, extra) {
             Ok(run) => {
                 self.banner = None;
                 self.run = Some(run);
@@ -5505,6 +6059,8 @@ impl Studio {
             run.poll();
         }
         self.poll_find_in_files();
+        // Publish unsaved buffers for the MCP session bridge (cheap when idle).
+        self.write_session_snapshot();
         if let Some(terminal) = self.terminal.as_mut() {
             terminal.poll(200);
         }
@@ -5951,6 +6507,32 @@ impl Studio {
         }
     }
 
+    /// Stop the deployed app on the selected device (RS-194).
+    ///
+    /// This stops the app, not just the local Gradle task: a run started
+    /// outside the IDE, or a process that outlived its launcher, is killed by
+    /// `am force-stop` on the exact selected serial. No device or package is
+    /// refused before adb runs.
+    pub fn stop_app(&mut self) -> Result<(), String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        let package = self
+            .configs
+            .get(self.selected_config)
+            .map(|config| config.application_id.clone())
+            .filter(|package| !package.trim().is_empty())
+            .ok_or_else(|| "Sync the project and pick a run configuration first.".to_string())?;
+        let adb = self.adb_path();
+        let command = crate::stoprun::command(&serial, &package);
+        // Keep the leading `adb`: run_adb_args drops the program name itself.
+        let args: Vec<String> = command.split_whitespace().map(str::to_string).collect();
+        run_adb_args(&adb, &args)?;
+        self.banner = Some(Banner::Info(format!("Stopped {package} on {serial}.")));
+        Ok(())
+    }
+
     pub fn device_label(&self) -> String {
         self.selected_device
             .clone()
@@ -5964,7 +6546,7 @@ impl Studio {
             return;
         }
         self.refresh_devices();
-        let Some(serial) = self.selected_device.clone() else {
+        let Some(_serial) = self.selected_device.clone() else {
             self.logcat_error = Some(match &self.device_error {
                 Some(error) => error.clone(),
                 None => "No devices attached. Connect a device or start an emulator.".to_string(),
@@ -5972,14 +6554,30 @@ impl Studio {
             return;
         };
         match crate::adb::locate(None) {
-            Ok(adb) => match crate::adb::LogcatStream::start(&adb, &serial) {
-                Ok(stream) => {
-                    self.logcat = Some(stream);
-                    self.logcat_serial = Some(serial);
-                    self.logcat_error = None;
-                }
-                Err(message) => self.logcat_error = Some(message),
-            },
+            Ok(adb) => self.start_logcat_with(&adb),
+            Err(message) => self.logcat_error = Some(message),
+        }
+    }
+
+    /// Start logcat through `adb` and refresh the process list it needs.
+    pub fn start_logcat_with(&mut self, adb: &Path) {
+        if self.logcat.is_some() {
+            return;
+        }
+        let Some(serial) = self.selected_device.clone() else {
+            self.logcat_error = Some("No devices attached.".to_string());
+            return;
+        };
+        match crate::adb::LogcatStream::start(adb, &serial) {
+            Ok(stream) => {
+                self.logcat = Some(stream);
+                self.logcat_serial = Some(serial.clone());
+                self.logcat_error = None;
+                // Package filtering needs the device's process table.
+                self.logcat_ps_output = self
+                    .run_adb_command(&format!("adb -s {serial} shell ps -A"))
+                    .unwrap_or_default();
+            }
             Err(message) => self.logcat_error = Some(message),
         }
     }
@@ -5988,6 +6586,53 @@ impl Studio {
         if let Some(mut stream) = self.logcat.take() {
             stream.stop();
         }
+    }
+
+    /// Accept one incoming line for `line_generation`, unless paused or stale.
+    pub fn accept_logcat_line(&mut self, line: &str, line_generation: u64) -> bool {
+        if self.logcat_paused
+            || !crate::logcatclear::should_accept(line_generation, self.logcat_generation)
+        {
+            return false;
+        }
+        self.logcat_log.push(line.to_string());
+        true
+    }
+
+    /// Clear the view and start a new generation.
+    pub fn clear_logcat(&mut self) {
+        self.logcat_generation += 1;
+        self.logcat_log = LogBuffer::new();
+    }
+
+    /// Keep only log lines whose pid belongs to the app package.
+    ///
+    /// Returns how many lines were removed. Needs both the package id (run
+    /// configuration or active variant) and the stored `ps` output.
+    pub fn filter_logcat_to_package(&mut self) -> usize {
+        let package = self
+            .configs
+            .get(self.selected_config)
+            .map(|config| config.application_id.clone())
+            .filter(|package| !package.trim().is_empty())
+            .or_else(|| {
+                self.active_variant()
+                    .map(|variant| variant.application_id.clone())
+                    .filter(|package| !package.is_empty())
+            })
+            .unwrap_or_default();
+        if package.is_empty() || self.logcat_ps_output.is_empty() {
+            return 0;
+        }
+        let lines: Vec<String> = self.logcat_log.iter().cloned().collect();
+        let kept =
+            crate::logcatpackage::filter_to_package(&lines, &package, &self.logcat_ps_output);
+        let removed = lines.len() - kept.len();
+        self.logcat_log = LogBuffer::new();
+        for line in kept {
+            self.logcat_log.push(line);
+        }
+        removed
     }
 
     /// Drain the logcat channel without blocking the frame.
@@ -5999,8 +6644,9 @@ impl Studio {
         let exited = stream.exited();
         let serial = self.logcat_serial.clone().unwrap_or_default();
         let drained = lines.is_empty();
+        let generation = self.logcat_generation;
         for line in lines {
-            self.logcat_log.push(line);
+            self.accept_logcat_line(&line, generation);
         }
         // Keep the stream until its queued tail has been read.
         if exited && drained {
@@ -6055,6 +6701,7 @@ impl Studio {
         if !matches!(self.sync, SyncState::Canceled { .. }) {
             self.sync = SyncState::Never;
         }
+        self.stop_session_bridge();
         self.sync_dependencies.clear();
         self.lsp_analysis = None;
         self.lsp_last_refresh = None;
@@ -7550,6 +8197,9 @@ impl Studio {
         if name.is_empty() {
             return Err("Enter the variable name.".to_string());
         }
+        // Shadowing and duplicated side effects get their own explanation;
+        // the rewrite itself only runs once every safety check has passed.
+        crate::inlinevar::safe_to_inline(&old, &name)?;
         let Some(result) = crate::inlinevar::inline(&old, &name) else {
             return Err(format!("Cannot inline {name} safely."));
         };
@@ -7789,6 +8439,71 @@ impl Studio {
         let path = PathBuf::from(&decl.path);
         let line = decl.line;
         self.open_at_line(&path, line);
+    }
+
+    /// Open the Call Hierarchy (Ctrl+Alt+C) for the function at the caret.
+    ///
+    /// The word under the caret names the function. Calls come from the
+    /// project index with open buffers winning over stale disk contents.
+    pub fn open_call_hierarchy(&mut self) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let text = doc.text.clone();
+        let caret = doc.caret;
+        let Some(name) = Self::word_at_offset(&text, caret) else {
+            self.banner = Some(Banner::Error("No function at caret.".to_string()));
+            return;
+        };
+
+        let mut files = self.project_source_files();
+        for tab in &self.tabs {
+            let path = tab.path.display().to_string();
+            match files.iter_mut().find(|(p, _)| *p == path) {
+                Some(entry) => entry.1 = tab.text.clone(),
+                None => files.push((path, tab.text.clone())),
+            }
+        }
+        let mut sites = Vec::new();
+        for (path, file_text) in &files {
+            sites.extend(crate::callhierarchy::parse_calls(path, file_text));
+        }
+
+        let nodes = if self.call_hierarchy_show_callers {
+            crate::callhierarchy::caller_tree(&sites, &name)
+        } else {
+            crate::callhierarchy::callee_tree(&sites, &name)
+        };
+        if nodes.is_empty() {
+            self.banner = Some(Banner::Info(
+                "No callers or callees found for this function.".to_string(),
+            ));
+            return;
+        }
+        self.call_hierarchy_name = name;
+        self.call_hierarchy_nodes = nodes;
+        self.call_hierarchy_sites = sites;
+        self.call_hierarchy_open = true;
+    }
+
+    /// Switch the Call Hierarchy between callers and callees and rebuild it.
+    pub fn toggle_call_hierarchy_direction(&mut self) {
+        self.call_hierarchy_show_callers = !self.call_hierarchy_show_callers;
+        let name = self.call_hierarchy_name.clone();
+        self.call_hierarchy_nodes = if self.call_hierarchy_show_callers {
+            crate::callhierarchy::caller_tree(&self.call_hierarchy_sites, &name)
+        } else {
+            crate::callhierarchy::callee_tree(&self.call_hierarchy_sites, &name)
+        };
+    }
+
+    /// Jump from a Call Hierarchy row to the call that reached it.
+    pub fn open_call_hierarchy_node(&mut self, index: usize) {
+        let Some(node) = self.call_hierarchy_nodes.get(index).cloned() else {
+            return;
+        };
+        let path = PathBuf::from(&node.path);
+        self.open_at_line(&path, node.line);
     }
 
     // --------------------------------------------------- project intelligence
@@ -9412,7 +10127,13 @@ impl Studio {
         let index = crate::project_index::ProjectIndex::build(&borrowed);
         let hits = index.query(&short);
         let Some(entry) = hits.iter().find(|entry| entry.name == short) else {
-            return false;
+            // The manifest named a component this project has no source for.
+            // Stop here with a readable message instead of falling through to
+            // an unrelated declaration.
+            self.banner = Some(Banner::Error(format!(
+                "{fq} is not in this project; no source file to open."
+            )));
+            return true;
         };
         let target = PathBuf::from(&entry.path);
         let line = entry.line;
@@ -9593,32 +10314,31 @@ impl Studio {
         {
             return Err("Id, orientation and position are required.".to_string());
         }
-        let element = crate::guidelines::xml(&guideline);
         let (old, path) = {
             let Some(doc) = self.doc() else {
                 return Ok(());
             };
             (doc.text.clone(), doc.path.clone())
         };
-        let mut lines: Vec<String> = old.lines().map(str::to_string).collect();
-        // Insert as the last child of the root element: before its closing tag.
-        let Some(close_index) = lines
-            .iter()
-            .rposition(|line| line.trim_start().starts_with("</"))
-        else {
+        // The module inserts as the last child of the root, keeping the
+        // document's own indentation and line ending.
+        let new_text = crate::guidelines::insert_guideline(&old, &guideline);
+        if new_text == old {
             return Err("No root element found.".to_string());
-        };
-        lines.insert(close_index, format!("    {element}"));
-        let mut new_text = lines.join("\n");
-        if old.ends_with('\n') {
-            new_text.push('\n');
         }
         self.replace_active_text(&path, &old, &new_text);
         self.guidelines = crate::guidelines::parse(&new_text);
         Ok(())
     }
 
-    /// Insert a widget from the palette at the caret, with a fresh id.
+    /// Insert a widget from the palette under the selected layout element.
+    ///
+    /// The parent is the current tree/canvas selection, the element under the
+    /// caret when nothing is selected, or the root as a last resort.
+    /// [`crate::layout_editor::insert_widget`] writes the child XML with a
+    /// persisted canvas [`crate::layout_editor::Placement`], so the rectangle
+    /// can be read back with [`crate::layout_editor::load`]. The edit is one
+    /// undo step and the new widget becomes the selection.
     pub fn insert_widget(&mut self, tag: &str) -> Result<(), String> {
         let Some(widget) = crate::widgetpalette::catalog()
             .into_iter()
@@ -9632,47 +10352,73 @@ impl Studio {
             };
             (doc.text.clone(), doc.path.clone())
         };
-        let mut taken = Vec::new();
-        let mut rest = old.as_str();
-        while let Some(position) = rest.find("@+id/") {
-            let after = &rest[position + "@+id/".len()..];
-            let name: String = after
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            if !name.is_empty() {
-                taken.push(name);
-            }
-            rest = after;
+        let caret = self.doc().map(|doc| doc.caret).unwrap_or(0);
+        self.refresh_layout_elements();
+        let parent_start = {
+            let elements = self.layout_editor.elements();
+            let index = self
+                .layout_editor
+                .selected_index()
+                .or_else(|| crate::layout_editor::xml_to_tree(elements, caret))
+                .or(if elements.is_empty() { None } else { Some(0) });
+            let Some(index) = index else {
+                return Err("Open a layout file first.".to_string());
+            };
+            elements[index].start
+        };
+        // Default rectangle on the design canvas, in dp. Containers start
+        // larger because they are meant to hold other views.
+        let (width, height) = match widget.group.as_str() {
+            "Layouts" | "Containers" => (240.0, 240.0),
+            _ => (120.0, 48.0),
+        };
+        let placement = crate::layout_editor::Placement {
+            element: parent_start,
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        let Some((placed, child_start)) =
+            crate::layout_editor::insert_widget(&old, parent_start, &widget.tag, &placement)
+        else {
+            return Err("Could not place the widget in that element.".to_string());
+        };
+        let assigned = crate::xmlattr::assign_id(&placed, child_start, &widget.tag)
+            .ok_or_else(|| "Could not assign an id to the new widget.".to_string())?;
+        self.replace_active_text(&path, &old, &assigned.xml);
+        self.refresh_layout_elements();
+        if let Some(index) = self
+            .layout_editor
+            .elements()
+            .iter()
+            .position(|element| element.start == child_start)
+        {
+            self.select_layout_element(index);
         }
-        let id = crate::widgetpalette::suggest_id(&widget.tag, &taken);
-        let mut snippet = crate::widgetpalette::default_insert(&widget);
-        snippet = snippet.replace(&format!("@+id/{}", widget.tag.to_lowercase()), &format!("@+id/{id}"));
-        let caret_line = old.chars().take(self.doc().map(|doc| doc.caret).unwrap_or(0)).filter(|c| *c == '\n').count();
-        let mut lines: Vec<String> = old.lines().map(str::to_string).collect();
-        let indent: String = lines
-            .get(caret_line)
-            .map(|line| line.chars().take_while(|c| c.is_whitespace()).collect())
-            .unwrap_or_else(|| "    ".to_string());
-        for (offset, snippet_line) in snippet.lines().enumerate() {
-            lines.insert(caret_line + offset, format!("{indent}{snippet_line}"));
-        }
-        let mut new_text = lines.join("\n");
-        if old.ends_with('\n') {
-            new_text.push('\n');
-        }
-        self.replace_active_text(&path, &old, &new_text);
         Ok(())
     }
 
-    /// Collect render failures from the last run log.
+    /// Collect render failures from the last run log and from inflating the
+    /// active layout preview.
     pub fn open_render_failures(&mut self) {
         let text = self
             .run
             .as_ref()
             .map(|run| run.log.text())
             .unwrap_or_default();
-        self.render_failures = crate::renderfailure::dedupe(&crate::renderfailure::parse_log(&text));
+        let mut failures = crate::renderfailure::parse_log(&text);
+        // The preview has its own error stream: inflate the open XML buffer
+        // against the classes the project and the platform actually provide.
+        if let Some(xml) = self
+            .doc()
+            .filter(|doc| doc.extension() == "xml")
+            .map(|doc| doc.text.clone())
+        {
+            let known = self.preview_known_classes(&xml);
+            failures.extend(crate::renderfailure::inflate_simulate(&xml, &known));
+        }
+        self.render_failures = crate::renderfailure::dedupe(&failures);
         if self.render_failures.is_empty() {
             self.banner = Some(Banner::Info(
                 "No layout inflation failures in the last run.".to_string(),
@@ -9680,6 +10426,45 @@ impl Studio {
             return;
         }
         self.render_failures_open = true;
+    }
+
+    /// Class names the layout preview treats as known when inflating `xml`.
+    ///
+    /// A bare widget name (`Button`, `include`, `item`) is trusted because it
+    /// is normally a framework class and there is no `android.jar` inventory
+    /// here. A fully qualified tag outside the project's own packages is
+    /// trusted for the same reason: third-party libraries are not indexed. A
+    /// qualified tag inside an app package is only known when the project
+    /// declares that class, so a typo in an app view is reported.
+    fn preview_known_classes(&self, xml: &str) -> Vec<String> {
+        let files = self.active_variant_files();
+        let borrowed: Vec<(String, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect();
+        let index = crate::project_index::ProjectIndex::build(&borrowed);
+        let mut packages: Vec<String> = files
+            .iter()
+            .filter_map(|(_, text)| crate::resources::package_of(text))
+            .collect();
+        packages.sort();
+        packages.dedup();
+
+        let mut known = Vec::new();
+        for element in crate::xmlattr::elements(xml) {
+            let tag = element.tag;
+            let Some((package, simple)) = tag.rsplit_once('.') else {
+                known.push(tag);
+                continue;
+            };
+            let ours = packages
+                .iter()
+                .any(|own| package == own || package.starts_with(&format!("{own}.")));
+            if !ours || index.query(simple).iter().any(|entry| entry.name == simple) {
+                known.push(tag);
+            }
+        }
+        known
     }
 
     /// Jump to the class or resource of one failure.
@@ -9903,6 +10688,51 @@ impl Studio {
                 (path, text)
             })
             .collect()
+    }
+
+    /// Update the preview compile state from build/test output.
+    ///
+    /// Only error diagnostics for the active file count; another file's error
+    /// leaves the active preview alone. An empty error list means a successful
+    /// rebuild: the stale marker clears and, when the preview is open, the
+    /// targets are re-expanded from the current sources.
+    pub fn note_build_output(&mut self, output: &str) {
+        let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
+            return;
+        };
+        let errors: Vec<String> = crate::buildoutput::diagnostics(output)
+            .into_iter()
+            .filter(|diagnostic| diagnostic.severity.eq_ignore_ascii_case("error"))
+            .filter(|diagnostic| diagnostic_for_path(&diagnostic.path, &path))
+            .map(|diagnostic| {
+                format!(
+                    "{}:{}: {}",
+                    diagnostic.path, diagnostic.line, diagnostic.message
+                )
+            })
+            .collect();
+        self.note_compile_errors(&errors);
+    }
+
+    /// Apply one error list to the preview state.
+    ///
+    /// Errors keep the last good targets visible but mark them stale; an
+    /// empty list is a repair and refreshes them.
+    pub fn note_compile_errors(&mut self, errors: &[String]) {
+        if errors.is_empty() {
+            self.compile_state = crate::refreshaftererror::after_repair(&self.compile_state);
+            if self.compose_preview_open {
+                self.open_compose_preview();
+            }
+        } else {
+            self.compile_state.errors = errors.to_vec();
+            self.compile_state = crate::refreshaftererror::after_error(&self.compile_state);
+        }
+    }
+
+    /// Stale/refreshed preview line for the dialog header.
+    pub fn preview_compile_summary(&self) -> String {
+        crate::refreshaftererror::summary(&self.compile_state)
     }
 
     /// The live text of a file: an opened buffer wins over the disk copy.
@@ -10285,12 +11115,66 @@ impl Studio {
         self.preview_run_open = true;
     }
 
-    /// Check the active layout for accessibility and layout issues.
+    /// Check the active document for accessibility and layout issues.
+    ///
+    /// Layout XML goes through the element rules; Kotlin source is parsed into
+    /// a Compose semantics tree and checked the way a rendered preview would
+    /// be, which is the closest the static checker gets without a renderer.
     pub fn run_ui_check(&mut self) {
-        let issues = self
-            .doc()
-            .map(|doc| crate::uicheck::check(&doc.text))
-            .unwrap_or_default();
+        let text = self.doc().map(|doc| doc.text.clone()).unwrap_or_default();
+        let kotlin = self.doc().map(|doc| doc.extension() == "kt").unwrap_or(false);
+        let issues = if kotlin {
+            // Check the selected target the way the preview would render it:
+            // its surface, its font scale and the resources it resolved. A
+            // target from another file is ignored.
+            let active = self.doc().map(|doc| doc.path.display().to_string());
+            let target = self
+                .compose_selected
+                .and_then(|index| self.compose_targets.get(index))
+                .filter(|target| Some(&target.path) == active.as_ref())
+                .cloned();
+            let has_target = target.is_some();
+            let params = target
+                .as_ref()
+                .map(|target| target.annotation.params.clone())
+                .unwrap_or_default();
+            let request = if has_target {
+                self.compose_render_request.clone()
+            } else {
+                None
+            };
+            let resources: Vec<(String, String)> = request
+                .as_ref()
+                .map(|request| {
+                    request
+                        .resources
+                        .iter()
+                        .filter(|resource| resource.kind == "string")
+                        .filter_map(|resource| {
+                            resource
+                                .value
+                                .clone()
+                                .map(|value| (resource.name.clone(), value))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (width_dp, height_dp) = request
+                .as_ref()
+                .map(|request| (request.width, request.height))
+                .unwrap_or((360, 640));
+            crate::uicheck::check_preview(
+                &text,
+                &resources,
+                &crate::uicheck::PreviewConfig {
+                    width_dp,
+                    height_dp,
+                    font_scale: crate::fontscale::of(&params),
+                },
+            )
+        } else {
+            crate::uicheck::check(&text)
+        };
         self.ui_check_summary = crate::uicheck::summary(&issues);
         self.ui_check_issues = issues;
         self.ui_check_open = true;
@@ -10508,6 +11392,52 @@ impl Studio {
             return;
         }
         self.location_route_points = points;
+        self.location_replay = None;
+    }
+
+    /// Start pacing the loaded route on the selected emulator.
+    ///
+    /// Fixes are scheduled by great-circle distance at `speed_mps` and never
+    /// sent closer than 250 ms apart; the guest must report within 50 m of a
+    /// fix before the next one is sent.
+    pub fn start_location_replay(&mut self, speed_mps: f64) -> Result<(), String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select an emulator first.".to_string())?;
+        if self.location_route_points.is_empty() {
+            return Err("Load a route first.".to_string());
+        }
+        self.location_replay = Some(crate::locationroute::Replay::new(
+            &serial,
+            &self.location_route_points,
+            speed_mps,
+            250,
+            50.0,
+        ));
+        Ok(())
+    }
+
+    /// Advance the route replay one frame: send a due fix or check the pending
+    /// one against the emulator's location.
+    ///
+    /// The `adb emu geo fix` command and the `dumpsys location` read both run
+    /// hidden through [`Self::run_adb_command`]. The returned
+    /// [`crate::locationroute::Step`] is what the dialog shows.
+    pub fn step_location_replay(&mut self, elapsed_ms: u64) -> crate::locationroute::Step {
+        let Some(mut replay) = self.location_replay.take() else {
+            return crate::locationroute::Step::Failed {
+                command: None,
+                message: "No route replay is running.".to_string(),
+            };
+        };
+        let serial = self.selected_device.clone().unwrap_or_default();
+        let observe_command = format!("adb -s {serial} shell dumpsys location");
+        let mut run = |command: &str| self.run_adb_command(command);
+        let mut observe = || self.run_adb_command(&observe_command);
+        let step = crate::locationroute::step(&mut replay, elapsed_ms, &mut run, &mut observe);
+        self.location_replay = Some(replay);
+        step
     }
 
     /// Cycle the selected foldable posture, keeping it only if the guest agrees.
@@ -11476,41 +12406,45 @@ impl Studio {
 
     // ---------------------------------------------------------------- todos
 
-    /// Rescan the project for TODO-style comments, capped so a huge tree
-    /// cannot stall a frame.
+    /// Rescan the project for TODO-style comments.
+    ///
+    /// The walk is the project's own file list, not the display tree (which
+    /// stops at [`MAX_TREE_ENTRIES`]), so markers in later files are not
+    /// silently missing; the result is still capped so a huge tree cannot
+    /// stall a frame.
     pub fn scan_todos(&mut self) {
         self.todos.clear();
         let Some(project) = self.project.clone() else {
             return;
         };
-        let tree = scan_tree(&project);
         let ignores = fs::read_to_string(project.join(".gitignore"))
             .map(|text| crate::ignore::parse(&text))
             .unwrap_or_else(|_| crate::ignore::parse(""));
-        for node in tree.iter().filter(|node| !node.is_dir).take(200_000) {
-            let relative = node
-                .path
+        let mut visited = 0usize;
+        walk_android_files(&project, &mut |path| {
+            if self.todos.len() >= 500 || visited >= 200_000 {
+                return;
+            }
+            visited += 1;
+            let relative = path
                 .strip_prefix(&project)
-                .unwrap_or(&node.path)
+                .unwrap_or(path)
                 .to_string_lossy()
                 .replace('\\', "/");
             if crate::ignore::is_ignored(&ignores, &relative, false) {
-                continue;
+                return;
             }
-            if self.todos.len() >= 500 {
-                break;
-            }
-            let Ok(metadata) = fs::metadata(&node.path) else {
-                continue;
+            let Ok(metadata) = fs::metadata(path) else {
+                return;
             };
             if metadata.len() > 4 * 1024 * 1024 {
-                continue;
+                return;
             }
-            let Ok(text) = fs::read_to_string(&node.path) else {
-                continue;
+            let Ok(text) = fs::read_to_string(path) else {
+                return;
             };
-            self.todos.extend(todo_items_in(&node.path, &text));
-        }
+            self.todos.extend(todo_items_in(path, &text));
+        });
     }
 
     // -------------------------------------------------------- local history
@@ -13151,7 +14085,7 @@ impl Studio {
     }
 
     /// Run one `adb ...` command hidden and return its combined output.
-    fn run_adb_command(&mut self, command: &str) -> Result<String, String> {
+    fn run_adb_command(&self, command: &str) -> Result<String, String> {
         let adb = self
             .sdk_location
             .as_ref()
@@ -13549,6 +14483,133 @@ impl Studio {
         self.run_gradle_task_args(name, &[])
     }
 
+    /// Run one test class or method of the active module and variant (RS-221).
+    ///
+    /// The Gradle task is derived from the synced variant, never guessed from
+    /// the selected app, and the `--tests` pattern travels as one argument so
+    /// the wrapper sees the exact test identity.
+    pub fn run_test(&mut self, class: &str, method: Option<&str>) -> Result<(), String> {
+        let class = class.trim();
+        if class.is_empty() {
+            return Err("Choose a test class.".to_string());
+        }
+        let module = self
+            .configs
+            .get(self.selected_config)
+            .map(|config| config.module.clone())
+            .unwrap_or_default();
+        let Some(variant) = self.active_variant().map(|variant| variant.name.clone()) else {
+            return Err("Sync the project first.".to_string());
+        };
+        let task = crate::testrunner::unit_test_task(&module, &variant);
+        let filter = crate::testrunner::TestFilter {
+            class: class.to_string(),
+            method: method.map(str::to_string),
+        };
+        let args = crate::testrunner::test_filter_args(&filter);
+        let extra: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run_gradle_task_args(&task, &extra)
+    }
+
+    /// Run one local JVM test source file with a `--tests` filter.
+    ///
+    /// The module and variant come from the project layout and the synced
+    /// model; the class comes from the file's package declaration (or its
+    /// source folders). Execution goes through the existing hidden Gradle task
+    /// runner, so nothing is installed or launched on a device.
+    pub fn run_test_file(&mut self, path: &str) -> Result<(), String> {
+        let (task, args) = self.test_file_invocation(path)?;
+        let extra: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run_gradle_task_args(&task, &extra)
+    }
+
+    /// Task and `--tests` arguments for one test source file.
+    pub fn test_file_invocation(&self, path: &str) -> Result<(String, Vec<String>), String> {
+        let normalized = path.replace('\\', "/");
+        let file_name = normalized.rsplit('/').next().unwrap_or("");
+        let stem = file_name
+            .rsplit_once('.')
+            .map(|(stem, _)| stem)
+            .unwrap_or(file_name);
+        let is_test = stem.ends_with("Test")
+            || stem.ends_with("Tests")
+            || normalized.contains("/src/test/")
+            || normalized.contains("/src/androidTest/");
+        if !is_test {
+            return Err(format!("{path} is not a test source file."));
+        }
+        if normalized.contains("/src/androidTest/") {
+            return Err(
+                "Instrumented tests need a device; this runner runs local JVM tests.".to_string(),
+            );
+        }
+        let Some(variant) = self.active_variant().map(|variant| variant.name.clone()) else {
+            return Err("Sync the project first.".to_string());
+        };
+        let module = self.module_for_path(&normalized);
+        let class = self.test_class_name(&normalized, stem);
+        let task = crate::testrunner::unit_test_task(&module, &variant);
+        let args = crate::testrunner::test_filter_args(&crate::testrunner::TestFilter {
+            class,
+            method: None,
+        });
+        Ok((task, args))
+    }
+
+    /// Gradle module path for a project file (`app/src/...` -> `:app`).
+    fn module_for_path(&self, normalized: &str) -> String {
+        let relative = self
+            .project
+            .as_ref()
+            .and_then(|project| {
+                let root = project
+                    .display()
+                    .to_string()
+                    .replace('\\', "/")
+                    .trim_end_matches('/')
+                    .to_string();
+                normalized
+                    .strip_prefix(&root)
+                    .map(|rest| rest.trim_start_matches('/').to_string())
+            })
+            .unwrap_or_else(|| normalized.to_string());
+        relative
+            .split('/')
+            .next()
+            .filter(|first| !first.is_empty() && *first != "src")
+            .map(|first| format!(":{first}"))
+            .unwrap_or_default()
+    }
+
+    /// Fully qualified class from the package line or the source folders.
+    fn test_class_name(&self, normalized: &str, stem: &str) -> String {
+        let text = self
+            .tabs
+            .iter()
+            .find(|doc| doc.path.display().to_string().replace('\\', "/") == normalized)
+            .map(|doc| doc.text.clone())
+            .or_else(|| fs::read_to_string(normalized).ok())
+            .unwrap_or_default();
+        if let Some(package) = text.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("package ")
+                .map(|rest| rest.trim_end_matches(';').trim())
+        }) {
+            return format!("{package}.{stem}");
+        }
+        if let Some(index) = normalized
+            .find("/java/")
+            .or_else(|| normalized.find("/kotlin/"))
+        {
+            let after = &normalized[index + 6..];
+            let mut parts: Vec<&str> = after.split('/').collect();
+            parts.pop();
+            parts.push(stem);
+            return parts.join(".");
+        }
+        stem.to_string()
+    }
+
     /// Run any Gradle task with extra flags through the wrapper. This is the
     /// generic execution path: it never installs or launches anything.
     pub fn run_gradle_task_args(&mut self, name: &str, extra: &[&str]) -> Result<(), String> {
@@ -13940,7 +15001,9 @@ impl Studio {
                         })
                         .collect();
                     self.devices_loaded = true;
-                    self.device_error = None;
+                    // A device stuck on the authorization prompt is named by
+                    // serial instead of only showing an "Unauthorized" label.
+                    self.device_error = crate::devices::approval_hint(&self.device_infos);
                 }
                 Err(message) => self.device_error = Some(message),
             },
@@ -13953,8 +15016,14 @@ impl Studio {
 
     /// Re-read SDK, devices and AVDs for the Device Manager.
     pub fn refresh_device_manager(&mut self) {
+        self.refresh_device_manager_from(None);
+    }
+
+    /// Re-read the Device Manager using an explicit SDK root, or the
+    /// environment when `explicit` is `None`.
+    fn refresh_device_manager_from(&mut self, explicit: Option<&Path>) {
         self.device_manager_error = None;
-        match crate::sdk::discover(None) {
+        match crate::sdk::discover(explicit) {
             Ok(location) => {
                 self.sdk_location = Some(location);
                 self.sdk_error = None;
@@ -14299,10 +15368,28 @@ impl Studio {
             .get(self.avd_wizard_profile)
             .cloned()
             .ok_or_else(|| "Choose a hardware profile.".to_string())?;
-        // API/ABI filter the scanned images and pick the matching one.
+        // Honour the image picked in the list while it still matches the
+        // API/ABI filters; otherwise the filters pick the first match.
+        let selected = self
+            .avd_wizard_images
+            .get(self.avd_wizard_image)
+            .filter(|image| {
+                crate::avd::filter_images(
+                    std::slice::from_ref(*image),
+                    &self.avd_wizard_api,
+                    &self.avd_wizard_abi,
+                )
+                .len()
+                    == 1
+            })
+            .cloned();
+        let images = match selected {
+            Some(image) => vec![image],
+            None => self.avd_wizard_images.clone(),
+        };
         let new = crate::avd::create_config(
             &name,
-            &self.avd_wizard_images,
+            &images,
             &self.avd_wizard_api,
             &self.avd_wizard_abi,
             self.avd_wizard_ram,
@@ -14571,6 +15658,70 @@ impl Studio {
             .unwrap_or_else(|| PathBuf::from("adb"))
     }
 
+    /// Pids of child processes this Studio owns.
+    fn helper_pids(&self) -> Vec<u32> {
+        let mut pids = Vec::new();
+        if let Some(run) = &self.run {
+            if run.is_running() && run.pid != 0 {
+                pids.push(run.pid);
+            }
+        }
+        if let Some(pid) = self.gradle_run_pid {
+            pids.push(pid);
+        }
+        for (_, child) in &self.emulator_processes {
+            pids.push(child.id());
+        }
+        for (_, child) in &self.mirror_processes {
+            pids.push(child.id());
+        }
+        pids.sort_unstable();
+        pids.dedup();
+        pids
+    }
+
+    /// Memory of this process and the helpers it owns.
+    pub fn resource_usage(&self) -> ResourceUsage {
+        let (ide_private_bytes, ide_working_set_bytes) =
+            process_memory(std::process::id()).unwrap_or((0, 0));
+        let pids = self.helper_pids();
+        let helper_working_set_bytes = pids
+            .iter()
+            .filter_map(|pid| process_memory(*pid))
+            .map(|(_, working)| working)
+            .sum();
+        ResourceUsage {
+            ide_private_bytes,
+            ide_working_set_bytes,
+            helper_processes: pids.len(),
+            helper_working_set_bytes,
+        }
+    }
+
+    /// Background work currently running, for the Monitor.
+    pub fn active_workers(&self) -> usize {
+        let mut workers = 0;
+        if self.sync.is_running() {
+            workers += 1;
+        }
+        if self.find_in_files.searching {
+            workers += 1;
+        }
+        if self.run.as_ref().map(|run| run.is_running()).unwrap_or(false) {
+            workers += 1;
+        }
+        if self.gradle_run_rx.is_some() {
+            workers += 1;
+        }
+        if self.lsp.is_some() {
+            workers += 1;
+        }
+        if self.boot_wait_rx.is_some() {
+            workers += 1;
+        }
+        workers
+    }
+
     /// Install the built APK on the selected devices and record each outcome.
     ///
     /// Runs the before-launch gate first when tasks are selected. One device
@@ -14811,6 +15962,13 @@ impl Studio {
             Ok(xml) => {
                 self.coverage_report = Some(crate::coverage::parse_jacoco(&xml));
                 self.coverage_xml = Some(xml);
+                // Bind the report to the revisions it was loaded at: an edit
+                // afterwards may move lines and must not keep old colors.
+                self.coverage_versions = self
+                    .tabs
+                    .iter()
+                    .map(|doc| (doc.path.clone(), doc.version))
+                    .collect();
                 self.coverage_title = path
                     .file_name()
                     .map(|name| name.to_string_lossy().to_string())
@@ -14834,6 +15992,24 @@ impl Studio {
         let Some(xml) = self.coverage_xml.as_deref() else {
             return Vec::new();
         };
+        // A buffer that changed since the report was loaded may have moved
+        // lines; painting its gutter would attribute coverage to the wrong
+        // source line, so nothing is shown until a fresh report is loaded.
+        let bound_path = Path::new(path);
+        if let Some((_, bound)) = self
+            .coverage_versions
+            .iter()
+            .find(|(bound, _)| bound == bound_path)
+        {
+            let current = self
+                .tabs
+                .iter()
+                .find(|doc| doc.path == bound_path)
+                .map(|doc| doc.version);
+            if current != Some(*bound) {
+                return Vec::new();
+            }
+        }
         let files = crate::coverage::parse_lines(xml);
         crate::coverage::for_source(&files, path)
             .map(|file| file.lines.clone())
@@ -15076,8 +16252,17 @@ impl Studio {
     // ------------------------------------------------------- layout editor
 
     /// Select one element from the layout tree/preview and load its attributes.
+    ///
+    /// The code editor follows the shared selection: its caret focuses the
+    /// element's `[start, end)` XML range, so the tree, the canvas and the
+    /// source all point at the same element.
     pub fn select_layout_element(&mut self, index: usize) {
         self.layout_editor.select(index);
+        if let Some((start, end)) = self.layout_editor.selected_xml_range() {
+            if let Some(doc) = self.doc_mut() {
+                doc.set_caret(end, start);
+            }
+        }
         self.sync_layout_attributes();
     }
 
@@ -15280,6 +16465,33 @@ impl Studio {
         }
     }
 
+    /// Move the selected layout element by `(dx, dy)` dp and persist it.
+    ///
+    /// The rectangle is read back from the element's attributes
+    /// ([`crate::layout_editor::load`]), dragged and written again, so a canvas
+    /// drag survives closing and reopening the layout. Returns an error when
+    /// nothing is selected or the element has no stored rectangle yet.
+    pub fn move_layout_element(&mut self, dx: f32, dy: f32) -> Result<(), String> {
+        self.refresh_layout_elements();
+        let Some(element) = self.layout_editor.selected().cloned() else {
+            return Err("Select an element first.".to_string());
+        };
+        let Some(doc) = self.doc() else {
+            return Err("Open a layout first.".to_string());
+        };
+        let old = doc.text.clone();
+        let path = doc.path.clone();
+        let Some((new, _)) =
+            crate::layout_editor::move_and_persist(&old, element.start, dx, dy)
+        else {
+            return Err("That element has no canvas position yet.".to_string());
+        };
+        self.replace_active_text(&path, &old, &new);
+        self.refresh_layout_elements();
+        self.sync_layout_attributes();
+        Ok(())
+    }
+
     // ------------------------------------------------------------ debugger
 
     /// Toggle a breakpoint on the active file's line (gutter click).
@@ -15300,126 +16512,23 @@ impl Studio {
             .collect()
     }
 
-    /// Attach to the running app's JVM over JDWP and report the VM identity.
-    /// This is the working attach slice: the session stack (client, values,
-    /// model) is in place; breakpoint delivery and stepping are the next
-    /// increment.
-    pub fn start_debug(&mut self) -> Result<String, String> {
-        let serial = self
-            .selected_device
-            .clone()
-            .ok_or_else(|| "Select a device first.".to_string())?;
-        let config = self
-            .configs
-            .get(self.selected_config)
-            .cloned()
-            .ok_or_else(|| "Sync the project and pick a run configuration first.".to_string())?;
-        let adb = crate::adb::locate(None)?;
-        let pid = crate::adb::pid_of(&adb, &serial, &config.application_id)?.ok_or_else(|| {
-            format!(
-                "{} is not running on {serial}. Launch it first.",
-                config.application_id
-            )
-        })?;
-        let port = 27183u16;
-        crate::adb::forward(&adb, &serial, port, &format!("jdwp:{pid}"))?;
-        let result = (|| -> Result<String, String> {
-            let transport =
-                crate::jdwp_transport::TcpTransport::connect(&format!("127.0.0.1:{port}"))?;
-            let mut client = crate::debugger_client::DebuggerClient::new(transport);
-            client.handshake()?;
-            let version = client.execute(1, 1, &[])?;
-            let mut reader = crate::jdwp::Reader::new(&version);
-            let description = reader.string()?;
-            let _major = reader.u4()?;
-            let _minor = reader.u4()?;
-            let vm_version = reader.string()?;
-            let vm_name = reader.string()?;
-            Ok(format!(
-                "{vm_name} {vm_version} ({description}) - attached to pid {pid}"
-            ))
-        })();
-        let _ = crate::adb::forward_remove(&adb, &serial, port);
-        result
-    }
-
-    /// Source line of a JDWP location through the client's method line table.
-    pub fn debug_source_line<T: crate::debugger_client::Transport>(
-        &mut self,
-        client: &mut crate::debugger_client::DebuggerClient<T>,
-        location: &crate::debugger_client::Location,
-    ) -> Result<Option<u32>, String> {
-        client.source_line(location, 8)
-    }
-
-    /// Project source path for a runtime class and its reported source file.
-    pub fn debug_source_path(&self, signature: &str, source_file: &str) -> Option<String> {
-        crate::debugger_client::source_path(signature, source_file)
-    }
-
-    /// Bind pending breakpoints to a class the VM just prepared.
+    /// Evaluate an expression locally against the selected suspended frame.
     ///
-    /// Classes that no pending breakpoint asks for are ignored, so a
-    /// ClassPrepare for an unrelated class costs nothing. Each produced
-    /// request gets a request id recorded on its breakpoint.
-    pub fn bind_debug_class(
-        &mut self,
-        class: &crate::debugger::LoadedClass,
-    ) -> Vec<crate::debugger::BoundBreakpoint> {
-        if !self.debug.wants_class(&class.signature) {
-            return Vec::new();
-        }
-        let bound = self.debug.bind_class(class, 8);
-        for (index, item) in bound.iter().enumerate() {
-            self.debug
-                .record_breakpoint_request(&item.path, item.line, index as u32 + 1);
-        }
-        bound
+    /// The frame's locals are static text, so literals, arithmetic, string
+    /// concatenation and name lookup are answered here. Calls and field
+    /// access still need the JDWP Evaluate request.
+    pub fn debug_evaluate_local(&mut self, expression: &str) -> Result<String, String> {
+        let variables: Vec<(String, String)> = self
+            .debug
+            .variables
+            .iter()
+            .map(|variable| (variable.name.clone(), variable.value.clone()))
+            .collect();
+        let text = crate::evaluateexpr::evaluate_in_frame(expression, &variables)?;
+        self.debug.evaluation = Some(format!("{text} (local)"));
+        Ok(text)
     }
 
-    /// Step the paused thread; the thread stays owned by the session.
-    pub fn debug_step(
-        &mut self,
-        kind: crate::debugger::StepKind,
-    ) -> Option<crate::debugger::JdwpCommand> {
-        self.debug.begin_step(kind, 8)
-    }
-
-    /// Resume the paused thread.
-    pub fn debug_resume(&mut self) -> Option<crate::debugger::JdwpCommand> {
-        self.debug.resume(8)
-    }
-
-    /// Suspend the selected thread so it can be resumed or stepped.
-    pub fn debug_pause(&mut self) -> Option<crate::debugger::JdwpCommand> {
-        let thread = self.debug.threads.get(self.debug.selected_thread)?.id;
-        Some(crate::debugger::suspend_thread(thread, 8))
-    }
-
-    /// Store the VM's thread list from an AllThreads reply.
-    pub fn load_debug_threads(&mut self, payload: &[u8]) -> usize {
-        self.debug.apply_threads(payload, 8)
-    }
-
-    /// Select a thread; the frames of the old one are cleared.
-    pub fn select_debug_thread(&mut self, index: usize) -> bool {
-        self.debug.select_thread(index)
-    }
-
-    /// Frames request for the selected thread.
-    pub fn debug_thread_frames_request(&self) -> Option<crate::debugger::JdwpCommand> {
-        self.debug.request_selected_thread_frames(8)
-    }
-
-    /// Store a ThreadReference.Frames reply.
-    pub fn load_debug_frames(&mut self, payload: &[u8]) -> usize {
-        self.debug.load_frames(payload, 8)
-    }
-
-    /// Select a stack frame; its variables are cleared.
-    pub fn select_debug_frame(&mut self, index: usize) -> bool {
-        self.debug.select_frame(index)
-    }
 }
 
 /// AVD names installed in the SDK, from `emulator -list-avds`.
@@ -15663,13 +16772,15 @@ fn comment_start(line: &str) -> Option<usize> {
     None
 }
 
+/// TODO-style markers that appear inside a comment, listed by the TODO view.
+pub const TODO_MARKERS: &[&str] = &["TODO", "FIXME", "HACK", "XXX"];
+
 /// TODO-style markers that appear inside a comment, with their line numbers.
 pub fn todo_items_in(path: &Path, text: &str) -> Vec<TodoItem> {
-    const MARKERS: &[&str] = &["TODO", "FIXME", "HACK", "XXX"];
     let mut items = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let upper = line.to_ascii_uppercase();
-        let Some((byte_position, marker)) = MARKERS
+        let Some((byte_position, marker)) = TODO_MARKERS
             .iter()
             .filter_map(|marker| upper.find(marker).map(|position| (position, *marker)))
             .min_by_key(|(position, _)| *position)
@@ -16185,6 +17296,66 @@ mod tests {
         assert!(studio.run.is_none());
     }
 
+    /// One default run configuration for `root`, for run-path tests.
+    fn app_config(root: &Path) -> RunConfig {
+        RunConfig {
+            label: "app · debug".into(),
+            task: ":app:assembleDebug".into(),
+            module: ":app".into(),
+            variant: "debug".into(),
+            module_dir: root.join("app"),
+            application_id: "example.app".into(),
+        }
+    }
+
+    #[test]
+    fn rerun_repeats_the_recorded_task_and_module() {
+        let root = scratch("rerun-record");
+        let app_dir = root.join("app");
+        let mut studio = studio_for(&root);
+        studio.configs = vec![app_config(&root)];
+
+        // The CLI does not exist, so the spawn fails, but the attempt is
+        // recorded for Rerun.
+        assert!(studio.run_active().is_err());
+        let recorded = studio.last_run.clone().expect("the attempt is recorded");
+        assert_eq!(recorded.task, ":app:assembleDebug");
+        assert_eq!(recorded.module_dir.as_deref(), Some(app_dir.as_path()));
+
+        // Changing the selection must not change what Rerun repeats.
+        studio.configs[0].task = ":app:assembleRelease".into();
+        studio.configs[0].module_dir = root.join("other");
+        assert!(studio.rerun_last().is_err());
+        let repeated = studio.last_run.as_ref().unwrap();
+        assert_eq!(repeated.task, ":app:assembleDebug");
+        assert_eq!(repeated.module_dir.as_deref(), Some(app_dir.as_path()));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rerun_without_a_record_is_refused() {
+        let root = scratch("rerun-none");
+        let mut studio = studio_for(&root);
+        let error = studio.rerun_last().unwrap_err();
+        assert!(error.contains("Nothing to rerun"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rerun_refuses_a_record_from_another_project() {
+        let root = scratch("rerun-project");
+        let other = scratch("rerun-other");
+        let mut studio = studio_for(&root);
+        studio.configs = vec![app_config(&root)];
+        assert!(studio.run_active().is_err());
+        studio.project = Some(other.clone());
+        let error = studio.rerun_last().unwrap_err();
+        assert!(error.contains("another project"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
+    }
+
     #[test]
     fn failed_save_blocks_the_run() {
         let root = scratch("save-fail");
@@ -16513,6 +17684,29 @@ mod tests {
     }
 
     #[test]
+    fn format_kotlin_selection_without_lsp_uses_local_formatter() {
+        let root = scratch("kotlin-format");
+        let file = root.join("A.kt");
+        let text = "fun f() {\nval x = 1\n}\nfun g() {  }\n";
+        fs::write(&file, text).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let start = text.find("val x").unwrap();
+        let end = text.find("fun g").unwrap();
+        // Offsets are chars; this ASCII text makes bytes == chars.
+        studio.doc_mut().unwrap().set_caret(end, start);
+
+        studio.lsp_format_active().unwrap();
+
+        let out = studio.doc().unwrap().text.clone();
+        assert!(out.starts_with("fun f() {\n"), "{out}");
+        assert!(out.ends_with("fun g() {  }\n"), "{out}");
+        assert!(out.contains("    val x = 1\n"), "{out}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn type_hierarchy_lists_supertypes_and_subtypes() {
         let root = scratch("type-hierarchy");
         let file = root.join("Shape.kt");
@@ -16541,6 +17735,51 @@ mod tests {
             .position(|node| node.name == "Shape")
             .unwrap();
         studio.open_type_hierarchy_node(index);
+        assert_eq!(studio.doc().unwrap().path, file);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn call_hierarchy_lists_callers_and_callees() {
+        let root = scratch("call-hierarchy");
+        let file = root.join("Flow.kt");
+        fs::write(
+            &file,
+            "fun start() {\n    middle()\n}\n\nfun middle() {\n    end()\n}\n\nfun end() {\n}\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let offset = studio.doc().unwrap().text.find("middle").unwrap();
+        studio.doc_mut().unwrap().set_caret(offset + 2, offset + 2);
+
+        studio.open_call_hierarchy();
+
+        assert!(studio.call_hierarchy_open);
+        assert_eq!(studio.call_hierarchy_name, "middle");
+        assert!(studio.call_hierarchy_show_callers);
+        let names: Vec<&str> = studio
+            .call_hierarchy_nodes
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect();
+        assert!(names.contains(&"start"), "{names:?}");
+
+        studio.toggle_call_hierarchy_direction();
+        let names: Vec<&str> = studio
+            .call_hierarchy_nodes
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect();
+        assert!(names.contains(&"end"), "{names:?}");
+
+        let index = studio
+            .call_hierarchy_nodes
+            .iter()
+            .position(|node| node.name == "end")
+            .unwrap();
+        studio.open_call_hierarchy_node(index);
         assert_eq!(studio.doc().unwrap().path, file);
 
         let _ = fs::remove_dir_all(&root);
@@ -16845,6 +18084,36 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn todo_markers_are_listed_and_all_recognised() {
+        assert_eq!(TODO_MARKERS, &["TODO", "FIXME", "HACK", "XXX"]);
+        let text: String = TODO_MARKERS
+            .iter()
+            .map(|marker| format!("// {marker}: thing\n"))
+            .collect();
+        let items = todo_items_in(Path::new("a.kt"), &text);
+        let markers: Vec<&str> = items.iter().map(|item| item.marker.as_str()).collect();
+        assert_eq!(markers, TODO_MARKERS);
+    }
+
+    #[test]
+    fn todo_scan_does_not_depend_on_the_display_tree() {
+        let root = scratch("todo-walk");
+        fs::write(root.join("a.kt"), "// TODO: first\n").unwrap();
+        fs::write(root.join("b.kt"), "// FIXME: later\n").unwrap();
+        let mut studio = studio_for(&root);
+        // The display tree can be truncated; the scan reads the project itself.
+        studio.tree.clear();
+        studio.scan_todos();
+        let markers: Vec<&str> = studio
+            .todos
+            .iter()
+            .map(|item| item.marker.as_str())
+            .collect();
+        assert_eq!(markers, vec!["TODO", "FIXME"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn local_history_restores_a_previous_revision_before_any_commit() {
         let root = scratch("local-history");
         let file = root.join("Notes.kt");
@@ -17097,6 +18366,61 @@ val url = \"https://example.com/XXX\"
             studio.doc().unwrap().text,
             "val a = 1\nval b = 2\nval c = 3\n"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-69: Inline Variable explains a shadowed name and a duplicated
+    /// side-effecting initializer instead of rewriting either, and the
+    /// buffer stays untouched.
+    #[test]
+    fn inline_var_refuses_shadowing_and_duplicated_side_effects() {
+        let root = scratch("inline-var-refuse");
+        let shadowed =
+            "fun demo() {\n    val x = 1\n    println(x)\n    val x = 2\n    println(x)\n}\n";
+        let shadowed_file = root.join("Shadow.kt");
+        fs::write(&shadowed_file, shadowed).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&shadowed_file);
+        studio.inline_var_name = "x".to_string();
+        let error = studio.apply_inline_var().unwrap_err();
+        assert!(error.contains("shadowed"), "unexpected error: {error}");
+        assert_eq!(studio.doc().unwrap().text, shadowed);
+
+        let effectful = "fun demo() {\n    val x = next()\n    println(x)\n    println(x)\n}\n";
+        let effectful_file = root.join("Effect.kt");
+        fs::write(&effectful_file, effectful).unwrap();
+        studio.request_file(&effectful_file);
+        studio.inline_var_name = "x".to_string();
+        let error = studio.apply_inline_var().unwrap_err();
+        assert!(error.contains("side effects"), "unexpected error: {error}");
+        assert_eq!(studio.doc().unwrap().text, effectful);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-69: a safe inline rewrites the use, closes the dialog and reports
+    /// the result in the banner.
+    #[test]
+    fn inline_var_rewrites_a_safe_single_use() {
+        let root = scratch("inline-var-apply");
+        let file = root.join("Main.kt");
+        fs::write(
+            &file,
+            "fun main() {\n    val answer = 42\n    println(answer)\n}\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.inline_var_name = "answer".to_string();
+        studio.inline_var_open = true;
+
+        studio.apply_inline_var().unwrap();
+
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "fun main() {\n    println(42)\n}\n"
+        );
+        assert!(!studio.inline_var_open, "the dialog closes after success");
+        assert!(matches!(studio.banner, Some(Banner::Info(_))));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -17411,6 +18735,109 @@ val url = \"https://example.com/XXX\"
         let text = studio.doc().unwrap().text.clone();
         assert!(text.contains("android:text=\"B\""), "undo failed: {text}");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-122: selecting in the tree/canvas focuses the same XML range in the
+    /// code editor, and an out-of-range index clears the inspector.
+    #[test]
+    fn select_layout_element_focuses_the_xml_range() {
+        let root = scratch("layoutselect");
+        let file = root.join("activity_main.xml");
+        let xml = "<LinearLayout android:orientation=\"vertical\">\n  <Button android:text=\"A\" />\n  <Button android:text=\"B\" />\n</LinearLayout>\n";
+        fs::write(&file, xml).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.refresh_layout_elements();
+        studio.select_layout_element(2);
+        let (start, end) = char_span(xml, "<Button android:text=\"B\" />");
+        let doc = studio.doc().unwrap();
+        assert_eq!(doc.anchor, start, "anchor at the element start");
+        assert_eq!(doc.caret, end, "caret at the element end");
+        assert_eq!(studio.layout_attr_text, "B");
+
+        // An index past the list selects nothing and clears the inspector.
+        studio.select_layout_element(99);
+        assert!(studio.layout_editor.selected().is_none());
+        assert!(studio.layout_attr_text.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-122: the palette places the widget under the selected parent with a
+    /// canvas rectangle persisted into the XML, and one undo removes it.
+    #[test]
+    fn insert_widget_places_under_the_selected_parent_with_a_placement() {
+        let root = scratch("insert-widget");
+        let file = root.join("activity_main.xml");
+        let xml = "<LinearLayout android:orientation=\"vertical\">\n    <Button />\n</LinearLayout>\n";
+        fs::write(&file, xml).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.refresh_layout_elements();
+        studio.select_layout_element(0); // the LinearLayout is the parent
+
+        studio.insert_widget("TextView").unwrap();
+
+        let text = studio.doc().unwrap().text.clone();
+        let widget = text.find("<TextView").expect("widget inserted");
+        let button = text.find("<Button").expect("existing child kept");
+        let close = text.find("</LinearLayout>").expect("root close kept");
+        assert!(widget > button && widget < close, "last child: {text}");
+        assert!(text.contains("android:id=\"@+id/text_view\""), "{text}");
+
+        // The selected element is the new widget and its rectangle loads back.
+        let start = studio.layout_editor.selected().expect("new widget selected").start;
+        assert_eq!(start, widget);
+        let placement = crate::layout_editor::load(&text, start).expect("placement persisted");
+        assert_eq!(placement.element, start);
+        assert_eq!((placement.x, placement.y), (0.0, 0.0));
+        assert_eq!((placement.width, placement.height), (120.0, 48.0));
+
+        // One undo step restores the original document.
+        studio.undo();
+        assert_eq!(studio.doc().unwrap().text, xml);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-129: a guideline is inserted through the guidelines module with the
+    /// document's own line ending, parsed into the model, and undone in one step.
+    #[test]
+    fn add_guideline_inserts_through_the_module_and_parses_it() {
+        let root = scratch("guideline");
+        let file = root.join("activity_main.xml");
+        let xml = "<androidx.constraintlayout.widget.ConstraintLayout>\r\n</androidx.constraintlayout.widget.ConstraintLayout>\r\n";
+        fs::write(&file, xml).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.guideline_id = "guide".to_string();
+        studio.guideline_orientation = "vertical".to_string();
+        studio.guideline_position = "50%".to_string();
+
+        studio.add_guideline().unwrap();
+
+        let text = studio.doc().unwrap().text.clone();
+        assert!(
+            text.contains("androidx.constraintlayout.widget.Guideline"),
+            "{text}"
+        );
+        assert!(
+            text.contains("app:layout_constraintGuide_percent=\"0.5\""),
+            "{text}"
+        );
+        assert!(
+            text.matches("\r\n").count() > xml.matches("\r\n").count(),
+            "document line ending kept: {text:?}"
+        );
+        assert_eq!(studio.guidelines.len(), 1);
+        assert_eq!(studio.guidelines[0].id, "guide");
+        assert_eq!(studio.guidelines[0].position, "50%");
+
+        studio.undo();
+        assert_eq!(studio.doc().unwrap().text, xml);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -19255,6 +20682,246 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn introduce_var_validates_branch_scope_and_repeated_calls() {
+        let root = scratch("introduce-var");
+        let file = root.join("Main.kt");
+        let source = "fun main() {\n    val x = next() + next()\n    println(x)\n}\n";
+        fs::write(&file, source).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        // Extracting a call would run it once instead of twice.
+        let (start, end) = char_span(source, "next()");
+        studio.doc_mut().unwrap().set_caret(end, start);
+        studio.introduce_var_name = "first".to_string();
+        let error = studio.apply_introduce_var().expect_err("repeated call");
+        assert!(error.starts_with("Cannot introduce"), "{error}");
+        assert_eq!(studio.doc().unwrap().text, source);
+
+        // Hoisting out of the `if` would run the expression even when skipped.
+        let guarded = "fun pick(ready: Boolean, value: Int) {\n    if (ready) println(value)\n}\n";
+        let guarded_file = root.join("Guarded.kt");
+        fs::write(&guarded_file, guarded).unwrap();
+        studio.request_file(&guarded_file);
+        let (start, end) = char_span(guarded, "value");
+        studio.doc_mut().unwrap().set_caret(end, start);
+        studio.introduce_var_name = "v".to_string();
+        let error = studio.apply_introduce_var().expect_err("branch guard");
+        assert!(error.starts_with("Cannot introduce"), "{error}");
+        assert_eq!(studio.doc().unwrap().text, guarded);
+
+        // One scope, pure expression, repeated use: the val is introduced once.
+        let clean = "fun total(price: Int, count: Int): Int {\n    return price * count + price * count\n}\n";
+        let clean_file = root.join("Clean.kt");
+        fs::write(&clean_file, clean).unwrap();
+        studio.request_file(&clean_file);
+        let (start, end) = char_span(clean, "price * count");
+        studio.doc_mut().unwrap().set_caret(end, start);
+        studio.introduce_var_name = "unit".to_string();
+        studio.apply_introduce_var().expect("introduce");
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "fun total(price: Int, count: Int): Int {\n    val unit = price * count\n    return unit + unit\n}\n"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn surround_derives_catch_types_from_the_selected_calls() {
+        let root = scratch("surround-typed");
+        let file = root.join("a.kt");
+        let source = "fun main(text: String) {\n    Integer.parseInt(text)\n}\n";
+        fs::write(&file, source).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        let (start, end) = char_span(source, "Integer.parseInt(text)");
+        studio.doc_mut().unwrap().set_caret(end, start);
+        let index = crate::surround::templates()
+            .iter()
+            .position(|template| template.label == "try / catch")
+            .unwrap();
+        studio.apply_surround(index);
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("try {"), "{text}");
+        assert!(
+            text.contains("} catch (e: NumberFormatException) {"),
+            "{text}"
+        );
+
+        // An unknown call keeps the generic fallback so the result compiles.
+        let unknown = root.join("b.kt");
+        let unknown_source = "fun other() {\n    mystery()\n}\n";
+        fs::write(&unknown, unknown_source).unwrap();
+        studio.request_file(&unknown);
+        let (start, end) = char_span(unknown_source, "mystery()");
+        studio.doc_mut().unwrap().set_caret(end, start);
+        studio.apply_surround(index);
+        let text = studio.doc().unwrap().text.clone();
+        assert!(text.contains("} catch (e: Exception) {"), "{text}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rebuild_active_reruns_the_wrapper_task_without_deploying() {
+        let root = scratch("rebuild-active");
+        let recorded = root.join("args.txt");
+        // A stand-in wrapper records its command line; no Gradle is installed.
+        fs::write(
+            root.join("gradlew.bat"),
+            format!("@echo off\r\necho %* > \"{}\"\r\n", recorded.display()),
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.use_custom = true;
+        studio.custom_task = "assembleDebug".to_string();
+        studio.gradle_offline = true;
+
+        studio.rebuild_active().expect("wrapper spawns");
+
+        let mut args = String::new();
+        for _ in 0..200 {
+            if let Ok(text) = fs::read_to_string(&recorded) {
+                if text.contains("assembleDebug") {
+                    args = text;
+                    break;
+                }
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(args.contains("--console=plain"), "{args:?}");
+        assert!(args.contains("--rerun-tasks"), "{args:?}");
+        assert!(args.contains("--offline"), "{args:?}");
+        assert!(args.contains("assembleDebug"), "{args:?}");
+        assert!(!args.contains("install"), "nothing is deployed: {args:?}");
+        assert!(!args.contains("adb"), "no device command: {args:?}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inline_var_reports_shadowing_and_duplicate_side_effects() {
+        let root = scratch("inline-var");
+        let shadowed =
+            "fun main() {\n    val x = 1\n    println(x)\n    val x = 2\n    println(x)\n}\n";
+        let file = root.join("Main.kt");
+        fs::write(&file, shadowed).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.inline_var_name = "x".to_string();
+
+        let error = studio.apply_inline_var().expect_err("shadowed");
+        assert!(error.contains("shadowed"), "{error}");
+        assert_eq!(studio.doc().unwrap().text, shadowed);
+
+        let hazard = "fun load(): Int {\n    val value = next()\n    println(value)\n    println(value)\n    return 0\n}\n";
+        let hazard_file = root.join("Hazard.kt");
+        fs::write(&hazard_file, hazard).unwrap();
+        studio.request_file(&hazard_file);
+        studio.inline_var_name = "value".to_string();
+
+        let error = studio.apply_inline_var().expect_err("side effects");
+        assert!(error.contains("side effects"), "{error}");
+        assert_eq!(studio.doc().unwrap().text, hazard);
+
+        let clean = "fun pure(): Int {\n    val base = 1 + 2\n    return base * 2\n}\n";
+        let clean_file = root.join("Clean.kt");
+        fs::write(&clean_file, clean).unwrap();
+        studio.request_file(&clean_file);
+        studio.inline_var_name = "base".to_string();
+        studio.apply_inline_var().expect("pure inline");
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "fun pure(): Int {\n    return (1 + 2) * 2\n}\n"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_snapshots_parses_console_list_for_the_selected_avd() {
+        let root = scratch("snapshots");
+        let mut studio = studio_for(&root);
+        studio.snapshot_avd = "Pixel_7".to_string();
+        studio.snapshot_output = "\
+Snapshots:
+default_boot   1.2 GB   3 days
+clean_state    512 MB   1 day
+not a snapshot line
+"
+        .to_string();
+
+        studio.load_snapshots();
+
+        let names: Vec<&str> = studio
+            .snapshots
+            .iter()
+            .map(|snapshot| snapshot.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["clean_state", "default_boot"]);
+        assert!(studio
+            .snapshots
+            .iter()
+            .all(|snapshot| snapshot.avd == "Pixel_7"));
+        assert_eq!(studio.snapshots[0].size_bytes, 512 * 1024 * 1024);
+        assert_eq!(studio.snapshots[0].age_days, 1);
+        assert!(studio.snapshots[1].size_bytes > 1_000_000_000);
+        assert_eq!(studio.snapshots[1].age_days, 3);
+
+        // Unparsable output keeps the list empty and says so.
+        studio.snapshot_output = "no snapshots here".to_string();
+        studio.load_snapshots();
+        assert!(studio.snapshots.is_empty());
+        match &studio.banner {
+            Some(Banner::Info(message)) => assert!(message.contains("No snapshots"), "{message}"),
+            other => panic!("expected info banner, got {other:?}"),
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_new_file_writes_the_typed_path_and_opens_it() {
+        let root = scratch("new-file");
+        fs::create_dir_all(root.join("app/src/main/java/com/demo")).unwrap();
+        fs::write(root.join("settings.gradle.kts"), "").unwrap();
+        let mut studio = studio_for(&root);
+        studio.new_file_query = "app/src/main/java/com/demo/Extra.kt".to_string();
+
+        studio.create_new_file().expect("create the file");
+
+        let path = root.join("app/src/main/java/com/demo/Extra.kt");
+        assert!(path.is_file());
+        assert_eq!(studio.doc().map(|doc| doc.path.clone()), Some(path.clone()));
+        assert!(!studio.new_file_open);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "package com.demo\n\nclass Extra {\n}\n"
+        );
+
+        // A resource folder and file name are validated before anything is written.
+        fs::create_dir_all(root.join("app/src/main/res/layout")).unwrap();
+        studio.new_file_query = "app/src/main/res/layout/Bad-Name.xml".to_string();
+        let error = studio.create_new_file().expect_err("invalid resource name");
+        assert!(error.contains("Bad-Name"), "{error}");
+        assert!(!root.join("app/src/main/res/layout/Bad-Name.xml").exists());
+
+        // A path outside the project is refused by the write boundary.
+        studio.new_file_query = "../escaped-from-new-file-test.kt".to_string();
+        let error = studio.create_new_file().expect_err("outside the project");
+        assert!(error.contains(".."), "{error}");
+        assert!(!root
+            .parent()
+            .unwrap()
+            .join("escaped-from-new-file-test.kt")
+            .exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn generate_overrides_inserts_the_active_file_language() {
         let root = scratch("generate-overrides-language");
         fs::write(
@@ -20225,6 +21892,54 @@ fun main() {
     }
 
     #[test]
+    fn moving_a_layout_element_persists_its_canvas_position() {
+        let root = scratch("layout-move");
+        let file = root.join("activity_main.xml");
+        let original = "<LinearLayout>\n  <Button android:id=\"@+id/ok\" android:layout_marginStart=\"10dp\" android:layout_marginTop=\"20dp\" android:layout_width=\"50dp\" android:layout_height=\"30dp\" />\n</LinearLayout>\n";
+        fs::write(&file, original).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.refresh_layout_elements();
+        // Elements in document order: LinearLayout, Button.
+        studio.select_layout_element(1);
+
+        studio.move_layout_element(5.0, -4.0).expect("moves");
+        let text = studio.doc().unwrap().text.clone();
+        let (start, _) = char_span(&text, "<Button");
+        let moved = crate::layout_editor::load(&text, start).expect("placement persists");
+        assert_eq!((moved.x, moved.y), (15.0, 16.0));
+        assert_eq!((moved.width, moved.height), (50.0, 30.0));
+        assert!(text.contains("android:id=\"@+id/ok\""), "{text}");
+
+        // A drag past the canvas edge parks the element at the origin.
+        studio.move_layout_element(-100.0, -100.0).expect("moves");
+        let text = studio.doc().unwrap().text.clone();
+        let (start, _) = char_span(&text, "<Button");
+        let clamped = crate::layout_editor::load(&text, start).unwrap();
+        assert_eq!((clamped.x, clamped.y), (0.0, 0.0));
+
+        // The move is one document undo step.
+        assert!(studio.undo());
+        let text = studio.doc().unwrap().text.clone();
+        let (start, _) = char_span(&text, "<Button");
+        let undone = crate::layout_editor::load(&text, start).unwrap();
+        assert_eq!((undone.x, undone.y), (15.0, 16.0));
+
+        // Without a stored rectangle there is nothing to move.
+        let bare = root.join("bare.xml");
+        let bare_text = "<LinearLayout>\n  <TextView />\n</LinearLayout>\n";
+        fs::write(&bare, bare_text).unwrap();
+        studio.request_file(&bare);
+        studio.refresh_layout_elements();
+        studio.select_layout_element(1);
+        assert!(studio.move_layout_element(1.0, 1.0).is_err());
+        assert_eq!(studio.doc().unwrap().text, bare_text);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn assign_id_for_layout_elements_is_collision_free_and_one_undo_step() {
         let root = scratch("layout-assign-id");
         let file = root.join("activity_main.xml");
@@ -20371,6 +22086,29 @@ fun main() {
             "{:?}",
             studio.compose_config(0)
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn render_failures_include_preview_inflation_of_the_open_layout() {
+        let root = scratch("render-inflate");
+        let source_dir = root.join("app/src/main/java/com/demo");
+        fs::create_dir_all(&source_dir).unwrap();
+        fs::write(source_dir.join("Custom.kt"), "package com.demo\n\nclass Custom\n").unwrap();
+        let layout = root.join("activity_main.xml");
+        let xml = "<LinearLayout>\n    <Button />\n    <com.demo.Custom />\n    <com.demo.Missing />\n    <com.airbnb.lottie.LottieAnimationView />\n</LinearLayout>\n";
+        fs::write(&layout, xml).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&layout);
+        studio.open_render_failures();
+
+        let failures = studio.render_failures.clone();
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[0].class.as_deref(), Some("com.demo.Missing"));
+        assert_eq!(failures[0].line, Some(4));
+        assert!(studio.render_failures_open);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -20572,6 +22310,63 @@ fun Home() {
     }
 
     #[test]
+    fn multi_preview_expands_a_same_file_definition_with_use_site_params() {
+        let root = scratch("multi-preview-same-file");
+        let file = root.join("Home.kt");
+        fs::write(
+            &file,
+            "\
+@MyPreviews(showBackground = true)
+@Composable
+fun Home() {
+}
+
+@Preview(widthDp = 320)
+@Preview(widthDp = 800)
+annotation class MyPreviews {
+    @Preview(uiMode = \"night\")
+}
+",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.open_compose_preview();
+
+        // One target per @Preview entry of the same-file definition.
+        let names: Vec<&str> = studio
+            .compose_targets
+            .iter()
+            .map(|target| target.annotation.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["MyPreviews#1", "MyPreviews#2", "MyPreviews#3"]);
+        assert!(studio
+            .compose_targets
+            .iter()
+            .all(|target| target.function == "Home"
+                && target.path == file.display().to_string()));
+
+        let param = |index: usize, key: &str| {
+            studio.compose_targets[index]
+                .annotation
+                .params
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.as_str())
+        };
+        // Body and preceding entries stay separate, and the use site merges in.
+        assert_eq!(param(0, "widthDp"), Some("320"));
+        assert_eq!(param(1, "widthDp"), Some("800"));
+        assert_eq!(param(2, "uiMode"), Some("\"night\""));
+        assert_eq!(param(2, "widthDp"), None);
+        for index in 0..3 {
+            assert_eq!(param(index, "showBackground"), Some("true"), "{index}");
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn recomposition_rows_keep_tree_order_and_counters() {
         let root = scratch("recomposition-rows");
         let file = root.join("Screen.kt");
@@ -20625,6 +22420,244 @@ fun Home() {
         assert_eq!(labels.len(), 2);
         assert_eq!(labels[0], header.label());
         assert_eq!(labels[1], body.label());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-145: Kotlin source is checked as a Compose tree (not as XML), while a
+    /// layout file still goes through the element rules.
+    #[test]
+    fn ui_check_reads_compose_source_as_a_tree() {
+        let root = scratch("ui-check");
+        let file = root.join("Screen.kt");
+        fs::write(
+            &file,
+            "fun Screen() {\n    Image()\n    Button(modifier = Modifier.clickable { }, onClick = {})\n}\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        studio.run_ui_check();
+
+        let rules: Vec<&str> = studio
+            .ui_check_issues
+            .iter()
+            .map(|issue| issue.rule.as_str())
+            .collect();
+        assert!(rules.contains(&"missing-content-description"), "{rules:?}");
+        assert!(rules.contains(&"clickable-without-label"), "{rules:?}");
+        assert!(studio.ui_check_open);
+        assert!(
+            studio.ui_check_summary.contains("error"),
+            "{}",
+            studio.ui_check_summary
+        );
+
+        // A layout file still uses the XML element rules.
+        let layout = root.join("activity_main.xml");
+        fs::write(&layout, "<ImageView />\n").unwrap();
+        studio.request_file(&layout);
+        studio.run_ui_check();
+        assert!(studio
+            .ui_check_issues
+            .iter()
+            .any(|issue| issue.rule == "missing-content-description"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-145: the Compose check runs against the selected preview's surface,
+    /// font scale and resolved resources, not a blank default preview.
+    #[test]
+    fn ui_check_uses_the_selected_preview_resources_and_config() {
+        let root = scratch("ui-check-preview");
+        let values = root.join("res/values");
+        fs::create_dir_all(&values).unwrap();
+        fs::write(
+            values.join("strings.xml"),
+            "<resources>\n    <string name=\"greeting\">Hello</string>\n</resources>\n",
+        )
+        .unwrap();
+        let file = root.join("Screen.kt");
+        fs::write(
+            &file,
+            "@Preview(widthDp = 200, fontScale = 2f)\n@Composable\nfun Home() {\n    Text(stringResource(R.string.greeting), modifier = Modifier.width(300.dp))\n    Text(\"Tiny\", modifier = Modifier.fontSize(10.sp))\n    Text(stringResource(R.string.missing))\n}\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.open_compose_preview();
+        assert_eq!(studio.compose_targets.len(), 1);
+        studio.select_compose_target(0);
+        studio.run_ui_check();
+
+        let rules: Vec<&str> = studio
+            .ui_check_issues
+            .iter()
+            .map(|issue| issue.rule.as_str())
+            .collect();
+        // 300dp does not fit the 200dp-wide preview of the target.
+        assert!(rules.contains(&"widget-too-large"), "{rules:?}");
+        // 10sp at the target's 2.0 font scale is readable.
+        assert!(!rules.contains(&"small-text"), "{rules:?}");
+        // The project string resolves; the unknown reference is reported.
+        let missing: Vec<&str> = studio
+            .ui_check_issues
+            .iter()
+            .filter(|issue| issue.rule == "missing-resource")
+            .map(|issue| issue.message.as_str())
+            .collect();
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert!(missing[0].contains("missing"), "{missing:?}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-168: a loaded route is paced on the emulator and each fix is
+    /// confirmed from the guest location, not just copied as commands.
+    #[cfg(windows)]
+    #[test]
+    fn location_replay_schedules_and_checks_guest_fixes() {
+        let root = scratch("location-replay");
+        // Stand-in adb: emulator commands succeed, the location dump echoes
+        // whatever the test last wrote as the guest report.
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* | findstr /C:\"dumpsys location\" >nul\r\nif %errorlevel%==0 (\r\n  type \"%~dp0reported.txt\"\r\n) else (\r\n  echo OK\r\n)\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        let reported = root.join("reported.txt");
+        let mut studio = studio_for(&root);
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: root.clone(),
+            adb: Some(adb),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.location_route_text = "<trkpt lat=\"10.0\" lon=\"20.0\"></trkpt>\n<trkpt lat=\"10.0001\" lon=\"20.0\"></trkpt>\n".to_string();
+        studio.load_location_route();
+        assert_eq!(studio.location_route_points.len(), 2);
+
+        // No replay is running yet.
+        assert!(matches!(
+            studio.step_location_replay(0),
+            crate::locationroute::Step::Failed { .. }
+        ));
+
+        studio.start_location_replay(1.0).expect("starts");
+        match studio.step_location_replay(0) {
+            crate::locationroute::Step::Sent { command, .. } => {
+                assert!(command.contains("emu geo fix 20.000000 10.000000"), "{command}")
+            }
+            other => panic!("expected a sent fix, got {other:?}"),
+        }
+
+        // The guest confirms the first fix; the second is not due yet.
+        fs::write(&reported, "Location[gps 10.0,20.0 hAcc=1]").unwrap();
+        assert_eq!(
+            studio.step_location_replay(0),
+            crate::locationroute::Step::Applied {
+                point: crate::locationroute::GeoPoint { lat: 10.0, lon: 20.0 }
+            }
+        );
+        assert!(matches!(
+            studio.step_location_replay(0),
+            crate::locationroute::Step::Waiting { next_at_ms: Some(_) }
+        ));
+
+        // After the leg time the second fix is sent and confirmed.
+        match studio.step_location_replay(60_000) {
+            crate::locationroute::Step::Sent { .. } => {}
+            other => panic!("expected the second fix, got {other:?}"),
+        }
+        fs::write(&reported, "Location[gps 10.0001,20.0 hAcc=1]").unwrap();
+        assert!(matches!(
+            studio.step_location_replay(60_000),
+            crate::locationroute::Step::Applied { .. }
+        ));
+        assert_eq!(
+            studio.step_location_replay(60_000),
+            crate::locationroute::Step::Done {
+                applied: 2,
+                total: 2
+            }
+        );
+
+        // A route is required before a replay starts.
+        studio.location_route_points.clear();
+        assert!(studio.start_location_replay(1.0).is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// RS-148: the preview run plan names the assemble task, the install and
+    /// the launch of the selected composable on the chosen device.
+    #[test]
+    fn plan_preview_run_builds_the_assemble_install_launch_plan() {
+        let root = scratch("preview-run");
+        let source = root.join("Home.kt");
+        fs::write(&source, "@Preview\n@Composable\nfun Home() {\n}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "8.7".to_string(),
+            agp: None,
+            variants: vec![crate::sync::Variant {
+                module_path: ":app".to_string(),
+                module_name: "app".to_string(),
+                module_dir: root.clone(),
+                name: "debug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: Vec::new(),
+                application_id: "com.example.app".to_string(),
+                resource_dirs: Vec::new(),
+                java_dirs: Vec::new(),
+                manifests: Vec::new(),
+            }],
+            library_modules: Vec::new(),
+        });
+        studio.compose_targets.push(crate::composepreview::PreviewTarget {
+            function: "Home".to_string(),
+            path: source.display().to_string(),
+            line: 1,
+            annotation: crate::composepreview::PreviewAnnotation {
+                name: "@Preview".to_string(),
+                params: Vec::new(),
+            },
+        });
+        studio.selected_device = Some("emulator-5554".to_string());
+
+        studio.plan_preview_run(0);
+
+        assert!(studio.preview_run_open);
+        let plan = studio.preview_run_plan.clone().expect("plan");
+        assert_eq!(plan.task, ":app:assembleDebug");
+        assert!(
+            plan.steps[0].contains("assembleDebug"),
+            "{:?}",
+            plan.steps
+        );
+        assert!(
+            plan.steps[1].contains("adb -s emulator-5554 install"),
+            "{:?}",
+            plan.steps
+        );
+        assert!(plan.steps[2].contains("am start"), "{:?}", plan.steps);
+        assert!(
+            plan.steps[2].contains("com.example.app"),
+            "{:?}",
+            plan.steps
+        );
+        assert!(
+            plan.steps[2].contains("composable Home"),
+            "{:?}",
+            plan.steps
+        );
+        crate::runpreview::validate(&plan).unwrap();
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -20737,6 +22770,37 @@ fun Home() {
         studio.selected_device = None;
         let error = studio.apply_live_edit().unwrap_err();
         assert!(error.contains("Select a device"), "{error}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn live_edit_apply_runs_the_plan_and_verifies_device_output() {
+        let root = scratch("live-edit-apply");
+        let mut studio = studio_for(&root);
+        studio.selected_device = Some("emulator-5554".to_string());
+
+        // Harmless stand-ins for the planned adb commands: apply_live_edit is
+        // the only spawner, and its log/verify loop is what is under test.
+        studio.live_edit_commands = vec!["echo pushed".to_string(), "echo redefined".to_string()];
+        studio.apply_live_edit().expect("commands run");
+        match &studio.banner {
+            Some(Banner::Info(message)) => {
+                assert!(message.contains("2 command(s) verified"), "{message}")
+            }
+            other => panic!("expected info banner, got {other:?}"),
+        }
+
+        // Device output with a failure marker is not counted as verified.
+        studio.live_edit_commands = vec!["echo error: denied".to_string()];
+        let error = studio.apply_live_edit().unwrap_err();
+        assert!(error.contains("0/1 command(s) verified"), "{error}");
+
+        // Without a stored plan the refusal keeps the planning reason.
+        studio.live_edit_commands.clear();
+        studio.live_edit_error = Some("changes a declaration".to_string());
+        let error = studio.apply_live_edit().unwrap_err();
+        assert!(error.contains("changes a declaration"), "{error}");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -21095,6 +23159,49 @@ fun Home() {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// RS-161: refreshing the Device Manager discovers the SDK and re-plans the
+    /// install, so an unaccepted license blocks first and disappears once the
+    /// license file exists; a non-SDK directory is reported, not accepted.
+    #[test]
+    fn refresh_device_manager_discovers_sdk_and_replans_the_install() {
+        let root = scratch("device-manager");
+        let sdk_root = root.join("sdk");
+        fs::create_dir_all(sdk_root.join("platform-tools")).unwrap();
+        let bin = sdk_root.join("cmdline-tools").join("latest").join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("sdkmanager.bat"), "@echo off\r\n").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.sdk_install_package = "platforms;android-34".to_string();
+        studio.refresh_device_manager_from(Some(&sdk_root));
+        assert!(studio.sdk_error.is_none(), "{:?}", studio.sdk_error);
+        assert_eq!(studio.sdk_location.as_ref().unwrap().root, sdk_root);
+        let plan = studio.sdk_install_plan.clone().expect("install plan");
+        assert!(
+            plan.blockers.iter().any(|blocker| blocker.contains("license")),
+            "{:?}",
+            plan.blockers
+        );
+
+        // The user accepts the license elsewhere; the same refresh re-plans it.
+        fs::create_dir_all(sdk_root.join("licenses")).unwrap();
+        fs::write(sdk_root.join("licenses/android-sdk-license"), "").unwrap();
+        studio.refresh_device_manager_from(Some(&sdk_root));
+        let plan = studio.sdk_install_plan.clone().expect("install plan");
+        assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+        assert!(plan.args.contains(&"--install".to_string()), "{:?}", plan.args);
+
+        // A directory that is not an SDK is reported instead of being used.
+        let bogus = root.join("not-an-sdk");
+        fs::create_dir_all(&bogus).unwrap();
+        studio.refresh_device_manager_from(Some(&bogus));
+        assert!(studio.sdk_location.is_none());
+        assert!(studio.sdk_error.is_some());
+        assert!(studio.sdk_install_plan.is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn mirror_input_maps_click_and_drag_to_the_selected_serial() {
         let root = scratch("mirror-input");
@@ -21364,6 +23471,61 @@ fun Home() {
         let error = studio.create_avd().unwrap_err();
         assert!(error.contains("no system image"), "{error}");
         assert_eq!(fs::read_dir(&studio.avd_home).unwrap().count(), before);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn avd_create_uses_the_selected_image_when_it_matches_the_filters() {
+        let root = scratch("avd-create-selected");
+        let sdk_root = root.join("sdk");
+        fs::create_dir_all(sdk_root.join("platform-tools")).unwrap();
+        fs::create_dir_all(sdk_root.join("system-images/android-34/google_apis/x86_64")).unwrap();
+        fs::create_dir_all(
+            sdk_root.join("system-images/android-34/google_apis_playstore/x86_64"),
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.avd_home = root.join("avd");
+        fs::create_dir_all(&studio.avd_home).unwrap();
+        studio.sdk_location = Some(crate::sdk::discover(Some(&sdk_root)).unwrap());
+        studio.avd_wizard_profiles = crate::avd::parse_hardware_profiles(DEFAULT_HARDWARE_PROFILES);
+        studio.avd_wizard_name = "Selected_AVD".to_string();
+        studio.avd_wizard_ram = 2048;
+        studio.avd_wizard_cores = 2;
+        studio.avd_wizard_api = "34".to_string();
+        studio.avd_wizard_abi = "x86_64".to_string();
+        studio.open_avd_wizard();
+        assert_eq!(studio.avd_wizard_images.len(), 2);
+
+        // Pick the second matching image; creation must use the selection,
+        // not the first match.
+        studio.avd_wizard_image = 1;
+        assert!(studio.avd_wizard_images[1].variant.contains("playstore"));
+        // Do not trigger a real Device Manager refresh in this headless test.
+        studio.sdk_location = None;
+        studio.create_avd().unwrap();
+        let config = fs::read_to_string(studio.avd_home.join("Selected_AVD.avd/config.ini"))
+            .unwrap();
+        assert!(config.contains("google_apis_playstore"), "{config}");
+        match &studio.banner {
+            Some(Banner::Info(message)) => {
+                assert!(message.contains("google_apis_playstore"), "{message}")
+            }
+            other => panic!("expected info banner, got {other:?}"),
+        }
+
+        // The selection never bypasses the API/ABI filters.
+        studio.sdk_location = Some(crate::sdk::discover(Some(&sdk_root)).unwrap());
+        studio.open_avd_wizard();
+        studio.avd_wizard_image = 1;
+        studio.avd_wizard_abi = "arm64-v8a".to_string();
+        studio.sdk_location = None;
+        studio.avd_wizard_name = "Unfiltered_AVD".to_string();
+        let error = studio.create_avd().unwrap_err();
+        assert!(error.contains("no system image"), "{error}");
+        assert!(!studio.avd_home.join("Unfiltered_AVD.avd").exists());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -21733,6 +23895,43 @@ fun Home() {
     }
 
     #[test]
+    fn stop_app_force_stops_the_selected_device_only() {
+        let root = scratch("stop-app");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        let mut studio = batch_studio(&root, &adb, None);
+        studio.configs = vec![RunConfig {
+            label: "app".to_string(),
+            task: ":app:assembleDebug".to_string(),
+            module: ":app".to_string(),
+            variant: "debug".to_string(),
+            module_dir: root.clone(),
+            application_id: "com.example.app".to_string(),
+        }];
+        studio.selected_config = 0;
+
+        studio.stop_app().unwrap();
+        let calls = fs::read_to_string(root.join("calls.txt")).unwrap();
+        assert!(
+            calls.contains("-s emulator-5554 shell am force-stop com.example.app"),
+            "{calls}"
+        );
+        assert!(matches!(studio.banner.as_ref(), Some(Banner::Info(_))));
+
+        // Without a selected device nothing is sent.
+        studio.selected_device = None;
+        let before = calls.clone();
+        assert!(studio.stop_app().is_err());
+        assert_eq!(fs::read_to_string(root.join("calls.txt")).unwrap(), before);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn deploy_only_installs_without_launching() {
         let root = scratch("batch-deploy-only");
         let adb = root.join("adb.bat");
@@ -21960,6 +24159,42 @@ fun Home() {
         assert!(lines[0].is_covered());
         assert!(lines[1].is_missed());
         assert!(studio.coverage_lines_for("Other.kt").is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn coverage_gutter_is_bound_to_the_document_revision() {
+        let root = scratch("coverage-revision");
+        let file = root.join("app/src/main/java/com/example/Main.kt");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "fun main() {}\n").unwrap();
+        let report = root.join("jacoco.xml");
+        fs::write(
+            &report,
+            "<report><package name=\"com/example\"><sourcefile name=\"Main.kt\"><line nr=\"1\" mi=\"0\" ci=\"1\"/></sourcefile></package></report>",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.load_coverage(&report);
+        let path = file.display().to_string();
+        assert_eq!(studio.coverage_lines_for(&path).len(), 1);
+
+        // One edit advances the revision; the loaded report no longer matches.
+        {
+            let doc = studio.doc_mut().unwrap();
+            let old = doc.text.clone();
+            let before = doc.caret_state();
+            doc.text.push_str("// edited\n");
+            let after = doc.caret_state();
+            doc.record_command(&old, before, after);
+        }
+        assert!(studio.coverage_lines_for(&path).is_empty());
+
+        // Reloading the report binds it to the current revision again.
+        studio.load_coverage(&report);
+        assert_eq!(studio.coverage_lines_for(&path).len(), 1);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -22579,6 +24814,30 @@ R100\told/Old.kt\tnew/New.kt
     }
 
     #[test]
+    fn unauthorized_device_is_explained_with_its_serial() {
+        let root = scratch("unauthorized-device");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* | findstr /C:\"devices\" >nul\r\nif not errorlevel 1 (\r\necho List of devices attached\r\necho R58M12345      unauthorized\r\n)\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.refresh_devices_from_sdk(&adb);
+        assert_eq!(studio.device_infos[0].serial, "R58M12345");
+        let message = studio.device_error.as_deref().unwrap_or_default();
+        assert!(message.contains("R58M12345"), "{message}");
+        assert!(message.contains("USB debugging"), "{message}");
+        assert!(
+            studio.selected_device.is_none(),
+            "an unauthorized device must not be selected"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn refresh_devices_restarts_a_dead_server() {
         let root = scratch("refresh-devices");
         let adb = root.join("adb.bat");
@@ -22701,6 +24960,474 @@ R100\told/Old.kt\tnew/New.kt
             1,
             "{merged:?}"
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preview_marks_stale_on_error_and_refreshes_after_repair() {
+        let root = scratch("refresh-after-error");
+        let file = root.join("Home.kt");
+        fs::write(&file, "@Preview\n@Composable\nfun Home() {\n}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.open_compose_preview();
+        let before = studio.compose_targets.len();
+        assert!(before > 0);
+        assert!(crate::refreshaftererror::is_clean(&studio.compile_state));
+
+        // An error for the active file marks the preview stale, keeps targets.
+        studio.note_build_output(&format!(
+            "e: {}:3:1: error: unresolved reference: Foo\n",
+            file.display()
+        ));
+        assert!(!crate::refreshaftererror::is_clean(&studio.compile_state));
+        assert_eq!(studio.compile_state.errors.len(), 1);
+        assert_eq!(
+            studio.compose_targets.len(),
+            before,
+            "the last good targets must stay visible"
+        );
+        assert!(studio.preview_compile_summary().contains("stale"));
+
+        // A clean rebuild clears the marker and re-expands edited targets.
+        studio.doc_mut().unwrap().text =
+            "@Preview\n@Preview\n@Composable\nfun Home() {\n}\n".to_string();
+        studio.note_build_output("BUILD SUCCESSFUL\n");
+        assert!(crate::refreshaftererror::is_clean(&studio.compile_state));
+        assert!(
+            studio.compose_targets.len() > before,
+            "targets were not re-expanded: {:?}",
+            studio.compose_targets
+        );
+
+        // An unrelated file's error does not touch the active preview.
+        studio.note_build_output("e: /some/where/Other.kt:1:1: error: boom\n");
+        assert!(crate::refreshaftererror::is_clean(&studio.compile_state));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn project_inspections_respect_scope_and_summary() {
+        let root = scratch("inspection-run");
+        let a = root.join("A.kt");
+        let b = root.join("B.kt");
+        fs::write(&a, "// TODO: fix\n").unwrap();
+        // `inspections` leaves unused imports out of scope, so the second
+        // file carries a long line instead - another file-level rule.
+        fs::write(&b, format!("{}\n", "x".repeat(130))).unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&a);
+
+        // Current file: only A's finding.
+        studio.run_project_inspections(InspectionScope::ActiveFile);
+        assert!(
+            studio
+                .inspection_findings
+                .iter()
+                .all(|(_, path)| path == &a.display().to_string()),
+            "{:?}",
+            studio.inspection_findings
+        );
+        assert!(studio
+            .inspection_findings
+            .iter()
+            .any(|(rule, _)| rule == "todo-comment"));
+        assert!(
+            studio.inspection_summary().starts_with("1 finding(s)"),
+            "{}",
+            studio.inspection_summary()
+        );
+
+        // Project scope reports both files.
+        studio.run_project_inspections(InspectionScope::Project);
+        let groups = studio.inspection_groups();
+        assert!(groups.iter().any(|(rule, paths)| rule == "todo-comment"
+            && paths.contains(&a.display().to_string())));
+        assert!(groups.iter().any(|(rule, paths)| rule == "long-line"
+            && paths.contains(&b.display().to_string())));
+        assert!(studio.inspection_findings.len() >= 2);
+
+        // Opening a finding lands on its path.
+        let index = studio
+            .inspection_hits
+            .iter()
+            .position(|hit| hit.path == b.display().to_string())
+            .unwrap();
+        studio.open_inspection(index).unwrap();
+        assert_eq!(studio.doc().unwrap().path, b);
+
+        // Empty project: clean empty summary.
+        let empty = scratch("inspection-empty");
+        let mut empty_studio = studio_for(&empty);
+        empty_studio.run_project_inspections(InspectionScope::Project);
+        assert!(empty_studio.inspection_hits.is_empty());
+        assert_eq!(
+            empty_studio.inspection_summary(),
+            "0 finding(s) in 0 rule(s)"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn manifest_component_jumps_to_the_declared_class() {
+        let root = scratch("manifest-component");
+        let package_dir = root.join("app/src/main/java/com/example");
+        fs::create_dir_all(&package_dir).unwrap();
+        let activity_text = "package com.example\n\nclass MainActivity\n";
+        let service_text = "package com.example\n\nclass SyncService\n";
+        fs::write(package_dir.join("MainActivity.kt"), activity_text).unwrap();
+        fs::write(package_dir.join("SyncService.kt"), service_text).unwrap();
+        let manifest = root.join("app/src/main/AndroidManifest.xml");
+        fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        let manifest_text = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example\">\n    <application>\n        <activity android:name=\".MainActivity\" />\n        <service android:name=\".SyncService\" />\n        <activity android:name=\".GhostActivity\" />\n    </application>\n</manifest>\n";
+        fs::write(&manifest, manifest_text).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&manifest);
+
+        // Activity component -> its class at the declaration line.
+        let offset = manifest_text.find("MainActivity").unwrap();
+        studio.goto_declaration_at(&manifest, offset).unwrap();
+        assert!(studio.doc().unwrap().path.ends_with("MainActivity.kt"));
+        let expected = activity_text
+            .lines()
+            .position(|line| line.contains("class MainActivity"))
+            .unwrap()
+            + 1;
+        assert_eq!(studio.cursor.0, expected);
+
+        // Service component follows the same path.
+        studio.request_file(&manifest);
+        let offset = manifest_text.find("SyncService").unwrap();
+        studio.goto_declaration_at(&manifest, offset).unwrap();
+        assert!(studio.doc().unwrap().path.ends_with("SyncService.kt"));
+        let expected = service_text
+            .lines()
+            .position(|line| line.contains("class SyncService"))
+            .unwrap()
+            + 1;
+        assert_eq!(studio.cursor.0, expected);
+
+        // A component with no class file reports a banner, opens nothing.
+        studio.request_file(&manifest);
+        let offset = manifest_text.find("GhostActivity").unwrap();
+        studio.goto_declaration_at(&manifest, offset).unwrap();
+        assert_eq!(studio.doc().unwrap().path, manifest);
+        assert_eq!(studio.doc().unwrap().text, manifest_text);
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("GhostActivity"), "{message}");
+                assert!(message.contains("not in this project"), "{message}");
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn run_test_file_derives_task_and_filter() {
+        let root = scratch("run-test-file");
+        let test_file = root.join("app/src/test/java/com/example/FooTest.kt");
+        fs::create_dir_all(test_file.parent().unwrap()).unwrap();
+        fs::write(&test_file, "package com.example\n\nclass FooTest\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "8.7".to_string(),
+            agp: None,
+            variants: vec![crate::sync::Variant {
+                module_path: ":app".to_string(),
+                module_name: "app".to_string(),
+                module_dir: root.clone(),
+                name: "debug".to_string(),
+                build_type: "debug".to_string(),
+                flavors: Vec::new(),
+                application_id: "com.example".to_string(),
+                resource_dirs: Vec::new(),
+                java_dirs: Vec::new(),
+                manifests: Vec::new(),
+            }],
+            library_modules: Vec::new(),
+        });
+
+        let (task, args) = studio
+            .test_file_invocation(&test_file.display().to_string())
+            .unwrap();
+        assert_eq!(task, ":app:testDebugUnitTest");
+        assert_eq!(
+            args,
+            vec!["--tests".to_string(), "com.example.FooTest".to_string()]
+        );
+        // The task only tests: it never installs or launches the app.
+        assert!(
+            !task.contains("install")
+                && !task.contains("assemble")
+                && !task.contains("start"),
+            "{task}"
+        );
+
+        // A non-test source is refused with a readable error.
+        let main = root.join("app/src/main/java/com/example/Main.kt");
+        fs::create_dir_all(main.parent().unwrap()).unwrap();
+        fs::write(&main, "package com.example\n\nclass Main\n").unwrap();
+        let error = studio
+            .test_file_invocation(&main.display().to_string())
+            .unwrap_err();
+        assert!(error.contains("not a test source"), "{error}");
+
+        // The execution path hands the task to the Gradle runner; without a
+        // wrapper it fails there instead of spawning anything.
+        let error = studio
+            .run_test_file(&test_file.display().to_string())
+            .unwrap_err();
+        assert!(error.contains("Gradle wrapper"), "{error}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn session_snapshot_exposes_unsaved_buffers_and_denials() {
+        let root = scratch("session-bridge");
+        let file = root.join("A.kt");
+        fs::write(&file, "class A\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.doc_mut().unwrap().text = "class A { /* unsaved */ }\n".to_string();
+
+        let dir = root.join("session");
+        studio.start_session_bridge(&dir);
+        let token = studio.session_token().to_string();
+        assert!(!token.is_empty());
+        let root_text = root.display().to_string();
+
+        let snapshot =
+            crate::sessionbridge::read_snapshot(&dir, &token, &root_text, now_ms(), 30_000)
+                .unwrap();
+        assert_eq!(snapshot.documents[0].1, "class A { /* unsaved */ }\n");
+        // The file on disk still has the old text.
+        assert_eq!(fs::read_to_string(&file).unwrap(), "class A\n");
+
+        assert_eq!(
+            crate::sessionbridge::read_snapshot(&dir, "wrong", &root_text, now_ms(), 30_000),
+            Err(crate::sessionbridge::Denial::WrongToken)
+        );
+        assert_eq!(
+            crate::sessionbridge::read_snapshot(&dir, &token, "C:\\elsewhere", now_ms(), 30_000),
+            Err(crate::sessionbridge::Denial::OutsideRoot)
+        );
+        assert_eq!(
+            crate::sessionbridge::read_snapshot(&dir, &token, &root_text, now_ms() + 1_000, 0),
+            Err(crate::sessionbridge::Denial::Stale)
+        );
+
+        studio.stop_session_bridge();
+        assert_eq!(
+            crate::sessionbridge::read_snapshot(&dir, &token, &root_text, now_ms(), 30_000),
+            Err(crate::sessionbridge::Denial::Missing)
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resource_usage_and_active_workers_track_the_build_child() {
+        let root = scratch("resource-usage");
+        let mut studio = studio_for(&root);
+        let (_tx, rx) = channel();
+        let child = spawn_sleeper();
+        let pid = child.id();
+        studio.run = Some(Run {
+            task: ":app:assembleDebug".to_string(),
+            phase: RunPhase::Running,
+            exit_code: None,
+            log: LogBuffer::new(),
+            started: Some(std::time::Instant::now()),
+            child: Some(child),
+            pid,
+            rx,
+        });
+
+        let usage = studio.resource_usage();
+        assert!(usage.ide_private_bytes > 0, "{usage:?}");
+        assert!(usage.ide_working_set_bytes > 0, "{usage:?}");
+        assert_eq!(usage.helper_processes, 1);
+        assert!(usage.helper_working_set_bytes > 0, "{usage:?}");
+        assert_eq!(studio.active_workers(), 1);
+
+        // Reaping the build child clears both counters.
+        studio.cancel_run();
+        assert_eq!(studio.active_workers(), 0);
+        assert_eq!(studio.resource_usage().helper_processes, 0);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn session_bridge_starts_with_the_project_and_stops_on_close() {
+        let root = scratch("session-auto");
+        let mut studio = studio_for(&root);
+        let dir = root.join(".idea").join("rstudio-session");
+        assert!(dir.join("session.json").is_file(), "snapshot missing");
+
+        let command = studio.session_bridge_command().unwrap();
+        assert!(command.contains("rstudio mcp --session"), "{command}");
+        assert!(command.contains(&dir.display().to_string()), "{command}");
+        assert!(command.contains(studio.session_token()), "{command}");
+
+        studio.close_project();
+        assert!(!dir.join("session.json").exists());
+        assert!(studio.session_bridge_command().is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn logcat_state_tracks_ps_pause_clear_and_package() {
+        let root = scratch("logcat-state");
+        let adb = root.join("adb.bat");
+        fs::write(
+            &adb,
+            "@echo off\r\necho %* >> \"%~dp0calls.txt\"\r\necho %* | findstr /C:\" shell ps\" >nul\r\nif not errorlevel 1 goto ps\r\necho %* | findstr /C:\" logcat\" >nul\r\nif not errorlevel 1 goto log\r\nexit /b 0\r\n:ps\r\necho USER PID PPID NAME\r\necho u0_a1 1234 1 com.example.app\r\nexit /b 0\r\n:log\r\necho 06-11 12:00:00.123  1234  5678 I Tag: hello\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: root.clone(),
+            adb: Some(adb.clone()),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.start_logcat_with(&adb);
+        assert!(
+            studio.logcat_ps_output.contains("com.example.app"),
+            "{}",
+            studio.logcat_ps_output
+        );
+        // The stream reader is a thread; drain it with a bounded wait.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while studio
+            .logcat_log
+            .iter()
+            .all(|line| !line.contains("hello"))
+            && std::time::Instant::now() < deadline
+        {
+            studio.poll_logcat();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(studio
+            .logcat_log
+            .iter()
+            .any(|line| line.contains("hello")));
+
+        // Pausing keeps incoming lines out of the view.
+        studio.logcat_paused = true;
+        assert!(!studio.accept_logcat_line(
+            "06-11 12:00:00.123  1234  5678 I Tag: paused",
+            studio.logcat_generation
+        ));
+
+        // Clear bumps the generation; stale lines are rejected.
+        studio.logcat_paused = false;
+        let generation = studio.logcat_generation;
+        studio.clear_logcat();
+        assert_eq!(studio.logcat_generation, generation + 1);
+        assert!(studio.logcat_log.is_empty());
+        assert!(!studio.accept_logcat_line("stale", generation));
+        assert!(studio.accept_logcat_line("fresh", studio.logcat_generation));
+
+        // Package filter keeps only the app pid's lines.
+        studio.logcat_paused = false;
+        studio.clear_logcat();
+        studio.accept_logcat_line(
+            "06-11 12:00:00.123  1234  5678 I Tag: app line",
+            studio.logcat_generation,
+        );
+        studio.accept_logcat_line(
+            "06-11 12:00:00.123  9999  5678 I Tag: other line",
+            studio.logcat_generation,
+        );
+        studio.configs.push(RunConfig {
+            label: "app".to_string(),
+            task: ":app:assembleDebug".to_string(),
+            module: ":app".to_string(),
+            variant: "debug".to_string(),
+            module_dir: root.clone(),
+            application_id: "com.example.app".to_string(),
+        });
+        studio.selected_config = 0;
+        let removed = studio.filter_logcat_to_package();
+        assert_eq!(removed, 1);
+        let text = studio.logcat_log.text();
+        assert!(text.contains("app line"), "{text}");
+        assert!(!text.contains("other line"), "{text}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debug_client_transmits_and_detaches_cleanly() {
+        let root = scratch("debug-transmit");
+        let adb = root.join("adb.bat");
+        fs::write(&adb, "@echo off\r\nexit /b 0\r\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.sdk_location = Some(crate::sdk::SdkLocation {
+            root: root.clone(),
+            adb: Some(adb.clone()),
+            emulator: None,
+            avdmanager: None,
+            sdkmanager: None,
+        });
+
+        // One queued reply for the frames command, sent with request id 1.
+        let reply = crate::jdwp::encode_reply(1, 0, &[]);
+        studio.debug_client = Some(crate::debugger_client::DebuggerClient::new(
+            SessionTransport(Box::new(FakeJdwp::new(vec![reply]))),
+        ));
+        studio.debug_request_id = 1;
+        let command = crate::debugger::frames(102, 0, u32::MAX, 8);
+        assert_eq!(studio.send_debug_command(&command).unwrap(), 1);
+
+        // The reply payload lands in the existing frame list.
+        let mut writer = crate::jdwp::Writer::new();
+        writer
+            .u4(1)
+            .id(11, 8)
+            .u1(1)
+            .id(21, 8)
+            .id(31, 8)
+            .u8(0);
+        studio
+            .read_debug_reply(&command, &writer.into_bytes())
+            .unwrap();
+        assert_eq!(studio.debug.frames.len(), 1);
+        assert_eq!(studio.debug.frames[0].id, 11);
+
+        // A stale suspension id is rejected once the thread list is known.
+        let mut threads = crate::jdwp::Writer::new();
+        threads.u4(1).id(101, 8).string("main");
+        studio.load_debug_threads(&threads.into_bytes());
+        studio
+            .debug
+            .set_state(crate::debugger::SessionState::Running);
+        assert!(!studio.accept_debug_suspension(999));
+        assert!(matches!(studio.banner, Some(Banner::Error(_))));
+        assert!(studio.accept_debug_suspension(101));
+
+        // Detach drops the client, the forward and the process id.
+        studio.debug_forward = Some((adb, "emulator-5554".to_string(), 27183));
+        studio.debug_process = Some(4242);
+        studio.stop_debug_session();
+        assert!(studio.debug_client.is_none());
+        assert!(studio.debug_forward.is_none());
+        assert!(studio.debug_process.is_none());
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -182,6 +182,60 @@ pub fn summary(rules: &[Rule]) -> String {
     )
 }
 
+/// Validate every rule, returning `(index, error)` for the invalid ones.
+///
+/// The whole document is checked at once so the settings UI can show each
+/// broken line instead of stopping at the first.
+pub fn validate_all(rules: &[Rule]) -> Vec<(usize, String)> {
+    rules
+        .iter()
+        .enumerate()
+        .filter_map(|(index, rule)| validate(rule).err().map(|error| (index, error)))
+        .collect()
+}
+
+/// One HTTP response as the proxy sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+/// Apply a rule to the original response.
+///
+/// A match-only rule returns the original unchanged. Header names are
+/// case-insensitive: an override replaces an existing value, otherwise it is
+/// appended after the originals.
+pub fn apply_response(rule: &Rule, original: &Response) -> Response {
+    let mut response = original.clone();
+    if let Some(status) = rule.status {
+        response.status = status;
+    }
+    if let Some(body) = &rule.body {
+        response.body = body.clone();
+    }
+    for (name, value) in &rule.headers {
+        match response
+            .headers
+            .iter_mut()
+            .find(|(existing, _)| existing.eq_ignore_ascii_case(name))
+        {
+            Some((_, existing)) => *existing = value.clone(),
+            None => response.headers.push((name.clone(), value.clone())),
+        }
+    }
+    response
+}
+
+/// Whether what the app received is the altered response.
+///
+/// Compares status and body exactly. Headers are not compared because the
+/// client may add its own.
+pub fn verify(observed_status: u16, observed_body: &str, delivered: &Response) -> bool {
+    observed_status == delivered.status && observed_body == delivered.body
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +354,54 @@ mod tests {
         let rules = parse("# proxy overrides\n\n// also a comment\nGET /a -> 200\n  # indented\n");
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].pattern, "/a");
+    }
+
+    #[test]
+    fn overrides_status_body_and_headers() {
+        let rules = parse("GET /api/* -> 500 {\"error\":\"boom\"}\nheader Content-Type: text/plain\nheader X-New: 1");
+        let original = Response {
+            status: 200,
+            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            body: "{}".to_string(),
+        };
+        let delivered = apply_response(&rules[0], &original);
+        assert_eq!(delivered.status, 500);
+        assert_eq!(delivered.body, "{\"error\":\"boom\"}");
+        // The header name matches case-insensitively and is replaced, while a
+        // new one is appended.
+        assert_eq!(
+            delivered.headers,
+            vec![
+                ("content-type".to_string(), "text/plain".to_string()),
+                ("X-New".to_string(), "1".to_string()),
+            ]
+        );
+        assert!(verify(500, "{\"error\":\"boom\"}", &delivered));
+        assert!(!verify(200, "{\"error\":\"boom\"}", &delivered));
+        assert!(!verify(500, "{}", &delivered));
+    }
+
+    #[test]
+    fn a_match_only_rule_delivers_the_original() {
+        let rules = parse("GET /api/*");
+        let original = Response {
+            status: 200,
+            headers: Vec::new(),
+            body: "ok".to_string(),
+        };
+        assert_eq!(apply_response(&rules[0], &original), original);
+        assert!(verify(200, "ok", &original));
+    }
+
+    #[test]
+    fn validate_all_indexes_broken_rules() {
+        let mut good = rule("GET", "/x");
+        good.status = Some(200);
+        let mut bad = rule("", "");
+        bad.status = Some(700);
+        assert!(validate_all(&[good.clone()]).is_empty());
+        let errors = validate_all(&[good, bad]);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, 1);
     }
 }

@@ -96,6 +96,34 @@ fn parse_state(state: &str) -> DeviceState {
     }
 }
 
+/// Serials attached but not yet authorized, in listing order.
+///
+/// adb reports these as `unauthorized`: the USB debugging prompt is waiting
+/// on the device screen, so every command to them is refused.
+pub fn awaiting_approval(devices: &[DeviceInfo]) -> Vec<String> {
+    devices
+        .iter()
+        .filter(|device| device.state == DeviceState::Unauthorized)
+        .map(|device| device.serial.clone())
+        .collect()
+}
+
+/// One-line instruction naming the device that needs approval.
+///
+/// `None` when every attached device is past the authorization step.
+pub fn approval_hint(devices: &[DeviceInfo]) -> Option<String> {
+    let waiting = awaiting_approval(devices);
+    let first = waiting.first()?;
+    let more = if waiting.len() > 1 {
+        format!(" (and {} more)", waiting.len() - 1)
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{first}{more} is awaiting USB debugging approval - allow it on the device screen."
+    ))
+}
+
 /// Extract the Android release and API level from `getprop` output.
 ///
 /// Missing or malformed values stay empty/`None`: the Device Manager can still
@@ -282,6 +310,25 @@ mod device_output_tests {
     use super::*;
 
     /// A real phone prints `[key]: [value]`, not `key=value`.
+    #[test]
+    fn awaiting_approval_names_unauthorized_serials() {
+        let devices = parse_devices(
+            "R58M1 unauthorized\nemulator-5554 device\nR58M2 unauthorized\n",
+        );
+        assert_eq!(awaiting_approval(&devices), vec!["R58M1", "R58M2"]);
+        let hint = approval_hint(&devices).unwrap();
+        assert!(hint.starts_with("R58M1"), "{hint}");
+        assert!(hint.contains("1 more"), "{hint}");
+        assert!(hint.contains("USB debugging"), "{hint}");
+    }
+
+    #[test]
+    fn approval_hint_is_silent_when_every_device_is_authorized() {
+        let devices = parse_devices("R58M1 device\n");
+        assert!(awaiting_approval(&devices).is_empty());
+        assert_eq!(approval_hint(&devices), None);
+    }
+
     #[test]
     fn parses_real_device_bracket_output() {
         let text = "[ro.build.version.release]: [9]\n[ro.build.version.sdk]: [28]\n";

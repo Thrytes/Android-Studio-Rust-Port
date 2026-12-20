@@ -162,12 +162,67 @@ pub fn validate(actions: &[UiAction]) -> Result<(), String> {
         return Err("nothing was recorded".to_string());
     }
     for action in actions {
+        if action.target.trim().is_empty() {
+            return Err(format!("{:?} action has no target", action.kind));
+        }
         // A Type without text would emit typeText("") - reject it instead.
         if action.kind == ActionKind::Type && action.text.as_deref().map_or(true, str::is_empty) {
             return Err(format!("type action for \"{}\" has no text", action.target));
         }
     }
     Ok(())
+}
+
+/// Full JUnit4/Espresso test class around the recorded method.
+///
+/// `package` may be empty (no package line). Class and method names fall back
+/// to `RecordedTest`/`recordedTest` when blank. An unusable recording returns
+/// the [`validate`] error instead of code that cannot compile.
+pub fn espresso_class(
+    actions: &[UiAction],
+    package: &str,
+    class: &str,
+    method: &str,
+) -> Result<String, String> {
+    validate(actions)?;
+    let package = package.trim();
+    let class = if class.trim().is_empty() {
+        "RecordedTest"
+    } else {
+        class.trim()
+    };
+    let method = if method.trim().is_empty() {
+        "recordedTest"
+    } else {
+        method.trim()
+    };
+
+    let mut code = String::new();
+    if !package.is_empty() {
+        code.push_str(&format!("package {package};\n\n"));
+    }
+    code.push_str(
+        "import static androidx.test.espresso.Espresso.onView;\n\
+         import static androidx.test.espresso.action.ViewActions.click;\n\
+         import static androidx.test.espresso.action.ViewActions.swipeDown;\n\
+         import static androidx.test.espresso.action.ViewActions.swipeLeft;\n\
+         import static androidx.test.espresso.action.ViewActions.swipeRight;\n\
+         import static androidx.test.espresso.action.ViewActions.swipeUp;\n\
+         import static androidx.test.espresso.action.ViewActions.typeText;\n\
+         import static androidx.test.espresso.assertion.ViewAssertions.matches;\n\
+         import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;\n\
+         import static androidx.test.espresso.matcher.ViewMatchers.isRoot;\n\
+         import static androidx.test.espresso.matcher.ViewMatchers.withText;\n\
+         import org.junit.Test;\n\n",
+    );
+    code.push_str(&format!("public class {class} {{\n"));
+    for line in espresso_code(actions, method).lines() {
+        code.push_str("    ");
+        code.push_str(line);
+        code.push('\n');
+    }
+    code.push_str("}\n");
+    Ok(code)
 }
 
 /// Whether `text` keeps `open`/`close` balanced and never closes early.
@@ -302,5 +357,38 @@ mod tests {
         );
         assert_eq!(summary(&actions), "4 recorded action(s): 2 click, 1 type, 1 assert");
         assert_eq!(summary(&[]), "0 recorded action(s)");
+    }
+
+    #[test]
+    fn validate_rejects_an_empty_target() {
+        let actions = vec![UiAction {
+            kind: ActionKind::Click,
+            target: "  ".to_string(),
+            text: None,
+        }];
+        assert!(validate(&actions).is_err());
+    }
+
+    #[test]
+    fn espresso_class_wraps_the_method_with_imports() {
+        let actions = parse_recording("click \"Login\"\nswipe up");
+        let code = espresso_class(&actions, "com.example", "LoginTest", "loginWorks").unwrap();
+
+        assert!(code.starts_with("package com.example;\n\n"));
+        assert!(code.contains("import static androidx.test.espresso.Espresso.onView;"));
+        assert!(code.contains("public class LoginTest {"));
+        assert!(code.contains("    @Test"));
+        assert!(code.contains("    public void loginWorks() {"));
+        assert!(code.contains("onView(isRoot()).perform(swipeUp());"));
+        assert!(code.ends_with("}\n"));
+        assert!(editable(&code));
+
+        // A blank package omits the package line, blank names get defaults.
+        let bare = espresso_class(&actions, " ", "", "").unwrap();
+        assert!(!bare.contains("package "));
+        assert!(bare.contains("public class RecordedTest {"));
+        assert!(bare.contains("public void recordedTest() {"));
+        // An unusable recording is refused, not rendered.
+        assert!(espresso_class(&[], "", "", "").is_err());
     }
 }

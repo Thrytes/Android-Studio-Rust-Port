@@ -126,6 +126,61 @@ fn unquote(text: &str) -> &str {
         .unwrap_or(text)
 }
 
+/// Every configuration value of one resource.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariantSet {
+    pub id: u32,
+    pub kind: String,
+    pub name: String,
+    /// `(config, value)`, the default configuration first.
+    pub values: Vec<(String, String)>,
+}
+
+/// Group entries by resource ID, one set per resource.
+///
+/// A repeated (ID, configuration) pair keeps its first value, matching
+/// [`parse_arsc_dump`]. Values are ordered with the default configuration
+/// first, then by configuration name, and the sets by ID.
+pub fn variants(entries: &[ResourceEntry]) -> Vec<VariantSet> {
+    let mut sets: Vec<VariantSet> = Vec::new();
+    for entry in entries {
+        match sets.iter_mut().find(|set| set.id == entry.id) {
+            Some(set) => {
+                if !set
+                    .values
+                    .iter()
+                    .any(|(config, _)| config == &entry.config)
+                {
+                    set.values
+                        .push((entry.config.clone(), entry.value.clone()));
+                }
+            }
+            None => sets.push(VariantSet {
+                id: entry.id,
+                kind: entry.kind.clone(),
+                name: entry.name.clone(),
+                values: vec![(entry.config.clone(), entry.value.clone())],
+            }),
+        }
+    }
+    let is_default = |config: &str| config == DEFAULT_CONFIG;
+    for set in &mut sets {
+        set.values.sort_by(|left, right| {
+            is_default(&right.0)
+                .cmp(&is_default(&left.0))
+                .then_with(|| left.0.cmp(&right.0))
+        });
+    }
+    sets.sort_by(|left, right| left.id.cmp(&right.id));
+    sets
+}
+
+/// One-line count of resources and their configuration values.
+pub fn value_summary(entries: &[ResourceEntry]) -> String {
+    let ids: HashSet<u32> = entries.iter().map(|entry| entry.id).collect();
+    format!("{} resource(s), {} value(s)", ids.len(), entries.len())
+}
+
 /// The entry for `id`, preferring its default configuration.
 ///
 /// The default value is the one shown in an unqualified lookup; another
@@ -363,5 +418,35 @@ mod tests {
         assert!(by_name(&[], "string", "app_name").is_empty());
         assert_eq!(for_config(&[], "string", "app_name", "default"), None);
         assert_eq!(summary(&[]), "0 resource(s)");
+        assert!(variants(&[]).is_empty());
+        assert_eq!(value_summary(&[]), "0 resource(s), 0 value(s)");
+    }
+
+    #[test]
+    fn variants_group_every_configuration_with_default_first() {
+        let entries = vec![
+            entry(0x7f0b0012, "string", "app_name", "de", "DE"),
+            entry(0x7f0b0013, "color", "primary", "default", "#fff"),
+            entry(0x7f0b0012, "string", "app_name", "default", "Rust Studio"),
+            entry(0x7f0b0012, "string", "app_name", "night", "Night"),
+            // A repeated (id, config) is dropped.
+            entry(0x7f0b0012, "string", "app_name", "default", "Other"),
+        ];
+        let sets = variants(&entries);
+        assert_eq!(sets.len(), 2);
+        let app = &sets[0];
+        assert_eq!(app.id, 0x7f0b0012);
+        assert_eq!(app.kind, "string");
+        assert_eq!(app.name, "app_name");
+        assert_eq!(
+            app.values,
+            vec![
+                ("default".to_string(), "Rust Studio".to_string()),
+                ("de".to_string(), "DE".to_string()),
+                ("night".to_string(), "Night".to_string()),
+            ]
+        );
+        assert_eq!(sets[1].values.len(), 1);
+        assert_eq!(value_summary(&entries), "2 resource(s), 5 value(s)");
     }
 }

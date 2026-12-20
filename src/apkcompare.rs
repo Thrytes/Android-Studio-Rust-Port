@@ -223,6 +223,33 @@ fn delta(new: u64, old: u64) -> i64 {
     difference.clamp(i64::MIN as i128, i64::MAX as i128) as i64
 }
 
+/// One comparison of two builds ready for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// Every path with its size and compressed-size deltas, largest first.
+    pub rows: Vec<(String, i64, i64)>,
+    /// Rows whose uncompressed size actually changed.
+    pub changed: usize,
+    /// Paths only in the new build.
+    pub added: usize,
+    /// Paths only in the old build.
+    pub removed: usize,
+    /// `summary` of the two builds.
+    pub summary: String,
+}
+
+/// Compare two listings and count what changed.
+pub fn report(old: &[Entry], new: &[Entry]) -> Report {
+    let rows = compare(old, new);
+    Report {
+        changed: rows.iter().filter(|(_, size, _)| *size != 0).count(),
+        added: added(old, new).len(),
+        removed: removed(old, new).len(),
+        summary: summary(old, new),
+        rows,
+    }
+}
+
 /// New entries whose path did not exist in `old`, in listing order.
 pub fn added<'a>(old: &[Entry], new: &'a [Entry]) -> Vec<&'a Entry> {
     let old_paths: BTreeSet<&str> = old.iter().map(|entry| entry.path.as_str()).collect();
@@ -437,5 +464,30 @@ mod tests {
         let old = vec![entry("a", 2000, 1000)];
         let new = vec![entry("a", 1000, 500)];
         assert_eq!(summary(&old, &new), "APK shrank 1000 B (-50.0%)");
+    }
+
+    #[test]
+    fn report_counts_added_removed_and_changed() {
+        let old = vec![entry("keep", 100, 10), entry("gone", 50, 5), entry("grow", 10, 1)];
+        let new = vec![entry("keep", 100, 10), entry("new", 70, 7), entry("grow", 90, 9)];
+        let report = report(&old, &new);
+        assert_eq!(report.added, 1);
+        assert_eq!(report.removed, 1);
+        // grow, the removed entry and the added entry all changed size.
+        assert_eq!(report.changed, 3);
+        assert_eq!(report.rows.len(), 4);
+        // Largest absolute change (grow, +80) comes first.
+        assert_eq!(report.rows[0].0, "grow");
+        assert_eq!(report.summary, summary(&old, &new));
+    }
+
+    #[test]
+    fn report_of_identical_builds_is_empty() {
+        let build = vec![entry("a", 100, 10), entry("b", 200, 20)];
+        let report = report(&build, &build);
+        assert_eq!(report.added, 0);
+        assert_eq!(report.removed, 0);
+        assert_eq!(report.changed, 0);
+        assert_eq!(report.summary, "APK unchanged");
     }
 }

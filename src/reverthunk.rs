@@ -15,7 +15,11 @@
 /// displayed, validated and re-applied without a second representation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hunk {
+    /// 1-based start on the old side.
     pub old_start: usize,
+    /// 1-based start on the new side: the position in the file on disk when
+    /// reverting.
+    pub new_start: usize,
     pub lines: Vec<String>,
 }
 
@@ -37,10 +41,11 @@ pub fn parse(patch: &str) -> Vec<Hunk> {
             if let Some((hunk, _, _)) = current.take() {
                 hunks.push(hunk);
             }
-            if let Some((old_start, old_count, _, new_count)) = parse_header(line) {
+            if let Some((old_start, old_count, new_start, new_count)) = parse_header(line) {
                 current = Some((
                     Hunk {
                         old_start,
+                        new_start,
                         lines: Vec::new(),
                     },
                     old_count,
@@ -131,6 +136,140 @@ pub fn summary(hunks: &[Hunk], reverted: usize) -> String {
     format!("{} hunk(s), {} reverted", hunks.len(), reverted)
 }
 
+/// Revert the selected lines across several hunks of one file.
+///
+/// `selected[i]` are the 0-based line indices of `hunks[i]` to revert. Hunks
+/// are applied from the last to the first: reverting an earlier hunk changes
+/// the line count and would shift every later hunk's position. `None` when a
+/// selection is invalid or any hunk no longer matches the text - the file is
+/// then left untouched by the caller.
+pub fn revert_selected(text: &str, hunks: &[Hunk], selected: &[Vec<usize>]) -> Option<String> {
+    if hunks.len() != selected.len() {
+        return None;
+    }
+    for (hunk, indices) in hunks.iter().zip(selected) {
+        validate_selection(hunk, indices).ok()?;
+    }
+    let mut text = text.to_string();
+    for (hunk, indices) in hunks.iter().zip(selected).rev() {
+        if indices.is_empty() {
+            continue;
+        }
+        text = revert_lines(&text, hunk, indices)?;
+    }
+    Some(text)
+}
+
+/// One file's revert selection across its hunks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    path: String,
+    hunks: Vec<Hunk>,
+    selections: Vec<Vec<usize>>,
+    original: String,
+}
+
+impl Session {
+    /// Start a selection for `patch` against the file's current `text`.
+    pub fn new(path: &str, patch: &str, text: &str) -> Session {
+        let hunks = parse(patch);
+        let selections = vec![Vec::new(); hunks.len()];
+        Session {
+            path: path.to_string(),
+            hunks,
+            selections,
+            original: text.to_string(),
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn hunks(&self) -> &[Hunk] {
+        &self.hunks
+    }
+
+    pub fn selected(&self, hunk: usize) -> &[usize] {
+        self.selections.get(hunk).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn is_selected(&self, hunk: usize, line: usize) -> bool {
+        self.selected(hunk).contains(&line)
+    }
+
+    /// Select or deselect one hunk line; context lines are rejected.
+    pub fn toggle(&mut self, hunk: usize, line: usize) -> Result<bool, String> {
+        let target = self
+            .hunks
+            .get(hunk)
+            .ok_or_else(|| format!("hunk {hunk} is out of range"))?;
+        validate_selection(target, &[line])?;
+        let selection = self
+            .selections
+            .get_mut(hunk)
+            .ok_or_else(|| format!("hunk {hunk} is out of range"))?;
+        if let Some(position) = selection.iter().position(|&index| index == line) {
+            selection.remove(position);
+            Ok(false)
+        } else {
+            selection.push(line);
+            selection.sort_unstable();
+            Ok(true)
+        }
+    }
+
+    /// Select every changed line of one hunk.
+    pub fn select_all(&mut self, hunk: usize) -> bool {
+        let Some(target) = self.hunks.get(hunk) else {
+            return false;
+        };
+        let indices: Vec<usize> = target
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| !line.starts_with(' '))
+            .map(|(index, _)| index)
+            .collect();
+        if indices.is_empty() {
+            return false;
+        }
+        if let Some(selection) = self.selections.get_mut(hunk) {
+            *selection = indices;
+        }
+        true
+    }
+
+    /// Clear one hunk's selection.
+    pub fn clear(&mut self, hunk: usize) -> bool {
+        match self.selections.get_mut(hunk) {
+            Some(selection) if !selection.is_empty() => {
+                selection.clear();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn selected_count(&self) -> usize {
+        self.selections.iter().map(Vec::len).sum()
+    }
+
+    /// The file text after reverting the selection, or None when it does not
+    /// apply (the caller then shows the error instead of writing).
+    pub fn preview(&self) -> Option<String> {
+        revert_selected(&self.original, &self.hunks, &self.selections)
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "{} - {} selected",
+            summary(&self.hunks, self.selections.iter().filter(|s| !s.is_empty()).count()),
+            self.selected_count()
+        )
+    }
+}
+
 /// Reverse-apply `hunk` to `text`, keeping only changes accepted by `selected`.
 fn apply<F>(text: &str, hunk: &Hunk, selected: F) -> Option<String>
 where
@@ -186,19 +325,22 @@ where
 
 /// 0-based index in the file where the hunk begins.
 ///
-/// `old_start` is 1-based. A hunk with no old-side lines is a pure insertion,
-/// and git points it at the line *after* which to insert, so only that case
-/// keeps the start as-is instead of subtracting one.
+/// Reverting applies the hunk to the *new* side (the file on disk), so the
+/// position comes from `new_start`, not `old_start`: earlier hunks in the
+/// same patch may have changed the line count. `new_start` is 1-based. A hunk
+/// with no new-side lines is a pure deletion, and git points it at the line
+/// after which to delete, so only that case keeps the start as-is instead of
+/// subtracting one.
 fn hunk_start(hunk: &Hunk) -> usize {
-    let old_count = hunk
+    let new_count = hunk
         .lines
         .iter()
-        .filter(|line| !line.starts_with('+'))
+        .filter(|line| !line.starts_with('-'))
         .count();
-    if old_count == 0 {
-        hunk.old_start
+    if new_count == 0 {
+        hunk.new_start
     } else {
-        hunk.old_start.saturating_sub(1)
+        hunk.new_start.saturating_sub(1)
     }
 }
 
@@ -284,7 +426,9 @@ index 1111111..2222222 100644
         let hunks = parse(TWO_HUNKS);
         assert_eq!(hunks.len(), 2);
         assert_eq!(hunks[0].old_start, 1);
+        assert_eq!(hunks[0].new_start, 1);
         assert_eq!(hunks[1].old_start, 10);
+        assert_eq!(hunks[1].new_start, 11);
         assert_eq!(hunks[0].lines.len(), 5);
         assert_eq!(hunks[1].lines.len(), 3);
     }
@@ -371,5 +515,86 @@ index 1111111..2222222 100644
     fn keeps_missing_trailing_newline() {
         let hunk = parse("@@ -1,1 +1,2 @@\n keep\n+extra\n").remove(0);
         assert_eq!(revert_hunk("keep\nextra", &hunk).as_deref(), Some("keep"));
+    }
+
+    /// Two hunks where the first adds a line, so the second's old and new
+    /// starts differ: reverting must use the new-side position.
+    const SHIFTED: &str = "@@ -1,1 +1,2 @@\n keep\n+first\n@@ -3,1 +4,2 @@\n five\n+second\n";
+    const SHIFTED_NEW: &str = "keep\nfirst\nfour\nfive\nsecond\n";
+
+    #[test]
+    fn hunk_start_uses_the_new_side() {
+        let hunks = parse(SHIFTED);
+        // new_start 4 -> index 3 is "five"; old_start would point at "four".
+        assert_eq!(
+            revert_hunk(SHIFTED_NEW, &hunks[1]).as_deref(),
+            Some("keep\nfirst\nfour\nfive\n")
+        );
+    }
+
+    #[test]
+    fn revert_selected_applies_hunks_from_the_last_to_the_first() {
+        let hunks = parse(SHIFTED);
+        let reverted = revert_selected(SHIFTED_NEW, &hunks, &[vec![1], vec![1]]).unwrap();
+        assert_eq!(reverted, "keep\nfour\nfive\n");
+    }
+
+    #[test]
+    fn revert_selected_rejects_bad_selections() {
+        let hunks = parse(SHIFTED);
+        // One selection list per hunk is required.
+        assert_eq!(revert_selected(SHIFTED_NEW, &hunks, &[vec![1]]), None);
+        // Index 0 is a context line.
+        assert_eq!(
+            revert_selected(SHIFTED_NEW, &hunks, &[vec![0], vec![]]),
+            None
+        );
+        // An out-of-range line.
+        assert_eq!(
+            revert_selected(SHIFTED_NEW, &hunks, &[vec![9], vec![]]),
+            None
+        );
+    }
+
+    #[test]
+    fn session_toggles_and_rejects_context() {
+        let mut session = Session::new("src/main.rs", MIXED, MIXED_NEW);
+        assert_eq!(session.path(), "src/main.rs");
+        assert_eq!(session.hunks().len(), 1);
+        assert!(session.toggle(0, 1).unwrap());
+        assert!(session.is_selected(0, 1));
+        assert!(!session.toggle(0, 1).unwrap());
+        assert!(session.toggle(0, 0).is_err());
+        assert!(session.toggle(9, 0).is_err());
+    }
+
+    #[test]
+    fn session_select_all_and_clear() {
+        let mut session = Session::new("src/main.rs", MIXED, MIXED_NEW);
+        assert!(session.select_all(0));
+        assert_eq!(session.selected(0), &[1, 2, 3]);
+        assert_eq!(session.selected_count(), 3);
+        assert!(session.clear(0));
+        assert!(!session.clear(0));
+        assert_eq!(session.selected_count(), 0);
+        assert!(!session.select_all(9));
+    }
+
+    #[test]
+    fn session_preview_reverts_the_selection() {
+        let mut session = Session::new("src/main.rs", MIXED, MIXED_NEW);
+        session.toggle(0, 3).unwrap();
+        assert_eq!(
+            session.preview().as_deref(),
+            Some("fn main() {\n    new();\n    done();\n")
+        );
+    }
+
+    #[test]
+    fn session_summary_counts_hunks_and_lines() {
+        let mut session = Session::new("src/main.rs", SHIFTED, SHIFTED_NEW);
+        session.toggle(0, 1).unwrap();
+        session.toggle(1, 1).unwrap();
+        assert_eq!(session.summary(), "2 hunk(s), 2 reverted - 2 selected");
     }
 }

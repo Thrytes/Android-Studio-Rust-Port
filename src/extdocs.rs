@@ -64,6 +64,21 @@ pub fn parse(text: &str) -> Vec<LibraryDoc> {
     docs
 }
 
+/// Split a Maven coordinate (`group:artifact:version`) into the library and
+/// version keys used by the mapping text.
+///
+/// The version is the last segment, matching [`parse`]. Both sides must be
+/// non-empty, so an incomplete coordinate is rejected instead of half-used.
+pub fn split_coordinate(coordinate: &str) -> Option<(String, String)> {
+    let (library, version) = coordinate.trim().rsplit_once(':')?;
+    let library = library.trim();
+    let version = version.trim();
+    if library.is_empty() || version.is_empty() {
+        return None;
+    }
+    Some((library.to_string(), version.to_string()))
+}
+
 /// Find the mapping for a library and version.
 ///
 /// The exact version wins because a symbol opened from a project should link
@@ -199,6 +214,20 @@ a.example:core:2.0 = https://second.example/
         // The first mapping of a pair wins; the repeated line is dropped.
         assert_eq!(docs[0].base_url, "https://first.example/");
         assert_eq!(docs[1].version, "2.0");
+    }
+
+    #[test]
+    fn splits_a_maven_coordinate() {
+        assert_eq!(
+            split_coordinate("androidx.core:core-ktx:1.12.0"),
+            Some((
+                "androidx.core:core-ktx".to_string(),
+                "1.12.0".to_string()
+            ))
+        );
+        assert_eq!(split_coordinate("no-colon"), None);
+        assert_eq!(split_coordinate(":1.0"), None);
+        assert_eq!(split_coordinate("a.example:core:"), None);
     }
 
     #[test]

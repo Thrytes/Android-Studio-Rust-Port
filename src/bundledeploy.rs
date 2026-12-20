@@ -216,6 +216,55 @@ pub fn install_command(apks: &str, serial: &str) -> String {
     format!("bundletool install-apks --apks={apks} --device-id={serial}")
 }
 
+/// Everything needed to install one bundle on one device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallPlan {
+    /// Base first, then every compatible split.
+    pub apks: Vec<String>,
+    /// `adb install-multiple` for exactly those files, empty when none fit.
+    pub install: String,
+    /// bundletool alternative that installs the whole `.apks` set.
+    pub bundletool: String,
+    /// bundletool device spec JSON matching the device.
+    pub device_spec: String,
+    /// One-line description.
+    pub summary: String,
+}
+
+/// Prepare the device-filtered install of one bundle.
+///
+/// `apks` is the `.apks` file bundletool produced; it is only used for the
+/// bundletool alternative, while the adb command lists the selected split
+/// files themselves.
+pub fn install_plan(
+    set: &SplitSet,
+    serial: &str,
+    abi: &str,
+    density: &str,
+    language: &str,
+    sdk: u32,
+    apks: &str,
+) -> InstallPlan {
+    let chosen = select(set, abi, density, language);
+    let install = if chosen.is_empty() {
+        "No compatible splits: nothing to install".to_string()
+    } else {
+        format!("adb -s {serial} install-multiple -r {}", chosen.join(" "))
+    };
+    let summary = format!(
+        "{} split(s) for {serial} ({} ABI, {density}, {language})",
+        chosen.len(),
+        if abi.is_empty() { "any" } else { abi }
+    );
+    InstallPlan {
+        install,
+        bundletool: install_command(apks, serial),
+        device_spec: device_spec(abi, density, sdk, &[language.to_string()]),
+        summary,
+        apks: chosen,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +422,54 @@ mod tests {
             install_command("app.apks", "emulator-5554"),
             "bundletool install-apks --apks=app.apks --device-id=emulator-5554"
         );
+    }
+
+    #[test]
+    fn install_plan_keeps_only_device_compatible_splits() {
+        let set = parse_splits(
+            "splits/base-master.apk\n\
+             splits/base-arm64_v8a.apk\n\
+             splits/base-x86_64.apk\n\
+             splits/base-xxhdpi.apk\n\
+             splits/base-hdpi.apk\n\
+             splits/feature-x-de.apk\n\
+             splits/feature-x-fr.apk\n",
+        );
+        let plan = install_plan(
+            &set,
+            "emulator-5554",
+            "arm64-v8a",
+            "xxhdpi",
+            "de",
+            34,
+            "app.apks",
+        );
+        assert_eq!(
+            plan.apks,
+            vec![
+                "splits/base-master.apk".to_string(),
+                "splits/base-arm64_v8a.apk".to_string(),
+                "splits/base-xxhdpi.apk".to_string(),
+                "splits/feature-x-de.apk".to_string(),
+            ]
+        );
+        assert!(plan.install.starts_with(
+            "adb -s emulator-5554 install-multiple -r splits/base-master.apk"
+        ));
+        assert_eq!(
+            plan.bundletool,
+            "bundletool install-apks --apks=app.apks --device-id=emulator-5554"
+        );
+        assert!(plan.device_spec.contains("\"screenDensity\":480"));
+        assert!(plan.device_spec.contains("\"supportedLocales\":[\"de\"]"));
+        assert_eq!(plan.summary, "4 split(s) for emulator-5554 (arm64-v8a ABI, xxhdpi, de)");
+    }
+
+    #[test]
+    fn install_plan_without_a_base_refuses_to_install() {
+        let plan = install_plan(&SplitSet::default(), "serial", "", "mdpi", "en", 30, "app.apks");
+        assert!(plan.apks.is_empty());
+        assert!(plan.install.contains("nothing to install"));
+        assert!(plan.summary.starts_with("0 split(s)"));
     }
 }

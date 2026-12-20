@@ -84,6 +84,51 @@ pub fn plan(serial: &str, remote: u16, local: u16) -> Vec<String> {
     ]
 }
 
+/// The mapping for `serial`/`remote`, if it is active.
+pub fn find<'a>(items: &'a [Reverse], serial: &str, remote: u16) -> Option<&'a Reverse> {
+    items
+        .iter()
+        .find(|item| item.serial == serial && item.remote == remote)
+}
+
+/// A reverse mapping together with whether it still has to be removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tunnel {
+    pub serial: String,
+    pub remote: u16,
+    pub local: u16,
+    /// False once the removal command has been handed out.
+    pub active: bool,
+}
+
+impl Tunnel {
+    pub fn new(serial: &str, remote: u16, local: u16) -> Self {
+        Self {
+            serial: serial.to_string(),
+            remote,
+            local,
+            active: true,
+        }
+    }
+
+    /// Command that creates the mapping.
+    pub fn create_command(&self) -> String {
+        command(&self.serial, self.remote, self.local)
+    }
+
+    /// Command that removes the mapping, exactly once.
+    ///
+    /// The second call returns `None`: removing a mapping twice would only
+    /// print an error, and a caller cleaning up in several places should not.
+    pub fn finish(&mut self) -> Option<String> {
+        if !self.active {
+            return None;
+        }
+        self.active = false;
+        Some(remove_command(&self.serial, self.remote))
+    }
+}
+
 /// One-line overview: total mappings and distinct devices.
 pub fn summary(items: &[Reverse]) -> String {
     let mut serials: Vec<&str> = items.iter().map(|item| item.serial.as_str()).collect();
@@ -173,5 +218,31 @@ mod tests {
     fn empty_input_is_harmless() {
         assert!(parse("").is_empty());
         assert_eq!(summary(&[]), "0 reverse(s) on 0 device(s)");
+        assert!(find(&[], "a", 1).is_none());
+    }
+
+    #[test]
+    fn find_matches_serial_and_remote_port() {
+        let items = parse("a tcp:8080 tcp:1\nb tcp:8080 tcp:2\n");
+        assert_eq!(find(&items, "a", 8080).unwrap().local, 1);
+        assert_eq!(find(&items, "b", 8080).unwrap().local, 2);
+        assert!(find(&items, "a", 9090).is_none());
+        assert!(find(&items, "c", 8080).is_none());
+    }
+
+    #[test]
+    fn tunnel_removes_exactly_once() {
+        let mut tunnel = Tunnel::new("abc123", 8080, 3000);
+        assert_eq!(
+            tunnel.create_command(),
+            "adb -s abc123 reverse tcp:8080 tcp:3000"
+        );
+        assert!(tunnel.active);
+        assert_eq!(
+            tunnel.finish(),
+            Some("adb -s abc123 reverse --remove tcp:8080".to_string())
+        );
+        assert!(!tunnel.active);
+        assert_eq!(tunnel.finish(), None);
     }
 }

@@ -84,6 +84,94 @@ pub fn validate(field: &BuildField) -> Result<(), String> {
     Ok(())
 }
 
+/// Insert `line` after the 0-based `index` line, keeping the line endings.
+fn insert_after_line(text: &str, index: usize, line: &str) -> String {
+    let mut out = String::with_capacity(text.len() + line.len() + 2);
+    for (current, raw) in text.split_inclusive('\n').enumerate() {
+        out.push_str(raw);
+        if current != index {
+            continue;
+        }
+        if raw.ends_with("\r\n") {
+            out.push_str(line);
+            out.push_str("\r\n");
+        } else if raw.ends_with('\n') {
+            out.push_str(line);
+            out.push('\n');
+        } else {
+            // Last line had no newline: keep the old text and add one.
+            out.push('\n');
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// Add one validated declaration to a build script.
+///
+/// The line goes after the last existing `buildConfigField` so the list stays
+/// together, or right after the `defaultConfig {` opening line when there is
+/// none. The file's indentation and line endings are reused. A field already
+/// declared by name is refused instead of duplicated.
+pub fn add(text: &str, field: &BuildField) -> Result<String, String> {
+    validate(field)?;
+    if parse(text)
+        .iter()
+        .any(|existing| existing.name == field.name)
+    {
+        return Err(format!("field '{}' is already declared", field.name));
+    }
+    let declaration = generate(field);
+
+    if let Some((index, line)) = text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(CALL))
+        .last()
+    {
+        let indent = &line[..line.len() - line.trim_start().len()];
+        return Ok(insert_after_line(
+            text,
+            index,
+            &format!("{indent}{declaration}"),
+        ));
+    }
+
+    if let Some((index, line)) = text.lines().enumerate().find(|(_, line)| {
+        line.trim_start().starts_with("defaultConfig") && line.contains('{')
+    }) {
+        let indent = format!("{}    ", &line[..line.len() - line.trim_start().len()]);
+        return Ok(insert_after_line(
+            text,
+            index,
+            &format!("{indent}{declaration}"),
+        ));
+    }
+
+    Err("no defaultConfig { } block or existing buildConfigField to extend".to_string())
+}
+
+/// A previewed field addition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// Build script with the declaration added.
+    pub text: String,
+    /// Kotlin expression that reads the constant.
+    pub reference: String,
+    /// `summary` of the fields in `text`.
+    pub summary: String,
+}
+
+/// Preview adding `field` and the reference it enables.
+pub fn plan(text: &str, field: &BuildField) -> Result<Plan, String> {
+    let text = add(text, field)?;
+    Ok(Plan {
+        reference: reference(field),
+        summary: summary(&parse(&text)),
+        text,
+    })
+}
+
 /// One-line description of the field list, e.g.
 /// `2 field(s): API_URL String, TIMEOUT int`.
 pub fn summary(fields: &[BuildField]) -> String {
@@ -264,5 +352,50 @@ mod tests {
         assert!(parse("").is_empty());
         assert!(parse("android { defaultConfig { } }").is_empty());
         assert_eq!(summary(&[]), "0 field(s)");
+    }
+
+    #[test]
+    fn add_extends_the_existing_declaration_list() {
+        let text = "android {\n    defaultConfig {\n        buildConfigField(\"int\", \"TIMEOUT\", \"30\")\n    }\n}\n";
+        let updated = add(text, &field("API_URL", "String", "\"https://x\"")).unwrap();
+        assert!(updated.contains(
+            "        buildConfigField(\"int\", \"TIMEOUT\", \"30\")\n        buildConfigField(\"String\", \"API_URL\", \"\\\"https://x\\\"\")\n"
+        ));
+        assert_eq!(parse(&updated).len(), 2);
+    }
+
+    #[test]
+    fn add_uses_default_config_when_no_field_exists() {
+        let text = "android {\n    defaultConfig {\n        minSdk = 24\n    }\n}\n";
+        let updated = add(text, &field("DEBUG", "boolean", "true")).unwrap();
+        assert!(updated.contains(
+            "    defaultConfig {\n        buildConfigField(\"boolean\", \"DEBUG\", \"true\")\n        minSdk = 24\n"
+        ));
+    }
+
+    #[test]
+    fn add_keeps_crlf_and_a_missing_final_newline() {
+        let text = "android {\r\n    defaultConfig {\r\n    }\r\n}";
+        let updated = add(text, &field("FLAG", "boolean", "false")).unwrap();
+        assert!(updated.contains("    defaultConfig {\r\n        buildConfigField(\"boolean\", \"FLAG\", \"false\")\r\n"));
+    }
+
+    #[test]
+    fn add_refuses_duplicates_bad_fields_and_a_missing_block() {
+        let text = "android {\n    defaultConfig {\n        buildConfigField(\"int\", \"TIMEOUT\", \"30\")\n    }\n}\n";
+        assert!(add(text, &field("TIMEOUT", "int", "60")).is_err());
+        assert!(add(text, &field("bad", "int", "1")).is_err());
+        assert!(add(text, &field("X", "Date", "1")).is_err());
+        assert!(add("android {\n}\n", &field("X", "int", "1")).is_err());
+    }
+
+    #[test]
+    fn plan_returns_the_text_reference_and_summary() {
+        let text = "android {\n    defaultConfig {\n    }\n}\n";
+        let preview = plan(text, &field("API_URL", "String", "\"x\"")).unwrap();
+        assert_eq!(preview.reference, "BuildConfig.API_URL");
+        assert_eq!(preview.summary, "1 field(s): API_URL String");
+        assert!(preview.text.contains("buildConfigField"));
+        assert!(plan("android {\n}\n", &field("X", "int", "1")).is_err());
     }
 }

@@ -94,6 +94,85 @@ pub fn summary(toolchains: &[Toolchain], gradle_jvm: u32) -> String {
     )
 }
 
+/// Major Java version from `java -version` or `javac -version` output.
+///
+/// Handles the modern `"17.0.9"` form and the old `"1.8.0_392"` scheme, which
+/// means Java 8. Lines that carry no version are ignored.
+pub fn parse_java_version(output: &str) -> Option<u32> {
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        if !(lower.contains("version")
+            || lower.starts_with("javac ")
+            || lower.starts_with("java "))
+        {
+            continue;
+        }
+        // The version is the first quoted token, or the last word for the
+        // unquoted `javac 21.0.1` form.
+        let token = line
+            .split('"')
+            .nth(1)
+            .unwrap_or_else(|| line.split_whitespace().last().unwrap_or(""));
+        if let Some(major) = major_from_token(token) {
+            return Some(major);
+        }
+    }
+    None
+}
+
+/// Major version from a version-like token such as `17.0.9` or `1.8.0_392`.
+///
+/// The legacy `1.x` spelling means Java x, so `1.8` is 8.
+fn major_from_token(token: &str) -> Option<u32> {
+    let mut parts = token.split(|ch: char| !ch.is_ascii_digit());
+    let first = parts.find_map(|part| part.parse::<u32>().ok())?;
+    if first == 1 {
+        if let Some(second) = parts.find_map(|part| part.parse::<u32>().ok()) {
+            return Some(second);
+        }
+    }
+    Some(first)
+}
+
+/// Major version from a JDK installation path, e.g. `jdk-17.0.9` -> 17.
+///
+/// Only the last path segment is read. A path without a version returns
+/// `None` instead of guessing.
+pub fn version_from_path(path: &str) -> Option<u32> {
+    let segment = path.rsplit(['\\', '/']).find(|part| !part.is_empty())?;
+    major_from_token(segment)
+}
+
+/// Combined toolchain view for one task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub chosen: Option<Toolchain>,
+    pub gradle_jvm: u32,
+    /// True when the chosen toolchain compiles on another JDK.
+    pub differs: bool,
+    /// `describe` of the chosen toolchain, or the Gradle JVM line.
+    pub description: String,
+    pub summary: String,
+}
+
+/// Build the report shown next to a task's build script.
+pub fn report(build_scripts: &str, gradle_jvm: u32) -> Report {
+    let toolchains = parse(build_scripts);
+    let chosen = chosen(&toolchains, gradle_jvm).cloned();
+    let differs = differs(chosen.as_ref(), gradle_jvm);
+    let description = match &chosen {
+        Some(toolchain) => describe(toolchain, gradle_jvm),
+        None => format!("Java {gradle_jvm} (Gradle JVM)"),
+    };
+    Report {
+        chosen,
+        gradle_jvm,
+        differs,
+        description,
+        summary: summary(&toolchains, gradle_jvm),
+    }
+}
+
 /// Match the version-selecting declarations this IDE understands.
 fn declaration(line: &str) -> Option<(&'static str, u32)> {
     // Order matters only for readability: the markers are mutually exclusive
@@ -276,5 +355,48 @@ mod tests {
     fn handles_empty_input() {
         assert!(parse("").is_empty());
         assert_eq!(summary(&[], 21), "0 toolchain(s), 0 differs from Gradle JVM 21");
+    }
+
+    #[test]
+    fn parses_java_versions_from_common_outputs() {
+        assert_eq!(
+            parse_java_version("openjdk version \"17.0.9\" 2023-10-17"),
+            Some(17)
+        );
+        assert_eq!(parse_java_version("java version \"1.8.0_392\""), Some(8));
+        assert_eq!(parse_java_version("javac 21.0.1"), Some(21));
+        assert_eq!(parse_java_version("openjdk version \"21\""), Some(21));
+        assert_eq!(
+            parse_java_version("OpenJDK Runtime Environment (build 17.0.9+9)"),
+            None
+        );
+        assert_eq!(parse_java_version(""), None);
+    }
+
+    #[test]
+    fn report_names_a_differing_toolchain() {
+        let text = "java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }";
+        let report = report(text, 21);
+        assert!(report.differs);
+        assert_eq!(report.chosen.unwrap().version, 17);
+        assert_eq!(report.description, "Java 17 (toolchain), Gradle runs on 21");
+        assert_eq!(report.summary, "1 toolchain(s), 1 differs from Gradle JVM 21");
+    }
+
+    #[test]
+    fn report_without_a_toolchain_uses_the_gradle_jvm() {
+        let report = report("", 21);
+        assert!(!report.differs);
+        assert!(report.chosen.is_none());
+        assert_eq!(report.description, "Java 21 (Gradle JVM)");
+    }
+
+    #[test]
+    fn version_from_a_jdk_path() {
+        assert_eq!(version_from_path("C:\\Program Files\\Java\\jdk-17"), Some(17));
+        assert_eq!(version_from_path("C:/Java/jdk-21.0.1"), Some(21));
+        assert_eq!(version_from_path("C:\\Java\\jdk1.8.0_392"), Some(8));
+        assert_eq!(version_from_path("C:\\Java\\java"), None);
+        assert_eq!(version_from_path(""), None);
     }
 }

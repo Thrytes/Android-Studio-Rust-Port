@@ -188,6 +188,256 @@ pub fn parse_markers(text: &str) -> Vec<Conflict> {
     conflicts
 }
 
+/// Which input pane of the merge editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane {
+    Base,
+    Left,
+    Right,
+}
+
+impl Pane {
+    /// Title shown on the pane.
+    pub fn label(self) -> &'static str {
+        match self {
+            Pane::Base => "Base",
+            Pane::Left => "Left (mine)",
+            Pane::Right => "Right (theirs)",
+        }
+    }
+}
+
+/// One conflict plus its resolution state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hunk {
+    pub conflict: Conflict,
+    /// Chosen output lines; `None` while the conflict is unresolved.
+    pub resolution: Option<Vec<String>>,
+}
+
+/// Interactive three-way merge session behind the merge editor (RS-302).
+///
+/// The session keeps the three inputs, the marked merge output and one
+/// [`Hunk`] per conflict. Resolving a hunk replaces its marker block in
+/// [`Session::merged`]; the merged text is rebuilt from the original marked
+/// output, so resolutions never shift the positions of later hunks.
+#[derive(Debug, Clone)]
+pub struct Session {
+    base: String,
+    left: String,
+    right: String,
+    /// Merge output with every conflict still marked.
+    marked: String,
+    /// Conflicts in output order, parallel to the marker blocks.
+    hunks: Vec<Hunk>,
+    /// Selected hunk in the editor.
+    active: usize,
+}
+
+impl Session {
+    /// Merge the three inputs and start with every conflict unresolved.
+    pub fn new(base: &str, left: &str, right: &str) -> Session {
+        let (marked, conflicts) = merge(base, left, right);
+        let hunks = conflicts
+            .into_iter()
+            .map(|conflict| Hunk {
+                conflict,
+                resolution: None,
+            })
+            .collect();
+        Session {
+            base: base.to_string(),
+            left: left.to_string(),
+            right: right.to_string(),
+            marked,
+            hunks,
+            active: 0,
+        }
+    }
+
+    /// Text of one input pane.
+    pub fn pane(&self, pane: Pane) -> &str {
+        match pane {
+            Pane::Base => &self.base,
+            Pane::Left => &self.left,
+            Pane::Right => &self.right,
+        }
+    }
+
+    /// Merge output with conflict markers still in place.
+    pub fn marked(&self) -> &str {
+        &self.marked
+    }
+
+    /// Every hunk in output order.
+    pub fn hunks(&self) -> &[Hunk] {
+        &self.hunks
+    }
+
+    /// One hunk by index.
+    pub fn hunk(&self, index: usize) -> Option<&Hunk> {
+        self.hunks.get(index)
+    }
+
+    /// Index of the selected hunk, when there is any conflict at all.
+    pub fn active(&self) -> Option<usize> {
+        (!self.hunks.is_empty()).then_some(self.active)
+    }
+
+    /// The selected hunk.
+    pub fn active_hunk(&self) -> Option<&Hunk> {
+        self.hunks.get(self.active)
+    }
+
+    /// Select a hunk; out-of-range indices are ignored.
+    pub fn select(&mut self, index: usize) -> bool {
+        if index < self.hunks.len() {
+            self.active = index;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Select the next unresolved hunk, wrapping around; `None` when all are
+    /// resolved.
+    pub fn next_pending(&mut self) -> Option<usize> {
+        self.step_pending(true)
+    }
+
+    /// Select the previous unresolved hunk, wrapping around.
+    pub fn prev_pending(&mut self) -> Option<usize> {
+        self.step_pending(false)
+    }
+
+    fn step_pending(&mut self, forward: bool) -> Option<usize> {
+        let len = self.hunks.len();
+        for offset in 1..=len {
+            let index = if forward {
+                (self.active + offset) % len
+            } else {
+                (self.active + len - offset) % len
+            };
+            if self.hunks[index].resolution.is_none() {
+                self.active = index;
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    /// Resolve one hunk with `"left"`, `"right"`, `"base"` or literal text.
+    pub fn resolve(&mut self, index: usize, choice: &str) -> bool {
+        let Some(hunk) = self.hunks.get_mut(index) else {
+            return false;
+        };
+        hunk.resolution = Some(resolution_lines(&hunk.conflict, choice));
+        true
+    }
+
+    /// Resolve the selected hunk.
+    pub fn resolve_active(&mut self, choice: &str) -> bool {
+        self.resolve(self.active, choice)
+    }
+
+    /// Resolve every unresolved hunk the same way.
+    pub fn resolve_all(&mut self, choice: &str) {
+        for index in 0..self.hunks.len() {
+            if self.hunks[index].resolution.is_none() {
+                self.resolve(index, choice);
+            }
+        }
+    }
+
+    /// Return one hunk to the unresolved marker block.
+    pub fn reset(&mut self, index: usize) -> bool {
+        let Some(hunk) = self.hunks.get_mut(index) else {
+            return false;
+        };
+        hunk.resolution = None;
+        true
+    }
+
+    /// Return every hunk to the unresolved state.
+    pub fn reset_all(&mut self) {
+        for hunk in &mut self.hunks {
+            hunk.resolution = None;
+        }
+    }
+
+    /// Number of hunks with a chosen resolution.
+    pub fn resolved(&self) -> usize {
+        self.hunks
+            .iter()
+            .filter(|hunk| hunk.resolution.is_some())
+            .count()
+    }
+
+    /// Number of hunks still showing markers.
+    pub fn unresolved(&self) -> usize {
+        self.hunks.len() - self.resolved()
+    }
+
+    /// Total conflict count.
+    pub fn total(&self) -> usize {
+        self.hunks.len()
+    }
+
+    /// Every conflict has a resolution.
+    pub fn all_resolved(&self) -> bool {
+        self.unresolved() == 0
+    }
+
+    /// One-line status for the editor header.
+    pub fn summary(&self) -> String {
+        format!("{}/{} conflicts resolved", self.resolved(), self.total())
+    }
+
+    /// The merged file with resolutions applied.
+    pub fn merged(&self) -> String {
+        let lines: Vec<&str> = self.marked.lines().collect();
+        let mut out: Vec<String> = Vec::new();
+        let mut cursor = 0;
+        for hunk in &self.hunks {
+            let conflict = &hunk.conflict;
+            // `merge` wrote exactly `markers(&conflict).lines()` here.
+            let span = conflict.left.len() + conflict.right.len() + 3;
+            out.extend(lines[cursor..conflict.start].iter().map(|line| line.to_string()));
+            match &hunk.resolution {
+                Some(resolution) => out.extend(resolution.iter().cloned()),
+                None => out.extend(
+                    lines[conflict.start..conflict.start + span]
+                        .iter()
+                        .map(|line| line.to_string()),
+                ),
+            }
+            cursor = conflict.start + span;
+        }
+        out.extend(lines[cursor..].iter().map(|line| line.to_string()));
+        join(&out, self.marked.ends_with('\n'))
+    }
+
+    /// Compare the merged file with the expected result; empty when equal.
+    pub fn verify(&self, expected: &str) -> Vec<String> {
+        verify(&self.merged(), expected)
+    }
+
+    /// True when the merged file still contains conflict markers.
+    pub fn has_markers(&self) -> bool {
+        self.merged()
+            .lines()
+            .any(|line| is_left_marker(line) || is_separator(line) || is_right_marker(line))
+    }
+}
+
+/// Lines a choice contributes to the output.
+fn resolution_lines(conflict: &Conflict, choice: &str) -> Vec<String> {
+    resolve(conflict, choice)
+        .lines()
+        .map(|line| line.to_string())
+        .collect()
+}
+
 /// Decide one region between two anchors and append it to the output.
 fn reconcile(
     base: &[String],
@@ -461,5 +711,145 @@ mod tests {
         assert_eq!(conflicts.len(), 1);
         assert_eq!(conflicts[0].start, 0);
         assert!(conflicts[0].base.is_empty());
+    }
+
+    fn conflicting_session() -> Session {
+        Session::new("a\nb\nc\n", "a\nLEFT\nc\n", "a\nRIGHT\nc\n")
+    }
+
+    fn two_conflict_session() -> Session {
+        Session::new(
+            "a\nb\nc\nd\ne\n",
+            "a\nL1\nc\nL2\ne\n",
+            "a\nR1\nc\nR2\ne\n",
+        )
+    }
+
+    #[test]
+    fn session_clean_merge_has_no_conflicts() {
+        let session = Session::new("one\ntwo\n", "one\nTWO\n", "one\ntwo\n");
+        assert_eq!(session.total(), 0);
+        assert!(session.all_resolved());
+        assert_eq!(session.merged(), "one\nTWO\n");
+        assert_eq!(session.summary(), "0/0 conflicts resolved");
+        assert_eq!(session.active(), None);
+    }
+
+    #[test]
+    fn session_exposes_three_panes_and_active_conflict() {
+        let session = conflicting_session();
+        assert_eq!(session.pane(Pane::Base), "a\nb\nc\n");
+        assert_eq!(session.pane(Pane::Left), "a\nLEFT\nc\n");
+        assert_eq!(session.pane(Pane::Right), "a\nRIGHT\nc\n");
+        assert_eq!(Pane::Left.label(), "Left (mine)");
+
+        assert_eq!(session.active(), Some(0));
+        let hunk = session.active_hunk().expect("active hunk");
+        assert_eq!(hunk.conflict.base, vec!["b".to_string()]);
+        assert_eq!(hunk.conflict.left, vec!["LEFT".to_string()]);
+        assert_eq!(hunk.conflict.right, vec!["RIGHT".to_string()]);
+        assert!(hunk.resolution.is_none());
+        assert_eq!(session.summary(), "0/1 conflicts resolved");
+    }
+
+    #[test]
+    fn session_resolve_left_rewrites_the_marker_block() {
+        let mut session = conflicting_session();
+        assert!(session.has_markers());
+        assert!(session.resolve_active("left"));
+        assert!(session.all_resolved());
+        assert!(!session.has_markers());
+        assert_eq!(session.merged(), "a\nLEFT\nc\n");
+        assert!(session.verify("a\nLEFT\nc\n").is_empty());
+        assert_eq!(session.summary(), "1/1 conflicts resolved");
+    }
+
+    #[test]
+    fn session_resolve_right_and_base() {
+        let mut session = conflicting_session();
+        session.resolve_active("right");
+        assert_eq!(session.merged(), "a\nRIGHT\nc\n");
+
+        session.reset(0);
+        session.resolve_active("base");
+        assert_eq!(session.merged(), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn session_custom_resolution_text() {
+        let mut session = conflicting_session();
+        session.resolve_active("manual\nfix");
+        assert_eq!(session.merged(), "a\nmanual\nfix\nc\n");
+        assert!(!session.has_markers());
+    }
+
+    #[test]
+    fn session_navigates_between_conflicts() {
+        let mut session = two_conflict_session();
+        assert_eq!(session.total(), 2);
+        assert_eq!(session.active(), Some(0));
+        assert_eq!(session.next_pending(), Some(1));
+        assert_eq!(session.prev_pending(), Some(0));
+        // Wrapping from the first unresolved hunk reaches itself after a full
+        // turn when nothing else is pending.
+        assert_eq!(session.next_pending(), Some(1));
+    }
+
+    #[test]
+    fn session_partial_and_full_resolution() {
+        let mut session = two_conflict_session();
+        assert!(session.resolve(0, "left"));
+        assert_eq!(session.unresolved(), 1);
+        assert!(!session.all_resolved());
+        assert!(session.has_markers());
+        let partially = session.merged();
+        assert!(partially.contains("L1"));
+        assert!(partially.contains("<<<<<<< left"));
+
+        session.resolve_all("right");
+        assert!(session.all_resolved());
+        assert_eq!(session.merged(), "a\nL1\nc\nR2\ne\n");
+        assert!(session.verify("a\nL1\nc\nR2\ne\n").is_empty());
+
+        session.reset_all();
+        assert_eq!(session.resolved(), 0);
+        assert_eq!(session.merged(), session.marked());
+    }
+
+    #[test]
+    fn session_reset_restores_one_hunk() {
+        let mut session = two_conflict_session();
+        session.resolve_all("left");
+        assert!(session.reset(1));
+        assert_eq!(session.resolved(), 1);
+        assert_eq!(session.unresolved(), 1);
+        assert!(!session.reset(9));
+    }
+
+    #[test]
+    fn session_select_rejects_out_of_range() {
+        let mut session = conflicting_session();
+        assert!(!session.select(3));
+        assert!(session.select(0));
+    }
+
+    #[test]
+    fn session_keeps_the_final_newline_bit() {
+        let mut session = Session::new("a\nb", "a\nL", "a\nR");
+        session.resolve_all("left");
+        assert_eq!(session.merged(), "a\nL");
+
+        let mut session = Session::new("a\nb\n", "a\nL\n", "a\nR\n");
+        session.resolve_all("left");
+        assert_eq!(session.merged(), "a\nL\n");
+    }
+
+    #[test]
+    fn session_verify_reports_a_wrong_merged_file() {
+        let mut session = conflicting_session();
+        session.resolve_all("left");
+        let differences = session.verify("a\nRIGHT\nc\n");
+        assert!(differences.contains(&"- LEFT".to_string()));
+        assert!(differences.contains(&"+ RIGHT".to_string()));
     }
 }
