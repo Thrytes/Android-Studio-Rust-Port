@@ -198,6 +198,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     preview_run_dialog(ui, studio);
     ui_check_dialog(ui, studio);
     recomposition_dialog(ui, studio);
+    native_alloc_dialog(ui, studio);
     heap_dump_dialog(ui, studio);
     cpu_profile_dialog(ui, studio);
     method_trace_dialog(ui, studio);
@@ -3166,6 +3167,56 @@ fn heap_dump_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         });
     if !open {
         studio.heap_dump_open = false;
+    }
+}
+
+/// Native Allocations: folded allocation stacks attributed per library (RS-246).
+fn native_alloc_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.native_alloc_open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Native Allocations")
+        .open(&mut open)
+        .default_width(560.0)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(
+                    "Folded allocation stacks: frames 'module!symbol' separated by ';', trailing bytes",
+                )
+                .size(10.5)
+                .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.native_alloc_text)
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("libfoo.so!malloc;libbar.so!new 4096"),
+            );
+            if ui.button("Attribute allocations").clicked() {
+                studio.load_native_allocs();
+            }
+            if !studio.native_alloc_summary.is_empty() {
+                ui.separator();
+                ui.label(RichText::new(&studio.native_alloc_summary).size(10.5).color(MUTED));
+            }
+            if !studio.native_alloc_libraries.is_empty() {
+                egui::Grid::new("native-alloc-libraries")
+                    .striped(true)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Library").strong().size(10.5));
+                        ui.label(RichText::new("Bytes").strong().size(10.5));
+                        ui.end_row();
+                        for (library, bytes) in &studio.native_alloc_libraries {
+                            ui.label(RichText::new(library).monospace().size(10.5));
+                            ui.label(RichText::new(bytes.to_string()).monospace().size(10.5));
+                            ui.end_row();
+                        }
+                    });
+            }
+        });
+    if !open {
+        studio.native_alloc_open = false;
     }
 }
 
@@ -6164,14 +6215,16 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
         .map(|doc| studio.breakpoints_for(&doc.path))
         .unwrap_or_default();
     // Per-line coverage of the active file, when a JaCoCo report is loaded.
-    let coverage_lines: std::collections::HashMap<usize, crate::coverage::LineCoverage> = studio
+    // Paths match by package suffix, and a report from another revision is
+    // flagged instead of painted blindly.
+    let (coverage_marks, coverage_stale): (Vec<String>, bool) = studio
         .doc()
         .map(|doc| {
-            studio
-                .coverage_lines_for(&doc.path.display().to_string())
-                .into_iter()
-                .map(|line| (line.line, line))
-                .collect()
+            let file = studio.coverage_marks_for(
+                &doc.path.display().to_string(),
+                doc.text.lines().count().max(1),
+            );
+            (file.marks, file.stale)
         })
         .unwrap_or_default();
     // Runnable test/main markers for the gutter run action, enabled only for
@@ -6182,6 +6235,14 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
         .unwrap_or_default();
     let run_path = active_path.display().to_string();
     let doc_is_test = crate::testpair::is_test(&run_path);
+
+    if coverage_stale {
+        ui.label(
+            RichText::new("Coverage report may be from another revision")
+                .size(10.5)
+                .color(WARNING),
+        );
+    }
 
     egui::ScrollArea::both()
         .auto_shrink([false, false])
@@ -6258,9 +6319,9 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 // Covered/missed lines get a thin left strip,
                                 // like the coverage view in Android Studio.
-                                if let Some(color) = coverage_lines
-                                    .get(&line)
-                                    .and_then(coverage_color)
+                                if let Some(color) = coverage_marks
+                                    .get(line - 1)
+                                    .and_then(|mark| coverage_color(mark))
                                 {
                                     let strip = egui::Rect::from_min_size(
                                         egui::pos2(ui.cursor().left(), ui.cursor().top()),
@@ -10366,6 +10427,40 @@ fn diff_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 data.insert_temp(show_id, show);
                 data.insert_temp(ignore_id, ignore);
             });
+            if let Some(merge_path) = view.title.strip_prefix("git diff - ").map(str::to_string) {
+                ui.horizontal(|ui| {
+                    if ui.small_button("Prepare Merge Tool").clicked() {
+                        if let Err(message) = studio.open_external_merge(&merge_path) {
+                            studio.merge_tool_note = Some(message);
+                        }
+                    }
+                    if ui
+                        .add_enabled(
+                            studio.merge_tool_session.is_some(),
+                            egui::Button::new("Launch Tool"),
+                        )
+                        .clicked()
+                    {
+                        if let Err(message) = studio.run_external_merge() {
+                            studio.merge_tool_note = Some(message);
+                        }
+                    }
+                    if ui
+                        .add_enabled(
+                            studio.merge_tool_session.is_some(),
+                            egui::Button::new("Consume Resolved"),
+                        )
+                        .clicked()
+                    {
+                        if let Err(message) = studio.consume_external_merge() {
+                            studio.merge_tool_note = Some(message);
+                        }
+                    }
+                });
+                if let Some(note) = studio.merge_tool_note.clone() {
+                    ui.label(RichText::new(note).size(10.0).color(MUTED));
+                }
+            }
             let lines = if ignore {
                 ignore_whitespace_changes(&view.lines)
             } else {
@@ -12731,6 +12826,69 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     .data_mut(|data| data.insert_temp(watch_id, expression));
             });
 
+            // Exception breakpoints: class pattern and suspend policy.
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Exception").size(10.0).color(MUTED));
+                let class_id = egui::Id::unique("debugger-exception-class");
+                let policy_id = egui::Id::unique("debugger-exception-policy");
+                let mut class: String = ui
+                    .ctx()
+                    .data(|data| data.get_temp(class_id))
+                    .unwrap_or_default();
+                let mut policy: usize = ui
+                    .ctx()
+                    .data(|data| data.get_temp(policy_id))
+                    .unwrap_or(0);
+                let class_edit = ui.add(
+                    egui::TextEdit::singleline(&mut class)
+                        .desired_width(180.0)
+                        .hint_text("exception class"),
+                );
+                class_edit.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::accesskit::Role::TextInput,
+                        true,
+                        "exception class",
+                    )
+                });
+                const POLICIES: [&str; 3] = ["caught", "uncaught", "both"];
+                let policy_combo = egui::ComboBox::from_id_salt("debug-exception-policy")
+                    .selected_text(POLICIES[policy])
+                    .show_ui(ui, |ui| {
+                        for (index, name) in POLICIES.iter().enumerate() {
+                            ui.selectable_value(&mut policy, index, *name);
+                        }
+                    });
+                policy_combo.response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::accesskit::Role::ComboBox,
+                        true,
+                        "exception policy",
+                    )
+                });
+                if ui.button("Set exception breakpoint").clicked() {
+                    match studio.debug_exception_command(&class, POLICIES[policy]) {
+                        Ok(command) => {
+                            transmit_debug(ui.ctx(), command_id, studio, Some(command))
+                        }
+                        Err(message) => {
+                            studio.banner = Some(Banner::Error(message.clone()));
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    command_id,
+                                    format!("Exception breakpoint rejected: {message}"),
+                                )
+                            });
+                        }
+                    }
+                }
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(class_id, class);
+                    data.insert_temp(policy_id, policy);
+                });
+            });
+
             // Breakpoints known to the session, with their request ids.
             if !studio.debug.breakpoints.is_empty() {
                 ui.separator();
@@ -13288,13 +13446,11 @@ fn gutter_run_rows(text: &str) -> Vec<(usize, &'static str)> {
 }
 
 /// Gutter colour for one covered/missed source line.
-fn coverage_color(line: &crate::coverage::LineCoverage) -> Option<Color32> {
-    if line.is_covered() {
-        Some(RUN_GREEN)
-    } else if line.is_missed() {
-        Some(ERROR)
-    } else {
-        None
+fn coverage_color(mark: &str) -> Option<Color32> {
+    match mark {
+        "+" => Some(RUN_GREEN),
+        "-" => Some(ERROR),
+        _ => None,
     }
 }
 
@@ -14382,6 +14538,7 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "live-edit" => studio.live_edit_open = true,
         "ui-check" => studio.run_ui_check(),
         "recomposition" => studio.open_recomposition(),
+        "native-alloc" => studio.open_native_alloc(),
         "heap-dump" => studio.open_heap_dump(),
         "method-trace" => studio.open_method_trace(),
         "cpu-profile" => studio.open_cpu_profile(),
@@ -17206,24 +17363,9 @@ mod tests {
 
     #[test]
     fn coverage_color_marks_covered_and_missed_lines() {
-        let covered = crate::coverage::LineCoverage {
-            line: 4,
-            covered: 3,
-            missed: 0,
-        };
-        let missed = crate::coverage::LineCoverage {
-            line: 5,
-            covered: 0,
-            missed: 2,
-        };
-        let empty = crate::coverage::LineCoverage {
-            line: 6,
-            covered: 0,
-            missed: 0,
-        };
-        assert_eq!(coverage_color(&covered), Some(RUN_GREEN));
-        assert_eq!(coverage_color(&missed), Some(ERROR));
-        assert_eq!(coverage_color(&empty), None);
+        assert_eq!(coverage_color("+"), Some(RUN_GREEN));
+        assert_eq!(coverage_color("-"), Some(ERROR));
+        assert_eq!(coverage_color(" "), None);
     }
 
     #[test]

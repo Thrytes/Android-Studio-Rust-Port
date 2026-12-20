@@ -2778,6 +2778,13 @@ pub struct Studio {
     /// Live-tree rows with per-node counters, in tree order.
     pub recomposition_rows: Vec<crate::recomposition::TreeRow>,
     pub recomposition_summary: String,
+    /// Native allocation profiling (RS-246).
+    pub native_alloc_open: bool,
+    pub native_alloc_text: String,
+    /// One-line capture totals.
+    pub native_alloc_summary: String,
+    /// Allocated bytes per library, heaviest first.
+    pub native_alloc_libraries: Vec<(String, u64)>,
     /// Heap dump inspection (RS-244).
     pub heap_dump_open: bool,
     pub heap_dump_title: String,
@@ -3113,6 +3120,10 @@ pub struct Studio {
     pub test_results_error: Option<String>,
     /// Build start used to reject stale reports; 0 auto-detects from mtimes.
     pub test_build_started: u64,
+    /// External merge tool (RS-683): prepared conflict and last note.
+    pub merge_tool_session: Option<crate::mergetool::Resolution>,
+    pub merge_tool_path: Option<PathBuf>,
+    pub merge_tool_note: Option<String>,
     /// Gradle dependency list window.
     pub dependency_lines: Vec<String>,
     pub dependencies_open: bool,
@@ -3507,6 +3518,10 @@ impl Studio {
             recomposition_open: false,
             recompositions: Vec::new(),
             recomposition_rows: Vec::new(),
+            native_alloc_open: false,
+            native_alloc_text: String::new(),
+            native_alloc_summary: String::new(),
+            native_alloc_libraries: Vec::new(),
             heap_dump_open: false,
             heap_dump_title: String::new(),
             heap_dump_summary: String::new(),
@@ -3750,6 +3765,9 @@ impl Studio {
             test_suites: Vec::new(),
             test_results_error: None,
             test_build_started: 0,
+            merge_tool_session: None,
+            merge_tool_path: None,
+            merge_tool_note: None,
             dependency_lines: Vec::new(),
             dependencies_open: false,
             dependencies_rx: None,
@@ -8833,6 +8851,22 @@ impl Studio {
         self.safe_delete_path = None;
     }
 
+    /// Classes whose managed allocations grew between two dumps.
+    ///
+    /// Parses both dumps, compares per class and returns
+    /// `class +N object(s) +M byte(s)` for growing rows, biggest byte growth
+    /// first. This is the allocation-site list the profiler shows after a
+    /// workload.
+    pub fn managed_allocation_growth(&self, before: &str, after: &str) -> Vec<String> {
+        let before = crate::managedalloc::parse(before);
+        let after = crate::managedalloc::parse(after);
+        let changes = crate::managedalloc::compare(&before, &after);
+        crate::managedalloc::growing(&changes)
+            .into_iter()
+            .map(|(class, count, bytes)| format!("{class} {count:+} object(s) {bytes:+} byte(s)"))
+            .collect()
+    }
+
     // ------------------------------------------------------- type hierarchy
 
     /// Open the Type Hierarchy (Ctrl+H) for the type at the caret.
@@ -9253,6 +9287,36 @@ impl Studio {
 
     /// Insert stubs for the chosen abstract members.
     ///
+    /// Drill-down lines for one flame-chart frame.
+    ///
+    /// Parses folded stacks, finds the first frame named `name` and returns
+    /// its root-first path, self time and direct children with durations.
+    /// Empty when the name is absent or the trace has no samples.
+    pub fn flame_drilldown(&self, folded: &str, name: &str) -> Vec<String> {
+        let frames =
+            crate::flamechart::from_samples(&crate::flamechart::parse_folded(folded));
+        let Some(index) = crate::flamechart::position(&frames, name) else {
+            return Vec::new();
+        };
+        let mut lines = vec![format!(
+            "self {} sample(s)",
+            crate::flamechart::self_time(&frames, index)
+        )];
+        let path: Vec<String> = crate::flamechart::stack_path(&frames, index)
+            .into_iter()
+            .map(|frame| frame.name.clone())
+            .collect();
+        if !path.is_empty() {
+            lines.insert(0, format!("path {}", path.join(" > ")));
+        }
+        lines.extend(
+            crate::flamechart::children(&frames, index)
+                .into_iter()
+                .map(|child| format!("child {} {} sample(s)", child.name, child.dur)),
+        );
+        lines
+    }
+
     /// The stubs are compiler-checked; on failure nothing is inserted and the
     /// reported problems are returned.
     pub fn apply_implement_members(&mut self) -> Result<(), String> {
@@ -9343,6 +9407,19 @@ impl Studio {
         self.getters_setters_open = true;
     }
 
+    /// Frame summary plus where the missed deadlines went.
+    ///
+    /// Parses a frame trace and attributes the overrun of each janky frame to
+    /// the app, render or compositor side.
+    pub fn frame_overrun_report(&self, trace: &str, budget_ms: f64) -> String {
+        let frames = crate::frametiming::parse(trace);
+        let (app, render, compositor) = crate::frametiming::overrun_by_thread(&frames, budget_ms);
+        format!(
+            "{} | overrun app {app:.1}ms, render {render:.1}ms, compositor {compositor:.1}ms",
+            crate::frametiming::summary(&frames, budget_ms)
+        )
+    }
+
     /// Insert accessors for the chosen fields.
     pub fn apply_getters_setters(&mut self, getters: bool, setters: bool) -> Result<(), String> {
         let selected: Vec<usize> = self
@@ -9404,6 +9481,29 @@ impl Studio {
             blocks.len()
         )));
         Ok(())
+    }
+
+    /// Power summary for a workload interval.
+    ///
+    /// `capture` is `rail ts micro_amps` lines; only samples in `[start, end)`
+    /// count. Returns the capture summary, average current, peak sample and
+    /// the top rails by energy.
+    pub fn power_rail_report(&self, capture: &str, start: u64, end: u64) -> String {
+        let readings = crate::powerprof::within(&crate::powerprof::parse(capture), start, end);
+        let peak = crate::powerprof::peak(&readings)
+            .map(|rail| format!("{} {} uA", rail.name, rail.micro_amps))
+            .unwrap_or_else(|| "none".to_string());
+        let rails: Vec<String> = crate::powerprof::top_rails(&readings, 3)
+            .into_iter()
+            .map(|(name, micro_joules)| format!("{name} {micro_joules} uJ"))
+            .collect();
+        format!(
+            "{} | avg {} uA | peak {} | top {}",
+            crate::powerprof::summary(&readings),
+            crate::powerprof::average_micro_amps(&readings),
+            peak,
+            rails.join(", ")
+        )
     }
 
     /// Resolve the symbol at the caret to an import, prompting when several
@@ -11825,6 +11925,21 @@ impl Studio {
         }
     }
 
+    /// Open the Native Allocations dialog (RS-246).
+    pub fn open_native_alloc(&mut self) {
+        self.native_alloc_open = true;
+    }
+
+    /// Attribute a pasted folded allocation capture to libraries (RS-246).
+    ///
+    /// Identical stacks are merged by `nativealloc::parse`; `by_library`
+    /// attributes each allocation to its nearest module frame.
+    pub fn load_native_allocs(&mut self) {
+        let allocs = crate::nativealloc::parse(&self.native_alloc_text);
+        self.native_alloc_summary = crate::nativealloc::summary(&allocs);
+        self.native_alloc_libraries = crate::nativealloc::by_library(&allocs);
+    }
+
     /// Check the active document for accessibility and layout issues.
     ///
     /// Layout XML goes through the element rules; Kotlin source is parsed into
@@ -12315,8 +12430,36 @@ impl Studio {
         }
     }
 
+    /// Restore the texts captured by the Move Class journal.
+    ///
+    /// Buffers get their previous text (and a clamped caret) back without a
+    /// history entry; closed files are written back to disk.
+    fn restore_move_files(&mut self, done: &[(PathBuf, Option<(String, Caret)>, String)]) {
+        for (path, open, old_text) in done.iter().rev() {
+            match open {
+                Some((text, _)) => {
+                    if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == *path) {
+                        doc.text = text.clone();
+                        let max = doc.text.chars().count();
+                        let (caret, anchor) = (doc.caret.min(max), doc.anchor.min(max));
+                        doc.set_caret(caret, anchor);
+                    }
+                }
+                None => {
+                    let _ = write_atomically(path, old_text.as_bytes());
+                }
+            }
+        }
+    }
+
     /// Apply the plan: package and import edits, then move the declaring file
     /// on disk when it is not open in a buffer.
+    ///
+    /// Every target file is read and the whole plan is applied in memory first:
+    /// a stale plan or an unreadable file refuses with nothing changed. A write
+    /// that fails while applying restores every file already changed, so the
+    /// workspace never stays half-moved. Buffers record their undo step only
+    /// after the whole move succeeded, so a rollback leaves no history behind.
     pub fn apply_move_class(&mut self) -> Result<(), String> {
         let Some(plan) = self.move_class_plan.clone() else {
             return Err("Preview the move first.".to_string());
@@ -12339,73 +12482,158 @@ impl Studio {
                 None => groups.push((edit.path.clone(), vec![edit.clone()])),
             }
         }
-        let mut declaring_path: Option<String> = None;
+
+        // Preflight: read every file and apply its edits in memory.
+        struct Prepared {
+            path: PathBuf,
+            open: bool,
+            old_text: String,
+            new_text: String,
+            declares: bool,
+        }
+        let mut prepared: Vec<Prepared> = Vec::new();
         for (path, edits) in groups {
             let path_buf = PathBuf::from(&path);
-            let text = match self.tabs.iter().find(|doc| doc.path == path_buf) {
-                Some(doc) => doc.text.clone(),
-                None => fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
+            let (open, old_text) = match self.tabs.iter().find(|doc| doc.path == path_buf) {
+                Some(doc) => (true, doc.text.clone()),
+                None => (
+                    false,
+                    fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
+                ),
             };
-            let new_text = crate::moveclass::apply_edits(&text, &edits);
-            if new_text == text {
+            let new_text = crate::moveclass::apply_edits(&old_text, &edits);
+            if new_text == old_text {
                 continue;
             }
-            if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path_buf) {
-                let old = doc.text.clone();
-                let before = doc.caret_state();
-                doc.text = new_text;
-                let (caret, anchor) = (doc.caret, doc.anchor);
-                doc.set_caret(caret, anchor);
-                let after = doc.caret_state();
-                doc.record_command(&old, before, after);
-            } else {
-                write_atomically(&path_buf, new_text.as_bytes())
-                    .map_err(|e| format!("{path}: {e}"))?;
+            if !crate::moveclass::all_edits_applied(&old_text, &edits) {
+                return Err(format!(
+                    "{path}: the previewed plan no longer matches the file; nothing was changed."
+                ));
             }
-            if edits
+            let declares = edits
                 .iter()
-                .any(|edit| edit.before.trim_start().starts_with("package "))
-            {
-                declaring_path = Some(path);
-            }
+                .any(|edit| edit.before.trim_start().starts_with("package "));
+            prepared.push(Prepared {
+                path: path_buf,
+                open,
+                old_text,
+                new_text,
+                declares,
+            });
         }
-        let declaring = declaring_path.clone();
-        if let Some(path) = declaring_path {
-            let target_path = crate::moveclass::moved_path(&path, &target);
-            if target_path != path {
-                let source = PathBuf::from(&path);
-                let destination = PathBuf::from(&target_path);
-                // An open declaring file must not silently skip the disk
-                // move: persist its buffer first, move the file, then
-                // retarget the tab to the new path.
-                if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == source) {
-                    if doc.dirty() {
-                        match doc.save() {
-                            Ok(()) => {}
-                            Err(SaveError::Conflict) => {
-                                return Err(format!(
-                                    "{} changed on disk; resolve the conflict first.",
-                                    source.display()
-                                ));
-                            }
-                            Err(SaveError::Io(e)) => {
-                                return Err(format!("{}: {e}", source.display()));
-                            }
-                        }
-                    }
+
+        // Decide the file move before writing so an occupied target refuses
+        // with nothing changed.
+        let mut declaring: Option<(PathBuf, PathBuf)> = None;
+        if let Some(entry) = prepared.iter().find(|entry| entry.declares) {
+            let name = entry.path.to_string_lossy().to_string();
+            let moved = PathBuf::from(crate::moveclass::moved_path(&name, &target));
+            if moved != entry.path {
+                if moved.exists() {
+                    return Err(format!(
+                        "{} already exists; nothing was changed.",
+                        moved.display()
+                    ));
                 }
-                if let Some(parent) = destination.parent() {
+                if let Some(parent) = moved.parent() {
                     fs::create_dir_all(parent)
                         .map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
-                fs::rename(&source, &destination)
-                    .map_err(|e| format!("{}: {e}", source.display()))?;
-                if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == source) {
-                    doc.path = destination.clone();
+                declaring = Some((entry.path.clone(), moved));
+            }
+        }
+
+        // Apply, journaling the previous text of every touched file.
+        let mut done: Vec<(PathBuf, Option<(String, Caret)>, String)> = Vec::new();
+        let mut failure: Option<String> = None;
+        for entry in &prepared {
+            if entry.open {
+                let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == entry.path) else {
+                    failure = Some(format!("{}: buffer closed during the move", entry.path.display()));
+                    break;
+                };
+                let old = doc.text.clone();
+                let before = doc.caret_state();
+                doc.text = entry.new_text.clone();
+                let (caret, anchor) = (doc.caret, doc.anchor);
+                doc.set_caret(caret, anchor);
+                done.push((entry.path.clone(), Some((old, before)), entry.old_text.clone()));
+            } else if let Err(error) = write_atomically(&entry.path, entry.new_text.as_bytes()) {
+                failure = Some(format!("{}: {error}", entry.path.display()));
+                break;
+            } else {
+                done.push((entry.path.clone(), None, entry.old_text.clone()));
+            }
+        }
+        if let Some(error) = failure {
+            self.restore_move_files(&done);
+            return Err(format!("{error}; earlier files restored"));
+        }
+
+        // Persist the declaring buffer, move the file and retarget the tab.
+        let declaring_path = declaring
+            .as_ref()
+            .map(|(source, _)| source.display().to_string());
+        if let Some((source, destination)) = declaring {
+            let saved_before = self
+                .tabs
+                .iter()
+                .find(|doc| doc.path == source)
+                .map(|doc| doc.saved_text.clone());
+            let save_result = match self.tabs.iter_mut().find(|doc| doc.path == source) {
+                Some(doc) if doc.dirty() => Some(doc.save()),
+                _ => None,
+            };
+            match save_result {
+                None | Some(Ok(())) => {}
+                Some(Err(SaveError::Conflict)) => {
+                    self.restore_move_files(&done);
+                    return Err(format!(
+                        "{} changed on disk; resolve the conflict first.",
+                        source.display()
+                    ));
                 }
-                self.banner = Some(Banner::Info(format!(
-                    "Moved {type_name} to {target} ({target_path})."
-                )));
+                Some(Err(SaveError::Io(error))) => {
+                    self.restore_move_files(&done);
+                    return Err(format!("{}: {error}", source.display()));
+                }
+            }
+            if let Err(error) = fs::rename(&source, &destination) {
+                self.restore_move_files(&done);
+                if let Some(saved) = saved_before {
+                    if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == source) {
+                        doc.saved_text = saved;
+                        let text = doc.text.clone();
+                        let _ = write_atomically(&source, text.as_bytes());
+                    }
+                }
+                return Err(format!(
+                    "{}: {error}; earlier files restored",
+                    source.display()
+                ));
+            }
+            if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == source) {
+                doc.path = destination.clone();
+            }
+            // The journal and the undo pass address the buffer by its path.
+            for entry in &mut done {
+                if entry.0 == source {
+                    entry.0 = destination.clone();
+                }
+            }
+            self.banner = Some(Banner::Info(format!(
+                "Moved {type_name} to {target} ({}).",
+                destination.display()
+            )));
+        }
+
+        // One undo step per buffer, recorded only now that nothing can fail.
+        for (path, open, _) in &done {
+            if let Some((old, before)) = open {
+                if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == *path) {
+                    let after = doc.caret_state();
+                    doc.record_command(old, *before, after);
+                }
             }
         }
         // Callers in the old package referred to the type without an import;
@@ -12414,7 +12642,7 @@ impl Studio {
         let source_package = plan.source.clone();
         let mut imports_added = 0;
         for (path, text) in self.project_source_files() {
-            if Some(&path) == declaring.as_ref() {
+            if Some(&path) == declaring_path.as_ref() {
                 continue;
             }
             let Some(package) = crate::moveclass::package_of(&path, &text) else {
@@ -13369,6 +13597,95 @@ impl Studio {
         };
         self.local_history = list_history(root, &path);
         self.local_history_open = true;
+    }
+
+    // --------------------------------------------------------- external merge
+
+    /// Prepare an external merge tool for a conflicted file (RS-683).
+    pub fn open_external_merge(&mut self, relative: &str) -> Result<(), String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "rstudio-merge-{}-{:016x}",
+            std::process::id(),
+            text_hash(relative)
+        ));
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+        // Conflict stages: 1 = base, 2 = local (ours), 3 = remote (theirs).
+        let mut paths = Vec::new();
+        for (stage, name) in [(1, "base"), (2, "local"), (3, "remote")] {
+            let mut command = Command::new("git");
+            command.args(["show", &format!(":{stage}:{relative}")]);
+            crate::processext::hide_window(&mut command);
+            let output = command
+                .current_dir(&project)
+                .output()
+                .map_err(|e| format!("could not run git: {e}"))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "{relative} is not conflicted (missing stage {stage})."
+                ));
+            }
+            let path = dir.join(name);
+            fs::write(&path, &output.stdout)
+                .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+            paths.push(path.display().to_string());
+        }
+        let merged = dir.join("merged").display().to_string();
+        // Start merged from the working file so an untouched conflict is coherent.
+        fs::copy(project.join(relative), &merged)
+            .map_err(|e| format!("Could not prepare merged file: {e}"))?;
+        let config =
+            fs::read_to_string(project.join(".git").join("config")).unwrap_or_default();
+        let tool = crate::mergetool::parse_config(&config);
+        self.merge_tool_session = Some(crate::mergetool::Resolution::new(
+            tool,
+            &paths[0],
+            &paths[1],
+            &paths[2],
+            &merged,
+        ));
+        self.merge_tool_path = Some(project.join(relative));
+        self.merge_tool_note = Some(format!("Prepared for {relative}."));
+        Ok(())
+    }
+
+    /// Launch the configured merge tool for the prepared conflict.
+    pub fn run_external_merge(&mut self) -> Result<(), String> {
+        let Some(session) = self.merge_tool_session.clone() else {
+            return Err("Prepare the merge tool first.".to_string());
+        };
+        let mut command = Command::new(&session.tool.command);
+        command.args(session.args());
+        // The merge tool is an interactive user application: its window is
+        // the point, so it is not hidden like a background Git call.
+        command.spawn().map_err(|e| {
+            format!("Could not launch {}: {e}", session.tool.command)
+        })?;
+        self.merge_tool_note = Some(format!(
+            "{} launched. Consume when it exits.",
+            session.tool.command
+        ));
+        Ok(())
+    }
+
+    /// Read the tool's resolved file and write it back to the conflict.
+    pub fn consume_external_merge(&mut self) -> Result<(), String> {
+        let Some(session) = self.merge_tool_session.clone() else {
+            return Err("Nothing to consume: run the merge tool first.".to_string());
+        };
+        let Some(path) = self.merge_tool_path.clone() else {
+            return Err("The conflict path is missing.".to_string());
+        };
+        let resolved = session.read()?;
+        self.write_source_text(&path, &resolved)?;
+        self.refresh_git_status();
+        self.merge_tool_session = None;
+        self.merge_tool_path = None;
+        self.merge_tool_note = Some(format!("{}: resolved.", path.display()));
+        Ok(())
     }
 
     /// Put a stored revision back into the buffer as one undo step.
@@ -17830,6 +18147,30 @@ impl Studio {
             .unwrap_or_default()
     }
 
+    /// Gutter coverage marks for `path`, scoped to the current source length.
+    ///
+    /// Unlike [`Self::coverage_lines_for`], paths match by package suffix
+    /// (`com/example/Main.kt` against the full project path), and a report
+    /// that mentions lines past the end of this source is reported as stale
+    /// instead of painted blindly.
+    pub fn coverage_marks_for(
+        &self,
+        path: &str,
+        source_lines: usize,
+    ) -> crate::coverageview::FileMarks {
+        let Some(xml) = self.coverage_xml.as_deref() else {
+            return crate::coverageview::FileMarks {
+                marks: vec![" ".to_string(); source_lines],
+                stale: false,
+            };
+        };
+        crate::coverageview::file_marks(
+            &crate::coverageview::parse_jacoco_line_hits(xml),
+            path,
+            source_lines,
+        )
+    }
+
     /// Add or replace a custom file template from editor text.
     ///
     /// Returns the number of templates known afterwards. A template with the
@@ -20230,6 +20571,30 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
     }
 
     #[test]
+    fn managed_allocation_growth_lists_growing_classes() {
+        let root = scratch("managed-allocation");
+        let studio = studio_for(&root);
+        let before = "com.app.Foo 10 1000\ncom.app.Bar 5 500\ncom.app.Gone 1 1";
+        let after = "com.app.Foo 14 1600\ncom.app.Bar 2 200\ncom.app.New 3 300";
+
+        assert_eq!(
+            studio.managed_allocation_growth(before, after),
+            vec![
+                "com.app.Foo +4 object(s) +600 byte(s)".to_string(),
+                "com.app.New +3 object(s) +300 byte(s)".to_string(),
+            ]
+        );
+        // A shrinking class is not a growth row.
+        assert!(!studio
+            .managed_allocation_growth(before, after)
+            .iter()
+            .any(|row| row.starts_with("com.app.Bar")));
+        assert!(studio.managed_allocation_growth("", "").is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn call_hierarchy_lists_callers_and_callees() {
         let root = scratch("call-hierarchy");
         let file = root.join("Flow.kt");
@@ -20275,6 +20640,23 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
     }
 
     #[test]
+    fn power_rail_report_covers_the_workload_interval() {
+        let root = scratch("power-rails");
+        let studio = studio_for(&root);
+        let capture = "SBM 0 1000\nSBM 2 2000\nSBM 5 500";
+
+        assert_eq!(
+            studio.power_rail_report(capture, 0, 5),
+            "2 sample(s), 1 rail(s), 4 uJ | avg 1333 uA | peak SBM 2000 uA | top SBM 4 uJ"
+        );
+        // An empty interval is reported, not skipped.
+        let empty = studio.power_rail_report(capture, 100, 200);
+        assert!(empty.starts_with("0 sample(s), 0 rail(s), 0 uJ | avg 0 uA | peak none"), "{empty}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn go_to_implementation_picks_the_matching_overload() {
         let root = scratch("goto-impl");
         let api = root.join("Runner.kt");
@@ -20310,6 +20692,28 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
             studio.impl_sites
         );
         assert_eq!(studio.doc().unwrap().path, fast);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn frame_overrun_report_blames_each_side() {
+        let root = scratch("frame-overrun");
+        let studio = studio_for(&root);
+        let trace = "Frame 1: 20ms (app 14ms, render 3ms)\n\
+                     Frame 2: 20ms (app 2ms, render 10ms)\n\
+                     Frame 3: 20ms (app 2ms, render 2ms)\n\
+                     Frame 4: 10ms (app 9ms, render 1ms)";
+
+        assert_eq!(
+            studio.frame_overrun_report(trace, 16.0),
+            "4 frame(s): 3 janky (75%), worst 20.0ms | overrun app 4.0ms, render 4.0ms, compositor 4.0ms"
+        );
+        // An empty trace still produces a full line.
+        assert_eq!(
+            studio.frame_overrun_report("", 16.0),
+            "0 frame(s): 0 janky (0%), worst 0.0ms | overrun app 0.0ms, render 0.0ms, compositor 0.0ms"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -20522,6 +20926,29 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let scan = studio.safe_delete_scan.as_ref().unwrap();
         assert_eq!(scan.verdict(), crate::safedelete::DeleteVerdict::Used);
         assert!(!scan.allows_delete(true));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn flame_drilldown_shows_path_self_and_children() {
+        let root = scratch("flame-drilldown");
+        let studio = studio_for(&root);
+        let folded = "main;ui;draw 4\nmain;ui;measure 2\nmain;ui 1";
+
+        assert_eq!(
+            studio.flame_drilldown(folded, "ui"),
+            vec![
+                "path main".to_string(),
+                "self 1 sample(s)".to_string(),
+                "child draw 4 sample(s)".to_string(),
+                "child measure 2 sample(s)".to_string(),
+            ]
+        );
+        // The root has no path line, and an unknown frame has no lines.
+        assert_eq!(studio.flame_drilldown(folded, "main")[0], "self 0 sample(s)");
+        assert!(studio.flame_drilldown(folded, "missing").is_empty());
+        assert!(studio.flame_drilldown("", "main").is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -23978,6 +24405,32 @@ not a snapshot line
     }
 
     #[test]
+    fn native_alloc_capture_attributes_bytes_to_libraries() {
+        let root = scratch("native-alloc");
+        let mut studio = studio_for(&root);
+        studio.native_alloc_text =
+            "libfoo.so!malloc;libbar.so!new 4096\nlibfoo.so!calloc 1024\nlibbar.so!new 512\n"
+                .to_string();
+
+        studio.load_native_allocs();
+
+        assert_eq!(
+            studio.native_alloc_summary,
+            "3 stack(s), 5632 byte(s), 2 library(ies)"
+        );
+        // The nearest module frame at or below the leaf owns the bytes.
+        assert_eq!(
+            studio.native_alloc_libraries,
+            vec![
+                ("libbar.so".to_string(), 4608),
+                ("libfoo.so".to_string(), 1024)
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn generate_overrides_inserts_the_active_file_language() {
         let root = scratch("generate-overrides-language");
         fs::write(
@@ -25030,6 +25483,49 @@ fun main() {
         studio.select_layout_element(1);
         assert!(studio.move_layout_element(1.0, 1.0).is_err());
         assert_eq!(studio.doc().unwrap().text, bare_text);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn adding_a_guideline_keeps_line_endings_and_child_constraints() {
+        let root = scratch("guideline-add");
+        let file = root.join("activity_main.xml");
+        let original = "<androidx.constraintlayout.widget.ConstraintLayout>\r\n    <Button android:id=\"@+id/save\" app:layout_constraintStart_toStartOf=\"@id/guide\" />\r\n</androidx.constraintlayout.widget.ConstraintLayout>\r\n";
+        fs::write(&file, original).unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        studio.guideline_id = "guide".to_string();
+        studio.guideline_orientation = "vertical".to_string();
+        studio.guideline_position = "50%".to_string();
+        studio.add_guideline().expect("adds");
+
+        let text = studio.doc().unwrap().text.clone();
+        // Windows layouts keep CRLF; a line-splitting insert rewrote them as LF.
+        assert!(!text.replace("\r\n", "").contains('\n'), "{text:?}");
+        assert!(
+            text.contains(
+                "<androidx.constraintlayout.widget.Guideline android:id=\"@+id/guide\" android:orientation=\"vertical\" app:layout_constraintGuide_percent=\"0.5\"/>"
+            ),
+            "{text}"
+        );
+        // The existing child and its anchor to the new guideline survive.
+        assert!(text.contains("<Button android:id=\"@+id/save\""), "{text}");
+        assert_eq!(crate::guidelines::live_constraints(&text, "guide").len(), 1);
+        assert_eq!(studio.guidelines.len(), 1);
+        assert_eq!(studio.guidelines[0].position, "50%");
+
+        // The insertion is one document undo step.
+        assert!(studio.undo());
+        assert_eq!(studio.doc().unwrap().text, original);
+
+        // Without a closing root tag nothing is inserted and the buffer is kept.
+        let bare = root.join("bare.xml");
+        fs::write(&bare, "<Root>").unwrap();
+        studio.request_file(&bare);
+        assert!(studio.add_guideline().is_err());
+        assert_eq!(studio.doc().unwrap().text, "<Root>");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -27255,6 +27751,15 @@ annotation class MyPreviews {
         assert!(lines[1].is_missed());
         assert!(studio.coverage_lines_for("Other.kt").is_empty());
 
+        // The gutter matches the JaCoCo package path against the project path
+        // and flags a report from a longer revision instead of painting it.
+        let marks = studio.coverage_marks_for("app/src/main/java/com/example/Main.kt", 13);
+        assert!(!marks.stale);
+        assert_eq!(marks.marks[11], "+");
+        assert_eq!(marks.marks[12], "-");
+        assert!(studio.coverage_marks_for("com/example/Main.kt", 12).stale);
+        assert!(!studio.coverage_marks_for("Other.kt", 20).stale);
+
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -28800,6 +29305,30 @@ R100\told/Old.kt\tnew/New.kt
         );
         reopened.remove_working_set("UI and data").unwrap();
         assert!(reopened.working_set_entries("UI and data").is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn debug_exception_command_encodes_the_jdwp_request() {
+        let root = scratch("debug-exception");
+        let studio = studio_for(&root);
+
+        let command = studio
+            .debug_exception_command("java.lang.IllegalStateException", "uncaught")
+            .unwrap();
+        assert_eq!((command.command_set, command.command), (15, 1));
+        // Exception event, suspend all, not caught, uncaught, one modifier.
+        assert_eq!(&command.data[..4], &[4, 2, 0, 1]);
+        assert_eq!(&command.data[4..8], &1u32.to_be_bytes());
+        assert_eq!(command.data[8], 5, "class-match modifier");
+        let len = u32::from_be_bytes(command.data[9..13].try_into().unwrap());
+        assert_eq!(&command.data[13..], b"java.lang.IllegalStateException");
+        assert_eq!(len as usize, "java.lang.IllegalStateException".len());
+
+        // An invalid policy or empty class is refused before any command.
+        assert!(studio.debug_exception_command("E", "always").is_err());
+        assert!(studio.debug_exception_command("", "caught").is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

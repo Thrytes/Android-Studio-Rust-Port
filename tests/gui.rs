@@ -381,6 +381,34 @@ fn editor_shows_a_line_number_gutter() {
 }
 
 #[test]
+fn stale_coverage_report_is_flagged_in_the_editor() {
+    let root = project_with("coverage-stale", &[("a.kt", "fun a() {\n}\n")]);
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("a.kt").click();
+    h.run();
+
+    // A report with a line past the two-line source cannot belong to it.
+    let report = root.join("jacoco.xml");
+    fs::write(
+        &report,
+        "<report><package name=\"com/example\"><sourcefile name=\"a.kt\"><line nr=\"99\" mi=\"0\" ci=\"1\"/></sourcefile></package></report>",
+    )
+    .unwrap();
+    h.state_mut().studio.load_coverage(&report);
+    h.state_mut().studio.coverage_open = false;
+    h.run();
+
+    assert!(
+        h.query_by_label("Coverage report may be from another revision")
+            .is_some(),
+        "stale coverage report was not flagged"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn build_toolbar_toggle_reopens_the_collapsed_output() {
     let root = project_with("build-toggle", &[("a.txt", "alpha")]);
     let mut h = harness(&root);
@@ -2461,6 +2489,34 @@ fn debugger_window_lists_controls_threads_frames_and_variables() {
         "thread name missing"
     );
     assert!(h.query_by_label_contains("com.example.Main.run").is_some());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn debugger_exception_breakpoint_reports_its_outcome() {
+    let root = project_with("debugger-exception", &[("src/Main.kt", "")]);
+    let mut h = harness(&root);
+    h.state_mut().studio.debug.state = rstudio::debugger::SessionState::Paused;
+    h.run();
+
+    // An empty class is rejected by the rule validator before any command.
+    h.get_by_label("Set exception breakpoint").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Exception breakpoint rejected").is_some(),
+        "an invalid exception rule should be reported"
+    );
+
+    // A valid rule prepares JDWP 15/1; with no client it fails visibly.
+    h.get_by_label("exception class")
+        .set_text_value_accesskit("java.lang.IllegalStateException");
+    h.run();
+    h.get_by_label("Set exception breakpoint").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("JDWP 15/1 failed").is_some(),
+        "the prepared exception request should reach the transport"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 

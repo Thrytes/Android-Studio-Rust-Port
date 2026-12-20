@@ -103,6 +103,27 @@ impl Studio {
         Ok(request_id)
     }
 
+    /// Prepare an `EventRequest.Set` for one exception breakpoint.
+    ///
+    /// The class follows the debugger pattern shape (exact class, package
+    /// prefix, simple name or `*`); the policy is caught, uncaught or both.
+    pub fn debug_exception_command(
+        &self,
+        class: &str,
+        policy: &str,
+    ) -> Result<crate::debugger::JdwpCommand, String> {
+        let rule = crate::exceptionbreak::ExceptionRule {
+            class: class.to_string(),
+            policy: policy.to_string(),
+        };
+        let data = crate::exceptionbreak::event_request(&rule)?;
+        Ok(crate::debugger::JdwpCommand {
+            command_set: 15,
+            command: 1,
+            data,
+        })
+    }
+
     /// Decode a JDWP reply payload into the existing session model.
     ///
     /// Pure with respect to the transport: tests can drive it with in-memory
