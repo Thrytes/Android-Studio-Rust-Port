@@ -56,6 +56,13 @@ pub fn parse(text: &str) -> DeviceSpec {
         match key {
             "ro.build.version.sdk" => spec.sdk = value.trim().parse().unwrap_or(0),
             "ro.product.cpu.abilist" => spec.abis = split_list(value),
+            // Older devices only publish the single preferred ABI. The full
+            // list wins regardless of property order.
+            "ro.product.cpu.abi" => {
+                if spec.abis.is_empty() {
+                    spec.abis = split_list(value);
+                }
+            }
             "ro.sf.lcd_density" => spec.density = value.trim().parse().unwrap_or(0),
             "persist.sys.locale" => locale = Some(value),
             "ro.product.locale" => product_locale = Some(value),
@@ -329,6 +336,25 @@ mod tests {
         assert!(spec.abis.is_empty());
         assert_eq!(spec.density, 0);
         assert!(spec.locales.is_empty());
+    }
+
+    #[test]
+    fn single_abi_property_is_a_fallback() {
+        // Old devices have no abilist.
+        let spec = parse("ro.product.cpu.abi=armeabi-v7a\n");
+        assert_eq!(spec.abis, vec!["armeabi-v7a"]);
+        // The full list wins even when it is printed later.
+        let spec = parse(
+            "ro.product.cpu.abi=armeabi-v7a\n\
+             ro.product.cpu.abilist=arm64-v8a,armeabi-v7a\n",
+        );
+        assert_eq!(spec.abis, vec!["arm64-v8a", "armeabi-v7a"]);
+        // ... and when it is printed first.
+        let spec = parse(
+            "ro.product.cpu.abilist=arm64-v8a,armeabi-v7a\n\
+             ro.product.cpu.abi=armeabi-v7a\n",
+        );
+        assert_eq!(spec.abis, vec!["arm64-v8a", "armeabi-v7a"]);
     }
 }
 

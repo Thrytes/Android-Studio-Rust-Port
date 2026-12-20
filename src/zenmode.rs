@@ -76,6 +76,18 @@ pub fn visible(layout: &Layout) -> Vec<&String> {
         .collect()
 }
 
+/// Settings text for a layout: `panels=a,b focus=c`, the inverse of [`parse`].
+///
+/// Panels keep their stored order; [`parse`] sorts them again on read, so a
+/// rendered layout always parses back to itself.
+pub fn render(layout: &Layout) -> String {
+    format!(
+        "panels={} focus={}",
+        layout.panels.join(","),
+        layout.focus
+    )
+}
+
 /// One-line description, such as `2 panel(s): build, editor (focus editor)`.
 pub fn summary(layout: &Layout) -> String {
     let panels = layout.panels.join(", ");
@@ -144,6 +156,16 @@ mod tests {
             .map(String::as_str)
             .collect();
         assert_eq!(names, ["build", "editor"]);
+    }
+
+    #[test]
+    fn render_round_trips_through_parse() {
+        let before = layout(&["build", "editor", "logcat"], "build");
+        assert_eq!(render(&before), "panels=build,editor,logcat focus=build");
+        assert_eq!(parse(&render(&before)), before);
+        // The snapshot restored after zen mode persists the same way.
+        let (minimal, previous) = enter(&before);
+        assert_eq!(parse(&render(&exit(&minimal, previous))), before);
     }
 
     #[test]

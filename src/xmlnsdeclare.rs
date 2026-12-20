@@ -129,13 +129,14 @@ fn prefix_of(name: &str) -> Option<&str> {
 
 /// Prefixes used by attributes anywhere in the document, sorted and deduped.
 ///
-/// `xmlns` itself is excluded: `xmlns:app` is a declaration, not a use.
+/// `xmlns` is excluded because `xmlns:app` is a declaration, not a use, and
+/// the reserved `xml` prefix is always bound, so it needs no declaration.
 pub fn prefixes(xml: &str) -> Vec<String> {
     let mut out = Vec::new();
     for tag in start_tags(xml) {
         for name in attribute_names(xml, tag) {
             if let Some(prefix) = prefix_of(name) {
-                if prefix != "xmlns" {
+                if prefix != "xmlns" && prefix != "xml" {
                     out.push(prefix.to_string());
                 }
             }
@@ -290,6 +291,14 @@ mod tests {
     fn nothing_is_missing_when_every_prefix_is_declared() {
         let xml = r#"<LinearLayout xmlns:android="a" xmlns:app="b" android:id="@+id/x" app:foo="1" />"#;
         assert!(missing(xml).is_empty());
+    }
+
+    #[test]
+    fn reserved_xml_prefix_is_not_a_missing_namespace() {
+        let xml = r#"<resources xml:space="preserve" />"#;
+        assert_eq!(prefixes(xml), Vec::<String>::new());
+        assert!(missing(xml).is_empty());
+        assert_eq!(summary(xml), "0 namespace(s) used, 0 missing");
     }
 
     #[test]

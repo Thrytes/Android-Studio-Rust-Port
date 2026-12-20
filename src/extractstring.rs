@@ -97,7 +97,8 @@ pub fn key_for(value: &str) -> String {
 ///
 /// Android strips unescaped double quotes at the edges of a value, so an edge
 /// quote is written as `\"` to stay part of the text; interior quotes are
-/// kept as they are.
+/// kept as they are. AAPT2 also treats `'` and `\` specially, so both are
+/// escaped and the value round-trips exactly through [`unescape`].
 pub fn escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     let count = value.chars().count();
@@ -106,6 +107,8 @@ pub fn escape(value: &str) -> String {
             '&' => escaped.push_str("&amp;"),
             '<' => escaped.push_str("&lt;"),
             '>' => escaped.push_str("&gt;"),
+            '\\' => escaped.push_str("\\\\"),
+            '\'' => escaped.push_str("\\'"),
             '"' if index == 0 || index + 1 == count => {
                 escaped.push('\\');
                 escaped.push('"');
@@ -114,6 +117,44 @@ pub fn escape(value: &str) -> String {
         }
     }
     escaped
+}
+
+/// Reverse [`escape`]: XML entities and backslash escapes back to text.
+pub fn unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '&' => {
+                let rest: String = chars.clone().collect();
+                let entity = ["amp;", "lt;", "gt;", "quot;", "apos;"]
+                    .iter()
+                    .find(|name| rest.starts_with(**name));
+                match entity {
+                    Some(name) => {
+                        out.push(match name.trim_end_matches(';') {
+                            "amp" => '&',
+                            "lt" => '<',
+                            "gt" => '>',
+                            "quot" => '"',
+                            _ => '\'',
+                        });
+                        for _ in 0..name.chars().count() {
+                            chars.next();
+                        }
+                    }
+                    None => out.push(ch),
+                }
+            }
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Insert `declaration` into a `strings.xml` document.
@@ -495,6 +536,21 @@ mod tests {
         assert_eq!(escape("\"quoted\""), "\\\"quoted\\\"");
         assert_eq!(escape("say \"hi\" now"), "say \"hi\" now");
         assert_eq!(escape("say \"hi\""), "say \"hi\\\"");
+        // AAPT2 treats apostrophes and backslashes as escapes.
+        assert_eq!(escape("It's 1\\2"), "It\\'s 1\\\\2");
+    }
+
+    #[test]
+    fn escape_round_trips_through_unescape() {
+        for text in [
+            "It's a test",
+            "a & b < c > d",
+            "\"quoted\"",
+            "back\\slash",
+            "say \"hi\" now",
+        ] {
+            assert_eq!(unescape(&escape(text)), text, "case: {text:?}");
+        }
     }
 
     #[test]

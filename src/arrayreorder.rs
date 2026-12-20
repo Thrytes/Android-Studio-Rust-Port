@@ -16,12 +16,7 @@ pub fn parse(text: &str) -> Vec<String> {
     let body = &text[start..end];
     item_spans(body)
         .into_iter()
-        .map(|(item_start, item_end)| {
-            // Spans cover `<item>...</item>`; keep only the value between them.
-            body[item_start + "<item>".len()..item_end - "</item>".len()]
-                .trim()
-                .to_string()
-        })
+        .map(|(_, value_start, value_end, _)| body[value_start..value_end].trim().to_string())
         .collect()
 }
 
@@ -58,12 +53,12 @@ pub fn move_item(text: &str, from: usize, to: usize) -> Result<String, String> {
 
     let mut reordered = String::with_capacity(body.len());
     for (slot, &source) in order.iter().enumerate() {
-        let separator_start = if slot == 0 { 0 } else { spans[slot - 1].1 };
+        let separator_start = if slot == 0 { 0 } else { spans[slot - 1].3 };
         reordered.push_str(&body[separator_start..spans[slot].0]);
-        reordered.push_str(&body[spans[source].0..spans[source].1]);
+        reordered.push_str(&body[spans[source].0..spans[source].3]);
     }
     // Whatever followed the last item (usually the closing tag's indent).
-    reordered.push_str(&body[spans[len - 1].1..]);
+    reordered.push_str(&body[spans[len - 1].3..]);
 
     let mut out = String::with_capacity(text.len());
     out.push_str(&text[..start]);
@@ -131,20 +126,37 @@ fn array_bounds(text: &str) -> Option<(usize, usize)> {
     Some((body_start, body_start + body_len))
 }
 
-/// Byte spans of each `<item>...</item>` pair inside an array body.
-fn item_spans(body: &str) -> Vec<(usize, usize)> {
+/// Byte spans of each `<item ...>value</item>` inside an array body, as
+/// `(item_start, value_start, value_end, item_end)`.
+///
+/// Items may carry attributes (`translatable="false"`), so the value starts
+/// after the start tag's `>` rather than after a fixed `<item>` length.
+fn item_spans(body: &str) -> Vec<(usize, usize, usize, usize)> {
     let mut spans = Vec::new();
     let mut rest = 0;
-    while let Some(open) = body[rest..].find("<item>") {
+    while let Some(open) = body[rest..].find("<item") {
         let open = rest + open;
-        let value_start = open + "<item>".len();
+        let after = open + "<item".len();
+        // Reject tags such as <items>, which share the prefix.
+        let is_item = body[after..]
+            .chars()
+            .next()
+            .map_or(false, |c| c.is_whitespace() || c == '>');
+        if !is_item {
+            rest = after;
+            continue;
+        }
+        let Some(tag_end) = body[after..].find('>') else {
+            break;
+        };
+        let value_start = after + tag_end + 1;
         let Some(close) = body[value_start..].find("</item>") else {
             // An unclosed item is left out rather than guessed at.
             break;
         };
-        let close = value_start + close;
-        let end = close + "</item>".len();
-        spans.push((open, end));
+        let value_end = value_start + close;
+        let end = value_end + "</item>".len();
+        spans.push((open, value_start, value_end, end));
         rest = end;
     }
     spans
@@ -224,5 +236,14 @@ mod tests {
         assert_eq!(summary(""), "0 item(s):");
         assert!(validate("").is_err());
         assert!(move_item("", 0, 0).is_err());
+    }
+
+    #[test]
+    fn items_with_attributes_are_reordered_too() {
+        let text = "<resources>\n    <string-array name=\"x\">\n        <item translatable=\"false\">a</item>\n        <item>b</item>\n    </string-array>\n</resources>";
+        assert_eq!(parse(text), strings(&["a", "b"]));
+        let moved = move_item(text, 1, 0).expect("move should succeed");
+        assert_eq!(parse(&moved), strings(&["b", "a"]));
+        assert!(moved.contains("<item translatable=\"false\">a</item>"), "{moved}");
     }
 }

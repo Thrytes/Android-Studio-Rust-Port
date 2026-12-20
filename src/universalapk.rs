@@ -27,7 +27,10 @@ pub fn validate(mode: &str) -> Result<(), String> {
 /// Callers validate the mode first; the command is assembled verbatim so the
 /// exact line can be shown in a run configuration or copied to a terminal.
 pub fn command(bundle: &str, output: &str, mode: &str) -> String {
-    format!("bundletool build-apks --bundle={bundle} --output={output} --mode={mode}")
+    // Quoted: Windows paths commonly contain spaces.
+    format!(
+        "bundletool build-apks --bundle=\"{bundle}\" --output=\"{output}\" --mode={mode}"
+    )
 }
 
 /// APK entries from an `.apks` listing, sorted.
@@ -78,6 +81,25 @@ pub fn summary(entries: &[String]) -> String {
     format!("{apks} apk(s), {universal}")
 }
 
+/// Why one feature is or is not fused, as a display line.
+pub fn feature_line(entries: &[String], feature: &str) -> String {
+    let split = format!("splits/feature-{feature}-master.apk");
+    let has_split = entries.iter().any(|entry| entry == &split);
+    match (has_split, universal(entries)) {
+        (true, Some(_)) => format!("{feature}: fused"),
+        (false, _) => format!("{feature}: not fused (no {split})"),
+        (true, None) => format!("{feature}: not fused (universal.apk missing)"),
+    }
+}
+
+/// One line per expected feature, in the given order.
+pub fn report(entries: &[String], features: &[&str]) -> Vec<String> {
+    features
+        .iter()
+        .map(|feature| feature_line(entries, feature))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,7 +112,12 @@ mod tests {
     fn command_uses_bundletool_build_apks() {
         assert_eq!(
             command("app.aab", "app.apks", "universal"),
-            "bundletool build-apks --bundle=app.aab --output=app.apks --mode=universal"
+            "bundletool build-apks --bundle=\"app.aab\" --output=\"app.apks\" --mode=universal"
+        );
+        // A path with spaces stays one argument.
+        assert_eq!(
+            command("C:\\build dir\\app.aab", "out.apks", "universal"),
+            "bundletool build-apks --bundle=\"C:\\build dir\\app.aab\" --output=\"out.apks\" --mode=universal"
         );
     }
 
@@ -179,5 +206,29 @@ mod tests {
     #[test]
     fn summary_of_empty_listing() {
         assert_eq!(summary(&[]), "0 apk(s), universal missing");
+    }
+
+    #[test]
+    fn report_names_each_feature_state() {
+        let list = entries(&[
+            "splits/base-master.apk",
+            "splits/feature-chat-master.apk",
+            "universal.apk",
+        ]);
+        assert_eq!(
+            report(&list, &["chat", "map"]),
+            vec![
+                "chat: fused".to_string(),
+                "map: not fused (no splits/feature-map-master.apk)".to_string()
+            ]
+        );
+
+        // A feature split without the universal APK is not fused either.
+        let splits_only = entries(&["splits/feature-chat-master.apk"]);
+        assert_eq!(
+            feature_line(&splits_only, "chat"),
+            "chat: not fused (universal.apk missing)"
+        );
+        assert!(report(&[], &[]).is_empty());
     }
 }

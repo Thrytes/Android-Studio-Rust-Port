@@ -97,6 +97,21 @@ pub fn actions_for(bindings: &[(String, String)], chord: &str) -> Vec<String> {
         .collect()
 }
 
+/// One-line answer for the settings search box: the actions bound to `chord`.
+///
+/// The query is normalized first, so any modifier order or casing is accepted.
+/// An unbound chord still answers with its canonical spelling instead of an
+/// empty string, which is what the search field shows.
+pub fn lookup(bindings: &[(String, String)], chord: &str) -> String {
+    let normalized = normalize(chord);
+    let actions = actions_for(bindings, chord);
+    if actions.is_empty() {
+        format!("{normalized} -> no action")
+    } else {
+        format!("{normalized} -> {}", actions.join(", "))
+    }
+}
+
 /// Chords bound to more than one distinct action, sorted by chord.
 ///
 /// Each entry carries its conflicting actions sorted. A chord bound twice to
@@ -209,6 +224,21 @@ mod tests {
                 vec!["close-tab".to_string(), "close-window".to_string()],
             )]
         );
+    }
+
+    #[test]
+    fn lookup_answers_with_actions_or_none() {
+        let bindings = pairs(&[
+            ("Ctrl+W", "close-tab"),
+            ("Ctrl+W", "close-window"),
+            ("Ctrl+S", "save"),
+        ]);
+        assert_eq!(lookup(&bindings, "ctrl+w"), "Ctrl+W -> close-tab, close-window");
+        assert_eq!(
+            lookup(&bindings, "shift+ctrl+w"),
+            "Ctrl+Shift+W -> no action"
+        );
+        assert_eq!(lookup(&[], "f5"), "F5 -> no action");
     }
 
     #[test]

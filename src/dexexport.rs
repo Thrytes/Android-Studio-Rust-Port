@@ -67,9 +67,19 @@ pub fn parse_class(text: &str) -> Vec<(String, Vec<Instruction>)> {
     methods
 }
 
-/// Extract the quoted name from a `name : 'onCreate'` header line.
+/// Extract the quoted name from a `name : 'onCreate'` header or a baksmali
+/// `.method` line.
 fn method_name(line: &str) -> Option<&str> {
     let line = line.trim();
+    if let Some(rest) = line.strip_prefix(".method") {
+        // `.method public static onCreate(Landroid/os/Bundle;)V`
+        let signature = rest.split_whitespace().last()?;
+        let name = signature.split('(').next()?;
+        if name.is_empty() {
+            return None;
+        }
+        return Some(name);
+    }
     let rest = line.strip_prefix("name")?.trim_start();
     let rest = rest.strip_prefix(':')?.trim_start();
     let rest = rest.strip_prefix('\'')?;
@@ -263,5 +273,24 @@ name : 'onCreate'
         assert_eq!(summary(&[]), "0 method(s), 0 instruction(s)");
         assert_eq!(constant_value(""), None);
         assert_eq!(find_constant(&[], 42), None);
+    }
+
+    #[test]
+    fn parses_baksmali_method_headers() {
+        let text = "\
+.method public onCreate(Landroid/os/Bundle;)V
+    0000: const/4 v0, #int 0
+    return-void
+.end method
+.method private static <init>()V
+    0004: nop
+.end method
+";
+        let methods = parse_class(text);
+        let names: Vec<&str> = methods.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["<init>", "onCreate"]);
+        assert_eq!(methods[0].1.len(), 1);
+        assert_eq!(methods[1].1.len(), 1);
+        assert_eq!(methods[1].1[0].mnemonic, "const/4");
     }
 }

@@ -115,6 +115,22 @@ pub fn ndk_build_command(project: &str, abi: &str) -> String {
     format!("ndk-build NDK_PROJECT_PATH={project} APP_ABI={abi} -j")
 }
 
+/// ndk-build commands for every ABI in the model: the concrete build targets
+/// an imported project exposes.
+///
+/// An empty ABI list means ndk-build's own default (every ABI the NDK ships),
+/// so one command without `APP_ABI` is returned instead of none.
+pub fn build_commands(model: &NdkModel, project: &str) -> Vec<String> {
+    if model.abis.is_empty() {
+        return vec![format!("ndk-build NDK_PROJECT_PATH={project} -j")];
+    }
+    model
+        .abis
+        .iter()
+        .map(|abi| ndk_build_command(project, abi))
+        .collect()
+}
+
 /// One-line count of a model, e.g. `2 module(s), 2 ABI(s), platform 24`.
 pub fn summary(model: &NdkModel) -> String {
     let platform = model
@@ -260,6 +276,23 @@ RAW := $(LOCAL_PATH)/jni
         assert_eq!(
             ndk_build_command("app/src/main/jni", "arm64-v8a"),
             "ndk-build NDK_PROJECT_PATH=app/src/main/jni APP_ABI=arm64-v8a -j"
+        );
+    }
+
+    #[test]
+    fn build_commands_cover_every_abi_or_the_default() {
+        let model = parse("APP_ABI := x86 arm64-v8a\n");
+        assert_eq!(
+            build_commands(&model, "jni"),
+            [
+                "ndk-build NDK_PROJECT_PATH=jni APP_ABI=arm64-v8a -j",
+                "ndk-build NDK_PROJECT_PATH=jni APP_ABI=x86 -j"
+            ]
+        );
+        // No ABI declared: ndk-build's default, one command.
+        assert_eq!(
+            build_commands(&NdkModel::default(), "jni"),
+            ["ndk-build NDK_PROJECT_PATH=jni -j"]
         );
     }
 

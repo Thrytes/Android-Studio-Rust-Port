@@ -61,15 +61,18 @@ fn placeholder_at(text: &str, start: usize) -> Option<(usize, Option<u8>)> {
     match *bytes.get(start)? {
         b'%' => {
             let mut i = start + 1;
-            while bytes.get(i).map_or(false, |b| b.is_ascii_digit()) {
-                i += 1;
-            }
-            if bytes.get(i) == Some(&b'$') {
+            // Flags, width, precision and positional markers can precede the
+            // conversion letter (`%-10.2f`, `%1$s`, `%02d`).
+            while bytes.get(i).map_or(false, |b| {
+                b.is_ascii_digit() || matches!(b, b'$' | b'.' | b'-' | b'+' | b' ' | b'#' | b',')
+            }) {
                 i += 1;
             }
             let conversion = *bytes.get(i)?;
             if conversion.is_ascii_alphabetic() {
                 Some((i + 1 - start, Some(conversion)))
+            } else if conversion == b'%' {
+                Some((i + 1 - start, None))
             } else {
                 None
             }

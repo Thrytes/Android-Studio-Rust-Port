@@ -91,11 +91,21 @@ pub fn resolve<'a>(
         .or_else(|| implementations.iter().find(|(symbol, _)| symbol == &base))
 }
 
+/// The declaration a JNI implementation symbol belongs to.
+///
+/// Matches the plain `Java_..._method` name and the overloaded
+/// `..._method__<hash>` form. `None` when no parsed declaration owns it.
+pub fn declaration_of<'a>(symbol: &str, decls: &'a [NativeDecl]) -> Option<&'a NativeDecl> {
+    decls.iter().find(|decl| {
+        let base = jni_name(&decl.class, &decl.method);
+        symbol == base || symbol.starts_with(&format!("{base}__"))
+    })
+}
+
 /// Hashes a JNI signature with FNV-1a (32-bit), as lowercase hex.
 ///
 /// At least two digits are produced so short hashes stay readable.
-pub fn signature_hash(signature: &str) -> String {
-    const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;
+pub fn signature_hash(signature: &str) -> String {    const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;
     const FNV_PRIME: u32 = 0x0100_0193;
 
     let mut hash = FNV_OFFSET_BASIS;
@@ -655,6 +665,22 @@ Java_com_app_Main_baz(JNIEnv *env, jobject thiz) {
         };
         let implementations = vec![("Java_com_app_Main_foo".to_string(), 1)];
         assert!(resolve(&decl, &implementations).is_none());
+    }
+
+    #[test]
+    fn declaration_of_maps_an_implementation_back() {
+        let decls = parse_declarations(
+            "class Main {\n    external fun foo(x: Int)\n    external fun bar()\n}",
+        );
+        let implementations = parse_implementations(
+            "JNIEXPORT void JNICALL Java_Main_foo(JNIEnv *env, jobject thiz) {\n}\nJava_Main_bar__abc(JNIEnv *env) {\n}\n",
+        );
+        let found = declaration_of(&implementations[0].0, &decls).expect("foo");
+        assert_eq!(found.method, "foo");
+        // The overloaded form maps back to the same base declaration.
+        let found = declaration_of(&implementations[1].0, &decls).expect("bar overload");
+        assert_eq!(found.method, "bar");
+        assert!(declaration_of("Java_Other_x", &decls).is_none());
     }
 
     #[test]

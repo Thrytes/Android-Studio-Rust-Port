@@ -2632,6 +2632,7 @@ pub struct Studio {
     pub apk_extract_path: String,
     pub apk_extract_message: String,
     /// APK entry extraction from the analyzer.
+    /// APK entry extraction from the analyzer.
     pub logcat_filter: String,
     /// Exact tag filter for the structured logcat view.
     pub logcat_tag: String,
@@ -2918,6 +2919,11 @@ pub struct Studio {
     pub r8_retraced: String,
     pub r8_class: String,
     pub r8_message: String,
+    /// R8 mapping dialog.
+    /// R8 why-are-you-keeping section of the mapping dialog (RS-705).
+    pub r8_why_text: String,
+    pub r8_why_class: String,
+    pub r8_why_report: Vec<String>,
     /// Selected installation path; empty means "clear the pin".
     pub gradle_jdk_chosen: String,
     /// New Build Type dialog.
@@ -2968,6 +2974,51 @@ pub struct Studio {
     pub add_dependency_coordinate: String,
     pub add_dependency_configuration: String,
     pub add_dependency_edit: Option<crate::adddependency::Edit>,
+    /// Two-finger pinch dialog (RS-580).
+    pub pinch_open: bool,
+    pub pinch_serial: String,
+    /// Start and end finger pairs as `x,y x,y`.
+    pub pinch_start: String,
+    pub pinch_end: String,
+    pub pinch_steps: String,
+    pub pinch_gesture: Option<crate::pinch::Gesture>,
+    pub pinch_message: String,
+    /// Media button injection dialog (RS-579).
+    pub media_open: bool,
+    pub media_serial: String,
+    /// One line per injected button.
+    pub media_log: Vec<String>,
+    /// Last press and the callback it should produce.
+    pub media_last: Option<crate::mediakey::Press>,
+    /// Charger connection dialog (RS-578).
+    pub charger_open: bool,
+    pub charger_serial: String,
+    /// Battery dumps before and after the charger change.
+    pub charger_before: String,
+    pub charger_after: String,
+    pub charger_transition: Option<crate::charger::Transition>,
+    /// Ambient temperature dialog (RS-575).
+    pub temperature_open: bool,
+    pub temperature_serial: String,
+    /// Requested Celsius.
+    pub temperature_set: String,
+    /// Sensor log text pasted back from the fixture.
+    pub temperature_log_text: String,
+    pub temperature_check: Option<crate::temperature::Check>,
+    /// Fingerprint event simulation dialog (RS-566).
+    pub fingerprint_open: bool,
+    pub fingerprint_enrolled_text: String,
+    pub fingerprint_serial: String,
+    pub fingerprint_id: String,
+    pub fingerprint_plan: Option<crate::fingerprint::TouchPlan>,
+    /// Dependency-verification dialog.
+    pub verify_open: bool,
+    pub verify_metadata_text: String,
+    pub verify_actual_text: String,
+    pub verify_problems: Vec<String>,
+    pub verify_failures: Vec<crate::verifymeta::Failure>,
+    pub verify_message: String,
+    pub verify_error: Option<String>,
     /// Directional-pad dialog for TV fixtures (RS-577).
     pub dpad_open: bool,
     pub dpad_serial: String,
@@ -3046,11 +3097,6 @@ pub struct Studio {
     pub call_transition: Option<crate::incomingcall::Transition>,
     pub call_message: String,
     /// Fingerprint event simulation dialog (RS-566).
-    pub fingerprint_open: bool,
-    pub fingerprint_enrolled_text: String,
-    pub fingerprint_serial: String,
-    pub fingerprint_id: String,
-    pub fingerprint_plan: Option<crate::fingerprint::TouchPlan>,
     /// Virtual sensor pose dialog (RS-564).
     pub sensor_open: bool,
     pub sensor_pitch: f32,
@@ -3289,16 +3335,9 @@ pub struct Studio {
     /// Convention plugin discovery dialog (RS-504).
     /// Dependency-locking dialog.
     /// Dependency-verification dialog.
-    pub verify_open: bool,
-    pub verify_metadata_text: String,
-    pub verify_actual_text: String,
-    pub verify_problems: Vec<String>,
     /// Three-way merge editor (RS-302): open session and its project-relative file.
     pub merge_editor: Option<crate::mergethree::Session>,
     pub merge_editor_path: Option<PathBuf>,
-    pub verify_failures: Vec<crate::verifymeta::Failure>,
-    pub verify_message: String,
-    pub verify_error: Option<String>,
     /// Dependency-locking dialog.
     /// Cellular radio simulation dialog (RS-565).
     /// Cherry-pick window (RS-308).
@@ -3794,6 +3833,7 @@ pub struct Studio {
     pub dex_classes: Vec<crate::dexinspect::DexClass>,
     pub dex_message: String,
     /// DEX code inspection dialog.
+    /// DEX code inspection dialog.
     /// Test Results panel, loaded from JUnit XML reports.
     pub test_suites: Vec<crate::testreport::TestSuite>,
     pub test_results_error: Option<String>,
@@ -3816,6 +3856,13 @@ pub struct Studio {
     pub device_manager_open: bool,
     /// Device bug report dialog.
     /// Device bug report dialog.
+    /// Device bug report dialog.
+    pub bugreport_open: bool,
+    pub bugreport_zip: String,
+    pub bugreport_query: String,
+    pub bugreport_text: String,
+    pub bugreport_output: String,
+    pub bugreport_message: String,
     pub device_manager_filter: String,
     /// ADB port forwarding manager dialog.
     pub device_infos: Vec<crate::devices::DeviceInfo>,
@@ -3829,6 +3876,13 @@ pub struct Studio {
     pub fetch_session: Option<crate::fetchremotes::Session>,
     pub fetch_note: Option<String>,
     /// Package enumeration dialog.
+    /// Package enumeration dialog.
+    pub pkglist_open: bool,
+    pub pkglist_user: String,
+    pub pkglist_output: String,
+    pub pkglist_origin: String,
+    pub pkglist_show_disabled: bool,
+    pub pkglist_message: String,
     pub sdk_location: Option<crate::sdk::SdkLocation>,
     /// Device ABI list dialog.
     pub abilist_open: bool,
@@ -3937,20 +3991,6 @@ pub struct Studio {
     pub dircompare_left: String,
     pub dircompare_right: String,
     pub dircompare_filter: Option<String>,
-    pub bugreport_message: String,
-    /// Device bug report dialog.
-    pub bugreport_open: bool,
-    pub bugreport_output: String,
-    pub bugreport_query: String,
-    pub bugreport_text: String,
-    pub bugreport_zip: String,
-    pub pkglist_message: String,
-    /// Package enumeration dialog.
-    pub pkglist_open: bool,
-    pub pkglist_origin: String,
-    pub pkglist_output: String,
-    pub pkglist_show_disabled: bool,
-    pub pkglist_user: String,
 }
 
 impl Studio {
@@ -4404,6 +4444,9 @@ impl Studio {
             r8_retraced: String::new(),
             r8_class: String::new(),
             r8_message: String::new(),
+            r8_why_text: String::new(),
+            r8_why_class: String::new(),
+            r8_why_report: Vec::new(),
             gradle_jdk_chosen: String::new(),
             buildtype_open: false,
             buildtype_script: String::new(),
@@ -4440,6 +4483,27 @@ impl Studio {
             add_dependency_coordinate: String::new(),
             add_dependency_configuration: "implementation".to_string(),
             add_dependency_edit: None,
+            pinch_open: false,
+            pinch_serial: String::new(),
+            pinch_start: String::new(),
+            pinch_end: String::new(),
+            pinch_steps: "4".to_string(),
+            pinch_gesture: None,
+            pinch_message: String::new(),
+            media_open: false,
+            media_serial: String::new(),
+            media_log: Vec::new(),
+            media_last: None,
+            charger_open: false,
+            charger_serial: String::new(),
+            charger_before: String::new(),
+            charger_after: String::new(),
+            charger_transition: None,
+            temperature_open: false,
+            temperature_serial: String::new(),
+            temperature_set: String::new(),
+            temperature_log_text: String::new(),
+            temperature_check: None,
             dpad_open: false,
             dpad_serial: String::new(),
             dpad_focusables_text: String::new(),
@@ -8707,6 +8771,7 @@ impl Studio {
             Err(error) => self.secondary_message = error,
         }
     }
+
 
 
 
@@ -14172,6 +14237,171 @@ impl Studio {
             Some(activated) => format!("{} ({activated})", press.command),
             None => press.command.clone(),
         };
+        Ok(())
+    }
+    /// Open the ambient temperature dialog.
+    pub fn open_temperature_dialog(&mut self) {
+        self.temperature_open = true;
+        self.temperature_check = None;
+        self.temperature_serial = self.selected_device.clone().unwrap_or_default();
+    }
+
+    /// Apply the requested Celsius value to the emulator.
+    pub fn set_temperature(&mut self) -> Result<(), String> {
+        let serial = self.temperature_serial.trim();
+        if serial.is_empty() {
+            return Err("Select a device first.".to_string());
+        }
+        let value: f32 = self
+            .temperature_set
+            .trim()
+            .parse()
+            .map_err(|_| "Temperature must be a number in Celsius.".to_string())?;
+        crate::temperature::validate(value)?;
+        let output = self.run_adb_command(&crate::temperature::command(serial, value))?;
+        self.banner = Some(Banner::Info(output.trim().to_string()));
+        Ok(())
+    }
+
+    /// Compare the requested value with the pasted fixture reading.
+    pub fn preview_temperature(&mut self) {
+        let value: f32 = match self.temperature_set.trim().parse() {
+            Ok(value) => value,
+            Err(_) => {
+                self.temperature_check = None;
+                self.banner =
+                    Some(Banner::Error("Temperature must be a number in Celsius.".to_string()));
+                return;
+            }
+        };
+        match crate::temperature::check(value, &self.temperature_log_text) {
+            Ok(check) => self.temperature_check = Some(check),
+            Err(message) => {
+                self.temperature_check = None;
+                self.banner = Some(Banner::Error(message));
+            }
+        }
+    }
+    /// Open the charger connection dialog.
+    pub fn open_charger_dialog(&mut self) {
+        self.charger_open = true;
+        self.charger_transition = None;
+        self.charger_before.clear();
+        self.charger_after.clear();
+        self.charger_serial = self.selected_device.clone().unwrap_or_default();
+    }
+
+    /// Unplug (`ac = false`) or plug the virtual charger and verify the dump.
+    pub fn set_charger(&mut self, ac: bool) -> Result<(), String> {
+        let serial = self.charger_serial.trim().to_string();
+        if serial.is_empty() {
+            return Err("Select a device first.".to_string());
+        }
+        if self.charger_before.trim().is_empty() {
+            self.charger_before = self
+                .run_adb_command(&format!("adb -s {serial} shell dumpsys battery"))?;
+        }
+        let command = if ac {
+            crate::charger::plug_command(&serial)
+        } else {
+            crate::charger::unplug_command(&serial)
+        };
+        self.run_adb_command(&command)?;
+        self.charger_after = self
+            .run_adb_command(&format!("adb -s {serial} shell dumpsys battery"))?;
+        self.charger_transition =
+            Some(crate::charger::transition(&self.charger_before, &self.charger_after, ac));
+        Ok(())
+    }
+    /// Open the media button dialog.
+    pub fn open_media_dialog(&mut self) {
+        self.media_open = true;
+        self.media_last = None;
+        self.media_log.clear();
+        self.media_serial = self.selected_device.clone().unwrap_or_default();
+    }
+
+    /// Inject one media button and record the expected callback.
+    pub fn press_media(&mut self, button: &str) -> Result<(), String> {
+        let serial = self.media_serial.trim();
+        if serial.is_empty() {
+            return Err("Select a device first.".to_string());
+        }
+        let Some(press) = crate::mediakey::press(serial, button) else {
+            return Err(format!("Unknown media button {button}."));
+        };
+        self.run_adb_command(&press.command)?;
+        self.media_log.push(format!(
+            "{} -> {} ({})",
+            press.button, press.callback, press.key
+        ));
+        self.media_last = Some(press);
+        Ok(())
+    }
+    /// Open the pinch dialog with a symmetric spread as the default.
+    pub fn open_pinch_dialog(&mut self) {
+        self.pinch_open = true;
+        self.pinch_gesture = None;
+        self.pinch_message.clear();
+        self.pinch_serial = self.selected_device.clone().unwrap_or_default();
+        if self.pinch_start.trim().is_empty() {
+            self.pinch_start = "200,300 400,300".to_string();
+            self.pinch_end = "150,300 450,300".to_string();
+        }
+    }
+
+    /// Parse `x,y x,y` into two touch points with ids 0 and 1.
+    fn parse_pinch_points(text: &str) -> Option<[crate::pinch::TouchPoint; 2]> {
+        let mut points = text.split_whitespace().map(|token| {
+            let (x, y) = token.split_once(',')?;
+            Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
+        });
+        let (x0, y0) = points.next()??;
+        let (x1, y1) = points.next()??;
+        if points.next().is_some() {
+            return None;
+        }
+        Some([
+            crate::pinch::TouchPoint { id: 0, x: x0, y: y0 },
+            crate::pinch::TouchPoint { id: 1, x: x1, y: y1 },
+        ])
+    }
+
+    /// Synthesize the gesture and describe what it does.
+    pub fn preview_pinch(&mut self) {
+        let (Some(start), Some(end)) = (
+            Self::parse_pinch_points(&self.pinch_start),
+            Self::parse_pinch_points(&self.pinch_end),
+        ) else {
+            self.pinch_gesture = None;
+            self.pinch_message = "Use x,y x,y for both finger pairs.".to_string();
+            return;
+        };
+        let steps = self.pinch_steps.trim().parse::<u32>().unwrap_or(0);
+        let gesture = crate::pinch::gesture(&start, &end, steps);
+        self.pinch_message = format!(
+            "{} ({}, center {})",
+            gesture.summary,
+            gesture.direction,
+            if gesture.center_stable { "stable" } else { "drifts" }
+        );
+        self.pinch_gesture = Some(gesture);
+    }
+
+    /// Send every frame of the previewed gesture to the device.
+    pub fn send_pinch(&mut self) -> Result<(), String> {
+        let serial = self.pinch_serial.trim().to_string();
+        if serial.is_empty() {
+            return Err("Select a device first.".to_string());
+        }
+        let Some(gesture) = &self.pinch_gesture else {
+            return Err("Preview the gesture first.".to_string());
+        };
+        let commands = gesture.commands.clone();
+        for command in &commands {
+            self.run_adb_command(&format!("adb -s {serial} shell {command}"))?;
+        }
+        self.pinch_message = format!("{} frame(s) sent.", commands.len());
         Ok(())
     }
     /// Dependency listing for `module`, running the Gradle sync if needed.
@@ -19930,6 +20160,12 @@ impl Studio {
         };
     }
 
+    /// Explain why one class is kept, or list every keep by rule (RS-705).
+    pub fn explain_why_kept(&mut self) {
+        let keeps = crate::shrinkwhy::parse(&self.r8_why_text);
+        self.r8_why_report = crate::shrinkwhy::report(&keeps, &self.r8_why_class);
+    }
+
     pub fn export_portable_settings(&self, path: &Path) -> Result<(), String> {
         let settings = self.portable_settings();
         if let Some(private) = settings
@@ -21275,6 +21511,10 @@ impl Studio {
             .unwrap_or_default();
         crate::buildtype::task(&module, self.buildtype_name.trim())
     }
+
+
+
+
 
 
 
@@ -34124,6 +34364,7 @@ annotation class MyPreviews {
 
         let _ = fs::remove_dir_all(&root);
     }
+
 
 
 

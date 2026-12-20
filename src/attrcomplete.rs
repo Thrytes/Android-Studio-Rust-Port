@@ -37,8 +37,12 @@ const LINEAR_LAYOUT: &[&str] = &["android:gravity", "android:orientation"];
 
 /// Widget-specific attributes. Inheritance is spelled out because the editor
 /// only knows the concrete widget name, not the Android class hierarchy.
+///
+/// Fully qualified tags (`android.widget.TextView`, `com.example.MyButton`)
+/// are matched by their local name, which is the part after the last dot.
 fn widget_attributes(widget: &str) -> &'static [&'static str] {
-    match widget {
+    let local = widget.rsplit('.').next().unwrap_or(widget);
+    match local {
         "TextView" => TEXT_VIEW,
         // Button is a TextView subclass, so it accepts everything TextView does.
         "Button" => TEXT_VIEW,
@@ -207,6 +211,19 @@ mod tests {
     fn empty_widget_has_common_only() {
         assert_eq!(
             names(""),
+            vec![
+                "android:id".to_string(),
+                "android:layout_height".to_string(),
+                "android:layout_width".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn qualified_tags_use_their_local_name() {
+        assert_eq!(names("android.widget.TextView"), names("TextView"));
+        assert_eq!(
+            names("com.example.CustomView"),
             vec![
                 "android:id".to_string(),
                 "android:layout_height".to_string(),

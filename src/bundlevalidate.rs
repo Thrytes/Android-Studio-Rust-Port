@@ -82,6 +82,32 @@ pub fn malformed_module(output: &str) -> Option<String> {
     output.lines().filter_map(error_body).find_map(module_of)
 }
 
+/// First entry mentioned by an error line, in bundletool's original order.
+///
+/// The entry counterpart of [`malformed_module`]: the IDE can open the file
+/// that validation named first.
+pub fn malformed_entry(output: &str) -> Option<String> {
+    output.lines().filter_map(error_body).find_map(entry_of)
+}
+
+/// One display line per error: `module: entry: message`, unknown parts left out.
+pub fn report(errors: &[Error]) -> Vec<String> {
+    errors
+        .iter()
+        .map(|error| {
+            let mut parts: Vec<&str> = Vec::new();
+            if let Some(module) = &error.module {
+                parts.push(module);
+            }
+            if let Some(entry) = &error.entry {
+                parts.push(entry);
+            }
+            parts.push(&error.message);
+            parts.join(": ")
+        })
+        .collect()
+}
+
 /// First file-like token in `message`.
 ///
 /// Tokens are cleaned of surrounding punctuation and optional `:line:column`
@@ -175,6 +201,14 @@ fn clean_message(text: &str) -> String {
     // the whole tail is the entry we already extracted.
     if let Some(entry) = entry_of(message) {
         let suffix = format!(" in {entry}");
+        if let Some(head) = message.strip_suffix(&suffix) {
+            message = head.trim_end();
+        }
+    }
+
+    // `... in :app` repeats the module that already has its own field.
+    if let Some(module) = colon_module(message) {
+        let suffix = format!(" in :{module}");
         if let Some(head) = message.strip_suffix(&suffix) {
             message = head.trim_end();
         }
@@ -340,5 +374,28 @@ mod tests {
         assert!(parse_bundletool("").is_empty());
         assert!(is_valid(""));
         assert_eq!(malformed_module(""), None);
+    }
+
+    #[test]
+    fn malformed_entry_is_first_in_output_order() {
+        let output = "ERROR: first in b.xml\nERROR: second in AndroidManifest.xml\n";
+        assert_eq!(malformed_entry(output).as_deref(), Some("b.xml"));
+        assert_eq!(malformed_entry("no errors here"), None);
+    }
+
+    #[test]
+    fn report_names_module_and_entry() {
+        let errors = parse_bundletool(
+            "ERROR: bad manifest in AndroidManifest.xml (module 'base')\n\
+             ERROR: duplicate class in :feature\n",
+        );
+        assert_eq!(
+            report(&errors),
+            vec![
+                "base: AndroidManifest.xml: bad manifest".to_string(),
+                "feature: duplicate class".to_string()
+            ]
+        );
+        assert!(report(&[]).is_empty());
     }
 }

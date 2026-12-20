@@ -238,6 +238,42 @@ pub fn summary(packages: &[PrefabPackage]) -> String {
     )
 }
 
+/// Include directories and linker names for one Prefab package.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkConfig {
+    pub includes: Vec<String>,
+    pub libraries: Vec<String>,
+}
+
+/// Resolve a package's headers for editing and its libraries for linking.
+///
+/// Library entries are reduced to the `-l` name: the ABI directory and file
+/// suffix are dropped and a leading `lib` is removed (`arm64-v8a/libmylib.so`
+/// -> `mylib`), then duplicates collapse.
+pub fn link_config(package: &PrefabPackage, module: &str, abi: &str) -> LinkConfig {
+    let includes = header_dirs(package, module, abi);
+    let mut libraries: Vec<String> = package
+        .libs
+        .iter()
+        .filter_map(|lib| {
+            let name = file_name(lib);
+            let stem = name.rsplit_once('.').map(|(stem, _)| stem)?;
+            let stem = stem.strip_prefix("lib").unwrap_or(stem);
+            if stem.is_empty() {
+                None
+            } else {
+                Some(stem.to_string())
+            }
+        })
+        .collect();
+    libraries.sort();
+    libraries.dedup();
+    LinkConfig {
+        includes,
+        libraries,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,5 +365,23 @@ mod tests {
         assert!(header_dirs(&parsed, "app", "x86").is_empty());
         assert_eq!(resolve_header(&[], "a.h"), None);
         assert_eq!(summary(&[]), "0 package(s), 0 header(s), 0 lib(s)");
+    }
+
+    #[test]
+    fn link_config_resolves_headers_and_linker_names() {
+        let package = package(
+            "mylib",
+            &["mylib.h", "detail/a.h"],
+            &["arm64-v8a/libmylib.so", "arm64-v8a/libmylib.a", "libextra.so"],
+        );
+        let config = link_config(&package, "app", "arm64-v8a");
+        let include =
+            "app/build/intermediates/prefab_package/arm64-v8a/mylib/modules/mylib/include";
+        assert_eq!(
+            config.includes,
+            vec![include.to_string(), format!("{}/detail", include)]
+        );
+        assert_eq!(config.libraries, vec!["extra", "mylib"]);
+        assert_eq!(link_config(&PrefabPackage::default(), "", ""), LinkConfig::default());
     }
 }

@@ -296,3 +296,52 @@ not an address
         assert_eq!(resolution_summary(&[]), "0 of 0 address(es) resolved");
     }
 }
+
+/// Build ID from `readelf -n` note text (`Build ID: 0123abcd...`).
+pub fn build_id(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("Build ID:")?;
+        let id = rest.trim();
+        if id.is_empty() {
+            None
+        } else {
+            Some(id.to_ascii_lowercase())
+        }
+    })
+}
+
+/// Whether a library and its release symbol file share a build ID.
+///
+/// The symbol file belongs to the library only when both dumps name the same
+/// non-empty build ID; an unrelated or missing ID never matches.
+pub fn same_build(library: &str, symbols: &str) -> bool {
+    match (build_id(library), build_id(symbols)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod buildid_tests {
+    use super::*;
+
+    const LIB: &str = "  GNU note: ...
+    Build ID: A1B2C3D4E5F6
+";
+    const SYMBOLS: &str = "    Build ID: a1b2c3d4e5f6
+";
+
+    #[test]
+    fn build_id_is_read_and_normalized() {
+        assert_eq!(build_id(LIB).as_deref(), Some("a1b2c3d4e5f6"));
+        assert_eq!(build_id("no notes"), None);
+    }
+
+    #[test]
+    fn same_build_requires_both_ids() {
+        assert!(same_build(LIB, SYMBOLS));
+        assert!(!same_build(LIB, "    Build ID: 9999
+"));
+        assert!(!same_build(LIB, ""));
+    }
+}

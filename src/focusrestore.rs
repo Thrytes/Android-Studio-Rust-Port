@@ -61,6 +61,20 @@ pub fn popup_state(popup_open: bool, selection: &Selection, escape: bool) -> (bo
     }
 }
 
+/// Clamp a remembered selection to a document of `len` characters.
+///
+/// The document may shrink while a popup is open (external edit, undo);
+/// restoring an out-of-range selection would panic on the next edit, so both
+/// ends are clamped and the order fixed low..high.
+pub fn restored(len: usize, selection: &Selection) -> Selection {
+    let mut start = selection.start.min(len);
+    let mut end = selection.end.min(len);
+    if start > end {
+        std::mem::swap(&mut start, &mut end);
+    }
+    Selection { start, end }
+}
+
 /// Replaces the selected range with `typed`, returning the new text.
 ///
 /// A collapsed selection inserts at the caret. The range is clamped to the
@@ -68,12 +82,7 @@ pub fn popup_state(popup_open: bool, selection: &Selection, escape: bool) -> (bo
 /// while the popup was open.
 pub fn resume_typing(text: &str, selection: &Selection, typed: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
-    let len = chars.len();
-    let mut start = selection.start.min(len);
-    let mut end = selection.end.min(len);
-    if start > end {
-        std::mem::swap(&mut start, &mut end);
-    }
+    let Selection { start, end } = restored(chars.len(), selection);
     let mut out = String::with_capacity(text.len() + typed.len());
     out.extend(&chars[..start]);
     out.push_str(typed);
@@ -184,6 +193,16 @@ mod tests {
         assert!(parse("").is_empty());
         assert_eq!(summary(&[]), "0 selection(s): ");
         assert_eq!(resume_typing("", &selection(0, 0), "hi"), "hi");
+    }
+
+    #[test]
+    fn restored_clamps_a_stale_selection() {
+        assert_eq!(restored(5, &selection(2, 4)), selection(2, 4));
+        assert_eq!(restored(3, &selection(2, 9)), selection(2, 3));
+        // A reversed range is ordered before it is used.
+        assert_eq!(restored(3, &selection(4, 1)), selection(1, 3));
+        // Typing after the document shrank cannot index past the text.
+        assert_eq!(resume_typing("abc", &selection(2, 9), "X"), "abX");
     }
 
     #[test]

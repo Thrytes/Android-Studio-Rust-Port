@@ -107,6 +107,29 @@ pub fn neighbor_kept(before: &[Binding], after: &[Binding], other: &str) -> bool
     }
 }
 
+/// Serialise bindings back to keymap text, one line per action.
+///
+/// An unmodified binding is written without the parenthesised default, so
+/// `parse(render(bindings))` returns the same bindings and a reset action
+/// becomes a plain line again.
+pub fn render(bindings: &[Binding]) -> String {
+    let mut lines: Vec<String> = bindings
+        .iter()
+        .map(|binding| {
+            if binding.chord == binding.default {
+                format!("{} = {}", binding.action, binding.chord)
+            } else {
+                format!(
+                    "{} = {} ({})",
+                    binding.action, binding.chord, binding.default
+                )
+            }
+        })
+        .collect();
+    lines.sort();
+    lines.join("\n")
+}
+
 /// Short status line: `3 action(s), 1 overridden`.
 pub fn summary(bindings: &[Binding]) -> String {
     format!(
@@ -170,6 +193,18 @@ comment = Ctrl+/ (Ctrl+Shift+/)";
         // The reset action itself changed, and a missing action was never kept.
         assert!(!neighbor_kept(&before, &after, "close-tab"));
         assert!(!neighbor_kept(&before, &after, "missing"));
+    }
+
+    #[test]
+    fn render_round_trips_and_drops_a_reset_default() {
+        let before = parse(KEYMAP);
+        assert_eq!(parse(&render(&before)), before);
+        let after = reset(&before, "close-tab");
+        let text = render(&after);
+        // The reset action is now a plain line; the neighbor keeps its default.
+        assert!(text.contains("close-tab = Ctrl+F4"));
+        assert!(!text.contains("close-tab = Ctrl+F4 (Ctrl+F4)"));
+        assert!(text.contains("comment = Ctrl+/ (Ctrl+Shift+/)"));
     }
 
     #[test]

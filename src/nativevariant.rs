@@ -101,6 +101,44 @@ pub fn summary(config: &VariantConfig) -> String {
     format!("{} {}", config.abi, config.build_type)
 }
 
+/// Result of switching the selected native variant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switch {
+    /// Variant that is now selected.
+    pub config: VariantConfig,
+    /// Compile database the native configuration points at.
+    pub commands_path: String,
+    /// Native configuration entries with the updated `compileCommands`.
+    pub entries: Vec<(String, String)>,
+    /// Whether the switch invalidates the previous native build output.
+    pub rebuild: bool,
+}
+
+/// Select `abi`/`build_type`, point the native config at its compile database
+/// and report whether a rebuild is needed.
+///
+/// `old` is the variant that was selected before. `entries` is the native
+/// configuration's key/value list; `None` only when no variant is available.
+pub fn switch(
+    configs: &[VariantConfig],
+    old: &VariantConfig,
+    abi: &str,
+    build_type: &str,
+    module: &str,
+    entries: &[(String, String)],
+) -> Option<Switch> {
+    let config = select(configs, abi, build_type)?;
+    let commands_path = compile_commands_path(module, &config);
+    let entries = update_commands(entries, &commands_path);
+    let rebuild = rebuild_needed(old, &config);
+    Some(Switch {
+        config,
+        commands_path,
+        entries,
+        rebuild,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,5 +272,65 @@ mod tests {
     #[test]
     fn summarizes_variant() {
         assert_eq!(summary(&config("arm64-v8a", "debug")), "arm64-v8a debug");
+    }
+
+    #[test]
+    fn switch_updates_commands_and_reports_rebuild() {
+        let configs = [
+            config("arm64-v8a", "debug"),
+            config("x86_64", "release"),
+        ];
+        let entries = [
+            ("compileCommands".to_string(), "old.json".to_string()),
+            ("generatedFiles".to_string(), "gen".to_string()),
+        ];
+        let switched = switch(
+            &configs,
+            &config("arm64-v8a", "debug"),
+            "x86_64",
+            "release",
+            "app",
+            &entries,
+        )
+        .expect("variant available");
+        assert_eq!(switched.config, config("x86_64", "release"));
+        assert_eq!(
+            switched.commands_path,
+            "app/.cxx/release/x86_64/compile_commands.json"
+        );
+        assert_eq!(
+            switched.entries,
+            vec![
+                (
+                    "compileCommands".to_string(),
+                    "app/.cxx/release/x86_64/compile_commands.json".to_string()
+                ),
+                ("generatedFiles".to_string(), "gen".to_string()),
+            ]
+        );
+        assert!(switched.rebuild);
+        // Staying on the same variant needs no rebuild.
+        let same = switch(
+            &configs,
+            &config("x86_64", "release"),
+            "x86_64",
+            "release",
+            "app",
+            &[],
+        )
+        .expect("variant available");
+        assert!(!same.rebuild);
+        assert_eq!(
+            same.entries,
+            vec![(
+                "compileCommands".to_string(),
+                "app/.cxx/release/x86_64/compile_commands.json".to_string()
+            )]
+        );
+        // No variant at all: nothing to switch to.
+        assert_eq!(
+            switch(&[], &config("x86_64", "release"), "x86_64", "release", "app", &[]),
+            None
+        );
     }
 }

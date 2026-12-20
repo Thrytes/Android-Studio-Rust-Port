@@ -237,6 +237,46 @@ pub fn summary(frames: &[TombstoneFrame]) -> String {
     )
 }
 
+/// One unstripped library: its file name, `nm` output and this run's load bias.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibrarySymbols {
+    pub library: String,
+    pub nm_output: String,
+    pub load_bias: u64,
+}
+
+/// Symbolize every frame against the library it was mapped from.
+///
+/// `index` maps function names to `(file, line)`. One row per frame:
+/// `#0 foo::bar()+5 at Foo.cpp:12`, or `#1 ?? (libmissing.so)` when the
+/// library or symbol is unknown - a frame never borrows another library's
+/// names.
+pub fn symbolize_crash(
+    frames: &[TombstoneFrame],
+    libraries: &[LibrarySymbols],
+    index: &[(String, String, usize)],
+) -> Vec<String> {
+    frames
+        .iter()
+        .enumerate()
+        .map(|(position, frame)| {
+            let resolved = libraries
+                .iter()
+                .find(|library| library.library == frame.library)
+                .and_then(|library| symbolize(frame, &library.nm_output, library.load_bias));
+            match resolved {
+                Some((function, offset)) => {
+                    let source = source_hint(&function, index)
+                        .map(|(file, line)| format!(" at {file}:{line}"))
+                        .unwrap_or_default();
+                    format!("#{position} {function}+{offset}{source}")
+                }
+                None => format!("#{position} ?? ({})", frame.library),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +359,52 @@ memory near pc:
             symbolize(&frame_at(0x2a2b8), nm, 0x10000),
             Some(("foo::bar()".to_string(), 5))
         );
+    }
+
+    #[test]
+    fn crash_symbolization_matches_each_library() {
+        let frames = vec![
+            TombstoneFrame {
+                address: 0x1010,
+                library: "libfoo.so".to_string(),
+                function: None,
+                offset: 0,
+            },
+            TombstoneFrame {
+                address: 0x2005,
+                library: "libbar.so".to_string(),
+                function: None,
+                offset: 0,
+            },
+            TombstoneFrame {
+                address: 0x10,
+                library: "libmissing.so".to_string(),
+                function: None,
+                offset: 0,
+            },
+        ];
+        let libraries = vec![
+            LibrarySymbols {
+                library: "libfoo.so".to_string(),
+                nm_output: "00000010 T helper\n".to_string(),
+                load_bias: 0x1000,
+            },
+            LibrarySymbols {
+                library: "libbar.so".to_string(),
+                nm_output: "00000004 T other\n".to_string(),
+                load_bias: 0x2000,
+            },
+        ];
+        let index = vec![("helper".to_string(), "Helper.cpp".to_string(), 7)];
+        assert_eq!(
+            symbolize_crash(&frames, &libraries, &index),
+            vec![
+                "#0 helper+0 at Helper.cpp:7".to_string(),
+                "#1 other+1".to_string(),
+                "#2 ?? (libmissing.so)".to_string(),
+            ]
+        );
+        assert!(symbolize_crash(&[], &libraries, &index).is_empty());
     }
 
     #[test]

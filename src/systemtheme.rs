@@ -75,6 +75,22 @@ pub fn changed(before: &Appearance, after: &Appearance) -> bool {
     before.dark != after.dark
 }
 
+/// Result of re-reading the appearance setting: the new mode, whether the IDE
+/// must repaint, and the theme mode to use.
+///
+/// `before` is the appearance last applied. A poll that reads the same mode
+/// returns `repaint == false`, so an idle IDE does not redraw on every tick.
+pub fn refresh(
+    before: &Appearance,
+    text: &str,
+    opted_in: bool,
+) -> (Appearance, bool, &'static str) {
+    let after = parse(text);
+    let repaint = changed(before, &after);
+    let mode = follow(after, opted_in);
+    (after, repaint, mode)
+}
+
 /// Short status line for the appearance setting.
 pub fn summary(preference: &Appearance, opted_in: bool) -> String {
     if !opted_in {
@@ -180,6 +196,24 @@ mod tests {
             &Appearance { dark: true },
             &Appearance { dark: true }
         ));
+    }
+
+    #[test]
+    fn refresh_reports_repaint_only_on_a_flip() {
+        let light = Appearance { dark: false };
+        assert_eq!(
+            refresh(&light, "AppsUseLightTheme=0", true),
+            (Appearance { dark: true }, true, "dark")
+        );
+        assert_eq!(
+            refresh(&light, "AppsUseLightTheme=1", true),
+            (light, false, "light")
+        );
+        // Not opted in: the system still flips, but the mode stays the default.
+        let (after, repaint, mode) = refresh(&light, "dark=true", false);
+        assert!(repaint);
+        assert_eq!(after, Appearance { dark: true });
+        assert_eq!(mode, "ide-default");
     }
 
     #[test]

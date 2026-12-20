@@ -102,6 +102,29 @@ pub fn missing_names(pairs: &[(String, String)]) -> Vec<String> {
     files
 }
 
+/// Names used by more than one file, as `(name, files)`, sorted by name.
+///
+/// Empty names are excluded: they are missing, not shared. The files of a
+/// group are sorted so two dumps of the same toolbar compare equal.
+pub fn duplicate_names(pairs: &[(String, String)]) -> Vec<(String, Vec<String>)> {
+    let mut groups: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for (file, name) in pairs {
+        if name.is_empty() {
+            continue;
+        }
+        groups.entry(name.as_str()).or_default().push(file.as_str());
+    }
+    groups
+        .into_iter()
+        .filter(|(_, files)| files.len() > 1)
+        .map(|(name, files)| {
+            let mut files: Vec<String> = files.into_iter().map(str::to_string).collect();
+            files.sort();
+            (name.to_string(), files)
+        })
+        .collect()
+}
+
 /// Pairs with the fallback name applied wherever the name is empty.
 pub fn resolved(pairs: &[(String, String)]) -> Vec<(String, String)> {
     pairs
@@ -273,6 +296,25 @@ mod tests {
             resolved(&pairs),
             vec![pair("run.png", "Run"), pair("stop-icon.png", "Stop Icon")]
         );
+    }
+
+    #[test]
+    fn duplicate_names_groups_files() {
+        let pairs = [
+            pair("a.png", "Run"),
+            pair("b.png", "Run"),
+            pair("c.png", "Stop"),
+            pair("d.png", ""),
+            pair("e.png", ""),
+        ];
+        assert_eq!(
+            duplicate_names(&pairs),
+            vec![(
+                "Run".to_string(),
+                vec!["a.png".to_string(), "b.png".to_string()]
+            )]
+        );
+        assert!(duplicate_names(&[]).is_empty());
     }
 
     #[test]
