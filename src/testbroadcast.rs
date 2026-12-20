@@ -14,15 +14,18 @@ pub struct Broadcast {
 }
 
 /// adb command that delivers `broadcast` to the device `serial`.
+///
+/// The extras come from [`extra_flags`], so an integer value reaches the
+/// receiver as an int and a spaced value stays one shell word.
 pub fn command(serial: &str, broadcast: &Broadcast) -> String {
     let mut command = format!(
         "adb -s {serial} shell am broadcast -a {}",
         broadcast.action
     );
-    for (key, value) in &broadcast.extras {
-        // `am` splits extras on whitespace, so a spaced value must stay one
-        // shell word or the receiver only sees the first word.
-        command.push_str(&format!(" --es {key} {}", shell_value(value)));
+    let flags = extra_flags(&broadcast.extras);
+    if !flags.is_empty() {
+        command.push(' ');
+        command.push_str(&flags);
     }
     command
 }
@@ -67,7 +70,9 @@ pub fn extra_flags(extras: &[(String, String)]) -> String {
             } else {
                 "--es"
             };
-            format!("{flag} {key} {value}")
+            // `am` splits extras on whitespace, so a spaced value must stay
+            // one shell word or the receiver only sees the first word.
+            format!("{flag} {key} {}", shell_value(value))
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -114,6 +119,33 @@ pub fn summary(broadcast: &Broadcast) -> String {
     format!("{} ({} extra(s))", broadcast.action, broadcast.extras.len())
 }
 
+/// Differences between what was sent and what the receiver logged.
+///
+/// An empty list means the payload arrived exactly. A malformed or missing
+/// log is one explicit problem, never an empty "success".
+pub fn mismatches(sent: &Broadcast, logged: &str) -> Vec<String> {
+    let Some((action, received)) = parse_receiver_log(logged) else {
+        return vec!["no receiver payload in the log".to_string()];
+    };
+    let mut out = Vec::new();
+    if action != sent.action {
+        out.push(format!("action: sent {}, received {action}", sent.action));
+    }
+    for (key, value) in &sent.extras {
+        match received.iter().find(|(received_key, _)| received_key == key) {
+            Some((_, got)) if got == value => {}
+            Some((_, got)) => out.push(format!("{key}: sent {value}, received {got}")),
+            None => out.push(format!("{key}: missing in the receiver log")),
+        }
+    }
+    for (key, value) in &received {
+        if !sent.extras.iter().any(|(sent_key, _)| sent_key == key) {
+            out.push(format!("{key}: unexpected {value}"));
+        }
+    }
+    out
+}
+
 fn shell_value(value: &str) -> String {
     if value.chars().any(char::is_whitespace) {
         format!("\"{value}\"")
@@ -142,7 +174,7 @@ mod tests {
         let intent = broadcast("com.app.TEST", &[("count", "3"), ("name", "hi")]);
         assert_eq!(
             command("emulator-5554", &intent),
-            "adb -s emulator-5554 shell am broadcast -a com.app.TEST --es count 3 --es name hi"
+            "adb -s emulator-5554 shell am broadcast -a com.app.TEST --ei count 3 --es name hi"
         );
     }
 
@@ -212,5 +244,36 @@ mod tests {
             command("serial", &broadcast("com.app.TEST", &[])),
             "adb -s serial shell am broadcast -a com.app.TEST"
         );
+        assert_eq!(
+            mismatches(&broadcast("", &[]), ""),
+            vec!["no receiver payload in the log".to_string()]
+        );
+    }
+
+    #[test]
+    fn command_uses_the_typed_extra_flags() {
+        let intent = broadcast("com.app.TEST", &[("count", "3"), ("name", "hi")]);
+        assert_eq!(
+            command("serial", &intent),
+            "adb -s serial shell am broadcast -a com.app.TEST --ei count 3 --es name hi"
+        );
+    }
+
+    #[test]
+    fn mismatches_is_empty_for_the_exact_payload() {
+        let sent = broadcast("com.app.TEST", &[("count", "3"), ("name", "hi")]);
+        let logged = "I BroadcastReceiver: action=com.app.TEST extras={count=3, name=hi}";
+        assert!(mismatches(&sent, logged).is_empty());
+    }
+
+    #[test]
+    fn mismatches_reports_each_difference() {
+        let sent = broadcast("com.app.TEST", &[("count", "3"), ("name", "hi")]);
+        let logged = "BroadcastReceiver: action=com.app.OTHER extras={count=4, extra=x}";
+        let problems = mismatches(&sent, logged);
+        assert!(problems.iter().any(|line| line.starts_with("action:")));
+        assert!(problems.contains(&"count: sent 3, received 4".to_string()));
+        assert!(problems.contains(&"name: missing in the receiver log".to_string()));
+        assert!(problems.contains(&"extra: unexpected x".to_string()));
     }
 }

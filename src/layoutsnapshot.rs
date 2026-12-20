@@ -98,16 +98,47 @@ pub fn save(snapshot: &Snapshot, dir: &str) -> String {
     }
 }
 
+/// File content for a capture: its header line followed by the XML.
+///
+/// [`parse`] reads the result back to the same snapshot, so a capture can be
+/// written and reopened after the device is gone.
+pub fn stored(snapshot: &Snapshot) -> String {
+    format!(
+        "{} {} on {} ---\n{}",
+        HEADER_PREFIX.trim_end(),
+        snapshot.taken_at,
+        snapshot.device,
+        snapshot.xml
+    )
+}
+
 /// Recover a capture from stored `(path, content)` pairs.
 ///
-/// `name` may be the full path, the file name, or a bare timestamp. The
-/// timestamp comes from the `layout-<timestamp>.xml` path; a file without a
-/// header is labelled `saved` because its device is unknown.
+/// `name` may be the full path, the file name, or a bare timestamp. Matching is
+/// on whole path components (case-insensitive), so `layout-1.xml` never picks
+/// `layout-10.xml`. The timestamp comes from the `layout-<timestamp>.xml` path;
+/// a file without a header is labelled `saved` because its device is unknown.
 pub fn load(files: &[(String, String)], name: &str) -> Option<Snapshot> {
     let wanted = normalized_name(name);
-    let (path, content) = files
+    files
         .iter()
-        .find(|(path, _)| path.replace('\\', "/").contains(&wanted))?;
+        .find(|(path, _)| same_stored(path, &wanted))
+        .and_then(|(path, content)| load_one(path, content))
+}
+
+/// Every stored capture, newest first, one per timestamp.
+pub fn all(files: &[(String, String)]) -> Vec<Snapshot> {
+    let mut snapshots: Vec<Snapshot> = files
+        .iter()
+        .filter_map(|(path, content)| load_one(path, content))
+        .collect();
+    snapshots.sort_by(|a, b| b.taken_at.cmp(&a.taken_at));
+    snapshots.dedup_by_key(|snapshot| snapshot.taken_at);
+    snapshots
+}
+
+/// One stored file, header optional.
+fn load_one(path: &str, content: &str) -> Option<Snapshot> {
     let (header_taken_at, device, xml) = split_stored(content);
     let taken_at = timestamp_from(path).or(header_taken_at)?;
     Some(Snapshot {
@@ -115,6 +146,13 @@ pub fn load(files: &[(String, String)], name: &str) -> Option<Snapshot> {
         device,
         xml,
     })
+}
+
+/// Whether a stored path names the wanted path or file name.
+fn same_stored(path: &str, wanted: &str) -> bool {
+    let path = path.replace('\\', "/").to_ascii_lowercase();
+    let wanted = wanted.to_ascii_lowercase();
+    path == wanted || path.ends_with(&format!("/{wanted}"))
 }
 
 /// Normalize what the caller asked for: separators, and a bare timestamp
@@ -318,5 +356,41 @@ mod tests {
         let captured = snapshot(1720000000, "Pixel 10a", "<a />");
         assert!(offline_available(&captured, false));
         assert!(offline_available(&captured, true));
+    }
+
+    #[test]
+    fn stored_text_round_trips() {
+        let captured = snapshot(1720000000, "Pixel 10a", "<a>\n  <b />\n</a>");
+        let text = stored(&captured);
+        assert!(text.starts_with("--- snapshot at 1720000000 on Pixel 10a ---\n"));
+        assert_eq!(parse(&text), vec![captured]);
+    }
+
+    #[test]
+    fn load_matches_whole_names_only() {
+        let files = vec![
+            ("C:\\captures\\layout-10.xml".to_string(), "<ten>".to_string()),
+            ("C:\\captures\\layout-1.xml".to_string(), "<one>".to_string()),
+        ];
+        assert_eq!(load(&files, "layout-1.xml").unwrap().xml, "<one>");
+        assert_eq!(load(&files, "1").unwrap().xml, "<one>");
+        assert_eq!(load(&files, "10").unwrap().xml, "<ten>");
+        assert!(load(&files, "layout-2.xml").is_none());
+    }
+
+    #[test]
+    fn all_lists_newest_first_once() {
+        let files = vec![
+            ("layout-1.xml".to_string(), "<one>".to_string()),
+            ("layout-3.xml".to_string(), "<three>".to_string()),
+            ("sub/layout-1.xml".to_string(), "<one copy>".to_string()),
+            ("layout-2.xml".to_string(), "<two>".to_string()),
+        ];
+        let snapshots = all(&files);
+        let times: Vec<u64> = snapshots.iter().map(|snapshot| snapshot.taken_at).collect();
+        assert_eq!(times, vec![3, 2, 1]);
+        // One row per timestamp; the first stored file wins.
+        assert_eq!(snapshots[2].xml, "<one>");
+        assert!(all(&[]).is_empty());
     }
 }

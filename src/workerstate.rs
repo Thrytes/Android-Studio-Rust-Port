@@ -138,6 +138,42 @@ pub fn attempts(states: &[WorkerState]) -> u32 {
         .fold(0, |total, state| total.saturating_add(state.run_attempt))
 }
 
+/// The worker with this id, or the first whose class ends in `.<name>`.
+///
+/// The suffix rule lets the panel select `com.app.SyncWorker` from `SyncWorker`
+/// when only the short class name is shown.
+pub fn find<'a>(states: &'a [WorkerState], id: &str) -> Option<&'a WorkerState> {
+    states
+        .iter()
+        .find(|state| state.id == id)
+        .or_else(|| {
+            let suffix = format!(".{id}");
+            states.iter().find(|state| state.worker.ends_with(&suffix))
+        })
+}
+
+/// Rows of the worker details panel, in display order.
+///
+/// Constraints the environment already satisfies are left out; when one is
+/// missing it is listed under `waiting on` so the panel explains why the
+/// worker is not running.
+pub fn detail_rows(state: &WorkerState, available: &[&str]) -> Vec<(String, String)> {
+    let mut rows = vec![
+        ("worker".to_string(), state.worker.clone()),
+        ("status".to_string(), state.status.clone()),
+        ("attempt".to_string(), state.run_attempt.to_string()),
+        ("schedule".to_string(), scheduling(state)),
+    ];
+    if let Some(ms) = state.next_run_ms {
+        rows.push(("next run".to_string(), format!("{}s", ms / 1000)));
+    }
+    let waiting = unsatisfied(state, available);
+    if !waiting.is_empty() {
+        rows.push(("waiting on".to_string(), waiting.join(", ")));
+    }
+    rows
+}
+
 /// What the inspector shows for a worker, shared by [`scheduling`] and
 /// [`summary`] so both agree on the retry rule.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -417,5 +453,42 @@ mod tests {
         assert_eq!(summary(&states), "0 worker(s)");
         assert_eq!(attempts(&states), 0);
         assert!(unsatisfied(&state("1", "ENQUEUED", 0, None, &[]), &[]).is_empty());
+    }
+
+    #[test]
+    fn find_uses_id_then_worker_suffix() {
+        let states = parse(
+            "1 com.app.SyncWorker RUNNING\n\
+             2 com.app.UploadWorker FAILED attempt=2",
+        );
+        assert_eq!(find(&states, "2").unwrap().worker, "com.app.UploadWorker");
+        assert_eq!(find(&states, "SyncWorker").unwrap().id, "1");
+        assert!(find(&states, "MissingWorker").is_none());
+    }
+
+    #[test]
+    fn detail_rows_explain_a_waiting_worker() {
+        let worker = state(
+            "1",
+            "ENQUEUED",
+            0,
+            Some(120_000),
+            &["battery", "network"],
+        );
+        assert_eq!(
+            detail_rows(&worker, &["network"]),
+            vec![
+                ("worker".to_string(), "com.app.Worker1".to_string()),
+                ("status".to_string(), "ENQUEUED".to_string()),
+                ("attempt".to_string(), "0".to_string()),
+                ("schedule".to_string(), "ready".to_string()),
+                ("next run".to_string(), "120s".to_string()),
+                ("waiting on".to_string(), "battery".to_string()),
+            ]
+        );
+        // All constraints satisfied: the row is omitted.
+        assert!(!detail_rows(&worker, &["battery", "network"])
+            .iter()
+            .any(|(name, _)| name == "waiting on"));
     }
 }

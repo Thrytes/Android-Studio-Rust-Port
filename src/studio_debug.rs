@@ -62,6 +62,30 @@ impl Studio {
         result
     }
 
+    /// Read one event from the attached VM and apply it to the session.
+    ///
+    /// Returns the decoded event and the commands the session wants sent in
+    /// reply (for example the frames request after a breakpoint), or `None`
+    /// when no debugger is attached. This is the loop the debugger UI polls:
+    /// the client stays alive across events instead of being dropped at
+    /// attach, so a breakpoint or step can actually reach the model.
+    pub fn poll_debug_event(
+        &mut self,
+    ) -> Result<
+        Option<(
+            crate::debugger_client::DebugEvent,
+            Vec<crate::debugger::JdwpCommand>,
+        )>,
+        String,
+    > {
+        let Some(client) = self.debug_client.as_mut() else {
+            return Ok(None);
+        };
+        let event = client.next_debug_event(8)?;
+        let commands = self.debug.on_event(&event, 8);
+        Ok(Some((event, commands)))
+    }
+
     /// Transmit one prepared JDWP command through the live client.
     ///
     /// Returns the request id the command was sent with, so the matching
@@ -272,5 +296,187 @@ impl Studio {
             "Condition set on {}:{line}: {condition}",
             path.display()
         ))
+    }
+
+    /// Set or clear the log template of a breakpoint without suspending.
+    ///
+    /// A logpoint prints its rendered template on each hit and lets the app
+    /// continue. Returns a one-line status for the debugger banner.
+    pub fn debug_set_logpoint(
+        &mut self,
+        path: &std::path::Path,
+        line: usize,
+        template: Option<&str>,
+    ) -> Result<String, String> {
+        self.debug.set_breakpoint_log(path, line, template)?;
+        Ok(match template {
+            Some(text) => format!("Logpoint on {}:{}: {text}", path.display(), line),
+            None => format!("Logpoint cleared on {}:{}", path.display(), line),
+        })
+    }
+
+    /// Load a coroutine dump into the coroutine panel.
+    ///
+    /// The dump is the text of a `DebugProbes.dumpCoroutines()` listing or an
+    /// equivalent debugger output. Returns the header line.
+    pub fn debug_load_coroutines(&mut self, listing: &str) -> String {
+        self.debug.load_coroutines(listing)
+    }
+
+    /// Console plan for resuming the selected suspended coroutine.
+    pub fn debug_coroutine_resume_plan(&mut self) -> Result<Vec<String>, String> {
+        self.debug
+            .coroutine_resume_plan()
+            .ok_or_else(|| "Select a suspended coroutine first.".to_string())
+    }
+
+    /// Open the Smart Step Into candidates for a source line.
+    pub fn debug_smart_step_begin(&mut self, line: &str, caret: usize) -> Option<Vec<String>> {
+        self.debug.begin_smart_step(line, caret)
+    }
+
+    /// Move the Smart Step Into highlight.
+    pub fn debug_smart_step_move(&mut self, delta: isize) -> bool {
+        self.debug.move_smart_step(delta)
+    }
+
+    /// Confirm the highlighted call, closing the popup.
+    pub fn debug_smart_step_confirm(&mut self) -> Option<crate::smartstep::CallSite> {
+        self.debug.confirm_smart_step()
+    }
+
+    /// Cancel the popup; true when one was open.
+    pub fn debug_smart_step_cancel(&mut self) -> bool {
+        self.debug.cancel_smart_step()
+    }
+
+    /// Add a named watch expression.
+    pub fn debug_add_watch(&mut self, name: &str, expression: &str) -> bool {
+        self.debug.add_watch(name, expression)
+    }
+
+    /// Remove a watch by name.
+    pub fn debug_remove_watch(&mut self, name: &str) -> bool {
+        self.debug.remove_watch(name)
+    }
+
+    /// Re-evaluate the watch list against the selected frame.
+    pub fn debug_refresh_watches(&mut self) -> String {
+        self.debug.refresh_watches()
+    }
+
+    /// Arm run-to-cursor for a source line; returns the console commands.
+    pub fn debug_run_to_cursor(
+        &mut self,
+        path: &std::path::Path,
+        text: &str,
+        line: usize,
+    ) -> Result<Vec<String>, String> {
+        self.debug
+            .begin_run_to_cursor(&path.display().to_string(), text, line)
+    }
+
+    /// Delete the temporary breakpoint after stopping on the armed line.
+    pub fn debug_run_cursor_hit(
+        &mut self,
+        hit_line: usize,
+        temporary_id: &str,
+    ) -> Option<String> {
+        self.debug.finish_run_to_cursor(hit_line, temporary_id)
+    }
+
+    /// Mute all breakpoints; returns the commands that clear VM requests.
+    pub fn debug_mute_breakpoints(&mut self) -> Vec<crate::debugger::JdwpCommand> {
+        self.debug.mute_all_breakpoints()
+    }
+
+    /// Unmute all breakpoints; returns how many need rebinding.
+    pub fn debug_unmute_breakpoints(&mut self) -> usize {
+        self.debug.unmute_all_breakpoints()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::path::{Path, PathBuf};
+
+    use crate::debugger_client::{DebugEvent, DebuggerClient, Transport};
+
+    fn studio_for(root: &Path) -> Studio {
+        let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
+        studio.restore_session = false;
+        studio.load_project(root);
+        studio
+    }
+
+    /// In-memory JDWP transport: queued incoming packets, sends discarded.
+    struct FakeJdwp {
+        incoming: VecDeque<Vec<u8>>,
+    }
+
+    impl Transport for FakeJdwp {
+        fn send(&mut self, _bytes: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn recv(&mut self) -> Result<Vec<u8>, String> {
+            self.incoming
+                .pop_front()
+                .ok_or_else(|| "no more data".to_string())
+        }
+    }
+
+    /// Frame one event packet: 11-byte header plus a composite-event payload.
+    fn event_packet(payload: &[u8]) -> Vec<u8> {
+        let mut packet = Vec::new();
+        packet.extend_from_slice(&((11 + payload.len()) as u32).to_be_bytes());
+        packet.extend_from_slice(&0u32.to_be_bytes());
+        packet.push(0);
+        packet.extend_from_slice(&[0, 0]);
+        packet.extend_from_slice(payload);
+        packet
+    }
+
+    #[test]
+    fn polling_an_event_feeds_the_session_and_returns_its_commands() {
+        let root = std::env::temp_dir().join(format!(
+            "rstudio-debug-poll-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut studio = studio_for(&root);
+
+        // No attached client: nothing to poll.
+        assert_eq!(studio.poll_debug_event().unwrap(), None);
+
+        // One single-step event for thread 9: the session pauses on it and the
+        // follow-up frames request is returned for the caller to send.
+        let mut payload = crate::jdwp::Writer::new();
+        payload.u1(2).u4(1).u1(1).u4(0).id(9, 8);
+        payload.u1(1).id(7, 8).id(8, 8).u8(3);
+        studio
+            .debug
+            .set_state(crate::debugger::SessionState::Running);
+        assert!(studio.debug.on_paused(9));
+        studio.debug_client = Some(DebuggerClient::new(SessionTransport(Box::new(FakeJdwp {
+            incoming: VecDeque::from(vec![event_packet(&payload.into_bytes())]),
+        }))));
+
+        let (event, commands) = studio.poll_debug_event().unwrap().expect("one event");
+        assert_eq!(event, DebugEvent::StepCompleted { thread: 9 });
+        assert_eq!(commands, vec![crate::debugger::frames(9, 0, u32::MAX, 8)]);
+        assert_eq!(
+            studio.debug.state,
+            crate::debugger::SessionState::Paused
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

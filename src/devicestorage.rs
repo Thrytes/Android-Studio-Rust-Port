@@ -207,6 +207,35 @@ pub fn distinguish(source: &str) -> &'static str {
     "unknown"
 }
 
+/// One labelled storage reading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    /// `device`, `host` or `unknown`, from [`distinguish`].
+    pub source: &'static str,
+    pub free: u64,
+    pub total: u64,
+    pub percent: f32,
+    /// True when free space is under the threshold.
+    pub low: bool,
+    pub summary: String,
+}
+
+/// Parse a storage dump and label where it came from.
+///
+/// `source` is the command or path that produced `text`; `threshold` marks a
+/// low-space warning. `None` when no storage numbers are readable.
+pub fn reading(source: &str, text: &str, threshold: u64) -> Option<Reading> {
+    let (free, total) = parse_df(text)?;
+    Some(Reading {
+        source: distinguish(source),
+        percent: percent(free, total),
+        low: low(free, threshold),
+        summary: summary(free, total),
+        free,
+        total,
+    })
+}
+
 /// Whether `text` contains a Windows drive prefix such as `C:\` or `D:/`.
 fn has_drive_letter(text: &str) -> bool {
     let bytes = text.as_bytes();
@@ -322,5 +351,30 @@ mod tests {
         assert_eq!(parse_df(""), None);
         assert_eq!(parse_df("   \n  "), None);
         assert_eq!(distinguish(""), "unknown");
+        assert_eq!(reading("adb -s x shell df /data", "", GB), None);
+    }
+
+    #[test]
+    fn reading_labels_the_device_and_its_numbers() {
+        let df = "Filesystem 1K-blocks Used Available Use% Mounted\n\
+                  /dev/block/dm-60 26214400 13107200 13107200 50% /data\n";
+        let reading = reading("adb -s emulator-5554 shell df /data", df, GB).unwrap();
+        assert_eq!(reading.source, "device");
+        assert_eq!(reading.free, 13107200 * KB);
+        assert_eq!(reading.total, 26214400 * KB);
+        assert_eq!(reading.percent, 50.0);
+        assert!(!reading.low);
+        assert_eq!(reading.summary, "device 12.5 GB free of 25.0 GB (50.0%)");
+    }
+
+    #[test]
+    fn reading_keeps_host_and_device_apart_and_flags_low_space() {
+        let df = "Data: 128G total, 0.5G free\n";
+        let host = reading(r"C:\Users\ADMIN", df, GB).unwrap();
+        assert_eq!(host.source, "host");
+        assert!(host.low);
+        let unknown = reading("128.0 GB", df, 0).unwrap();
+        assert_eq!(unknown.source, "unknown");
+        assert!(!unknown.low);
     }
 }

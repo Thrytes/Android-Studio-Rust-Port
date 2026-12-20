@@ -115,6 +115,42 @@ pub fn tilt_changed(before: (f32, f32), after: (f32, f32)) -> bool {
     before != after
 }
 
+/// One tilting session: the pose and the sample it produces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pose {
+    pub pitch: f32,
+    pub roll: f32,
+}
+
+impl Pose {
+    /// A pose at the given angles (the vector clamps pitch when used).
+    pub fn new(pitch: f32, roll: f32) -> Self {
+        Self { pitch, roll }
+    }
+
+    /// Apply one arrow step. Returns whether the pose actually moved, i.e.
+    /// whether the guest needs a new sensor sample.
+    pub fn rotate(&mut self, delta: &str) -> bool {
+        let (pitch, roll) = rotate(self.pitch, self.roll, delta);
+        let changed = tilt_changed((self.pitch, self.roll), (pitch, roll));
+        self.pitch = pitch;
+        self.roll = roll;
+        changed
+    }
+
+    pub fn gravity(&self) -> (f64, f64, f64) {
+        gravity(self.pitch, self.roll)
+    }
+
+    pub fn command(&self, serial: &str) -> String {
+        command(serial, self.pitch, self.roll)
+    }
+
+    pub fn summary(&self) -> String {
+        summary(self.pitch, self.roll)
+    }
+}
+
 /// One-line pose description such as `pitch 10, roll 5, |g| 9.81`.
 pub fn summary(pitch: f32, roll: f32) -> String {
     format!(
@@ -201,5 +237,30 @@ mod tests {
             command,
             "adb -s emulator-5554 emu sensor set acceleration 0.000:9.810:0.000"
         );
+    }
+
+    #[test]
+    fn pose_reports_whether_a_step_changed_it() {
+        let mut pose = Pose::new(0.0, 0.0);
+        assert!(pose.rotate("up"));
+        assert_eq!((pose.pitch, pose.roll), (5.0, 0.0));
+        assert!(!pose.rotate("nonsense"));
+
+        // At the limit an arrow no longer changes anything.
+        let mut edge = Pose::new(90.0, 180.0);
+        assert!(!edge.rotate("up"));
+        assert!(!edge.rotate("right"));
+        assert_eq!((edge.pitch, edge.roll), (90.0, 180.0));
+    }
+
+    #[test]
+    fn pose_exposes_the_same_vector_command_and_summary() {
+        let pose = Pose::new(90.0, 0.0);
+        assert_eq!(pose.gravity(), gravity(90.0, 0.0));
+        assert_eq!(
+            pose.command("emulator-5554"),
+            command("emulator-5554", 90.0, 0.0)
+        );
+        assert_eq!(pose.summary(), summary(90.0, 0.0));
     }
 }

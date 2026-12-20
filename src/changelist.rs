@@ -120,6 +120,102 @@ pub fn summary(lists: &[ChangeList]) -> String {
     )
 }
 
+/// Text form, the inverse of [`parse`]: one `[name] * file, file` line per
+/// list, sorted by name, with `*` only when the list is active.
+pub fn serialize(lists: &[ChangeList]) -> String {
+    let mut sorted: Vec<&ChangeList> = lists.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out = String::new();
+    for entry in sorted {
+        out.push('[');
+        out.push_str(&entry.name);
+        out.push(']');
+        if entry.active {
+            out.push_str(" *");
+        }
+        if !entry.files.is_empty() {
+            out.push(' ');
+            out.push_str(&entry.files.join(", "));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Mark `name` active and clear the marker on every other list.
+///
+/// An unknown name clears the marker entirely instead of guessing a list.
+pub fn set_active(lists: &[ChangeList], name: &str) -> Vec<ChangeList> {
+    let mut result: Vec<ChangeList> = lists.to_vec();
+    for entry in &mut result {
+        entry.active = entry.name == name;
+    }
+    sort_lists(&mut result);
+    result
+}
+
+/// Drop one list without submitting it; its files stay uncommitted.
+pub fn remove(lists: &[ChangeList], name: &str) -> Vec<ChangeList> {
+    lists
+        .iter()
+        .filter(|entry| entry.name != name)
+        .cloned()
+        .collect()
+}
+
+/// Rename `from` to `to`, merging into `to` when it already exists.
+///
+/// Files are unioned and the merged list is active when either was. An
+/// unknown source, an empty target or a no-op rename leaves the lists as is.
+pub fn rename(lists: &[ChangeList], from: &str, to: &str) -> Vec<ChangeList> {
+    let to = to.trim();
+    if from == to || to.is_empty() || !lists.iter().any(|entry| entry.name == from) {
+        return lists.to_vec();
+    }
+    let mut result: Vec<ChangeList> = lists.to_vec();
+    let index = result
+        .iter()
+        .position(|entry| entry.name == from)
+        .expect("checked above");
+    let mut moved = result.remove(index);
+    moved.name = to.to_string();
+    match result.iter_mut().find(|entry| entry.name == to) {
+        Some(target) => {
+            target.files.extend(moved.files);
+            target.files.sort();
+            target.files.dedup();
+            target.active |= moved.active;
+        }
+        None => result.push(moved),
+    }
+    sort_lists(&mut result);
+    result
+}
+
+/// Every file assigned to any list, unique and sorted.
+pub fn files(lists: &[ChangeList]) -> Vec<String> {
+    let mut files: Vec<String> = lists
+        .iter()
+        .flat_map(|entry| entry.files.iter().cloned())
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// Changed files that no list owns yet, sorted: the worklist to assign from.
+pub fn unassigned(lists: &[ChangeList], changed: &[String]) -> Vec<String> {
+    let assigned = files(lists);
+    let mut out: Vec<String> = changed
+        .iter()
+        .filter(|file| !assigned.contains(file))
+        .cloned()
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +310,105 @@ mod tests {
         assert_eq!(bare.len(), 1);
         assert!(bare[0].files.is_empty());
         assert!(!bare[0].active);
+    }
+
+    #[test]
+    fn serialize_roundtrips_through_parse() {
+        let mut lists = parse(TEXT);
+        lists.push(ChangeList {
+            name: "empty".to_string(),
+            files: Vec::new(),
+            active: true,
+        });
+        let reparsed = parse(&serialize(&lists));
+        assert_eq!(reparsed, parse(&serialize(&reparsed)));
+        assert_eq!(reparsed.len(), 3);
+        let empty = reparsed.iter().find(|entry| entry.name == "empty").unwrap();
+        assert!(empty.active);
+        assert!(empty.files.is_empty());
+    }
+
+    #[test]
+    fn serialize_sorts_by_name() {
+        let lists = vec![
+            ChangeList {
+                name: "zeta".to_string(),
+                files: vec!["Z.kt".to_string()],
+                active: false,
+            },
+            ChangeList {
+                name: "alpha".to_string(),
+                files: vec!["A.kt".to_string(), "B.kt".to_string()],
+                active: true,
+            },
+        ];
+        assert_eq!(
+            serialize(&lists),
+            "[alpha] * A.kt, B.kt\n[zeta] Z.kt\n"
+        );
+    }
+
+    #[test]
+    fn set_active_marks_exactly_one() {
+        let lists = parse(TEXT);
+        let switched = set_active(&lists, "default");
+        assert_eq!(summary(&switched), "2 list(s), 3 file(s), 1 active");
+        assert_eq!(
+            active(&switched).map(|entry| entry.name.as_str()),
+            Some("default")
+        );
+        // An unknown name clears the marker rather than guessing.
+        let cleared = set_active(&lists, "missing");
+        assert_eq!(active(&cleared), None);
+    }
+
+    #[test]
+    fn remove_drops_one_list() {
+        let lists = parse(TEXT);
+        let left = remove(&lists, "feature");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "default");
+        assert_eq!(remove(&lists, "missing"), lists);
+    }
+
+    #[test]
+    fn rename_moves_files() {
+        let lists = parse(TEXT);
+        let renamed = rename(&lists, "feature", "wip");
+        assert_eq!(renamed.len(), 2);
+        let wip = renamed.iter().find(|entry| entry.name == "wip").unwrap();
+        assert_eq!(wip.files, vec!["Other.kt"]);
+        // No-ops.
+        assert_eq!(rename(&lists, "missing", "wip"), lists);
+        assert_eq!(rename(&lists, "feature", "  "), lists);
+        assert_eq!(rename(&lists, "feature", "feature"), lists);
+    }
+
+    #[test]
+    fn rename_merges_into_an_existing_list() {
+        let lists = parse("[a] X.kt\n[b] * Y.kt, X.kt\n");
+        let merged = rename(&lists, "a", "b");
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].files, vec!["X.kt", "Y.kt"]);
+        assert!(merged[0].active);
+    }
+
+    #[test]
+    fn files_are_unique_and_sorted() {
+        let lists = parse("[a] B.kt, A.kt\n[b] A.kt\n");
+        assert_eq!(files(&lists), vec!["A.kt", "B.kt"]);
+        assert!(files(&[]).is_empty());
+    }
+
+    #[test]
+    fn unassigned_keeps_only_changed_files_no_list_owns() {
+        let lists = parse("[a] Owned.kt\n");
+        let changed = vec![
+            "New.kt".to_string(),
+            "Owned.kt".to_string(),
+            "New.kt".to_string(),
+        ];
+        assert_eq!(unassigned(&lists, &changed), vec!["New.kt"]);
+        assert_eq!(unassigned(&[], &changed), vec!["New.kt", "Owned.kt"]);
     }
 }

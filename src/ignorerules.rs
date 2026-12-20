@@ -227,6 +227,119 @@ pub fn summary(rules: &[String]) -> String {
     format!("{} ignore rule(s), {} build {}", rules.len(), build, noun)
 }
 
+/// What adding one selected path to a `.gitignore` would do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// The rule line this path produces.
+    pub pattern: String,
+    /// `detect_kind` of the path, for the window label.
+    pub kind: &'static str,
+    /// An existing rule that already covers the path, if any.
+    pub covered_by: Option<String>,
+    /// The `.gitignore` after the rule is added (unchanged on a no-op).
+    pub updated: String,
+}
+
+impl Plan {
+    /// Nothing would be written: the path is already covered.
+    pub fn is_noop(&self) -> bool {
+        self.covered_by.is_some()
+    }
+
+    /// One-line report for the window.
+    pub fn summary(&self) -> String {
+        match &self.covered_by {
+            Some(rule) => format!("{} already covered by {}", self.pattern, rule),
+            None => format!("add {} ({})", self.pattern, self.kind),
+        }
+    }
+}
+
+/// Prepare the ignore rule for one selected path.
+///
+/// Coverage uses [`matches`], not just an exact line: an unanchored existing
+/// rule such as `*.log` already covers `logs/app.log`. Negation rules are not
+/// treated as coverage.
+pub fn plan(gitignore: &str, path: &str) -> Plan {
+    let pattern = pattern_for(path);
+    let covered_by = existing_patterns(gitignore)
+        .into_iter()
+        .find(|rule| !rule.starts_with('!') && matches(rule, path));
+    let updated = if covered_by.is_some() {
+        gitignore.to_owned()
+    } else {
+        append(gitignore, &pattern)
+    };
+    Plan {
+        pattern,
+        kind: detect_kind(path),
+        covered_by,
+        updated,
+    }
+}
+
+/// Rules for several selected paths, unique and sorted.
+pub fn patterns_for(paths: &[String]) -> Vec<String> {
+    let mut patterns: Vec<String> = paths.iter().map(|path| pattern_for(path)).collect();
+    patterns.sort();
+    patterns.dedup();
+    patterns
+}
+
+/// The result of adding several selected paths at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Batch {
+    /// New rules that were appended, in insertion order.
+    pub added: Vec<String>,
+    /// Paths already covered, each with the rule that covers it.
+    pub covered: Vec<(String, String)>,
+    /// The `.gitignore` after all additions.
+    pub updated: String,
+}
+
+impl Batch {
+    pub fn is_noop(&self) -> bool {
+        self.added.is_empty()
+    }
+
+    /// One-line report combining the rule summary and the covered count.
+    pub fn summary(&self) -> String {
+        let base = summary(&self.added);
+        if self.covered.is_empty() {
+            base
+        } else {
+            format!("{base}, {} already covered", self.covered.len())
+        }
+    }
+}
+
+/// Plan several paths against one `.gitignore`.
+///
+/// Each path is planned against the file as updated by the previous ones, so
+/// two files under the same build directory produce one rule, and a rule added
+/// for an earlier path is not reported as pre-existing coverage.
+pub fn plan_all(gitignore: &str, paths: &[String]) -> Batch {
+    let mut batch = Batch {
+        updated: gitignore.to_owned(),
+        ..Batch::default()
+    };
+    for path in paths {
+        let pattern = pattern_for(path);
+        if batch.added.contains(&pattern) {
+            continue;
+        }
+        let one = plan(&batch.updated, path);
+        match one.covered_by {
+            Some(rule) => batch.covered.push((path.clone(), rule)),
+            None => {
+                batch.added.push(one.pattern);
+                batch.updated = one.updated;
+            }
+        }
+    }
+    batch
+}
+
 /// A rule targets build output when any of its segments names a build
 /// directory.
 fn is_build_rule(rule: &str) -> bool {
@@ -400,5 +513,100 @@ mod tests {
         assert!(!matches("/build/", ""));
         assert_eq!(summary(&[]), "0 ignore rule(s), 0 build rules");
         assert_eq!(pattern_for(""), "/");
+    }
+
+    #[test]
+    fn plan_adds_a_new_rule() {
+        let plan = plan("*.log\n", r"src\main\Foo.kt");
+        assert_eq!(plan.pattern, "/src/main/Foo.kt");
+        assert_eq!(plan.kind, "file");
+        assert_eq!(plan.covered_by, None);
+        assert!(!plan.is_noop());
+        assert_eq!(plan.updated, "*.log\n/src/main/Foo.kt\n");
+        assert!(plan.summary().starts_with("add /src/main/Foo.kt"));
+    }
+
+    #[test]
+    fn plan_is_noop_when_a_rule_covers_the_path() {
+        let plan = plan("/build/\n", "build/outputs/app.apk");
+        assert_eq!(plan.pattern, "/build/");
+        assert_eq!(plan.covered_by.as_deref(), Some("/build/"));
+        assert!(plan.is_noop());
+        assert_eq!(plan.updated, "/build/\n");
+        assert!(plan.summary().contains("already covered"));
+    }
+
+    #[test]
+    fn plan_coverage_uses_glob_matching() {
+        let plan = plan("*.log\n", "logs/app.log");
+        assert_eq!(plan.covered_by.as_deref(), Some("*.log"));
+        assert!(plan.is_noop());
+    }
+
+    #[test]
+    fn plan_ignores_negation_rules_for_coverage() {
+        let plan = plan("!keep.log\n", "keep.log");
+        assert_eq!(plan.covered_by, None);
+        assert_eq!(plan.updated, "!keep.log\n/keep.log\n");
+    }
+
+    #[test]
+    fn plan_for_a_directory_ends_with_a_slash() {
+        let plan = plan("", "assets/images");
+        assert_eq!(plan.pattern, "/assets/images/");
+        assert_eq!(plan.kind, "directory");
+        assert_eq!(plan.updated, "/assets/images/\n");
+    }
+
+    #[test]
+    fn patterns_for_dedupes_and_sorts() {
+        let paths = vec![
+            "b/File.kt".to_string(),
+            "a/File.kt".to_string(),
+            "b/File.kt".to_string(),
+        ];
+        assert_eq!(patterns_for(&paths), vec!["/a/File.kt", "/b/File.kt"]);
+        assert!(patterns_for(&[]).is_empty());
+    }
+
+    #[test]
+    fn plan_all_adds_each_rule_once() {
+        let paths = vec![
+            "app/build/outputs/a.apk".to_string(),
+            "app/build/outputs/b.apk".to_string(),
+            "src/Foo.kt".to_string(),
+        ];
+        let batch = plan_all("", &paths);
+        assert_eq!(batch.added, vec!["/app/build/", "/src/Foo.kt"]);
+        assert!(batch.covered.is_empty());
+        assert!(!batch.is_noop());
+        assert_eq!(batch.updated, "/app/build/\n/src/Foo.kt\n");
+    }
+
+    #[test]
+    fn plan_all_reports_covered_paths() {
+        let paths = vec!["build/a.apk".to_string(), "src/Foo.kt".to_string()];
+        let batch = plan_all("/build/\n", &paths);
+        assert_eq!(batch.added, vec!["/src/Foo.kt"]);
+        assert_eq!(
+            batch.covered,
+            vec![("build/a.apk".to_string(), "/build/".to_string())]
+        );
+        assert_eq!(
+            batch.summary(),
+            "1 ignore rule(s), 0 build rules, 1 already covered"
+        );
+    }
+
+    #[test]
+    fn plan_all_noop_when_everything_is_covered() {
+        let paths = vec!["build/a.apk".to_string()];
+        let batch = plan_all("/build/\n", &paths);
+        assert!(batch.is_noop());
+        assert_eq!(batch.updated, "/build/\n");
+        assert_eq!(
+            batch.summary(),
+            "0 ignore rule(s), 0 build rules, 1 already covered"
+        );
     }
 }

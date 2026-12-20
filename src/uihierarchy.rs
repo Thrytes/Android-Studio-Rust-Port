@@ -305,6 +305,53 @@ pub fn locate(node: &UiNode, x: i32, y: i32) -> Option<(Vec<usize>, &UiNode)> {
     Some((path, hit))
 }
 
+/// Displayable properties of one node, in a stable order.
+///
+/// Optional fields are included only when present; booleans, bounds and depth
+/// are always shown so the inspector can explain layout and hit testing.
+pub fn attributes(node: &UiNode) -> Vec<(String, String)> {
+    let mut rows = vec![
+        ("class".to_string(), node.class.clone()),
+        ("bounds".to_string(), format_bounds(node.bounds)),
+        ("clickable".to_string(), node.clickable.to_string()),
+        ("enabled".to_string(), node.enabled.to_string()),
+        ("depth".to_string(), node.depth.to_string()),
+    ];
+    if let Some(text) = &node.text {
+        rows.insert(1, ("text".to_string(), text.clone()));
+    }
+    if let Some(id) = &node.resource_id {
+        rows.insert(1, ("resource-id".to_string(), id.clone()));
+    }
+    if let Some(package) = &node.package {
+        rows.insert(1, ("package".to_string(), package.clone()));
+    }
+    rows
+}
+
+/// Attributes whose name or value contains `query`, case-insensitively.
+///
+/// An empty query keeps everything, which is what an unfiltered panel shows.
+pub fn search_attributes(node: &UiNode, query: &str) -> Vec<(String, String)> {
+    let needle = query.trim().to_lowercase();
+    attributes(node)
+        .into_iter()
+        .filter(|(name, value)| {
+            needle.is_empty()
+                || name.to_lowercase().contains(&needle)
+                || value.to_lowercase().contains(&needle)
+        })
+        .collect()
+}
+
+/// `[l,t][r,b]`, the uiautomator form.
+fn format_bounds(bounds: Bounds) -> String {
+    format!(
+        "[{},{}][{},{}]",
+        bounds.left, bounds.top, bounds.right, bounds.bottom
+    )
+}
+
 // ---------------------------------------------------------------------------
 // XML scanning
 // ---------------------------------------------------------------------------
@@ -1156,5 +1203,44 @@ mod tests {
         let other = parse(r#"<hierarchy><node class="X" bounds="[0,0][10,10]"/></hierarchy>"#).unwrap();
         assert_eq!(path_of(&root, &other), None);
         assert_eq!(path_of(&root, &root), Some(Vec::new()));
+    }
+
+    #[test]
+    fn attributes_list_the_node_properties() {
+        let root = parse(DUMP).unwrap();
+        let rows = attributes(&root.children[1]);
+        let names: Vec<&str> = rows.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "class",
+                "package",
+                "resource-id",
+                "text",
+                "bounds",
+                "clickable",
+                "enabled",
+                "depth",
+            ]
+        );
+        assert_eq!(rows[4].1, "[48,1600][1032,1720]");
+        assert_eq!(rows[5].1, "true");
+    }
+
+    #[test]
+    fn attribute_search_filters_name_and_value() {
+        let root = parse(DUMP).unwrap();
+        let button = &root.children[1];
+
+        let by_name = search_attributes(button, "BOUND");
+        assert_eq!(by_name.len(), 1);
+        assert_eq!(by_name[0].0, "bounds");
+
+        let by_value = search_attributes(button, "pay");
+        assert_eq!(by_value.len(), 2); // resource-id and text
+
+        // Empty keeps everything; a miss is empty.
+        assert_eq!(search_attributes(button, "  ").len(), attributes(button).len());
+        assert!(search_attributes(button, "no such thing").is_empty());
     }
 }

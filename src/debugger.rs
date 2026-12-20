@@ -38,6 +38,12 @@ pub struct Breakpoint {
     /// Object id of the condition string in the target VM, from
     /// `VirtualMachine.CreateString`.
     pub expression_id: Option<u64>,
+    /// Logpoint template: print instead of suspending when set.
+    pub log_template: Option<String>,
+    /// User intent: a disabled breakpoint is kept but never binds.
+    pub enabled: bool,
+    /// Temporary global-mute flag; cleared requests rebind on unmute.
+    pub muted: bool,
 }
 
 /// Connection state of the debugger front end.
@@ -120,6 +126,18 @@ pub struct DebugSession {
     pub step_request_id: Option<u32>,
     /// Text of the last successfully decoded expression evaluation.
     pub evaluation: Option<String>,
+    /// Lines printed by logpoints; bounded and never a suspension.
+    pub log: crate::logpoint::LogBuffer,
+    /// Coroutine listing, filter and selection for the coroutine panel.
+    pub coroutines: crate::coroutinedbg::CoroutineView,
+    /// Open Smart Step Into popup, when the user is choosing a call.
+    pub smart_step: Option<crate::smartstep::StepPopup>,
+    /// Named watch expressions, re-evaluated on each pause.
+    pub watches: Vec<crate::watches::Watch>,
+    /// Last refresh result per watch name; `None` means it failed.
+    pub watch_results: Vec<(String, Option<String>)>,
+    /// Line a run-to-cursor temporary breakpoint is armed for, once.
+    pub run_cursor: Option<usize>,
 }
 
 impl DebugSession {
@@ -135,6 +153,12 @@ impl DebugSession {
             paused_thread: None,
             step_request_id: None,
             evaluation: None,
+            log: crate::logpoint::LogBuffer::new(500),
+            coroutines: crate::coroutinedbg::CoroutineView::new(),
+            smart_step: None,
+            watches: Vec::new(),
+            watch_results: Vec::new(),
+            run_cursor: None,
         }
     }
 
@@ -160,10 +184,61 @@ impl DebugSession {
                     state: BreakpointState::Pending,
                     condition: None,
                     expression_id: None,
+                    log_template: None,
+                    enabled: true,
+                    muted: false,
                 });
                 true
             }
         }
+    }
+
+    /// Set or clear the log template of the breakpoint at `path:line`.
+    ///
+    /// A logpoint prints its rendered template instead of pausing the app.
+    /// The breakpoint is created when absent. Only a pending breakpoint can
+    /// change, because a live request cannot be mutated. The template is
+    /// validated before it is stored, so an unbalanced one changes nothing.
+    pub fn set_breakpoint_log(
+        &mut self,
+        path: &Path,
+        line: usize,
+        template: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(text) = template {
+            crate::logpoint::validate(&crate::logpoint::LogPoint {
+                path: path.display().to_string(),
+                line,
+                template: text.to_string(),
+            })?;
+        }
+        let index = match self
+            .breakpoints
+            .iter()
+            .position(|breakpoint| breakpoint.path.as_path() == path && breakpoint.line == line)
+        {
+            Some(index) => index,
+            None => {
+                self.breakpoints.push(Breakpoint {
+                    path: path.to_path_buf(),
+                    line,
+                    request_id: None,
+                    condition: None,
+                    expression_id: None,
+                    log_template: None,
+                    enabled: true,
+                    muted: false,
+                    state: BreakpointState::Pending,
+                });
+                self.breakpoints.len() - 1
+            }
+        };
+        let breakpoint = &mut self.breakpoints[index];
+        if breakpoint.state != BreakpointState::Pending {
+            return Err("breakpoint is already bound; clear it before changing its log".to_string());
+        }
+        breakpoint.log_template = template.map(str::to_string);
+        Ok(())
     }
 
     pub fn set_state(&mut self, state: SessionState) {
@@ -276,6 +351,165 @@ impl DebugSession {
             }
             DebugEvent::ClassPrepare { .. } | DebugEvent::Unknown => Vec::new(),
         }
+    }
+
+    /// Record a logpoint hit without suspending the app.
+    ///
+    /// `path:line` selects the logpoint and `vars` are the hit frame's values.
+    /// Returns the printed line, or `None` when no logpoint matches. Session
+    /// state is untouched: a caller that suspended the event thread for the
+    /// evaluation only has to resume it after this returns.
+    pub fn log_hit(
+        &mut self,
+        path: &Path,
+        line: usize,
+        vars: &[(String, String)],
+    ) -> Option<String> {
+        let point = self.breakpoints.iter().find_map(|breakpoint| {
+            let template = breakpoint.log_template.clone()?;
+            let point = crate::logpoint::LogPoint {
+                path: breakpoint.path.display().to_string(),
+                line: breakpoint.line,
+                template,
+            };
+            crate::logpoint::matches(&point, path, line).then_some(point)
+        })?;
+        let hit = crate::logpoint::hit(&point, vars);
+        self.log.push(hit.message.clone());
+        Some(hit.message)
+    }
+
+    /// Load a coroutine listing into the coroutine panel.
+    ///
+    /// `listing` is a debugger/agent dump (`STATE name at File.kt:line`).
+    /// Returns the header line: state summary plus filter and truncation
+    /// counts when they apply.
+    pub fn load_coroutines(&mut self, listing: &str) -> String {
+        self.coroutines.load(listing);
+        self.coroutines.header()
+    }
+
+    /// Select one coroutine by its listing index.
+    pub fn select_coroutine(&mut self, index: usize) -> bool {
+        self.coroutines.select(index)
+    }
+
+    /// Console plan that selects the frames and resumes the selected coroutine.
+    ///
+    /// `None` when nothing is selected or it is not suspended, because a
+    /// running coroutine cannot be resumed.
+    pub fn coroutine_resume_plan(&self) -> Option<Vec<String>> {
+        let plan = crate::coroutinedbg::resume_plan(self.coroutines.selected()?);
+        if plan.is_empty() {
+            None
+        } else {
+            Some(plan)
+        }
+    }
+
+    /// Open the Smart Step Into popup for a line and caret position.
+    ///
+    /// Returns one row per call candidate, or `None` when the line has no
+    /// call. A previous popup is replaced.
+    pub fn begin_smart_step(&mut self, line: &str, caret: usize) -> Option<Vec<String>> {
+        let popup = crate::smartstep::StepPopup::open(line, caret)?;
+        let rows = popup.rows();
+        self.smart_step = Some(popup);
+        Some(rows)
+    }
+
+    /// Move the Smart Step Into highlight; false when nothing changed.
+    pub fn move_smart_step(&mut self, delta: isize) -> bool {
+        self.smart_step
+            .as_mut()
+            .is_some_and(|popup| popup.move_by(delta))
+    }
+
+    /// Close the popup and return the chosen call.
+    pub fn confirm_smart_step(&mut self) -> Option<crate::smartstep::CallSite> {
+        self.smart_step.take()?.confirm().cloned()
+    }
+
+    /// Close the popup without stepping; true when one was open.
+    pub fn cancel_smart_step(&mut self) -> bool {
+        self.smart_step.take().is_some()
+    }
+
+    /// Add a named watch expression.
+    ///
+    /// Returns false for a duplicate name (the existing watch wins) or when
+    /// either part is empty.
+    pub fn add_watch(&mut self, name: &str, expression: &str) -> bool {
+        let name = name.trim();
+        let expression = expression.trim();
+        if name.is_empty() || expression.is_empty() {
+            return false;
+        }
+        let before = self.watches.len();
+        self.watches = crate::watches::add(
+            &self.watches,
+            crate::watches::Watch {
+                name: name.to_string(),
+                expression: expression.to_string(),
+            },
+        );
+        self.watches.len() > before
+    }
+
+    /// Remove a watch and its last result; false when the name was not there.
+    pub fn remove_watch(&mut self, name: &str) -> bool {
+        let before = self.watches.len();
+        self.watches = crate::watches::remove(&self.watches, name);
+        self.watch_results.retain(|(known, _)| known != name);
+        self.watches.len() < before
+    }
+
+    /// Re-evaluate every watch against the selected frame's locals.
+    ///
+    /// Returns the panel summary. A failed expression stays as a `None` row so
+    /// the panel can show which watch is not evaluable right now.
+    pub fn refresh_watches(&mut self) -> String {
+        let variables: Vec<(String, String)> = self
+            .variables
+            .iter()
+            .map(|variable| (variable.name.clone(), variable.value.clone()))
+            .collect();
+        self.watch_results = crate::watches::refresh(&self.watches, |expression| {
+            crate::evaluateexpr::evaluate_in_frame(expression, &variables).ok()
+        });
+        crate::watches::summary(&self.watch_results)
+    }
+
+    /// Arm run-to-cursor for a source line.
+    ///
+    /// The line snaps to the nearest executable one. Returns the console
+    /// commands (`tbreak`, `continue`) the caller must execute.
+    pub fn begin_run_to_cursor(
+        &mut self,
+        path: &str,
+        text: &str,
+        line: usize,
+    ) -> Result<Vec<String>, String> {
+        let plan = crate::runcursor::plan_nearest(path, text, line)?;
+        self.run_cursor = Some(plan.line);
+        Ok(plan.commands)
+    }
+
+    /// Clean up after a stop: delete the temporary breakpoint when the stop is
+    /// the armed line.
+    ///
+    /// Returns the restore command, or `None` for an unrelated stop, in which
+    /// case the armed line is kept for the next event.
+    pub fn finish_run_to_cursor(
+        &mut self,
+        hit_line: usize,
+        temporary_id: &str,
+    ) -> Option<String> {
+        if self.run_cursor != Some(hit_line) {
+            return None;
+        }
+        self.run_cursor = None;
+        Some(crate::runcursor::restore_plan(temporary_id))
     }
 
     /// Parse and store a `ThreadReference.Frames` reply, then select frame 0.
@@ -557,6 +791,37 @@ impl DebugSession {
         commands
     }
 
+    /// Mute every breakpoint and clear its VM request.
+    ///
+    /// Muting only the list would keep the VM delivering breakpoint events, so
+    /// the request ids are cleared too. Returns the `EventRequest.Clear`
+    /// commands to send. [`Self::unmute_all_breakpoints`] re-arms them.
+    pub fn mute_all_breakpoints(&mut self) -> Vec<JdwpCommand> {
+        for breakpoint in &mut self.breakpoints {
+            breakpoint.muted = true;
+        }
+        self.clear_breakpoint_requests()
+    }
+
+    /// Unmute every breakpoint and mark cleared requests for rebinding.
+    ///
+    /// Returns how many breakpoints went back to `Pending`, so the caller can
+    /// bind them again through [`Self::bind_classes`].
+    pub fn unmute_all_breakpoints(&mut self) -> usize {
+        let mut rebind = 0;
+        for breakpoint in &mut self.breakpoints {
+            breakpoint.muted = false;
+            if breakpoint.enabled
+                && breakpoint.request_id.is_none()
+                && matches!(breakpoint.state, BreakpointState::Verified { .. })
+            {
+                breakpoint.state = BreakpointState::Pending;
+                rebind += 1;
+            }
+        }
+        rebind
+    }
+
     /// True when a prepared class could satisfy a pending breakpoint.
     ///
     /// `signature` is the JNI name from a `ClassPrepare` event. Only the
@@ -590,6 +855,9 @@ impl DebugSession {
             if breakpoint.state != BreakpointState::Pending {
                 continue;
             }
+            if !breakpoint.enabled || breakpoint.muted {
+                continue;
+            }
             if !same_source(&breakpoint.path, &class.source) {
                 continue;
             }
@@ -600,36 +868,64 @@ impl DebugSession {
             else {
                 continue;
             };
-            // A conditional breakpoint needs the condition string's object id
-            // in the target VM; without it the request would stop on every
-            // hit, so the breakpoint stays pending until the id arrives.
-            let command = match &breakpoint.condition {
-                Some(condition) => {
-                    let Some(expression_id) = breakpoint.expression_id else {
-                        continue;
+            // A logpoint prints instead of suspending, so it wins over a
+            // condition; otherwise a conditional breakpoint needs the
+            // condition string's object id in the target VM.
+            let command = match &breakpoint.log_template {
+                Some(template) => {
+                    let point = crate::logpoint::LogPoint {
+                        path: breakpoint.path.display().to_string(),
+                        line: breakpoint.line,
+                        template: template.clone(),
                     };
-                    match crate::condbreak::event_request(
-                        condition,
+                    match crate::logpoint::event_request(
+                        &point,
                         class.class_id,
                         executable.method_id,
                         executable.index,
-                        expression_id,
                         id_size,
                     ) {
-                        Ok(data) => command(15, 1, data),
+                        Ok(data) => JdwpCommand {
+                            command_set: 15,
+                            command: 1,
+                            data,
+                        },
                         Err(_) => {
+                            // A template that cannot request anything must not
+                            // silently become a plain (suspending) breakpoint.
                             breakpoint.state = BreakpointState::Rejected;
                             continue;
                         }
                     }
                 }
-                None => breakpoint_request(
-                    0,
-                    class.class_id,
-                    executable.method_id,
-                    executable.index,
-                    id_size,
-                ),
+                None => match &breakpoint.condition {
+                    Some(condition) => {
+                        let Some(expression_id) = breakpoint.expression_id else {
+                            continue;
+                        };
+                        match crate::condbreak::event_request(
+                            condition,
+                            class.class_id,
+                            executable.method_id,
+                            executable.index,
+                            expression_id,
+                            id_size,
+                        ) {
+                            Ok(data) => command(15, 1, data),
+                            Err(_) => {
+                                breakpoint.state = BreakpointState::Rejected;
+                                continue;
+                            }
+                        }
+                    }
+                    None => breakpoint_request(
+                        0,
+                        class.class_id,
+                        executable.method_id,
+                        executable.index,
+                        id_size,
+                    ),
+                },
             };
             bound.push(BoundBreakpoint {
                 path: breakpoint.path.clone(),
@@ -1884,6 +2180,188 @@ mod tests {
 
         // A repeated preparation of the same class must not duplicate it.
         assert!(session.bind_class(&class, 4).is_empty());
+    }
+
+    #[test]
+    fn logpoint_binds_a_non_suspending_request() {
+        let mut session = DebugSession::new();
+        let path = Path::new("app/src/main/java/com/example/Main.kt");
+        session
+            .set_breakpoint_log(path, 12, Some("count={count}"))
+            .unwrap();
+
+        let class = loaded("com/example/Main.kt", &[(12, 0xBB, 5)]);
+        let bound = session.bind_class(&class, 4);
+
+        assert_eq!(bound.len(), 1);
+        let point = crate::logpoint::LogPoint {
+            path: path.display().to_string(),
+            line: 12,
+            template: "count={count}".to_string(),
+        };
+        assert_eq!(
+            bound[0].command.data,
+            crate::logpoint::event_request(&point, 0xAA, 0xBB, 5, 4).unwrap()
+        );
+        // A template needs the hit frame, so only that thread is suspended.
+        assert_eq!(bound[0].command.data[1], 1);
+    }
+
+    #[test]
+    fn log_hit_prints_without_pausing() {
+        let mut session = DebugSession::new();
+        let path = Path::new("app/src/main/java/com/example/Main.kt");
+        session
+            .set_breakpoint_log(path, 12, Some("count={count}"))
+            .unwrap();
+        let before = session.state;
+
+        let vars = [("count".to_string(), "5".to_string())];
+        assert_eq!(
+            session.log_hit(path, 12, &vars).as_deref(),
+            Some("app/src/main/java/com/example/Main.kt:12 count=5")
+        );
+        assert_eq!(session.log.lines().count(), 1);
+        assert_eq!(session.state, before);
+        assert_eq!(session.paused_thread, None);
+
+        // A different line is not this logpoint.
+        assert_eq!(session.log_hit(path, 13, &vars), None);
+    }
+
+    #[test]
+    fn invalid_logpoint_template_changes_nothing() {
+        let mut session = DebugSession::new();
+        assert!(session
+            .set_breakpoint_log(Path::new("Main.kt"), 1, Some("{open"))
+            .is_err());
+        assert!(session.breakpoints.is_empty());
+    }
+
+    #[test]
+    fn coroutine_listing_selects_and_resumes() {
+        let mut session = DebugSession::new();
+        let header = session.load_coroutines(
+            "SUSPENDED com.app.load at Main.kt:12\nRUNNING com.app.tick at Timer.kt:5",
+        );
+        assert_eq!(
+            header,
+            "2 coroutine(s): 1 suspended, 1 running, 0 other"
+        );
+
+        assert!(session.select_coroutine(0));
+        assert_eq!(
+            session.coroutine_resume_plan().unwrap(),
+            vec![
+                "select com.app.load".to_string(),
+                "frame 0 Main.kt:12".to_string(),
+                "resume com.app.load".to_string(),
+            ]
+        );
+
+        // A running coroutine has no resume plan, and an unknown index keeps
+        // the previous selection.
+        assert!(session.select_coroutine(1));
+        assert_eq!(session.coroutine_resume_plan(), None);
+        assert!(!session.select_coroutine(9));
+        assert_eq!(session.coroutines.selected, 1);
+    }
+
+    #[test]
+    fn smart_step_popup_moves_and_confirms() {
+        let mut session = DebugSession::new();
+        let rows = session
+            .begin_smart_step("outer(inner(x)); other()", 8)
+            .unwrap();
+        assert!(rows[1].starts_with("> inner"));
+
+        assert!(session.move_smart_step(1));
+        assert_eq!(session.confirm_smart_step().unwrap().callee, "other");
+        // Confirming closes the popup.
+        assert!(session.smart_step.is_none());
+        assert!(!session.move_smart_step(1));
+
+        // A line with no call opens nothing, and cancel reports the popup.
+        assert_eq!(session.begin_smart_step("plain text", 0), None);
+        assert!(session.begin_smart_step("a()", 0).is_some());
+        assert!(session.cancel_smart_step());
+        assert!(!session.cancel_smart_step());
+    }
+
+    #[test]
+    fn watches_refresh_against_the_selected_frame() {
+        let mut session = DebugSession::new();
+        assert!(session.add_watch("count", "count + 1"));
+        assert!(!session.add_watch("count", "other"));
+        assert!(!session.add_watch("", "x"));
+
+        session.variables = vec![LocalVariable {
+            name: "count".to_string(),
+            value: "41".to_string(),
+        }];
+        assert_eq!(
+            session.refresh_watches(),
+            "1 watch(es): 1 evaluated, 0 failed"
+        );
+        assert_eq!(
+            session.watch_results,
+            vec![("count".to_string(), Some("int 42".to_string()))]
+        );
+
+        // Without a frame the same watch is reported as failed, not dropped.
+        session.variables.clear();
+        assert_eq!(
+            session.refresh_watches(),
+            "1 watch(es): 0 evaluated, 1 failed"
+        );
+
+        assert!(session.remove_watch("count"));
+        assert!(session.watches.is_empty());
+        assert!(session.watch_results.is_empty());
+        assert!(!session.remove_watch("count"));
+    }
+
+    #[test]
+    fn run_to_cursor_cleans_up_only_its_own_stop() {
+        let mut session = DebugSession::new();
+        let text = "fn main() {\n\n    let x = 1;\n}\n";
+        assert_eq!(
+            session.begin_run_to_cursor("Main.kt", text, 2).unwrap(),
+            vec!["tbreak Main.kt:3".to_string(), "continue".to_string()]
+        );
+        assert_eq!(session.run_cursor, Some(3));
+
+        // Another breakpoint stops first: nothing is deleted and the target
+        // stays armed.
+        assert_eq!(session.finish_run_to_cursor(4, "t1"), None);
+        assert_eq!(session.run_cursor, Some(3));
+
+        assert_eq!(
+            session.finish_run_to_cursor(3, "t1"),
+            Some("delete t1".to_string())
+        );
+        assert_eq!(session.run_cursor, None);
+        assert_eq!(session.finish_run_to_cursor(3, "t1"), None);
+    }
+
+    #[test]
+    fn mute_all_clears_requests_and_unmute_rebinds() {
+        let mut session = DebugSession::new();
+        let path = Path::new("app/src/main/java/com/example/Main.kt");
+        session.toggle_breakpoint(path, 12);
+        let class = loaded("com/example/Main.kt", &[(12, 0xBB, 5)]);
+        assert_eq!(session.bind_class(&class, 4).len(), 1);
+        session.record_breakpoint_request(path, 12, 7);
+
+        let cleared = session.mute_all_breakpoints();
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(cleared[0], clear_event_request(2, 7));
+        assert!(session.breakpoints[0].muted);
+        assert_eq!(session.bind_class(&class, 4).len(), 0);
+
+        assert_eq!(session.unmute_all_breakpoints(), 1);
+        assert_eq!(session.breakpoints[0].state, BreakpointState::Pending);
+        assert_eq!(session.bind_class(&class, 4).len(), 1);
     }
 
     #[test]

@@ -77,6 +77,35 @@ pub fn apply(patch: &str, text: &str) -> Option<String> {
     let Some(file) = files.first() else {
         return Some(text.to_string());
     };
+    apply_file(file, text)
+}
+
+/// Apply every file section of `patch` to `files` (path -> clean text).
+///
+/// Returns the updated list in the input order, or `None` when a section has
+/// no matching file or a hunk does not fit. Paths compare with `/`
+/// separators, so a Windows path from the caller matches the patch header.
+pub fn apply_all(patch: &str, files: &[(String, String)]) -> Option<Vec<(String, String)>> {
+    let parsed = parse(patch).ok()?;
+    let mut result: Vec<(String, String)> = files.to_vec();
+    for file in &parsed {
+        let index = result
+            .iter()
+            .position(|(path, _)| normalize_path(path) == file.new_path)?;
+        result[index].1 = apply_file(file, &result[index].1)?;
+    }
+    Some(result)
+}
+
+/// Paths of the files a patch touches, in section order (`b/` prefix gone).
+pub fn paths(patch: &str) -> Vec<String> {
+    parse(patch)
+        .map(|files| files.into_iter().map(|file| file.new_path).collect())
+        .unwrap_or_default()
+}
+
+/// One file section against its clean text.
+fn apply_file(file: &FilePatch, text: &str) -> Option<String> {
     let mut lines: Vec<String> = split_lines(text)
         .iter()
         .map(|line| line.to_string())
@@ -101,6 +130,13 @@ pub fn apply(patch: &str, text: &str) -> Option<String> {
         shift = at as isize - base as isize + new.len() as isize - old.len() as isize;
     }
     Some(join_lines(&lines, text.ends_with('\n')))
+}
+
+/// Slash-separated path without a leading `./`.
+fn normalize_path(path: &str) -> String {
+    path.replace('\\', "/")
+        .trim_start_matches("./")
+        .to_string()
 }
 
 /// Count added and removed body lines in `patch`.
@@ -641,5 +677,59 @@ mod tests {
         assert_eq!(summary(&patch), "0 file(s), +0 -0");
         // Unchanged files are not exported at all.
         assert_eq!(diff(&[change("same.txt", "same\n", "same\n")]), "");
+    }
+
+    #[test]
+    fn apply_all_replays_every_file() {
+        let patch = two_file_patch();
+        let files = vec![
+            ("b.txt".to_string(), "x\ny\n".to_string()),
+            ("a.txt".to_string(), "a\n".to_string()),
+        ];
+        let applied = apply_all(&patch, &files).unwrap();
+        assert_eq!(applied[0], ("b.txt".to_string(), "x\nz\n".to_string()));
+        assert_eq!(applied[1], ("a.txt".to_string(), "b\n".to_string()));
+    }
+
+    #[test]
+    fn apply_all_normalizes_windows_paths() {
+        let patch = diff(&[change("src/Main.kt", "one\n", "two\n")]);
+        let files = vec![(r"src\Main.kt".to_string(), "one\n".to_string())];
+        assert_eq!(
+            apply_all(&patch, &files),
+            Some(vec![(r"src\Main.kt".to_string(), "two\n".to_string())])
+        );
+    }
+
+    #[test]
+    fn apply_all_missing_file_is_none() {
+        let patch = two_file_patch();
+        let files = vec![("a.txt".to_string(), "a\n".to_string())];
+        assert_eq!(apply_all(&patch, &files), None);
+    }
+
+    #[test]
+    fn apply_all_mismatch_is_none() {
+        let patch = diff(&[change("a.txt", "one\ntwo\n", "one\nTWO\n")]);
+        let files = vec![("a.txt".to_string(), "totally\ndifferent\n".to_string())];
+        assert_eq!(apply_all(&patch, &files), None);
+    }
+
+    #[test]
+    fn apply_all_empty_patch_keeps_input() {
+        let files = vec![("a.txt".to_string(), "a\n".to_string())];
+        assert_eq!(apply_all("", &files), Some(files));
+    }
+
+    #[test]
+    fn paths_lists_each_section() {
+        assert_eq!(paths(&two_file_patch()), vec!["a.txt", "b.txt"]);
+        assert!(paths("").is_empty());
+        assert!(paths("not a patch").is_empty());
+    }
+
+    #[test]
+    fn apply_still_uses_only_the_first_file() {
+        assert_eq!(apply(&two_file_patch(), "a\n"), Some("b\n".to_string()));
     }
 }

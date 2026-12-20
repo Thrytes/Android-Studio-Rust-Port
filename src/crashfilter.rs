@@ -59,8 +59,9 @@ pub fn filter<'a>(issues: &'a [CrashIssue], release: &str) -> Vec<&'a CrashIssue
 
 /// Total crash count per version, versions in descending order.
 ///
-/// The order is plain string comparison, not a version-aware compare: it is
-/// right for the usual single-digit components but puts `1.9` above `1.10`.
+/// Versions compare component-wise and numerically, so `1.10` sorts above
+/// `1.9`; equal-leading versions keep the longer one first (`1.4.1` after
+/// `1.4`).
 pub fn by_version(issues: &[CrashIssue]) -> Vec<(String, u32)> {
     let mut totals: BTreeMap<&str, u32> = BTreeMap::new();
     for issue in issues {
@@ -70,8 +71,46 @@ pub fn by_version(issues: &[CrashIssue]) -> Vec<(String, u32)> {
         .into_iter()
         .map(|(version, count)| (version.to_string(), count))
         .collect();
-    grouped.sort_by(|a, b| b.0.cmp(&a.0));
+    grouped.sort_by(|a, b| compare_versions(&b.0, &a.0));
     grouped
+}
+
+/// Version-aware ordering of two version strings.
+///
+/// Components split on non-alphanumerics compare numerically when both are
+/// numbers (`1.10` after `1.9`) and as text otherwise. Missing components sort
+/// before present ones, so `1.4` < `1.4.1`.
+pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let parts = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let left = parts(a);
+    let right = parts(b);
+    for (x, y) in left.iter().zip(&right) {
+        let ordering = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(nx), Ok(ny)) => nx.cmp(&ny),
+            _ => x.cmp(y),
+        };
+        if ordering != std::cmp::Ordering::Equal {
+            return ordering;
+        }
+    }
+    left.len().cmp(&right.len())
+}
+
+/// Release filter text for a synced variant: `1.4.2` or `1.4.2 (42)`.
+///
+/// Matches the dump's own notation, so the result can be passed straight to
+/// [`matches`].
+pub fn release_of(version_name: &str, version_code: Option<u32>) -> String {
+    let name = version_name.trim();
+    match version_code {
+        Some(code) => format!("{name} ({code})"),
+        None => name.to_string(),
+    }
 }
 
 /// One-line overview, e.g. `3 issue(s), 17 crash(es) across 2 version(s)`.
@@ -303,5 +342,31 @@ ISSUE-1 1.4.2 (42) 12 kept at Kept.kt:1";
             ..issue
         };
         assert_eq!(map_to_source(&broken), None);
+    }
+
+    #[test]
+    fn versions_compare_numerically() {
+        use std::cmp::Ordering;
+        assert_eq!(compare_versions("1.9", "1.10"), Ordering::Less);
+        assert_eq!(compare_versions("1.10.0", "1.10"), Ordering::Greater);
+        assert_eq!(compare_versions("2.0.0", "2.0.0"), Ordering::Equal);
+        assert_eq!(compare_versions("1.4.2-beta", "1.4.2"), Ordering::Greater);
+        // Textual components fall back to text order.
+        assert_eq!(compare_versions("1.0-beta", "1.0-alpha"), Ordering::Greater);
+
+        let issues = parse(
+            "A 1.9 (1) 1 x at A.kt:1\n\
+             B 1.10 (2) 1 x at B.kt:1",
+        );
+        let grouped = by_version(&issues);
+        assert_eq!(grouped[0].0, "1.10");
+        assert_eq!(grouped[1].0, "1.9");
+    }
+
+    #[test]
+    fn release_text_matches_the_dump_notation() {
+        assert_eq!(release_of("1.4.2", Some(42)), "1.4.2 (42)");
+        assert_eq!(release_of(" 1.4.2 ", None), "1.4.2");
+        assert_eq!(release_of("1.4.2", Some(42)), "1.4.2 (42)");
     }
 }

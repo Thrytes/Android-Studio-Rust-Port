@@ -101,6 +101,25 @@ pub fn legacy(text: &str) -> Option<String> {
     })
 }
 
+/// adb command that prints the device's property list.
+pub fn command(serial: &str) -> String {
+    format!("adb -s {serial} shell getprop")
+}
+
+/// Required ABIs the device does not support, in input order.
+pub fn missing(abis: &[String], required: &[String]) -> Vec<String> {
+    required
+        .iter()
+        .filter(|abi| !supports(abis, abi))
+        .cloned()
+        .collect()
+}
+
+/// Whether this host's own ABI is supported by the device.
+pub fn runs_host_abi(abis: &[String]) -> bool {
+    supports(abis, host_abi())
+}
+
 /// One-line label for the Device Manager, e.g.
 /// `3 ABI(s): arm64-v8a, armeabi-v7a, armeabi`.
 pub fn summary(abis: &[String]) -> String {
@@ -206,6 +225,26 @@ mod tests {
     fn empty_text_yields_no_abis() {
         assert!(parse("").is_empty());
         assert_eq!(legacy(""), None);
+    }
+
+    #[test]
+    fn command_names_the_device() {
+        assert_eq!(command("emulator-5554"), "adb -s emulator-5554 shell getprop");
+    }
+
+    #[test]
+    fn missing_lists_only_unsupported_abis() {
+        let device = abis(&["arm64-v8a", "armeabi-v7a"]);
+        let required = abis(&["arm64-v8a", "x86_64", "armeabi"]);
+        assert_eq!(missing(&device, &required), abis(&["x86_64"]));
+        assert!(missing(&device, &[]).is_empty());
+    }
+
+    #[test]
+    fn host_abi_is_supported_by_an_emulator_list() {
+        let list = abis(&["x86_64", "arm64-v8a"]);
+        assert!(runs_host_abi(&list));
+        assert!(!runs_host_abi(&[]));
     }
 }
 

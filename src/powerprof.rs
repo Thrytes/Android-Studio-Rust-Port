@@ -127,6 +127,56 @@ pub fn summary(readings: &[Rail]) -> String {
     )
 }
 
+/// Samples inside the half-open interval `[start, end)`.
+///
+/// A workload is one time range of a longer capture; the end is exclusive so
+/// consecutive ranges never count a boundary sample twice.
+pub fn within(readings: &[Rail], start: u64, end: u64) -> Vec<Rail> {
+    readings
+        .iter()
+        .filter(|rail| rail.ts >= start && rail.ts < end)
+        .cloned()
+        .collect()
+}
+
+/// Capture span in milliseconds: last timestamp minus first, at least one step.
+pub fn duration_ms(readings: &[Rail]) -> u64 {
+    let Some(first) = readings.iter().map(|rail| rail.ts).min() else {
+        return 0;
+    };
+    let last = readings
+        .iter()
+        .map(|rail| rail.ts)
+        .max()
+        .unwrap_or(first);
+    last.saturating_sub(first).saturating_add(1)
+}
+
+/// The sample drawing the most current, ties broken by rail name.
+pub fn peak(readings: &[Rail]) -> Option<&Rail> {
+    readings.iter().max_by(|a, b| {
+        a.micro_amps
+            .cmp(&b.micro_amps)
+            .then_with(|| b.name.cmp(&a.name))
+    })
+}
+
+/// Average current over the capture in microamperes.
+///
+/// Total energy divided by the span; zero for an empty capture. Sub-unit
+/// rounding comes from the same integer energy the panel shows.
+pub fn average_micro_amps(readings: &[Rail]) -> u64 {
+    let duration = duration_ms(readings);
+    if duration == 0 {
+        return 0;
+    }
+    let nano = per_rail(readings)
+        .values()
+        .fold(0u128, |sum, rail| sum.saturating_add(*rail));
+    // 1 nJ / 1 ms = 1 µA.
+    (nano / u128::from(duration)).min(u128::from(u64::MAX)) as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,5 +246,34 @@ mod tests {
         // a: 2000 nJ, b: 500 nJ; 2500 nJ floors to 2 µJ.
         assert_eq!(summary(&readings), "3 sample(s), 2 rail(s), 2 uJ");
         assert_eq!(summary(&[]), "0 sample(s), 0 rail(s), 0 uJ");
+    }
+
+    #[test]
+    fn within_keeps_the_half_open_interval() {
+        let readings = vec![
+            rail("a", 0, 1),
+            rail("a", 5, 1),
+            rail("a", 10, 1),
+        ];
+        let kept = within(&readings, 5, 10);
+        assert_eq!(kept, vec![rail("a", 5, 1)]);
+        assert!(within(&readings, 20, 30).is_empty());
+    }
+
+    #[test]
+    fn duration_and_average_describe_the_capture() {
+        // Two samples: 1000 µA for 2 ms, 2000 µA for 1 ms = 4000 nJ.
+        let readings = vec![rail("SBM", 0, 1000), rail("SBM", 2, 2000)];
+        assert_eq!(duration_ms(&readings), 3);
+        assert_eq!(average_micro_amps(&readings), 1333);
+        assert_eq!(duration_ms(&[]), 0);
+        assert_eq!(average_micro_amps(&[]), 0);
+    }
+
+    #[test]
+    fn peak_is_the_highest_current_with_a_stable_tie() {
+        let readings = vec![rail("b", 0, 500), rail("a", 0, 500), rail("c", 0, 100)];
+        assert_eq!(peak(&readings).unwrap().name, "a");
+        assert_eq!(peak(&[]), None);
     }
 }

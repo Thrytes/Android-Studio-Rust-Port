@@ -685,6 +685,9 @@ pub struct Document {
     /// Caret and anchor as character offsets into `text`, remembered per tab.
     pub caret: usize,
     pub anchor: usize,
+    /// Language extension from the file-type associations (RS-765). When set,
+    /// the editor treats this buffer as that kind of file.
+    pub language: Option<String>,
 }
 
 /// Next stable document id, unique for the process lifetime.
@@ -709,6 +712,7 @@ impl Document {
             history: EditHistory::new(),
             caret: 0,
             anchor: 0,
+            language: None,
         })
     }
 
@@ -869,6 +873,9 @@ impl Document {
     }
 
     pub fn extension(&self) -> String {
+        if let Some(language) = &self.language {
+            return language.clone();
+        }
         self.path
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -1871,6 +1878,35 @@ fn write_settings(value: &serde_json::Value) {
     let _ = fs::write(path, value.to_string());
 }
 
+/// User file-type associations (extension -> editor), persisted with the
+/// workspace settings (RS-765).
+fn load_file_associations() -> Vec<(String, String)> {
+    settings_json()
+        .get("file_associations")
+        .and_then(|value| value.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let pair = row.as_array()?;
+                    Some((
+                        pair.first()?.as_str()?.to_string(),
+                        pair.get(1)?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn save_file_associations(associations: &[(String, String)]) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    value["file_associations"] = serde_json::json!(associations);
+    write_settings(&value);
+}
+
 /// Store the current tool-window sizes so the next launch opens the same way.
 pub fn save_ui_sizes(project_width: f32, build_height: f32) {
     let mut value = settings_json();
@@ -1912,6 +1948,32 @@ fn save_editor_settings(settings: &crate::editorsettings::EditorSettings) {
         "soft_wrap": settings.soft_wrap,
     });
     write_settings(&value);
+}
+
+/// Saved keymap profiles (RS-774), stored as one encoded string.
+fn load_keymap_profiles() -> crate::keymapprofile::Library {
+    settings_json()
+        .get("keymap_profiles")
+        .and_then(|value| value.as_str())
+        .map(crate::keymapprofile::Library::decode)
+        .unwrap_or_default()
+}
+
+fn save_keymap_profiles(library: &crate::keymapprofile::Library) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    value["keymap_profiles"] = serde_json::json!(library.encode());
+    write_settings(&value);
+}
+
+/// One keymap binding in the profile library's text form.
+fn profile_binding(binding: &crate::keymap::Binding) -> crate::keymapprofile::Binding {
+    crate::keymapprofile::Binding {
+        chord: crate::keymap::format_chord(&binding.chord),
+        action: binding.action.clone(),
+    }
 }
 
 fn load_settings() -> HashMap<String, String> {
@@ -2650,6 +2712,27 @@ pub struct Studio {
     /// Live-tree rows with per-node counters, in tree order.
     pub recomposition_rows: Vec<crate::recomposition::TreeRow>,
     pub recomposition_summary: String,
+    /// Heap dump inspection (RS-244).
+    pub heap_dump_open: bool,
+    pub heap_dump_title: String,
+    /// One-line totals for the loaded dump.
+    pub heap_dump_summary: String,
+    /// Per-class histogram, largest shallow size first.
+    pub heap_dump_classes: Vec<crate::hprof::ClassHistogramEntry>,
+    /// CPU call-stack sampling (RS-242).
+    pub cpu_profile_open: bool,
+    pub cpu_sample_text: String,
+    /// Self-time ranking of the leaf methods, hottest first.
+    pub cpu_sample_rows: Vec<(String, u32)>,
+    /// Indented flame tree with inclusive sample counts.
+    pub cpu_flame: Vec<String>,
+    /// ART method-trace capture (RS-243).
+    pub method_trace_open: bool,
+    pub method_trace_title: String,
+    /// Hottest methods by inclusive time.
+    pub method_trace_hottest: Vec<(String, u64)>,
+    /// One-line capture summary: version, clock, duration, counts.
+    pub method_trace_summary: String,
     /// Run Preview deployment plan.
     pub preview_run_open: bool,
     pub preview_run_plan: Option<crate::runpreview::PreviewRun>,
@@ -2797,6 +2880,8 @@ pub struct Studio {
     pub surround_index: usize,
     /// Unified diff opened from Local History.
     pub diff_view: Option<DiffView>,
+    /// New Branch dialog (RS-311); None keeps it closed.
+    pub new_branch_dialog: Option<crate::newbranch::Dialog>,
     /// Local Go to Class index and dialog (Ctrl+N).
     pub symbol_index: Vec<crate::symbolindex::Declaration>,
     pub symbol_index_scanned: bool,
@@ -2807,6 +2892,9 @@ pub struct Studio {
     pub class_search_focus: bool,
     /// Cleanup applied when saving.
     pub save_actions: crate::saveactions::SaveActions,
+    /// Line-level revert of the unstaged diff (RS-318).
+    pub revert_session: Option<crate::reverthunk::Session>,
+    pub revert_error: Option<String>,
     /// Scratch files live outside the project.
     scratch: crate::scratch::Scratch,
     scratch_dir: PathBuf,
@@ -2814,10 +2902,18 @@ pub struct Studio {
     pub blame_lines: Vec<crate::gitblame::BlameLine>,
     pub blame_open: bool,
     blame_rx: Option<Receiver<Result<String, String>>>,
+    /// Branch switch (RS-312): chosen target and last result.
+    pub branch_switch_target: String,
+    pub branch_switch_note: Option<String>,
     /// JaCoCo coverage report window.
     pub coverage_open: bool,
     pub coverage_title: String,
     pub coverage_report: Option<crate::coverage::Report>,
+    /// Push preview (RS-314): outgoing commits and the last result.
+    pub push_open: bool,
+    pub push_preview: Option<crate::pushpreview::Outgoing>,
+    pub push_force: bool,
+    pub push_note: Option<String>,
     /// Raw JaCoCo XML, kept for per-line gutter coverage.
     pub coverage_xml: Option<String>,
     /// Document revisions when the report was loaded. A buffer edited since
@@ -2880,10 +2976,16 @@ pub struct Studio {
     pub markdown_preview_open: bool,
     /// Editor settings (Settings dialog) and the clipboard ring.
     pub editor_settings: crate::editorsettings::EditorSettings,
+    /// User file-type associations, extension -> editor (RS-765).
+    pub file_associations: Vec<(String, String)>,
     /// Editable keymap shown in the Settings dialog.
     pub keymap: crate::keymap::Keymap,
     pub keymap_edit_action: String,
     pub keymap_edit_chord: String,
+    /// Saved keymap profiles; the active profile is mirrored into `keymap`.
+    pub keymap_profiles: crate::keymapprofile::Library,
+    /// Name typed into the "Save profile" field (RS-774).
+    pub keymap_profile_name: String,
     pub settings_open: bool,
     pub clip_history: crate::cliphistory::ClipHistory,
     pub clipboard_open: bool,
@@ -2905,6 +3007,10 @@ pub struct Studio {
     /// VCS panel.
     pub git_files: Vec<crate::gitparse::GitFile>,
     pub git_error: Option<String>,
+    /// Commit review dialog (RS-301): open flag, message and selected changes.
+    pub commit_open: bool,
+    pub commit_message: String,
+    pub commit_changes: Vec<crate::commitflow::Change>,
     git_rx: Option<Receiver<Result<Vec<crate::gitparse::GitFile>, String>>>,
     /// Branch list and recent commits in the VCS panel.
     pub git_branches: Vec<crate::branchlist::Branch>,
@@ -2936,6 +3042,9 @@ pub struct Studio {
     pub device_manager_filter: String,
     pub device_infos: Vec<crate::devices::DeviceInfo>,
     pub device_manager_error: Option<String>,
+    /// Fetch dialog (RS-313): remotes and the chosen one.
+    pub fetch_session: Option<crate::fetchremotes::Session>,
+    pub fetch_note: Option<String>,
     pub sdk_location: Option<crate::sdk::SdkLocation>,
     pub sdk_error: Option<String>,
     /// Requested SDK package and the plan the Device Manager shows.
@@ -3002,6 +3111,10 @@ pub struct Studio {
     pub avd_wipe_outcome: Option<crate::avdwipe::WipeOutcome>,
     /// AVD home directory (injectable so tests never write the real one).
     avd_home: PathBuf,
+    /// Add-to-Ignore window (RS-319): selected path, its plan and last note.
+    pub ignore_path: String,
+    pub ignore_plan: Option<crate::ignorerules::Plan>,
+    pub ignore_note: Option<String>,
 }
 
 /// Source files for a usage scan, plus what could not be read into it.
@@ -3276,6 +3389,18 @@ impl Studio {
             recomposition_open: false,
             recompositions: Vec::new(),
             recomposition_rows: Vec::new(),
+            heap_dump_open: false,
+            heap_dump_title: String::new(),
+            heap_dump_summary: String::new(),
+            heap_dump_classes: Vec::new(),
+            cpu_profile_open: false,
+            cpu_sample_text: String::new(),
+            cpu_sample_rows: Vec::new(),
+            cpu_flame: Vec::new(),
+            method_trace_open: false,
+            method_trace_title: String::new(),
+            method_trace_hottest: Vec::new(),
+            method_trace_summary: String::new(),
             recomposition_summary: String::new(),
             preview_run_open: false,
             preview_run_plan: None,
@@ -3389,6 +3514,7 @@ impl Studio {
             surround_open: false,
             surround_index: 0,
             diff_view: None,
+            new_branch_dialog: None,
             symbol_index: Vec::new(),
             symbol_index_scanned: false,
             symbol_index_invalidated: false,
@@ -3396,14 +3522,22 @@ impl Studio {
             class_search_query: String::new(),
             class_search_focus: false,
             save_actions: crate::saveactions::SaveActions::default(),
+            revert_session: None,
+            revert_error: None,
             scratch: crate::scratch::Scratch::new(),
             scratch_dir: default_scratch_dir(),
             blame_lines: Vec::new(),
             blame_open: false,
+            branch_switch_target: String::new(),
+            branch_switch_note: None,
             blame_rx: None,
             coverage_open: false,
             coverage_title: String::new(),
             coverage_report: None,
+            push_open: false,
+            push_preview: None,
+            push_force: false,
+            push_note: None,
             coverage_xml: None,
             coverage_versions: Vec::new(),
             file_templates: Vec::new(),
@@ -3441,9 +3575,20 @@ impl Studio {
             project_poll_at: None,
             markdown_preview_open: false,
             editor_settings: load_editor_settings(),
+            file_associations: load_file_associations(),
             keymap: crate::keymap::default_keymap(),
             keymap_edit_action: String::new(),
             keymap_edit_chord: String::new(),
+            keymap_profiles: {
+                let mut library = load_keymap_profiles();
+                if library.names().is_empty() {
+                    let default = crate::keymap::default_keymap();
+                    let bindings = default.bindings.iter().map(profile_binding).collect();
+                    library.save(&default.name, bindings);
+                }
+                library
+            },
+            keymap_profile_name: String::new(),
             settings_open: false,
             clip_history: crate::cliphistory::ClipHistory::new(30),
             clipboard_open: false,
@@ -3462,6 +3607,9 @@ impl Studio {
             git_rx: None,
             git_branches: Vec::new(),
             git_commits: Vec::new(),
+            commit_open: false,
+            commit_message: String::new(),
+            commit_changes: Vec::new(),
             branch_rx: None,
             log_rx: None,
             file_history_open: false,
@@ -3482,6 +3630,8 @@ impl Studio {
             device_manager_filter: String::new(),
             device_infos: Vec::new(),
             device_manager_error: None,
+            fetch_session: None,
+            fetch_note: None,
             sdk_location: None,
             sdk_error: None,
             sdk_install_package: String::new(),
@@ -3529,6 +3679,9 @@ impl Studio {
             avd_wipe_typed: String::new(),
             avd_wipe_outcome: None,
             avd_home: avd_home(),
+            ignore_path: String::new(),
+            ignore_plan: None,
+            ignore_note: None,
         }
     }
 
@@ -3851,6 +4004,24 @@ impl Studio {
     }
 
     // ------------------------------------------------- android / resources
+
+    /// Navigable source locations for the quality issues of one release.
+    ///
+    /// Parses the Crashlytics/Vitals export, keeps the current release,
+    /// de-duplicates by issue id and resolves each frame against the project
+    /// files. Issues without a matching source are skipped.
+    pub fn quality_issue_sources(
+        &self,
+        text: &str,
+        version: &str,
+        files: &[String],
+    ) -> Vec<String> {
+        let issues = crate::qualityinsights::dedupe(&crate::qualityinsights::parse(text));
+        crate::qualityinsights::current_release(&issues, version)
+            .into_iter()
+            .filter_map(|issue| crate::qualityinsights::resolve_source(issue, files))
+            .collect()
+    }
 
     /// The variant behind the selected run configuration.
     pub fn active_variant(&self) -> Option<&crate::sync::Variant> {
@@ -5364,6 +5535,7 @@ impl Studio {
         self.todos_scanned = false;
         self.local_history.clear();
         self.local_history_open = false;
+        self.new_branch_dialog = None;
         self.goto_line_open = false;
         self.convert_open = false;
         self.templates_open = false;
@@ -5515,7 +5687,11 @@ impl Studio {
         }
         self.update_history_position();
         match Document::open(path) {
-            Ok(doc) => {
+            Ok(mut doc) => {
+                doc.language = crate::fileassoc::language_override(
+                    &path.display().to_string(),
+                    &self.file_associations,
+                );
                 let text = doc.text.clone();
                 self.tabs.push(doc);
                 self.active_tab = self.tabs.len() - 1;
@@ -6778,7 +6954,11 @@ impl Studio {
         }
         if let Some(index) = self.tabs.iter().position(|doc| doc.path == path) {
             self.active_tab = index;
-        } else if let Ok(doc) = Document::open(path) {
+        } else if let Ok(mut doc) = Document::open(path) {
+            doc.language = crate::fileassoc::language_override(
+                &path.display().to_string(),
+                &self.file_associations,
+            );
             self.tabs.push(doc);
             self.active_tab = self.tabs.len() - 1;
             self.remember_tabs();
@@ -9140,6 +9320,19 @@ impl Studio {
         )
     }
 
+    /// Statements for one atomic batch of approved database cell edits.
+    ///
+    /// Parses `edits` (`table|rowid|column|old|new` lines), validates every
+    /// cell against `schema` and renders the transaction. A stale cell or an
+    /// all-no-op batch is an error and produces no statements.
+    pub fn database_cell_batch(
+        &self,
+        edits: &str,
+        schema: &[(String, Vec<String>)],
+    ) -> Result<Vec<String>, String> {
+        crate::dbceledit::plan(&crate::dbceledit::parse(edits), schema)
+    }
+
     /// Roots a scan may read in `variant`: generated roots stay variant-scoped.
     pub fn active_source_roots(&self, variant: &str) -> Vec<crate::sourceroots::SourceRoot> {
         let roots = self.project_source_roots(variant);
@@ -11115,6 +11308,101 @@ impl Studio {
         self.preview_run_open = true;
     }
 
+    /// Open the CPU Profile dialog (RS-242).
+    pub fn open_cpu_profile(&mut self) {
+        self.cpu_profile_open = true;
+    }
+
+    /// Attribute pasted folded stacks to methods and build the flame tree.
+    ///
+    /// Identical stacks are merged by `cpusample::parse`; `top` ranks the leaf
+    /// methods by self time and `flame_lines` renders the inclusive tree.
+    pub fn load_cpu_samples(&mut self) {
+        let samples = crate::cpusample::parse(&self.cpu_sample_text);
+        self.cpu_sample_rows = crate::cpusample::top(&samples, 50);
+        self.cpu_flame = crate::cpusample::flame_lines(&samples);
+    }
+
+    /// Open the Method Trace dialog (RS-243).
+    pub fn open_method_trace(&mut self) {
+        self.method_trace_open = true;
+    }
+
+    /// Parse an ART method trace and fill the capture details (RS-243).
+    ///
+    /// The file is binary after its text header, so it is read as bytes. A
+    /// read or parse failure is reported in the banner and keeps the last
+    /// capture on screen.
+    pub fn load_method_trace(&mut self, path: &Path) {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.banner =
+                    Some(Banner::Error(format!("Could not read method trace: {error}")));
+                return;
+            }
+        };
+        match crate::methodtrace::parse(&bytes) {
+            Ok(trace) => {
+                self.method_trace_hottest = crate::methodtrace::hottest(&trace, 50);
+                self.method_trace_summary = format!(
+                    "v{} · {} · {} ms · {} method(s), {} event(s)",
+                    trace.version,
+                    trace.clock,
+                    trace.duration_us / 1000,
+                    trace.methods.len(),
+                    trace.events.len()
+                );
+                self.method_trace_title = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default();
+            }
+            Err(reason) => {
+                self.banner =
+                    Some(Banner::Error(format!("Could not parse method trace: {reason}")));
+            }
+        }
+    }
+
+    /// Open the Heap Dump dialog (RS-244).
+    pub fn open_heap_dump(&mut self) {
+        self.heap_dump_open = true;
+    }
+
+    /// Parse an HPROF dump and fill the class histogram (RS-244).
+    ///
+    /// A read or parse failure is reported in the banner and keeps the last
+    /// dump on screen.
+    pub fn load_heap_dump(&mut self, path: &Path) {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.banner = Some(Banner::Error(format!("Could not read heap dump: {error}")));
+                return;
+            }
+        };
+        match crate::hprof::parse(&bytes) {
+            Ok(summary) => {
+                self.heap_dump_summary = format!(
+                    "{}-byte ids · {} instance(s) · {} shallow · {} class(es)",
+                    summary.id_size,
+                    summary.total_instances,
+                    crate::byteunit::human(summary.total_shallow_bytes),
+                    summary.classes.len()
+                );
+                self.heap_dump_classes = summary.classes;
+                self.heap_dump_title = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default();
+            }
+            Err(reason) => {
+                self.banner = Some(Banner::Error(format!("Could not parse heap dump: {reason}")));
+            }
+        }
+    }
+
     /// Check the active document for accessibility and layout issues.
     ///
     /// Layout XML goes through the element rules; Kotlin source is parsed into
@@ -12404,6 +12692,36 @@ impl Studio {
         self.bookmarks_open = false;
     }
 
+    // ---------------------------------------------------------- ignore rules
+
+    /// Open the Add-to-Ignore window for one untracked path (RS-319).
+    pub fn open_ignore(&mut self, path: &str) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let gitignore = fs::read_to_string(project.join(".gitignore")).unwrap_or_default();
+        self.ignore_path = path.to_string();
+        self.ignore_plan = Some(crate::ignorerules::plan(&gitignore, path));
+        self.ignore_note = None;
+    }
+
+    /// Write the planned rule to `.gitignore` and refresh the Git panel.
+    pub fn apply_ignore(&mut self) -> Result<(), String> {
+        let (Some(plan), Some(project)) = (self.ignore_plan.clone(), self.project.clone()) else {
+            return Ok(());
+        };
+        if plan.is_noop() {
+            self.ignore_note = Some(plan.summary());
+            self.ignore_plan = None;
+            return Ok(());
+        }
+        self.write_source_text(&project.join(".gitignore"), &plan.updated)?;
+        self.refresh_git_status();
+        self.ignore_note = Some(format!("{}: {}", self.ignore_path, plan.summary()));
+        self.ignore_plan = None;
+        Ok(())
+    }
+
     // ---------------------------------------------------------------- todos
 
     /// Rescan the project for TODO-style comments.
@@ -12492,6 +12810,80 @@ impl Studio {
                 self.lsp_did_change(&path);
             }
         }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------- revert lines
+
+    /// Start a line-revert session for the unstaged diff of `relative`.
+    pub fn open_revert_session(&mut self, relative: &str) -> Result<(), String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let path = project.join(relative);
+        let mut command = Command::new("git");
+        command.args(["diff", "--", relative]);
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .current_dir(&project)
+            .output()
+            .map_err(|e| format!("could not run git: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "git diff failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let patch = String::from_utf8_lossy(&output.stdout).to_string();
+        if crate::reverthunk::parse(&patch).is_empty() {
+            return Err(format!("No unstaged changes in {relative}."));
+        }
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.revert_session = Some(crate::reverthunk::Session::new(relative, &patch, &text));
+        self.revert_error = None;
+        Ok(())
+    }
+
+    /// Toggle one line of one hunk in the revert session.
+    pub fn revert_toggle(&mut self, hunk: usize, line: usize) {
+        let Some(session) = self.revert_session.as_mut() else {
+            return;
+        };
+        match session.toggle(hunk, line) {
+            Ok(_) => self.revert_error = None,
+            Err(message) => self.revert_error = Some(message),
+        }
+    }
+
+    /// Select every changed line of one hunk.
+    pub fn revert_select_all(&mut self, hunk: usize) {
+        if let Some(session) = self.revert_session.as_mut() {
+            session.select_all(hunk);
+        }
+    }
+
+    /// Clear one hunk's selection.
+    pub fn revert_clear(&mut self, hunk: usize) {
+        if let Some(session) = self.revert_session.as_mut() {
+            session.clear(hunk);
+        }
+    }
+
+    /// Write the preview back to the file and close the session.
+    pub fn apply_revert(&mut self) -> Result<(), String> {
+        let Some(session) = self.revert_session.clone() else {
+            return Ok(());
+        };
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let text = session.preview().ok_or_else(|| {
+            "The file no longer matches the diff; nothing was written.".to_string()
+        })?;
+        self.write_source_text(&project.join(session.path()), &text)?;
+        self.refresh_git_status();
+        self.diff_view = None;
+        self.revert_session = None;
         Ok(())
     }
 
@@ -13277,6 +13669,68 @@ impl Studio {
         Ok(())
     }
 
+    // ---------------------------------------------------------------- fetch
+
+    /// Load the remotes and open the Fetch dialog (RS-313).
+    pub fn open_fetch(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let mut command = Command::new("git");
+        command.args(["remote", "-v"]);
+        crate::processext::hide_window(&mut command);
+        let remotes = match command.current_dir(&project).output() {
+            Ok(output) if output.status.success() => {
+                crate::fetchremotes::parse_remotes(&String::from_utf8_lossy(&output.stdout))
+            }
+            Ok(output) => {
+                self.banner = Some(Banner::Error(format!(
+                    "git remote failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )));
+                return;
+            }
+            Err(e) => {
+                self.banner = Some(Banner::Error(format!("could not run git: {e}")));
+                return;
+            }
+        };
+        self.fetch_note = None;
+        self.fetch_session = Some(crate::fetchremotes::Session::new(remotes));
+    }
+
+    /// Run `git fetch <remote> --prune` hidden and report the outcome.
+    pub fn run_fetch(&mut self) -> Result<(), String> {
+        let Some(session) = self.fetch_session.clone() else {
+            return Ok(());
+        };
+        let Some(args) = session.args() else {
+            return Err("Choose a remote to fetch.".to_string());
+        };
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut command = Command::new("git");
+        // args starts with the program name, as the command string does.
+        command.args(&borrowed[1..]);
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .current_dir(&project)
+            .output()
+            .map_err(|e| format!("could not run git: {e}"))?;
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        let outcome = crate::fetchremotes::parse_result(&text, output.status.success());
+        self.fetch_note = Some(outcome.summary());
+        self.refresh_branches();
+        self.refresh_git_status();
+        match outcome {
+            crate::fetchremotes::FetchOutcome::Updated(_) => Ok(()),
+            crate::fetchremotes::FetchOutcome::Failed(_) => Err(outcome.summary()),
+        }
+    }
+
     // -------------------------------------------------- workspace time travel
 
     /// Texts of the workspace: open tabs plus files the checkpoints know.
@@ -13921,6 +14375,80 @@ impl Studio {
         }
     }
 
+    // ------------------------------------------------------------ push preview
+
+    /// Run one hidden git command in `project`: (success, combined output).
+    fn run_push_git(&mut self, project: &Path, args: &[&str]) -> (bool, String) {
+        let mut command = Command::new("git");
+        command.args(args);
+        crate::processext::hide_window(&mut command);
+        match command.current_dir(project).output() {
+            Ok(output) => {
+                let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+                text.push_str(&String::from_utf8_lossy(&output.stderr));
+                (output.status.success(), text)
+            }
+            Err(e) => (false, format!("could not run git: {e}")),
+        }
+    }
+
+    /// Load the outgoing commits and open the push window (RS-314).
+    pub fn open_push_preview(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let (status_ok, status) = self.run_push_git(&project, &["status", "-sb"]);
+        if !status_ok {
+            self.banner = Some(Banner::Error(format!(
+                "git status failed: {}",
+                status.lines().last().unwrap_or("")
+            )));
+            return;
+        }
+        // Without an upstream the log range is invalid; the preview still
+        // shows the branch line with an empty commit list.
+        let (log_ok, log) =
+            self.run_push_git(&project, &["log", "--oneline", "@{upstream}..HEAD"]);
+        let log = if log_ok { log } else { String::new() };
+        match crate::pushpreview::from_status(&status, &log) {
+            Some(preview) => {
+                self.push_preview = Some(preview);
+                self.push_force = false;
+                self.push_note = None;
+                self.push_open = true;
+            }
+            None => {
+                self.banner = Some(Banner::Error(
+                    "No branch to push (detached HEAD?).".to_string(),
+                ));
+            }
+        }
+    }
+
+    /// Run the push the preview describes, hidden, and report the outcome.
+    pub fn run_push(&mut self) -> Result<(), String> {
+        let Some(preview) = self.push_preview.clone() else {
+            return Ok(());
+        };
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let command = crate::pushpreview::push_command(&preview, self.push_force);
+        let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+        let (ok, text) = self.run_push_git(&project, &args);
+        let outcome = crate::pushpreview::parse_push(&text, ok);
+        self.push_note = Some(outcome.summary());
+        self.refresh_branches();
+        self.refresh_git_status();
+        match outcome {
+            crate::pushpreview::PushOutcome::Pushed(_) => {
+                self.push_open = false;
+                Ok(())
+            }
+            _ => Err(outcome.summary()),
+        }
+    }
+
     /// Re-read a file's on-disk stamp after we wrote it ourselves.
     fn refresh_disk_stamp(&mut self, path: &Path) {
         match crate::filewatch::FileStamp::read(path) {
@@ -14121,6 +14649,23 @@ impl Studio {
         Ok(text)
     }
 
+    /// Select a view in a dumped hierarchy and describe it.
+    ///
+    /// `xml` is a `uiautomator dump`, `(x, y)` the device pixel the user
+    /// tapped. Returns `name [index/path]` for the deepest node at that point,
+    /// or `None` when the dump is unreadable or the point hits nothing.
+    pub fn layout_inspector_locate(&self, xml: &str, x: i32, y: i32) -> Option<String> {
+        let root = crate::uihierarchy::parse(xml).ok()?;
+        let (path, node) = crate::uihierarchy::locate(&root, x, y)?;
+        let name = node
+            .resource_id
+            .clone()
+            .or_else(|| node.text.clone())
+            .unwrap_or_else(|| node.class.clone());
+        let path: Vec<String> = path.iter().map(|index| index.to_string()).collect();
+        Some(format!("{name} [{}]", path.join("/")))
+    }
+
     /// Discover wireless debugging services through adb mDNS and prefill the
     /// pairing dialog when a pairing service is found.
     pub fn discover_wireless(&mut self) -> Result<(), String> {
@@ -14265,6 +14810,29 @@ impl Studio {
     pub fn apply_editor_settings(&mut self) {
         self.editor_settings = self.editor_settings.clone().clamped();
         save_editor_settings(&self.editor_settings);
+        save_file_associations(&self.file_associations);
+    }
+
+    /// Bind `extension` to `editor` and update open buffers (RS-765).
+    pub fn associate_file_type(&mut self, extension: &str, editor: &str) {
+        self.file_associations =
+            crate::fileassoc::associate(&self.file_associations, extension, editor);
+        self.reapply_file_associations();
+    }
+
+    /// Drop an association and update open buffers (RS-765).
+    pub fn disassociate_file_type(&mut self, extension: &str) {
+        self.file_associations =
+            crate::fileassoc::disassociate(&self.file_associations, extension);
+        self.reapply_file_associations();
+    }
+
+    /// Recompute the language of every open buffer from the associations.
+    fn reapply_file_associations(&mut self) {
+        for doc in &mut self.tabs {
+            let path = doc.path.display().to_string();
+            doc.language = crate::fileassoc::language_override(&path, &self.file_associations);
+        }
     }
 
     /// Rebind the edited action to the edited chord.
@@ -14295,6 +14863,45 @@ impl Studio {
     /// Replace every binding with the built-in keymap.
     pub fn keymap_reset_all(&mut self) {
         self.keymap = crate::keymap::default_keymap();
+    }
+
+    /// Switch to a saved keymap profile (RS-774).
+    ///
+    /// The active profile's bindings replace the live keymap, so the same
+    /// chord invokes whatever the chosen profile binds it to. An unknown name
+    /// changes nothing.
+    pub fn keymap_switch_profile(&mut self, name: &str) -> bool {
+        if !self.keymap_profiles.switch(name) {
+            return false;
+        }
+        self.keymap.name = name.to_string();
+        self.keymap.bindings = self
+            .keymap_profiles
+            .active()
+            .iter()
+            .filter_map(|binding| {
+                crate::keymap::parse_chord(&binding.chord).map(|chord| crate::keymap::Binding {
+                    action: binding.action.clone(),
+                    chord,
+                })
+            })
+            .collect();
+        save_keymap_profiles(&self.keymap_profiles);
+        true
+    }
+
+    /// Save the current keymap as a named profile and make it active (RS-774).
+    pub fn keymap_save_profile(&mut self) -> bool {
+        let bindings: Vec<crate::keymapprofile::Binding> =
+            self.keymap.bindings.iter().map(profile_binding).collect();
+        let name = self.keymap_profile_name.trim().to_string();
+        if !self.keymap_profiles.save(&name, bindings) {
+            return false;
+        }
+        self.keymap.name = name;
+        self.keymap_profile_name.clear();
+        save_keymap_profiles(&self.keymap_profiles);
+        true
     }
 
     /// Chords bound to more than one action in the active keymap.
@@ -14517,10 +15124,90 @@ impl Studio {
     /// model; the class comes from the file's package declaration (or its
     /// source folders). Execution goes through the existing hidden Gradle task
     /// runner, so nothing is installed or launched on a device.
+    /// Pull a database with its WAL from the selected device and reopen it.
+    ///
+    /// Copies the database and its `-wal`/`-shm` companions to a local
+    /// snapshot, applies the committed WAL frames (rows that never reached the
+    /// main file), then parses the image. Returns a one-line table summary.
+    pub fn open_database_snapshot(&mut self, remote_path: &str) -> Result<String, String> {
+        let serial = self
+            .selected_device
+            .clone()
+            .ok_or_else(|| "Select a device first.".to_string())?;
+        let plan = crate::dbsnapshot::plan(remote_path);
+        if plan.database.is_empty() {
+            return Err("Choose a database file, not a directory.".to_string());
+        }
+        let directory = crate::dbsnapshot::snapshot_dir(
+            &std::env::temp_dir().join("rstudio-db"),
+            &plan.database,
+            0,
+        );
+        fs::create_dir_all(&directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        for file in &plan.files {
+            let local = directory.join(file);
+            self.run_adb_command(&format!(
+                "adb -s {serial} pull {}/{} {}",
+                plan.remote_dir,
+                file,
+                local.display()
+            ))?;
+        }
+        let database = fs::read(directory.join(&plan.database))
+            .map_err(|error| format!("{}: {error}", plan.database))?;
+        let wal_path = directory.join(format!("{}-wal", plan.database));
+        let image = if wal_path.exists() {
+            let wal = fs::read(&wal_path)
+                .map_err(|error| format!("{}: {error}", wal_path.display()))?;
+            crate::dbsnapshot::apply_wal(&database, &wal)?
+        } else {
+            database
+        };
+        let parsed = crate::sqlitefile::parse(&image)?;
+        Ok(format!(
+            "{}: {} table(s) reopened",
+            plan.database,
+            parsed.tables.len()
+        ))
+    }
+
     pub fn run_test_file(&mut self, path: &str) -> Result<(), String> {
         let (task, args) = self.test_file_invocation(path)?;
         let extra: Vec<&str> = args.iter().map(String::as_str).collect();
         self.run_gradle_task_args(&task, &extra)
+    }
+
+    /// Export the loaded test results using `key=value` options.
+    ///
+    /// Options are `format=junit|markdown`, `passed=true|false` and
+    /// `path=<file>` (see [`crate::testexport::parse_options`]). The report is
+    /// written to that path so it can be reopened outside the session, and the
+    /// written path is returned. An empty path or a write error is reported
+    /// without losing what the Test Runner shows.
+    pub fn export_test_results(&self, text: &str) -> Result<String, String> {
+        let options = crate::testexport::parse_options(text);
+        let cases: Vec<(String, String, String, u64)> = self
+            .test_suites
+            .iter()
+            .flat_map(|suite| suite.cases.iter())
+            .map(|case| {
+                let outcome = match case.status {
+                    crate::testreport::TestStatus::Passed => "passed",
+                    crate::testreport::TestStatus::Failed => "failed",
+                    crate::testreport::TestStatus::Skipped => "skipped",
+                };
+                (
+                    case.class.clone(),
+                    case.name.clone(),
+                    outcome.to_string(),
+                    case.duration_ms,
+                )
+            })
+            .collect();
+        crate::testexport::export_to(&options, "Rust Studio test run", &cases, |path, report| {
+            fs::write(path, report).map_err(|error| format!("{path}: {error}"))
+        })
     }
 
     /// Task and `--tests` arguments for one test source file.
@@ -14554,6 +15241,22 @@ impl Studio {
             method: None,
         });
         Ok((task, args))
+    }
+
+    /// Generate an editable Espresso test class from a recording.
+    ///
+    /// `recording` uses the recorder's line format (`click "Login"`, ...);
+    /// `package`, `class` and `method` name the generated file. Returns the
+    /// validation error for an unusable recording.
+    pub fn espresso_test_from_recording(
+        &self,
+        recording: &str,
+        package: &str,
+        class: &str,
+        method: &str,
+    ) -> Result<String, String> {
+        let actions = crate::testrecord::parse_recording(recording);
+        crate::testrecord::espresso_class(&actions, package, class, method)
     }
 
     /// Gradle module path for a project file (`app/src/...` -> `:app`).
@@ -14702,6 +15405,64 @@ impl Studio {
     // ------------------------------------------------------------------ git
 
     /// Refresh the changed-file list in the background.
+    /// Open the commit review for the current changed files (RS-301).
+    ///
+    /// The list starts unselected. [`crate::gitparse::GitFile`] does not keep
+    /// the index side, so `staged` starts false; the `--only` commit keeps any
+    /// already-staged path out of this commit anyway.
+    pub fn open_commit(&mut self) {
+        self.commit_changes = self
+            .git_files
+            .iter()
+            .map(|file| crate::commitflow::Change {
+                path: file.path.clone(),
+                staged: false,
+                selected: false,
+            })
+            .collect();
+        self.commit_message.clear();
+        self.commit_open = true;
+    }
+
+    /// Toggle one path in the commit review list.
+    pub fn commit_toggle(&mut self, path: &str) {
+        self.commit_changes = crate::commitflow::select(&self.commit_changes, path);
+    }
+
+    /// The command the Commit button would run, or why it is disabled.
+    pub fn commit_plan(&self) -> Result<String, String> {
+        crate::commitflow::plan(&self.commit_changes, &self.commit_message)
+    }
+
+    /// Run the planned commit in the project root (RS-301).
+    ///
+    /// Git is quick here, so the call waits; the child is hidden and its
+    /// stderr becomes the error banner.
+    pub fn run_commit(&mut self) -> Result<String, String> {
+        let paths = crate::commitflow::selected_paths(&self.commit_changes);
+        let args = crate::commitflow::commit_args(&self.commit_message, &paths)?;
+        let project = self.project.clone().ok_or("no project open")?;
+        let mut command = Command::new("git");
+        command.args(&args);
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .current_dir(&project)
+            .output()
+            .map_err(|error| format!("Could not run git: {error}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let message = stderr.trim();
+            return Err(if message.is_empty() {
+                format!("git commit failed: {}", output.status)
+            } else {
+                message.to_string()
+            });
+        }
+        self.commit_open = false;
+        self.refresh_git_status();
+        Ok("Committed.".to_string())
+    }
+
     pub fn refresh_git_status(&mut self) {
         if self.git_rx.is_some() {
             return;
@@ -14714,6 +15475,96 @@ impl Studio {
         self.git_rx = Some(spawn_output(project, command, |text| {
             Ok(crate::gitparse::parse_status(&text))
         }));
+    }
+
+    // -------------------------------------------------------- branch switch
+
+    /// Run one hidden git command for the branch switch: (success, output).
+    fn run_switch_step(&mut self, args: &[&str]) -> (bool, String) {
+        let Some(project) = self.project.clone() else {
+            return (false, "Open a project first.".to_string());
+        };
+        let mut command = Command::new("git");
+        command.args(args);
+        crate::processext::hide_window(&mut command);
+        match command.current_dir(&project).output() {
+            Ok(output) => {
+                let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+                text.push_str(&String::from_utf8_lossy(&output.stderr));
+                (output.status.success(), text)
+            }
+            Err(e) => (false, format!("could not run git: {e}")),
+        }
+    }
+
+    /// Switch to `branch_switch_target`, stashing unrelated edits around it
+    /// and reporting git's refusal with the blocking files (RS-312).
+    pub fn run_branch_switch(&mut self) -> Result<(), String> {
+        let target = self.branch_switch_target.trim().to_string();
+        if target.is_empty() {
+            return Err("Choose a branch to switch to.".to_string());
+        }
+        let (branches_ok, branches_text) =
+            self.run_switch_step(&["branch", "-v", "--no-color"]);
+        if !branches_ok {
+            return Err(format!(
+                "git branch failed: {}",
+                branches_text.lines().last().unwrap_or("")
+            ));
+        }
+        let branches = crate::branchswitch::parse(&branches_text);
+        let dirty: Vec<String> = self.git_files.iter().map(|file| file.path.clone()).collect();
+        let from = crate::branchswitch::current(&branches)
+            .map(|branch| branch.name.clone())
+            .unwrap_or_else(|| "HEAD".to_string());
+        let (diff_ok, diff_text) =
+            self.run_switch_step(&["diff", "--name-only", &from, &target]);
+        let branch_files: Vec<String> = if diff_ok {
+            diff_text
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let plan =
+            crate::branchswitch::switch_plan(&branches, &target, &dirty, &branch_files)?;
+        let stashed = plan
+            .first()
+            .map(|step| step == "git stash push")
+            .unwrap_or(false);
+        if stashed {
+            let (ok, text) = self.run_switch_step(&["stash", "push"]);
+            if !ok {
+                return Err(format!(
+                    "git stash push failed: {}",
+                    text.lines().last().unwrap_or("")
+                ));
+            }
+        }
+        let (switch_ok, switch_text) = self.run_switch_step(&["switch", target.as_str()]);
+        let outcome = crate::branchswitch::parse_switch(&switch_text, switch_ok);
+        let switched = matches!(&outcome, crate::branchswitch::SwitchOutcome::Switched(_));
+        self.branch_switch_note = Some(outcome.summary());
+        if stashed {
+            // Put the stashed edits back whether or not the switch worked.
+            let (pop_ok, pop_text) = self.run_switch_step(&["stash", "pop"]);
+            if !pop_ok {
+                self.branch_switch_note = Some(format!(
+                    "stash pop failed ({}): your edits stay in the stash",
+                    pop_text.lines().last().unwrap_or("")
+                ));
+            }
+        }
+        self.refresh_branches();
+        self.refresh_git_status();
+        if switched {
+            Ok(())
+        } else {
+            Err(outcome.summary())
+        }
     }
 
     /// Load the branch list in the background.
@@ -14729,6 +15580,70 @@ impl Studio {
         self.branch_rx = Some(spawn_output(project, command, |text| {
             Ok(crate::branchlist::parse(&text))
         }));
+    }
+
+    // ------------------------------------------------------------ new branch
+
+    /// Run one hidden git command in the open project and return its output.
+    fn run_branch_git(&mut self, args: &[&str]) -> Result<String, String> {
+        let Some(project) = self.project.clone() else {
+            return Err("Open a project first.".to_string());
+        };
+        let mut command = Command::new("git");
+        command.args(args);
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .current_dir(&project)
+            .output()
+            .map_err(|e| format!("could not run git: {e}"))?;
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        if output.status.success() {
+            Ok(text)
+        } else {
+            Err(format!(
+                "git {} failed: {}",
+                args.first().unwrap_or(&""),
+                text.lines().last().unwrap_or("unknown error")
+            ))
+        }
+    }
+
+    /// Open the New Branch dialog at the current HEAD (RS-311).
+    pub fn open_new_branch(&mut self) {
+        if self.project.is_none() {
+            return;
+        }
+        let branches = match self.run_branch_git(&["branch", "-v", "--no-color"]) {
+            Ok(text) => crate::newbranch::parse(&text),
+            Err(message) => {
+                self.banner = Some(Banner::Error(message));
+                return;
+            }
+        };
+        let base = self
+            .run_branch_git(&["rev-parse", "--short", "HEAD"])
+            .map(|text| text.trim().to_string())
+            .unwrap_or_default();
+        self.new_branch_dialog = Some(crate::newbranch::Dialog::new(branches, &base));
+    }
+
+    /// Create the branch the dialog describes, hidden.
+    pub fn create_new_branch(&mut self) -> Result<(), String> {
+        let Some(dialog) = self.new_branch_dialog.clone() else {
+            return Ok(());
+        };
+        let Some(command) = dialog.command() else {
+            return Err(dialog
+                .problem()
+                .unwrap_or_else(|| "Cannot create the branch.".to_string()));
+        };
+        // The command is "git branch <name> <commit>"; run the args after git.
+        let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+        self.run_branch_git(&args)?;
+        self.refresh_branches();
+        self.new_branch_dialog = None;
+        Ok(())
     }
 
     /// Load the recent commit log in the background.
@@ -14799,6 +15714,26 @@ impl Studio {
         }
     }
 
+    /// Import one exported JUnit report without running anything.
+    ///
+    /// Replaces the Test Runner data with the saved report, so a run can be
+    /// inspected after its build directory is gone. Returns the report summary;
+    /// a file with no test cases keeps the current results and records why.
+    pub fn import_test_results(&mut self, path: &Path) -> Result<String, String> {
+        let xml = fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let Some(imported) =
+            crate::testimport::parse_junit(&path.display().to_string(), &xml)
+        else {
+            let message = format!("{} holds no test cases.", path.display());
+            self.test_results_error = Some(message.clone());
+            return Err(message);
+        };
+        self.test_suites = crate::testreport::parse_junit(&xml);
+        self.test_results_error = None;
+        Ok(crate::testimport::summary(&imported))
+    }
+
     /// Load JUnit XML reports from a Gradle test-results tree. Reports older
     /// than the build start are ignored, so a stale file can never turn a
     /// failed build green. A `build_started` of 0 auto-detects the newest
@@ -14854,6 +15789,27 @@ impl Studio {
         Ok(())
     }
 
+    /// Parameterized cases from the loaded report, one row per display name.
+    ///
+    /// A repeated case keeps its worst outcome, so a retry cannot hide an
+    /// earlier failure or double-count the method summary.
+    pub fn parameterized_results(&self) -> Vec<crate::paramtests::MethodResult> {
+        let results: Vec<_> = self
+            .test_suites
+            .iter()
+            .flat_map(|suite| suite.cases.iter())
+            .map(|case| {
+                let outcome = match case.status {
+                    crate::testreport::TestStatus::Passed => "passed",
+                    crate::testreport::TestStatus::Failed => "failed",
+                    crate::testreport::TestStatus::Skipped => "skipped",
+                };
+                crate::paramtests::from_display(&case.name, outcome)
+            })
+            .collect();
+        crate::paramtests::dedupe(&results)
+    }
+
     /// Where Gradle writes this module's unit-test XML reports.
     pub fn test_results_directory(&self) -> PathBuf {
         let module = self
@@ -14885,6 +15841,23 @@ impl Studio {
             .join("test-results")
     }
 
+    /// Managed-device matrix from a device listing and streamed results.
+    ///
+    /// `devices` is the Gradle managed-device listing, `tests` the test
+    /// identities and `results` lines of `device test outcome` as the run
+    /// reports them. Duplicate or late results keep the first outcome, so a
+    /// retry cannot turn a fresh failure green.
+    pub fn managed_test_matrix(
+        &self,
+        devices: &str,
+        tests: &[String],
+        results: &str,
+    ) -> Vec<crate::testmatrix::MatrixCell> {
+        let profiles = crate::testmatrix::parse_devices(devices);
+        let matrix = crate::testmatrix::cells(&profiles, tests);
+        crate::testmatrix::apply_results(&matrix, results)
+    }
+
     /// Toggle the editor theme (RS-017) and return the new light value.
     pub fn toggle_editor_theme(&mut self) -> bool {
         self.editor_light_theme = !self.editor_light_theme;
@@ -14896,12 +15869,34 @@ impl Studio {
         self.editor_light_theme
     }
 
+    /// One-line correlation of a captured network log block.
+    ///
+    /// Returns `METHOD /path [status] -> initiating frame`, or `None` when the
+    /// block has no request line. The Network Inspector list can show this
+    /// without duplicating the stack parsing.
+    pub fn network_event_summary(&self, text: &str) -> Option<String> {
+        crate::networkstack::exchange(text).map(|exchange| exchange.summary())
+    }
+
     pub fn gradle_tasks_loading(&self) -> bool {
         self.gradle_tasks_rx.is_some()
     }
 
     pub fn dependencies_loading(&self) -> bool {
         self.dependencies_rx.is_some()
+    }
+
+    /// State transitions between two Background Task Inspector dumps.
+    ///
+    /// Returns one `id from -> to` line per changed job, in lifecycle order;
+    /// jobs pruned from the new dump are not reported.
+    pub fn work_manager_changes(&self, previous: &str, current: &str) -> Vec<String> {
+        let previous = crate::workmanager::parse(previous);
+        let current = crate::workmanager::parse(current);
+        crate::workmanager::changes(&previous, &current)
+            .into_iter()
+            .map(|change| change.summary())
+            .collect()
     }
 
     pub fn reload_gradle_tasks(&mut self) {
@@ -15680,6 +16675,19 @@ impl Studio {
         pids
     }
 
+    /// Whether one view of a 3D layout snapshot is fully hidden.
+    ///
+    /// Returns `None` when the view is not in the snapshot, otherwise a line
+    /// naming the topmost layer covering it or saying it is visible.
+    pub fn layout_snapshot_occluder(&self, text: &str, name: &str) -> Option<String> {
+        let layers = crate::layersnapshot::parse(text);
+        let layer = layers.iter().find(|layer| layer.name == name)?;
+        Some(match crate::layersnapshot::occluder(&layers, layer) {
+            Some(cover) => format!("{name} is hidden behind {}", cover.name),
+            None => format!("{name} is visible"),
+        })
+    }
+
     /// Memory of this process and the helpers it owns.
     pub fn resource_usage(&self) -> ResourceUsage {
         let (ide_private_bytes, ide_working_set_bytes) =
@@ -15696,6 +16704,14 @@ impl Studio {
             helper_processes: pids.len(),
             helper_working_set_bytes,
         }
+    }
+
+    /// Normalised overlay settings line.
+    ///
+    /// Parses the inspector's `key = value` text, clamps opacity and scale
+    /// and returns text that parses back to the same safe values.
+    pub fn overlay_normalize(&self, text: &str) -> String {
+        crate::overlay::parse(text).normalized().to_text()
     }
 
     /// Background work currently running, for the Monitor.
@@ -15720,6 +16736,21 @@ impl Studio {
             workers += 1;
         }
         workers
+    }
+
+    /// Export the selected result table to a file, format from its extension.
+    ///
+    /// Returns the written path, format and size. An unknown extension or a
+    /// write error is reported; nothing is silently written as another format.
+    pub fn export_query_result(&self, table_text: &str, path: &str) -> Result<String, String> {
+        let set = crate::queryexport::parse_table(table_text);
+        let format = crate::queryexport::save(&set, path, |text| {
+            fs::write(path, text).map_err(|error| format!("{path}: {error}"))
+        })?;
+        Ok(format!(
+            "{path} ({format}, {})",
+            crate::queryexport::summary(&set)
+        ))
     }
 
     /// Install the built APK on the selected devices and record each outcome.
@@ -16220,6 +17251,44 @@ impl Studio {
         self.line_filter_open = false;
     }
 
+    /// Shortcut lines for the DAO queries in `text`, writes marked.
+    pub fn room_dao_shortcuts(&self, text: &str) -> Vec<String> {
+        crate::roomdao::parse_dao(text)
+            .iter()
+            .map(|query| {
+                let mut line = crate::roomdao::shortcut(query);
+                if crate::roomdao::mutates(query) {
+                    line.push_str(" [write]");
+                }
+                line
+            })
+            .collect()
+    }
+
+    /// Bound SQL for one DAO method.
+    ///
+    /// `values` is one `name=value` per line. An unknown method or a missing
+    /// placeholder value is an error, so the inspector never sends SQL with
+    /// unbound `:name` text to the database.
+    pub fn room_dao_prepare(
+        &self,
+        text: &str,
+        method: &str,
+        values: &str,
+    ) -> Result<String, String> {
+        let queries = crate::roomdao::parse_dao(text);
+        let query = queries
+            .iter()
+            .find(|query| query.method == method)
+            .ok_or_else(|| format!("unknown DAO method '{method}'"))?;
+        let values: Vec<(String, String)> = values
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
+            .collect();
+        crate::roomdao::prepare(query, &values)
+    }
+
     /// Export the active Markdown file to HTML beside it and open the result.
     pub fn export_markdown_html(&mut self) -> Result<PathBuf, String> {
         let Some(doc) = self.doc() else {
@@ -16250,6 +17319,22 @@ impl Studio {
     }
 
     // ------------------------------------------------------- layout editor
+
+    /// Append polled committed rows to a table view and describe it.
+    ///
+    /// `committed` is `id|row` lines from the database poll; `max_rows` caps
+    /// the kept rows (0 = no cap). Returns the new view and its header line.
+    pub fn live_table_update(
+        &self,
+        view: &crate::livetable::TableView,
+        committed: &str,
+        max_rows: usize,
+    ) -> (crate::livetable::TableView, String) {
+        let entries = crate::livetable::parse_committed(committed);
+        let next = crate::livetable::poll_bounded(view, &entries, max_rows);
+        let header = crate::livetable::summary(&next);
+        (next, header)
+    }
 
     /// Select one element from the layout tree/preview and load its attributes.
     ///
@@ -16383,6 +17468,24 @@ impl Studio {
         reverted
     }
 
+    /// Request and response headers of one captured HTTP event, redacted.
+    ///
+    /// Parses the two blocks and masks Authorization/Cookie-style values, so
+    /// the panel can show headers without leaking a token.
+    pub fn http_event_headers(
+        &self,
+        text: &str,
+    ) -> (
+        Vec<crate::httpheaders::Header>,
+        Vec<crate::httpheaders::Header>,
+    ) {
+        let event = crate::httpheaders::parse_event(text);
+        (
+            crate::httpheaders::redact(&event.request),
+            crate::httpheaders::redact(&event.response),
+        )
+    }
+
     /// Assign a generated, collision-free id to the selected layout element.
     ///
     /// The id is seeded from the element's tag name and written through the
@@ -16403,6 +17506,32 @@ impl Studio {
         self.refresh_layout_elements();
         self.sync_layout_attributes();
         Ok(assigned.id)
+    }
+
+    /// Describe one selected live view inside its parent frame.
+    ///
+    /// Parses the reported rectangle and the parent bounds, then returns size,
+    /// dp, visible share and insets. Unparsable text is an error, so the panel
+    /// can show the raw report instead of a wrong size.
+    pub fn layout_view_bounds(
+        &self,
+        bounds_text: &str,
+        parent_text: &str,
+        density: f32,
+    ) -> Result<String, String> {
+        let bounds = crate::viewbounds::parse(bounds_text)
+            .ok_or_else(|| format!("invalid bounds: {bounds_text}"))?;
+        let parent = crate::viewbounds::parse(parent_text)
+            .ok_or_else(|| format!("invalid parent bounds: {parent_text}"))?;
+        let (x, y, width, height) = crate::viewbounds::dp(&bounds, density);
+        Ok(format!(
+            "{} | {:.1}x{:.1} dp at ({x:.1},{y:.1}) | {:.0}% visible | insets {:?}",
+            crate::viewbounds::describe(&bounds),
+            width,
+            height,
+            crate::viewbounds::visible_fraction(&bounds, &parent) * 100.0,
+            crate::viewbounds::insets(&bounds, &parent)
+        ))
     }
 
     /// Set one margin side on the selected layout element.
@@ -16441,6 +17570,30 @@ impl Studio {
         Ok(())
     }
 
+    /// Filtered properties of the view at a device point.
+    ///
+    /// Parses the dumped hierarchy, selects the deepest view at `(x, y)` and
+    /// returns `name = value` rows matching `query`. Empty when the point hits
+    /// nothing or the dump is unreadable.
+    pub fn layout_node_attributes(
+        &self,
+        xml: &str,
+        x: i32,
+        y: i32,
+        query: &str,
+    ) -> Vec<String> {
+        let Ok(root) = crate::uihierarchy::parse(xml) else {
+            return Vec::new();
+        };
+        let Some((_, node)) = crate::uihierarchy::locate(&root, x, y) else {
+            return Vec::new();
+        };
+        crate::uihierarchy::search_attributes(node, query)
+            .into_iter()
+            .map(|(name, value)| format!("{name} = {value}"))
+            .collect()
+    }
+
     /// Re-map the layout selection onto the current XML document.
     pub fn refresh_layout_elements(&mut self) {
         let Some(text) = self.doc().map(|doc| doc.text.clone()) else {
@@ -16463,6 +17616,19 @@ impl Studio {
         } else {
             self.layout_editor.after_edit(elements);
         }
+    }
+
+    /// Stored form of a layout capture, ready to write and reopen offline.
+    ///
+    /// `xml` is the dumped hierarchy, `device` the selected serial and
+    /// `taken_at` the capture time. The result parses back through
+    /// `layoutsnapshot::parse`.
+    pub fn layout_snapshot_store(&self, xml: &str, device: &str, taken_at: u64) -> String {
+        crate::layoutsnapshot::stored(&crate::layoutsnapshot::Snapshot {
+            taken_at,
+            device: device.to_string(),
+            xml: xml.to_string(),
+        })
     }
 
     /// Move the selected layout element by `(dx, dy)` dp and persist it.
@@ -16494,6 +17660,26 @@ impl Studio {
 
     // ------------------------------------------------------------ debugger
 
+    /// Rows for the Background Task Inspector details panel.
+    ///
+    /// Parses the dump, selects the worker by id or short class name and
+    /// returns `name = value` rows. `None` when the worker is not listed.
+    pub fn worker_detail(
+        &self,
+        dump: &str,
+        id: &str,
+        available: &[&str],
+    ) -> Option<Vec<String>> {
+        let states = crate::workerstate::parse(dump);
+        let state = crate::workerstate::find(&states, id)?;
+        Some(
+            crate::workerstate::detail_rows(state, available)
+                .into_iter()
+                .map(|(name, value)| format!("{name} = {value}"))
+                .collect(),
+        )
+    }
+
     /// Toggle a breakpoint on the active file's line (gutter click).
     pub fn toggle_breakpoint_at_line(&mut self, line: usize) {
         let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
@@ -16512,6 +17698,24 @@ impl Studio {
             .collect()
     }
 
+    /// Render one HTTP response body for the viewer, with its MIME type.
+    ///
+    /// `headers` is the raw response header block; the body is shown as text
+    /// (pretty JSON when asked) or as capped hex, never as binary text.
+    pub fn http_body_view(
+        &self,
+        headers: &str,
+        body: &str,
+        pretty: bool,
+        limit: usize,
+    ) -> crate::httpbody::BodyView {
+        let payload = crate::httpbody::Payload {
+            mime: crate::httpbody::mime_of(headers),
+            body: body.to_string(),
+        };
+        crate::httpbody::view(&payload, pretty, limit)
+    }
+
     /// Evaluate an expression locally against the selected suspended frame.
     ///
     /// The frame's locals are static text, so literals, arithmetic, string
@@ -16527,6 +17731,28 @@ impl Studio {
         let text = crate::evaluateexpr::evaluate_in_frame(expression, &variables)?;
         self.debug.evaluation = Some(format!("{text} (local)"));
         Ok(text)
+    }
+
+    /// Crash issues of the release the current source corresponds to.
+    ///
+    /// Builds the filter from the variant's version name/code, keeps the
+    /// matching issues (most crashes first) and renders each as
+    /// `id count file:line` when a source frame is known.
+    pub fn crash_release_issues(
+        &self,
+        dump: &str,
+        version_name: &str,
+        version_code: Option<u32>,
+    ) -> Vec<String> {
+        let release = crate::crashfilter::release_of(version_name, version_code);
+        let issues = crate::crashfilter::parse(dump);
+        crate::crashfilter::filter(&issues, &release)
+            .into_iter()
+            .map(|issue| match crate::crashfilter::map_to_source(issue) {
+                Some((file, line)) => format!("{} {} {file}:{line}", issue.id, issue.count),
+                None => format!("{} {}", issue.id, issue.count),
+            })
+            .collect()
     }
 
 }
@@ -17028,6 +18254,24 @@ mod tests {
     }
 
     #[test]
+    fn network_log_block_is_correlated() {
+        let root = scratch("network-correlation");
+        let studio = studio_for(&root);
+        let block = concat!(
+            "GET /api/notes HTTP/1.1\n",
+            "HTTP/1.1 200 OK\n",
+            "\tat okhttp3.RealCall.execute(RealCall.kt:12)\n",
+            "\tat com.example.NetClient.fetch(NetClient.kt:42)\n",
+        );
+        assert_eq!(
+            studio.network_event_summary(block).as_deref(),
+            Some("GET /api/notes 200 -> com.example.NetClient.fetch")
+        );
+        assert_eq!(studio.network_event_summary("no request"), None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn tree_skips_generated_directories() {
         let root = scratch("tree");
         fs::create_dir_all(root.join("app/src/main")).unwrap();
@@ -17042,6 +18286,26 @@ mod tests {
         assert!(!names.contains(&"build".to_string()));
         assert!(!names.contains(&".gradle".to_string()));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn layout_inspector_finds_the_tapped_view() {
+        let root = scratch("layout-inspector");
+        let studio = studio_for(&root);
+        let xml = r#"<hierarchy><node class="android.widget.FrameLayout" bounds="[0,0][1080,1920]"><node class="android.widget.TextView" text="Title" bounds="[0,0][500,100]"/><node class="android.widget.Button" resource-id="com.example:id/pay" bounds="[0,1600][1000,1700]"><node class="android.widget.TextView" text="Pay now" bounds="[100,1630][500,1690]"/></node></node></hierarchy>"#;
+
+        assert_eq!(
+            studio.layout_inspector_locate(xml, 200, 1650).as_deref(),
+            Some("Pay now [1/0]")
+        );
+        assert_eq!(
+            studio.layout_inspector_locate(xml, 50, 50).as_deref(),
+            Some("Title [0]")
+        );
+        // Outside the hierarchy, and unreadable dumps, select nothing.
+        assert_eq!(studio.layout_inspector_locate(xml, 5000, 5000), None);
+        assert_eq!(studio.layout_inspector_locate("not xml", 0, 0), None);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -17063,6 +18327,25 @@ mod tests {
             "intermediate package rows should be gone: {labels:?}"
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn work_manager_changes_follow_the_live_dump() {
+        let root = scratch("work-manager-changes");
+        let studio = studio_for(&root);
+        let previous = "ENQUEUED 1 com.app.Sync\nRUNNING 2 com.app.Upload";
+        let current =
+            "RUNNING 1 com.app.Sync\nSUCCEEDED 2 com.app.Upload\nENQUEUED 3 com.app.Clean";
+        assert_eq!(
+            studio.work_manager_changes(previous, current),
+            vec![
+                "3 NEW -> ENQUEUED".to_string(),
+                "1 ENQUEUED -> RUNNING".to_string(),
+                "2 RUNNING -> SUCCEEDED".to_string(),
+            ]
+        );
+        assert!(studio.work_manager_changes(current, current).is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -17456,6 +18739,28 @@ mod tests {
     }
 
     #[test]
+    fn layout_snapshot_reports_what_hides_a_view() {
+        let root = scratch("layout-snapshot");
+        let studio = studio_for(&root);
+        let snapshot = "\
+View#hidden x=10 y=10 w=20 h=20 z=1 elevation=0dp
+View#cover x=0 y=0 w=100 h=100 z=0 elevation=4dp
+View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
+
+        assert_eq!(
+            studio.layout_snapshot_occluder(snapshot, "hidden").as_deref(),
+            Some("hidden is hidden behind cover")
+        );
+        assert_eq!(
+            studio.layout_snapshot_occluder(snapshot, "cover").as_deref(),
+            Some("cover is visible")
+        );
+        // An unknown view has no answer.
+        assert_eq!(studio.layout_snapshot_occluder(snapshot, "missing"), None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn opening_at_a_line_positions_the_caret() {
         let root = scratch("goto");
         let file = root.join("Main.java");
@@ -17488,6 +18793,35 @@ mod tests {
         );
         assert!(trail.contains(&"java".to_string()));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn quality_issues_resolve_to_project_sources() {
+        let root = scratch("quality-issues");
+        let studio = studio_for(&root);
+        let export = "CRASH-1 crash 1.4.2 Main.kt:12\n\
+                      CRASH-1 crash 1.4.2 Main.kt:12\n\
+                      ANR-2 anr 1.4.2\n\
+                      VITALS-3 vitals 2.0.0 Slow.kt:88\n\
+                      CRASH-4 crash\n";
+        let files = vec![
+            r"C:\proj\app\src\main\java\com\example\Main.kt".to_string(),
+            r"C:\proj\app\src\main\java\com\example\Slow.kt".to_string(),
+        ];
+
+        assert_eq!(
+            studio.quality_issue_sources(export, "1.4.2", &files),
+            vec![r"C:\proj\app\src\main\java\com\example\Main.kt:12".to_string()]
+        );
+        // Another release keeps its own issue.
+        assert_eq!(
+            studio.quality_issue_sources(export, "2.0.0", &files),
+            vec![r"C:\proj\app\src\main\java\com\example\Slow.kt:88".to_string()]
+        );
+        assert!(studio
+            .quality_issue_sources(export, "1.4.2", &[])
+            .is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -17533,6 +18867,34 @@ mod tests {
     }
 
     #[test]
+    fn database_cell_batch_is_atomic() {
+        let root = scratch("database-cell-batch");
+        let studio = studio_for(&root);
+        let schema = vec![(
+            "notes".to_string(),
+            vec!["title".to_string(), "body".to_string()],
+        )];
+
+        assert_eq!(
+            studio
+                .database_cell_batch("notes|1|title|old|new\nnotes|2|body|a|b", &schema)
+                .unwrap(),
+            vec![
+                "BEGIN;".to_string(),
+                "UPDATE \"notes\" SET \"title\" = 'new' WHERE rowid = 1;".to_string(),
+                "UPDATE \"notes\" SET \"body\" = 'b' WHERE rowid = 2;".to_string(),
+                "COMMIT;".to_string(),
+            ]
+        );
+        // One unknown cell refuses the whole batch.
+        assert!(studio
+            .database_cell_batch("notes|1|title|old|new\nnotes|2|gone|a|b", &schema)
+            .is_err());
+        assert!(studio.database_cell_batch("", &schema).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn jump_to_matching_bracket_moves_the_caret() {
         let root = scratch("bracket-jump");
         let file = root.join("a.kt");
@@ -17550,6 +18912,23 @@ mod tests {
         studio.doc_mut().unwrap().set_caret(close, close);
         studio.jump_to_matching_bracket();
         assert_eq!(studio.doc().unwrap().caret, open);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn overlay_settings_are_normalized() {
+        let root = scratch("overlay-settings");
+        let studio = studio_for(&root);
+
+        let text = "image = ref.png; opacity = 5; offset = 4,8; scale = -1";
+        let normalized = studio.overlay_normalize(text);
+        assert!(normalized.contains("image = ref.png"));
+        assert!(normalized.contains("opacity = 1.00"));
+        assert!(normalized.contains("offset = 4.0,8.0"));
+        assert!(normalized.contains("scale = 1.00"));
+        // The output is stable: normalising it again changes nothing.
+        assert_eq!(studio.overlay_normalize(&normalized), normalized);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -17600,6 +18979,39 @@ mod tests {
     }
 
     #[test]
+    fn room_dao_shortcuts_and_prepare() {
+        let root = scratch("room-dao");
+        let studio = studio_for(&root);
+        let dao = "@Dao\ninterface UserDao {\n\
+                   @Query(\"SELECT * FROM users\")\nfun allUsers(): List<User>\n\
+                   @Query(\"INSERT INTO users (name) VALUES (:name)\")\nfun insert(user: User)\n\
+                   }";
+
+        assert_eq!(
+            studio.room_dao_shortcuts(dao),
+            vec![
+                "allUsers: SELECT * FROM users (users)".to_string(),
+                "insert: INSERT INTO users (name) VALUES (:name) (users) [write]".to_string(),
+            ]
+        );
+        assert_eq!(
+            studio.room_dao_prepare(dao, "allUsers", "").unwrap(),
+            "SELECT * FROM users"
+        );
+        assert_eq!(
+            studio
+                .room_dao_prepare(dao, "insert", "name=Ada")
+                .unwrap(),
+            "INSERT INTO users (name) VALUES ('Ada')"
+        );
+        // A missing value and an unknown method are refused.
+        assert!(studio.room_dao_prepare(dao, "insert", "").is_err());
+        assert!(studio.room_dao_prepare(dao, "missing", "").is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn escape_finishes_a_live_template_session() {
         let root = scratch("live-template-escape");
         let file = root.join("a.kt");
@@ -17610,6 +19022,33 @@ mod tests {
         assert!(studio.live_template.is_some());
         studio.finish_live_template();
         assert!(studio.live_template.is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn query_results_export_by_extension() {
+        let root = scratch("query-export");
+        let studio = studio_for(&root);
+        let table = "id|name\n1|Alice\n2|Bob";
+        let json = root.join("rows.json");
+
+        assert_eq!(
+            studio
+                .export_query_result(table, &json.display().to_string())
+                .unwrap(),
+            format!("{} (json, 2 row(s) x 2 column(s))", json.display())
+        );
+        let text = fs::read_to_string(&json).unwrap();
+        assert!(text.starts_with('['));
+        assert!(text.contains("\"name\": \"Alice\""));
+
+        // An unsupported extension writes nothing.
+        let xml = root.join("rows.xml");
+        assert!(studio
+            .export_query_result(table, &xml.display().to_string())
+            .is_err());
+        assert!(!xml.exists());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -17639,6 +19078,30 @@ mod tests {
             *studio.highlight_tokens,
             crate::highlight::tokens_for_lines(&edited, 1, edited.split('\n').count())
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn live_table_update_appends_and_caps() {
+        let root = scratch("live-table");
+        let studio = studio_for(&root);
+        let view = crate::livetable::new(
+            "users",
+            vec!["a".to_string(), "b".to_string()],
+            2,
+        );
+
+        let (next, header) = studio.live_table_update(&view, "3|c\n3|c\nid|header\n4|d\n", 3);
+        assert_eq!(next.rows, vec!["b", "c", "d"]);
+        assert_eq!(next.last_seen, 4);
+        assert_eq!(header, "users: 3 row(s), live (last id 4)");
+
+        // A paused view keeps its rows and says so.
+        let paused = crate::livetable::toggle(&view);
+        let (frozen, header) = studio.live_table_update(&paused, "3|c\n", 0);
+        assert_eq!(frozen.rows, view.rows);
+        assert_eq!(header, "users: 2 row(s), paused");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -17702,6 +19165,23 @@ mod tests {
         assert!(out.starts_with("fun f() {\n"), "{out}");
         assert!(out.ends_with("fun g() {  }\n"), "{out}");
         assert!(out.contains("    val x = 1\n"), "{out}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn http_event_headers_are_split_and_redacted() {
+        let root = scratch("http-headers");
+        let studio = studio_for(&root);
+        let capture = "GET /api HTTP/1.1\r\nAuthorization: Bearer secret\r\nAccept: */*\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: session=1";
+
+        let (request, response) = studio.http_event_headers(capture);
+        assert_eq!(request.len(), 2);
+        assert_eq!(request[0].value, "***");
+        assert_eq!(request[1].value, "*/*");
+        assert_eq!(response.len(), 2);
+        assert_eq!(response[1].name, "Set-Cookie");
+        assert_eq!(response[1].value, "***");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -17868,6 +19348,29 @@ mod tests {
         studio.toggle_project_intel_group(Group::Activity);
         let after = studio.project_intel_flat().len();
         assert!(after < before);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn http_body_view_prepares_text_and_binary() {
+        let root = scratch("http-body");
+        let studio = studio_for(&root);
+
+        let text = studio.http_body_view(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json",
+            r#"{"a":1}"#,
+            true,
+            100,
+        );
+        assert_eq!(text.mime, "application/json");
+        assert!(!text.binary);
+        assert_eq!(text.text, "{\n  \"a\": 1\n}");
+
+        let binary =
+            studio.http_body_view("Content-Type: image/png", "\u{89}PNG", true, 2);
+        assert!(binary.binary);
+        assert_eq!(binary.text, "C2 89 … 3 more byte(s)");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -18065,6 +19568,34 @@ mod tests {
     }
 
     #[test]
+    fn layout_view_bounds_reports_size_dp_visibility_and_insets() {
+        let root = scratch("layout-view-bounds");
+        let studio = studio_for(&root);
+
+        assert_eq!(
+            studio
+                .layout_view_bounds("[10,20][90,180]", "[0,0][100,200]", 2.0)
+                .unwrap(),
+            "80x160 at (10,20) | 40.0x80.0 dp at (5.0,10.0) | 100% visible | insets (10, 20, 10, 20)"
+        );
+        // Half outside the parent.
+        let half = studio
+            .layout_view_bounds("[50,0][150,100]", "[0,0][100,100]", 1.0)
+            .unwrap();
+        assert!(half.contains("50% visible"), "{half}");
+
+        // Invalid text is refused instead of producing a wrong size.
+        assert!(studio
+            .layout_view_bounds("nonsense", "[0,0][1,1]", 1.0)
+            .is_err());
+        assert!(studio
+            .layout_view_bounds("[0,0][1,1]", "nonsense", 1.0)
+            .is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn todo_scan_finds_commented_markers_only() {
         let text = "\
 // TODO: wire the toolbar
@@ -18168,6 +19699,29 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn layout_node_attributes_filter_the_tapped_view() {
+        let root = scratch("layout-node-attributes");
+        let studio = studio_for(&root);
+        let xml = r#"<hierarchy><node class="android.widget.FrameLayout" bounds="[0,0][1080,1920]"><node class="android.widget.Button" text="Pay now" resource-id="com.example:id/pay" clickable="true" bounds="[0,1600][1000,1700]"/></node></hierarchy>"#;
+
+        let rows = studio.layout_node_attributes(xml, 10, 1650, "");
+        assert!(rows.iter().any(|row| row == "class = android.widget.Button"));
+        assert!(rows.iter().any(|row| row.starts_with("bounds = ")));
+        assert_eq!(
+            studio.layout_node_attributes(xml, 10, 1650, "pay"),
+            vec![
+                "resource-id = com.example:id/pay".to_string(),
+                "text = Pay now".to_string(),
+            ]
+        );
+        // Outside every view, or an unreadable dump, selects nothing.
+        assert!(studio.layout_node_attributes(xml, 5000, 5000, "").is_empty());
+        assert!(studio.layout_node_attributes("not xml", 0, 0, "").is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn timestamps_render_utc() {
         assert_eq!(format_timestamp(0), "1970-01-01 00:00:00 UTC");
         assert_eq!(
@@ -18198,6 +19752,32 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn worker_detail_explains_the_selected_worker() {
+        let root = scratch("worker-detail");
+        let studio = studio_for(&root);
+        let dump = "123 com.app.SyncWorker FAILED attempt=3 next=120000 constraints=battery,network";
+
+        let rows = studio.worker_detail(dump, "123", &["network"]).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                "worker = com.app.SyncWorker".to_string(),
+                "status = FAILED".to_string(),
+                "attempt = 3".to_string(),
+                "schedule = retry in 120s (attempt 3)".to_string(),
+                "next run = 120s".to_string(),
+                "waiting on = battery".to_string(),
+            ]
+        );
+        // The short class name selects the same worker.
+        assert_eq!(studio.worker_detail(dump, "SyncWorker", &[]).unwrap().len(), 6);
+        // An unknown worker has no details.
+        assert_eq!(studio.worker_detail(dump, "999", &[]), None);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn recent_locations_record_navigation() {
         let root = scratch("recent");
         let a = root.join("A.kt");
@@ -18223,6 +19803,37 @@ val url = \"https://example.com/XXX\"
     /// RS-053: the recent-files switcher lists newest first, filters by a
     /// partial name and opens the chosen file.
     #[test]
+    fn crash_release_issues_filter_and_map_to_source() {
+        let root = scratch("crash-release");
+        let studio = studio_for(&root);
+        let dump = "ISSUE-1 1.4.2 (42) 12 NullPointerException at Foo.kt:12\n\
+                    ISSUE-2 1.4.2 (42) 5 IllegalStateException at Bar.kt:7\n\
+                    ISSUE-3 1.4.1 (41) 3 IllegalArgumentException at Baz.kt:3\n\
+                    ISSUE-4 1.4.2 (43) 2 IOException at Qux.kt:9";
+
+        // Exact build: the two issues of (42), biggest crash count first.
+        assert_eq!(
+            studio.crash_release_issues(dump, "1.4.2", Some(42)),
+            vec![
+                "ISSUE-1 12 Foo.kt:12".to_string(),
+                "ISSUE-2 5 Bar.kt:7".to_string(),
+            ]
+        );
+        // Version only: every build of 1.4.2, including the 2-crash one.
+        assert_eq!(
+            studio.crash_release_issues(dump, "1.4.2", None).len(),
+            3
+        );
+        // Another release or an empty version matches nothing.
+        assert!(studio
+            .crash_release_issues(dump, "9.9.9", None)
+            .is_empty());
+        assert!(studio.crash_release_issues(dump, "", None).is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn recent_files_switch_to_a_recently_used_file() {
         let root = scratch("recent-files");
         let a = root.join("Alpha.kt");
@@ -18241,6 +19852,24 @@ val url = \"https://example.com/XXX\"
         studio.open_recent_file(&a);
         assert!(!studio.recent_files_open);
         assert_eq!(studio.doc().unwrap().path, a);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn layout_snapshot_round_trips_offline() {
+        let root = scratch("layout-snapshot-store");
+        let studio = studio_for(&root);
+        let xml = "<LinearLayout>\n  <TextView />\n</LinearLayout>";
+
+        let text = studio.layout_snapshot_store(xml, "emulator-5554", 1720000000);
+        assert!(text.starts_with("--- snapshot at 1720000000 on emulator-5554 ---\n"));
+
+        let reopened = crate::layoutsnapshot::parse(&text);
+        assert_eq!(reopened.len(), 1);
+        assert_eq!(reopened[0].xml, xml);
+        assert_eq!(reopened[0].device, "emulator-5554");
+        assert_eq!(reopened[0].taken_at, 1720000000);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -18630,6 +20259,24 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn custom_extension_opens_with_the_associated_language() {
+        let root = scratch("file-assoc");
+        let file = root.join("screen.myext");
+        fs::write(&file, "<root/>").unwrap();
+
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+        assert_eq!(studio.doc().unwrap().extension(), "myext");
+
+        studio.associate_file_type("myext", "xml");
+        assert_eq!(studio.doc().unwrap().extension(), "xml");
+        studio.disassociate_file_type("myext");
+        assert_eq!(studio.doc().unwrap().extension(), "myext");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn utf16_files_open_and_save_in_their_encoding() {
         let root = scratch("encoding");
         let file = root.join("notes.txt");
@@ -18859,6 +20506,42 @@ val url = \"https://example.com/XXX\"
             .map(|item| item.label.clone())
             .collect();
         assert_eq!(labels, vec!["versions.agp", "libraries.core"]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parameterized_results_keep_distinct_cases_and_worst_outcome() {
+        let root = scratch("param-results");
+        let mut studio = studio_for(&root);
+        let case = |name: &str, status: crate::testreport::TestStatus| {
+            crate::testreport::TestCase {
+                class: "com.example.ParamTest".to_string(),
+                name: name.to_string(),
+                status,
+                duration_ms: 1,
+                failure: None,
+                output: String::new(),
+            }
+        };
+        studio.test_suites = vec![crate::testreport::TestSuite {
+            name: "ParamTest".to_string(),
+            cases: vec![
+                case("testFoo[0]", crate::testreport::TestStatus::Passed),
+                case("testFoo[1]", crate::testreport::TestStatus::Failed),
+                case("testFoo[1]", crate::testreport::TestStatus::Passed),
+                case("plainTest", crate::testreport::TestStatus::Skipped),
+            ],
+            timestamp: None,
+        }];
+
+        let results = studio.parameterized_results();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].display, "testFoo[0]");
+        // The retry that passed does not hide the first failure.
+        assert_eq!(results[1].outcome, "failed");
+        assert_eq!(results[2].method, "plainTest");
+        assert_eq!(crate::paramtests::failed_methods(&results), ["testFoo"]);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -20917,6 +22600,129 @@ not a snapshot line
             .unwrap()
             .join("escaped-from-new-file-test.kt")
             .exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cpu_profile_attributes_folded_stacks_to_methods() {
+        let root = scratch("cpu-profile");
+        let mut studio = studio_for(&root);
+        studio.cpu_sample_text =
+            "com.app.Main;com.app.Work 3\ncom.app.Main;com.app.Work 1\ncom.app.Main;com.app.Idle 2\n"
+                .to_string();
+
+        studio.load_cpu_samples();
+
+        // Leaf methods by self time, hottest first.
+        assert_eq!(
+            studio.cpu_sample_rows,
+            vec![
+                ("com.app.Work".to_string(), 4),
+                ("com.app.Idle".to_string(), 2)
+            ]
+        );
+        // The flame tree counts every frame inclusively.
+        assert_eq!(
+            studio.cpu_flame,
+            vec![
+                "com.app.Main 6",
+                "  com.app.Work 4",
+                "  com.app.Idle 2"
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn method_trace_capture_lists_the_hottest_methods() {
+        let root = scratch("method-trace");
+        let file = root.join("capture.trace");
+        // Text header plus two headerless records: enter and exit of `run`.
+        let mut bytes = b"*version\n2\nclock=wall\n*methods\n0x10\tcom.example.Main\trun\t()V\n*end\n"
+            .to_vec();
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&0x10u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&0x11u32.to_le_bytes());
+        bytes.extend_from_slice(&40u32.to_le_bytes());
+        fs::write(&file, &bytes).unwrap();
+        let mut studio = studio_for(&root);
+
+        studio.load_method_trace(&file);
+
+        assert!(studio.method_trace_summary.contains("v2"), "{}", studio.method_trace_summary);
+        assert!(
+            studio.method_trace_summary.contains("2 event(s)"),
+            "{}",
+            studio.method_trace_summary
+        );
+        assert_eq!(
+            studio.method_trace_hottest,
+            vec![("com.example.Main.run".to_string(), 40)]
+        );
+
+        // A non-trace file reports why and keeps the last capture.
+        fs::write(&file, b"not a trace").unwrap();
+        studio.load_method_trace(&file);
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("Could not parse"), "{message}")
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
+        assert_eq!(
+            studio.method_trace_hottest,
+            vec![("com.example.Main.run".to_string(), 40)]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn heap_dump_capture_lists_classes_by_shallow_size() {
+        let root = scratch("heap-dump");
+        let file = root.join("dump.hprof");
+        // Header plus one heap segment holding a 5-byte byte[] array.
+        let mut bytes = b"JAVA PROFILE 1.0.3\0".to_vec();
+        bytes.extend_from_slice(&4u32.to_be_bytes());
+        bytes.extend_from_slice(&0u64.to_be_bytes());
+        let mut body = vec![0x23u8];
+        body.extend_from_slice(&1u32.to_be_bytes());
+        body.extend_from_slice(&0u32.to_be_bytes());
+        body.extend_from_slice(&5u32.to_be_bytes());
+        body.push(8);
+        body.extend_from_slice(&[0u8; 5]);
+        bytes.push(0x1C);
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(&body);
+        fs::write(&file, &bytes).unwrap();
+        let mut studio = studio_for(&root);
+
+        studio.load_heap_dump(&file);
+
+        assert!(
+            studio.heap_dump_summary.contains("1 instance(s)"),
+            "{}",
+            studio.heap_dump_summary
+        );
+        assert_eq!(studio.heap_dump_classes.len(), 1);
+        assert_eq!(studio.heap_dump_classes[0].class_name, "byte[]");
+        assert_eq!(studio.heap_dump_classes[0].shallow_bytes, 5);
+
+        // A non-HPROF file reports why and keeps the last dump.
+        fs::write(&file, b"nope").unwrap();
+        studio.load_heap_dump(&file);
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("Could not parse"), "{message}")
+            }
+            other => panic!("expected error banner, got {other:?}"),
+        }
+        assert_eq!(studio.heap_dump_classes.len(), 1);
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -24200,6 +26006,31 @@ annotation class MyPreviews {
     }
 
     #[test]
+    fn managed_test_matrix_keeps_first_results() {
+        let root = scratch("managed-matrix");
+        let studio = studio_for(&root);
+        let tests = vec!["com.example.MainTest.run".to_string()];
+        let cells = studio.managed_test_matrix(
+            "Pixel_2_API_30 x86_64 android-30\nPixel_6_API_33 arm64-v8a android-33\n",
+            &tests,
+            "Pixel_2_API_30 com.example.MainTest.run failed\n\
+             Pixel_2_API_30 com.example.MainTest.run passed\n\
+             Pixel_6_API_33 com.example.MainTest.run passed\n",
+        );
+        assert_eq!(cells.len(), 2);
+        // The retry that passed later does not overwrite the first failure.
+        assert_eq!(cells[0].outcome, "failed");
+        assert_eq!(cells[1].outcome, "passed");
+        assert_eq!(
+            crate::testmatrix::summary(&cells),
+            "2 cells: 1 passed, 1 failed, 0 pending"
+        );
+        assert!(crate::testmatrix::complete(&cells));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn template_creation_writes_the_generated_file() {
         let root = scratch("file-template");
         let mut studio = studio_for(&root);
@@ -25190,6 +27021,31 @@ R100\told/Old.kt\tnew/New.kt
     }
 
     #[test]
+    fn espresso_recording_generates_an_editable_test() {
+        let root = scratch("espresso-recording");
+        let studio = studio_for(&root);
+        let code = studio
+            .espresso_test_from_recording(
+                "click \"Login\"\ntype \"user\" into \"Name\"",
+                "com.example",
+                "LoginTest",
+                "loginWorks",
+            )
+            .unwrap();
+        assert!(code.starts_with("package com.example;"));
+        assert!(code.contains("public class LoginTest {"));
+        assert!(code.contains("onView(withText(\"Login\")).perform(click());"));
+        assert!(crate::testrecord::editable(&code));
+
+        // An empty recording is refused instead of generating an empty method.
+        assert!(studio
+            .espresso_test_from_recording("wait 500", "", "", "")
+            .is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn session_snapshot_exposes_unsaved_buffers_and_denials() {
         let root = scratch("session-bridge");
         let file = root.join("A.kt");
@@ -25235,6 +27091,26 @@ R100\told/Old.kt\tnew/New.kt
 
     #[cfg(windows)]
     #[test]
+    fn database_snapshot_requires_a_device_and_a_database() {
+        let root = scratch("db-snapshot");
+        let mut studio = studio_for(&root);
+        assert_eq!(
+            studio
+                .open_database_snapshot("/data/data/pkg/databases/notes.db")
+                .unwrap_err(),
+            "Select a device first."
+        );
+        studio.selected_device = Some("emulator-5554".to_string());
+        assert_eq!(
+            studio
+                .open_database_snapshot("/data/data/pkg/databases/")
+                .unwrap_err(),
+            "Choose a database file, not a directory."
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn resource_usage_and_active_workers_track_the_build_child() {
         let root = scratch("resource-usage");
         let mut studio = studio_for(&root);
@@ -25268,6 +27144,43 @@ R100\told/Old.kt\tnew/New.kt
     }
 
     #[test]
+    fn exported_test_results_can_be_reopened() {
+        let root = scratch("export-test-results");
+        let report = root.join("report.xml");
+        let mut studio = studio_for(&root);
+        studio.test_suites = vec![crate::testreport::TestSuite {
+            name: "MainTest".to_string(),
+            cases: vec![crate::testreport::TestCase {
+                class: "com.example.MainTest".to_string(),
+                name: "runs".to_string(),
+                status: crate::testreport::TestStatus::Passed,
+                duration_ms: 120,
+                failure: None,
+                output: String::new(),
+            }],
+            timestamp: None,
+        }];
+
+        let options = format!("format=junit; path={}", report.display());
+        assert_eq!(studio.export_test_results(&options).unwrap(), report.display().to_string());
+        let xml = fs::read_to_string(&report).unwrap();
+        assert!(xml.contains("<testsuite name=\"Rust Studio test run\" tests=\"1\""));
+        assert!(xml.contains("<testcase classname=\"com.example.MainTest\" name=\"runs\""));
+
+        // The exported file is what the import path reads back.
+        let imported = crate::testimport::parse_junit("report.xml", &xml).unwrap();
+        assert_eq!(imported.cases.len(), 1);
+        assert_eq!(imported.cases[0].outcome, "passed");
+
+        // A path that cannot be written is reported, not silently ignored.
+        assert!(studio
+            .export_test_results(&format!("path={}", root.display()))
+            .is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn session_bridge_starts_with_the_project_and_stops_on_close() {
         let root = scratch("session-auto");
         let mut studio = studio_for(&root);
@@ -25282,6 +27195,35 @@ R100\told/Old.kt\tnew/New.kt
         studio.close_project();
         assert!(!dir.join("session.json").exists());
         assert!(studio.session_bridge_command().is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn imported_test_results_reopen_without_running() {
+        let root = scratch("import-test-results");
+        let report = root.join("exported.xml");
+        fs::write(
+            &report,
+            "<testsuite name=\"com.example.MainTest\"><testcase name=\"runs\"/><testcase name=\"breaks\"><failure/></testcase></testsuite>",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+
+        assert_eq!(
+            studio.import_test_results(&report).unwrap(),
+            "2 case(s): 1 passed, 1 failed, 0 skipped"
+        );
+        assert_eq!(studio.test_suites.len(), 1);
+        assert_eq!(studio.test_suites[0].cases.len(), 2);
+        assert!(studio.test_results_error.is_none());
+
+        // An export without cases keeps what is shown and records the reason.
+        let empty = root.join("empty.xml");
+        fs::write(&empty, "<testsuite name=\"A\"/>").unwrap();
+        assert!(studio.import_test_results(&empty).is_err());
+        assert_eq!(studio.test_suites.len(), 1);
+        assert!(studio.test_results_error.is_some());
 
         let _ = fs::remove_dir_all(&root);
     }

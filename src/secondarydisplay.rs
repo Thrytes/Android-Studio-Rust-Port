@@ -137,6 +137,61 @@ pub fn summary(displays: &[Display]) -> String {
     format!("{} display(s), {} attached", displays.len(), attached)
 }
 
+/// Displays currently attached, in id order.
+pub fn attached(displays: &[Display]) -> Vec<&Display> {
+    displays.iter().filter(|display| display.attached).collect()
+}
+
+/// Check that `id` exists and is attached before launching on it.
+pub fn launch_target(displays: &[Display], id: u32) -> Result<&Display, String> {
+    displays
+        .iter()
+        .find(|display| display.id == id)
+        .filter(|display| display.attached)
+        .ok_or_else(|| format!("display {id} is not attached"))
+}
+
+/// One attach-launch-detach cycle on a secondary display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cycle {
+    /// Display list with the new display attached.
+    pub attached: Vec<Display>,
+    /// Launch command for the fixture activity on the new id.
+    pub launch: String,
+    /// Display list after detaching it again.
+    pub detached: Vec<Display>,
+}
+
+/// Build the whole cycle: attach, validate, launch, detach, validate again.
+///
+/// Both ends are validated so a malformed starting list is refused and a
+/// detach can never leave the primary display detached.
+pub fn cycle(
+    displays: &[Display],
+    serial: &str,
+    activity: &str,
+    name: &str,
+    width: u32,
+    height: u32,
+) -> Result<Cycle, String> {
+    let attached = attach(displays, name, width, height);
+    validate(&attached)?;
+    let id = attached
+        .iter()
+        .find(|display| display.name == name && display.attached)
+        .map(|display| display.id)
+        .ok_or_else(|| format!("display {name} was not attached"))?;
+    launch_target(&attached, id)?;
+    let launch = launch_command(serial, id, activity);
+    let detached = detach(&attached, id);
+    validate(&detached)?;
+    Ok(Cycle {
+        attached,
+        launch,
+        detached,
+    })
+}
+
 fn sort_by_id(displays: &mut [Display]) {
     // Text output and attach order are not guaranteed; every caller compares
     // and displays these lists, so id order is the stable contract.
@@ -246,5 +301,42 @@ mod tests {
     #[test]
     fn validate_empty_err() {
         assert!(validate(&[]).is_err());
+    }
+
+    #[test]
+    fn attached_filters_detached() {
+        let displays = vec![display(0, true), display(1, false), display(2, true)];
+        let ids: Vec<u32> = attached(&displays).iter().map(|display| display.id).collect();
+        assert_eq!(ids, vec![0, 2]);
+        assert!(attached(&[]).is_empty());
+    }
+
+    #[test]
+    fn launch_target_requires_an_attached_display() {
+        let displays = vec![display(0, true), display(2, false)];
+        assert_eq!(launch_target(&displays, 0).map(|d| d.id), Ok(0));
+        assert!(launch_target(&displays, 2).unwrap_err().contains("not attached"));
+        assert!(launch_target(&displays, 9).is_err());
+    }
+
+    #[test]
+    fn cycle_attaches_launches_and_detaches() {
+        let displays = vec![display(0, true)];
+        let cycle = cycle(&displays, "emulator-5554", "com.example/.MainActivity", "Second", 800, 480)
+            .unwrap();
+        assert_eq!(cycle.attached.len(), 2);
+        let second = cycle.attached.iter().find(|display| display.id == 1).unwrap();
+        assert!(second.attached);
+        assert_eq!((second.width, second.height), (800, 480));
+        assert!(cycle.launch.contains("--display 1"));
+        assert!(cycle.launch.contains("com.example/.MainActivity"));
+        assert!(!cycle.detached.iter().find(|display| display.id == 1).unwrap().attached);
+        assert!(cycle.detached.iter().find(|display| display.id == 0).unwrap().attached);
+    }
+
+    #[test]
+    fn cycle_refuses_a_list_without_primary() {
+        let displays = vec![display(1, true)];
+        assert!(cycle(&displays, "serial", "a/.B", "Second", 1, 1).is_err());
     }
 }

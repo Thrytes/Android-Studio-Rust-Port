@@ -1719,6 +1719,41 @@ fn compose_animation_dialog_scrubs_with_the_position_slider() {
 }
 
 #[test]
+fn compose_preview_delivers_typed_state_values() {
+    let root = project_with("compose-state-typing", &[("src/Home.kt", "")]);
+    let mut h = harness(&root);
+    h.state_mut().studio.compose_preview_open = true;
+    h.state_mut().studio.compose_targets = vec![rstudio::composepreview::PreviewTarget {
+        function: "Home".to_string(),
+        path: root.join("src/Home.kt").display().to_string(),
+        line: 1,
+        annotation: rstudio::composepreview::PreviewAnnotation {
+            name: "@Preview".to_string(),
+            params: Vec::new(),
+        },
+    }];
+    h.state_mut().studio.compose_selected = Some(0);
+    h.state_mut().studio.compose_states = vec![rstudio::composeinteract::StateSnapshot {
+        name: "query".to_string(),
+        value: String::new(),
+    }];
+    h.run();
+
+    // Typing in the state field and setting it delivers a value gesture.
+    let field = h.get_by_role(egui::accesskit::Role::TextInput);
+    field.click();
+    field.type_text("hello");
+    h.run();
+    h.get_by_label("Set value").click();
+    h.run();
+
+    assert_eq!(h.state().studio.compose_states[0].value, "hello");
+    assert_eq!(h.state().studio.compose_recompositions, 1);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn translations_dialog_lists_missing_keys_for_the_filtered_locale() {
     let root = project_with("translations-missing", &[("src/Main.kt", "")]);
     let mut h = harness(&root);

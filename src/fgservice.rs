@@ -64,6 +64,56 @@ fn extra_value(value: &str) -> String {
     }
 }
 
+/// adb command that dumps notifications without redaction.
+pub fn notification_command(serial: &str) -> String {
+    format!("adb -s {serial} shell dumpsys notification --noredact")
+}
+
+/// adb command that dumps services for `package`.
+pub fn services_command(serial: &str, package: &str) -> String {
+    format!("adb -s {serial} shell dumpsys activity services {package}")
+}
+
+/// Commands to start the fixture and collect its notification and service state.
+///
+/// The eligibility gate runs first so an API 34 service without a type fails
+/// before anything is started.
+pub fn start_plan(
+    serial: &str,
+    package: &str,
+    service: &str,
+    target_sdk: u32,
+    has_type: bool,
+) -> Result<Vec<String>, String> {
+    eligible(target_sdk, has_type)?;
+    Ok(vec![
+        start_command(serial, package, service),
+        notification_command(serial),
+        services_command(serial, package),
+    ])
+}
+
+/// Verify the posted notification text and the foreground service state.
+pub fn verify(
+    expected_title: &str,
+    expected_text: &str,
+    notification_dump: &str,
+    service_dump: &str,
+) -> Result<(), String> {
+    let Some((title, text)) = parse_notification(notification_dump) else {
+        return Err("No fixture notification in the dump.".to_string());
+    };
+    if title != expected_title || text != expected_text {
+        return Err(format!(
+            "Notification '{title}' / '{text}' != expected '{expected_title}' / '{expected_text}'."
+        ));
+    }
+    if !is_foreground(service_dump) {
+        return Err("Service is not reported as foreground.".to_string());
+    }
+    Ok(())
+}
+
 /// One-line identity of the fixture service under test.
 pub fn summary(package: &str, service: &str) -> String {
     format!("{package}/{service}")
@@ -166,5 +216,56 @@ NotificationRecord(0x0f1c pkg=com.example.fixture user=0)
     fn empty_dumps_yield_nothing() {
         assert_eq!(parse_notification(""), None);
         assert!(!is_foreground(""));
+    }
+
+    const SERVICE_DUMP: &str = "\
+  ServiceRecord{1a2b u0 com.example.fixture/.FixtureService}
+    isForeground=true foregroundId=42
+";
+
+    #[test]
+    fn start_plan_is_gated_and_ordered() {
+        let plan = start_plan("emulator-5554", "com.example.fixture", ".FixtureService", 33, false)
+            .unwrap();
+        assert_eq!(plan.len(), 3);
+        assert!(plan[0].contains("start-foreground-service"));
+        assert!(plan[1].contains("dumpsys notification"));
+        assert!(plan[2].contains("dumpsys activity services"));
+        // API 34 without a type is refused before anything starts.
+        assert!(start_plan("emulator-5554", "com.example.fixture", ".FixtureService", 34, false)
+            .is_err());
+    }
+
+    #[test]
+    fn verify_accepts_notification_and_foreground() {
+        assert_eq!(
+            verify(
+                "Fixture running",
+                "Foreground service active",
+                NOTIFICATION_DUMP,
+                SERVICE_DUMP
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn verify_names_each_failure() {
+        assert!(verify("Fixture running", "Foreground service active", "", SERVICE_DUMP)
+            .unwrap_err()
+            .contains("No fixture notification"));
+        assert!(
+            verify("Other title", "Foreground service active", NOTIFICATION_DUMP, SERVICE_DUMP)
+                .unwrap_err()
+                .contains("Other title")
+        );
+        assert!(verify(
+            "Fixture running",
+            "Foreground service active",
+            NOTIFICATION_DUMP,
+            "  ServiceRecord{} isForeground=false\n"
+        )
+        .unwrap_err()
+        .contains("not reported as foreground"));
     }
 }

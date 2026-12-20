@@ -152,6 +152,28 @@ pub fn project(camera: &Camera, point: (f32, f32, f32), fov: f32) -> Option<(f32
     Some((screen_x, screen_y))
 }
 
+/// Apply a sequence of navigation inputs in order.
+///
+/// Unknown inputs are ignored by [`apply_move`], so a raw key stream can be
+/// passed without filtering.
+pub fn apply_all(camera: &Camera, inputs: &[&str]) -> Camera {
+    inputs
+        .iter()
+        .fold(*camera, |current, input| apply_move(&current, input))
+}
+
+/// Whether `point` is in front of the camera and inside the view.
+///
+/// `margin` is in normalized coordinates: 1.0 is the field-of-view edge, a
+/// smaller value keeps only the center. A point behind the camera or an
+/// invalid field of view is never visible.
+pub fn visible(camera: &Camera, point: (f32, f32, f32), fov: f32, margin: f32) -> bool {
+    match project(camera, point, fov) {
+        Some((x, y)) => x.abs() <= margin && y.abs() <= margin,
+        None => false,
+    }
+}
+
 /// One-line pose description for a preview header or test assertion.
 pub fn summary(camera: &Camera) -> String {
     format!(
@@ -319,5 +341,31 @@ mod tests {
     fn empty_input_is_a_no_op() {
         let camera = reset();
         assert_eq!(apply_move(&camera, ""), camera);
+        assert_eq!(apply_all(&camera, &[]), camera);
+        assert_eq!(apply_all(&camera, &["", "bogus"]), camera);
+    }
+
+    #[test]
+    fn apply_all_chains_the_moves() {
+        let camera = reset();
+        let once = apply_all(&camera, &["w", "right", "w"]);
+        let twice = apply_move(&apply_move(&apply_move(&camera, "w"), "right"), "w");
+        assert_eq!(once, twice);
+        assert_eq!(once.yaw, 5.0);
+    }
+
+    #[test]
+    fn visible_checks_the_view_cone() {
+        let camera = reset();
+        // Straight ahead and inside a 90 degree view.
+        assert!(visible(&camera, (0.0, 0.0, 1.0), 90.0, 1.0));
+        // Behind the camera, or the camera's own position, is never visible.
+        assert!(!visible(&camera, (0.0, 0.0, -1.0), 90.0, 1.0));
+        assert!(!visible(&camera, (0.0, 0.0, 0.0), 90.0, 1.0));
+        // A point off to the side is outside a narrow margin.
+        assert!(!visible(&camera, (1.0, 0.0, 1.0), 90.0, 0.5));
+        assert!(visible(&camera, (1.0, 0.0, 1.0), 90.0, 1.5));
+        // Invalid fields of view project nothing.
+        assert!(!visible(&camera, (0.0, 0.0, 1.0), 0.0, 1.0));
     }
 }

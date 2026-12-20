@@ -87,6 +87,44 @@ pub fn callback(name: &str) -> String {
     }
 }
 
+/// One property change prepared for the simulator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Update {
+    pub id: u32,
+    pub name: String,
+    pub before: String,
+    pub after: String,
+    /// Car API callback that receives it, empty when unsupported.
+    pub callback: String,
+    /// Properties after the change.
+    pub props: Vec<Prop>,
+}
+
+/// Change `id` to `value` and name the callback it will fire.
+///
+/// `None` when the id is not in the list: an unsupported property is not
+/// invented with a made-up name.
+pub fn update(props: &[Prop], id: u32, value: &str) -> Option<Update> {
+    let prop = props.iter().find(|prop| prop.id == id)?;
+    Some(Update {
+        id,
+        name: prop.name.clone(),
+        before: prop.value.clone(),
+        after: value.to_string(),
+        callback: callback(&prop.name),
+        props: set(props, id, value),
+    })
+}
+
+/// Render properties back as the `0xID NAME value=` listing.
+pub fn render(props: &[Prop]) -> String {
+    props
+        .iter()
+        .map(|prop| format!("0x{:08x} {} value={}", prop.id, prop.name, prop.value))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// One-line list of the current property values.
 pub fn summary(props: &[Prop]) -> String {
     if props.is_empty() {
@@ -220,5 +258,37 @@ mod tests {
         let changed = set(&props, 0x1140_0400, "26");
         assert_eq!(changed[0].value, "26");
         assert_eq!(callback(&changed[0].name), "onPropertyEventChange");
+    }
+
+    #[test]
+    fn update_carries_before_after_and_callback() {
+        let props = parse("0x1 HVAC_TEMPERATURE value=22\n0x2 GEAR_SELECTION value=P\n");
+        let update = update(&props, 0x1, "26").unwrap();
+        assert_eq!(update.name, "HVAC_TEMPERATURE");
+        assert_eq!(update.before, "22");
+        assert_eq!(update.after, "26");
+        assert_eq!(update.callback, "onPropertyEventChange");
+        assert_eq!(update.props[0].value, "26");
+        // The source list is untouched.
+        assert_eq!(props[0].value, "22");
+    }
+
+    #[test]
+    fn update_of_an_unknown_or_unsupported_id() {
+        let props = parse("0x1 CUSTOM_PROP value=1\n");
+        assert!(update(&props, 0x99, "2").is_none());
+        // Known id, but the simulator cannot inject this property.
+        let update = update(&props, 0x1, "2").unwrap();
+        assert!(update.callback.is_empty());
+        assert_eq!(update.after, "2");
+    }
+
+    #[test]
+    fn render_round_trips_the_listing() {
+        let props = parse("0x11400400 HVAC_TEMPERATURE value=22\n0x2 GEAR_SELECTION value=P\n");
+        let text = render(&props);
+        assert_eq!(text, "0x11400400 HVAC_TEMPERATURE value=22\n0x00000002 GEAR_SELECTION value=P");
+        assert_eq!(parse(&text), props);
+        assert_eq!(render(&[]), "");
     }
 }

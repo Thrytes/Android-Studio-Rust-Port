@@ -141,6 +141,53 @@ pub fn summary(groups: &[AllocationSite]) -> String {
     )
 }
 
+/// Rows that grew, biggest byte growth first.
+///
+/// A row counts as growth when either its object count or its byte total
+/// increased; ties fall back to count and then class for a stable list.
+pub fn growing(changes: &[(String, i64, i64)]) -> Vec<&(String, i64, i64)> {
+    let mut rows: Vec<&(String, i64, i64)> = changes
+        .iter()
+        .filter(|(_, count, bytes)| *count > 0 || *bytes > 0)
+        .collect();
+    rows.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    rows
+}
+
+/// Net object and byte change over all rows, clamped like [`compare`].
+pub fn net(changes: &[(String, i64, i64)]) -> (i64, i64) {
+    let clamp = |value: i128| value.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+    let count = changes
+        .iter()
+        .fold(0i128, |sum, (_, count, _)| sum + i128::from(*count));
+    let bytes = changes
+        .iter()
+        .fold(0i128, |sum, (_, _, bytes)| sum + i128::from(*bytes));
+    (clamp(count), clamp(bytes))
+}
+
+/// One-line delta overview for the comparison header.
+pub fn delta_summary(changes: &[(String, i64, i64)]) -> String {
+    let grew = changes
+        .iter()
+        .filter(|(_, count, bytes)| *count > 0 || *bytes > 0)
+        .count();
+    let shrank = changes
+        .iter()
+        .filter(|(_, count, bytes)| *count < 0 || *bytes < 0)
+        .count();
+    let unchanged = changes.len() - grew - shrank;
+    let (count, bytes) = net(changes);
+    format!(
+        "{} class(es): {grew} grew, {shrank} shrank, {unchanged} unchanged, net {count:+} object(s) / {bytes:+} byte(s)",
+        changes.len()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +278,35 @@ mod tests {
         let groups = vec![site("a", 3, 30), site("b", 2, 20)];
         assert_eq!(summary(&groups), "2 site(s), 5 object(s), 50 byte(s)");
         assert_eq!(summary(&[]), "0 site(s), 0 object(s), 0 byte(s)");
+    }
+
+    #[test]
+    fn growing_keeps_only_increases_biggest_first() {
+        let before = vec![site("a", 10, 100), site("b", 5, 50), site("c", 1, 1)];
+        let after = vec![site("a", 12, 140), site("b", 3, 30), site("c", 4, 2)];
+        let changes = compare(&before, &after);
+
+        let rows: Vec<(&str, i64, i64)> = growing(&changes)
+            .into_iter()
+            .map(|(class, count, bytes)| (class.as_str(), *count, *bytes))
+            .collect();
+        // `a` grows most in bytes, then `c`; `b` shrank.
+        assert_eq!(rows, vec![("a", 2, 40), ("c", 3, 1)]);
+        assert!(growing(&[]).is_empty());
+    }
+
+    #[test]
+    fn net_and_delta_summary_add_up() {
+        let changes = vec![
+            ("a".to_string(), 2, 40),
+            ("b".to_string(), -2, -20),
+            ("c".to_string(), 0, 0),
+        ];
+        assert_eq!(net(&changes), (0, 20));
+        assert_eq!(
+            delta_summary(&changes),
+            "3 class(es): 1 grew, 1 shrank, 1 unchanged, net +0 object(s) / +20 byte(s)"
+        );
+        assert_eq!(net(&[]), (0, 0));
     }
 }
