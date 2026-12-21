@@ -53,6 +53,9 @@ rows are separate runs, so both sets are shown.
   blocks 428 -> 0 in allowed files; all-target warning blocks 708 -> 491;
   files with a warning 338 -> 150; `cargo clippy --locked` afterwards: 230
   warning blocks.
+- Clippy/rustfmt final cleanup (`docs/CLIPPY-TRIAGE.md`): allowed-file warnings
+  0; workspace warning blocks 47 -> 36; rustfmt debt 695 -> 473 distinct files
+  (remaining debt is pre-existing in untouched files).
 - Accessibility (`docs/ACCESSIBILITY-AUDIT.md`, 2026-12-18): all 5 findings
   fixed in `gui.rs`, covered by widget tests where the harness can assert them;
   later the A2-101 ComboBox got an accessible name (82e2811) and the A4-150 APK

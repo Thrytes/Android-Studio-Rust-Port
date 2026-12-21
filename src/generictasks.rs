@@ -24,7 +24,7 @@ pub enum TaskKind {
 }
 
 /// Maximum number of output lines kept for one task run.
-const MAX_LINES: usize = 5000;
+pub(crate) const MAX_LINES: usize = 5000;
 
 /// Classify a task name into its kind.
 ///

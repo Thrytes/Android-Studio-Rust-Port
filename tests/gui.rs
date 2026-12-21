@@ -2580,6 +2580,93 @@ fn watch_evaluates_a_supported_expression_against_the_suspended_frame() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+fn restore_deleted_file_palette_action_brings_the_file_and_tab_back() {
+    let root = project_with("restore-deleted-gui", &[("Notes.kt", "fun main() {}\n")]);
+    let path = root.join("Notes.kt");
+    let mut h = harness(&root);
+    h.run();
+    h.state_mut().studio.request_file(&path);
+    h.run();
+    h.state_mut().studio.delete_active_file().unwrap();
+    h.run();
+    assert!(!path.exists(), "the file should be deleted first");
+    assert!(
+        rstudio::commandpalette::actions()
+            .iter()
+            .any(|action| action.id == "restore-deleted-file"),
+        "Restore Deleted File must be a registered palette action"
+    );
+
+    h.state_mut().studio.command_palette_open = true;
+    h.state_mut().studio.command_palette_query = "Restore Deleted File".to_string();
+    h.run();
+    h.get_by_label("Restore Deleted File").click();
+    h.run();
+
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "fun main() {}\n",
+        "the exact bytes must come back from the backup"
+    );
+    assert!(
+        h.state().studio.tabs.iter().any(|doc| doc.path == path),
+        "the restored file should be open again"
+    );
+    assert!(!h.state().studio.command_palette_open);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn restore_recovered_files_palette_action_reopens_dirty_buffers() {
+    let root = project_with("recovery-gui", &[("Main.kt", "fun main() {}\n")]);
+    let path = root.join("Main.kt");
+    let recovery_root = root.join("recovery-root");
+
+    // A previous session left a dirty buffer snapshot on disk.
+    let mut previous = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    previous.restore_session = false;
+    previous.recovery_root = recovery_root.clone();
+    previous.load_project(&root);
+    previous.open_tab(&path);
+    previous.tabs[previous.active_tab].text = "fun main() { println(1) }\n".to_string();
+    assert_eq!(previous.snapshot_dirty_buffers(), 1);
+
+    // Restart: the new Studio finds the snapshot and the palette restores it.
+    let mut restarted = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    restarted.restore_session = false;
+    restarted.recovery_root = recovery_root;
+    restarted.load_project(&root);
+    assert_eq!(
+        restarted.recovered_buffers.len(),
+        1,
+        "the snapshot should be offered after a restart"
+    );
+    assert!(
+        rstudio::commandpalette::actions()
+            .iter()
+            .any(|action| action.id == "restore-recovered-files"),
+        "Restore Recovered Files must be a registered palette action"
+    );
+    restarted.command_palette_open = true;
+    restarted.command_palette_query = "Restore Recovered Files".to_string();
+    let mut h = harness_for(restarted);
+    h.run();
+    h.get_by_label("Restore Recovered Files").click();
+    h.run();
+
+    let studio = &h.state().studio;
+    let doc = studio
+        .tabs
+        .iter()
+        .find(|doc| doc.path == path)
+        .expect("the recovered buffer should be open");
+    assert_eq!(doc.text, "fun main() { println(1) }\n");
+    assert!(doc.dirty(), "the restored buffer keeps its unsaved edits");
+    assert!(studio.recovered_buffers.is_empty());
+    let _ = fs::remove_dir_all(&root);
+}
+
 type DialogFlag = fn(&Studio) -> bool;
 
 /// "One dialog per flag": the toolbar button opens its own window, leaves

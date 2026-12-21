@@ -17,13 +17,17 @@ it actually ran and passed.
   fixture (`.kt`/`.java`/`.xml`, excluding `build`, `.gradle` and `.idea`), and
   runs a hidden Gradle configuration check (`gradlew.bat --quiet projects`)
   when the fixture has a Gradle wrapper and an Android SDK is found.
-  Deployment is `blocked` without a connected device.
+  Deployment builds or reuses a fixture debug APK and, with exactly one
+  connected device, installs it (`adb install -r`), verifies the package,
+  launches the launcher activity and verifies it in `dumpsys activity`. It is
+  `untested` without a device and `pass` only when install and launch are both
+  verified.
 - **Real-project tiers (1 and up)** are planned: the manifest describes pinned
   public projects, but `run.ps1` does not execute them yet. Asking for any tier
   other than 0 exits with code 2. The tier plan (10, 25, 50, 100, 250+
   projects) is in `COMPATIBILITY.md`.
 
-Every child process (cargo, Gradle, test binaries) is started with
+Every child process (cargo, Gradle, adb, test binaries) is started with
 `Start-Process -WindowStyle Hidden`; the harness never opens a window.
 
 ## Running
@@ -121,19 +125,33 @@ separate generated file; the project x operation matrix is inside it):
 - `projects[]` - one entry per manifest project (`name`, `kind`, `path`) with
   `operations`: `importSync`, `unitTests`, `build`, `deployment`. Each
   operation has `outcome`, `reason` and optional `details` (inventory counts,
-  Gradle command/exit code/stdout tail, adb path and device list).
+  Gradle command/exit code/stdout tail; deployment adds adb path, device
+  serial, API level, APK/package/launcher activity and one `steps[]` entry per
+  install/verify/launch/cleanup command with its status and output tail).
 - `summary` - counts per outcome for operations and checks.
 
 ## Checked-in results (tier-0 snapshot)
 
+Current state (2026-12-21, exit code 1): harness checks passed -
+`workflow_e2e` 12 tests and `gui` 69 tests - but all 3 fixture deployments
+failed at `adb install -r` with `INSTALL_FAILED_USER_RESTRICTED: Install
+canceled by user` (MIUI blocks USB installs until "Install via USB" is enabled
+in Developer options). Import/sync passed for all 3 fixtures, unit tests are
+`n/a` and build is `untested`. The device is API 28, so newer-API checks are
+skipped, never passed, when real tiers run.
+
 From the checked-in `compatibility/results.json` (tier 0, generated
-`2026-12-17T15:47:02Z`; the suites have grown since - the GUI suite is now 67
-tests - so rerun the lab rather than reading these counts as current):
+`2026-12-21T14:04:20Z`; rerun the lab rather than reading these counts as
+current):
 
 - The fixture tier ran over `demo-app`, `modules-app` and `variants-app`.
-- Checks: `workflow_e2e` passed (12 tests) and `gui` passed (44 tests).
-- Operations: `pass` 3 (`importSync` per fixture), `blocked` 3 (deployment -
-  no connected device), `untested` 3 (build), `n/a` 3 (unit tests), no
-  `partial` and no `failed`.
+- Checks: `workflow_e2e` passed (12 tests) and `gui` passed (69 tests).
+- Operations: `pass` 3 (`importSync` per fixture), `failed` 3 (deployment),
+  `untested` 3 (build), `n/a` 3 (unit tests), no `blocked` and no `partial`.
+- Deployment: each project built or reused a debug APK, then
+  `adb install -r` was refused by the device; the adb output is kept in
+  `details.steps`. A pass requires both install and launch verification.
+  The app is uninstalled after a pass and left installed after a failure.
 - Real tiers are not implemented: `realProjects` is empty and `--tier 1` (or
-  higher) exits 2. Deployment stays blocked without a device.
+  higher) exits 2. Deployment is `untested` without a device and
+  `pass`/`failed` with one.

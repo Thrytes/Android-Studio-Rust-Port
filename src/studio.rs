@@ -62,7 +62,7 @@ fn read_dir_sorted(dir: &Path) -> Vec<(bool, String, PathBuf)> {
             !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.')
         })
         .collect();
-    entries.sort_by(|a, b| (!a.0, a.1.to_lowercase()).cmp(&(!b.0, b.1.to_lowercase())));
+    entries.sort_by_key(|a| (!a.0, a.1.to_lowercase()));
     entries
 }
 
@@ -367,10 +367,10 @@ fn kill_process_tree(pid: u32) -> bool {
         let mut command = Command::new("taskkill");
         command.args(["/PID", &pid.to_string(), "/T", "/F"]);
         crate::processext::hide_window(&mut command);
-        return command
+        command
             .output()
             .map(|output| output.status.success())
-            .unwrap_or(false);
+            .unwrap_or(false)
     }
     #[cfg(not(windows))]
     {
@@ -1857,6 +1857,17 @@ fn replace_file(temp: &Path, target: &Path) -> std::io::Result<()> {
 
 // ------------------------------------------------------------------ settings
 
+/// Base directory for crash-recovery snapshots.
+///
+/// Per-user application data on Windows; the temp directory is the fallback
+/// where `APPDATA` is unset. The open project's key is appended per project.
+fn default_recovery_root() -> PathBuf {
+    match std::env::var("APPDATA") {
+        Ok(base) => PathBuf::from(base).join("RustStudio").join("recovery"),
+        Err(_) => std::env::temp_dir().join("rstudio-recovery"),
+    }
+}
+
 fn settings_path() -> Option<PathBuf> {
     // A second window gets its own settings file (RS-010): the launcher sets
     // RUSTSTUDIO_WORKSPACE so two windows never overwrite each other's state.
@@ -2718,6 +2729,8 @@ pub struct Studio {
     pub logcat_ps_output: String,
     /// Pausing keeps incoming lines out of the view.
     pub logcat_paused: bool,
+    /// A logcat line was accepted since the last frame; the shell repaints now.
+    pub logcat_needs_redraw: bool,
     /// Room schema migration: dialog flag and the two exported schema texts
     /// (RS-544).
     pub room_schema_open: bool,
@@ -2897,6 +2910,12 @@ pub struct Studio {
     pub convention_plugins_open: bool,
     pub local_history_open: bool,
     local_history_root: Option<PathBuf>,
+    /// Root for crash-recovery snapshots; tests point it at a scratch dir.
+    pub recovery_root: PathBuf,
+    /// Unsaved buffers found on disk at project load, waiting for restore.
+    pub recovered_buffers: Vec<crate::recovery::RecoveredBuffer>,
+    /// Last automatic recovery snapshot, so the timer runs at most every 5 s.
+    recovery_saved_at: Option<std::time::Instant>,
     /// Go to Line dialog (Ctrl+G).
     pub goto_line_open: bool,
     pub goto_line_query: String,
@@ -3788,6 +3807,8 @@ pub struct Studio {
     pub new_file_query: String,
     pub new_file_focus: bool,
     pub delete_file_open: bool,
+    /// Last file removed by the delete dialog, kept so it can be restored.
+    pub deleted_file: Option<crate::fileops::DeletedFile>,
     /// New Module wizard (RS-005).
     pub new_module_open: bool,
     pub new_module_name: String,
@@ -4521,6 +4542,7 @@ impl Studio {
             logcat_error: None,
             logcat_ps_output: String::new(),
             logcat_paused: false,
+            logcat_needs_redraw: false,
             room_schema_open: false,
             room_schema_from: String::new(),
             room_schema_to: String::new(),
@@ -4635,6 +4657,9 @@ impl Studio {
             local_history: Vec::new(),
             local_history_open: false,
             local_history_root: default_history_root(),
+            recovery_root: default_recovery_root(),
+            recovered_buffers: Vec::new(),
+            recovery_saved_at: None,
             goto_line_open: false,
             goto_line_query: String::new(),
             goto_line_focus: false,
@@ -5249,6 +5274,7 @@ impl Studio {
             new_file_query: String::new(),
             new_file_focus: false,
             delete_file_open: false,
+            deleted_file: None,
             new_module_open: false,
             new_module_name: String::new(),
             new_module_namespace: String::new(),
@@ -6300,11 +6326,10 @@ impl Studio {
         let Some(name) = reference else {
             // No local resource reference: try the Java/Kotlin interop names
             // (getFoo() <-> foo) before asking the language server.
-            if ext == "java" || ext == "kt" {
-                if self.goto_interop_declaration(path, offset) {
+            if (ext == "java" || ext == "kt")
+                && self.goto_interop_declaration(path, offset) {
                     return Ok(());
                 }
-            }
             return self.lsp_goto_definition(path, offset);
         };
         if ext == "java" || ext == "kt" {
@@ -6506,10 +6531,7 @@ impl Studio {
         if self.lsp_analysis.as_ref() == Some(&analysis) {
             return None;
         }
-        let sent = match self.lsp.as_ref() {
-            Some(client) => Some(client.did_change_configuration(analysis.settings())),
-            None => None,
-        };
+        let sent = self.lsp.as_ref().map(|client| client.did_change_configuration(analysis.settings()));
         let outcome = match sent {
             Some(Ok(())) => LspRefresh::Sent(analysis.clone()),
             Some(Err(_)) => {
@@ -7904,6 +7926,18 @@ impl Studio {
             return;
         }
         self.project = Some(dir.to_path_buf());
+        // Unsaved buffers from a previous session are offered, not opened.
+        self.recovery_saved_at = None;
+        self.recovered_buffers = self
+            .recovery_dir()
+            .map(|dir| crate::recovery::load_all(&dir))
+            .unwrap_or_default();
+        if !self.recovered_buffers.is_empty() {
+            self.banner = Some(Banner::Info(format!(
+                "{} unsaved buffer(s) from the last session can be restored from the command palette.",
+                self.recovered_buffers.len()
+            )));
+        }
         self.recent_projects.retain(|p| p != dir);
         self.recent_projects.insert(0, dir.to_path_buf());
         self.recent_projects.truncate(10);
@@ -8510,6 +8544,10 @@ impl Studio {
             Ok(()) => {
                 self.invalidate_android_view();
                 self.refresh_disk_stamp(&path);
+                // The saved buffer no longer needs a crash-recovery snapshot.
+                if let Some(dir) = self.recovery_dir() {
+                    crate::recovery::discard(&dir, &path);
+                }
                 Ok(())
             }
             Err(SaveError::Conflict) => {
@@ -8521,6 +8559,102 @@ impl Studio {
             }
             Err(SaveError::Io(e)) => Err(format!("Save failed: {e}")),
         }
+    }
+
+    /// Recovery directory for the open project.
+    pub fn recovery_dir(&self) -> Option<PathBuf> {
+        self.project
+            .as_ref()
+            .map(|project| self.recovery_root.join(crate::recovery::project_key(project)))
+    }
+
+    /// Snapshot every dirty buffer so a crash loses at most the last edits.
+    ///
+    /// Returns how many snapshots were written.
+    pub fn snapshot_dirty_buffers(&mut self) -> usize {
+        let Some(dir) = self.recovery_dir() else {
+            return 0;
+        };
+        let mut saved = 0;
+        for doc in &self.tabs {
+            if doc.dirty() && crate::recovery::save(&dir, &doc.path, &doc.text).is_ok() {
+                saved += 1;
+            }
+        }
+        saved
+    }
+
+    /// Write recovery snapshots when a buffer is dirty and 5 s have passed.
+    fn snapshot_recovery_if_due(&mut self) {
+        if !self.tabs.iter().any(|doc| doc.dirty()) {
+            return;
+        }
+        let due = self
+            .recovery_saved_at
+            .map(|at| at.elapsed() >= std::time::Duration::from_secs(5))
+            .unwrap_or(true);
+        if due {
+            self.snapshot_dirty_buffers();
+            self.recovery_saved_at = Some(std::time::Instant::now());
+        }
+    }
+
+    /// Open one recovered buffer as a dirty tab and drop its snapshot.
+    pub fn restore_recovered_buffer(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.recovered_buffers.len() {
+            return Err("No recovery entry at that index.".to_string());
+        }
+        let buffer = self.recovered_buffers.remove(index);
+        match self.tabs.iter().position(|doc| doc.path == buffer.path) {
+            Some(tab) => {
+                let doc = &mut self.tabs[tab];
+                doc.text = buffer.text;
+                doc.mirror = doc.text.clone();
+                let max = doc.text.chars().count();
+                doc.caret = doc.caret.min(max);
+                doc.anchor = doc.anchor.min(max);
+                self.focus_tab(tab);
+            }
+            None => {
+                let mut doc = match Document::open(&buffer.path) {
+                    Ok(doc) => doc,
+                    Err(error) => {
+                        self.recovered_buffers.insert(index, buffer);
+                        return Err(format!(
+                            "Could not open {}: {error}",
+                            self.recovered_buffers[index].path.display()
+                        ));
+                    }
+                };
+                doc.text = buffer.text;
+                doc.mirror = doc.text.clone();
+                let max = doc.text.chars().count();
+                doc.caret = doc.caret.min(max);
+                doc.anchor = doc.anchor.min(max);
+                self.tabs.push(doc);
+                self.active_tab = self.tabs.len() - 1;
+            }
+        }
+        if let Some(dir) = self.recovery_dir() {
+            crate::recovery::discard(&dir, &buffer.path);
+        }
+        self.banner = Some(Banner::Info(format!(
+            "Restored unsaved changes for {}.",
+            buffer.path.display()
+        )));
+        Ok(())
+    }
+
+    /// Restore every recovered buffer; returns how many were opened.
+    pub fn restore_all_recovered_buffers(&mut self) -> usize {
+        let mut restored = 0;
+        while !self.recovered_buffers.is_empty() {
+            match self.restore_recovered_buffer(0) {
+                Ok(()) => restored += 1,
+                Err(_) => break,
+            }
+        }
+        restored
     }
 
     fn raise_save_conflict(&mut self, path: &Path) {
@@ -8767,6 +8901,8 @@ impl Studio {
     }
 
     pub fn poll(&mut self) {
+        // Autosave unsaved buffers so a crash can offer them back on restart.
+        self.snapshot_recovery_if_due();
         if let Some(run) = self.run.as_mut() {
             run.poll();
         }
@@ -9034,7 +9170,7 @@ impl Studio {
         // files created, removed or renamed while the project is open.
         let project_poll_due = self
             .project_poll_at
-            .map_or(true, |at| at.elapsed() >= std::time::Duration::from_secs(2));
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
         if project_poll_due {
             if let Some(project) = self.project.clone() {
                 self.project_poll_at = Some(std::time::Instant::now());
@@ -9056,7 +9192,7 @@ impl Studio {
         // files created, removed or renamed while the project is open.
         let project_poll_due = self
             .project_poll_at
-            .map_or(true, |at| at.elapsed() >= std::time::Duration::from_secs(2));
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
         if project_poll_due {
             if let Some(project) = self.project.clone() {
                 self.project_poll_at = Some(std::time::Instant::now());
@@ -9629,6 +9765,7 @@ impl Studio {
         self.logcat_log.push(line.to_string());
         // Every tab sees the same stream and keeps its own filtered slice.
         self.logcat_tabs.push_line(line, &self.logcat_processes);
+        self.logcat_needs_redraw = true;
         true
     }
 
@@ -9689,6 +9826,19 @@ impl Studio {
             self.logcat = None;
             self.logcat_error = Some(format!("logcat on {serial} ended"));
         }
+    }
+
+    /// Take the "new logcat line" flag: the shell requests one immediate repaint.
+    pub fn take_logcat_redraw(&mut self) -> bool {
+        std::mem::take(&mut self.logcat_needs_redraw)
+    }
+
+    /// Whether the shell must keep repainting so streamed work is polled.
+    ///
+    /// A logcat stream delivers lines from a reader thread; without a periodic
+    /// frame the lines wait until the next user input event.
+    pub fn needs_periodic_repaint(&self) -> bool {
+        self.is_running() || self.sync.is_running() || self.logcat.is_some()
     }
 
     /// Whether a logcat line passes the priority and text filters.
@@ -16037,7 +16187,7 @@ impl Studio {
         }
         let mut changed = 0;
         for (path, edits) in groups {
-            let text = match self.tabs.iter().find(|doc| doc.path == PathBuf::from(&path)) {
+            let text = match self.tabs.iter().find(|doc| doc.path == *&path) {
                 Some(doc) => doc.text.clone(),
                 None => fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?,
             };
@@ -18406,7 +18556,7 @@ impl Studio {
         let pseudo_locale = locale
             .as_deref()
             .filter(|locale| matches!(*locale, "en-XA" | "ar-XB"));
-        for resolved in crate::previewlocale::resolve_for_preview(&params, &source, &values) {
+        for resolved in crate::previewlocale::resolve_for_preview(params, &source, &values) {
             lines.push(match (&resolved.text, &resolved.origin) {
                 (Some(text), Some(origin)) => {
                     format!("string {} = {text} ({origin})", resolved.key)
@@ -19551,8 +19701,8 @@ impl Studio {
         let Some(doc) = self.doc_mut() else {
             return;
         };
-        let new_cursor;
-        if down {
+        
+        let new_cursor = if down {
             let Some((start, end, _)) = line_span(&doc.text, line) else {
                 return;
             };
@@ -19566,7 +19716,7 @@ impl Studio {
             let next = doc.text[end..next_end].to_string();
             doc.text
                 .replace_range(start..next_end, &format!("{next}{current}"));
-            new_cursor = (line + 1, column);
+            (line + 1, column)
         } else {
             if line <= 1 {
                 return;
@@ -19585,8 +19735,8 @@ impl Studio {
                 format!("{current}\n{}", previous.trim_end_matches('\n'))
             };
             doc.text.replace_range(prev_start..end, &combined);
-            new_cursor = (line - 1, column);
-        }
+            (line - 1, column)
+        };
         let offset = offset_of(&doc.text, new_cursor.0, new_cursor.1);
         doc.set_caret(offset, offset);
         let after = doc.caret_state();
@@ -20861,7 +21011,7 @@ impl Studio {
 
     /// Canonicalise the selection as JSON (sorted keys, stable layout).
     pub fn canonical_json_selection(&mut self) -> Result<(), String> {
-        self.transform_selection(|text| crate::jsoncanon::canonical(text))
+        self.transform_selection(crate::jsoncanon::canonical)
     }
 
     /// Build and validate a MotionScene from two constraint-set texts.
@@ -21810,12 +21960,34 @@ impl Studio {
             return Err("Save or revert the file before deleting it.".to_string());
         }
         let path = doc.path.clone();
-        crate::fileops::delete_file(&project, &path)?;
+        self.deleted_file = Some(crate::fileops::delete_file_with_backup(&project, &path)?);
         self.delete_file_open = false;
         self.tabs.retain(|doc| doc.path != path);
         if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len().saturating_sub(1);
         }
+        self.tree = scan_tree(&project);
+        Ok(())
+    }
+
+    /// Restore the last file removed by [`delete_active_file`](Self::delete_active_file).
+    ///
+    /// The backup lives in memory for the session, so a mistaken delete can be
+    /// undone from the command palette until another delete replaces it.
+    pub fn restore_deleted_file(&mut self) -> Result<(), String> {
+        let Some(deleted) = self.deleted_file.take() else {
+            return Err("No deleted file to restore.".to_string());
+        };
+        let Some(project) = self.project.clone() else {
+            self.deleted_file = Some(deleted);
+            return Err("Open a project first.".to_string());
+        };
+        if let Err(message) = crate::fileops::restore_deleted_file(&project, &deleted) {
+            // Keep the backup: the user may fix the conflict and retry.
+            self.deleted_file = Some(deleted);
+            return Err(message);
+        }
+        self.open_tab(&deleted.path);
         self.tree = scan_tree(&project);
         Ok(())
     }
@@ -23493,7 +23665,7 @@ impl Studio {
         self.mirror_processes
             .iter()
             .find(|(session, _)| session.serial == serial)
-            .map(|(session, _)| session.state.clone())
+            .map(|(session, _)| session.state)
     }
 
     /// Start the embedded mirror for the selected device.
@@ -23950,7 +24122,7 @@ impl Studio {
 
     /// Clamp and persist the editor settings (Apply/Close).
     pub fn apply_editor_settings(&mut self) {
-        self.editor_settings = self.editor_settings.clone().clamped();
+        self.editor_settings = self.editor_settings.clamped();
         save_editor_settings(&self.editor_settings);
         save_file_associations(&self.file_associations);
         save_motion(&self.motion);
@@ -24399,6 +24571,31 @@ impl Studio {
         crate::buildtype::task(&module, self.buildtype_name.trim())
     }
 
+    /// Preview the script with the new build type, or show why it cannot be added.
+    ///
+    /// Named `preview_buildtype` because `preview_build_type` is the plan-based
+    /// dialog from A4.079.
+    pub fn preview_buildtype(&mut self) {
+        self.buildtype_preview.clear();
+        match crate::buildtype::try_create(
+            &self.buildtype_script,
+            self.buildtype_name.trim(),
+            self.buildtype_base.trim(),
+        ) {
+            Ok(updated) => {
+                self.buildtype_error = None;
+                self.buildtype_preview = updated;
+            }
+            Err(error) => self.buildtype_error = Some(error.message()),
+        }
+    }
+
+    /// Run the assemble task through the existing Gradle runner.
+    pub fn run_buildtype_task(&mut self) -> Result<(), String> {
+        let task = self.build_type_task();
+        self.run_gradle_task(&task)
+    }
+
 
 
 
@@ -24708,23 +24905,20 @@ impl Studio {
         let (tx, rx) = channel();
         let task_for_thread = task.clone();
         thread::spawn(move || {
-            let mut text = String::new();
+            // Bounded like every other task log: a runaway Gradle build must
+            // not grow the UI buffer without limit. The tail is what matters.
+            let mut output = crate::generictasks::Output::default();
             if let Some(out) = stdout {
-                for line in crate::lines::lossy_lines(BufReader::new(out)) {
-                    if let Ok(line) = line {
-                        text.push_str(&line);
-                        text.push('\n');
-                    }
+                for line in crate::lines::lossy_lines(BufReader::new(out)).flatten() {
+                    crate::generictasks::stream_line(&mut output, &line);
                 }
             }
             if let Some(err) = stderr {
-                for line in crate::lines::lossy_lines(BufReader::new(err)) {
-                    if let Ok(line) = line {
-                        text.push_str(&line);
-                        text.push('\n');
-                    }
+                for line in crate::lines::lossy_lines(BufReader::new(err)).flatten() {
+                    crate::generictasks::stream_line(&mut output, &line);
                 }
             }
+            let text = output.lines.join("\n");
             let message = match child.wait() {
                 Ok(status) if status.success() => Ok(format!("{task_for_thread}: BUILD SUCCESSFUL")),
                 Ok(status) => {
@@ -27211,7 +27405,7 @@ impl Studio {
         };
         let mut command = Command::new("git");
         command.arg("blame").arg("--line-porcelain").arg(&path);
-        self.blame_rx = Some(spawn_output(project, command, |text| Ok(text)));
+        self.blame_rx = Some(spawn_output(project, command, Ok));
         self.blame_open = true;
         self.blame_lines.clear();
     }
@@ -27510,9 +27704,8 @@ impl Studio {
         )?;
         let adb = self.adb_path();
         let output = run_adb_args_output(&adb, &operation.args)?;
-        operation.confirm(&output).map_err(|message| {
+        operation.confirm(&output).inspect_err(|message| {
             self.banner = Some(Banner::Error(message.clone()));
-            message
         })?;
         self.banner = Some(Banner::Info(format!(
             "Installed {} split(s) on {serial}.",
@@ -29193,6 +29386,8 @@ mod tests {
         studio.restore_session = false;
         // Tests never write Local History into the real %APPDATA%.
         studio.local_history_root = None;
+        // ...and never leave crash-recovery snapshots there either.
+        studio.recovery_root = root.join("recovery-root");
         studio.load_project(root);
         studio
     }
@@ -36891,7 +37086,7 @@ fun main() {
     #[test]
     fn network_initiating_frame_skips_native_and_library_frames() {
         let root = scratch("network-initiating-frame");
-        let mut studio = studio_for(&root);
+        let studio = studio_for(&root);
         let block = concat!(
             "GET /api HTTP/1.1\n",
             "\tat okhttp3.RealCall.execute(RealCall.kt:12)\n",
@@ -41504,7 +41699,7 @@ R100\told/Old.kt\tnew/New.kt
             message: "server error".to_string(),
             source: Some("kotlin".to_string()),
         };
-        let merged = studio.merge_diagnostics(&file, &[server.clone()]);
+        let merged = studio.merge_diagnostics(&file, std::slice::from_ref(&server));
         assert!(merged.contains(&server), "{merged:?}");
         assert!(
             merged.iter().any(|diagnostic| diagnostic
@@ -41516,7 +41711,7 @@ R100\told/Old.kt\tnew/New.kt
 
         // An identical entry appears once.
         let duplicate = local[0].clone();
-        let merged = studio.merge_diagnostics(&file, &[duplicate.clone()]);
+        let merged = studio.merge_diagnostics(&file, std::slice::from_ref(&duplicate));
         assert_eq!(
             merged
                 .iter()
@@ -42011,6 +42206,7 @@ R100\told/Old.kt\tnew/New.kt
         });
         studio.selected_device = Some("emulator-5554".to_string());
         studio.start_logcat_with(&adb);
+        assert!(studio.needs_periodic_repaint());
         assert!(
             studio.logcat_ps_output.contains("com.example.app"),
             "{}",
@@ -42031,6 +42227,9 @@ R100\told/Old.kt\tnew/New.kt
             .logcat_log
             .iter()
             .any(|line| line.contains("hello")));
+        // The shell repaints immediately for a streamed line, once.
+        assert!(studio.take_logcat_redraw());
+        assert!(!studio.take_logcat_redraw());
 
         // Pausing keeps incoming lines out of the view.
         studio.logcat_paused = true;
@@ -42038,6 +42237,7 @@ R100\told/Old.kt\tnew/New.kt
             "06-11 12:00:00.123  1234  5678 I Tag: paused",
             studio.logcat_generation
         ));
+        assert!(!studio.take_logcat_redraw());
 
         // Clear bumps the generation; stale lines are rejected.
         studio.logcat_paused = false;
@@ -42074,6 +42274,83 @@ R100\told/Old.kt\tnew/New.kt
         assert!(text.contains("app line"), "{text}");
         assert!(!text.contains("other line"), "{text}");
 
+        studio.stop_logcat();
+        assert!(!studio.needs_periodic_repaint());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleting_a_file_keeps_a_backup_that_can_be_restored() {
+        let root = scratch("delete-restore");
+        let path = root.join("Notes.kt");
+        fs::write(&path, "fun main() {}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&path);
+        studio.delete_active_file().unwrap();
+        assert!(!path.exists());
+        assert!(studio.deleted_file.is_some());
+        assert!(!studio.tabs.iter().any(|doc| doc.path == path));
+
+        studio.restore_deleted_file().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "fun main() {}\n");
+        assert!(studio.deleted_file.is_none());
+        assert!(studio.tabs.iter().any(|doc| doc.path == path));
+
+        // The backup is single-use: a second restore has nothing to do.
+        assert!(studio.restore_deleted_file().is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dirty_buffers_survive_a_restart_and_can_be_restored() {
+        let root = scratch("recovery-wire");
+        let path = root.join("Main.kt");
+        fs::write(&path, "fun main() {}\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&path);
+        studio.tabs[studio.active_tab].text = "fun main() { println(1) }\n".to_string();
+        assert_eq!(studio.snapshot_dirty_buffers(), 1);
+
+        // A fresh process for the same project finds the snapshot.
+        let mut next = studio_for(&root);
+        assert_eq!(next.recovered_buffers.len(), 1);
+        assert_eq!(next.recovered_buffers[0].path, path);
+        next.restore_recovered_buffer(0).unwrap();
+        let doc = next.tabs.iter().find(|doc| doc.path == path).unwrap();
+        assert_eq!(doc.text, "fun main() { println(1) }\n");
+        assert!(doc.dirty());
+        assert!(next.recovered_buffers.is_empty());
+        // The restored snapshot is consumed on disk too.
+        let dir = next.recovery_dir().unwrap();
+        assert!(crate::recovery::load_all(&dir).is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn gradle_task_output_keeps_only_the_bounded_tail() {
+        let root = scratch("gradle-bounded");
+        fs::write(
+            root.join("gradlew.bat"),
+            "@echo off\r\nfor /L %%i in (1,1,6000) do @echo line %%i\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        studio.run_gradle_task_args("bounded", &[]).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while studio.gradle_run_rx.is_some() && std::time::Instant::now() < deadline {
+            studio.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            studio.gradle_run_rx.is_none(),
+            "the Gradle task did not finish"
+        );
+        let lines: Vec<&str> = studio.gradle_run_output.lines().collect();
+        assert_eq!(lines.len(), crate::generictasks::MAX_LINES);
+        assert_eq!(lines.last().copied(), Some("line 6000"));
         let _ = fs::remove_dir_all(&root);
     }
 

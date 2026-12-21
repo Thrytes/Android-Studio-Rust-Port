@@ -220,6 +220,33 @@ files (`studio.rs` 30, `gui.rs` 10, `main.rs` 1) and 6 in test/bench targets.
 Each group of about 10 files was followed by `cargo test --locked --lib`
 (11052 passed, 0 failed). 39 allowed files changed in this pass.
 
+## Test and bench lint pass
+
+Hidden `cargo clippy --locked --all-targets` before and after the fixes:
+
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Warning blocks in test/bench targets | 6 | 0 | -6 |
+| All-target warning blocks (whole workspace) | 47 | 41 | -6 |
+| Distinct lints (whole workspace) | 29 | 25 | -4 |
+| Files with at least one warning | 8 | 3 | -5 |
+
+The six fixed blocks were `unnecessary_cast` at
+`src/bin/rust_studio.rs:40`, `manual_contains` at `tests/gui.rs:845`,
+`type_complexity` at `tests/gui.rs:2590`, `len_zero` at
+`tests/gui_real_run.rs:142`, `cloned_ref_to_slice_refs` at
+`tests/workflow_e2e.rs:504`, and `manual_is_multiple_of` at
+`benchmarks/soak.rs:191`.
+
+All 41 remaining blocks are in the shared owner-locked files:
+`studio.rs` 30, `gui.rs` 10, `main.rs` 1.
+
+Proof: `cargo test --locked --test gui` (67 passed), `cargo test --locked --lib`
+(11052 passed, 0 failed), `cargo test --locked --test gui_real_run` (1 ignored),
+`cargo test --locked --test workflow_e2e` (12 passed), plus a successful
+`cargo test --locked --bench soak --no-run` and
+`cargo check --locked --bin rust-studio`.
+
 ## Mechanical lint pass (default targets, allowed files)
 
 Independent follow-up on the same allowed module set, measured with
@@ -240,3 +267,17 @@ machine-applicable suggestions plus hand fixes for `filter_next`,
 `cargo test --locked --lib`: 11052 passed, 0 failed, both before and after.
 The shared files `studio.rs`, `gui.rs`, `lib.rs` and `main.rs` were not edited;
 the remaining 36 blocks are all outside the allowed module set.
+
+## Final cleanup numbers
+
+| Metric | Value |
+| --- | ---: |
+| Clippy warning blocks in allowed files | 0 |
+| Workspace warning blocks (test-target pass) | 47 -> 36 |
+| rustfmt debt (distinct files failing `cargo fmt --check`) | 695 -> 473 |
+
+The newest whole-workspace figure is **36** warning blocks (`cargo clippy
+--locked`, default targets); the earlier all-target pass recorded 47. The
+remaining rustfmt debt is pre-existing in untouched files - shared files and
+modules outside the allowed set - while every changed non-shared module now
+passes `rustfmt --edition 2021 --check`.

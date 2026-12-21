@@ -11,8 +11,12 @@
     workflow_e2e and --test gui) and records a per-fixture Android file
     inventory as the import-level check. Import/sync runs a hidden Gradle
     configuration check only when a Gradle wrapper and an Android SDK are
-    present; deployment is blocked without a device. Every cargo/test/Gradle
-    child process is started with Start-Process -WindowStyle Hidden.
+    present. Deployment builds or reuses a fixture debug APK and, when exactly
+    one device is connected, installs it, verifies the package, launches the
+    launcher activity, verifies it in dumpsys activity, and uninstalls it after
+    a pass. It stays untested without a device and marks API-gated steps as
+    skipped-for-api instead of passing them. Every cargo/test/Gradle/adb child
+    process is started with Start-Process -WindowStyle Hidden.
 
     Higher tiers read realProjects from the manifest but are not executable in
     this scaffold yet.
@@ -91,7 +95,8 @@ function Invoke-HiddenProcess {
         [Parameter(Mandatory = $true)][string]$FilePath,
         [string[]]$Arguments = @(),
         [string]$WorkingDirectory = $repoRoot,
-        [int]$TimeoutSeconds = 900
+        [int]$TimeoutSeconds = 900,
+        [int]$StdoutTailMax = 4000
     )
 
     $stamp = [guid]::NewGuid().ToString("N")
@@ -151,7 +156,7 @@ function Invoke-HiddenProcess {
         timedOut    = $timedOut
         durationMs  = $durationMs
         error       = $errorText
-        stdoutTail  = Get-TextTail -Text ([string]$stdoutText) -Max 4000
+        stdoutTail  = Get-TextTail -Text ([string]$stdoutText) -Max $StdoutTailMax
         stderrTail  = Get-TextTail -Text ([string]$stderrText) -Max 4000
     }
 }
@@ -227,6 +232,270 @@ function Get-DeviceInfo {
         catch { }
     }
     return [ordered]@{ adb = $adb; devices = @($devices) }
+}
+
+function Invoke-AdbCommand {
+    param(
+        [Parameter(Mandatory = $true)][string]$Adb,
+        [string]$Serial,
+        [string[]]$Arguments = @(),
+        [int]$TimeoutSeconds = 120,
+        [int]$StdoutTailMax = 4000
+    )
+    $adbArguments = @()
+    if ($Serial) { $adbArguments += @("-s", $Serial) }
+    $adbArguments += $Arguments
+    return Invoke-HiddenProcess -FilePath $Adb -Arguments $adbArguments -WorkingDirectory $repoRoot -TimeoutSeconds $TimeoutSeconds -StdoutTailMax $StdoutTailMax
+}
+
+function Get-DeviceApiLevel {
+    param([string]$Adb, [string]$Serial)
+    if (-not $Adb -or -not $Serial) { return $null }
+    $run = Invoke-AdbCommand -Adb $Adb -Serial $Serial -Arguments @("shell", "getprop", "ro.build.version.sdk") -TimeoutSeconds 60
+    if ($run.exitCode -ne 0) { return $null }
+    $value = ([string]$run.stdoutTail).Trim()
+    $parsed = 0
+    if ([int]::TryParse($value, [ref]$parsed)) { return $parsed }
+    return $null
+}
+
+function Find-FixtureDebugApk {
+    param([string]$ProjectPath)
+    $apks = @()
+    foreach ($file in Get-ChildItem -LiteralPath $ProjectPath -Recurse -File -Filter "*.apk" -ErrorAction SilentlyContinue) {
+        if ($file.FullName -match '\\build\\outputs\\apk\\') { $apks += $file.FullName }
+    }
+    if ($apks.Count -eq 0) { return $null }
+    return (@($apks | Sort-Object))[0]
+}
+
+function Get-AaptPath {
+    param([string]$AndroidSdk)
+    if (-not $AndroidSdk) { return $null }
+    $buildTools = Join-Path $AndroidSdk "build-tools"
+    if (-not (Test-Path -LiteralPath $buildTools)) { return $null }
+    foreach ($directory in @(Get-ChildItem -LiteralPath $buildTools -Directory | Sort-Object Name -Descending)) {
+        $candidate = Join-Path $directory.FullName "aapt.exe"
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    return $null
+}
+
+function Get-ApkInfo {
+    param([string]$ApkPath, [string]$AndroidSdk)
+    $aapt = Get-AaptPath -AndroidSdk $AndroidSdk
+    if (-not $aapt) { return $null }
+    $run = Invoke-HiddenProcess -FilePath $aapt -Arguments @("dump", "badging", $ApkPath) -WorkingDirectory $repoRoot -TimeoutSeconds 60
+    if ($run.exitCode -ne 0) { return $null }
+    $text = [string]$run.stdoutTail
+    $packageName = $null
+    $launcherActivity = $null
+    $minSdk = $null
+    if ($text -match "package: name='([^']+)'") { $packageName = $Matches[1] }
+    if ($text -match "sdkVersion:'(\d+)'") { $minSdk = [int]$Matches[1] }
+    if ($text -match "launchable-activity: name='([^']+)'") { $launcherActivity = $Matches[1] }
+    return [ordered]@{
+        aapt             = $aapt
+        package          = $packageName
+        launcherActivity = $launcherActivity
+        minSdk           = $minSdk
+        badgingTail      = Get-TextTail -Text $text -Max 2000
+    }
+}
+
+function New-DeploymentStep {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Status,
+        [string]$Reason = $null,
+        $Details = $null
+    )
+    $step = [ordered]@{
+        name   = $Name
+        status = $Status
+    }
+    if ($Reason) { $step["reason"] = $Reason }
+    if ($null -ne $Details) { $step["details"] = $Details }
+    return $step
+}
+
+function Invoke-FixtureDeployment {
+    param(
+        [Parameter(Mandatory = $true)]$Fixture,
+        [Parameter(Mandatory = $true)][string]$ProjectPath,
+        [Parameter(Mandatory = $true)]$Facts,
+        [Parameter(Mandatory = $true)]$DeviceInfo
+    )
+
+    $steps = New-Object System.Collections.ArrayList
+    $details = [ordered]@{
+        adb              = $DeviceInfo.adb
+        devices          = @($DeviceInfo.devices)
+        device           = $null
+        apiLevel         = $null
+        apk              = $null
+        apkSource        = $null
+        package          = $null
+        launcherActivity = $null
+        cleanup          = "Uninstall after a pass; keep the app installed after a failure for inspection."
+        steps            = $steps
+    }
+
+    $deviceList = @($DeviceInfo.devices)
+    if (-not $DeviceInfo.adb) {
+        return New-Operation -Outcome "untested" -Reason "adb not found; deployment was not attempted." -Details $details
+    }
+    if ($deviceList.Count -eq 0) {
+        return New-Operation -Outcome "untested" -Reason "No connected Android device or emulator." -Details $details
+    }
+    if ($deviceList.Count -gt 1) {
+        return New-Operation -Outcome "untested" -Reason ("Multiple devices connected (" + ($deviceList -join ", ") + "); deployment needs exactly one.") -Details $details
+    }
+
+    $serial = $deviceList[0]
+    $details["device"] = $serial
+
+    $apiLevel = Get-DeviceApiLevel -Adb $DeviceInfo.adb -Serial $serial
+    $details["apiLevel"] = $apiLevel
+    if ($null -eq $apiLevel) {
+        [void]$steps.Add((New-DeploymentStep -Name "device-api" -Status "failed" -Reason "Could not read ro.build.version.sdk."))
+        return New-Operation -Outcome "untested" -Reason "Could not read the device API level; API-gated steps cannot be judged." -Details $details
+    }
+    [void]$steps.Add((New-DeploymentStep -Name "device-api" -Status "pass" -Details ([ordered]@{ apiLevel = $apiLevel })))
+
+    if (-not $Facts.gradleWrapper) {
+        return New-Operation -Outcome "blocked" -Reason "No Gradle wrapper (gradlew.bat) in the fixture; no APK can be built." -Details $details
+    }
+
+    # --- build or reuse a debug APK ---------------------------------------
+    $apk = Find-FixtureDebugApk -ProjectPath $ProjectPath
+    if ($apk) {
+        $details["apkSource"] = "reused"
+        [void]$steps.Add((New-DeploymentStep -Name "apk" -Status "pass" -Reason "Reused an existing debug APK (delete the fixture build directory to force a rebuild)." -Details ([ordered]@{ apk = $apk })))
+    }
+    else {
+        $gradlew = Join-Path $ProjectPath "gradlew.bat"
+        $build = Invoke-HiddenProcess -FilePath $gradlew -Arguments @("--quiet", "assembleDebug") -WorkingDirectory $ProjectPath -TimeoutSeconds 900
+        $buildDetails = [ordered]@{
+            command    = $build.commandLine
+            exitCode   = $build.exitCode
+            durationMs = $build.durationMs
+            timedOut   = $build.timedOut
+            outputTail = (([string]$build.stdoutTail + "`n" + [string]$build.stderrTail).Trim())
+        }
+        if ($build.timedOut) {
+            [void]$steps.Add((New-DeploymentStep -Name "build" -Status "failed" -Reason "Gradle assembleDebug timed out after 900s." -Details $buildDetails))
+            return New-Operation -Outcome "failed" -Reason "Gradle assembleDebug timed out after 900s." -Details $details
+        }
+        if ($build.exitCode -ne 0) {
+            [void]$steps.Add((New-DeploymentStep -Name "build" -Status "failed" -Reason "Gradle assembleDebug exited with code $($build.exitCode)." -Details $buildDetails))
+            return New-Operation -Outcome "failed" -Reason "Gradle assembleDebug exited with code $($build.exitCode)." -Details $details
+        }
+        [void]$steps.Add((New-DeploymentStep -Name "build" -Status "pass" -Details $buildDetails))
+        $apk = Find-FixtureDebugApk -ProjectPath $ProjectPath
+        $details["apkSource"] = "built"
+        if (-not $apk) {
+            [void]$steps.Add((New-DeploymentStep -Name "apk" -Status "failed" -Reason "No debug APK under build/outputs/apk after the build."))
+            return New-Operation -Outcome "failed" -Reason "No debug APK under build/outputs/apk after the build." -Details $details
+        }
+    }
+    $details["apk"] = $apk
+
+    $apkInfo = Get-ApkInfo -ApkPath $apk -AndroidSdk $Facts.androidSdk
+    if (-not $apkInfo -or -not $apkInfo.package -or -not $apkInfo.launcherActivity) {
+        [void]$steps.Add((New-DeploymentStep -Name "apk-info" -Status "blocked" -Reason "Could not read package/launcher activity from the APK (aapt missing or failed)." -Details ([ordered]@{ androidSdk = $Facts.androidSdk })))
+        return New-Operation -Outcome "blocked" -Reason "Could not read package/launcher activity from the APK (aapt missing or failed)." -Details $details
+    }
+    $details["package"] = $apkInfo.package
+    $details["launcherActivity"] = $apkInfo.launcherActivity
+
+    # API gate: an APK whose minSdk is above the device is skipped, never passed.
+    if ($null -ne $apkInfo.minSdk -and $apiLevel -lt $apkInfo.minSdk) {
+        [void]$steps.Add((New-DeploymentStep -Name "install" -Status "skipped-for-api" -Reason "Device API $apiLevel < APK minSdk $($apkInfo.minSdk)."))
+        return New-Operation -Outcome "untested" -Reason "skipped-for-api: device API $apiLevel is older than APK minSdk $($apkInfo.minSdk)." -Details $details
+    }
+
+    # --- install ----------------------------------------------------------
+    $install = Invoke-AdbCommand -Adb $DeviceInfo.adb -Serial $serial -Arguments @("install", "-r", $apk) -TimeoutSeconds 300
+    $installText = (([string]$install.stdoutTail + "`n" + [string]$install.stderrTail).Trim())
+    $installDetails = [ordered]@{
+        command    = $install.commandLine
+        exitCode   = $install.exitCode
+        durationMs = $install.durationMs
+        timedOut   = $install.timedOut
+        outputTail = $installText
+    }
+    if ($install.timedOut -or $install.exitCode -ne 0 -or $installText -notmatch 'Success') {
+        [void]$steps.Add((New-DeploymentStep -Name "install" -Status "failed" -Reason "adb install did not report Success." -Details $installDetails))
+        return New-Operation -Outcome "failed" -Reason "adb install -r failed." -Details $details
+    }
+    [void]$steps.Add((New-DeploymentStep -Name "install" -Status "pass" -Details $installDetails))
+
+    # --- verify the package is installed ----------------------------------
+    $packageList = Invoke-AdbCommand -Adb $DeviceInfo.adb -Serial $serial -Arguments @("shell", "pm", "list", "packages", $apkInfo.package) -TimeoutSeconds 60
+    $packageListText = ([string]$packageList.stdoutTail).Trim()
+    $packagePattern = '^package:' + [regex]::Escape($apkInfo.package) + '$'
+    $packageInstalled = @($packageListText -split "`r?`n" | Where-Object { $_ -match $packagePattern }).Count -gt 0
+    $packageDetails = [ordered]@{ command = $packageList.commandLine; exitCode = $packageList.exitCode; outputTail = $packageListText }
+    if (-not $packageInstalled) {
+        [void]$steps.Add((New-DeploymentStep -Name "installed-package" -Status "failed" -Reason "Package $($apkInfo.package) not listed by pm list packages." -Details $packageDetails))
+        return New-Operation -Outcome "failed" -Reason "Installed package was not found by pm list packages." -Details $details
+    }
+    [void]$steps.Add((New-DeploymentStep -Name "installed-package" -Status "pass" -Details $packageDetails))
+
+    # --- launch the launcher activity -------------------------------------
+    $component = $apkInfo.package + "/" + $apkInfo.launcherActivity
+    $start = Invoke-AdbCommand -Adb $DeviceInfo.adb -Serial $serial -Arguments @("shell", "am", "start", "-W", "-n", $component) -TimeoutSeconds 120
+    $startText = (([string]$start.stdoutTail + "`n" + [string]$start.stderrTail).Trim())
+    $startDetails = [ordered]@{ command = $start.commandLine; exitCode = $start.exitCode; durationMs = $start.durationMs; outputTail = $startText }
+    if ($start.timedOut -or $start.exitCode -ne 0 -or $startText -notmatch 'Status:\s*ok' -or $startText -match 'Error') {
+        [void]$steps.Add((New-DeploymentStep -Name "launch" -Status "failed" -Reason "am start -W did not report Status: ok." -Details $startDetails))
+        return New-Operation -Outcome "failed" -Reason "Launcher activity did not start." -Details $details
+    }
+    [void]$steps.Add((New-DeploymentStep -Name "launch" -Status "pass" -Details $startDetails))
+
+    # --- verify the activity in dumpsys activity --------------------------
+    $grepCommand = "dumpsys activity activities | grep -F -m 5 " + $apkInfo.package
+    $activityDump = Invoke-AdbCommand -Adb $DeviceInfo.adb -Serial $serial -Arguments @("shell", $grepCommand) -TimeoutSeconds 120
+    $activityMatches = @()
+    foreach ($line in ([string]$activityDump.stdoutTail -split "`r?`n")) {
+        if ($line -match [regex]::Escape($apkInfo.package)) { $activityMatches += $line.Trim() }
+        if ($activityMatches.Count -ge 5) { break }
+    }
+    $activitySource = "dumpsys activity activities | grep -F"
+    if ($activityMatches.Count -eq 0) {
+        # Fallback: keep a large tail of the unfiltered dump and search it on the host.
+        $fullDump = Invoke-AdbCommand -Adb $DeviceInfo.adb -Serial $serial -Arguments @("shell", "dumpsys", "activity", "activities") -TimeoutSeconds 120 -StdoutTailMax 200000
+        foreach ($line in ([string]$fullDump.stdoutTail -split "`r?`n")) {
+            if ($line -match [regex]::Escape($apkInfo.package)) { $activityMatches += $line.Trim() }
+            if ($activityMatches.Count -ge 5) { break }
+        }
+        $activitySource = "dumpsys activity activities (host search)"
+    }
+    $activityDetails = [ordered]@{
+        command      = $activityDump.commandLine
+        exitCode     = $activityDump.exitCode
+        source       = $activitySource
+        matchedLines = @($activityMatches)
+    }
+    if ($activityMatches.Count -eq 0) {
+        [void]$steps.Add((New-DeploymentStep -Name "activity-visible" -Status "failed" -Reason "Package $($apkInfo.package) not found in dumpsys activity activities." -Details $activityDetails))
+        return New-Operation -Outcome "failed" -Reason "Launched package was not found in dumpsys activity." -Details $details
+    }
+    [void]$steps.Add((New-DeploymentStep -Name "activity-visible" -Status "pass" -Details $activityDetails))
+
+    # --- cleanup (not part of the deployment proof) -----------------------
+    $uninstall = Invoke-AdbCommand -Adb $DeviceInfo.adb -Serial $serial -Arguments @("uninstall", $apkInfo.package) -TimeoutSeconds 120
+    $uninstallText = (([string]$uninstall.stdoutTail + "`n" + [string]$uninstall.stderrTail).Trim())
+    $uninstallDetails = [ordered]@{ command = $uninstall.commandLine; exitCode = $uninstall.exitCode; outputTail = $uninstallText }
+    if ($uninstall.exitCode -eq 0 -and $uninstallText -match 'Success') {
+        [void]$steps.Add((New-DeploymentStep -Name "cleanup-uninstall" -Status "pass" -Details $uninstallDetails))
+    }
+    else {
+        [void]$steps.Add((New-DeploymentStep -Name "cleanup-uninstall" -Status "failed" -Reason "Uninstall failed; the app may remain installed." -Details $uninstallDetails))
+    }
+
+    return New-Operation -Outcome "pass" -Details $details
 }
 
 function Get-AndroidInventory {
@@ -387,16 +656,7 @@ function Invoke-FixtureChecks {
     }
 
     # --- deployment --------------------------------------------------------
-    $deployDetails = [ordered]@{
-        adb     = $DeviceInfo.adb
-        devices = @($DeviceInfo.devices)
-    }
-    if (@($DeviceInfo.devices).Count -eq 0) {
-        $operations["deployment"] = New-Operation -Outcome "blocked" -Reason "No connected Android device or emulator." -Details $deployDetails
-    }
-    else {
-        $operations["deployment"] = New-Operation -Outcome "untested" -Reason "Device detected but fixture deployment is not automated." -Details $deployDetails
-    }
+    $operations["deployment"] = Invoke-FixtureDeployment -Fixture $Fixture -ProjectPath $projectPath -Facts $facts -DeviceInfo $DeviceInfo
 
     return [ordered]@{
         name       = $name
@@ -507,10 +767,13 @@ if ($DryRun) {
             }
             Write-Host "    build: untested - not part of the fast fixture tier"
             if (@($deviceInfo.devices).Count -eq 0) {
-                Write-Host "    deployment: blocked - no connected device"
+                Write-Host "    deployment: untested - no connected device"
+            }
+            elseif (@($deviceInfo.devices).Count -gt 1) {
+                Write-Host "    deployment: untested - multiple devices; needs exactly one"
             }
             else {
-                Write-Host "    deployment: untested - device present, deployment not automated"
+                Write-Host "    deployment: would build/reuse a debug APK, adb install -r, verify pm list packages, am start -W, verify dumpsys activity, then uninstall on pass"
             }
         }
         Write-Host ""
