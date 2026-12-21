@@ -89,7 +89,10 @@ fn entity_at(text: &str) -> Option<(char, usize)> {
     }
     let body = &text[1..semi];
     let decoded = if let Some(number) = body.strip_prefix('#') {
-        let code = if let Some(hex) = number.strip_prefix('x').or_else(|| number.strip_prefix('X')) {
+        let code = if let Some(hex) = number
+            .strip_prefix('x')
+            .or_else(|| number.strip_prefix('X'))
+        {
             u32::from_str_radix(hex, 16).ok()?
         } else {
             number.parse::<u32>().ok()?
@@ -180,10 +183,7 @@ mod tests {
 
     #[test]
     fn decodes_named_entities() {
-        assert_eq!(
-            decode("&amp;&lt;&gt;&quot;&apos;&nbsp;"),
-            "&<>\"'\u{a0}"
-        );
+        assert_eq!(decode("&amp;&lt;&gt;&quot;&apos;&nbsp;"), "&<>\"'\u{a0}");
     }
 
     #[test]

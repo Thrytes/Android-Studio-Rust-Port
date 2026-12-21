@@ -104,9 +104,8 @@ fn base64_decode(text: &str) -> Result<String, String> {
     let mut bits = 0u32;
     let mut bit_count = 0u32;
     for (index, byte) in trimmed.bytes().enumerate() {
-        let value = base64_value(byte).ok_or_else(|| {
-            format!("invalid Base64 character 0x{byte:02X} at byte {index}")
-        })?;
+        let value = base64_value(byte)
+            .ok_or_else(|| format!("invalid Base64 character 0x{byte:02X} at byte {index}"))?;
         bits = (bits << 6) | u32::from(value);
         bit_count += 6;
         if bit_count >= 8 {
@@ -115,8 +114,7 @@ fn base64_decode(text: &str) -> Result<String, String> {
             bits &= (1 << bit_count) - 1;
         }
     }
-    String::from_utf8(out)
-        .map_err(|err| format!("decoded Base64 is not valid UTF-8: {err}"))
+    String::from_utf8(out).map_err(|err| format!("decoded Base64 is not valid UTF-8: {err}"))
 }
 
 fn base64_value(byte: u8) -> Option<u8> {
@@ -212,7 +210,10 @@ fn hex_decode(text: &str) -> Result<String, String> {
             digits.len()
         ));
     }
-    let out: Vec<u8> = digits.chunks(2).map(|pair| pair[0] << 4 | pair[1]).collect();
+    let out: Vec<u8> = digits
+        .chunks(2)
+        .map(|pair| pair[0] << 4 | pair[1])
+        .collect();
     String::from_utf8(out).map_err(|err| format!("decoded hex is not valid UTF-8: {err}"))
 }
 
@@ -351,7 +352,10 @@ mod tests {
         assert_eq!(convert("a%20b", Conversion::UrlDecode).unwrap(), "a b");
         // `+` is a space only when decoding, as in form data.
         assert_eq!(convert("a+b", Conversion::UrlDecode).unwrap(), "a b");
-        assert_eq!(convert("A-z_0.9~", Conversion::UrlEncode).unwrap(), "A-z_0.9~");
+        assert_eq!(
+            convert("A-z_0.9~", Conversion::UrlEncode).unwrap(),
+            "A-z_0.9~"
+        );
         assert_eq!(convert("ü", Conversion::UrlEncode).unwrap(), "%C3%BC");
     }
 
@@ -372,8 +376,14 @@ mod tests {
             "a\"b\\c\n\t\r"
         );
         // Control characters without a named escape keep the \u00XX form.
-        assert_eq!(convert("\u{0001}", Conversion::JsonEscape).unwrap(), "\\u0001");
-        assert_eq!(convert("\\u0001", Conversion::JsonUnescape).unwrap(), "\u{0001}");
+        assert_eq!(
+            convert("\u{0001}", Conversion::JsonEscape).unwrap(),
+            "\\u0001"
+        );
+        assert_eq!(
+            convert("\\u0001", Conversion::JsonUnescape).unwrap(),
+            "\u{0001}"
+        );
         // A surrogate pair is one character, e.g. an emoji.
         assert_eq!(
             convert("\\ud83d\\ude00", Conversion::JsonUnescape).unwrap(),

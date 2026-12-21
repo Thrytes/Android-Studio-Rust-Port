@@ -258,7 +258,10 @@ impl Commands {
         };
         handler(&Command {
             id: id.to_string(),
-            arguments: arguments.iter().map(|argument| argument.to_string()).collect(),
+            arguments: arguments
+                .iter()
+                .map(|argument| argument.to_string())
+                .collect(),
             invocation,
         })
     }
@@ -282,7 +285,8 @@ impl Commands {
             .collect();
         ids.into_iter()
             .map(|id| {
-                let result = self.dispatch(&id, arguments, Invocation::Shortcut(normalized.clone()));
+                let result =
+                    self.dispatch(&id, arguments, Invocation::Shortcut(normalized.clone()));
                 (id, result)
             })
             .collect()
@@ -454,7 +458,11 @@ mod tests {
             .register(action("beta", "Beta", "Edit", None))
             .unwrap();
 
-        let ids: Vec<&str> = registry.all().iter().map(|action| action.id.as_str()).collect();
+        let ids: Vec<&str> = registry
+            .all()
+            .iter()
+            .map(|action| action.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["beta", "zeta", "alpha"]);
     }
 
@@ -595,7 +603,10 @@ mod tests {
         assert_eq!(log.len(), 2);
         assert_eq!(log[0].invocation, Invocation::Headless);
         assert_eq!(log[0].arguments, vec!["a.kt".to_string()]);
-        assert_eq!(log[1].invocation, Invocation::Shortcut("Ctrl+S".to_string()));
+        assert_eq!(
+            log[1].invocation,
+            Invocation::Shortcut("Ctrl+S".to_string())
+        );
         assert!(log[1].arguments.is_empty());
     }
 

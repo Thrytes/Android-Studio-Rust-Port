@@ -11,8 +11,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::debugger_client::DebugEvent;
 use crate::debug_values::{format_value, parse_variables};
+use crate::debugger_client::DebugEvent;
 
 /// Lifecycle of one breakpoint after it has been sent to the VM.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -235,7 +235,9 @@ impl DebugSession {
         };
         let breakpoint = &mut self.breakpoints[index];
         if breakpoint.state != BreakpointState::Pending {
-            return Err("breakpoint is already bound; clear it before changing its log".to_string());
+            return Err(
+                "breakpoint is already bound; clear it before changing its log".to_string(),
+            );
         }
         breakpoint.log_template = template.map(str::to_string);
         Ok(())
@@ -500,11 +502,7 @@ impl DebugSession {
     ///
     /// Returns the restore command, or `None` for an unrelated stop, in which
     /// case the armed line is kept for the next event.
-    pub fn finish_run_to_cursor(
-        &mut self,
-        hit_line: usize,
-        temporary_id: &str,
-    ) -> Option<String> {
+    pub fn finish_run_to_cursor(&mut self, hit_line: usize, temporary_id: &str) -> Option<String> {
         if self.run_cursor != Some(hit_line) {
             return None;
         }
@@ -543,7 +541,10 @@ impl DebugSession {
     /// to the list. The suspended flag follows the paused thread, so the
     /// selector is backed by the live session. Returns the thread count.
     pub fn apply_threads(&mut self, payload: &[u8], id_size: usize) -> usize {
-        let selected_id = self.threads.get(self.selected_thread).map(|thread| thread.id);
+        let selected_id = self
+            .threads
+            .get(self.selected_thread)
+            .map(|thread| thread.id);
         let mut threads = parse_threads(payload, id_size);
         for thread in &mut threads {
             thread.suspended = self.paused_thread == Some(thread.id);
@@ -706,12 +707,7 @@ impl DebugSession {
     ///
     /// Returns `false` when no breakpoint matches, e.g. because the user
     /// removed it while the request was in flight.
-    pub fn record_breakpoint_request(
-        &mut self,
-        path: &Path,
-        line: usize,
-        request_id: u32,
-    ) -> bool {
+    pub fn record_breakpoint_request(&mut self, path: &Path, line: usize, request_id: u32) -> bool {
         match self
             .breakpoints
             .iter_mut()
@@ -1854,7 +1850,10 @@ mod tests {
     #[test]
     fn parse_frames_honours_id_size_eight() {
         let class_id = 0x1112_1314_1516_1718u64;
-        let payload = frames_reply(&[(0x0102_0304_0506_0708, class_id, 0x2122_2324_2526_2728)], 8);
+        let payload = frames_reply(
+            &[(0x0102_0304_0506_0708, class_id, 0x2122_2324_2526_2728)],
+            8,
+        );
         let frames = parse_frames(&payload, 8);
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].id, 0x0102_0304_0506_0708);
@@ -1868,7 +1867,10 @@ mod tests {
 
         session.set_state(SessionState::Running);
         session.on_event(&breakpoint_hit(0x1122_3344), 4);
-        session.load_frames(&frames_reply(&[(0x0102_0304, 1, 2), (0x0506_0708, 3, 4)], 4), 4);
+        session.load_frames(
+            &frames_reply(&[(0x0102_0304, 1, 2), (0x0506_0708, 3, 4)], 4),
+            4,
+        );
         assert!(session.select_frame(1));
 
         let command = session.request_locals(&[3, 7], 4).expect("get values");
@@ -1926,7 +1928,10 @@ mod tests {
 
         session.set_state(SessionState::Running);
         session.on_event(&breakpoint_hit(0x1122_3344), 4);
-        session.load_frames(&frames_reply(&[(0x0102_0304, 1, 2), (0x0506_0708, 3, 4)], 4), 4);
+        session.load_frames(
+            &frames_reply(&[(0x0102_0304, 1, 2), (0x0506_0708, 3, 4)], 4),
+            4,
+        );
 
         let command = session
             .evaluate(1, 0x1122_3344, "count + 1", 4)
@@ -1960,7 +1965,7 @@ mod tests {
         assert_eq!(session.evaluation.as_deref(), Some("42"));
 
         // A zero-width void value is valid.
-        assert_eq!(session.store_evaluation(&[b'V'], 4).unwrap(), "void");
+        assert_eq!(session.store_evaluation(b"V", 4).unwrap(), "void");
     }
 
     #[test]
@@ -2250,10 +2255,7 @@ mod tests {
         let header = session.load_coroutines(
             "SUSPENDED com.app.load at Main.kt:12\nRUNNING com.app.tick at Timer.kt:5",
         );
-        assert_eq!(
-            header,
-            "2 coroutine(s): 1 suspended, 1 running, 0 other"
-        );
+        assert_eq!(header, "2 coroutine(s): 1 suspended, 1 running, 0 other");
 
         assert!(session.select_coroutine(0));
         assert_eq!(

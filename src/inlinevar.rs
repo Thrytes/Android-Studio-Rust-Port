@@ -451,9 +451,7 @@ fn complete_initializer(initializer: &str) -> Option<String> {
             '/' if chars.get(index + 1) == Some(&'/') => break,
             '/' if chars.get(index + 1) == Some(&'*') => {
                 let mut close = index + 2;
-                while close + 1 < chars.len()
-                    && !(chars[close] == '*' && chars[close + 1] == '/')
-                {
+                while close + 1 < chars.len() && !(chars[close] == '*' && chars[close + 1] == '/') {
                     close += 1;
                 }
                 if close + 1 >= chars.len() {

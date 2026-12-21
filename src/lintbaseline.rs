@@ -220,7 +220,7 @@ fn attr(tag: &str, name: &str) -> Option<String> {
         let start = cursor + 1;
         {
             let len = bytes[start..].iter().position(|&byte| byte == quote)?;
-            return Some(unescape(&tag[start..start + len]))
+            return Some(unescape(&tag[start..start + len]));
         }
     }
     None
@@ -263,7 +263,10 @@ fn unescape(value: &str) -> String {
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         rest = &rest[pos..];
-        match entities.iter().find(|&&(entity, _)| rest.starts_with(entity)) {
+        match entities
+            .iter()
+            .find(|&&(entity, _)| rest.starts_with(entity))
+        {
             Some(&(entity, ch)) => {
                 out.push(ch);
                 rest = &rest[entity.len()..];
@@ -366,28 +369,17 @@ mod tests {
 
     #[test]
     fn xml_round_trips_through_parse() {
-        let entries = vec![
-            entry("A", "res/a&b.xml", 1),
-            entry("B", "res/b.xml", 2),
-        ];
+        let entries = vec![entry("A", "res/a&b.xml", 1), entry("B", "res/b.xml", 2)];
         assert_eq!(parse_baseline(&to_xml(&entries)), entries);
     }
 
     #[test]
     fn merge_dedupes_exact_entries_and_sorts() {
         let old = vec![entry("b", "y", 2), entry("a", "x", 1)];
-        let new = vec![
-            entry("b", "y", 2),
-            entry("a", "x", 1),
-            entry("b", "y", 3),
-        ];
+        let new = vec![entry("b", "y", 2), entry("a", "x", 1), entry("b", "y", 3)];
         assert_eq!(
             merge(&old, &new),
-            vec![
-                entry("a", "x", 1),
-                entry("b", "y", 2),
-                entry("b", "y", 3),
-            ]
+            vec![entry("a", "x", 1), entry("b", "y", 2), entry("b", "y", 3),]
         );
     }
 
@@ -414,11 +406,7 @@ mod tests {
         // exact triple, and both current issues are added next to it.
         assert_eq!(suppressed.len(), 3);
         assert!(suppressed.contains(&entry("HardcodedText", "res/layout/main.xml", 40)));
-        assert!(suppressed.contains(&entry(
-            "UnusedResources",
-            "res/values/strings.xml",
-            7
-        )));
+        assert!(suppressed.contains(&entry("UnusedResources", "res/values/strings.xml", 7)));
         assert_eq!(suppress_all(&issues, &suppressed), suppressed);
     }
 

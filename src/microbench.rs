@@ -71,7 +71,8 @@ fn parse_line(line: &str) -> Option<BenchmarkResult> {
                 // token right after it (`1234.5 ns`).
                 let unit = if !glued.is_empty() {
                     glued.to_string()
-                } else if let Some(next) = tokens.get(index).filter(|next| unit_factor(next).is_some())
+                } else if let Some(next) =
+                    tokens.get(index).filter(|next| unit_factor(next).is_some())
                 {
                     index += 1;
                     (*next).to_string()
@@ -102,8 +103,7 @@ fn median_parts(value: &str) -> Option<(f64, &str)> {
     if let Ok(number) = value.parse::<f64>() {
         return Some((number, ""));
     }
-    let end = value
-        .find(|c: char| c.is_ascii_alphabetic() || c == 'µ')?;
+    let end = value.find(|c: char| c.is_ascii_alphabetic() || c == 'µ')?;
     let number = value[..end].parse().ok()?;
     Some((number, &value[end..]))
 }

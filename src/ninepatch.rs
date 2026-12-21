@@ -125,8 +125,7 @@ pub fn patch_map(width: u32, height: u32, regions: &Regions) -> Vec<String> {
         let mut row = String::with_capacity(inner_w as usize);
         for x in 0..inner_w {
             let in_content = x >= left && x < right && y >= top && y < bottom;
-            let stretchable =
-                in_range(&regions.stretch_x, x) || in_range(&regions.stretch_y, y);
+            let stretchable = in_range(&regions.stretch_x, x) || in_range(&regions.stretch_y, y);
             row.push(if in_content {
                 'C'
             } else if stretchable {
@@ -208,7 +207,10 @@ fn content_box(bottom: &[u32], right: &[u32]) -> (u32, u32, u32, u32) {
 ///
 /// The first token is the image size; every other token is one black border
 /// pixel in image coordinates. Returns `None` on a malformed token.
-pub fn parse_markers(text: &str) -> Option<(u32, u32, Vec<(u32, u32)>)> {
+/// Image size plus the black border pixels.
+pub type ParsedMarkers = (u32, u32, Vec<(u32, u32)>);
+
+pub fn parse_markers(text: &str) -> Option<ParsedMarkers> {
     let mut parts = text.split_whitespace();
     let (width, height) = parts.next()?.split_once('x')?;
     let width: u32 = width.parse().ok()?;

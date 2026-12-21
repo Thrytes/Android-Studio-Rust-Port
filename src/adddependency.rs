@@ -87,9 +87,8 @@ pub fn is_duplicate(text: &str, dependency: &Dependency) -> bool {
             let before = code[..start].chars().next_back();
             let after = code[end..].chars().next();
             let before_ok = before.is_none_or(|c| !is_coordinate_char(c));
-            let after_ok = after.is_none_or(|c| {
-                c == ':' || c == '"' || c == '\'' || c == ')' || c.is_whitespace()
-            });
+            let after_ok = after
+                .is_none_or(|c| c == ':' || c == '"' || c == '\'' || c == ')' || c.is_whitespace());
             if before_ok && after_ok {
                 return true;
             }
@@ -333,6 +332,7 @@ impl AddDependencyError {
 /// not count). Nothing is written to disk: on a failed sync the returned error
 /// carries the [`Applied`] edit and [`AddDependencyError::rollback`] yields the
 /// original text.
+#[allow(clippy::result_large_err)]
 pub fn apply_and_verify(
     files: &[(String, String)],
     module: &str,
@@ -381,6 +381,7 @@ pub fn apply_and_verify(
 /// [`apply_and_verify`] with the configuration chosen from the action scope.
 ///
 /// Test scopes win over the variant, as in [`configuration`].
+#[allow(clippy::result_large_err)]
 pub fn apply_for_scope(
     files: &[(String, String)],
     module: &str,
@@ -407,11 +408,7 @@ struct Placement {
 }
 
 /// Resolve where the dependency line goes, or `None` when it is a duplicate.
-fn placement(
-    text: &str,
-    dependency: &Dependency,
-    configuration: &str,
-) -> Option<Placement> {
+fn placement(text: &str, dependency: &Dependency, configuration: &str) -> Option<Placement> {
     if is_duplicate(text, dependency) {
         return None;
     }
@@ -426,8 +423,9 @@ fn placement(
         let mut sorted_at = None;
         let mut last_dependency = None;
 
-        for index in (open + 1)..close {
-            let Some(existing) = quoted_coordinate(contents[index]) else {
+        for (offset, line) in contents[open + 1..close].iter().enumerate() {
+            let index = open + 1 + offset;
+            let Some(existing) = quoted_coordinate(line) else {
                 continue;
             };
             last_dependency = Some(index);
@@ -440,10 +438,10 @@ fn placement(
 
         // No larger entry: fall after the last dependency, or after the last
         // non-empty line when the block only holds comments.
-        let fallback = ((open + 1)..close)
-            .rev()
-            .find(|index| !contents[*index].trim().is_empty())
-            .map(|index| index + 1)
+        let fallback = contents[open + 1..close]
+            .iter()
+            .rposition(|line| !line.trim().is_empty())
+            .map(|offset| open + 2 + offset)
             .unwrap_or(open + 1);
         let index = sorted_at
             .or_else(|| last_dependency.map(|index| index + 1))
@@ -715,11 +713,7 @@ fn normalize_path(path: &str) -> String {
 /// Accepts `:app`, `app`, `feature/login` and `feature\login`; all become
 /// `app` or `feature:login`.
 fn gradle_module(module: &str) -> String {
-    module
-        .trim()
-        .trim_matches(':')
-        .replace('\\', ":")
-        .replace('/', ":")
+    module.trim().trim_matches(':').replace(['\\', '/'], ":")
 }
 
 #[cfg(test)]
@@ -773,8 +767,7 @@ mod tests {
 
     #[test]
     fn duplicate_ignores_the_version() {
-        let text =
-            "dependencies {\n    implementation(\"androidx.core:core-ktx:1.9.0\")\n}\n";
+        let text = "dependencies {\n    implementation(\"androidx.core:core-ktx:1.9.0\")\n}\n";
         assert!(is_duplicate(
             text,
             &dep("androidx.core", "core-ktx", "1.12.0")
@@ -785,12 +778,7 @@ mod tests {
     #[test]
     fn insert_sorts_into_a_kotlin_block() {
         let text = "dependencies {\n    implementation(\"com.example:alpha:1.0\")\n    implementation(\"com.example:zulu:1.0\")\n}\n";
-        let result = insert(
-            text,
-            &dep("com.example", "beta", "2.0"),
-            "implementation",
-        )
-        .unwrap();
+        let result = insert(text, &dep("com.example", "beta", "2.0"), "implementation").unwrap();
         assert_eq!(
             result,
             "dependencies {\n    implementation(\"com.example:alpha:1.0\")\n    implementation(\"com.example:beta:2.0\")\n    implementation(\"com.example:zulu:1.0\")\n}\n"
@@ -800,12 +788,7 @@ mod tests {
     #[test]
     fn insert_sorts_into_a_groovy_block() {
         let text = "dependencies {\n    implementation 'com.example:alpha:1.0'\n    implementation 'com.example:zulu:1.0'\n}\n";
-        let result = insert(
-            text,
-            &dep("com.example", "beta", "2.0"),
-            "implementation",
-        )
-        .unwrap();
+        let result = insert(text, &dep("com.example", "beta", "2.0"), "implementation").unwrap();
         assert_eq!(
             result,
             "dependencies {\n    implementation 'com.example:alpha:1.0'\n    implementation 'com.example:beta:2.0'\n    implementation 'com.example:zulu:1.0'\n}\n"
@@ -815,12 +798,7 @@ mod tests {
     #[test]
     fn insert_creates_a_block_when_absent() {
         let text = "plugins {\n    id(\"com.android.application\")\n}\n";
-        let result = insert(
-            text,
-            &dep("com.example", "beta", "2.0"),
-            "implementation",
-        )
-        .unwrap();
+        let result = insert(text, &dep("com.example", "beta", "2.0"), "implementation").unwrap();
         assert_eq!(
             result,
             "plugins {\n    id(\"com.android.application\")\n}\ndependencies {\n    implementation(\"com.example:beta:2.0\")\n}\n"
@@ -830,12 +808,7 @@ mod tests {
     #[test]
     fn insert_returns_none_for_a_duplicate() {
         let text = "dependencies {\n    implementation(\"com.example:beta:1.0\")\n}\n";
-        assert!(insert(
-            text,
-            &dep("com.example", "beta", "2.0"),
-            "implementation"
-        )
-        .is_none());
+        assert!(insert(text, &dep("com.example", "beta", "2.0"), "implementation").is_none());
     }
 
     #[test]
@@ -1032,7 +1005,10 @@ mod tests {
     #[test]
     fn plan_prefers_the_root_build_file_for_the_root_module() {
         let files = vec![
-            ("feature/build.gradle.kts".to_string(), "dependencies {\n}\n"),
+            (
+                "feature/build.gradle.kts".to_string(),
+                "dependencies {\n}\n",
+            ),
             ("build.gradle.kts".to_string(), "dependencies {\n}\n"),
         ];
         let edit = plan(
@@ -1048,8 +1024,14 @@ mod tests {
     #[test]
     fn apply_and_verify_updates_the_module_and_confirms_the_sync() {
         let files = vec![
-            ("lib/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string()),
-            ("app/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string()),
+            (
+                "lib/build.gradle.kts".to_string(),
+                "dependencies {\n}\n".to_string(),
+            ),
+            (
+                "app/build.gradle.kts".to_string(),
+                "dependencies {\n}\n".to_string(),
+            ),
         ];
         let output = "+--- com.example:beta:2.0\n";
         let applied = apply_for_scope(
@@ -1076,7 +1058,10 @@ mod tests {
 
     #[test]
     fn apply_for_scope_gives_test_scopes_priority() {
-        let files = vec![("app/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string())];
+        let files = vec![(
+            "app/build.gradle.kts".to_string(),
+            "dependencies {\n}\n".to_string(),
+        )];
         let output = "+--- com.example:beta:2.0\n";
         let applied = apply_for_scope(
             &files,
@@ -1099,7 +1084,10 @@ mod tests {
 
     #[test]
     fn apply_and_verify_rejects_a_failed_sync_entry() {
-        let files = vec![("app/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string())];
+        let files = vec![(
+            "app/build.gradle.kts".to_string(),
+            "dependencies {\n}\n".to_string(),
+        )];
         let error = apply_and_verify(
             &files,
             "app",
@@ -1118,7 +1106,10 @@ mod tests {
 
     #[test]
     fn apply_and_verify_rejects_a_different_version() {
-        let files = vec![("app/build.gradle.kts".to_string(), "dependencies {\n}\n".to_string())];
+        let files = vec![(
+            "app/build.gradle.kts".to_string(),
+            "dependencies {\n}\n".to_string(),
+        )];
         let error = apply_and_verify(
             &files,
             "app",

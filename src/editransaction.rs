@@ -539,7 +539,7 @@ mod tests {
         let mut transaction = Transaction::begin(&files);
         let edits = [edit("A.kt", 4, 7, "2"), edit("B.kt", 0, 3, "blue")];
         transaction.commit(&edits).unwrap();
-        let applied = vec![file("A.kt", "one 2"), file("B.kt", "blue green")];
+        let applied = [file("A.kt", "one 2"), file("B.kt", "blue green")];
         assert_eq!(transaction.current(), &applied[..]);
         assert!(transaction.undo());
         assert_eq!(transaction.current(), &files[..]);

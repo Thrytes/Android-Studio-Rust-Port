@@ -164,8 +164,7 @@ fn code_only(line: &str, state: &mut ScanState) -> String {
             continue;
         }
         if state.triple_string {
-            if chars[i] == '"' && chars.get(i + 1) == Some(&'"') && chars.get(i + 2) == Some(&'"')
-            {
+            if chars[i] == '"' && chars.get(i + 1) == Some(&'"') && chars.get(i + 2) == Some(&'"') {
                 state.triple_string = false;
                 out.push_str("   ");
                 i += 3;
@@ -377,9 +376,7 @@ fn name_after_val(rest: &str) -> Option<String> {
         return Some(after[..end].to_string());
     }
     let head = text
-        .split(|c: char| {
-            c.is_whitespace() || matches!(c, ':' | '=' | '(' | ')' | ',' | ';' | '{')
-        })
+        .split(|c: char| c.is_whitespace() || matches!(c, ':' | '=' | '(' | ')' | ',' | ';' | '{'))
         .next()?;
     // Extension property: `val String.size` -> size.
     let last = head.rsplit('.').next()?;

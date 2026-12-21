@@ -128,7 +128,10 @@ fn parse_number(token: &str) -> Option<i64> {
         Some(digits) => (true, digits),
         None => (false, token),
     };
-    let magnitude = match digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X")) {
+    let magnitude = match digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
         Some(hex) => i64::from_str_radix(hex, 16).ok()?,
         None => digits.parse::<i64>().ok()?,
     };
@@ -149,7 +152,11 @@ pub fn summary(methods: &[(String, Vec<Instruction>)]) -> String {
         .iter()
         .map(|(_, instructions)| instructions.len())
         .sum();
-    format!("{} method(s), {} instruction(s)", methods.len(), instructions)
+    format!(
+        "{} method(s), {} instruction(s)",
+        methods.len(),
+        instructions
+    )
 }
 
 #[cfg(test)]
@@ -211,10 +218,7 @@ name : 'onCreate'
             .collect();
         let exported = export(&instructions);
         assert_eq!(exported, lines.join("\n"));
-        let reparsed: Vec<Instruction> = exported
-            .lines()
-            .filter_map(|line| parse_instruction(line))
-            .collect();
+        let reparsed: Vec<Instruction> = exported.lines().filter_map(parse_instruction).collect();
         assert_eq!(reparsed, instructions);
     }
 

@@ -37,7 +37,7 @@ fn attach_parent_console() {
             return;
         }
         if let Ok(file) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
-            let handle = file.as_raw_handle() as *mut std::ffi::c_void;
+            let handle = file.as_raw_handle();
             SetStdHandle(STD_OUTPUT_HANDLE, handle);
             SetStdHandle(STD_ERROR_HANDLE, handle);
             std::mem::forget(file);

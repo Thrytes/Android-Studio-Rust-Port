@@ -227,10 +227,7 @@ session=2 Main.kt:40 hit
     fn per_file_counts_covered_and_total() {
         assert_eq!(
             per_file(&runs()),
-            vec![
-                ("Main.kt".to_string(), 2, 3),
-                ("Util.kt".to_string(), 1, 1),
-            ]
+            vec![("Main.kt".to_string(), 2, 3), ("Util.kt".to_string(), 1, 1),]
         );
         assert!(per_file(&[]).is_empty());
     }

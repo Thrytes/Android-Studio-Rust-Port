@@ -248,7 +248,13 @@ pub fn map_pointer(
     view: (f32, f32),
     device: (u32, u32),
 ) -> Option<(u32, u32)> {
-    if view.0 <= 0.0 || view.1 <= 0.0 || view.0.is_nan() || view.1.is_nan() || device.0 == 0 || device.1 == 0 {
+    if view.0 <= 0.0
+        || view.1 <= 0.0
+        || view.0.is_nan()
+        || view.1.is_nan()
+        || device.0 == 0
+        || device.1 == 0
+    {
         return None;
     }
     let x = (position.0.max(0.0) / view.0 * device.0 as f32).round() as u32;
@@ -361,7 +367,10 @@ mod tests {
 
     #[test]
     fn accepts_a_patch_release() {
-        assert_eq!(parse_version("scrcpy 3.10.2 <https://example>"), Some((3, 10)));
+        assert_eq!(
+            parse_version("scrcpy 3.10.2 <https://example>"),
+            Some((3, 10))
+        );
     }
 
     #[test]
@@ -377,7 +386,14 @@ mod tests {
     fn preset_table_matches_the_ui() {
         let table: Vec<(&str, u32, u32, u32)> = presets()
             .iter()
-            .map(|preset| (preset.name, preset.max_size, preset.fps, preset.bitrate_mbps))
+            .map(|preset| {
+                (
+                    preset.name,
+                    preset.max_size,
+                    preset.fps,
+                    preset.bitrate_mbps,
+                )
+            })
             .collect();
         assert_eq!(
             table,
@@ -410,7 +426,10 @@ mod tests {
             let max_size_text = max_size.to_string();
             let fps_text = fps.to_string();
             let bitrate_text = format!("{bitrate}M");
-            assert_eq!(value_after(&args, "--max-size"), Some(max_size_text.as_str()));
+            assert_eq!(
+                value_after(&args, "--max-size"),
+                Some(max_size_text.as_str())
+            );
             assert_eq!(value_after(&args, "--max-fps"), Some(fps_text.as_str()));
             assert_eq!(
                 value_after(&args, "--video-bit-rate"),

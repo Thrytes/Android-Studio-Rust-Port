@@ -375,7 +375,10 @@ Frame 3: 20ms (app 12ms, render 8ms) trailing
         // 4 ms over budget, all of it application work.
         assert_eq!(attribute_overrun(&frame(1, 20.0, 14.0, 3.0), 16.0), "app");
         // Render thread dominates.
-        assert_eq!(attribute_overrun(&frame(2, 20.0, 2.0, 10.0), 16.0), "render");
+        assert_eq!(
+            attribute_overrun(&frame(2, 20.0, 2.0, 10.0), 16.0),
+            "render"
+        );
         // Neither thread explains the interval: compositor/GPU.
         assert_eq!(
             attribute_overrun(&frame(3, 20.0, 2.0, 2.0), 16.0),

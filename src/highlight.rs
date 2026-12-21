@@ -18,21 +18,132 @@ const ATTR: Color32 = Color32::from_rgb(0xBA, 0xBA, 0xBA);
 const INJECTION: Color32 = Color32::from_rgb(0xC6, 0x7D, 0xB0);
 
 const JAVA_KEYWORDS: &[&str] = &[
-    "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
-    "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
-    "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native",
-    "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp",
-    "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void",
-    "volatile", "while", "var", "record", "sealed", "yield", "true", "false", "null",
+    "abstract",
+    "assert",
+    "boolean",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "instanceof",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "new",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "try",
+    "void",
+    "volatile",
+    "while",
+    "var",
+    "record",
+    "sealed",
+    "yield",
+    "true",
+    "false",
+    "null",
 ];
 
 const RUST_KEYWORDS: &[&str] = &[
-    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
-    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
-    "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
-    "unsafe", "use", "where", "while", "union", "macro_rules", "u8", "u16", "u32", "u64", "u128",
-    "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool", "char", "str",
-    "String", "Option", "Some", "None", "Result", "Ok", "Err", "Vec", "Box",
+    "as",
+    "async",
+    "await",
+    "break",
+    "const",
+    "continue",
+    "crate",
+    "dyn",
+    "else",
+    "enum",
+    "extern",
+    "false",
+    "fn",
+    "for",
+    "if",
+    "impl",
+    "in",
+    "let",
+    "loop",
+    "match",
+    "mod",
+    "move",
+    "mut",
+    "pub",
+    "ref",
+    "return",
+    "self",
+    "Self",
+    "static",
+    "struct",
+    "super",
+    "trait",
+    "true",
+    "type",
+    "unsafe",
+    "use",
+    "where",
+    "while",
+    "union",
+    "macro_rules",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "u128",
+    "usize",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "i128",
+    "isize",
+    "f32",
+    "f64",
+    "bool",
+    "char",
+    "str",
+    "String",
+    "Option",
+    "Some",
+    "None",
+    "Result",
+    "Ok",
+    "Err",
+    "Vec",
+    "Box",
 ];
 
 fn format(font: &FontId, color: Color32) -> TextFormat {
@@ -78,7 +189,12 @@ fn code(text: &str, font: FontId, keywords: &[&str]) -> LayoutJob {
             while i < bytes.len() && bytes[i] != '\n' {
                 i += 1;
             }
-            push(&mut job, &font, &bytes[start..i].iter().collect::<String>(), COMMENT);
+            push(
+                &mut job,
+                &font,
+                &bytes[start..i].iter().collect::<String>(),
+                COMMENT,
+            );
             continue;
         }
         // Block comment.
@@ -89,7 +205,12 @@ fn code(text: &str, font: FontId, keywords: &[&str]) -> LayoutJob {
                 i += 1;
             }
             i = (i + 2).min(bytes.len());
-            push(&mut job, &font, &bytes[start..i].iter().collect::<String>(), COMMENT);
+            push(
+                &mut job,
+                &font,
+                &bytes[start..i].iter().collect::<String>(),
+                COMMENT,
+            );
             continue;
         }
         // String or char literal (single line, which is enough for the demo).
@@ -163,12 +284,7 @@ fn code(text: &str, font: FontId, keywords: &[&str]) -> LayoutJob {
 ///
 /// Falls back to [`layout`] when the tokens do not reconstruct `text`, so a
 /// one-frame-stale cache can never garble the editor.
-pub fn layout_tokens(
-    tokens: &[String],
-    text: &str,
-    extension: &str,
-    font: FontId,
-) -> LayoutJob {
+pub fn layout_tokens(tokens: &[String], text: &str, extension: &str, font: FontId) -> LayoutJob {
     if tokens_text(tokens) != text {
         return layout(text, extension, font);
     }
@@ -304,7 +420,12 @@ fn xml(text: &str, font: FontId) -> LayoutJob {
                 i += 1;
             }
             i = (i + 3).min(chars.len());
-            push(&mut job, &font, &chars[start..i].iter().collect::<String>(), COMMENT);
+            push(
+                &mut job,
+                &font,
+                &chars[start..i].iter().collect::<String>(),
+                COMMENT,
+            );
             continue;
         }
 
@@ -723,7 +844,10 @@ pub fn dirty_range(old: &str, new: &str) -> Option<DirtyRange> {
     } else {
         line_of(&old_chars, old_chars.len() - suffix - 1)
     };
-    Some(DirtyRange { start_line, end_line })
+    Some(DirtyRange {
+        start_line,
+        end_line,
+    })
 }
 
 /// Index of the first token of 1-based `line`, or `None` if the token stream
@@ -999,10 +1123,7 @@ mod tests {
     fn tokens_for_lines_keeps_comment_state_from_earlier_lines() {
         let text = "/* start\nmiddle\nend */\nlet x = 1;";
         let tokens = tokens_for_lines(text, 2, 2);
-        assert_eq!(
-            tokens,
-            vec!["cmt:middle".to_string(), "ws:\n".to_string()]
-        );
+        assert_eq!(tokens, vec!["cmt:middle".to_string(), "ws:\n".to_string()]);
     }
 
     #[test]
@@ -1022,9 +1143,7 @@ mod tests {
     fn block_comment_content_is_not_reinterpreted() {
         let tokens = tokens_for_lines("/* \"not a string\" // no */\nlet x = 1;", 1, 1);
         assert_eq!(tokens_text(&tokens), "/* \"not a string\" // no */\n");
-        assert!(tokens
-            .iter()
-            .all(|t| t.starts_with("cmt:") || t == "ws:\n"));
+        assert!(tokens.iter().all(|t| t.starts_with("cmt:") || t == "ws:\n"));
     }
 
     #[test]
@@ -1101,7 +1220,9 @@ mod tests {
 
     #[test]
     fn incremental_reuses_tokens_outside_the_edit() {
-        let old_text: String = (1..=40).map(|i| format!("let value_{i} = {i};\n")).collect();
+        let old_text: String = (1..=40)
+            .map(|i| format!("let value_{i} = {i};\n"))
+            .collect();
         let old_tokens = all_tokens(&old_text);
         let new_text = old_text.replacen("let value_2 = 2;", "let value_2 = 22;", 1);
         let new_tokens = incremental(&old_tokens, &new_text, &old_text);
@@ -1144,7 +1265,7 @@ mod tests {
         let old_tokens = all_tokens(old_text);
         // Closing the comment early re-colours every following line.
         let new_text = "let a = 1;\n// start\nmiddle\nend */\nlet b = 2;\n";
-        let new_tokens = incremental(&old_tokens, &new_text, old_text);
+        let new_tokens = incremental(&old_tokens, new_text, old_text);
         assert_eq!(new_tokens, all_tokens(new_text));
         assert!(new_tokens.iter().any(|t| t == "id:middle"));
         assert!(!new_tokens.iter().any(|t| t == "cmt:middle"));
@@ -1156,7 +1277,7 @@ mod tests {
         let old_tokens = all_tokens(old_text);
         // Dropping the hash turns the raw string into a one-line string.
         let new_text = "let s = \"\nraw\nlines\n\";\nlet t = 1;\n";
-        let new_tokens = incremental(&old_tokens, &new_text, old_text);
+        let new_tokens = incremental(&old_tokens, new_text, old_text);
         assert_eq!(new_tokens, all_tokens(new_text));
         assert!(new_tokens.iter().any(|t| t == "id:raw"));
         assert!(!new_tokens.iter().any(|t| t == "raw:raw"));

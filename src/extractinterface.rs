@@ -54,7 +54,9 @@ pub fn public_methods(text: &str) -> Vec<Method> {
 pub fn interface_for(class_name: &str, methods: &[Method]) -> String {
     let name = format!("I{class_name}");
     // A Kotlin signature always carries the `fun` keyword.
-    let java = !methods.iter().any(|method| method.signature.contains("fun "));
+    let java = !methods
+        .iter()
+        .any(|method| method.signature.contains("fun "));
     let mut out = format!("interface {name} {{");
     for method in methods.iter().filter(|method| method.public) {
         out.push('\n');
@@ -96,8 +98,8 @@ pub fn apply_implements(class_text: &str, interface_name: &str) -> Option<String
         }
     } else if let Some(colon) = top_level_colon(&chars, name_end, header_end) {
         let list_start = colon + 1;
-        let list_end =
-            find_top_level_word(&chars, &mask, list_start, header_end, "where").unwrap_or(header_end);
+        let list_end = find_top_level_word(&chars, &mask, list_start, header_end, "where")
+            .unwrap_or(header_end);
         let end = trim_end_index(&chars, list_end);
         let has_list = chars[list_start..end].iter().any(|ch| !ch.is_whitespace());
         let insertion = if has_list {
@@ -308,7 +310,10 @@ fn collect_members(
                     // A body-less Kotlin method ends at the newline, unless the
                     // line clearly continues (return type, `where`, ...).
                     let last = prev_non_space_char(chars, j);
-                    if !matches!(last, Some(':') | Some(',') | Some('(') | Some('=') | Some('<')) {
+                    if !matches!(
+                        last,
+                        Some(':') | Some(',') | Some('(') | Some('=') | Some('<')
+                    ) {
                         terminator = Terminator::Newline(j);
                         break;
                     }
@@ -857,8 +862,7 @@ fn first_identifier(text: &str) -> String {
 
 fn last_identifier(text: &str) -> String {
     text.split(|ch: char| !is_ident_part(ch))
-        .filter(|part| !part.is_empty())
-        .next_back()
+        .rfind(|part| !part.is_empty())
         .unwrap_or("")
         .to_string()
 }

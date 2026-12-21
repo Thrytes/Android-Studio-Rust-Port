@@ -178,7 +178,7 @@ fn diff_prefix_suffix(left: &[&str], right: &[&str]) -> Vec<DiffLine> {
     for (index, entry) in left.iter().take(prefix).enumerate() {
         out.push(line(
             DiffKind::Equal,
-            *entry,
+            entry,
             Some(index + 1),
             Some(index + 1),
         ));
@@ -190,7 +190,7 @@ fn diff_prefix_suffix(left: &[&str], right: &[&str]) -> Vec<DiffLine> {
         .take(left.len() - suffix)
         .skip(prefix)
     {
-        out.push(line(DiffKind::Delete, *entry, Some(index + 1), None));
+        out.push(line(DiffKind::Delete, entry, Some(index + 1), None));
     }
     for (index, entry) in right
         .iter()
@@ -198,7 +198,7 @@ fn diff_prefix_suffix(left: &[&str], right: &[&str]) -> Vec<DiffLine> {
         .take(right.len() - suffix)
         .skip(prefix)
     {
-        out.push(line(DiffKind::Insert, *entry, None, Some(index + 1)));
+        out.push(line(DiffKind::Insert, entry, None, Some(index + 1)));
     }
     for offset in 0..suffix {
         let left_index = left.len() - suffix + offset;

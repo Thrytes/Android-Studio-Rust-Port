@@ -22,9 +22,33 @@ pub struct Error {
 /// The list is deliberately concrete: accepting every dotted token would turn
 /// version numbers and sentence punctuation into fake manifest entries.
 const ENTRY_EXTENSIONS: &[&str] = &[
-    "xml", "so", "kt", "kts", "java", "json", "dex", "arsc", "png", "webp", "jpg",
-    "jpeg", "gif", "svg", "jar", "aar", "aidl", "txt", "pb", "proto", "properties",
-    "ttf", "otf", "mp3", "mp4", "wav", "ogg",
+    "xml",
+    "so",
+    "kt",
+    "kts",
+    "java",
+    "json",
+    "dex",
+    "arsc",
+    "png",
+    "webp",
+    "jpg",
+    "jpeg",
+    "gif",
+    "svg",
+    "jar",
+    "aar",
+    "aidl",
+    "txt",
+    "pb",
+    "proto",
+    "properties",
+    "ttf",
+    "otf",
+    "mp3",
+    "mp4",
+    "wav",
+    "ogg",
 ];
 
 /// Parse bundletool's `ERROR:` lines into structured errors.
@@ -159,8 +183,7 @@ fn quoted_module(text: &str) -> Option<String> {
 fn colon_module(text: &str) -> Option<String> {
     for raw in text.split_whitespace() {
         let token = raw.trim_matches(|ch: char| {
-            !(ch.is_ascii_alphanumeric()
-                || matches!(ch, ':' | '_' | '-' | '.' | '/' | '\\'))
+            !(ch.is_ascii_alphanumeric() || matches!(ch, ':' | '_' | '-' | '.' | '/' | '\\'))
         });
         let Some(rest) = token.strip_prefix(':') else {
             continue;
@@ -237,8 +260,7 @@ fn entry_token(raw: &str) -> Option<&str> {
 /// Trim punctuation around a token and drop a trailing `:line:column`.
 fn clean_token(raw: &str) -> &str {
     let token = raw.trim_matches(|ch: char| {
-        !(ch.is_ascii_alphanumeric()
-            || matches!(ch, '_' | '-' | '.' | '/' | '\\' | '$'))
+        !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '\\' | '$'))
     });
     let token = strip_line_suffix(token);
     token.trim_end_matches('.')
@@ -257,10 +279,7 @@ fn strip_line_suffix(mut token: &str) -> &str {
 
 /// Extension of the file name part of a path-like token.
 fn extension(token: &str) -> Option<&str> {
-    let name = token
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(token);
+    let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
     let (stem, extension) = name.rsplit_once('.')?;
     if stem.is_empty() || extension.is_empty() {
         None

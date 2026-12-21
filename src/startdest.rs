@@ -252,12 +252,11 @@ pub fn destination_ids(xml: &str) -> Vec<String> {
                     depth += 1;
                 }
             }
-            "fragment" | "dialog" | "activity"
-                if depth > 0 => {
-                    if let Some(id) = attr(&tag, "android:id") {
-                        push_id(&mut ids, id.value);
-                    }
+            "fragment" | "dialog" | "activity" if depth > 0 => {
+                if let Some(id) = attr(&tag, "android:id") {
+                    push_id(&mut ids, id.value);
                 }
+            }
             _ => {}
         }
     }
@@ -399,7 +398,10 @@ mod tests {
 
     #[test]
     fn set_start_missing_tag_none() {
-        assert_eq!(set_start("<fragment android:id=\"@+id/home\" />", "home"), None);
+        assert_eq!(
+            set_start("<fragment android:id=\"@+id/home\" />", "home"),
+            None
+        );
     }
 
     #[test]

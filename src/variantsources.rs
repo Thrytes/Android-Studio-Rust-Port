@@ -60,10 +60,7 @@ pub fn precedence(set: &SourceSet) -> u8 {
 /// resolves duplicates (same path after the `src/<set>` prefix) by precedence.
 /// The result is ordered by precedence descending, then path, so a resolver can
 /// take the first match.
-pub fn active_files<'a>(
-    files: &'a [(String, String)],
-    variant: &str,
-) -> Vec<&'a (String, String)> {
+pub fn active_files<'a>(files: &'a [(String, String)], variant: &str) -> Vec<&'a (String, String)> {
     let words = variant_words(variant);
     // The key is the path inside the source set: `main/Foo.kt` and
     // `debug/Foo.kt` are two versions of one file, not two files.
@@ -273,8 +270,8 @@ fn source_location(path: &str, root: Option<&str>) -> Option<(SourceSet, String)
         }
         let set = classify_set(name);
         let relative = parts[index + 2..].join("/");
-        let under_root = root
-            .is_some_and(|root| index > 0 && parts[index - 1].eq_ignore_ascii_case(root));
+        let under_root =
+            root.is_some_and(|root| index > 0 && parts[index - 1].eq_ignore_ascii_case(root));
         if under_root {
             return Some((set, relative));
         }
@@ -316,9 +313,9 @@ fn classify_set(name: &str) -> SourceSet {
 
 /// Does `name` end in a standard build type with a flavor prefix before it?
 fn ends_with_build_type(name: &str) -> bool {
-    ["Debug", "Release"].iter().any(|build_type| {
-        name.len() > build_type.len() && name.ends_with(build_type)
-    })
+    ["Debug", "Release"]
+        .iter()
+        .any(|build_type| name.len() > build_type.len() && name.ends_with(build_type))
 }
 
 /// Split a camel-case variant into lowercase words: `freeDebug` -> `free`, `debug`.
@@ -509,7 +506,10 @@ mod tests {
     fn active_files_excludes_tests() {
         let files = vec![
             file("app/src/main/java/com/example/Foo.kt", "fun foo() {}\n"),
-            file("app/src/test/java/com/example/FooTest.kt", "class FooTest\n"),
+            file(
+                "app/src/test/java/com/example/FooTest.kt",
+                "class FooTest\n",
+            ),
         ];
         let active = active_files(&files, "debug");
         assert_eq!(active.len(), 1);

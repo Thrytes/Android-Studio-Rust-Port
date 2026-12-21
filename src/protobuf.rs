@@ -353,7 +353,10 @@ mod tests {
 
     #[test]
     fn decodes_packed_varints() {
-        assert_eq!(packed_varints(&[0x01, 0x96, 0x01, 0xac, 0x02]), [1, 150, 300]);
+        assert_eq!(
+            packed_varints(&[0x01, 0x96, 0x01, 0xac, 0x02]),
+            [1, 150, 300]
+        );
         assert_eq!(packed_varints(&[]), Vec::<u64>::new());
         // Stops at the first malformed value.
         assert_eq!(packed_varints(&[0x01, 0x80]), [1]);

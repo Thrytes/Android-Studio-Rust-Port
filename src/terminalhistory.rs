@@ -110,7 +110,10 @@ mod tests {
         history.push("cargo test");
         history.push("cargo run");
 
-        assert_eq!(lines(&history), vec!["cargo run", "cargo test", "cargo build"]);
+        assert_eq!(
+            lines(&history),
+            vec!["cargo run", "cargo test", "cargo build"]
+        );
     }
 
     #[test]

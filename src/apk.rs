@@ -111,8 +111,8 @@ fn find_metadata(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 fn read_metadata(path: &Path) -> Result<serde_json::Value, String> {
-    let text = fs::read_to_string(path)
-        .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("invalid JSON in {}: {e}", path.display()))
 }
 
@@ -309,7 +309,14 @@ mod tests {
         dir
     }
 
-    fn write_variant(project: &Path, module: &str, dir: &str, variant: &str, app_id: &str, elements: usize) {
+    fn write_variant(
+        project: &Path,
+        module: &str,
+        dir: &str,
+        variant: &str,
+        app_id: &str,
+        elements: usize,
+    ) {
         let out = project
             .join(module)
             .join("build")
@@ -365,7 +372,11 @@ mod tests {
 
         let info = resolve(&project, ":app:assembleProDebug").unwrap();
         assert_eq!(info.application_id, "pkg.pro");
-        assert!(info.apk.ends_with("app-proDebug-0.apk"), "{}", info.apk.display());
+        assert!(
+            info.apk.ends_with("app-proDebug-0.apk"),
+            "{}",
+            info.apk.display()
+        );
         assert!(!info.apk.display().to_string().contains("free"));
 
         let _ = fs::remove_dir_all(&project);

@@ -106,8 +106,8 @@ pub fn previous<'a>(files: &'a [FileDiff], current: Option<&str>) -> Option<&'a 
     if files.is_empty() {
         return None;
     }
-    let index = current_index(files, current)
-        .map_or(0, |index| (index + files.len() - 1) % files.len());
+    let index =
+        current_index(files, current).map_or(0, |index| (index + files.len() - 1) % files.len());
     files.get(index)
 }
 
@@ -244,10 +244,13 @@ diff --git a/app/Util.kt b/app/Util.kt
     #[test]
     fn parse_defaults_missing_hunk_to_one() {
         let files = parse("+++ b/only.rs\nnot a hunk\n");
-        assert_eq!(files, vec![FileDiff {
-            path: "only.rs".to_string(),
-            first_hunk_line: 1,
-        }]);
+        assert_eq!(
+            files,
+            vec![FileDiff {
+                path: "only.rs".to_string(),
+                first_hunk_line: 1,
+            }]
+        );
 
         // A following header must not swallow the file that had no hunk.
         let files = parse("+++ b/empty.rs\n+++ b/next.rs\n@@ -1 +7,2 @@\n");

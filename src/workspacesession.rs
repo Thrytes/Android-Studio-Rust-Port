@@ -98,12 +98,12 @@ pub fn serialize(session: &Session) -> String {
 
 /// Restore the parts of a session that still exist on disk.
 ///
+/// Restored tabs, active index, `(path, dirty)` list and missing paths.
+pub type RestoredSession = (Vec<String>, usize, Vec<(String, bool)>, Vec<String>);
+
 /// The active index is clamped to the filtered tab list because the persisted
 /// index may point at a document that has since been deleted.
-pub fn restore(
-    session: &Session,
-    existing: &[String],
-) -> (Vec<String>, usize, Vec<(String, bool)>, Vec<String>) {
+pub fn restore(session: &Session, existing: &[String]) -> RestoredSession {
     let mut tabs = Vec::new();
     let mut missing = Vec::new();
 
@@ -122,9 +122,7 @@ pub fn restore(
 
 /// Return the active tab, clamping an out-of-range persisted index.
 pub fn active_tab(session: &Session) -> Option<&String> {
-    let index = session
-        .active
-        .min(session.tabs.len().saturating_sub(1));
+    let index = session.active.min(session.tabs.len().saturating_sub(1));
     session.tabs.get(index)
 }
 
@@ -252,9 +250,8 @@ mod tests {
                 ("Build".to_string(), true)
             ]
         );
-        assert!(serialize(&session).contains(
-            "pane=Project:shown\npane=Terminal:hidden\npane=Build:shown\n"
-        ));
+        assert!(serialize(&session)
+            .contains("pane=Project:shown\npane=Terminal:hidden\npane=Build:shown\n"));
     }
 
     #[test]

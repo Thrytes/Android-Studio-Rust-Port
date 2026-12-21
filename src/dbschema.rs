@@ -161,9 +161,7 @@ fn lex(text: &str) -> Vec<Token> {
             }
         } else if current == '/' && chars.get(index + 1) == Some(&'*') {
             index += 2;
-            while index + 1 < chars.len()
-                && !(chars[index] == '*' && chars[index + 1] == '/')
-            {
+            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
                 index += 1;
             }
             index = (index + 2).min(chars.len());
@@ -208,9 +206,7 @@ fn lex(text: &str) -> Vec<Token> {
         } else if current.is_alphanumeric() || current == '_' || current == '$' {
             let start = index;
             while index < chars.len()
-                && (chars[index].is_alphanumeric()
-                    || chars[index] == '_'
-                    || chars[index] == '$')
+                && (chars[index].is_alphanumeric() || chars[index] == '_' || chars[index] == '$')
             {
                 index += 1;
             }
@@ -242,11 +238,7 @@ fn statements(tokens: &[Token]) -> Vec<&[Token]> {
     result
 }
 
-fn parse_statement(
-    tokens: &[Token],
-    tables: &mut Vec<Table>,
-    indexes: &mut Vec<(String, String)>,
-) {
+fn parse_statement(tokens: &[Token], tables: &mut Vec<Table>, indexes: &mut Vec<(String, String)>) {
     let mut index = 0;
     if !tokens
         .get(index)
@@ -325,10 +317,7 @@ fn parse_table(tokens: &[Token], mut index: usize, tables: &mut Vec<Table>) {
     let Some(name) = read_name(tokens, &mut index) else {
         return;
     };
-    if !tokens
-        .get(index)
-        .is_some_and(|token| is_symbol(token, '('))
-    {
+    if !tokens.get(index).is_some_and(|token| is_symbol(token, '(')) {
         return;
     }
     let Some(close) = matching_paren(tokens, index) else {
@@ -376,19 +365,12 @@ fn parse_table(tokens: &[Token], mut index: usize, tables: &mut Vec<Table>) {
     });
 }
 
-fn parse_index(
-    tokens: &[Token],
-    mut index: usize,
-    indexes: &mut Vec<(String, String)>,
-) {
+fn parse_index(tokens: &[Token], mut index: usize, indexes: &mut Vec<(String, String)>) {
     skip_if_not_exists(tokens, &mut index);
     let Some(index_name) = read_name(tokens, &mut index) else {
         return;
     };
-    if !tokens
-        .get(index)
-        .is_some_and(|token| is_word(token, "ON"))
-    {
+    if !tokens.get(index).is_some_and(|token| is_word(token, "ON")) {
         return;
     }
     index += 1;
@@ -400,10 +382,7 @@ fn parse_index(
 
 /// Index of the `)` matching the `(` at `open`.
 fn matching_paren(tokens: &[Token], open: usize) -> Option<usize> {
-    if !tokens
-        .get(open)
-        .is_some_and(|token| is_symbol(token, '('))
-    {
+    if !tokens.get(open).is_some_and(|token| is_symbol(token, '(')) {
         return None;
     }
     let mut depth: usize = 0;
@@ -445,14 +424,7 @@ fn is_table_constraint(tokens: &[Token]) -> bool {
     };
     matches!(
         first.to_ascii_uppercase().as_str(),
-        "CONSTRAINT"
-            | "PRIMARY"
-            | "FOREIGN"
-            | "UNIQUE"
-            | "CHECK"
-            | "KEY"
-            | "INDEX"
-            | "EXCLUDE"
+        "CONSTRAINT" | "PRIMARY" | "FOREIGN" | "UNIQUE" | "CHECK" | "KEY" | "INDEX" | "EXCLUDE"
     )
 }
 
@@ -486,13 +458,15 @@ fn has_primary_key(tokens: &[Token]) -> bool {
         match token {
             Token::Symbol('(') => depth += 1,
             Token::Symbol(')') => depth = depth.saturating_sub(1),
-            Token::Word(text) if depth == 0 && text.eq_ignore_ascii_case("PRIMARY")
-                && tokens
-                    .get(index + 1)
-                    .is_some_and(|next| is_word(next, "KEY"))
-                => {
-                    return true;
-                }
+            Token::Word(text)
+                if depth == 0
+                    && text.eq_ignore_ascii_case("PRIMARY")
+                    && tokens
+                        .get(index + 1)
+                        .is_some_and(|next| is_word(next, "KEY")) =>
+            {
+                return true;
+            }
             _ => {}
         }
     }
@@ -580,9 +554,7 @@ mod tests {
 
     #[test]
     fn parses_one_table() {
-        let tables = parse_sql(
-            "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
-        );
+        let tables = parse_sql("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);");
         assert_eq!(tables.len(), 1);
         assert_eq!(tables[0].name, "users");
         assert_eq!(tables[0].columns.len(), 2);
@@ -620,9 +592,8 @@ mod tests {
 
     #[test]
     fn marks_primary_key_flag() {
-        let tables = parse_sql(
-            "CREATE TABLE members (id INTEGER, email TEXT, PRIMARY KEY (id, email));",
-        );
+        let tables =
+            parse_sql("CREATE TABLE members (id INTEGER, email TEXT, PRIMARY KEY (id, email));");
         assert!(tables[0].columns[0].primary);
         assert!(tables[0].columns[1].primary);
 
@@ -647,7 +618,10 @@ mod tests {
     #[test]
     fn finds_case_insensitively_and_reports_missing() {
         let tables = sample_tables();
-        assert_eq!(find(&tables, "USERS").map(|table| table.name.as_str()), Some("users"));
+        assert_eq!(
+            find(&tables, "USERS").map(|table| table.name.as_str()),
+            Some("users")
+        );
         assert!(find(&tables, "missing").is_none());
     }
 

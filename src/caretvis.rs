@@ -106,7 +106,7 @@ pub fn apply(caret: &Caret, editor: &str) -> (u32, u32) {
 /// The caret is visible during even blink phases. A zero interval means no
 /// blinking at all, so the caret stays visible at every elapsed time.
 pub fn blink_phase(blink_ms: u32, elapsed: u32) -> bool {
-    blink_ms == 0 || (elapsed / blink_ms) % 2 == 0
+    blink_ms == 0 || (elapsed / blink_ms).is_multiple_of(2)
 }
 
 /// Check that the caret settings are within the editor's supported range.

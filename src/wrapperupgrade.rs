@@ -41,9 +41,7 @@ pub fn parse(text: &str) -> Wrapper {
         let value = value.trim();
         match key.trim() {
             "distributionUrl" => distribution_url = unescape(value),
-            "distributionSha256Sum" if !value.is_empty() => {
-                checksum = Some(value.to_string())
-            }
+            "distributionSha256Sum" if !value.is_empty() => checksum = Some(value.to_string()),
             _ => {}
         }
     }
@@ -249,7 +247,8 @@ distributionSha256Sum=544c35d6bd849ae8a5ed0bcea39ba677dc40f49df7d1835561582da200
 zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists";
 
-    const ALL_PROPERTIES: &str = r"distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-all.zip";
+    const ALL_PROPERTIES: &str =
+        r"distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-all.zip";
 
     #[test]
     fn parses_version_and_flavor() {

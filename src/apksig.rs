@@ -219,7 +219,7 @@ Verifies
 Verified using v1 scheme (JAR signing): false
 Verified using v2 scheme (APK Signature Scheme v2): true
 ";
-        assert_eq!(parse(v2_only).0, true);
+        assert!(parse(v2_only).0);
 
         let (valid, schemes) = parse("Verified using v3 scheme (APK Signature Scheme v3): false\n");
         assert!(!valid);

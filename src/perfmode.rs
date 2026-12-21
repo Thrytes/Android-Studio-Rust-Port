@@ -21,15 +21,13 @@
 ///
 /// The cycle order is Lite -> Balanced -> Performance -> Lite, and Balanced is
 /// the default because it is the only mode that needs no user decision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
     Lite,
     #[default]
     Balanced,
     Performance,
 }
-
 
 impl Mode {
     /// Every mode in cycle order, useful for menus and exhaustive tests.

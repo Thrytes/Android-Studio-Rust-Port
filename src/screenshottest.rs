@@ -39,7 +39,12 @@ pub fn compare(reference: &[u8], actual: &[u8], tolerance: u8) -> Option<Compari
     let mut changed_pixels = 0;
     let mut max_delta = 0;
 
-    for (reference_pixel, actual_pixel) in reference.as_chunks::<4>().0.iter().zip(actual.as_chunks::<4>().0) {
+    for (reference_pixel, actual_pixel) in reference
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(actual.as_chunks::<4>().0)
+    {
         let mut changed = false;
         for (reference_channel, actual_channel) in reference_pixel.iter().zip(actual_pixel) {
             let delta = reference_channel.abs_diff(*actual_channel);

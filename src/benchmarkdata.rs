@@ -64,8 +64,8 @@ pub fn parse(json: &str) -> Result<Vec<Benchmark>, String> {
     let Json::Object(fields) = document else {
         return Err("benchmarkData.json must be a JSON object".to_string());
     };
-    let benchmarks = member(&fields, "benchmarks")
-        .ok_or_else(|| "missing \"benchmarks\" array".to_string())?;
+    let benchmarks =
+        member(&fields, "benchmarks").ok_or_else(|| "missing \"benchmarks\" array".to_string())?;
     let Json::Array(entries) = benchmarks else {
         return Err("\"benchmarks\" must be an array".to_string());
     };
@@ -137,14 +137,14 @@ fn parse_benchmark(value: &Json, index: usize) -> Result<Benchmark, String> {
     let Json::Object(fields) = value else {
         return Err(format!("benchmark #{index} is not an object"));
     };
-    let name = match member(&fields, "name") {
+    let name = match member(fields, "name") {
         Some(Json::String(name)) => name.clone(),
         Some(_) => return Err(format!("benchmark #{index}: \"name\" is not a string")),
         None => return Err(format!("benchmark #{index}: missing \"name\"")),
     };
-    let class = optional_string(&fields, "className", index)?;
-    let test = optional_string(&fields, "test", index)?;
-    let metrics = match member(&fields, "metrics") {
+    let class = optional_string(fields, "className", index)?;
+    let test = optional_string(fields, "test", index)?;
+    let metrics = match member(fields, "metrics") {
         None | Some(Json::Null) => Vec::new(),
         Some(Json::Object(entries)) => entries
             .iter()
@@ -166,12 +166,12 @@ fn parse_metric(name: &str, value: &Json, benchmark_index: usize) -> Result<Metr
     let Json::Object(fields) = value else {
         return Err(format!("{context} is not an object"));
     };
-    let percentiles = match member(&fields, "percentiles") {
+    let percentiles = match member(fields, "percentiles") {
         None | Some(Json::Null) => None,
         Some(Json::Object(entries)) => Some(entries.as_slice()),
         Some(_) => return Err(format!("{context}: \"percentiles\" is not an object")),
     };
-    let runs = match member(&fields, "runs") {
+    let runs = match member(fields, "runs") {
         None | Some(Json::Null) => Vec::new(),
         Some(Json::Array(values)) => values
             .iter()
@@ -184,9 +184,9 @@ fn parse_metric(name: &str, value: &Json, benchmark_index: usize) -> Result<Metr
     };
     Ok(Metric {
         name: name.to_string(),
-        minimum: optional_number(&fields, "minimum", &context)?,
-        median: optional_number(&fields, "median", &context)?,
-        maximum: optional_number(&fields, "maximum", &context)?,
+        minimum: optional_number(fields, "minimum", &context)?,
+        median: optional_number(fields, "median", &context)?,
+        maximum: optional_number(fields, "maximum", &context)?,
         p50: percentile(percentiles, "P50", &context)?,
         p90: percentile(percentiles, "P90", &context)?,
         p95: percentile(percentiles, "P95", &context)?,
@@ -634,10 +634,7 @@ mod tests {
     #[test]
     fn empty_benchmarks_array_is_ok() {
         assert_eq!(parse("{\"benchmarks\": []}").unwrap(), Vec::new());
-        assert_eq!(
-            parse(" { \"benchmarks\" : [ ] } ").unwrap(),
-            Vec::new()
-        );
+        assert_eq!(parse(" { \"benchmarks\" : [ ] } ").unwrap(), Vec::new());
     }
 
     #[test]

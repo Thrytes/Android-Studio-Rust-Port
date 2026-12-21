@@ -28,10 +28,7 @@ pub fn parse(manifest: &str) -> Option<(String, String)> {
 /// the table knows about.
 pub fn dimensions(path: &str, sizes: &[(String, (u32, u32))]) -> Option<(u32, u32)> {
     for segment in path.split(['/', '\\']) {
-        if let Some((_, size)) = sizes
-            .iter()
-            .find(|(folder, _)| folder.as_str() == segment)
-        {
+        if let Some((_, size)) = sizes.iter().find(|(folder, _)| folder.as_str() == segment) {
             return Some(*size);
         }
     }

@@ -400,11 +400,7 @@ fn skip_annotation(tokens: &[Token<'_>], start: usize) -> usize {
 ///
 /// Returns the declaration and the index of the token where its header ends
 /// (typically `{`), so the caller can keep scanning the body.
-fn parse_declaration(
-    tokens: &[Token<'_>],
-    start: usize,
-    path: &str,
-) -> Option<(TypeDecl, usize)> {
+fn parse_declaration(tokens: &[Token<'_>], start: usize, path: &str) -> Option<(TypeDecl, usize)> {
     let mut i = start;
 
     // Kotlin spells enums `enum class E`; the class token is the declaration.
@@ -456,8 +452,11 @@ fn parse_declaration(
                 i += 1;
                 // Java list: `implements` starts its own clause.
                 loop {
-                    let end =
-                        entry_end(tokens, i, &[",", "{", "}", "extends", "implements", "permits"]);
+                    let end = entry_end(
+                        tokens,
+                        i,
+                        &[",", "{", "}", "extends", "implements", "permits"],
+                    );
                     if let Some(name) = normalize_supertype(&tokens[i..end]) {
                         supertypes.push(name);
                     }
@@ -571,10 +570,7 @@ mod tests {
     fn kotlin_interface_list() {
         let decls = parse("class Button : View(), Clickable, Focusable {\n");
 
-        assert_eq!(
-            decls[0].supertypes,
-            vec!["View", "Clickable", "Focusable"]
-        );
+        assert_eq!(decls[0].supertypes, vec!["View", "Clickable", "Focusable"]);
     }
 
     #[test]
@@ -649,10 +645,7 @@ class RoundCircle : Circle
     fn java_extends_and_implements() {
         let decls = parse("class MyView extends View implements Clickable, Focusable {}\n");
 
-        assert_eq!(
-            decls[0].supertypes,
-            vec!["View", "Clickable", "Focusable"]
-        );
+        assert_eq!(decls[0].supertypes, vec!["View", "Clickable", "Focusable"]);
     }
 
     #[test]
@@ -808,8 +801,14 @@ class Bugfix : Main
 ",
         );
 
-        assert_eq!(summary(&decls, "Main"), "Main: 3 supertype(s), 2 subtype(s)");
-        assert_eq!(summary(&decls, "Missing"), "Missing: 0 supertype(s), 0 subtype(s)");
+        assert_eq!(
+            summary(&decls, "Main"),
+            "Main: 3 supertype(s), 2 subtype(s)"
+        );
+        assert_eq!(
+            summary(&decls, "Missing"),
+            "Missing: 0 supertype(s), 0 subtype(s)"
+        );
     }
 
     #[test]

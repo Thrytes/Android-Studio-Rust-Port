@@ -25,7 +25,9 @@ pub fn resolve(
     java_home: Option<&str>,
     wrapper_properties: &str,
 ) -> Option<JdkChoice> {
-    if let Some(path) = property(gradle_properties, "org.gradle.java.home").filter(|path| !path.is_empty()) {
+    if let Some(path) =
+        property(gradle_properties, "org.gradle.java.home").filter(|path| !path.is_empty())
+    {
         return Some(choice("gradle.properties", path));
     }
 
@@ -406,14 +408,19 @@ mod tests {
     #[test]
     fn java_home_fallback() {
         assert_eq!(
-            resolve("", Some("C:\\Program Files\\Java\\jdk-17"), "javaHome=C:\\pinned"),
+            resolve(
+                "",
+                Some("C:\\Program Files\\Java\\jdk-17"),
+                "javaHome=C:\\pinned"
+            ),
             Some(picked("JAVA_HOME", "C:\\Program Files\\Java\\jdk-17"))
         );
     }
 
     #[test]
     fn wrapper_entry() {
-        let wrapper = "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip\n\
+        let wrapper =
+            "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip\n\
                        java.home=C:\\Java\\wrapper-jdk\n";
         assert_eq!(
             resolve("", None, wrapper),
@@ -433,7 +440,10 @@ mod tests {
         let gradle = "org.gradle.java.home=\"C:\\Program Files\\Java\\jdk-17\"\n";
         assert_eq!(
             resolve(gradle, None, ""),
-            Some(picked("gradle.properties", "C:\\Program Files\\Java\\jdk-17"))
+            Some(picked(
+                "gradle.properties",
+                "C:\\Program Files\\Java\\jdk-17"
+            ))
         );
     }
 
@@ -639,10 +649,7 @@ mod tests {
 
     #[test]
     fn options_put_the_current_choice_first() {
-        let installed = [
-            "C:\\Java\\jdk-21".to_string(),
-            "C:/Java/JDK-17".to_string(),
-        ];
+        let installed = ["C:\\Java\\jdk-21".to_string(), "C:/Java/JDK-17".to_string()];
         let current = picked("gradle.properties", "C:\\Java\\jdk-17");
         assert_eq!(
             options(&current, Some("C:\\Java\\jdk-17"), &installed),

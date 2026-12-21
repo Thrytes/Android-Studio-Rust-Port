@@ -334,7 +334,10 @@ mod tests {
             Some(TouchPoint { x: 1919, y: 1079 })
         );
         // Just past the right edge is letterbox again.
-        assert_eq!(map_pointer(frame, area, (1000.5, 500.0), Rotation::R0), None);
+        assert_eq!(
+            map_pointer(frame, area, (1000.5, 500.0), Rotation::R0),
+            None
+        );
     }
 
     #[test]

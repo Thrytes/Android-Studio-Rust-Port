@@ -72,10 +72,7 @@ pub fn parse_request(text: &str) -> Option<(f32, String)> {
             }
             amount = Some(value);
         } else if density.is_none() {
-            let name = token
-                .strip_prefix('@')
-                .unwrap_or(token)
-                .trim_matches('-');
+            let name = token.strip_prefix('@').unwrap_or(token).trim_matches('-');
             if name.is_empty() {
                 return None;
             }

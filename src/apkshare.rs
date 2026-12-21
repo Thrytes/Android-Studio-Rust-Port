@@ -257,9 +257,7 @@ fn handle_client(mut stream: TcpStream, session: &ShareSession, downloads: &Atom
     };
     let reader = BufReader::new(reader);
     let mut request_line = String::new();
-    let _ = reader
-        .take(MAX_REQUEST_LINE)
-        .read_line(&mut request_line);
+    let _ = reader.take(MAX_REQUEST_LINE).read_line(&mut request_line);
 
     if request_path(&request_line, &session.token).is_none() || is_expired(session, unix_now()) {
         write_not_found(&mut stream);
@@ -327,17 +325,13 @@ fn write_not_found(stream: &mut TcpStream) {
 
 fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
     let mut state = SHA256_INITIAL;
-    let mut chunks = bytes.chunks_exact(64);
-    for chunk in &mut chunks {
-        let Ok(block) = <&[u8; 64]>::try_from(chunk) else {
-            continue;
-        };
+    let (blocks, rest) = bytes.as_chunks::<64>();
+    for block in blocks {
         sha256_compress(&mut state, block);
     }
 
     // Padding is assembled in one or two blocks instead of copying the whole
     // input: APKs are large and this function only needs the tail.
-    let rest = chunks.remainder();
     let mut tail = [0u8; 128];
     tail[..rest.len()].copy_from_slice(rest);
     tail[rest.len()] = 0x80;
@@ -345,10 +339,7 @@ fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
     let bit_len = (bytes.len() as u64).wrapping_mul(8);
     tail[tail_len - 8..tail_len].copy_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in tail[..tail_len].chunks_exact(64) {
-        let Ok(block) = <&[u8; 64]>::try_from(chunk) else {
-            continue;
-        };
+    for block in tail[..tail_len].as_chunks::<64>().0 {
         sha256_compress(&mut state, block);
     }
 
@@ -361,7 +352,7 @@ fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
 
 fn sha256_compress(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut schedule = [0u32; 64];
-    for (word, bytes) in schedule.iter_mut().zip(block.chunks_exact(4)) {
+    for (word, bytes) in schedule.iter_mut().zip(block.as_chunks::<4>().0) {
         *word = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     }
     for index in 16..64 {
@@ -514,9 +505,9 @@ mod tests {
         let first = token(12345);
         assert_eq!(first, token(12345));
         assert_eq!(first.len(), 32);
-        assert!(first.bytes().all(|byte| {
-            byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
-        }));
+        assert!(first
+            .bytes()
+            .all(|byte| { byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte) }));
         assert_ne!(token(0), "0".repeat(32));
         assert_ne!(token(1), token(2));
     }
@@ -550,7 +541,7 @@ mod tests {
             format!("GET /{token}/../{token}.apk HTTP/1.1"),
             format!("GET http://127.0.0.1/{token}.apk HTTP/1.1"),
             format!("GET //127.0.0.1/{token}.apk HTTP/1.1"),
-            format!("GET /wrong.apk HTTP/1.1"),
+            "GET /wrong.apk HTTP/1.1".to_string(),
             format!("GET  /{token}.apk HTTP/1.1"),
             format!("get /{token}.apk HTTP/1.1"),
         ];

@@ -212,16 +212,16 @@ mod tests {
     #[test]
     fn silhouette_flags_opaque_background() {
         let alpha = vec![255u8; 24 * 24];
-        assert_eq!(
-            silhouette_check(&alpha, 24, 24),
-            vec!["opaque background"]
-        );
+        assert_eq!(silhouette_check(&alpha, 24, 24), vec!["opaque background"]);
     }
 
     #[test]
     fn silhouette_flags_size_mismatch() {
         // Square dimensions, wrong buffer length: only the size is wrong.
-        assert_eq!(silhouette_check(&[0, 128, 128, 128, 128], 2, 2), vec!["wrong size"]);
+        assert_eq!(
+            silhouette_check(&[0, 128, 128, 128, 128], 2, 2),
+            vec!["wrong size"]
+        );
     }
 
     #[test]

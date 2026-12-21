@@ -107,10 +107,7 @@ mod tests {
     fn set_then_get_returns_the_location() {
         let mut bookmarks = NumberedBookmarks::new();
         bookmarks.set(3, Path::new("src/main.rs"), 42);
-        assert_eq!(
-            bookmarks.get(3),
-            Some(&(PathBuf::from("src/main.rs"), 42))
-        );
+        assert_eq!(bookmarks.get(3), Some(&(PathBuf::from("src/main.rs"), 42)));
         assert_eq!(bookmarks.get(4), None);
     }
 

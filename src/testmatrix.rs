@@ -85,8 +85,7 @@ fn android_api(token: &str) -> Option<u32> {
 /// Last run of digits in a name, e.g. `Pixel_2_API_30` -> 30.
 fn api_in_name(name: &str) -> Option<u32> {
     name.split(|character: char| !character.is_ascii_digit())
-        .filter(|run| !run.is_empty())
-        .next_back()?
+        .rfind(|run| !run.is_empty())?
         .parse()
         .ok()
 }

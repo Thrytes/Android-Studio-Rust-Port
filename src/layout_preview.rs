@@ -712,6 +712,7 @@ fn gravity_offset(gravity: Gravity, free: u32) -> u32 {
 }
 
 /// Place children in a linear stack, honouring weights and gravity.
+#[allow(clippy::too_many_arguments)]
 fn place_linear(
     node: &ViewNode,
     content_x: u32,
@@ -796,6 +797,7 @@ fn place_linear(
 /// Weighted children are sized like `0dp` children: they take their share of
 /// the leftover space instead of their declared main-axis dimension. The last
 /// weighted child absorbs the rounding remainder so the shares always add up.
+#[allow(clippy::too_many_arguments)]
 fn place_weighted(
     node: &ViewNode,
     content_x: u32,
@@ -1159,16 +1161,31 @@ mod tests {
         assert_eq!(placed.len(), 3);
         assert_eq!(
             rect_of(&placed, "LinearLayout"),
-            Rect { x: 0, y: 0, width: 100, height: 200 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 200
+            }
         );
         // "Hi" = 2 chars * 7 px, one text line tall.
         assert_eq!(
             rect_of(&placed, "TextView"),
-            Rect { x: 0, y: 0, width: 14, height: 18 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 14,
+                height: 18
+            }
         );
         assert_eq!(
             rect_of(&placed, "Button"),
-            Rect { x: 0, y: 18, width: 100, height: 48 }
+            Rect {
+                x: 0,
+                y: 18,
+                width: 100,
+                height: 48
+            }
         );
     }
 
@@ -1188,11 +1205,21 @@ mod tests {
         let placed = layout(&parse_layout(xml), 200, 100);
         assert_eq!(
             rect_of(&placed, "View"),
-            Rect { x: 0, y: 0, width: 30, height: 100 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 30,
+                height: 100
+            }
         );
         assert_eq!(
             rect_of(&placed, "TextView"),
-            Rect { x: 30, y: 0, width: 21, height: 10 }
+            Rect {
+                x: 30,
+                y: 0,
+                width: 21,
+                height: 10
+            }
         );
     }
 
@@ -1216,12 +1243,22 @@ mod tests {
         let placed = layout(&parse_layout(xml), 200, 300);
         assert_eq!(
             rect_of(&placed, "FrameLayout#card"),
-            Rect { x: 0, y: 0, width: 200, height: 100 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 200,
+                height: 100
+            }
         );
         // Match-parent child fills the card's content box.
         assert_eq!(
             rect_of(&placed, "TextView"),
-            Rect { x: 10, y: 10, width: 180, height: 80 }
+            Rect {
+                x: 10,
+                y: 10,
+                width: 180,
+                height: 80
+            }
         );
     }
 
@@ -1242,11 +1279,21 @@ mod tests {
         let placed = layout(&parse_layout(xml), 120, 90);
         assert_eq!(
             rect_of(&placed, "View#back"),
-            Rect { x: 0, y: 0, width: 120, height: 90 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 120,
+                height: 90
+            }
         );
         assert_eq!(
             rect_of(&placed, "View#front"),
-            Rect { x: 0, y: 0, width: 50, height: 50 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 50,
+                height: 50
+            }
         );
     }
 
@@ -1271,12 +1318,22 @@ mod tests {
         // Content origin (10, 10); the margin insets the first child on all sides.
         assert_eq!(
             rect_of(&placed, "View#first"),
-            Rect { x: 15, y: 15, width: 70, height: 20 }
+            Rect {
+                x: 15,
+                y: 15,
+                width: 70,
+                height: 20
+            }
         );
         // Cursor after the first child: 5 + 20 + 5 = 30.
         assert_eq!(
             rect_of(&placed, "View#second"),
-            Rect { x: 10, y: 40, width: 80, height: 20 }
+            Rect {
+                x: 10,
+                y: 40,
+                width: 80,
+                height: 20
+            }
         );
     }
 
@@ -1295,7 +1352,12 @@ mod tests {
         // 4 chars * 7 px and 18 px tall, plus 3 px padding on every side.
         assert_eq!(
             rect_of(&placed, "TextView"),
-            Rect { x: 0, y: 0, width: 34, height: 24 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 34,
+                height: 24
+            }
         );
     }
 
@@ -1314,7 +1376,12 @@ mod tests {
         let placed = layout(&parse_layout(xml), 40, 10);
         assert_eq!(
             rect_of(&placed, "TextView"),
-            Rect { x: 0, y: 0, width: 40, height: 10 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 40,
+                height: 10
+            }
         );
     }
 
@@ -1380,7 +1447,12 @@ mod tests {
         let placed = layout(&parse_layout(xml), 100, 80);
         assert_eq!(
             rect_of(&placed, "View#fill"),
-            Rect { x: 12, y: 12, width: 76, height: 56 }
+            Rect {
+                x: 12,
+                y: 12,
+                width: 76,
+                height: 56
+            }
         );
     }
 
@@ -1410,15 +1482,30 @@ mod tests {
         // Height: tallest child 14 + 2*3 margin + 2*5 padding = 30.
         assert_eq!(
             rect_of(&placed, "LinearLayout#row"),
-            Rect { x: 0, y: 0, width: 66, height: 30 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 66,
+                height: 30
+            }
         );
         assert_eq!(
             rect_of(&placed, "View#a"),
-            Rect { x: 5, y: 5, width: 30, height: 10 }
+            Rect {
+                x: 5,
+                y: 5,
+                width: 30,
+                height: 10
+            }
         );
         assert_eq!(
             rect_of(&placed, "View#b"),
-            Rect { x: 38, y: 8, width: 20, height: 14 }
+            Rect {
+                x: 38,
+                y: 8,
+                width: 20,
+                height: 14
+            }
         );
     }
 
@@ -1437,7 +1524,12 @@ mod tests {
         let placed = layout(&parse_layout(xml), 100, 100);
         assert_eq!(
             rect_of(&placed, "View#box"),
-            Rect { x: 9, y: 9, width: 20, height: 20 }
+            Rect {
+                x: 9,
+                y: 9,
+                width: 20,
+                height: 20
+            }
         );
     }
 
@@ -1461,11 +1553,21 @@ mod tests {
         let placed = layout(&parse_layout(xml), 100, 40);
         assert_eq!(
             rect_of(&placed, "View#one"),
-            Rect { x: 0, y: 0, width: 25, height: 40 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 25,
+                height: 40
+            }
         );
         assert_eq!(
             rect_of(&placed, "View#three"),
-            Rect { x: 25, y: 0, width: 75, height: 40 }
+            Rect {
+                x: 25,
+                y: 0,
+                width: 75,
+                height: 40
+            }
         );
     }
 
@@ -1494,15 +1596,30 @@ mod tests {
         // Base = 100 - 10 margin = 90; fixed takes 20; the rest splits 35/35.
         assert_eq!(
             rect_of(&placed, "View#fixed"),
-            Rect { x: 0, y: 0, width: 20, height: 10 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 20,
+                height: 10
+            }
         );
         assert_eq!(
             rect_of(&placed, "View#one"),
-            Rect { x: 25, y: 5, width: 35, height: 10 }
+            Rect {
+                x: 25,
+                y: 5,
+                width: 35,
+                height: 10
+            }
         );
         assert_eq!(
             rect_of(&placed, "View#two"),
-            Rect { x: 65, y: 0, width: 35, height: 10 }
+            Rect {
+                x: 65,
+                y: 0,
+                width: 35,
+                height: 10
+            }
         );
     }
 
@@ -1521,7 +1638,12 @@ mod tests {
         let placed = layout(&parse_layout(centered_xml), 100, 100);
         assert_eq!(
             rect_of(&placed, "View#centered"),
-            Rect { x: 30, y: 40, width: 40, height: 20 }
+            Rect {
+                x: 30,
+                y: 40,
+                width: 40,
+                height: 20
+            }
         );
 
         let ended_xml = r#"
@@ -1538,7 +1660,12 @@ mod tests {
         let placed = layout(&parse_layout(ended_xml), 100, 100);
         assert_eq!(
             rect_of(&placed, "View#right"),
-            Rect { x: 70, y: 0, width: 30, height: 10 }
+            Rect {
+                x: 70,
+                y: 0,
+                width: 30,
+                height: 10
+            }
         );
     }
 
@@ -1565,15 +1692,30 @@ mod tests {
         let placed = layout(&parse_layout(xml), 200, 300);
         assert_eq!(
             rect_of(&placed, "LinearLayout#column"),
-            Rect { x: 10, y: 10, width: 180, height: 50 }
+            Rect {
+                x: 10,
+                y: 10,
+                width: 180,
+                height: 50
+            }
         );
         assert_eq!(
             rect_of(&placed, "View#top"),
-            Rect { x: 10, y: 10, width: 180, height: 20 }
+            Rect {
+                x: 10,
+                y: 10,
+                width: 180,
+                height: 20
+            }
         );
         assert_eq!(
             rect_of(&placed, "View#bottom"),
-            Rect { x: 10, y: 30, width: 180, height: 30 }
+            Rect {
+                x: 10,
+                y: 30,
+                width: 180,
+                height: 30
+            }
         );
     }
 
@@ -1614,7 +1756,12 @@ mod tests {
         // Five characters at 7 px each, one 18 px text line.
         assert_eq!(
             rect_of(&placed, "TextView#title"),
-            Rect { x: 0, y: 0, width: 35, height: 18 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 35,
+                height: 18
+            }
         );
     }
 
@@ -1633,7 +1780,12 @@ mod tests {
         let config = PreviewConfig::new(100, 50, 160).with_theme("titleText", "Hi");
         assert_eq!(
             rect_of(&render(xml, &config), "TextView#title"),
-            Rect { x: 0, y: 0, width: 14, height: 18 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 14,
+                height: 18
+            }
         );
 
         let bare = PreviewConfig::new(100, 50, 160).with_theme("titleText", "Hi");
@@ -1663,11 +1815,21 @@ mod tests {
         // 10dp and 48dp double at 320 dpi; 10px and 10dp-at-160 stay put.
         assert_eq!(
             rect_of(&placed, "View#dp"),
-            Rect { x: 0, y: 0, width: 20, height: 96 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 20,
+                height: 96
+            }
         );
         assert_eq!(
             rect_of(&placed, "View#px"),
-            Rect { x: 0, y: 0, width: 10, height: 20 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 10,
+                height: 20
+            }
         );
     }
 
@@ -1716,7 +1878,12 @@ mod tests {
         let placed = render("<FrameLayout/>", &config);
         assert_eq!(
             placed[0].rect,
-            Rect { x: 0, y: 0, width: 100, height: 200 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 200
+            }
         );
     }
 
@@ -1759,12 +1926,22 @@ mod tests {
         let placed = layout(&parse_layout(xml), 100, 200);
         assert_eq!(
             rect_of(&placed, "View#first"),
-            Rect { x: 0, y: 0, width: 100, height: 20 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 20
+            }
         );
         // The gone view's height and margin are skipped entirely.
         assert_eq!(
             rect_of(&placed, "View#last"),
-            Rect { x: 0, y: 20, width: 100, height: 20 }
+            Rect {
+                x: 0,
+                y: 20,
+                width: 100,
+                height: 20
+            }
         );
         assert!(placed.iter().all(|item| item.label != "View#gone"));
     }
@@ -1783,7 +1960,12 @@ mod tests {
         let placed = layout(&parse_layout(xml), 200, 200);
         assert_eq!(
             rect_of(&placed, "LinearLayout#column"),
-            Rect { x: 0, y: 0, width: 10, height: 10 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 10,
+                height: 10
+            }
         );
 
         // `invisible` keeps its measured space; only `gone` is dropped.
@@ -1791,7 +1973,12 @@ mod tests {
         let placed = layout(&parse_layout(&invisible), 200, 200);
         assert_eq!(
             rect_of(&placed, "LinearLayout#column"),
-            Rect { x: 0, y: 0, width: 50, height: 60 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 50,
+                height: 60
+            }
         );
     }
 }

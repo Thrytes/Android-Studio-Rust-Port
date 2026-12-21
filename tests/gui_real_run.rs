@@ -139,7 +139,7 @@ fn pump_until_finished(h: &mut Harness<'static, StudioApp>, timeout: Duration) -
     while start.elapsed() < timeout {
         h.step();
         if let Some(run) = h.state().studio.run.as_ref() {
-            if run.is_running() && run.log.len() > 0 {
+            if run.is_running() && !run.log.is_empty() {
                 saw_streaming = true;
             }
             if !run.is_running() {

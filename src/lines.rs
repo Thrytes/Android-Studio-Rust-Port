@@ -110,12 +110,12 @@ mod tests {
         struct Failing;
         impl std::io::Read for Failing {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::new(ErrorKind::Other, "pipe broke"))
+                Err(std::io::Error::other("pipe broke"))
             }
         }
         impl BufRead for Failing {
             fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
-                Err(std::io::Error::new(ErrorKind::Other, "pipe broke"))
+                Err(std::io::Error::other("pipe broke"))
             }
             fn consume(&mut self, _: usize) {}
         }

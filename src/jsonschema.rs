@@ -243,14 +243,13 @@ fn parse_type_object(tokens: &[Token], open: usize) -> (Option<String>, usize) {
             Token::Punct('{') | Token::Punct('[') => depth += 1,
             Token::Punct('}') if depth == 0 => return (ty, index + 1),
             Token::Punct('}') | Token::Punct(']') => depth = depth.saturating_sub(1),
-            Token::Str(key) if depth == 0 && key == "type"
-                && is_punct(tokens, index + 1, ':') => {
-                    if let Some(value) = as_str(tokens, index + 2) {
-                        ty = Some(value.to_string());
-                        index += 3;
-                        continue;
-                    }
+            Token::Str(key) if depth == 0 && key == "type" && is_punct(tokens, index + 1, ':') => {
+                if let Some(value) = as_str(tokens, index + 2) {
+                    ty = Some(value.to_string());
+                    index += 3;
+                    continue;
                 }
+            }
             _ => {}
         }
         index += 1;

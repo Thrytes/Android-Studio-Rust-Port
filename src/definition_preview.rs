@@ -13,8 +13,8 @@ const MAX_SNIPPET_LINES: usize = 40;
 
 /// Keywords that never name a type in a Java-style method declaration.
 const CONTROL: &[&str] = &[
-    "return", "new", "if", "for", "while", "when", "switch", "catch", "throw", "else", "do",
-    "try", "assert", "super", "this",
+    "return", "new", "if", "for", "while", "when", "switch", "catch", "throw", "else", "do", "try",
+    "assert", "super", "this",
 ];
 
 /// Modifiers that may sit in front of a constructor name.
@@ -154,10 +154,9 @@ fn keyword_declaration(code: &str, tokens: &[Word<'_>], symbol: &str) -> bool {
                     return true;
                 }
             }
-            "val" | "var"
-                if tokens.get(index + 1).map(|word| word.text) == Some(symbol) => {
-                    return true;
-                }
+            "val" | "var" if tokens.get(index + 1).map(|word| word.text) == Some(symbol) => {
+                return true;
+            }
             _ => {}
         }
     }
@@ -247,12 +246,7 @@ fn snippet(text: &str, start: usize) -> String {
     let mut depth = 0i32;
     let mut opened = false;
     let mut scan = ScanState::default();
-    for (index, line) in lines
-        .iter()
-        .enumerate()
-        .skip(start)
-        .take(MAX_SNIPPET_LINES)
-    {
+    for (index, line) in lines.iter().enumerate().skip(start).take(MAX_SNIPPET_LINES) {
         out.push(*line);
         let code = code_only(line, &mut scan);
         depth += brace_delta(&code);
@@ -564,7 +558,8 @@ val after = 1
 
     #[test]
     fn java_style_method_is_a_declaration() {
-        let source = "public class Service {\n    public void start() {\n        run();\n    }\n}\n";
+        let source =
+            "public class Service {\n    public void start() {\n        run();\n    }\n}\n";
         let files = [file("Service.java", source)];
         let preview = find_declaration(&files, "start").expect("declaration");
         assert_eq!(preview.line, 2);
@@ -580,7 +575,10 @@ val after = 1
         let files = [file("Extensions.kt", source)];
         let preview = find_declaration(&files, "shout").expect("declaration");
         assert_eq!(preview.line, 1);
-        assert_eq!(preview.text, "fun String.shout(): String {\n    return uppercase()\n}");
+        assert_eq!(
+            preview.text,
+            "fun String.shout(): String {\n    return uppercase()\n}"
+        );
     }
 
     #[test]

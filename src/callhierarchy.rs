@@ -490,10 +490,7 @@ fun work() {
 
     #[test]
     fn caller_tree_records_depth_and_call_site() {
-        let sites = vec![
-            site("a", "b", "A.kt", 3),
-            site("b", "c", "B.kt", 7),
-        ];
+        let sites = vec![site("a", "b", "A.kt", 3), site("b", "c", "B.kt", 7)];
 
         let nodes = caller_tree(&sites, "c");
         assert_eq!(nodes.len(), 2);
@@ -509,10 +506,7 @@ fun work() {
 
     #[test]
     fn callee_tree_records_depth_and_call_site() {
-        let sites = vec![
-            site("a", "b", "A.kt", 3),
-            site("b", "c", "B.kt", 7),
-        ];
+        let sites = vec![site("a", "b", "A.kt", 3), site("b", "c", "B.kt", 7)];
 
         let nodes = callee_tree(&sites, "a");
         assert_eq!(nodes.len(), 2);

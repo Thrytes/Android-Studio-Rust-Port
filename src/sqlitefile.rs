@@ -164,8 +164,7 @@ impl<'a> Db<'a> {
 
     /// Return page `number` (1-based), fully bounds-checked.
     fn page(&self, number: u32) -> Result<&'a [u8], String> {
-        let index =
-            usize::try_from(number).map_err(|_| format!("page {number} out of range"))?;
+        let index = usize::try_from(number).map_err(|_| format!("page {number} out of range"))?;
         if index == 0 || index > self.page_count {
             return Err(format!(
                 "page {number} out of range (the file has {} pages)",
@@ -379,7 +378,9 @@ impl<'a> Db<'a> {
                 }
                 followed += 1;
                 if followed > max_chain {
-                    return Err(format!("page {page_no}: overflow chain longer than expected"));
+                    return Err(format!(
+                        "page {page_no}: overflow chain longer than expected"
+                    ));
                 }
                 let overflow = self.page(next)?;
                 let mut pos = 0usize;
@@ -539,14 +540,12 @@ fn serial_info(serial: u64) -> Result<(usize, Kind), String> {
         10 | 11 => return Err(format!("reserved serial type {serial}")),
         even if even % 2 == 0 => {
             let len = (even - 12) / 2;
-            let len =
-                usize::try_from(len).map_err(|_| "blob value too large".to_string())?;
+            let len = usize::try_from(len).map_err(|_| "blob value too large".to_string())?;
             (len, Kind::Blob)
         }
         odd => {
             let len = (odd - 13) / 2;
-            let len =
-                usize::try_from(len).map_err(|_| "text value too large".to_string())?;
+            let len = usize::try_from(len).map_err(|_| "text value too large".to_string())?;
             (len, Kind::Text)
         }
     })
@@ -629,7 +628,9 @@ fn decode_text(bytes: &[u8], encoding: u8) -> Result<String, String> {
                 return Err("odd-length UTF-16 text value".to_string());
             }
             let units: Vec<u16> = bytes
-                .as_chunks::<2>().0.iter()
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| {
                     if encoding == 2 {
                         u16::from_le_bytes([pair[0], pair[1]])
@@ -1086,8 +1087,18 @@ mod tests {
         let mut page1 = btree_page(100, 0x0D, &schema, None);
         page1[..100].copy_from_slice(&file_header(6));
         let page2 = btree_page(0, 0x05, &[interior_cell(3, 10)], Some(4));
-        let page3 = btree_page(0, 0x0D, &[leaf_cell(&record(&[TestValue::Int(1)]), 1)], None);
-        let page4 = btree_page(0, 0x0D, &[leaf_cell(&record(&[TestValue::Int(42)]), 2)], None);
+        let page3 = btree_page(
+            0,
+            0x0D,
+            &[leaf_cell(&record(&[TestValue::Int(1)]), 1)],
+            None,
+        );
+        let page4 = btree_page(
+            0,
+            0x0D,
+            &[leaf_cell(&record(&[TestValue::Int(42)]), 2)],
+            None,
+        );
         let page5 = btree_page(
             0,
             0x0D,
@@ -1155,10 +1166,7 @@ mod tests {
         // Rows came from two different leaf pages hanging off an interior page.
         assert_eq!(
             users.rows,
-            vec![
-                vec![Value::Integer(1)],
-                vec![Value::Integer(42)],
-            ]
+            vec![vec![Value::Integer(1)], vec![Value::Integer(42)],]
         );
 
         let items = &database.tables[1];
@@ -1188,9 +1196,7 @@ mod tests {
 
     #[test]
     fn follows_overflow_chains() {
-        let big: String = (0..1200)
-            .map(|i| (b'a' + (i % 26) as u8) as char)
-            .collect();
+        let big: String = (0..1200).map(|i| (b'a' + (i % 26) as u8) as char).collect();
         let payload = record(&[TestValue::Text(big.clone())]);
         let local = local_payload_len(payload.len());
         assert!(local < payload.len(), "test payload must overflow");
@@ -1292,7 +1298,9 @@ mod tests {
         // Header is intact but later pages are missing: tables are skipped.
         let truncated = &fixture()[..PAGE_SIZE + 40];
         let parsed = parse(truncated);
-        assert!(parsed.map(|database| database.tables.is_empty()).unwrap_or(true));
+        assert!(parsed
+            .map(|database| database.tables.is_empty())
+            .unwrap_or(true));
     }
 
     #[test]
@@ -1434,19 +1442,25 @@ mod tests {
         let mut encoded = varint(2);
         encoded.extend(varint(5));
         encoded.extend_from_slice(&[0xFF; 6]);
-        assert_eq!(decode_record(&encoded, 1).unwrap(), vec![Value::Integer(-1)]);
+        assert_eq!(
+            decode_record(&encoded, 1).unwrap(),
+            vec![Value::Integer(-1)]
+        );
         // 8-byte serial of all ones is -1 too.
         let mut encoded = varint(2);
         encoded.extend(varint(6));
         encoded.extend_from_slice(&[0xFF; 8]);
-        assert_eq!(decode_record(&encoded, 1).unwrap(), vec![Value::Integer(-1)]);
+        assert_eq!(
+            decode_record(&encoded, 1).unwrap(),
+            vec![Value::Integer(-1)]
+        );
     }
 
     #[test]
     fn utf16_text_encodings_decode_and_odd_length_is_an_error() {
         assert_eq!(decode_text(&[b'h', 0, b'i', 0], 2).unwrap(), "hi");
         assert_eq!(decode_text(&[0, b'h', 0, b'i'], 3).unwrap(), "hi");
-        assert!(decode_text(&[b'h'], 2).is_err());
+        assert!(decode_text(b"h", 2).is_err());
         // A lone surrogate unit is lossy, not an error.
         assert!(decode_text(&[0xFF, 0xFF], 2).is_ok());
         // Unknown encodings are errors.

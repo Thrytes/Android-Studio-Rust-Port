@@ -246,10 +246,7 @@ mod tests {
         let choice = preview("héllo".as_bytes(), "utf-8");
         assert_eq!(choice.encoding, "utf-8");
         assert_eq!(choice.preview, "héllo");
-        assert_eq!(
-            preview(&[b'a', 0x80, b'b'], "utf-8").preview,
-            "a\u{FFFD}b"
-        );
+        assert_eq!(preview(&[b'a', 0x80, b'b'], "utf-8").preview, "a\u{FFFD}b");
         // The BOM is a marker, not text, so the preview starts after it.
         assert_eq!(
             preview(&[0xEF, 0xBB, 0xBF, b'h', b'i'], "utf-8").preview,

@@ -84,8 +84,7 @@ fn is_permissions(token: &str) -> bool {
         Some('-' | 'd' | 'l' | 'b' | 'c' | 'p' | 's') => {}
         _ => return false,
     }
-    token.len() == 10
-        && chars.all(|c| matches!(c, 'r' | 'w' | 'x' | 's' | 'S' | 't' | 'T' | '-'))
+    token.len() == 10 && chars.all(|c| matches!(c, 'r' | 'w' | 'x' | 's' | 'S' | 't' | 'T' | '-'))
 }
 
 /// Whether `token` looks like `YYYY-MM-DD`.

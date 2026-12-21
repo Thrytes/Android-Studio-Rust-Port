@@ -116,7 +116,11 @@ mod tests {
     use super::*;
 
     fn names(scratch: &Scratch) -> Vec<&str> {
-        scratch.files().iter().map(|file| file.name.as_str()).collect()
+        scratch
+            .files()
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect()
     }
 
     #[test]

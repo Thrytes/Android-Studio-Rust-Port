@@ -60,9 +60,8 @@ pub fn deep_links(manifest: &str) -> Vec<DeepLink> {
 
         if tag.name == "intent-filter" {
             let parent = stack.last();
-            let is_activity = parent.is_some_and(|open| {
-                matches!(open.name.as_str(), "activity" | "activity-alias")
-            });
+            let is_activity = parent
+                .is_some_and(|open| matches!(open.name.as_str(), "activity" | "activity-alias"));
             if is_activity {
                 // Malformed nesting: do not lose the previous filter.
                 if let Some(pending) = filter.take() {
@@ -205,7 +204,11 @@ pub fn summary(links: &[DeepLink]) -> String {
     }
 
     let count = links.len();
-    let noun = if count == 1 { "deep link" } else { "deep links" };
+    let noun = if count == 1 {
+        "deep link"
+    } else {
+        "deep links"
+    };
     if parts.is_empty() {
         format!("{count} {noun}")
     } else {
@@ -656,14 +659,20 @@ mod tests {
 
     #[test]
     fn validate_reports_missing_parts() {
-        assert_eq!(validate(&make_link("", None, None)), vec!["scheme is empty"]);
+        assert_eq!(
+            validate(&make_link("", None, None)),
+            vec!["scheme is empty"]
+        );
         assert_eq!(
             validate(&make_link("https", None, None)),
             vec!["https link has no host"]
         );
         assert_eq!(
             validate(&make_link("http", None, Some("/x"))),
-            vec!["http link has no host", "pathPrefix is set but the host is missing"]
+            vec![
+                "http link has no host",
+                "pathPrefix is set but the host is missing"
+            ]
         );
         assert_eq!(
             validate(&make_link("", Some("example.com"), None)),

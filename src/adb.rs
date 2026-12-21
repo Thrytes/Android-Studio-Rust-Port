@@ -4,8 +4,8 @@
 //! reports a launch. `adb` is treated as an external process; there is no attempt
 //! to speak the ADB protocol here.
 
-use std::path::{Path, PathBuf};
 use std::io::BufReader;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::Receiver;
 use std::thread;
@@ -98,14 +98,23 @@ pub fn pull(adb: &Path, serial: &str, remote: &str, local: &Path) -> Result<(), 
 /// Database files under an app's private `databases/` directory, through
 /// `run-as` (debuggable apps only).
 pub fn list_app_databases(adb: &Path, serial: &str, package: &str) -> Result<Vec<String>, String> {
-    if package.trim().is_empty() || package.chars().any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))) {
+    if package.trim().is_empty()
+        || package
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_')))
+    {
         return Err(format!("invalid package name: {package}"));
     }
     let output = shell(adb, serial, &format!("run-as {package} ls databases"))?;
     let mut names: Vec<String> = output
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.ends_with("-wal") && !line.ends_with("-shm") && !line.ends_with("-journal"))
+        .filter(|line| {
+            !line.is_empty()
+                && !line.ends_with("-wal")
+                && !line.ends_with("-shm")
+                && !line.ends_with("-journal")
+        })
         .map(str::to_string)
         .collect();
     names.sort();
@@ -130,7 +139,15 @@ pub fn read_app_file(
     }
     let output = run(
         adb,
-        &["-s", serial, "exec-out", "run-as", package, "cat", device_path],
+        &[
+            "-s",
+            serial,
+            "exec-out",
+            "run-as",
+            package,
+            "cat",
+            device_path,
+        ],
     )?;
     if !output.status.success() {
         return Err(format!("adb run-as failed: {}", text(&output).trim()));
@@ -301,7 +318,10 @@ pub fn forward(adb: &Path, serial: &str, local: u16, remote: &str) -> Result<(),
 
 /// Drop a forward created by [`forward`].
 pub fn forward_remove(adb: &Path, serial: &str, local: u16) -> Result<(), String> {
-    let output = run(adb, &["-s", serial, "forward", "--remove", &format!("tcp:{local}")])?;
+    let output = run(
+        adb,
+        &["-s", serial, "forward", "--remove", &format!("tcp:{local}")],
+    )?;
     if !output.status.success() {
         return Err(format!(
             "adb forward --remove failed: {}",
@@ -331,7 +351,11 @@ pub fn locate(explicit: Option<&Path>) -> Result<PathBuf, String> {
         if let Ok(base) = std::env::var(var) {
             let base = PathBuf::from(base);
             let sdks = if var == "USERPROFILE" {
-                vec![base.join("AppData").join("Local").join("Android").join("Sdk")]
+                vec![base
+                    .join("AppData")
+                    .join("Local")
+                    .join("Android")
+                    .join("Sdk")]
             } else {
                 vec![base.join("Android").join("Sdk")]
             };
@@ -363,8 +387,10 @@ pub fn locate(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
 
-    Err("could not find adb.exe. Set ANDROID_HOME/ANDROID_SDK_ROOT or pass --adb <path>."
-        .to_string())
+    Err(
+        "could not find adb.exe. Set ANDROID_HOME/ANDROID_SDK_ROOT or pass --adb <path>."
+            .to_string(),
+    )
 }
 
 pub fn list_devices(adb: &Path) -> Result<Vec<Device>, String> {
@@ -443,10 +469,7 @@ pub fn install(adb: &Path, serial: &str, apk: &Path) -> Result<(), String> {
     let output = run(adb, &["-s", serial, "install", "-r", &apk])?;
     let body = text(&output);
     if !output.status.success() || !body.contains("Success") {
-        return Err(format!(
-            "adb install failed on {serial}:\n{}",
-            body.trim()
-        ));
+        return Err(format!("adb install failed on {serial}:\n{}", body.trim()));
     }
     Ok(())
 }
@@ -472,8 +495,7 @@ pub fn parse_launcher(
     let component = stdout
         .lines()
         .map(str::trim)
-        .filter(|line| line.contains('/'))
-        .last()
+        .rfind(|line| line.contains('/'))
         .unwrap_or("")
         .to_string();
 
@@ -529,7 +551,10 @@ pub fn resolve_launcher(adb: &Path, serial: &str, package: &str) -> Result<Strin
 }
 
 pub fn launch(adb: &Path, serial: &str, component: &str) -> Result<(), String> {
-    let output = run(adb, &["-s", serial, "shell", "am", "start", "-n", component])?;
+    let output = run(
+        adb,
+        &["-s", serial, "shell", "am", "start", "-n", component],
+    )?;
     let body = text(&output);
     let lower = body.to_lowercase();
     if !output.status.success() || lower.contains("error:") || lower.contains("exception") {
@@ -643,8 +668,8 @@ impl LogcatStream {
                             }
                         }
                         Err(e) => {
-                            let _ = tx_out
-                                .send(format!("[logcat] {}", crate::lines::stream_error(&e)));
+                            let _ =
+                                tx_out.send(format!("[logcat] {}", crate::lines::stream_error(&e)));
                             break;
                         }
                     }
@@ -661,8 +686,7 @@ impl LogcatStream {
                             }
                         }
                         Err(e) => {
-                            let _ = tx
-                                .send(format!("[logcat] {}", crate::lines::stream_error(&e)));
+                            let _ = tx.send(format!("[logcat] {}", crate::lines::stream_error(&e)));
                             break;
                         }
                     }
@@ -834,8 +858,8 @@ fn parse_location(location: &str) -> Option<(String, usize, Option<usize>)> {
 /// address such as `(192.168.1.5:5555)` is not mistaken for a source link.
 fn looks_like_source_file(file: &str) -> bool {
     const EXTENSIONS: [&str; 17] = [
-        "kt", "kts", "java", "xml", "c", "h", "cc", "cpp", "cxx", "hpp", "rs", "py", "js",
-        "ts", "cs", "go", "smali",
+        "kt", "kts", "java", "xml", "c", "h", "cc", "cpp", "cxx", "hpp", "rs", "py", "js", "ts",
+        "cs", "go", "smali",
     ];
     file.rsplit_once('.')
         .map(|(_, extension)| {
@@ -967,13 +991,8 @@ mod tests {
 
     #[test]
     fn missing_component_is_rejected() {
-        let err = parse_launcher(
-            true,
-            "No activity found\n",
-            "",
-            "dev.rstudio.fixture.free",
-        )
-        .unwrap_err();
+        let err = parse_launcher(true, "No activity found\n", "", "dev.rstudio.fixture.free")
+            .unwrap_err();
         assert!(err.contains("no launcher activity"), "{err}");
     }
 
@@ -1104,9 +1123,8 @@ mod tests {
 
     #[test]
     fn navigation_returns_the_link_to_open() {
-        let rows = rows(&[
-            "12-06 10:31:05.001  1  1 E AndroidRuntime: \tat com.example.One.a(One.kt:10)",
-        ]);
+        let rows =
+            rows(&["12-06 10:31:05.001  1  1 E AndroidRuntime: \tat com.example.One.a(One.kt:10)"]);
         let (index, link) = next_source(&rows, 0).expect("navigable row");
         assert_eq!(index, 0);
         assert_eq!(link.location(), "One.kt:10");

@@ -66,7 +66,9 @@ pub fn rank<'a>(
     let mut scored: Vec<(&Candidate, i32)> = candidates
         .iter()
         .filter(|candidate| accessible(candidate.receiver.as_deref(), receiver))
-        .filter_map(|candidate| match_score(receiver, prefix, candidate).map(|score| (candidate, score)))
+        .filter_map(|candidate| {
+            match_score(receiver, prefix, candidate).map(|score| (candidate, score))
+        })
         .collect();
 
     // Highest score first; the name breaks ties so the popup order is stable.
@@ -305,7 +307,10 @@ fn hierarchy_of(candidates: &[Candidate]) -> Vec<(String, Vec<String>)> {
         {
             Some((_, known)) => {
                 for supertype in supertypes {
-                    if !known.iter().any(|existing| same_receiver(existing, &supertype)) {
+                    if !known
+                        .iter()
+                        .any(|existing| same_receiver(existing, &supertype))
+                    {
                         known.push(supertype);
                     }
                 }
@@ -628,12 +633,18 @@ pub fn rank_members<'a>(
     };
     // A simple name can match several indexed declarations (different
     // packages); that is still ambiguous even when the variable type is known.
-    let duplicated = wanted
-        .iter()
-        .any(|name| hierarchy.iter().filter(|(known, _)| same_receiver(known, name)).count() > 1);
-    let confirmed = wanted
-        .iter()
-        .any(|name| hierarchy.iter().any(|(known, _)| same_receiver(known, name)));
+    let duplicated = wanted.iter().any(|name| {
+        hierarchy
+            .iter()
+            .filter(|(known, _)| same_receiver(known, name))
+            .count()
+            > 1
+    });
+    let confirmed = wanted.iter().any(|name| {
+        hierarchy
+            .iter()
+            .any(|(known, _)| same_receiver(known, name))
+    });
     let ambiguous = !matches!(receiver, Receiver::Known(_)) || duplicated || !confirmed;
 
     let mut scored: Vec<(RankedMember<'a>, i32)> = members
@@ -642,10 +653,7 @@ pub fn rank_members<'a>(
             let base = prefix_base(prefix, &member.name)?;
             let (relation, tier) = if wanted.is_empty() {
                 (Relation::Unrelated, 0)
-            } else if wanted
-                .iter()
-                .any(|name| same_receiver(&member.owner, name))
-            {
+            } else if wanted.iter().any(|name| same_receiver(&member.owner, name)) {
                 (Relation::Exact, EXACT_RECEIVER)
             } else if wanted
                 .iter()
@@ -809,7 +817,10 @@ fn member_declarations(line: &str) -> Vec<(String, String)> {
     for pair in words.windows(2) {
         let (ty, name) = (&pair[0], &pair[1]);
         let type_start = ty.0.chars().next().is_some_and(|ch| ch.is_uppercase())
-            || matches!(ty.0.as_str(), "int" | "long" | "short" | "byte" | "char" | "float" | "double" | "boolean");
+            || matches!(
+                ty.0.as_str(),
+                "int" | "long" | "short" | "byte" | "char" | "float" | "double" | "boolean"
+            );
         if !type_start {
             continue;
         }
@@ -843,7 +854,10 @@ fn declaration_name(line: &str) -> Option<String> {
             i += 1;
         }
         let word: String = chars[start..i].iter().collect();
-        let keyword = matches!(word.as_str(), "class" | "interface" | "object" | "enum" | "record");
+        let keyword = matches!(
+            word.as_str(),
+            "class" | "interface" | "object" | "enum" | "record"
+        );
         if !keyword {
             continue;
         }
@@ -927,8 +941,7 @@ fn declared_types_of(text: &str, name: &str) -> Vec<String> {
     while i + needle.len() <= chars.len() {
         let matches = chars[i..i + needle.len()] == needle[..]
             && (i == 0 || !is_identifier_char(chars[i - 1]))
-            && (i + needle.len() == chars.len()
-                || !is_identifier_char(chars[i + needle.len()]));
+            && (i + needle.len() == chars.len() || !is_identifier_char(chars[i + needle.len()]));
         if !matches {
             i += 1;
             continue;
@@ -1076,7 +1089,10 @@ mod tests {
     }
 
     fn names<'a>(ranked: &[&'a Candidate]) -> Vec<&'a str> {
-        ranked.iter().map(|candidate| candidate.name.as_str()).collect()
+        ranked
+            .iter()
+            .map(|candidate| candidate.name.as_str())
+            .collect()
     }
 
     #[test]
@@ -1086,7 +1102,10 @@ mod tests {
             candidate("about", "method", None),
         ];
         // "about" wins on score even though "Abacus" sorts first by name.
-        assert_eq!(names(&rank(None, "ab", &candidates)), vec!["about", "Abacus"]);
+        assert_eq!(
+            names(&rank(None, "ab", &candidates)),
+            vec!["about", "Abacus"]
+        );
     }
 
     #[test]
@@ -1098,7 +1117,10 @@ mod tests {
         let ranked = rank(None, "nPE", &candidates);
         assert_eq!(names(&ranked), vec!["newProjectEntry"]);
         // Humps compare case-insensitively.
-        assert_eq!(names(&rank(None, "npE", &candidates)), vec!["newProjectEntry"]);
+        assert_eq!(
+            names(&rank(None, "npE", &candidates)),
+            vec!["newProjectEntry"]
+        );
     }
 
     #[test]
@@ -1109,7 +1131,10 @@ mod tests {
         ];
         // The declared receiver pushes "length" above the alphabetically
         // earlier fallback.
-        assert_eq!(names(&rank(Some("String"), "le", &candidates)), vec!["length", "left"]);
+        assert_eq!(
+            names(&rank(Some("String"), "le", &candidates)),
+            vec!["length", "left"]
+        );
 
         let plain = vec![
             candidate("left", "method", None),
@@ -1205,7 +1230,10 @@ mod tests {
             candidate("apply", "method", None),
             candidate("appendix", "field", None),
         ];
-        assert_eq!(best(None, "app", &candidates).map(|c| c.name.as_str()), Some("appendix"));
+        assert_eq!(
+            best(None, "app", &candidates).map(|c| c.name.as_str()),
+            Some("appendix")
+        );
         assert!(best(None, "zzz", &candidates).is_none());
     }
 
@@ -1219,7 +1247,10 @@ mod tests {
             .map(|(ty, supertypes)| {
                 (
                     ty.to_string(),
-                    supertypes.iter().map(|supertype| supertype.to_string()).collect(),
+                    supertypes
+                        .iter()
+                        .map(|supertype| supertype.to_string())
+                        .collect(),
                 )
             })
             .collect()
@@ -1229,8 +1260,14 @@ mod tests {
     fn receiver_type_resolves_the_declared_variable() {
         let variables = vec![variable("user", "User"), variable("items", "List<Item>")];
         assert_eq!(receiver_type("user.", &variables).as_deref(), Some("User"));
-        assert_eq!(receiver_type("user.na", &variables).as_deref(), Some("User"));
-        assert_eq!(receiver_type("items.", &variables).as_deref(), Some("List<Item>"));
+        assert_eq!(
+            receiver_type("user.na", &variables).as_deref(),
+            Some("User")
+        );
+        assert_eq!(
+            receiver_type("items.", &variables).as_deref(),
+            Some("List<Item>")
+        );
         // The identifier nearest the last dot wins.
         assert_eq!(receiver_type("user.address.", &variables), None);
         assert_eq!(receiver_type("missing.", &variables), None);
@@ -1312,7 +1349,10 @@ mod tests {
             candidate("println", "method", None),
             candidate("onDraw", "method", Some("View")),
         ];
-        assert_eq!(names(&rank_for_receiver(&candidates, None, "")), vec!["println"]);
+        assert_eq!(
+            names(&rank_for_receiver(&candidates, None, "")),
+            vec!["println"]
+        );
     }
 
     #[test]
@@ -1341,7 +1381,10 @@ mod tests {
             .iter()
             .map(|(path, text)| (path.clone(), text.as_str()))
             .collect();
-        (scan_project_members(&borrowed), project_hierarchy(&borrowed))
+        (
+            scan_project_members(&borrowed),
+            project_hierarchy(&borrowed),
+        )
     }
 
     fn caret_at_end(text: &str) -> usize {
@@ -1415,14 +1458,22 @@ mod tests {
         let ranked = rank_members(&members, &hierarchy, &receiver, "save");
         assert_eq!(ranked.len(), 2);
         assert!(ranked.iter().all(|item| item.ambiguous));
-        assert!(ranked.iter().all(|item| item.relation == Relation::Unrelated));
+        assert!(ranked
+            .iter()
+            .all(|item| item.relation == Relation::Unrelated));
     }
 
     #[test]
     fn duplicate_simple_type_names_are_flagged_ambiguous() {
         let (members, hierarchy) = project(&[
-            ("a/Repository.kt", "class Repository {\n    fun save() {}\n}\n"),
-            ("b/Repository.kt", "class Repository {\n    fun save() {}\n}\n"),
+            (
+                "a/Repository.kt",
+                "class Repository {\n    fun save() {}\n}\n",
+            ),
+            (
+                "b/Repository.kt",
+                "class Repository {\n    fun save() {}\n}\n",
+            ),
         ]);
         let receiver = Receiver::Known("Repository".to_string());
         let ranked = rank_members(&members, &hierarchy, &receiver, "save");

@@ -228,13 +228,16 @@ pub fn can_live_edit(target: &DeviceTarget) -> Result<(), String> {
 pub fn apply_plan(patches: &[Patch], target: &DeviceTarget) -> Result<Vec<String>, String> {
     can_live_edit(target)?;
 
-    let rejected: Vec<&Patch> = patches.iter().filter(|patch| !is_supported(patch)).collect();
+    let rejected: Vec<&Patch> = patches
+        .iter()
+        .filter(|patch| !is_supported(patch))
+        .collect();
     if !rejected.is_empty() {
         let reasons: Vec<String> = rejected
             .iter()
             .map(|patch| {
-                let reason = unsupported_reason(patch)
-                    .unwrap_or_else(|| "unsupported edit".to_string());
+                let reason =
+                    unsupported_reason(patch).unwrap_or_else(|| "unsupported edit".to_string());
                 format!("{}: {reason}", patch.path)
             })
             .collect();
@@ -295,7 +298,10 @@ pub fn plan_edit(
 /// the result keeps the order of `applied`.
 pub fn verify(applied: &[String], log: &str) -> Vec<String> {
     let lines: Vec<String> = log.lines().map(|line| line.to_lowercase()).collect();
-    let needles: Vec<String> = applied.iter().map(|command| command.to_lowercase()).collect();
+    let needles: Vec<String> = applied
+        .iter()
+        .map(|command| command.to_lowercase())
+        .collect();
 
     applied
         .iter()
@@ -472,9 +478,7 @@ mod tests {
             replacement: "fun greet(name: String) {\n".to_string(),
         };
         assert!(!is_supported(&signature));
-        assert!(unsupported_reason(&signature)
-            .unwrap()
-            .contains("function"));
+        assert!(unsupported_reason(&signature).unwrap().contains("function"));
 
         let annotation = Patch {
             path: "Greeting.kt".to_string(),
@@ -585,7 +589,9 @@ mod tests {
     fn apply_plan_emits_push_redefine_and_restart() {
         let commands = apply_plan(&[body_patch()], &target()).unwrap();
         assert_eq!(commands.len(), 3);
-        assert!(commands.iter().all(|command| command.contains("emulator-5554")));
+        assert!(commands
+            .iter()
+            .all(|command| command.contains("emulator-5554")));
         assert!(commands[0].contains("push liveedit.dex"));
         assert!(commands[1].contains("jvmti redefine com.example.app"));
         assert!(commands[2].contains("am start -n com.example.app/.MainActivity"));
@@ -635,7 +641,10 @@ mod tests {
             redefine = applied[1],
             restart = applied[2]
         );
-        assert_eq!(verify(&applied, &log), vec![applied[0].clone(), applied[2].clone()]);
+        assert_eq!(
+            verify(&applied, &log),
+            vec![applied[0].clone(), applied[2].clone()]
+        );
     }
 
     #[test]

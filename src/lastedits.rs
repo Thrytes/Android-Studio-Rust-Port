@@ -101,7 +101,9 @@ mod tests {
     use super::*;
 
     fn location(edits: &LastEdits) -> Option<(&str, usize)> {
-        edits.last().map(|entry| (entry.path.as_str(), entry.offset))
+        edits
+            .last()
+            .map(|entry| (entry.path.as_str(), entry.offset))
     }
 
     fn pair(entry: Option<EditLocation>) -> Option<(String, usize)> {

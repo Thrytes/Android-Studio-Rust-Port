@@ -54,15 +54,12 @@ fn validate(expected: ImageData, actual: ImageData) -> Result<usize, String> {
             expected.width, expected.height, actual.width, actual.height
         ));
     }
-    let pixels = expected
-        .width
-        .checked_mul(expected.height)
-        .ok_or_else(|| {
-            format!(
-                "Image dimensions are too large: {}x{}",
-                expected.width, expected.height
-            )
-        })?;
+    let pixels = expected.width.checked_mul(expected.height).ok_or_else(|| {
+        format!(
+            "Image dimensions are too large: {}x{}",
+            expected.width, expected.height
+        )
+    })?;
     let needed = pixels.checked_mul(4).ok_or_else(|| {
         format!(
             "Image dimensions are too large: {}x{}",
@@ -109,7 +106,11 @@ fn ceil_div(value: usize, cell: usize) -> usize {
 /// A pixel differs when any channel - alpha included - changes by more than
 /// `tolerance`. `max_channel_delta` is reported over every pixel, not only the
 /// differing ones, so a small wobble below the tolerance is still visible.
-pub fn compare(expected: ImageData, actual: ImageData, tolerance: u8) -> Result<DiffReport, String> {
+pub fn compare(
+    expected: ImageData,
+    actual: ImageData,
+    tolerance: u8,
+) -> Result<DiffReport, String> {
     let total_pixels = validate(expected, actual)?;
 
     let mut differing_pixels = 0usize;
@@ -173,7 +174,9 @@ pub fn diff_image(
     let mut output = Vec::with_capacity(expected.rgba.len());
     for (expected_px, actual_px) in expected
         .rgba
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .zip(actual.rgba.as_chunks::<4>().0)
     {
         let gray = dimmed_gray(expected_px);

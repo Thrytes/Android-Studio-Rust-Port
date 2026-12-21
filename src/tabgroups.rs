@@ -151,11 +151,7 @@ impl TabGroups {
     pub fn close_tab(&mut self, tab: usize) {
         let mut closed = false;
         for group in &mut self.groups {
-            if let Some(index) = group
-                .tabs
-                .iter()
-                .position(|candidate| *candidate == tab)
-            {
+            if let Some(index) = group.tabs.iter().position(|candidate| *candidate == tab) {
                 remove_tab_at(group, index);
                 closed = true;
                 break;
@@ -167,12 +163,7 @@ impl TabGroups {
     }
 
     /// Split a group next to itself, moving `tab` into the new group.
-    pub fn split(
-        &mut self,
-        group: usize,
-        tab: usize,
-        direction: SplitDirection,
-    ) -> usize {
+    pub fn split(&mut self, group: usize, tab: usize, direction: SplitDirection) -> usize {
         let source = self.index_of(group);
         // A tab has exactly one owner, so the split takes it from wherever it
         // currently lives, not just from the source group.
@@ -296,11 +287,7 @@ impl TabGroups {
 
     fn remove_tab(&mut self, tab: usize) -> bool {
         for group in &mut self.groups {
-            if let Some(index) = group
-                .tabs
-                .iter()
-                .position(|candidate| *candidate == tab)
-            {
+            if let Some(index) = group.tabs.iter().position(|candidate| *candidate == tab) {
                 remove_tab_at(group, index);
                 return true;
             }

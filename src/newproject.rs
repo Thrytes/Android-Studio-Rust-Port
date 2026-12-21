@@ -757,7 +757,7 @@ mod tests {
         let root = scratch("generate-fail");
         let spec = spec(&root, "Taken");
         // Create the obstacle only after validation, as a race would.
-        assert!(spec.destination().is_dir() == false);
+        assert!(!spec.destination().is_dir());
         fs::write(spec.destination(), "existing file").unwrap();
 
         let error = generate(&spec).unwrap_err();

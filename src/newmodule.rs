@@ -134,11 +134,13 @@ fn kotlin_source(spec: &ModuleSpec) -> String {
 }
 
 fn proguard_rules() -> String {
-    "# Add project-specific ProGuard rules here.\n# These rules apply when this module is shrunk.\n".to_string()
+    "# Add project-specific ProGuard rules here.\n# These rules apply when this module is shrunk.\n"
+        .to_string()
 }
 
 fn consumer_rules() -> String {
-    "# Rules here are packaged with the library and applied to the apps that consume it.\n".to_string()
+    "# Rules here are packaged with the library and applied to the apps that consume it.\n"
+        .to_string()
 }
 
 /// `my_lib` -> `MyLib`: the class name the wizard puts in the Kotlin file.
@@ -296,10 +298,7 @@ mod tests {
                 namespace: namespace.into(),
                 ..spec()
             };
-            assert!(
-                validate(&bad).is_err(),
-                "{namespace:?} should be invalid"
-            );
+            assert!(validate(&bad).is_err(), "{namespace:?} should be invalid");
         }
     }
 
@@ -307,7 +306,10 @@ mod tests {
     fn min_sdk_must_fit_the_supported_range() {
         for min_sdk in [0, 100, u32::MAX] {
             let bad = ModuleSpec { min_sdk, ..spec() };
-            assert!(validate(&bad).is_err(), "minSdk {min_sdk} should be invalid");
+            assert!(
+                validate(&bad).is_err(),
+                "minSdk {min_sdk} should be invalid"
+            );
         }
         for min_sdk in [1, 24, 99] {
             let good = ModuleSpec { min_sdk, ..spec() };
@@ -334,10 +336,7 @@ mod tests {
         );
 
         let gradle = content(&files, "build.gradle.kts");
-        assert!(
-            gradle.contains("id(\"com.android.library\")"),
-            "{gradle}"
-        );
+        assert!(gradle.contains("id(\"com.android.library\")"), "{gradle}");
         assert!(
             gradle.contains("id(\"org.jetbrains.kotlin.android\")"),
             "{gradle}"

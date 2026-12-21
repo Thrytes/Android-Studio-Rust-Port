@@ -288,8 +288,7 @@ fn kotlin_function(tokens: &[(usize, String)], chars: &[char]) -> Option<String>
         .position(|(i, c)| *c == '(' && i > fun_position)?;
     let name = tokens
         .iter()
-        .filter(|(p, _)| *p > fun_position && *p < open)
-        .next_back()
+        .rfind(|(p, _)| *p > fun_position && *p < open)
         .map(|(_, w)| w.clone())?;
     // `fun interface Foo` is a type declaration, handled before this.
     if name == "interface" {
@@ -359,17 +358,12 @@ fn field_like(line: &str, tokens: &[(usize, String)]) -> Option<String> {
     let equals = chars.iter().position(|c| *c == '=')?;
     // `==`, `!=`, `<=` and `>=` compare; they declare nothing.
     let before_equals = equals.checked_sub(1).map(|i| chars[i]);
-    if matches!(
-        before_equals,
-        Some('=') | Some('!') | Some('<') | Some('>')
-    ) || chars.get(equals + 1) == Some(&'=')
+    if matches!(before_equals, Some('=') | Some('!') | Some('<') | Some('>'))
+        || chars.get(equals + 1) == Some(&'=')
     {
         return None;
     }
-    if chars[..equals]
-        .iter()
-        .any(|c| matches!(c, '(' | '.'))
-    {
+    if chars[..equals].iter().any(|c| matches!(c, '(' | '.')) {
         return None;
     }
     let prefix: Vec<&(usize, String)> = tokens.iter().filter(|(p, _)| *p < equals).collect();

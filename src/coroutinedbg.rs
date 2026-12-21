@@ -434,8 +434,8 @@ CREATED com.app.idle
             name: Some("LOAD".to_string()),
             state: None,
         };
-        assert_eq!(by_name.matches(&coroutines[0]), true);
-        assert_eq!(by_name.matches(&coroutines[1]), false);
+        assert!(by_name.matches(&coroutines[0]));
+        assert!(!by_name.matches(&coroutines[1]));
 
         let by_state = Filter {
             name: None,

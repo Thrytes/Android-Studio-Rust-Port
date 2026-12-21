@@ -67,7 +67,11 @@ pub fn glob_match(pattern: &str, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path.as_str());
     // The spec anchors a pattern that contains a separator to the config's
     // directory; a bare file-name pattern applies at any depth.
-    let target = if pattern.contains('/') { path.as_str() } else { name };
+    let target = if pattern.contains('/') {
+        path.as_str()
+    } else {
+        name
+    };
     // Braces are alternatives, so expand them into plain patterns first and
     // let one matcher handle `*`, `**`, `?` and classes.
     expand_braces(pattern)
@@ -110,7 +114,10 @@ pub fn indent_for(config: &EditorConfig, path: &str) -> Option<(String, usize)> 
 pub fn merge(parent: &EditorConfig, child: &EditorConfig) -> EditorConfig {
     let mut sections = parent.sections.clone();
     sections.extend(child.sections.iter().cloned());
-    EditorConfig { root: parent.root || child.root, sections }
+    EditorConfig {
+        root: parent.root || child.root,
+        sections,
+    }
 }
 
 /// One-line description, e.g. `3 section(s), root`.
@@ -225,7 +232,10 @@ enum Token {
     /// `?`: exactly one character inside a segment.
     Any,
     /// `[abc]`, `[a-z]` or `[!abc]`.
-    Class { negated: bool, ranges: Vec<(char, char)> },
+    Class {
+        negated: bool,
+        ranges: Vec<(char, char)>,
+    },
     Literal(char),
 }
 
@@ -296,7 +306,11 @@ fn tokenize(pattern: &str) -> Vec<Token> {
                     count += 1;
                     i += 1;
                 }
-                tokens.push(if count >= 2 { Token::DeepStar } else { Token::Star });
+                tokens.push(if count >= 2 {
+                    Token::DeepStar
+                } else {
+                    Token::Star
+                });
             }
             '?' => {
                 tokens.push(Token::Any);
@@ -380,7 +394,10 @@ mod tests {
     #[test]
     fn keys_are_lowercased() {
         let config = parse("[*.kt]\nIndent_Size = 2\n");
-        assert_eq!(config.sections[0].1[0], ("indent_size".to_string(), "2".to_string()));
+        assert_eq!(
+            config.sections[0].1[0],
+            ("indent_size".to_string(), "2".to_string())
+        );
     }
 
     #[test]
@@ -397,7 +414,10 @@ mod tests {
     fn double_star_crosses_segments() {
         assert!(glob_match("src/**/*.kt", "src/ui/deep/Main.kt"));
         assert!(glob_match("**/generated/**", "app/generated/kotlin/Foo.kt"));
-        assert!(!glob_match("src/**/*.kt", "test/ui/Main.kt"), "anchored at src");
+        assert!(
+            !glob_match("src/**/*.kt", "test/ui/Main.kt"),
+            "anchored at src"
+        );
     }
 
     #[test]
@@ -421,8 +441,14 @@ mod tests {
     #[test]
     fn later_matching_section_wins() {
         let config = parse("[*]\nindent_size = 2\n[*.kt]\nindent_size = 4\n");
-        assert_eq!(setting_for(&config, "src/Main.kt", "indent_size").as_deref(), Some("4"));
-        assert_eq!(setting_for(&config, "src/Main.java", "indent_size").as_deref(), Some("2"));
+        assert_eq!(
+            setting_for(&config, "src/Main.kt", "indent_size").as_deref(),
+            Some("4")
+        );
+        assert_eq!(
+            setting_for(&config, "src/Main.java", "indent_size").as_deref(),
+            Some("2")
+        );
     }
 
     #[test]
@@ -435,7 +461,10 @@ mod tests {
     #[test]
     fn indent_needs_style_and_size() {
         let config = parse("[*.kt]\nindent_style = space\nindent_size = 4\n");
-        assert_eq!(indent_for(&config, "Main.kt"), Some(("space".to_string(), 4)));
+        assert_eq!(
+            indent_for(&config, "Main.kt"),
+            Some(("space".to_string(), 4))
+        );
 
         let style_only = parse("[*.kt]\nindent_style = space\n");
         assert_eq!(indent_for(&style_only, "Main.kt"), None);
@@ -454,8 +483,14 @@ mod tests {
         assert!(merged.root, "a non-root child keeps the parent root");
         assert_eq!(merged.sections.len(), 2);
         assert_eq!(merged.sections[1].0, "*.kt");
-        assert_eq!(setting_for(&merged, "Main.kt", "indent_size").as_deref(), Some("4"));
-        assert_eq!(setting_for(&merged, "Main.java", "indent_size").as_deref(), Some("2"));
+        assert_eq!(
+            setting_for(&merged, "Main.kt", "indent_size").as_deref(),
+            Some("4")
+        );
+        assert_eq!(
+            setting_for(&merged, "Main.java", "indent_size").as_deref(),
+            Some("2")
+        );
 
         let rooted_child = parse("root = true\n[*.kt]\n");
         assert!(merge(&EditorConfig::default(), &rooted_child).root);

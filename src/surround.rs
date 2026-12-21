@@ -592,7 +592,12 @@ fn typed_wrap(selection: &str, exceptions: &[String], indent: &str, base_indent:
 const EXCEPTION_SUPERTYPES: &[(&str, &[&str])] = &[
     (
         "NumberFormatException",
-        &["IllegalArgumentException", "RuntimeException", "Exception", "Throwable"],
+        &[
+            "IllegalArgumentException",
+            "RuntimeException",
+            "Exception",
+            "Throwable",
+        ],
     ),
     (
         "IllegalArgumentException",
@@ -602,10 +607,22 @@ const EXCEPTION_SUPERTYPES: &[(&str, &[&str])] = &[
         "IllegalStateException",
         &["RuntimeException", "Exception", "Throwable"],
     ),
-    ("FileNotFoundException", &["IOException", "Exception", "Throwable"]),
-    ("MalformedURLException", &["IOException", "Exception", "Throwable"]),
-    ("UnknownHostException", &["IOException", "Exception", "Throwable"]),
-    ("SocketException", &["IOException", "Exception", "Throwable"]),
+    (
+        "FileNotFoundException",
+        &["IOException", "Exception", "Throwable"],
+    ),
+    (
+        "MalformedURLException",
+        &["IOException", "Exception", "Throwable"],
+    ),
+    (
+        "UnknownHostException",
+        &["IOException", "Exception", "Throwable"],
+    ),
+    (
+        "SocketException",
+        &["IOException", "Exception", "Throwable"],
+    ),
     (
         "ClassNotFoundException",
         &["ReflectiveOperationException", "Exception", "Throwable"],
@@ -658,9 +675,7 @@ fn compare_types(a: &str, b: &str) -> std::cmp::Ordering {
     if is_subtype(b, a) {
         return std::cmp::Ordering::Greater;
     }
-    root_rank(a)
-        .cmp(&root_rank(b))
-        .then_with(|| a.cmp(b))
+    root_rank(a).cmp(&root_rank(b)).then_with(|| a.cmp(b))
 }
 
 /// Sort rank for catch clauses: generic roots go after specific types.
@@ -684,7 +699,13 @@ mod tests {
 
     #[test]
     fn templates_cover_the_expected_menu_entries() {
-        for label in ["if", "try / catch", "braces", "block comment", "line comment"] {
+        for label in [
+            "if",
+            "try / catch",
+            "braces",
+            "block comment",
+            "line comment",
+        ] {
             assert!(templates().iter().any(|template| template.label == label));
         }
     }
@@ -749,7 +770,10 @@ mod tests {
             ("readText", &["IOException"]),
             ("parseInt", &["NumberFormatException", "IOException"]),
         ]);
-        let types = thrown_types("val n = Integer.parseInt(s)\nval t = file.readText()", &table);
+        let types = thrown_types(
+            "val n = Integer.parseInt(s)\nval t = file.readText()",
+            &table,
+        );
         assert_eq!(types, vec!["IOException", "NumberFormatException"]);
     }
 
@@ -956,8 +980,7 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.find("catch (e: IOException)").unwrap()
-                < out.find("catch (e: Exception)").unwrap(),
+            out.find("catch (e: IOException)").unwrap() < out.find("catch (e: Exception)").unwrap(),
             "{out}"
         );
 

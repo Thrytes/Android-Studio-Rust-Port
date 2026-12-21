@@ -499,7 +499,10 @@ fn set_attribute(xml: &str, element_start: usize, name: &str, value: &str) -> Op
             None => {
                 if tag[index..].starts_with(&name_chars) {
                     let after = index + name_chars.len();
-                    if tag.get(after).is_some_and(|c| *c == '=' || c.is_whitespace()) {
+                    if tag
+                        .get(after)
+                        .is_some_and(|c| *c == '=' || c.is_whitespace())
+                    {
                         name_at = Some(index);
                         break;
                     }
@@ -939,7 +942,8 @@ mod tests {
 
     #[test]
     fn set_anchor_replaces_existing_values() {
-        let xml = "<TextView app:layout_constraintEnd_toEndOf=\"parent\" app:layout_marginEnd=\"4dp\" />";
+        let xml =
+            "<TextView app:layout_constraintEnd_toEndOf=\"parent\" app:layout_marginEnd=\"4dp\" />";
         let updated = set_anchor(xml, 0, &anchor("end", "button", "start", 12.0)).unwrap();
         assert!(updated.contains("app:layout_constraintEnd_toStartOf=\"@id/button\""));
         assert!(updated.contains("app:layout_marginEnd=\"12dp\""));
@@ -972,7 +976,11 @@ mod tests {
         );
         let xml = "<TextView />\n</LinearLayout>";
         assert_eq!(
-            set_anchor(xml, xml.rfind('<').unwrap(), &anchor("start", "u", "start", 0.0)),
+            set_anchor(
+                xml,
+                xml.rfind('<').unwrap(),
+                &anchor("start", "u", "start", 0.0)
+            ),
             None
         );
         assert_eq!(

@@ -198,9 +198,16 @@ pub fn distinguish(source: &str) -> &'static str {
         return "host";
     }
     let lower = source.to_ascii_lowercase();
-    if ["adb", "dumpsys", "/data", "/dev/block", "1k-blocks", "emulator"]
-        .iter()
-        .any(|marker| lower.contains(marker))
+    if [
+        "adb",
+        "dumpsys",
+        "/data",
+        "/dev/block",
+        "1k-blocks",
+        "emulator",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
     {
         return "device";
     }

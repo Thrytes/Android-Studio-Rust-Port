@@ -356,11 +356,7 @@ impl Plan {
 
     /// Arguments of the rebase process, after `git`: `rebase -i <base>`.
     pub fn command(&self) -> Vec<String> {
-        vec![
-            "rebase".to_string(),
-            "-i".to_string(),
-            self.base.clone(),
-        ]
+        vec!["rebase".to_string(), "-i".to_string(), self.base.clone()]
     }
 
     /// One-line status for the window header.
@@ -368,7 +364,6 @@ impl Plan {
         summary(&self.steps)
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -573,7 +568,10 @@ label onto
         let mut plan = Plan::from_todo("main", TODO);
         assert!(plan.set_message(0, "Better subject"));
         assert_eq!(plan.steps()[0].message, "Better subject");
-        assert_eq!(plan.todo().lines().next(), Some("pick abc1234 Better subject"));
+        assert_eq!(
+            plan.todo().lines().next(),
+            Some("pick abc1234 Better subject")
+        );
         assert!(!plan.set_message(9, "nope"));
     }
 
@@ -587,8 +585,12 @@ label onto
             ],
         );
         let problems = plan.problems();
-        assert!(problems.iter().any(|problem| problem.contains("squash has no previous commit")));
-        assert!(problems.iter().any(|problem| problem.contains("kept step has no message")));
+        assert!(problems
+            .iter()
+            .any(|problem| problem.contains("squash has no previous commit")));
+        assert!(problems
+            .iter()
+            .any(|problem| problem.contains("kept step has no message")));
 
         plan.set_op(0, Op::Pick);
         plan.set_message(1, "fixed");

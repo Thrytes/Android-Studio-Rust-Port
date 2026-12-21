@@ -212,9 +212,10 @@ pub fn find_by_id<'a>(node: &'a UiNode, id: &str) -> Vec<&'a UiNode> {
     flatten(node)
         .into_iter()
         .filter(|candidate| {
-            candidate.resource_id.as_deref().is_some_and(|stored| {
-                stored == needle || stored.rsplit('/').next() == Some(needle)
-            })
+            candidate
+                .resource_id
+                .as_deref()
+                .is_some_and(|stored| stored == needle || stored.rsplit('/').next() == Some(needle))
         })
         .collect()
 }
@@ -547,10 +548,7 @@ fn start_tag(xml: &str, start: usize) -> Option<(Element, usize, bool)> {
                         while index < bytes.len() && bytes[index] != quote {
                             index += 1;
                         }
-                        attributes.push((
-                            attribute_name,
-                            xml[value_start..index].to_string(),
-                        ));
+                        attributes.push((attribute_name, xml[value_start..index].to_string()));
                         if index < bytes.len() {
                             index += 1;
                         }
@@ -564,10 +562,7 @@ fn start_tag(xml: &str, start: usize) -> Option<(Element, usize, bool)> {
                         {
                             index += 1;
                         }
-                        attributes.push((
-                            attribute_name,
-                            xml[value_start..index].to_string(),
-                        ));
+                        attributes.push((attribute_name, xml[value_start..index].to_string()));
                     }
                 } else {
                     // Boolean attribute with no value.
@@ -704,7 +699,10 @@ fn decode_entity(entity: &str) -> Option<char> {
         "apos" => Some('\''),
         _ => {
             let number = entity.strip_prefix('#')?;
-            let code = match number.strip_prefix('x').or_else(|| number.strip_prefix('X')) {
+            let code = match number
+                .strip_prefix('x')
+                .or_else(|| number.strip_prefix('X'))
+            {
                 Some(hex) => u32::from_str_radix(hex, 16).ok()?,
                 None => number.parse::<u32>().ok()?,
             };
@@ -777,7 +775,10 @@ mod tests {
             label.resource_id.as_deref(),
             Some("com.example.shop:id/pay_label")
         );
-        let classes: Vec<&str> = flatten(&root).into_iter().map(|n| n.class.as_str()).collect();
+        let classes: Vec<&str> = flatten(&root)
+            .into_iter()
+            .map(|n| n.class.as_str())
+            .collect();
         assert_eq!(
             classes,
             vec![
@@ -807,7 +808,8 @@ mod tests {
         let root = parse(xml).unwrap();
         assert_eq!(root.text.as_deref(), Some("Café & crème 🦀 <ok> \"q\""));
         // Unknown entities stay literal instead of vanishing.
-        let xml = r#"<hierarchy><node class="X" text="a &bogus; b" bounds="[0,0][1,1]"/></hierarchy>"#;
+        let xml =
+            r#"<hierarchy><node class="X" text="a &bogus; b" bounds="[0,0][1,1]"/></hierarchy>"#;
         assert_eq!(parse(xml).unwrap().text.as_deref(), Some("a &bogus; b"));
     }
 
@@ -960,8 +962,8 @@ mod tests {
 
     #[test]
     fn a_bare_node_root_is_accepted() {
-        let root = parse(r#"<node class="android.widget.FrameLayout" bounds="[0,0][100,200]"/>"#)
-            .unwrap();
+        let root =
+            parse(r#"<node class="android.widget.FrameLayout" bounds="[0,0][100,200]"/>"#).unwrap();
         assert_eq!(root.class, "android.widget.FrameLayout");
         assert_eq!(
             root.bounds,
@@ -974,9 +976,10 @@ mod tests {
         );
         assert!(root.children.is_empty());
         // A node nested under an unknown wrapper is still found.
-        let wrapped =
-            parse(r#"<hierarchy><wrapper><node class="X" bounds="[0,0][1,1]"/></wrapper></hierarchy>"#)
-                .unwrap();
+        let wrapped = parse(
+            r#"<hierarchy><wrapper><node class="X" bounds="[0,0][1,1]"/></wrapper></hierarchy>"#,
+        )
+        .unwrap();
         assert_eq!(wrapped.class, "X");
     }
 
@@ -1200,7 +1203,8 @@ mod tests {
         assert!(locate(&root, 5000, 5000).is_none());
 
         // A node outside the tree has no path.
-        let other = parse(r#"<hierarchy><node class="X" bounds="[0,0][10,10]"/></hierarchy>"#).unwrap();
+        let other =
+            parse(r#"<hierarchy><node class="X" bounds="[0,0][10,10]"/></hierarchy>"#).unwrap();
         assert_eq!(path_of(&root, &other), None);
         assert_eq!(path_of(&root, &root), Some(Vec::new()));
     }
@@ -1240,7 +1244,10 @@ mod tests {
         assert_eq!(by_value.len(), 2); // resource-id and text
 
         // Empty keeps everything; a miss is empty.
-        assert_eq!(search_attributes(button, "  ").len(), attributes(button).len());
+        assert_eq!(
+            search_attributes(button, "  ").len(),
+            attributes(button).len()
+        );
         assert!(search_attributes(button, "no such thing").is_empty());
     }
 }

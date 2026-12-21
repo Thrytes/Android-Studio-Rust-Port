@@ -112,10 +112,7 @@ fn flush(current: &mut Option<Pending>, alarms: &mut Vec<(String, u64, String)>)
     let trigger = if pending.kind != "unknown" {
         pending.kind
     } else {
-        pending
-            .numeric
-            .map(trigger_from_type)
-            .unwrap_or("unknown")
+        pending.numeric.map(trigger_from_type).unwrap_or("unknown")
     };
     let interval = pending.interval.unwrap_or(0);
     alarms.push((pending.name, interval, trigger.to_string()));
@@ -152,18 +149,14 @@ pub fn parse(text: &str) -> Vec<(String, u64, String)> {
     }
     flush(&mut current, &mut alarms);
 
-    alarms.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then(a.1.cmp(&b.1))
-            .then(a.2.cmp(&b.2))
-    });
+    alarms.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     alarms.dedup();
     alarms
 }
 
 /// Human duration: whole seconds when possible, milliseconds otherwise.
 fn duration(ms: u64) -> String {
-    if ms % 1000 == 0 {
+    if ms.is_multiple_of(1000) {
         format!("{} s", ms / 1000)
     } else {
         format!("{ms} ms")

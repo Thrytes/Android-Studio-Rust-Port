@@ -281,7 +281,7 @@ mod tests {
     fn flatten_respects_expansion() {
         let value = from_debug_value("foo", "Foo(a=1, b=2)");
         assert_eq!(
-            flatten(&[value.clone()]),
+            flatten(std::slice::from_ref(&value)),
             vec![(0, "foo = Foo(a=1, b=2)".to_string())]
         );
         assert_eq!(
@@ -326,7 +326,7 @@ mod tests {
     fn find_misses_child_of_collapsed_node() {
         let root = one_level(&from_debug_value("foo", "Foo(b=Bar(c=2))"));
         // `b` is a visible row even while collapsed...
-        assert!(find(&[root.clone()], "b").is_some());
+        assert!(find(std::slice::from_ref(&root), "b").is_some());
         // ...but `c` is behind it and must not be reached.
         assert!(find(&[root], "c").is_none());
     }

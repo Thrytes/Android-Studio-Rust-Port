@@ -63,10 +63,7 @@ pub fn summary(constructor: &str) -> String {
     let mut names: Vec<String> = Vec::new();
 
     // Java side: every `this.<name> =` assignment initializes one field.
-    let compact: String = constructor
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    let compact: String = constructor.chars().filter(|c| !c.is_whitespace()).collect();
     let mut from = 0;
     while let Some(relative) = compact[from..].find("this.") {
         let start = from + relative + "this.".len();
@@ -139,11 +136,7 @@ fn parse_kotlin(code: &str) -> Option<Field> {
     if !is_ident(&name) || ty.is_empty() {
         return None;
     }
-    Some(Field {
-        name,
-        ty,
-        is_final,
-    })
+    Some(Field { name, ty, is_final })
 }
 
 /// Parse a Java field declaration such as `private final String name;`.
@@ -171,14 +164,8 @@ fn parse_java(code: &str) -> Option<Field> {
     if !is_ident(&name) || ty.is_empty() {
         return None;
     }
-    let is_final = tokens[..tokens.len() - 2]
-        .iter()
-        .any(|token| *token == "final");
-    Some(Field {
-        name,
-        ty,
-        is_final,
-    })
+    let is_final = tokens[..tokens.len() - 2].contains(&"final");
+    Some(Field { name, ty, is_final })
 }
 
 /// Emit a Java constructor that assigns each field.
@@ -216,10 +203,7 @@ fn generate_kotlin(class: &str, fields: &[Field]) -> String {
 
 /// Whether `constructor` initializes the field called `name`.
 fn initializes(constructor: &str, name: &str) -> bool {
-    let compact: String = constructor
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    let compact: String = constructor.chars().filter(|c| !c.is_whitespace()).collect();
     let needle = format!("this.{name}=");
     let mut from = 0;
     while let Some(relative) = compact[from..].find(&needle) {
@@ -235,9 +219,9 @@ fn initializes(constructor: &str, name: &str) -> bool {
         }
         from = value_at;
     }
-    property_tokens(constructor).windows(2).any(|pair| {
-        matches!(pair[0], "val" | "var") && pair[1].trim_end_matches(':') == name
-    })
+    property_tokens(constructor)
+        .windows(2)
+        .any(|pair| matches!(pair[0], "val" | "var") && pair[1].trim_end_matches(':') == name)
 }
 
 /// Split text into tokens that expose Kotlin property declarations.
@@ -299,7 +283,8 @@ mod tests {
 
     #[test]
     fn parse_java_fields() {
-        let source = "public class Foo {\n    private final String name;\n    final int count = 0;\n}";
+        let source =
+            "public class Foo {\n    private final String name;\n    final int count = 0;\n}";
         let fields = parse_fields(source);
         assert_eq!(fields.len(), 2);
         assert_eq!(
@@ -334,9 +319,8 @@ mod tests {
 
     #[test]
     fn final_flag() {
-        let fields = parse_fields(
-            "private final String kept;\nString mutable;\nval k: Int\nvar m: Int",
-        );
+        let fields =
+            parse_fields("private final String kept;\nString mutable;\nval k: Int\nvar m: Int");
         let flags: Vec<bool> = fields.iter().map(|field| field.is_final).collect();
         assert_eq!(flags, vec![true, false, true, false]);
     }
@@ -412,10 +396,16 @@ mod tests {
 
     #[test]
     fn verify_missing() {
-        let missing = verify("public Foo(String name) { this.name = name; }", &java_fields());
+        let missing = verify(
+            "public Foo(String name) { this.name = name; }",
+            &java_fields(),
+        );
         assert_eq!(missing, vec!["count"]);
         // A different value with the same prefix does not initialize the field.
-        let wrong = verify("public Foo(String name) { this.name = name2; }", &java_fields());
+        let wrong = verify(
+            "public Foo(String name) { this.name = name2; }",
+            &java_fields(),
+        );
         assert_eq!(wrong, vec!["name", "count"]);
     }
 

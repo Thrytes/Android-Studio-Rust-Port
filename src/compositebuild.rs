@@ -223,10 +223,7 @@ pub fn normalize_path(base: &str, included: &str) -> String {
 ///
 /// `:shared:core` is a module of the `shared` composite build, so only the
 /// first segment is compared; `:app` is not included and yields `None`.
-pub fn resolve_module<'a>(
-    builds: &'a [IncludedBuild],
-    module: &str,
-) -> Option<&'a IncludedBuild> {
+pub fn resolve_module<'a>(builds: &'a [IncludedBuild], module: &str) -> Option<&'a IncludedBuild> {
     let first = module.split(':').find(|segment| !segment.is_empty())?;
     builds.iter().find(|build| build.name == first)
 }
@@ -361,7 +358,10 @@ pub fn summary(variants: &[IncludedVariant]) -> String {
 
 /// Non-empty segments of a Gradle module path, without separators.
 fn module_segments(module: &str) -> Vec<&str> {
-    module.split(':').filter(|segment| !segment.is_empty()).collect()
+    module
+        .split(':')
+        .filter(|segment| !segment.is_empty())
+        .collect()
 }
 
 /// Identifier character, used for word boundaries around Gradle keywords.
@@ -503,8 +503,7 @@ fn read_string(text: &str, start: usize) -> Option<(String, usize)> {
 /// Final directory name of a path, used as the default build name.
 fn last_segment(path: &str) -> String {
     path.split('/')
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-        .next_back()
+        .rfind(|segment| !segment.is_empty() && *segment != ".")
         .unwrap_or(path)
         .to_string()
 }
@@ -641,7 +640,10 @@ mod tests {
     #[test]
     fn resolve_module_maps_first_segment() {
         let builds = parse_settings("includeBuild(\"shared\")\nincludeBuild(\"feature\")\n");
-        assert_eq!(resolve_module(&builds, ":shared:core").unwrap().name, "shared");
+        assert_eq!(
+            resolve_module(&builds, ":shared:core").unwrap().name,
+            "shared"
+        );
         assert_eq!(resolve_module(&builds, ":feature").unwrap().name, "feature");
     }
 
@@ -749,7 +751,10 @@ mod tests {
             variant("other", ":core", "release"),
             variant("shared", ":feature:core", "debug"),
         ];
-        assert_eq!(map_module(&variants, ":shared:core").unwrap().build, "shared");
+        assert_eq!(
+            map_module(&variants, ":shared:core").unwrap().build,
+            "shared"
+        );
         assert_eq!(map_module(&variants, ":core").unwrap().build, "other");
         assert_eq!(
             map_module(&variants, ":feature:core").unwrap().build,
@@ -862,7 +867,10 @@ mod tests {
     fn include_pointing_back_at_the_main_build_is_skipped() {
         assert!(discover("app", "includeBuild(\".\")\n", &[]).is_empty());
 
-        let included = [build_settings("libs/common", "includeBuild(\"../../app\")\n")];
+        let included = [build_settings(
+            "libs/common",
+            "includeBuild(\"../../app\")\n",
+        )];
         let builds = discover("app", "includeBuild(\"../libs/common\")\n", &included);
         assert_eq!(builds.len(), 1);
         assert_eq!(builds[0].path, "libs/common");

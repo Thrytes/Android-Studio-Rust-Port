@@ -322,10 +322,26 @@ pub fn persist_xml(xml: &str, element_start: usize, placement: &Placement) -> Op
 pub fn load(xml: &str, element_start: usize) -> Option<Placement> {
     Some(Placement {
         element: element_start,
-        x: parse_dp(&attribute_value(xml, element_start, "android:layout_marginStart")?)?,
-        y: parse_dp(&attribute_value(xml, element_start, "android:layout_marginTop")?)?,
-        width: parse_dp(&attribute_value(xml, element_start, "android:layout_width")?)?,
-        height: parse_dp(&attribute_value(xml, element_start, "android:layout_height")?)?,
+        x: parse_dp(&attribute_value(
+            xml,
+            element_start,
+            "android:layout_marginStart",
+        )?)?,
+        y: parse_dp(&attribute_value(
+            xml,
+            element_start,
+            "android:layout_marginTop",
+        )?)?,
+        width: parse_dp(&attribute_value(
+            xml,
+            element_start,
+            "android:layout_width",
+        )?)?,
+        height: parse_dp(&attribute_value(
+            xml,
+            element_start,
+            "android:layout_height",
+        )?)?,
     })
 }
 
@@ -848,10 +864,7 @@ mod tests {
         );
         // A positive drag from an already negative position still clamps.
         let odd = placement(0, -5.0, -5.0, 10.0, 10.0);
-        assert_eq!(
-            drag(&odd, 2.0, 2.0),
-            placement(0, 0.0, 0.0, 10.0, 10.0)
-        );
+        assert_eq!(drag(&odd, 2.0, 2.0), placement(0, 0.0, 0.0, 10.0, 10.0));
     }
 
     #[test]
@@ -883,7 +896,8 @@ mod tests {
 
     #[test]
     fn persist_replaces_existing_attributes_in_place() {
-        let xml = r#"<View android:layout_width="match_parent" android:layout_marginStart="4dp" />"#;
+        let xml =
+            r#"<View android:layout_width="match_parent" android:layout_marginStart="4dp" />"#;
         let placed = placement(0, 8.0, 2.0, 64.0, 32.0);
         let updated = persist_xml(xml, 0, &placed).unwrap();
         assert_eq!(updated.matches("android:layout_width").count(), 1);
@@ -1073,7 +1087,10 @@ mod tests {
     fn round_trip_holds_for_every_nested_row() {
         let elements = nested_elements();
         for index in 0..elements.len() {
-            assert!(round_trip(&elements, index), "row {index} did not round-trip");
+            assert!(
+                round_trip(&elements, index),
+                "row {index} did not round-trip"
+            );
         }
         assert!(!round_trip(&elements, elements.len()));
     }

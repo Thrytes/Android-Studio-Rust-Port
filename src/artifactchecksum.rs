@@ -34,10 +34,7 @@ fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
     let bit_len = (bytes.len() as u64).wrapping_mul(8);
     tail[tail_len - 8..tail_len].copy_from_slice(&bit_len.to_be_bytes());
 
-    for block in tail[..tail_len].chunks_exact(64) {
-        let Ok(block) = <&[u8; 64]>::try_from(block) else {
-            continue;
-        };
+    for block in tail[..tail_len].as_chunks::<64>().0 {
         sha256_compress(&mut state, block);
     }
 
@@ -125,10 +122,8 @@ pub fn parse_checksum_text(text: &str) -> Option<(String, String)> {
 
     let file = if let Some(file) = rest.strip_prefix(' ') {
         file
-    } else if let Some(file) = rest.strip_prefix('*') {
-        file
     } else {
-        return None;
+        rest.strip_prefix('*')?
     };
 
     // A checksum without a file name cannot identify the artifact, and a
@@ -259,7 +254,10 @@ mod tests {
 
     #[test]
     fn summary_reports_file_and_result() {
-        assert_eq!(summary(true, "app-release.apk"), "app-release.apk: checksum ok");
+        assert_eq!(
+            summary(true, "app-release.apk"),
+            "app-release.apk: checksum ok"
+        );
         assert_eq!(
             summary(false, "app-release.apk"),
             "app-release.apk: checksum mismatch"

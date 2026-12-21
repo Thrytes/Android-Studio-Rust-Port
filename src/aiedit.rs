@@ -362,7 +362,7 @@ mod tests {
     fn offsets_are_characters_not_bytes() {
         let text = "aé😀z";
         let proposal = edit("src/A.kt", 1, 3, "X", "");
-        assert_eq!(apply(text, &[proposal.clone()]).unwrap(), "aXz");
+        assert_eq!(apply(text, std::slice::from_ref(&proposal)).unwrap(), "aXz");
         assert_eq!(diff_preview(&proposal, text), vec!["- é😀", "+ X"]);
     }
 }

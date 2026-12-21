@@ -501,7 +501,7 @@ fn variant_apk_resolution_and_disconnected_device_gets_no_command() {
     studio.devices = remaining.clone();
     assert_eq!(studio.device_label(), first.serial);
     assert!(adb::select_device(&studio.devices, studio.selected_device.as_deref()).is_err());
-    assert!(deviceops::validate_target(&first.serial, &[second.serial.clone()]).is_err());
+    assert!(deviceops::validate_target(&first.serial, std::slice::from_ref(&second.serial)).is_err());
 
     // The connected second device still gets no command for the lost serial.
     // The Device Manager keeps an explicit selection too; it never falls

@@ -206,7 +206,7 @@ fn read_word(bytes: &[u8], big_endian: bool) -> u32 {
 /// Rolling SQLite WAL checksum over whole 8-byte words.
 fn wal_checksum(big_endian: bool, start: (u32, u32), bytes: &[u8]) -> (u32, u32) {
     let (mut s0, mut s1) = start;
-    for chunk in bytes.chunks_exact(8) {
+    for chunk in bytes.as_chunks::<8>().0 {
         let x0 = read_word(&chunk[..4], big_endian);
         let x1 = read_word(&chunk[4..], big_endian);
         s0 = s0.wrapping_add(x0).wrapping_add(s1);

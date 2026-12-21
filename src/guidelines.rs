@@ -148,10 +148,7 @@ pub fn barrier_offset(direction: &str, views: &[(String, f32, f32)]) -> f32 {
             .iter()
             .map(|(_, start, _)| *start)
             .fold(first.1, f32::min),
-        "end" | "right" | "bottom" => views
-            .iter()
-            .map(|(_, _, end)| *end)
-            .fold(first.2, f32::max),
+        "end" | "right" | "bottom" => views.iter().map(|(_, _, end)| *end).fold(first.2, f32::max),
         _ => 0.0,
     }
 }
@@ -222,11 +219,7 @@ pub fn edit_barrier(
         &clean_id(barrier_id),
     )?;
     let mut tag = set_attr(&xml[start..end], "app:barrierDirection", direction);
-    tag = set_attr(
-        &tag,
-        "app:constraint_referenced_ids",
-        &referenced.join(","),
-    );
+    tag = set_attr(&tag, "app:constraint_referenced_ids", &referenced.join(","));
     Some(splice(xml, start, end, &tag))
 }
 
@@ -288,9 +281,7 @@ pub fn sync_after_move(xml: &str, guideline_id: &str, new_position: &str) -> Str
 }
 
 fn parse_element(tag: &str) -> Option<Guideline> {
-    let id = attr(tag, "android:id")
-        .map(clean_id)
-        .unwrap_or_default();
+    let id = attr(tag, "android:id").map(clean_id).unwrap_or_default();
     let orientation = attr(tag, "android:orientation")
         .unwrap_or("vertical")
         .to_string();
@@ -433,7 +424,8 @@ fn element_span_by_id(text: &str, id: &str) -> Option<(usize, usize)> {
 }
 
 /// All `name="value"` pairs in a start tag, in order.
-fn attrs(tag: &str) -> Vec<(&str, &str)> {    let mut out = Vec::new();
+fn attrs(tag: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
     let mut rest = tag;
     while let Some(eq) = rest.find('=') {
         let name = rest[..eq]
@@ -511,10 +503,7 @@ fn splice(text: &str, start: usize, end: usize, replacement: &str) -> String {
 fn position_attr(position: &str) -> (&'static str, String) {
     if let Some(percent) = position.strip_suffix('%') {
         let fraction = percent.trim().parse::<f32>().unwrap_or(0.0) / 100.0;
-        (
-            "app:layout_constraintGuide_percent",
-            trim_number(fraction),
-        )
+        ("app:layout_constraintGuide_percent", trim_number(fraction))
     } else if position == "start" {
         ("app:layout_constraintGuide_begin", "0dp".to_string())
     } else if position == "end" {
@@ -649,11 +638,7 @@ mod tests {
 
     #[test]
     fn barrier_xml_references_views() {
-        let emitted = barrier(
-            "b",
-            "end",
-            &["a".to_string(), "c".to_string()],
-        );
+        let emitted = barrier("b", "end", &["a".to_string(), "c".to_string()]);
         assert!(emitted.contains("android:id=\"@+id/b\""));
         assert!(emitted.contains("app:barrierDirection=\"end\""));
         assert!(emitted.contains("app:constraint_referenced_ids=\"a,c\""));
@@ -661,10 +646,7 @@ mod tests {
 
     #[test]
     fn barrier_offset_tracks_requested_edge() {
-        let views = vec![
-            ("a".to_string(), 10.0, 40.0),
-            ("b".to_string(), 30.0, 90.0),
-        ];
+        let views = vec![("a".to_string(), 10.0, 40.0), ("b".to_string(), 30.0, 90.0)];
         assert_eq!(barrier_offset("end", &views), 90.0);
         assert_eq!(barrier_offset("start", &views), 10.0);
         assert_eq!(barrier_offset("top", &views), 10.0);
@@ -715,13 +697,8 @@ mod tests {
     #[test]
     fn edit_barrier_rewrites_direction_and_references() {
         let text = barrier("b", "start", &["a".to_string()]);
-        let edited = edit_barrier(
-            &text,
-            "@+id/b",
-            "end",
-            &["a".to_string(), "c".to_string()],
-        )
-        .expect("barrier exists");
+        let edited = edit_barrier(&text, "@+id/b", "end", &["a".to_string(), "c".to_string()])
+            .expect("barrier exists");
         assert!(edited.contains("android:id=\"@+id/b\""));
         assert!(edited.contains("app:barrierDirection=\"end\""));
         assert!(edited.contains("app:constraint_referenced_ids=\"a,c\""));
@@ -825,7 +802,10 @@ mod tests {
     fn constrain_view_anchors_a_real_child_to_the_guideline() {
         let updated =
             constrain_view(LAYOUT, "@+id/save", "start", "guide", Some(8.0)).expect("both exist");
-        assert!(updated.contains("app:layout_marginStart=\"8dp\""), "{updated}");
+        assert!(
+            updated.contains("app:layout_marginStart=\"8dp\""),
+            "{updated}"
+        );
         assert_eq!(
             live_constraints(&updated, "guide"),
             pairs(&[
@@ -835,20 +815,31 @@ mod tests {
         );
         // Only the Button's tag gained the margin attribute.
         assert_eq!(updated.matches("app:layout_marginStart").count(), 1);
-        assert_eq!(updated.matches("@+id/guide").count(), LAYOUT.matches("@+id/guide").count());
+        assert_eq!(
+            updated.matches("@+id/guide").count(),
+            LAYOUT.matches("@+id/guide").count()
+        );
     }
 
     #[test]
     fn constrain_view_replaces_the_same_anchor_and_needs_both_elements() {
-        let updated =
-            constrain_view(LAYOUT, "label", "end", "guide", None).expect("both exist");
+        let updated = constrain_view(LAYOUT, "label", "end", "guide", None).expect("both exist");
         assert!(updated.contains("app:layout_constraintEnd_toEndOf=\"@id/guide\""));
         assert!(!updated.contains("app:layout_constraintEnd_toEndOf=\"@+id/guide\""));
 
-        assert_eq!(constrain_view(LAYOUT, "missing", "start", "guide", None), None);
-        assert_eq!(constrain_view(LAYOUT, "save", "start", "missing", None), None);
+        assert_eq!(
+            constrain_view(LAYOUT, "missing", "start", "guide", None),
+            None
+        );
+        assert_eq!(
+            constrain_view(LAYOUT, "save", "start", "missing", None),
+            None
+        );
         let commented = r#"<!-- <androidx.constraintlayout.widget.Guideline android:id="@+id/guide" app:layout_constraintGuide_percent="0.5"/> -->"#;
-        assert_eq!(constrain_view(commented, "save", "start", "guide", None), None);
+        assert_eq!(
+            constrain_view(commented, "save", "start", "guide", None),
+            None
+        );
     }
 
     #[test]

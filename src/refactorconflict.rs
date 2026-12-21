@@ -79,9 +79,7 @@ pub fn parse(text: &str) -> Vec<Decl> {
 
         // Members sit one brace level inside the class body; lines inside a
         // parameter list or a method body are not member declarations.
-        let in_body = frames
-            .last()
-            .is_some_and(|frame| frame.body_depth == depth);
+        let in_body = frames.last().is_some_and(|frame| frame.body_depth == depth);
         if in_body && class.is_none() && paren == 0 {
             let owner = frames
                 .last()
@@ -290,7 +288,11 @@ fn members_on(line: &str, class_name: &str) -> Vec<String> {
 
     // Kotlin property: `val`/`var` introduces one name.
     if let Some(at) = find_word(code, "val").or_else(|| find_word(code, "var")) {
-        let keyword = if code[at..].starts_with("val") { "val" } else { "var" };
+        let keyword = if code[at..].starts_with("val") {
+            "val"
+        } else {
+            "var"
+        };
         if let Some((_, name)) = next_ident(code, at + keyword.len()) {
             return vec![name.to_string()];
         }
@@ -778,8 +780,7 @@ fn code_mask(chars: &[char]) -> Vec<char> {
                 }
             }
             '"' => {
-                let triple =
-                    chars.get(i + 1) == Some(&'"') && chars.get(i + 2) == Some(&'"');
+                let triple = chars.get(i + 1) == Some(&'"') && chars.get(i + 2) == Some(&'"');
                 if triple {
                     out[i] = ' ';
                     out[i + 1] = ' ';
@@ -913,10 +914,7 @@ mod tests {
             hierarchy(text),
             vec![
                 ("Java".to_string(), names(&["Base"])),
-                (
-                    "Kotlin".to_string(),
-                    names(&["Base", "Other"]),
-                ),
+                ("Kotlin".to_string(), names(&["Base", "Other"]),),
             ]
         );
     }
@@ -976,8 +974,7 @@ mod tests {
 
     #[test]
     fn conflicts_exclude_the_moved_declaration() {
-        let decls =
-            parse("class Base {\n    fun greet() {}\n}\nclass Child : Base {\n}\n");
+        let decls = parse("class Base {\n    fun greet() {}\n}\nclass Child : Base {\n}\n");
         let tree = hierarchy("class Child : Base\n");
         // Moving Base.greet down into Child would otherwise conflict with the
         // very declaration being moved.

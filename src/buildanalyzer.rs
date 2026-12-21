@@ -91,7 +91,11 @@ pub fn parse_build_output(text: &str) -> Vec<TaskTiming> {
 /// profile report is recognised and handed to [`parse_profile_html`].
 pub fn parse_profile(text: &str) -> Vec<TaskTiming> {
     let start = text.trim_start();
-    let lower: String = start.chars().take(14).collect::<String>().to_ascii_lowercase();
+    let lower: String = start
+        .chars()
+        .take(14)
+        .collect::<String>()
+        .to_ascii_lowercase();
     if lower.starts_with("<!doctype html") || lower.starts_with("<html") {
         return parse_profile_html(text);
     }
@@ -439,16 +443,14 @@ fn find_duration(text: &str) -> Option<u64> {
 
 /// Split a line into uppercase tokens, dropping surrounding punctuation.
 fn marker_tokens(line: &str) -> Vec<String> {
-    line.split(|c: char| {
-        c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | ',' | ';')
-    })
-    .map(|token| {
-        token
-            .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-            .to_ascii_uppercase()
-    })
-    .filter(|token| !token.is_empty())
-    .collect()
+    line.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | ',' | ';'))
+        .map(|token| {
+            token
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .to_ascii_uppercase()
+        })
+        .filter(|token| !token.is_empty())
+        .collect()
 }
 
 /// First outcome marker anywhere on a line.
@@ -505,7 +507,7 @@ fn format_duration(ms: u64) -> String {
     if ms < 1000 {
         format!("{ms}ms")
     } else if ms < 60_000 {
-        if ms % 1000 == 0 {
+        if ms.is_multiple_of(1000) {
             format!("{}s", ms / 1000)
         } else {
             format!("{:.1}s", ms as f64 / 1000.0)
@@ -605,8 +607,14 @@ FAILED
 ";
         let timings = parse_profile(text);
         assert_eq!(timings.len(), 4);
-        assert_eq!(timings[0], timing(":app:mergeDebugResources", 1234, "executed"));
-        assert_eq!(timings[1], timing(":app:compileDebugKotlin", 500, "executed"));
+        assert_eq!(
+            timings[0],
+            timing(":app:mergeDebugResources", 1234, "executed")
+        );
+        assert_eq!(
+            timings[1],
+            timing(":app:compileDebugKotlin", 500, "executed")
+        );
         assert_eq!(timings[2], timing(":app:lintDebug", 65_000, "skipped"));
         assert_eq!(timings[3], timing(":clean", 120_000, "up-to-date"));
     }
@@ -750,7 +758,10 @@ FAILED
 
     #[test]
     fn parse_profile_dispatches_html_reports() {
-        assert_eq!(parse_profile(HTML_PROFILE), parse_profile_html(HTML_PROFILE));
+        assert_eq!(
+            parse_profile(HTML_PROFILE),
+            parse_profile_html(HTML_PROFILE)
+        );
     }
 
     #[test]

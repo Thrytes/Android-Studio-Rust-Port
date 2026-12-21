@@ -462,12 +462,7 @@ fn listener_method(
 }
 
 /// Kotlin method starting at `fun`.
-fn kotlin_method(
-    text: &str,
-    mask: &[bool],
-    fun_at: usize,
-    limit: usize,
-) -> Option<ListenerMethod> {
+fn kotlin_method(text: &str, mask: &[bool], fun_at: usize, limit: usize) -> Option<ListenerMethod> {
     let open = find_code_byte(text, mask, fun_at + "fun".len(), b'(', limit)?;
     let close = matching(text, mask, open, b'(', b')')?;
     if close >= limit {
@@ -549,7 +544,18 @@ fn java_method(
         let before = bytes[name_start - 1];
         if matches!(
             before,
-            b'.' | b'=' | b'(' | b',' | b'!' | b'+' | b'-' | b'*' | b'/' | b'?' | b':' | b'&' | b'|'
+            b'.' | b'='
+                | b'('
+                | b','
+                | b'!'
+                | b'+'
+                | b'-'
+                | b'*'
+                | b'/'
+                | b'?'
+                | b':'
+                | b'&'
+                | b'|'
         ) {
             return None;
         }
@@ -594,8 +600,7 @@ fn java_params(text: &str, start: usize, end: usize) -> Vec<String> {
             // and `final` all come before it.
             let name = param
                 .split(|c: char| !is_ident_char(c))
-                .filter(|word| !word.is_empty())
-                .next_back()
+                .rfind(|word| !word.is_empty())
                 .unwrap_or("");
             if is_identifier(name) {
                 Some(name.to_string())

@@ -719,7 +719,7 @@ mod tests {
     #[test]
     fn existing_flavor_none() {
         assert_eq!(add_flavor(ONE_DIMENSION, "free", "tier"), None);
-        assert_eq!(add_flavor(ONE_DIMENSION, "pro", "tier").is_some(), true);
+        assert!(add_flavor(ONE_DIMENSION, "pro", "tier").is_some());
     }
 
     #[test]

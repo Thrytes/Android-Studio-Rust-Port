@@ -259,11 +259,7 @@ fn hierarchy(decls: &[TypeDecl]) -> HashMap<String, Vec<String>> {
 ///
 /// The visited set makes `A : B, B : A` terminate. A type is never its own
 /// implementation, even when a cycle leads back to it.
-fn implements(
-    hierarchy: &HashMap<String, Vec<String>>,
-    type_name: &str,
-    target: &str,
-) -> bool {
+fn implements(hierarchy: &HashMap<String, Vec<String>>, type_name: &str, target: &str) -> bool {
     if type_name == target {
         return false;
     }
@@ -608,11 +604,7 @@ fn is_param_modifier(text: &str) -> bool {
 ///
 /// Returns the declaration and the index of the token where its header ends
 /// (typically `{`), so the caller can keep scanning the body.
-fn parse_declaration(
-    tokens: &[Token<'_>],
-    start: usize,
-    path: &str,
-) -> Option<(TypeDecl, usize)> {
+fn parse_declaration(tokens: &[Token<'_>], start: usize, path: &str) -> Option<(TypeDecl, usize)> {
     let mut i = start;
 
     // Kotlin spells enums `enum class E`; the class token is the declaration.
@@ -664,8 +656,11 @@ fn parse_declaration(
                 i += 1;
                 // Java list: `implements` starts its own clause.
                 loop {
-                    let end =
-                        entry_end(tokens, i, &[",", "{", "}", "extends", "implements", "permits"]);
+                    let end = entry_end(
+                        tokens,
+                        i,
+                        &[",", "{", "}", "extends", "implements", "permits"],
+                    );
                     if let Some(name) = normalize_supertype(&tokens[i..end]) {
                         supertypes.push(name);
                     }
@@ -758,7 +753,10 @@ fn scan_methods(
 fn type_body(tokens: &[Token<'_>], start: usize) -> Option<(String, usize, usize)> {
     let (decl, next) = parse_declaration(tokens, start, "")?;
     let mut i = next;
-    if matches!(tokens.get(i).map(|t| t.text), Some("where") | Some("permits")) {
+    if matches!(
+        tokens.get(i).map(|t| t.text),
+        Some("where") | Some("permits")
+    ) {
         while let Some(token) = tokens.get(i) {
             if token.text == "{" || token.text == ";" {
                 break;
@@ -1057,10 +1055,7 @@ class FastRunner : Runner {
 
     #[test]
     fn cycle_terminates() {
-        let files = vec![(
-            "Cycle.kt".to_string(),
-            "class A : B\nclass B : A\n",
-        )];
+        let files = vec![("Cycle.kt".to_string(), "class A : B\nclass B : A\n")];
 
         assert_eq!(
             implementations_of(&files, "A"),
@@ -1254,11 +1249,17 @@ class JavaImpl implements Shape {
             names(best_match(&sites, "Target", "run", &["Int".to_string()])),
             vec!["Beta"]
         );
-        assert_eq!(names(best_match(&sites, "Target", "run", &[])), vec![
-            "Alpha"
-        ]);
         assert_eq!(
-            names(best_match(&sites, "Target", "run", &["Boolean".to_string()])),
+            names(best_match(&sites, "Target", "run", &[])),
+            vec!["Alpha"]
+        );
+        assert_eq!(
+            names(best_match(
+                &sites,
+                "Target",
+                "run",
+                &["Boolean".to_string()]
+            )),
             vec!["Alpha", "Beta", "Gamma"]
         );
     }
@@ -1267,9 +1268,10 @@ class JavaImpl implements Shape {
     fn best_match_prefers_the_target_type() {
         let sites = vec![site("Other", "run"), site("Target", "run")];
 
-        assert_eq!(names(best_match(&sites, "Target", "run", &[])), vec![
-            "Target", "Other"
-        ]);
+        assert_eq!(
+            names(best_match(&sites, "Target", "run", &[])),
+            vec!["Target", "Other"]
+        );
     }
 
     #[test]
@@ -1292,10 +1294,7 @@ class JavaImpl implements Shape {
     fn inherited_match_terminates_on_cycles() {
         let decls = vec![decl("A", &["B"], &[]), decl("B", &["A"], &["go"])];
 
-        assert_eq!(
-            inherited_match(&decls, "A", "go"),
-            vec!["B".to_string()]
-        );
+        assert_eq!(inherited_match(&decls, "A", "go"), vec!["B".to_string()]);
     }
 
     #[test]
@@ -1317,9 +1316,6 @@ class JavaImpl implements Shape {
         let mut second = site("Box", "get");
         second.line = 9;
 
-        assert_eq!(
-            ambiguous(&[first, second]),
-            vec!["Box.get".to_string()]
-        );
+        assert_eq!(ambiguous(&[first, second]), vec!["Box.get".to_string()]);
     }
 }

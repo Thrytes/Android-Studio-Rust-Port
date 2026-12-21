@@ -239,10 +239,7 @@ mod tests {
 
     #[test]
     fn detects_each_bom() {
-        assert_eq!(
-            detect(&[0xEF, 0xBB, 0xBF, b'h', b'i']),
-            Encoding::Utf8Bom
-        );
+        assert_eq!(detect(&[0xEF, 0xBB, 0xBF, b'h', b'i']), Encoding::Utf8Bom);
         assert_eq!(detect(&[0xFF, 0xFE, b'h', 0]), Encoding::Utf16Le);
         assert_eq!(detect(&[0xFE, 0xFF, 0, b'h']), Encoding::Utf16Be);
     }

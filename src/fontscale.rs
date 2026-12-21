@@ -170,13 +170,7 @@ pub struct Block {
 /// is around 1.2). The width estimate is the same average-character model as
 /// [`wrapped_lines`], so the result is comparable between scales but is not a
 /// substitute for measuring real glyphs.
-pub fn block(
-    text: &str,
-    width_px: f32,
-    font_px: f32,
-    scale: f32,
-    line_height: f32,
-) -> Block {
+pub fn block(text: &str, width_px: f32, font_px: f32, scale: f32, line_height: f32) -> Block {
     let lines = wrapped_lines(text, width_px, font_px, scale);
     let height_px = lines.len() as f32 * scaled_sp(font_px, scale) * line_height;
     Block { lines, height_px }

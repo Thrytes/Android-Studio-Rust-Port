@@ -616,8 +616,7 @@ fn methods_on(code: &str) -> Vec<String> {
         // also handles `fun String.extension(` and generic type parameters.
         if let Some(name) = words
             .iter()
-            .filter(|w| w.start >= word.end && w.end <= open && is_identifier(w.text))
-            .next_back()
+            .rfind(|w| w.start >= word.end && w.end <= open && is_identifier(w.text))
         {
             out.push(name.text.to_string());
         }
@@ -725,8 +724,7 @@ mod tests {
 
     #[test]
     fn parse_generic_supertype() {
-        let types =
-            parse_types("class Repo : Base<Item>(), java.util.ArrayList<String>() {}\n");
+        let types = parse_types("class Repo : Base<Item>(), java.util.ArrayList<String>() {}\n");
 
         assert_eq!(types[0].supers, vec!["ArrayList", "Base"]);
     }
@@ -792,7 +790,10 @@ class Screen {
     fn offered_labels() {
         let candidates = vec![decl("Base", "onCreate", 4), decl("Mixin", "onCreate", 9)];
 
-        assert_eq!(offered(&candidates), vec!["Base.onCreate", "Mixin.onCreate"]);
+        assert_eq!(
+            offered(&candidates),
+            vec!["Base.onCreate", "Mixin.onCreate"]
+        );
     }
 
     #[test]

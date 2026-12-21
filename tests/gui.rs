@@ -842,7 +842,7 @@ fn launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one() {
         .collect();
     assert_eq!(start_lines.len(), 2, "unexpected launch lines: {start_lines:?}");
     assert!(
-        start_lines.iter().any(|line| *line == "start \"\" \"%RS_EXE%\""),
+        start_lines.contains(&"start \"\" \"%RS_EXE%\""),
         "the no-argument branch must start the window with no project: {start_lines:?}"
     );
     assert!(
@@ -2580,14 +2580,16 @@ fn watch_evaluates_a_supported_expression_against_the_suspended_frame() {
     let _ = fs::remove_dir_all(&root);
 }
 
+type DialogFlag = fn(&Studio) -> bool;
+
 /// "One dialog per flag": the toolbar button opens its own window, leaves
 /// every other dialog closed, and its Close button hides it again.
 fn assert_dialog_opens_and_closes(
     h: &mut Harness<'static, StudioApp>,
     button: &str,
     window: &str,
-    own_flag: fn(&Studio) -> bool,
-    others: &[(&str, fn(&Studio) -> bool)],
+    own_flag: DialogFlag,
+    others: &[(&str, DialogFlag)],
 ) {
     h.get_by_label("Build").click();
     h.run();

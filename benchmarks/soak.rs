@@ -188,7 +188,7 @@ fn main() {
             errors += 1;
             eprintln!("cycle {cycles}: {message}");
         }
-        if cycles % 10 == 0 {
+        if cycles.is_multiple_of(10) {
             sample(cycles, &mut samples);
         }
     }

@@ -23,7 +23,10 @@ pub struct Member {
 /// body level. Members nested in a method body or in a nested class are not
 /// reported under the outer class.
 pub fn parse(text: &str) -> Vec<Member> {
-    scan(text).into_iter().map(|(member, _, _)| member).collect()
+    scan(text)
+        .into_iter()
+        .map(|(member, _, _)| member)
+        .collect()
 }
 
 /// Move `name` out of `source` and append it to the body of `target`.
@@ -75,10 +78,7 @@ pub fn call_sites(text: &str, old_class: &str, member: &str) -> Vec<(usize, Stri
     }
     let mut sites = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        if classes
-            .iter()
-            .any(|class| has_call(line, class, member))
-        {
+        if classes.iter().any(|class| has_call(line, class, member)) {
             sites.push((index + 1, line.to_string()));
         }
     }
@@ -162,8 +162,7 @@ fn scan(text: &str) -> Vec<(Member, usize, usize)> {
                 "static" => {
                     if let Some(class) = classes.last() {
                         let in_class_body = class.body == depth;
-                        let outside_companion =
-                            companions.last().is_none_or(|body| *body < depth);
+                        let outside_companion = companions.last().is_none_or(|body| *body < depth);
                         if in_class_body && outside_companion {
                             if let Some((name, start, stop)) = java_member(text, &mask, i) {
                                 found.push((
@@ -179,22 +178,21 @@ fn scan(text: &str) -> Vec<(Member, usize, usize)> {
                         }
                     }
                 }
-                "fun"
-                    if companions.last().is_some_and(|body| *body == depth) => {
-                        if let Some(class) = classes.last() {
-                            if let Some((name, start, stop)) = kotlin_fun(text, &mask, i) {
-                                found.push((
-                                    Member {
-                                        class: class.name.clone(),
-                                        name,
-                                        block: text[start..stop].trim().to_string(),
-                                    },
-                                    start,
-                                    stop,
-                                ));
-                            }
+                "fun" if companions.last().is_some_and(|body| *body == depth) => {
+                    if let Some(class) = classes.last() {
+                        if let Some((name, start, stop)) = kotlin_fun(text, &mask, i) {
+                            found.push((
+                                Member {
+                                    class: class.name.clone(),
+                                    name,
+                                    block: text[start..stop].trim().to_string(),
+                                },
+                                start,
+                                stop,
+                            ));
                         }
                     }
+                }
                 _ => {}
             }
             i = end;
@@ -281,13 +279,14 @@ fn member_end(mask: &[u8], start: usize, kotlin: bool) -> usize {
             }
             b';' if depth == 0 => return i + 1,
             b'=' if depth == 0 => saw_equals = true,
-            b'\n' if kotlin && saw_equals && closed_params && depth == 0 && parens == 0
+            b'\n'
+                if kotlin && saw_equals && closed_params && depth == 0 && parens == 0
                 // Kotlin expression body (`fun f() = value`): stop at the
                 // newline unless the next line is a more indented continuation.
-                && next_line_indent(mask, i).is_none_or(|indent| indent <= line_indent(mask, start))
-                => {
-                    return i;
-                }
+                && next_line_indent(mask, i).is_none_or(|indent| indent <= line_indent(mask, start)) =>
+            {
+                return i;
+            }
             _ => {}
         }
         i += 1;
@@ -346,13 +345,12 @@ fn append_to_class(target: &str, block: &str) -> Option<String> {
     for (index, &byte) in mask.iter().enumerate() {
         match byte {
             b'{' => depth += 1,
-            b'}'
-                if depth > 0 => {
-                    depth -= 1;
-                    if depth == 0 {
-                        close = Some(index);
-                    }
+            b'}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(index);
                 }
+            }
             _ => {}
         }
     }
@@ -372,8 +370,8 @@ fn append_to_class(target: &str, block: &str) -> Option<String> {
     } else {
         ""
     };
-    let member_indent = existing_member_indent(target, close)
-        .unwrap_or_else(|| format!("{closing_indent}    "));
+    let member_indent =
+        existing_member_indent(target, close).unwrap_or_else(|| format!("{closing_indent}    "));
     let indented = reindent(block, &member_indent);
     let mut out = String::with_capacity(target.len() + indented.len() + 2);
     out.push_str(&target[..insert_at]);
@@ -484,7 +482,10 @@ fn repair_import_line(
 
     // Prefer the full path, but fall back to the simple name so callers may
     // pass either `Helper` or `com.example.Helper`.
-    let old_segments: Vec<&str> = old_class.split('.').filter(|part| !part.is_empty()).collect();
+    let old_segments: Vec<&str> = old_class
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .collect();
     let matched = if old_segments.len() > 1
         && segments.len() >= old_segments.len()
         && segments[..old_segments.len()] == old_segments[..]
@@ -499,7 +500,10 @@ fn repair_import_line(
 
     let suffix = &segments[index + 1..];
     let mut replacement: Vec<&str> = if new_class.contains('.') {
-        new_class.split('.').filter(|part| !part.is_empty()).collect()
+        new_class
+            .split('.')
+            .filter(|part| !part.is_empty())
+            .collect()
     } else {
         let mut prefix: Vec<&str> = segments[..index].to_vec();
         prefix.push(new_simple);
@@ -554,8 +558,7 @@ fn mask(text: &str) -> Vec<u8> {
                         out[i] = b' ';
                         out[i + 1] = b' ';
                         i += 2;
-                    } else if source[i] == b'*' && i + 1 < source.len() && source[i + 1] == b'/'
-                    {
+                    } else if source[i] == b'*' && i + 1 < source.len() && source[i + 1] == b'/' {
                         depth -= 1;
                         out[i] = b' ';
                         out[i + 1] = b' ';
@@ -663,10 +666,7 @@ fn next_ident(mask: &[u8], mut i: usize) -> Option<(String, usize)> {
     }
     let start = i;
     i = word_end(mask, i);
-    Some((
-        std::str::from_utf8(&mask[start..i]).ok()?.to_string(),
-        i,
-    ))
+    Some((std::str::from_utf8(&mask[start..i]).ok()?.to_string(), i))
 }
 
 fn ident_before(mask: &[u8], pos: usize) -> Option<String> {
@@ -705,7 +705,8 @@ fn line_indent(mask: &[u8], pos: usize) -> usize {
         line -= 1;
     }
     let mut indent = 0usize;
-    while line + indent < mask.len() && (mask[line + indent] == b' ' || mask[line + indent] == b'\t')
+    while line + indent < mask.len()
+        && (mask[line + indent] == b' ' || mask[line + indent] == b'\t')
     {
         indent += 1;
     }
@@ -720,9 +721,7 @@ fn next_line_indent(mask: &[u8], mut i: usize) -> Option<usize> {
         }
         i += 1;
         let mut indent = 0usize;
-        while i + indent < mask.len()
-            && (mask[i + indent] == b' ' || mask[i + indent] == b'\t')
-        {
+        while i + indent < mask.len() && (mask[i + indent] == b' ' || mask[i + indent] == b'\t') {
             indent += 1;
         }
         if i + indent >= mask.len() {

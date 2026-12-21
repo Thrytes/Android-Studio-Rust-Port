@@ -11,7 +11,10 @@
 /// `parameters` holds `(type, name)` pairs; an unnamed parameter gets an empty
 /// name. A line without a parenthesized parameter list is not a declaration we
 /// can generate an implementation for, so it yields `None`.
-pub fn parse_declaration(line: &str) -> Option<(String, String, Vec<(String, String)>)> {
+/// `(return type, qualified name, parameters)` of a parsed declaration.
+pub type ParsedDeclaration = (String, String, Vec<(String, String)>);
+
+pub fn parse_declaration(line: &str) -> Option<ParsedDeclaration> {
     let line = line.trim();
     let open = line.find('(')?;
     let close = matching_close(line, open)?;
@@ -73,7 +76,8 @@ pub fn definition(decl: &(String, String, Vec<(String, String)>)) -> String {
 ///
 /// Unqualified names have no namespace part and return `""`.
 pub fn namespace_of(name: &str) -> &str {
-    name.rsplit_once("::").map_or("", |(namespace, _)| namespace)
+    name.rsplit_once("::")
+        .map_or("", |(namespace, _)| namespace)
 }
 
 /// The class segment of a qualified member name, if there is one.
@@ -274,11 +278,7 @@ fn template_name(item: &str) -> String {
     for keyword in ["typename", "class"] {
         if let Some(rest) = item.strip_prefix(keyword) {
             if rest.starts_with(char::is_whitespace) {
-                return rest
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
+                return rest.split_whitespace().next().unwrap_or("").to_string();
             }
         }
     }

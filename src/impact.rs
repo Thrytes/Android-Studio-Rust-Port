@@ -113,7 +113,8 @@ fn find_word(line: &str, symbol: &str) -> Option<usize> {
         return None;
     }
     for start in 0..=chars.len() - needle.len() {
-        if chars[start..start + needle.len()] == needle[..] && whole_word_at(&chars, start, needle.len())
+        if chars[start..start + needle.len()] == needle[..]
+            && whole_word_at(&chars, start, needle.len())
         {
             return Some(start);
         }
@@ -124,7 +125,16 @@ fn find_word(line: &str, symbol: &str) -> Option<usize> {
 /// Whether a line declares the symbol rather than using it.
 fn is_declaration(line: &str, symbol: &str) -> bool {
     let trimmed = line.trim_start();
-    for keyword in ["class ", "interface ", "object ", "enum ", "record ", "fun ", "val ", "var "] {
+    for keyword in [
+        "class ",
+        "interface ",
+        "object ",
+        "enum ",
+        "record ",
+        "fun ",
+        "val ",
+        "var ",
+    ] {
         if let Some(rest) = trimmed.strip_prefix(keyword) {
             // Generics may sit between `fun` and the name: `fun <T> name`.
             let rest = rest.trim_start();
@@ -278,10 +288,7 @@ mod tests {
 
     fn project() -> Vec<(String, &'static str)> {
         vec![
-            (
-                "app/build.gradle.kts".to_string(),
-                "dependencies { }\n",
-            ),
+            ("app/build.gradle.kts".to_string(), "dependencies { }\n"),
             (
                 "app/src/main/java/dev/rstudio/model/User.kt".to_string(),
                 "class User(val name: String)\n",
@@ -294,10 +301,7 @@ mod tests {
                 "app/src/test/java/dev/rstudio/UserTest.kt".to_string(),
                 "class UserTest {\n    fun renders() { User(\"a\") }\n}\n",
             ),
-            (
-                "lib/build.gradle.kts".to_string(),
-                "plugins { }\n",
-            ),
+            ("lib/build.gradle.kts".to_string(), "plugins { }\n"),
             (
                 "lib/src/main/java/dev/rstudio/Stale.kt".to_string(),
                 "class Stale\n",
@@ -307,7 +311,11 @@ mod tests {
 
     #[test]
     fn finds_references_and_labels_the_kinds() {
-        let impact = analyze(&project(), "User", Some("app/src/main/java/dev/rstudio/model/User.kt"));
+        let impact = analyze(
+            &project(),
+            "User",
+            Some("app/src/main/java/dev/rstudio/model/User.kt"),
+        );
         let kinds: Vec<(&str, &str)> = impact
             .references
             .iter()

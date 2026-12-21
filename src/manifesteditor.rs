@@ -151,8 +151,7 @@ pub fn add_permission(xml: &str, permission: &str) -> Result<String, String> {
     );
     let anchor = tags
         .iter()
-        .filter(|tag| tag.name == "uses-permission" && well_formed(xml, tag))
-        .next_back()
+        .rfind(|tag| tag.name == "uses-permission" && well_formed(xml, tag))
         .unwrap_or(manifest);
 
     let insertion = format!("{newline}    {element}");
@@ -608,9 +607,9 @@ mod tests {
     fn add_permission_preserves_crlf_line_endings() {
         let xml = "<manifest>\r\n    <uses-permission android:name=\"android.permission.INTERNET\" />\r\n</manifest>\r\n";
         let out = add_permission(xml, "android.permission.CAMERA").expect("new permission");
-        assert!(out.contains(
-            "\r\n    <uses-permission android:name=\"android.permission.CAMERA\"/>"
-        ));
+        assert!(
+            out.contains("\r\n    <uses-permission android:name=\"android.permission.CAMERA\"/>")
+        );
         assert!(!out.replace("\r\n", "").contains('\n'));
     }
 

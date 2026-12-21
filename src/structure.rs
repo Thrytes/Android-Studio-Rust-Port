@@ -318,24 +318,23 @@ fn code(text: &str, extension: &str) -> Vec<Item> {
             }
 
             // Fields: a declaration ending in `;` inside a type body.
-            if !declared && depth > 0
-                && trimmed.ends_with(';') && !trimmed.contains('(') {
-                    let first = trimmed.split_whitespace().next().unwrap_or("");
-                    if !CONTROL.contains(&first) && !first.starts_with('}') && trimmed.len() > 2 {
-                        let label: String = trimmed.trim_end_matches(';').trim().to_string();
-                        let label = if label.chars().count() > 48 {
-                            format!("{}…", label.chars().take(48).collect::<String>())
-                        } else {
-                            label
-                        };
-                        items.push(Item {
-                            label,
-                            kind: ItemKind::Field,
-                            line: line_number,
-                            depth: depth.max(0) as usize,
-                        });
-                    }
+            if !declared && depth > 0 && trimmed.ends_with(';') && !trimmed.contains('(') {
+                let first = trimmed.split_whitespace().next().unwrap_or("");
+                if !CONTROL.contains(&first) && !first.starts_with('}') && trimmed.len() > 2 {
+                    let label: String = trimmed.trim_end_matches(';').trim().to_string();
+                    let label = if label.chars().count() > 48 {
+                        format!("{}…", label.chars().take(48).collect::<String>())
+                    } else {
+                        label
+                    };
+                    items.push(Item {
+                        label,
+                        kind: ItemKind::Field,
+                        line: line_number,
+                        depth: depth.max(0) as usize,
+                    });
                 }
+            }
         }
 
         depth = (depth + brace_delta(raw, &mut in_comment)).max(0);
@@ -537,7 +536,10 @@ fun after() {}
         let items = parse(broken, "kt");
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
         assert!(labels.contains(&"Outer"), "{labels:?}");
-        assert!(!labels.contains(&"hidden()"), "inside the comment: {labels:?}");
+        assert!(
+            !labels.contains(&"hidden()"),
+            "inside the comment: {labels:?}"
+        );
         assert!(
             !labels.contains(&"after()"),
             "an open comment runs to the end: {labels:?}"

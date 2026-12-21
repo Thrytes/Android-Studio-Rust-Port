@@ -179,7 +179,14 @@ pub fn convert(text: &str) -> Option<String> {
             end: inner_decl.keyword,
             replacement: "static ".to_string(),
         });
-        convert_java_members(text, &mask, &inner_decl, &inner_name, &outer_name, &mut edits);
+        convert_java_members(
+            text,
+            &mask,
+            &inner_decl,
+            &inner_name,
+            &outer_name,
+            &mut edits,
+        );
     }
 
     // Rewrite outer member reads last so the positions refer to the original
@@ -590,7 +597,9 @@ fn member_names(text: &str, mask: &[bool], from: usize, to: usize) -> Vec<String
             && prev.map(|p| bytes[p] != b'.').unwrap_or(true)
         {
             if let Some(open) = find_code_byte(text, mask, end, to, b'{', b';') {
-                i = matching_brace(mask, text, open).map(|close| close + 1).unwrap_or(to);
+                i = matching_brace(mask, text, open)
+                    .map(|close| close + 1)
+                    .unwrap_or(to);
                 continue;
             }
             break;
@@ -607,10 +616,12 @@ fn member_names(text: &str, mask: &[bool], from: usize, to: usize) -> Vec<String
         if let Some(next_pos) = next {
             let next_byte = bytes[next_pos];
             let prev_is_dot = prev.map(|p| bytes[p] == b'.').unwrap_or(false);
-            if !prev_is_dot && !is_java_keyword(word)
-                && (next_byte == b'(' || next_byte == b';' || next_byte == b'=') {
-                    names.push(word.to_string());
-                }
+            if !prev_is_dot
+                && !is_java_keyword(word)
+                && (next_byte == b'(' || next_byte == b';' || next_byte == b'=')
+            {
+                names.push(word.to_string());
+            }
         }
         i = end;
     }
@@ -741,8 +752,7 @@ fn convert_java_members(
         let Some(close) = matching_paren(text, mask, after) else {
             continue;
         };
-        let Some(body_open) =
-            find_code_byte(text, mask, close + 1, inner.body_end, b'{', b';')
+        let Some(body_open) = find_code_byte(text, mask, close + 1, inner.body_end, b'{', b';')
         else {
             continue;
         };
@@ -850,13 +860,7 @@ fn contains_word(text: &str, word: &str) -> bool {
     false
 }
 
-fn find_word(
-    text: &str,
-    mask: &[bool],
-    word: &str,
-    from: usize,
-    to: usize,
-) -> Option<usize> {
+fn find_word(text: &str, mask: &[bool], word: &str, from: usize, to: usize) -> Option<usize> {
     if word.is_empty() || from >= to {
         return None;
     }

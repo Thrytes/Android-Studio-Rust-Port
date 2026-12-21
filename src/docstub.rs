@@ -31,7 +31,10 @@ const MODIFIERS: &[&str] = &[
 /// varargs parameter keeps its `...` on the type while the name is the plain
 /// identifier. Constructors are rejected because they have no return type to
 /// document.
-pub fn parse_signature(line: &str) -> Option<(String, Vec<(String, String)>, Vec<String>)> {
+/// `(return type, parameters, thrown exceptions)` of a parsed signature.
+pub type ParsedSignature = (String, Vec<(String, String)>, Vec<String>);
+
+pub fn parse_signature(line: &str) -> Option<ParsedSignature> {
     let line = line.trim();
     if line.is_empty() {
         return None;
@@ -355,7 +358,8 @@ mod tests {
 
     #[test]
     fn varargs_keep_the_type_and_take_the_last_name() {
-        let (_, params, _) = parse_signature("public void log(String format, Object... args)").unwrap();
+        let (_, params, _) =
+            parse_signature("public void log(String format, Object... args)").unwrap();
 
         assert_eq!(
             params,
@@ -390,7 +394,10 @@ mod tests {
             &["IOException".to_string()],
         );
 
-        assert_eq!(stub, "@param id description\n@throws IOException description");
+        assert_eq!(
+            stub,
+            "@param id description\n@throws IOException description"
+        );
     }
 
     #[test]

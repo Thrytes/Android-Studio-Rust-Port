@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn attributes_keep_namespaces_and_quotes() {
         let elements = elements(LAYOUT);
-        let attrs = attribute(&LAYOUT, elements[0].start, "xmlns:android").unwrap();
+        let attrs = attribute(LAYOUT, elements[0].start, "xmlns:android").unwrap();
         assert_eq!(attrs.value, "http://schemas.android.com/apk/res/android");
     }
 

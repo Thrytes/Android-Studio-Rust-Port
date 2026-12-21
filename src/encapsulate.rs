@@ -170,7 +170,9 @@ fn is_write(line: &str, start: usize, end: usize) -> bool {
         .chars()
         .take_while(|c| "+-*/%&|^=<>".contains(*c))
         .collect();
-    if operator.is_empty() || operator.starts_with("==") || operator.starts_with("<=")
+    if operator.is_empty()
+        || operator.starts_with("==")
+        || operator.starts_with("<=")
         || operator.starts_with(">=")
     {
         return false;
@@ -350,7 +352,8 @@ mod tests {
 
     #[test]
     fn finds_reads_and_writes() {
-        let text = "x = obj.count;\nobj.count = 2;\nobj.count += 1;\nobj.count++;\nif (obj.count == 0) {}";
+        let text =
+            "x = obj.count;\nobj.count = 2;\nobj.count += 1;\nobj.count++;\nif (obj.count == 0) {}";
         let uses = find_uses(&files(&[("Other.java", text)]), "count", "Main.java");
         let kinds: Vec<&str> = uses.iter().map(|access| access.kind.as_str()).collect();
         assert_eq!(kinds, ["read", "write", "write", "write", "read"]);

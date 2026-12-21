@@ -281,9 +281,7 @@ fn class_name(line: &str) -> Option<String> {
     for (index, token) in tokens.iter().enumerate() {
         if matches!(*token, "class" | "interface" | "object") {
             let next = tokens.get(index + 1)?;
-            let name = next
-                .split(['(', '{', ':', '<'])
-                .next()?;
+            let name = next.split(['(', '{', ':', '<']).next()?;
             if is_ident(name) {
                 return Some(name.to_string());
             }
@@ -494,7 +492,9 @@ fn remember_parameters(bindings: &[Binding], parameters: &[Vec<String>]) {
             table
                 .by_address
                 .insert(binding as *const Binding as usize, params.clone());
-            table.by_binding.insert(binding_key(binding), params.clone());
+            table
+                .by_binding
+                .insert(binding_key(binding), params.clone());
         }
     });
 }
@@ -584,7 +584,10 @@ mod tests {
             .iter()
             .map(|binding| (binding.target.as_str(), binding.kind.as_str()))
             .collect();
-        assert_eq!(pairs, [("A", "binds"), ("A", "provides"), ("B", "provides")]);
+        assert_eq!(
+            pairs,
+            [("A", "binds"), ("A", "provides"), ("B", "provides")]
+        );
     }
 
     #[test]

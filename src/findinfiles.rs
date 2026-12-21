@@ -47,8 +47,7 @@ pub struct SearchOutcome {
     pub truncated: bool,
 }
 
-#[derive(Clone, Debug)]
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FindInFilesState {
     pub open: bool,
     pub query: String,
@@ -68,7 +67,6 @@ pub struct FindInFilesState {
     pub error: Option<String>,
 }
 
-
 impl FindInFilesState {
     pub fn total_matches(&self) -> usize {
         self.results.iter().map(|f| f.matches.len()).sum()
@@ -80,12 +78,7 @@ impl FindInFilesState {
         for file in &self.results {
             for hit in &file.matches {
                 if current == index {
-                    return Some((
-                        file.path.clone(),
-                        hit.line,
-                        hit.column,
-                        hit.length,
-                    ));
+                    return Some((file.path.clone(), hit.line, hit.column, hit.length));
                 }
                 current += 1;
             }
@@ -281,6 +274,7 @@ fn scan_text(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk(
     root: &Path,
     dir: &Path,
@@ -627,20 +621,28 @@ mod tests {
         let root = scratch("project");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("build")).unwrap();
-        fs::write(root.join("src/Saved.java"), "class Saved { String s = \"needleSaved\"; }\n").unwrap();
-        fs::write(root.join("src/Buffer.java"), "class Buffer { String s = \"needleOnDisk\"; }\n").unwrap();
+        fs::write(
+            root.join("src/Saved.java"),
+            "class Saved { String s = \"needleSaved\"; }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/Buffer.java"),
+            "class Buffer { String s = \"needleOnDisk\"; }\n",
+        )
+        .unwrap();
         fs::write(root.join("build/Gen.java"), "needleGenerated\n").unwrap();
         fs::write(root.join("src/blob.bin"), b"needleBinary\0tail").unwrap();
-        fs::write(root.join("src/Unicode.java"), "// héllo 🌍\nneedleUnicode\n").unwrap();
+        fs::write(
+            root.join("src/Unicode.java"),
+            "// héllo 🌍\nneedleUnicode\n",
+        )
+        .unwrap();
 
         let buffer_path = root.join("src/Buffer.java");
         let buffer_text = "class Buffer { String s = \"needleUnsaved\"; }\n".to_string();
-        let (files, truncated) = search_project(
-            &root,
-            &[(buffer_path, buffer_text)],
-            "needle",
-            true,
-        );
+        let (files, truncated) =
+            search_project(&root, &[(buffer_path, buffer_text)], "needle", true);
         assert!(!truncated);
         let relative: Vec<&str> = files.iter().map(|f| f.relative.as_str()).collect();
         assert_eq!(
@@ -649,7 +651,11 @@ mod tests {
             "build/ and binary files must be excluded, unsaved buffer used once"
         );
         let buffer = &files[0];
-        assert_eq!(buffer.matches.len(), 1, "disk and buffer copies must not both appear");
+        assert_eq!(
+            buffer.matches.len(),
+            1,
+            "disk and buffer copies must not both appear"
+        );
         assert_eq!(buffer.matches[0].line, 1);
         assert!(
             buffer.matches[0].preview.contains("needleUnsaved"),
@@ -770,7 +776,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(preview.occurrences, 1);
-        assert!(preview.lines.is_empty(), "line pairing is not defined across a split");
+        assert!(
+            preview.lines.is_empty(),
+            "line pairing is not defined across a split"
+        );
     }
 
     #[test]

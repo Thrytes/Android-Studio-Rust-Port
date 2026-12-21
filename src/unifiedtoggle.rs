@@ -5,10 +5,13 @@
 //! deliberately standalone: it uses only `std`, so it can also be compiled as
 //! its own crate root.
 
+/// One diff row: the old side and the new side, each `(line number, text)`.
+pub type Row = (Option<(usize, String)>, Option<(usize, String)>);
+
 /// A side-by-side diff: each row holds the old and new line, if present.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SideBySide {
-    pub rows: Vec<(Option<(usize, String)>, Option<(usize, String)>)>,
+    pub rows: Vec<Row>,
 }
 
 /// Parse side-by-side text such as `12 old | 12 new` or `- | 13 inserted`.
@@ -23,7 +26,7 @@ pub fn parse(text: &str) -> SideBySide {
 }
 
 /// Split one `left | right` row; a row without the separator is dropped.
-fn parse_row(line: &str) -> Option<(Option<(usize, String)>, Option<(usize, String)>)> {
+fn parse_row(line: &str) -> Option<Row> {
     // Split once so text on the right may itself contain " | ".
     let (left, right) = line.split_once(" | ")?;
     Some((parse_side(left), parse_side(right)))
@@ -39,7 +42,11 @@ fn parse_side(part: &str) -> Option<(usize, String)> {
     // (indentation, for example) belong to the text.
     match part.split_once(' ') {
         Some((number, text)) => number.parse().ok().map(|line| (line, text.to_string())),
-        None => part.trim_end().parse().ok().map(|line| (line, String::new())),
+        None => part
+            .trim_end()
+            .parse()
+            .ok()
+            .map(|line| (line, String::new())),
     }
 }
 
@@ -183,12 +190,20 @@ pub fn numbered_header(lines: &[UnifiedLine]) -> String {
         Some(first) => *first,
         None => old.first().copied().unwrap_or(1).saturating_sub(1),
     };
-    format!("@@ -{old_start},{} +{new_start},{} @@", old.len(), new.len())
+    format!(
+        "@@ -{old_start},{} +{new_start},{} @@",
+        old.len(),
+        new.len()
+    )
 }
 
 /// Format one row as `L12 old | R12 new`, with `-` for an absent side.
-fn format_row(row: &(Option<(usize, String)>, Option<(usize, String)>)) -> String {
-    format!("{} | {}", format_line("L", &row.0), format_line("R", &row.1))
+fn format_row(row: &Row) -> String {
+    format!(
+        "{} | {}",
+        format_line("L", &row.0),
+        format_line("R", &row.1)
+    )
 }
 
 /// Format one side of a row, prefixing the line number with `L` or `R`.

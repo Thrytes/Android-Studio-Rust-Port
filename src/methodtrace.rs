@@ -527,7 +527,10 @@ fn parse_u32(token: &str) -> Option<u32> {
     if token.is_empty() {
         return None;
     }
-    if let Some(hex) = token.strip_prefix("0x").or_else(|| token.strip_prefix("0X")) {
+    if let Some(hex) = token
+        .strip_prefix("0x")
+        .or_else(|| token.strip_prefix("0X"))
+    {
         return u32::from_str_radix(hex, 16).ok();
     }
     token
@@ -892,10 +895,7 @@ mod tests {
 
     #[test]
     fn hottest_names_unknown_method_by_id() {
-        let records = [
-            event_record(1, 0x2c, 0, 0),
-            event_record(1, 0x2c, 1, 10),
-        ];
+        let records = [event_record(1, 0x2c, 0, 0), event_record(1, 0x2c, 1, 10)];
         let parsed = parse(&trace(2, "wall", &records)).expect("trace should parse");
         assert_eq!(hottest(&parsed, 10), vec![("0x0000002c".to_string(), 10)]);
     }
@@ -1098,7 +1098,10 @@ mod tests {
             trace(
                 1,
                 "wall",
-                &[v1_record(1, MAIN_RUN, 0, 100), v1_record(1, MAIN_RUN, 1, 180)],
+                &[
+                    v1_record(1, MAIN_RUN, 0, 100),
+                    v1_record(1, MAIN_RUN, 1, 180),
+                ],
             ),
             trace(2, "wall", &nested_records()),
             trace(3, "dual", &dual_records),

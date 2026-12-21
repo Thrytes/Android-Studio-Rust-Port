@@ -130,7 +130,10 @@ fn is_property_space(character: char) -> bool {
 }
 
 fn trailing_backslashes(text: &str) -> usize {
-    text.chars().rev().take_while(|character| *character == '\\').count()
+    text.chars()
+        .rev()
+        .take_while(|character| *character == '\\')
+        .count()
 }
 
 fn parse_logical_line(line: &str, line_number: usize) -> Option<Entry> {
@@ -436,7 +439,10 @@ mod tests {
             entry("B", "4", 4),
         ];
 
-        let keys: Vec<String> = sorted(&entries).into_iter().map(|entry| entry.key).collect();
+        let keys: Vec<String> = sorted(&entries)
+            .into_iter()
+            .map(|entry| entry.key)
+            .collect();
         assert_eq!(keys, vec!["A", "a", "b", "B"]);
     }
 

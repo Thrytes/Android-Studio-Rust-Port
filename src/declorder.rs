@@ -265,7 +265,10 @@ pub fn group_members(members: &[Member]) -> Vec<(String, Vec<&Member>)> {
     ORDER
         .iter()
         .filter_map(|kind| {
-            let group: Vec<&Member> = members.iter().filter(|member| member.kind == *kind).collect();
+            let group: Vec<&Member> = members
+                .iter()
+                .filter(|member| member.kind == *kind)
+                .collect();
             if group.is_empty() {
                 None
             } else {
@@ -420,8 +423,7 @@ fn callable_name(rest: &str) -> String {
     let head = rest.split('(').next().unwrap_or(rest).trim();
     let tail = head
         .split(|ch: char| ch == '.' || ch.is_whitespace() || ch == '>')
-        .filter(|part| !part.is_empty())
-        .next_back()
+        .rfind(|part| !part.is_empty())
         .unwrap_or(head);
     tail.trim_start_matches('<').to_string()
 }
@@ -481,7 +483,14 @@ mod tests {
     fn order_is_the_configured_group_sequence() {
         assert_eq!(
             order(),
-            vec!["field", "init", "constructor", "property", "companion", "method"]
+            vec![
+                "field",
+                "init",
+                "constructor",
+                "property",
+                "companion",
+                "method"
+            ]
         );
     }
 

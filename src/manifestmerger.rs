@@ -293,8 +293,9 @@ fn app_id_from(line: &str) -> Option<String> {
         || rest.starts_with(':')
         || rest.starts_with("is ")
         || rest.starts_with("of ");
-    let has_context =
-        lower.contains("merging result") || lower.contains("process") || lower.contains("applicationid=");
+    let has_context = lower.contains("merging result")
+        || lower.contains("process")
+        || lower.contains("applicationid=");
     if !has_separator && !has_context {
         return None;
     }
@@ -310,9 +311,8 @@ fn app_id_from(line: &str) -> Option<String> {
     }
 
     let token = rest.split_whitespace().next()?;
-    let token = token.trim_matches(|c: char| {
-        matches!(c, '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']')
-    });
+    let token =
+        token.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']'));
     if token.is_empty() {
         None
     } else {
@@ -370,9 +370,7 @@ ADDED from [app] C:\dev\demo\app\src\main\AndroidManifest.xml:13:3-20
                 element: "manifest".to_string(),
                 action: "ADDED".to_string(),
                 origin: Some("app".to_string()),
-                from: Some(
-                    r"C:\dev\demo\app\src\main\AndroidManifest.xml:1:1-24".to_string()
-                ),
+                from: Some(r"C:\dev\demo\app\src\main\AndroidManifest.xml:1:1-24".to_string()),
                 to: None,
             }
         );
@@ -421,9 +419,11 @@ ADDED from [app] C:\dev\demo\app\src\main\AndroidManifest.xml:13:3-20
         let report = parse(REPORT);
 
         assert_eq!(added_by(&report, "APP").len(), 12);
-        assert!(added_by(&report, "app")
-            .iter()
-            .all(|entry| entry.origin.as_deref().unwrap().contains("app")));
+        assert!(added_by(&report, "app").iter().all(|entry| entry
+            .origin
+            .as_deref()
+            .unwrap()
+            .contains("app")));
 
         let androidx = added_by(&report, "androidx.core");
         assert_eq!(androidx.len(), 1);
@@ -505,7 +505,10 @@ ADDED from [app] C:\dev\demo\app\src\main\AndroidManifest.xml:13:3-20
         );
 
         assert_eq!(report.entries.len(), 1);
-        assert_eq!(report.entries[0].element, "activity#com.example.MainActivity");
+        assert_eq!(
+            report.entries[0].element,
+            "activity#com.example.MainActivity"
+        );
         assert_eq!(report.entries[0].action, "WEIRD");
         assert_eq!(report.entries[0].origin.as_deref(), Some("app"));
     }

@@ -101,9 +101,7 @@ pub fn generate_for(
 ) -> Result<String, String> {
     match language {
         "kotlin" | "java" => Ok(generate(selected, indent, language)),
-        other => Err(format!(
-            "Cannot generate overrides for language '{other}'."
-        )),
+        other => Err(format!("Cannot generate overrides for language '{other}'.")),
     }
 }
 
@@ -476,9 +474,7 @@ fn parse_fun(
     if tokens.get(end).map(|t| t.text) == Some(":") {
         end += 1;
         // The return type ends at the body, an expression body or `where`.
-        while end < limit
-            && !matches!(tokens[end].text, "{" | "=" | "}" | ";" | "where")
-        {
+        while end < limit && !matches!(tokens[end].text, "{" | "=" | "}" | ";" | "where") {
             end += 1;
         }
     }
@@ -530,7 +526,8 @@ fn parse_property(
 fn starts_declaration(tokens: &[Token<'_>], i: usize) -> bool {
     matches!(
         tokens[i].text,
-        "val" | "var"
+        "val"
+            | "var"
             | "fun"
             | "class"
             | "interface"
@@ -952,9 +949,10 @@ fn has_java_override(text: &str) -> bool {
 /// does not.
 fn has_kotlin_override(text: &str) -> bool {
     let tokens = tokenize(text);
-    tokens.iter().enumerate().any(|(i, token)| {
-        token.text == "override" && kotlin_declaration_after(&tokens, i + 1)
-    })
+    tokens
+        .iter()
+        .enumerate()
+        .any(|(i, token)| token.text == "override" && kotlin_declaration_after(&tokens, i + 1))
 }
 
 fn kotlin_declaration_after(tokens: &[Token<'_>], mut i: usize) -> bool {
@@ -1277,7 +1275,11 @@ class Base {
 
     #[test]
     fn java_override_with_annotation() {
-        let selected = vec![member("greet", "public String greet(String name)", "method")];
+        let selected = vec![member(
+            "greet",
+            "public String greet(String name)",
+            "method",
+        )];
         assert_eq!(
             generate(&selected, "    ", "java"),
             "@Override\npublic String greet(String name) {\n        super.greet(name);\n}"
@@ -1438,7 +1440,10 @@ interface Base {
             typed_signature(&kotlin, "kotlin"),
             "override fun greet(name: String)"
         );
-        assert_eq!(typed_signature(&kotlin, "unknown"), "fun greet(name: String)");
+        assert_eq!(
+            typed_signature(&kotlin, "unknown"),
+            "fun greet(name: String)"
+        );
     }
 
     #[test]
@@ -1477,7 +1482,11 @@ interface Base {
         let kotlin = generate_for("kotlin", &kotlin_members, "    ").unwrap();
         assert!(active_language_matches("Main.kt", &kotlin));
 
-        let java_members = vec![member("greet", "public String greet(String name)", "method")];
+        let java_members = vec![member(
+            "greet",
+            "public String greet(String name)",
+            "method",
+        )];
         let java = generate_for("java", &java_members, "    ").unwrap();
         assert!(active_language_matches("Main.java", &java));
     }
@@ -1488,7 +1497,11 @@ interface Base {
         let kotlin = generate_for_path("Main.kt", &kotlin_members, "    ").unwrap();
         assert!(kotlin.starts_with("override fun greet(name: String)"));
 
-        let java_members = vec![member("greet", "public String greet(String name)", "method")];
+        let java_members = vec![member(
+            "greet",
+            "public String greet(String name)",
+            "method",
+        )];
         let java = generate_for_path("Main.java", &java_members, "    ").unwrap();
         assert!(java.starts_with("@Override\npublic String greet(String name)"));
         assert!(!java.contains("override fun"));
@@ -1527,10 +1540,19 @@ interface Base {
         assert!(!active_language_matches("Main.kt", "fun a() {}"));
         assert!(!active_language_matches("Main.java", "public void a() {}"));
         // The other language's return type or declaration keyword.
-        assert!(!active_language_matches("Main.kt", "override fun a(): void"));
-        assert!(!active_language_matches("Main.java", "@Override public fun a()"));
+        assert!(!active_language_matches(
+            "Main.kt",
+            "override fun a(): void"
+        ));
+        assert!(!active_language_matches(
+            "Main.java",
+            "@Override public fun a()"
+        ));
         // Modifiers between the marker and the declaration are allowed.
-        assert!(active_language_matches("Main.kt", "override suspend fun a() {}"));
+        assert!(active_language_matches(
+            "Main.kt",
+            "override suspend fun a() {}"
+        ));
         assert!(active_language_matches(
             "Main.java",
             "@Override protected void a() {}"

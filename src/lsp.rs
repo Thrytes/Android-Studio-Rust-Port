@@ -302,16 +302,15 @@ impl LspClient {
                             }
                         }
                         // A notification.
-                        (None, Some(method))
-                            if method == "textDocument/publishDiagnostics" => {
-                                if let Some(params) = message.get("params") {
-                                    if let Some((path, list)) = parse_publish(params) {
-                                        if let Ok(mut map) = diagnostics.lock() {
-                                            map.insert(path, list);
-                                        }
+                        (None, Some(method)) if method == "textDocument/publishDiagnostics" => {
+                            if let Some(params) = message.get("params") {
+                                if let Some((path, list)) = parse_publish(params) {
+                                    if let Ok(mut map) = diagnostics.lock() {
+                                        map.insert(path, list);
                                     }
                                 }
                             }
+                        }
                         _ => {}
                     }
                 }
@@ -320,8 +319,8 @@ impl LspClient {
                 // its timeout, so stale work cannot outlive its server.
                 if let Ok(mut pending) = pending.lock() {
                     for (_, waiter) in pending.drain() {
-                        let _ =
-                            waiter.send(json!({"jsonrpc": "2.0", "error": "language server exited"}));
+                        let _ = waiter
+                            .send(json!({"jsonrpc": "2.0", "error": "language server exited"}));
                     }
                 }
             });
@@ -1433,10 +1432,7 @@ mod tests {
         let Err(error) = LspClient::start(command, std::env::temp_dir().as_path()) else {
             panic!("a missing server binary must not start a client");
         };
-        assert!(
-            error.contains("could not start language server"),
-            "{error}"
-        );
+        assert!(error.contains("could not start language server"), "{error}");
     }
 
     #[test]

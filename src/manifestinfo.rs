@@ -62,7 +62,9 @@ pub fn parse(xml: &str) -> Manifest {
             continue;
         }
         if rest.starts_with("<!") {
-            let Some(end) = find_doctype_end(rest) else { break };
+            let Some(end) = find_doctype_end(rest) else {
+                break;
+            };
             pos += end;
             continue;
         }
@@ -266,7 +268,11 @@ impl SummarySource for [(String, String)] {
             .iter()
             .filter(|(_, origin)| !is_app_origin(origin))
             .count();
-        format!("{} permission(s): {} from libraries", self.len(), from_libraries)
+        format!(
+            "{} permission(s): {} from libraries",
+            self.len(),
+            from_libraries
+        )
     }
 }
 
@@ -564,10 +570,7 @@ mod tests {
                </manifest>"#,
         );
 
-        assert_eq!(
-            manifest.permissions,
-            vec!["a".to_string(), "b".to_string()]
-        );
+        assert_eq!(manifest.permissions, vec!["a".to_string(), "b".to_string()]);
         assert_eq!(
             manifest.activities,
             vec!["First".to_string(), "Second".to_string()]
@@ -631,10 +634,7 @@ mod tests {
     fn permissions_with_origin_keeps_the_first_origin_and_sorts_by_permission() {
         let manifests = vec![
             ("libs/core.aar".to_string(), CORE_LIBRARY),
-            (
-                "app/src/main/AndroidManifest.xml".to_string(),
-                APP_MANIFEST,
-            ),
+            ("app/src/main/AndroidManifest.xml".to_string(), APP_MANIFEST),
             ("libs/net.aar".to_string(), NET_LIBRARY),
         ];
 
@@ -664,10 +664,7 @@ mod tests {
     #[test]
     fn introduced_by_library_skips_permissions_the_app_declares() {
         let manifests = vec![
-            (
-                "app/src/main/AndroidManifest.xml".to_string(),
-                APP_MANIFEST,
-            ),
+            ("app/src/main/AndroidManifest.xml".to_string(), APP_MANIFEST),
             ("libs/core.aar".to_string(), CORE_LIBRARY),
             ("libs/net.aar".to_string(), NET_LIBRARY),
         ];
@@ -690,7 +687,10 @@ mod tests {
     #[test]
     fn introduced_by_library_matches_the_app_path_across_separators() {
         let manifests = vec![
-            (r"app\src\main\AndroidManifest.xml".to_string(), APP_MANIFEST),
+            (
+                r"app\src\main\AndroidManifest.xml".to_string(),
+                APP_MANIFEST,
+            ),
             ("libs/core.aar".to_string(), CORE_LIBRARY),
         ];
 
@@ -720,7 +720,10 @@ mod tests {
             ),
         ];
 
-        assert_eq!(summary(&permissions[..]), "3 permission(s): 2 from libraries");
+        assert_eq!(
+            summary(&permissions[..]),
+            "3 permission(s): 2 from libraries"
+        );
         assert_eq!(summary(&permissions), "3 permission(s): 2 from libraries");
 
         let empty: &[(String, String)] = &[];
@@ -784,8 +787,7 @@ mod tests {
 
     #[test]
     fn locate_permissions_follows_the_result_not_the_inputs() {
-        let merged =
-            r#"<manifest><uses-permission android:name="android.permission.INTERNET" /></manifest>"#;
+        let merged = r#"<manifest><uses-permission android:name="android.permission.INTERNET" /></manifest>"#;
         let manifests = vec![
             ("app/src/main/AndroidManifest.xml".to_string(), APP_MANIFEST),
             ("libs/core.aar".to_string(), CORE_LIBRARY),

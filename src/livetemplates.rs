@@ -281,10 +281,7 @@ pub fn placeholders(expanded: &str) -> Vec<Placeholder> {
 /// A slot starting at the caret counts as current, so repeated navigation
 /// visits every editable slot once. Mirrors are skipped because they follow
 /// their source.
-pub fn next_placeholder(
-    placeholders: &[Placeholder],
-    caret: usize,
-) -> Option<&Placeholder> {
+pub fn next_placeholder(placeholders: &[Placeholder], caret: usize) -> Option<&Placeholder> {
     placeholders
         .iter()
         .find(|placeholder| !placeholder.mirror && placeholder.start > caret)
@@ -295,10 +292,7 @@ pub fn next_placeholder(
 ///
 /// This is [`next_placeholder`] in reverse: the slot under the caret is
 /// treated as current and mirrors are skipped.
-pub fn previous_placeholder(
-    placeholders: &[Placeholder],
-    caret: usize,
-) -> Option<&Placeholder> {
+pub fn previous_placeholder(placeholders: &[Placeholder], caret: usize) -> Option<&Placeholder> {
     placeholders
         .iter()
         .rev()
@@ -525,10 +519,9 @@ pub fn valid_code(expanded: &str) -> bool {
                     return false;
                 }
             }
-            ')'
-                if stack.pop() != Some('(') => {
-                    return false;
-                }
+            ')' if stack.pop() != Some('(') => {
+                return false;
+            }
             _ => {}
         }
     }
@@ -802,7 +795,10 @@ mod tests {
         let expanded = "$NAME$ = $BODY$; // $NAME$";
         let mut session = Session::start(expanded, 0);
         assert!(session.is_active());
-        assert_eq!(session.current().map(|slot| slot.name), Some("NAME".to_string()));
+        assert_eq!(
+            session.current().map(|slot| slot.name),
+            Some("NAME".to_string())
+        );
         assert_eq!(session.caret, 0);
 
         session.set_value("x");
@@ -810,7 +806,10 @@ mod tests {
         assert_eq!(session.caret, 1);
 
         assert!(session.next());
-        assert_eq!(session.current().map(|slot| slot.name), Some("BODY".to_string()));
+        assert_eq!(
+            session.current().map(|slot| slot.name),
+            Some("BODY".to_string())
+        );
         session.set_value("42");
         assert_eq!(session.text, "x = 42; // x");
 
@@ -828,9 +827,15 @@ mod tests {
     fn session_previous_moves_back() {
         let mut session = Session::start("$A$ $B$", 0);
         assert!(session.next());
-        assert_eq!(session.current().map(|slot| slot.name), Some("B".to_string()));
+        assert_eq!(
+            session.current().map(|slot| slot.name),
+            Some("B".to_string())
+        );
         assert!(session.previous());
-        assert_eq!(session.current().map(|slot| slot.name), Some("A".to_string()));
+        assert_eq!(
+            session.current().map(|slot| slot.name),
+            Some("A".to_string())
+        );
         // At the first slot there is nothing before it.
         assert!(!session.previous());
     }

@@ -203,11 +203,7 @@ mod tests {
 
     #[test]
     fn plan_stops_then_installs_and_never_launches() {
-        let steps = plan(
-            "emulator-5554",
-            "app-debug.apk",
-            "com.example.app",
-        );
+        let steps = plan("emulator-5554", "app-debug.apk", "com.example.app");
         assert_eq!(
             steps,
             vec![
@@ -237,10 +233,12 @@ mod tests {
 
     #[test]
     fn parses_failure_reason() {
-        let output =
-            "Performing Streamed Install\nFailure [INSTALL_FAILED_INSUFFICIENT_STORAGE]\n";
+        let output = "Performing Streamed Install\nFailure [INSTALL_FAILED_INSUFFICIENT_STORAGE]\n";
         let err = parse_install_result(output).unwrap_err();
-        assert!(err.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE"), "got: {err}");
+        assert!(
+            err.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE"),
+            "got: {err}"
+        );
     }
 
     #[test]

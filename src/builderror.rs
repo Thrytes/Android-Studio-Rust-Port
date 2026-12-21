@@ -75,10 +75,9 @@ pub fn location(issue: &BuildIssue) -> String {
 fn split_kotlin_marker(line: &str) -> Option<(Severity, &str)> {
     let (severity, rest) = if let Some(rest) = line.strip_prefix("e:") {
         (Severity::Error, rest)
-    } else if let Some(rest) = line.strip_prefix("w:") {
-        (Severity::Warning, rest)
     } else {
-        return None;
+        let rest = line.strip_prefix("w:")?;
+        (Severity::Warning, rest)
     };
 
     let rest = rest.trim_start();
@@ -107,7 +106,8 @@ fn parse_kotlin(severity: Severity, rest: &str) -> Option<BuildIssue> {
 
 /// javac prints `path:line: error: message` (and the same with `warning:`).
 fn parse_javac(line: &str) -> Option<BuildIssue> {
-    let (prefix, severity, message) = if let Some((prefix, message)) = line.split_once(": error: ") {
+    let (prefix, severity, message) = if let Some((prefix, message)) = line.split_once(": error: ")
+    {
         (prefix, Severity::Error, message)
     } else if let Some((prefix, message)) = line.split_once(": warning: ") {
         (prefix, Severity::Warning, message)

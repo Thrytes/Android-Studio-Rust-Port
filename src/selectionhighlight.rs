@@ -71,7 +71,10 @@ pub fn occurrences(text: &str, word: &str) -> Vec<WordRange> {
         let left_ok = i == 0 || !is_word_char(chars[i - 1]);
         let right_ok = right == chars.len() || !is_word_char(chars[right]);
         if matches && left_ok && right_ok {
-            found.push(WordRange { start: i, end: right });
+            found.push(WordRange {
+                start: i,
+                end: right,
+            });
             // Whole-word matches of an identifier cannot overlap; skipping
             // past the match keeps the scan linear in the common case.
             i = right;
@@ -507,7 +510,10 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                         // `fun interface Foo` is a modifier, not a function.
                         let next_is_interface = tokens.get(i + 1).is_some_and(|next| {
                             next.kind == TokenKind::Ident
-                                && chars[next.start..next.end].iter().copied().eq("interface".chars())
+                                && chars[next.start..next.end]
+                                    .iter()
+                                    .copied()
+                                    .eq("interface".chars())
                         });
                         if !next_is_interface {
                             if let Some(paren) = first_paren(&tokens, i + 1) {
@@ -563,8 +569,9 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                     {
                         // `val x: Int = 1`, `var Foo.bar = 2`, `val y by lazy`.
                         let mut j = i + 1;
-                        let destructuring =
-                            tokens.get(j).is_some_and(|t| t.kind == TokenKind::OpenParen);
+                        let destructuring = tokens
+                            .get(j)
+                            .is_some_and(|t| t.kind == TokenKind::OpenParen);
                         if !destructuring {
                             let mut first: Option<Token> = None;
                             let mut last: Option<Token> = None;
@@ -707,12 +714,14 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
             }
             TokenKind::Other => {
                 let ch = chars[tok.start];
-                if ch == ':' && paren_depth == 0
-                    && pending.is_some_and(|p| decls[p.decl].kind == DeclKind::Type) {
-                        // A supertype clause means later parens are calls, not
-                        // the primary constructor.
-                        class_header_colon = true;
-                    }
+                if ch == ':'
+                    && paren_depth == 0
+                    && pending.is_some_and(|p| decls[p.decl].kind == DeclKind::Type)
+                {
+                    // A supertype clause means later parens are calls, not
+                    // the primary constructor.
+                    class_header_colon = true;
+                }
                 // `fun f() = ...`: an expression body instead of a block.
                 if ch == '=' && paren_depth == 0 {
                     if let Some(p) = pending.take() {
@@ -896,7 +905,9 @@ fn qualified_matches(
         if q == "this" || q == "super" {
             return !target_scope.is_empty() && occurrence_scope.starts_with(target_scope);
         }
-        target_scope.iter().any(|segment| segment.eq_ignore_ascii_case(q))
+        target_scope
+            .iter()
+            .any(|segment| segment.eq_ignore_ascii_case(q))
     })
 }
 
@@ -1001,7 +1012,11 @@ pub fn unrelated(text: &str, offset: usize) -> Vec<WordRange> {
 /// One-line status, e.g. `3 usage(s), 2 unrelated excluded`.
 pub fn summary(text: &str, offset: usize) -> String {
     let (usages, excluded) = classify(text, offset);
-    format!("{} usage(s), {} unrelated excluded", usages.len(), excluded.len())
+    format!(
+        "{} usage(s), {} unrelated excluded",
+        usages.len(),
+        excluded.len()
+    )
 }
 
 #[cfg(test)]

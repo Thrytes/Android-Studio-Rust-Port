@@ -144,7 +144,9 @@ pub fn parse(xml: &str) -> Vec<LintIssue> {
             continue;
         }
         if rest.starts_with("<!") {
-            let Some(end) = find_doctype_end(rest) else { break };
+            let Some(end) = find_doctype_end(rest) else {
+                break;
+            };
             pos += end;
             continue;
         }
@@ -153,7 +155,10 @@ pub fn parse(xml: &str) -> Vec<LintIssue> {
         let raw = &rest[..end];
         pos += end;
 
-        if let Some(body) = raw.strip_prefix("</").and_then(|body| body.strip_suffix('>')) {
+        if let Some(body) = raw
+            .strip_prefix("</")
+            .and_then(|body| body.strip_suffix('>'))
+        {
             let name = tag_name(body);
 
             // Inside an explanation, only its own end tag (or the end of the
@@ -226,10 +231,9 @@ pub fn parse(xml: &str) -> Vec<LintIssue> {
                     }
                 }
             }
-            "explanation"
-                if current.is_some() && !self_closing => {
-                    explanation = Some(String::new());
-                }
+            "explanation" if current.is_some() && !self_closing => {
+                explanation = Some(String::new());
+            }
             _ => {}
         }
     }
@@ -675,9 +679,7 @@ mod tests {
         assert_eq!(truncated[0].id, "A");
 
         // Unclosed issue: still yielded at end of input.
-        let unclosed = parse(
-            r#"<issues><issue id="A" severity="Error" message="m"></issues>"#,
-        );
+        let unclosed = parse(r#"<issues><issue id="A" severity="Error" message="m"></issues>"#);
         assert_eq!(unclosed.len(), 1);
         assert_eq!(unclosed[0].id, "A");
 
@@ -723,10 +725,7 @@ mod tests {
             ids(filter(&issues, None, LintSeverity::Ignore)),
             ["F", "E", "W", "I", "N"]
         );
-        assert_eq!(
-            ids(filter(&issues, Some("W"), LintSeverity::Ignore)),
-            ["W"]
-        );
+        assert_eq!(ids(filter(&issues, Some("W"), LintSeverity::Ignore)), ["W"]);
         assert!(filter(&issues, Some("W"), LintSeverity::Error).is_empty());
         assert!(filter(&issues, Some("missing"), LintSeverity::Fatal).is_empty());
     }
@@ -756,6 +755,8 @@ mod tests {
 
         let empty: Vec<LintIssue> = Vec::new();
         assert_eq!(counts(&empty), [0; 5]);
-        assert!(by_severity(&empty).iter().all(|(_, group)| group.is_empty()));
+        assert!(by_severity(&empty)
+            .iter()
+            .all(|(_, group)| group.is_empty()));
     }
 }

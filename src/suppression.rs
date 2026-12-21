@@ -94,7 +94,10 @@ pub fn insert_annotation(text: &str, line: usize, id: &str) -> Option<String> {
     if line > 1 {
         if let Some((previous_start, previous_end)) = line_range(text, line - 1) {
             let previous = &text[previous_start..previous_end];
-            if without_line_ending(previous).trim_start().starts_with("@Suppress") {
+            if without_line_ending(previous)
+                .trim_start()
+                .starts_with("@Suppress")
+            {
                 if let Some(merged) = merge_suppress(previous, id) {
                     return Some(format!(
                         "{}{}{}",
@@ -299,10 +302,9 @@ fn quoted_list_contains(list: &str, id: &str) -> bool {
             end += 1;
         }
 
-        if end <= bytes.len()
-            && list_contains(&list[start..end], id) {
-                return true;
-            }
+        if end <= bytes.len() && list_contains(&list[start..end], id) {
+            return true;
+        }
         index = end + 1;
     }
 
@@ -423,8 +425,7 @@ fn attribute_value(tag: &str, name: &str) -> Option<(usize, usize, u8)> {
         if bytes[index..].starts_with(needle) {
             let before_ok = index == 0 || !is_attribute_name_byte(bytes[index - 1]);
             let after_name = index + needle.len();
-            let after_ok =
-                after_name >= bytes.len() || !is_attribute_name_byte(bytes[after_name]);
+            let after_ok = after_name >= bytes.len() || !is_attribute_name_byte(bytes[after_name]);
             if before_ok && after_ok {
                 let mut cursor = after_name;
                 while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
@@ -592,10 +593,7 @@ mod tests {
     fn insert_xml_attribute_merges_an_existing_ignore() {
         let text = "<TextView tools:ignore=\"Unused\" />\n";
         let out = insert_xml_attribute(text, 1, "HardcodedText").expect("line exists");
-        assert_eq!(
-            out,
-            "<TextView tools:ignore=\"Unused, HardcodedText\" />\n"
-        );
+        assert_eq!(out, "<TextView tools:ignore=\"Unused, HardcodedText\" />\n");
     }
 
     #[test]
@@ -624,10 +622,7 @@ mod tests {
             "<TextView tools:ignore=\"HardcodedText\" />\n",
             "HardcodedText"
         ));
-        assert!(!is_suppressed(
-            "@Suppress(\"Unused\")\n",
-            "HardcodedText"
-        ));
+        assert!(!is_suppressed("@Suppress(\"Unused\")\n", "HardcodedText"));
         assert!(!is_suppressed(
             "<TextView tools:ignore=\"Unused\" />\n",
             "HardcodedText"

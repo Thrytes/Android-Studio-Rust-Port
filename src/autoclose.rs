@@ -90,7 +90,7 @@ pub fn wrap(text: &str, start: usize, end: usize, open: char) -> (String, usize,
 pub fn skip_over(text: &str, caret: usize, ch: char) -> Option<usize> {
     let caret = caret.min(text.chars().count());
     let at = byte_index(text, caret);
-    if text[at..].chars().next() == Some(ch) && is_closer(ch) {
+    if text[at..].starts_with(ch) && is_closer(ch) {
         Some(caret + 1)
     } else {
         None

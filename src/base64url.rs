@@ -7,8 +7,7 @@
 //! error, never a panic.
 
 /// URL-safe Base64 alphabet, indexed by a six-bit value.
-const ALPHABET: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// Encode bytes as unpadded URL-safe Base64.
 pub fn encode(bytes: &[u8]) -> String {
@@ -52,7 +51,7 @@ pub fn decode(text: &str) -> Result<Vec<u8>, String> {
             "invalid Base64URL padding: {padding} '=' characters (at most 2 allowed)"
         ));
     }
-    if padding > 0 && bytes.len() % 4 != 0 {
+    if padding > 0 && !bytes.len().is_multiple_of(4) {
         return Err(format!(
             "invalid Base64URL padding: length {} is not a multiple of 4",
             bytes.len()
@@ -69,9 +68,8 @@ pub fn decode(text: &str) -> Result<Vec<u8>, String> {
     let mut bits = 0u32;
     let mut bit_count = 0u32;
     for (index, &byte) in bytes[..data_len].iter().enumerate() {
-        let value = value(byte).ok_or_else(|| {
-            format!("invalid Base64URL character 0x{byte:02X} at byte {index}")
-        })?;
+        let value = value(byte)
+            .ok_or_else(|| format!("invalid Base64URL character 0x{byte:02X} at byte {index}"))?;
         bits = (bits << 6) | u32::from(value);
         bit_count += 6;
         if bit_count >= 8 {
@@ -169,7 +167,14 @@ mod tests {
 
     #[test]
     fn round_trips_text() {
-        for text in ["", "f", "foo", "h\u{e9}llo", "\u{65e5}\u{672c}\u{8a9e}", "\u{1f980}"] {
+        for text in [
+            "",
+            "f",
+            "foo",
+            "h\u{e9}llo",
+            "\u{65e5}\u{672c}\u{8a9e}",
+            "\u{1f980}",
+        ] {
             assert_eq!(decode_str(&encode_str(text)).unwrap(), text);
         }
     }

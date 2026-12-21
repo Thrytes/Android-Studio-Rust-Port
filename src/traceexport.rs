@@ -97,7 +97,10 @@ pub fn export(events: &[Event], format: &str) -> Result<String, String> {
 /// path that failed.
 pub fn write_file(path: &Path, events: &[Event], format: &str) -> Result<(), String> {
     let text = export(events, format)?;
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
     }
@@ -156,10 +159,9 @@ pub fn validate_json(text: &str) -> bool {
             '"' => in_string = true,
             '[' => stack.push(']'),
             '{' => stack.push('}'),
-            ']' | '}'
-                if stack.pop() != Some(ch) => {
-                    return false;
-                }
+            ']' | '}' if stack.pop() != Some(ch) => {
+                return false;
+            }
             _ => {}
         }
     }
@@ -169,8 +171,7 @@ pub fn validate_json(text: &str) -> bool {
 
 /// One-line description: event count, distinct threads and total duration.
 pub fn summary(events: &[Event]) -> String {
-    let threads: BTreeSet<(u32, u32)> =
-        events.iter().map(|event| (event.pid, event.tid)).collect();
+    let threads: BTreeSet<(u32, u32)> = events.iter().map(|event| (event.pid, event.tid)).collect();
     // Durations come from external traces, so the sum saturates instead of
     // wrapping on corrupt input.
     let total_us = events
@@ -246,7 +247,10 @@ mod tests {
         assert_eq!(json_escape("plain"), "plain");
         assert_eq!(json_escape("say \"hi\""), "say \\\"hi\\\"");
         assert_eq!(json_escape("a\\b"), "a\\\\b");
-        assert_eq!(json_escape("line\nbreak\tend"), "line\\u000abreak\\u0009end");
+        assert_eq!(
+            json_escape("line\nbreak\tend"),
+            "line\\u000abreak\\u0009end"
+        );
         assert_eq!(json_escape("\u{1}\u{1f}"), "\\u0001\\u001f");
         assert_eq!(json_escape("utf8 ok: \u{00e9}"), "utf8 ok: \u{00e9}");
     }
@@ -334,7 +338,12 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].name, "draw");
         assert_eq!(
-            (events[0].ts_us, events[0].dur_us, events[0].pid, events[0].tid),
+            (
+                events[0].ts_us,
+                events[0].dur_us,
+                events[0].pid,
+                events[0].tid
+            ),
             (100, 50, 7, 8)
         );
         assert_eq!(events[1].name, "layout main");
@@ -343,14 +352,16 @@ mod tests {
 
     #[test]
     fn write_file_produces_a_viewer_readable_trace() {
-        let dir =
-            std::env::temp_dir().join(format!("rstudio-trace-export-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rstudio-trace-export-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         // Missing parent directories are created for the export.
         let json_path = dir.join("nested").join("trace.json");
         write_file(&json_path, &sample(), "json").expect("json export");
         let text = std::fs::read_to_string(&json_path).expect("written file");
-        assert!(validate_json(&text), "exported JSON must be structurally valid");
+        assert!(
+            validate_json(&text),
+            "exported JSON must be structurally valid"
+        );
         assert!(text.contains("\"name\":\"draw\""));
 
         let systrace_path = dir.join("trace.txt");

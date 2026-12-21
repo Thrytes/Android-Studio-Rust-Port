@@ -50,7 +50,10 @@ pub fn parse_dao(text: &str) -> Vec<DaoQuery> {
         };
         // The shortcut list is keyed by method name, so a repeated method
         // keeps its first query.
-        if !queries.iter().any(|existing| existing.method == query.method) {
+        if !queries
+            .iter()
+            .any(|existing| existing.method == query.method)
+        {
             queries.push(query);
         }
         pos = after;
@@ -185,10 +188,7 @@ pub fn mutates(query: &DaoQuery) -> bool {
 ///
 /// `None` marks a placeholder with no bound value yet, which the panel shows
 /// as an empty field.
-pub fn binding_rows(
-    sql: &str,
-    values: &[(String, String)],
-) -> Vec<(String, Option<String>)> {
+pub fn binding_rows(sql: &str, values: &[(String, String)]) -> Vec<(String, Option<String>)> {
     params(sql)
         .into_iter()
         .map(|name| {

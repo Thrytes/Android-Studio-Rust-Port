@@ -322,7 +322,10 @@ debugRuntimeClasspath - Runtime classpath for compilation 'debug'.
             labels(&root.children[0]),
             ["com.alpha:two:2.0", "com.alpha:four:4.0"]
         );
-        assert_eq!(labels(&root.children[0].children[0]), ["com.alpha:three:3.0"]);
+        assert_eq!(
+            labels(&root.children[0].children[0]),
+            ["com.alpha:three:3.0"]
+        );
         assert_eq!(labels(&root.children[1]), ["com.alpha:six:6.0"]);
     }
 

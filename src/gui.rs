@@ -1374,6 +1374,11 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             }
         }
     }
+    // Ctrl+T swaps the two characters around the caret (registered after
+    // every Ctrl+...T chord above, since consume_key ignores extra modifiers).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::T)) {
+        studio.transpose_chars();
+    }
     // Insert toggles overwrite mode; typed text then replaces existing text.
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Insert)) {
         studio.toggle_overwrite_mode();

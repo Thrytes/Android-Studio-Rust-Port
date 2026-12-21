@@ -50,7 +50,7 @@ pub fn page_count(total: usize, size: usize) -> usize {
     if total == 0 {
         return 1;
     }
-    total / size + usize::from(total % size != 0)
+    total / size + usize::from(!total.is_multiple_of(size))
 }
 
 /// Slice one page out of `rows`, clamping `page` to the last page.
@@ -117,9 +117,7 @@ mod tests {
     fn query_result(count: usize) -> QueryResult {
         QueryResult {
             columns: vec!["n".into()],
-            rows: (0..count)
-                .map(|n| vec![Some(n.to_string())])
-                .collect(),
+            rows: (0..count).map(|n| vec![Some(n.to_string())]).collect(),
             truncated: false,
         }
     }

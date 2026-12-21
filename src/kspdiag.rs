@@ -138,9 +138,7 @@ fn source_location(text: &str) -> Option<(String, usize, &str)> {
 
 /// Take a leading run of ASCII digits, keeping the remainder.
 fn take_number(s: &str) -> Option<(usize, &str)> {
-    let end = s
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(s.len());
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     if end == 0 {
         return None;
     }

@@ -176,10 +176,7 @@ mod tests {
         let include_dirs = dirs(&["third_party/include", "app/src/main/cpp"]);
         assert_eq!(
             candidates("\"foo.h\"", "app/src/main/cpp", &include_dirs),
-            dirs(&[
-                "app/src/main/cpp/foo.h",
-                "third_party/include/foo.h",
-            ])
+            dirs(&["app/src/main/cpp/foo.h", "third_party/include/foo.h",])
         );
     }
 
@@ -214,7 +211,9 @@ mod tests {
     fn resolve_returns_none_when_nothing_exists() {
         let include_dirs = dirs(&["third_party"]);
         assert_eq!(
-            resolve("\"missing.h\"", "app/src/main/cpp", &include_dirs, |_| false),
+            resolve("\"missing.h\"", "app/src/main/cpp", &include_dirs, |_| {
+                false
+            }),
             None
         );
     }
@@ -225,10 +224,7 @@ mod tests {
             open_target(Some("app/src/main/cpp/foo.h")),
             "app/src/main/cpp/foo.h"
         );
-        assert_eq!(
-            open_target(None),
-            "header not found in the include path"
-        );
+        assert_eq!(open_target(None), "header not found in the include path");
     }
 
     #[test]

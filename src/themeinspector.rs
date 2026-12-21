@@ -179,7 +179,15 @@ fn parse_start_tag(chars: &[char], start: usize) -> (Element, usize, bool) {
             if index < chars.len() && chars[index] == '>' {
                 index += 1;
             }
-            return (Element { tag, attrs, ..Element::default() }, index, true);
+            return (
+                Element {
+                    tag,
+                    attrs,
+                    ..Element::default()
+                },
+                index,
+                true,
+            );
         }
         let mut name = String::new();
         while index < chars.len()
@@ -226,7 +234,15 @@ fn parse_start_tag(chars: &[char], start: usize) -> (Element, usize, bool) {
             attrs.push((name, value));
         }
     }
-    (Element { tag, attrs, ..Element::default() }, index, false)
+    (
+        Element {
+            tag,
+            attrs,
+            ..Element::default()
+        },
+        index,
+        false,
+    )
 }
 
 fn unescape(text: &str) -> String {
@@ -538,7 +554,10 @@ mod tests {
     #[test]
     fn parses_realistic_themes_xml() {
         let styles = parse_styles(THEMES);
-        assert_eq!(names(&styles), vec!["Theme.MyApp", "Theme.MyApp.Splash", "Widget.MyApp.Button"]);
+        assert_eq!(
+            names(&styles),
+            vec!["Theme.MyApp", "Theme.MyApp.Splash", "Widget.MyApp.Button"]
+        );
         assert_eq!(styles[0].items.len(), 3);
         assert_eq!(styles[0].items[0].name, "colorPrimary");
         assert_eq!(styles[0].items[0].value, "@color/brand_primary");
@@ -570,7 +589,8 @@ mod tests {
 
     #[test]
     fn empty_parent_stops_inheritance() {
-        let styles = parse_styles(r##"<style name="Theme.Flat" parent=""><item name="a">1</item></style>"##);
+        let styles =
+            parse_styles(r##"<style name="Theme.Flat" parent=""><item name="a">1</item></style>"##);
         assert_eq!(styles.len(), 1);
         assert!(styles[0].parents.is_empty());
     }
@@ -646,7 +666,10 @@ mod tests {
         assert_eq!(colors.len(), 3);
         assert_eq!(
             colors[0],
-            ColorEntry { name: "brand_primary".into(), value: "#FF6200EE".into() }
+            ColorEntry {
+                name: "brand_primary".into(),
+                value: "#FF6200EE".into()
+            }
         );
         assert_eq!(colors[2].name, "on_primary");
         assert_eq!(colors[2].value, "#FFFFFFFF");
@@ -654,7 +677,9 @@ mod tests {
 
     #[test]
     fn color_values_are_unescaped() {
-        let colors = parse_colors(r##"<resources><color name="amp">&#35;FF0000 &amp; more</color></resources>"##);
+        let colors = parse_colors(
+            r##"<resources><color name="amp">&#35;FF0000 &amp; more</color></resources>"##,
+        );
         assert_eq!(colors[0].value, "#FF0000 & more");
     }
 
@@ -727,8 +752,14 @@ mod tests {
             </resources>"##,
         );
         // Grand.Middle is not defined, but the chain still reaches Grand.
-        assert_eq!(resolve_attribute(&styles, "Child", "b").as_deref(), Some("grand"));
-        assert_eq!(resolve_attribute(&styles, "Child", "a").as_deref(), Some("own"));
+        assert_eq!(
+            resolve_attribute(&styles, "Child", "b").as_deref(),
+            Some("grand")
+        );
+        assert_eq!(
+            resolve_attribute(&styles, "Child", "a").as_deref(),
+            Some("own")
+        );
         assert_eq!(resolve_attribute(&styles, "Child", "missing"), None);
     }
 
@@ -740,7 +771,10 @@ mod tests {
                 <item name="color">#222</item>
             </style></resources>"##,
         );
-        assert_eq!(resolve_attribute(&styles, "A", "color").as_deref(), Some("#222"));
+        assert_eq!(
+            resolve_attribute(&styles, "A", "color").as_deref(),
+            Some("#222")
+        );
     }
 
     #[test]
@@ -758,7 +792,10 @@ mod tests {
     #[test]
     fn resolve_attribute_unknown_style_returns_none() {
         let styles = parse_styles(THEMES);
-        assert_eq!(resolve_attribute(&styles, "Theme.Nope", "colorPrimary"), None);
+        assert_eq!(
+            resolve_attribute(&styles, "Theme.Nope", "colorPrimary"),
+            None
+        );
     }
 
     #[test]
@@ -770,8 +807,12 @@ mod tests {
             </resources>"##,
         );
         let messages = validate(&styles, &[]);
-        assert!(messages.iter().any(|message| message.contains("unknown parent 'Theme.Missing'")));
-        assert!(messages.iter().any(|message| message.contains("unknown parent 'Orphan'")));
+        assert!(messages
+            .iter()
+            .any(|message| message.contains("unknown parent 'Theme.Missing'")));
+        assert!(messages
+            .iter()
+            .any(|message| message.contains("unknown parent 'Orphan'")));
         assert_eq!(messages.len(), 2);
     }
 
@@ -791,9 +832,8 @@ mod tests {
 
     #[test]
     fn validate_flags_missing_color_in_color_value() {
-        let colors = parse_colors(
-            r##"<resources><color name="alias">@color/absent</color></resources>"##,
-        );
+        let colors =
+            parse_colors(r##"<resources><color name="alias">@color/absent</color></resources>"##);
         let messages = validate(&[], &colors);
         assert_eq!(messages.len(), 1);
         assert!(messages[0].contains("color 'alias' references missing color '@color/absent'"));
@@ -847,7 +887,8 @@ mod tests {
                 <style name="App" parent="Base"><item name="android:background">#FF112233</item></style>
             </resources>"##,
         );
-        let colors = parse_colors(r##"<resources><color name="text">#FF000000</color></resources>"##);
+        let colors =
+            parse_colors(r##"<resources><color name="text">#FF000000</color></resources>"##);
         assert_eq!(validate(&styles, &colors), Vec::<String>::new());
     }
 

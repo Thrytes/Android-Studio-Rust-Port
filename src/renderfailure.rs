@@ -219,8 +219,9 @@ fn inflate_lines(
             if known_resources.iter().any(|known| known == &reference) {
                 continue;
             }
-            let message =
-                format!("Binary XML file line #{line_number}: Couldn't resolve resource {reference}");
+            let message = format!(
+                "Binary XML file line #{line_number}: Couldn't resolve resource {reference}"
+            );
             if let Some(failure) = parse(&message) {
                 failures.push(failure);
             }
@@ -251,7 +252,10 @@ pub fn summary_with_links(
         }
     }
 
-    let mut summary = format!("{} failure(s): {class_linked} linked to a class", failures.len());
+    let mut summary = format!(
+        "{} failure(s): {class_linked} linked to a class",
+        failures.len()
+    );
     if resource_linked > 0 {
         summary.push_str(&format!(", {resource_linked} linked to a resource"));
     }
@@ -263,15 +267,16 @@ pub fn summary_with_links(
 fn is_known_class(tag: &str, known_classes: &[String]) -> bool {
     let tag = tag.rsplit(':').next().unwrap_or(tag);
 
-    known_classes.iter().any(|known| {
-        known == tag || known.rsplit('.').next() == Some(tag)
-    })
+    known_classes
+        .iter()
+        .any(|known| known == tag || known.rsplit('.').next() == Some(tag))
 }
 
 /// Opening element tag names on one XML line, in order.
 ///
 /// Closing tags, comments, CDATA and processing instructions are skipped.
-fn element_tags(line: &str) -> Vec<String> {    let mut tags = Vec::new();
+fn element_tags(line: &str) -> Vec<String> {
+    let mut tags = Vec::new();
     let mut rest = line;
 
     while let Some(position) = rest.find('<') {
@@ -563,8 +568,7 @@ Couldn't resolve resource @string/foo
         let failure = failure_with(Some("android.widget.Foo"), Some("@string/foo"), None);
 
         assert_eq!(
-            link_in_project(&failure, &class_table(), &resource_table())
-                .map(|(kind, _)| kind),
+            link_in_project(&failure, &class_table(), &resource_table()).map(|(kind, _)| kind),
             Some("class".to_string())
         );
     }

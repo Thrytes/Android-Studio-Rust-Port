@@ -56,7 +56,8 @@ pub fn receiver_uses(body: &str, fields: &[String]) -> Vec<String> {
             if !fields.iter().any(|field| field == &word) {
                 continue;
             }
-            if let Some(dot) = prev_non_space_index(&chars, start).filter(|&index| chars[index] == '.')
+            if let Some(dot) =
+                prev_non_space_index(&chars, start).filter(|&index| chars[index] == '.')
             {
                 if word_before(&chars, dot) != "this" {
                     continue;
@@ -466,18 +467,7 @@ fn is_declaration_line(line: &str, method: &str) -> bool {
                 || matches!(
                     last_token.chars().last(),
                     Some(
-                        '=' | '('
-                            | ','
-                            | '.'
-                            | '!'
-                            | '+'
-                            | '-'
-                            | '*'
-                            | '/'
-                            | '&'
-                            | '|'
-                            | '?'
-                            | ':'
+                        '=' | '(' | ',' | '.' | '!' | '+' | '-' | '*' | '/' | '&' | '|' | '?' | ':'
                     )
                 )
             {
@@ -850,8 +840,7 @@ fn has_word(text: &str, word: &str) -> bool {
 
 fn last_identifier(text: &str) -> String {
     text.split(|ch: char| !is_ident_part(ch))
-        .filter(|part| !part.is_empty())
-        .next_back()
+        .rfind(|part| !part.is_empty())
         .unwrap_or("")
         .to_string()
 }
@@ -966,7 +955,10 @@ mod tests {
             receiver_uses("this.count += 1; count = name.length", &fields),
             ["count", "name"]
         );
-        assert_eq!(receiver_uses("other.count = 1", &fields), Vec::<String>::new());
+        assert_eq!(
+            receiver_uses("other.count = 1", &fields),
+            Vec::<String>::new()
+        );
         assert_eq!(receiver_uses("count()", &fields), Vec::<String>::new());
     }
 

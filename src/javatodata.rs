@@ -111,7 +111,10 @@ pub fn callers(files: &[(String, &str)], accessor: &str) -> Vec<(String, usize)>
 
 /// One-line result summary: `record Point, 3 accessor change(s)`.
 pub fn summary(record: &str, changes: usize) -> String {
-    format!("record {}, {changes} accessor change(s)", record_name(record))
+    format!(
+        "record {}, {changes} accessor change(s)",
+        record_name(record)
+    )
 }
 
 /// First reason the class cannot become a record, if any.
@@ -138,7 +141,11 @@ fn ineligibility(info: &ClassInfo) -> Option<String> {
 
 /// Record components, preferring constructor order when it covers the fields.
 fn record_components(info: &ClassInfo) -> Vec<String> {
-    let fields: Vec<&Field> = info.fields.iter().filter(|field| !field.is_static).collect();
+    let fields: Vec<&Field> = info
+        .fields
+        .iter()
+        .filter(|field| !field.is_static)
+        .collect();
     if let Some(params) = &info.constructor_params {
         // The canonical constructor defines component order, but only trust
         // it when it carries exactly the instance fields and nothing else.
@@ -183,7 +190,11 @@ fn analyze(text: &str) -> Result<ClassInfo, String> {
     );
     // A method can precede its field, so candidates are resolved only after
     // the whole class body has been seen.
-    let field_names: Vec<&str> = info.fields.iter().map(|field| field.name.as_str()).collect();
+    let field_names: Vec<&str> = info
+        .fields
+        .iter()
+        .map(|field| field.name.as_str())
+        .collect();
     info.assignments = assignments
         .into_iter()
         .filter(|(name, _)| field_names.contains(&name.as_str()))
@@ -421,8 +432,8 @@ fn parse_params(tokens: &[Token], start: usize, end: usize) -> Vec<(String, Stri
     let mut segment = start;
     let mut k = start;
     while k <= end {
-        let boundary = k == end
-            || (is_punct(&tokens[k], ',') && angle == 0 && paren == 0 && bracket == 0);
+        let boundary =
+            k == end || (is_punct(&tokens[k], ',') && angle == 0 && paren == 0 && bracket == 0);
         if boundary {
             if segment < k {
                 if let Some(param) = parse_param(&tokens[segment..k]) {
@@ -476,7 +487,9 @@ fn parse_param(tokens: &[Token]) -> Option<(String, String)> {
 /// this class.
 fn scan_assignments(tokens: &[Token], out: &mut Vec<(String, usize)>) {
     for k in 0..tokens.len() {
-        let Some(name) = word(&tokens[k]) else { continue };
+        let Some(name) = word(&tokens[k]) else {
+            continue;
+        };
         let prev = k.checked_sub(1).and_then(|p| tokens.get(p)).map(|t| &t.tok);
         if matches!(prev, Some(Tok::Punct('.'))) {
             let is_this = k >= 2 && is_word(&tokens[k - 2], "this");
@@ -508,10 +521,7 @@ fn is_assignment_at(tokens: &[Token], k: usize) -> bool {
     };
     match *ch {
         // A single `=`; `==` is a comparison.
-        '=' => !matches!(
-            tokens.get(j + 1).map(|t| &t.tok),
-            Some(Tok::Punct('='))
-        ),
+        '=' => !matches!(tokens.get(j + 1).map(|t| &t.tok), Some(Tok::Punct('='))),
         '+' | '-' => match tokens.get(j + 1).map(|t| &t.tok) {
             Some(Tok::Punct('=')) => true,
             // ++ and -- mutate in place.
@@ -568,11 +578,20 @@ fn getter_name(field: &str) -> String {
 /// `getName()` or `.getName` -> `getName`.
 fn accessor_name(accessor: &str) -> String {
     let trimmed = accessor.trim().trim_start_matches('.');
-    trimmed.split('(').next().unwrap_or(trimmed).trim().to_string()
+    trimmed
+        .split('(')
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .to_string()
 }
 
 /// First occurrence of `getter(` across `files`, preferring the class file.
-fn accessor_location(files: &[(String, &str)], class: &str, getter: &str) -> Option<(String, usize)> {
+fn accessor_location(
+    files: &[(String, &str)],
+    class: &str,
+    getter: &str,
+) -> Option<(String, usize)> {
     for (path, text) in files {
         if declares_class(text, class) {
             if let Some(line) = find_accessor_line(text, getter) {
@@ -668,8 +687,7 @@ fn looks_like_declaration(line: &str, at: usize) -> bool {
 /// Identifier boundary in bytes; used only for ASCII punctuation checks.
 fn identifier_boundary(line: &str, at: usize, end: usize) -> bool {
     let bytes = line.as_bytes();
-    (at == 0 || !is_ident_byte(bytes[at - 1]))
-        && (end >= bytes.len() || !is_ident_byte(bytes[end]))
+    (at == 0 || !is_ident_byte(bytes[at - 1])) && (end >= bytes.len() || !is_ident_byte(bytes[end]))
 }
 
 fn is_ident_byte(byte: u8) -> bool {
@@ -705,7 +723,10 @@ fn render_type(tokens: &[Token]) -> String {
                 }
                 out.push_str(word);
             }
-            Tok::Punct('<') | Tok::Punct('>') | Tok::Punct('[') | Tok::Punct(']')
+            Tok::Punct('<')
+            | Tok::Punct('>')
+            | Tok::Punct('[')
+            | Tok::Punct(']')
             | Tok::Punct('.') => out.push(match token.tok {
                 Tok::Punct(c) => c,
                 _ => unreachable!(),
@@ -1004,8 +1025,12 @@ public final class Point {
 
     #[test]
     fn eligible_rejects_abstract_and_extends() {
-        assert!(!eligible("public abstract class A { private final int x; }"));
-        assert!(!eligible("public class A extends B { private final int x; }"));
+        assert!(!eligible(
+            "public abstract class A { private final int x; }"
+        ));
+        assert!(!eligible(
+            "public class A extends B { private final int x; }"
+        ));
     }
 
     #[test]
@@ -1017,7 +1042,9 @@ public final class Counter {
     public void reset() { value = 0; }
 }";
         assert!(!eligible(source));
-        assert!(to_record(source).unwrap_err().contains("outside the constructor"));
+        assert!(to_record(source)
+            .unwrap_err()
+            .contains("outside the constructor"));
     }
 
     #[test]

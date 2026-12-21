@@ -66,7 +66,7 @@ pub fn format_duration(ms: u64) -> String {
     if ms < MS_PER_SECOND * SECONDS_PER_MINUTE {
         // Tenths truncate, so the label never shows more time than elapsed.
         let tenths = ms / 100;
-        return if tenths % 10 == 0 {
+        return if tenths.is_multiple_of(10) {
             format!("{} s", tenths / 10)
         } else {
             format!("{}.{} s", tenths / 10, tenths % 10)

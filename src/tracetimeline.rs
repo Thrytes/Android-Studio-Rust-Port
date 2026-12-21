@@ -282,7 +282,10 @@ mod tests {
         assert_eq!(timeline.view_len_us, 500_000);
         assert_eq!(timeline.view_start_us, 250_000);
         let after = timeline.to_x(500_000, width);
-        assert!((after - before).abs() < 0.01, "center moved: {before} -> {after}");
+        assert!(
+            (after - before).abs() < 0.01,
+            "center moved: {before} -> {after}"
+        );
     }
 
     #[test]
@@ -339,10 +342,7 @@ mod tests {
 
     fn hit_timeline() -> Timeline {
         Timeline::new(vec![
-            row(
-                "main",
-                vec![span("a", 100, 200), span("b", 500, 100)],
-            ),
+            row("main", vec![span("a", 100, 200), span("b", 500, 100)]),
             row("worker", vec![span("c", 0, 1_000)]),
         ])
     }

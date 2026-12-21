@@ -67,8 +67,7 @@ pub fn from_structure(path: &str, symbols: &[(String, usize)]) -> Vec<Crumb> {
     // path for inputs that are nothing but separators.
     let label = path
         .split(['/', '\\'])
-        .filter(|s| !s.is_empty())
-        .last()
+        .rfind(|s| !s.is_empty())
         .unwrap_or(path)
         .to_string();
 
@@ -176,7 +175,10 @@ mod tests {
 
     #[test]
     fn summary_joins_labels_with_arrows() {
-        let crumbs = from_structure("Main.kt", &[("Main".to_string(), 1), ("onClick".to_string(), 2)]);
+        let crumbs = from_structure(
+            "Main.kt",
+            &[("Main".to_string(), 1), ("onClick".to_string(), 2)],
+        );
         assert_eq!(summary(&crumbs), "3 crumb(s): Main.kt > Main > onClick");
     }
 

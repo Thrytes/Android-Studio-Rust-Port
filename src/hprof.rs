@@ -556,7 +556,7 @@ mod tests {
         out.extend_from_slice(&count.to_be_bytes());
         out.push(element_type);
         let size = primitive_element_size(element_type).unwrap();
-        out.extend(std::iter::repeat(0u8).take(count as usize * size));
+        out.extend(std::iter::repeat_n(0u8, count as usize * size));
         out
     }
 
@@ -927,13 +927,13 @@ mod tests {
             for (index, (type_code, size)) in types.iter().enumerate() {
                 class.extend_from_slice(&(index as u16).to_be_bytes());
                 class.push(*type_code);
-                class.extend(std::iter::repeat(0xABu8).take(*size));
+                class.extend(std::iter::repeat_n(0xABu8, *size));
             }
             class.extend_from_slice(&(types.len() as u16).to_be_bytes());
             for (index, (type_code, size)) in types.iter().enumerate() {
                 class.extend_from_slice(&id_bytes(index as u64, id_size));
                 class.push(*type_code);
-                class.extend(std::iter::repeat(0xCDu8).take(*size));
+                class.extend(std::iter::repeat_n(0xCDu8, *size));
             }
             class.extend_from_slice(&0u16.to_be_bytes()); // instance fields
 
