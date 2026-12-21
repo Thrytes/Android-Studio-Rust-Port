@@ -517,7 +517,7 @@ fn split_top_level(text: &str, separator: char) -> Vec<&str> {
         }
     }
     parts.push(&text[start..]);
-    return parts;
+    parts
 }
 
 /// Supertypes of one class header (the text after the class name).

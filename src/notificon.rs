@@ -88,7 +88,7 @@ pub fn white_only(rgba: &[u8]) -> bool {
         return false;
     }
     // Only whole 4-byte pixels count; a trailing partial pixel is ignored.
-    rgba.chunks_exact(4).all(|px| {
+    rgba.as_chunks::<4>().0.iter().all(|px| {
         let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
         // Alpha 0 is invisible, so its colour never reaches the screen.
         a == 0 || (r == 255 && g == 255 && b == 255)

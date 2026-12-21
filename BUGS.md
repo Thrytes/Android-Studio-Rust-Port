@@ -1,6 +1,6 @@
 # 🐛 Rust Studio — Bug Report & Fix Guide
 
-This document lists **all existing bugs** found in the Android Studio Rust Port codebase, organized by severity. Each entry includes:
+This document lists the bugs found in an early sweep of the Android Studio Rust Port codebase, organized by severity, with triage notes. Each entry includes:
 - **Location** (file + line number)
 - **Bug description**
 - **Impact** (what goes wrong when triggered)
@@ -317,7 +317,7 @@ match result {
 
 ---
 
-## ✅ Triage status (2026-12-11)
+## ✅ Triage status (2026-12-11 - superseded by the 2026-12-17 triage above)
 
 Every entry was re-checked against the code. Fixed: **1, 2, 6, 11, 15**.
 Already handled when re-checked: **3, 4, 5, 7, 8, 9, 10, 13, 14** (see

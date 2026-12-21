@@ -336,7 +336,7 @@ fn tokenize(text: &str) -> Vec<Token<'_>> {
             '\n' => line += 1,
             c if c.is_whitespace() => {}
             '/' if chars.peek().map(|&(_, n)| n) == Some('/') => {
-                while let Some((_, n)) = chars.next() {
+                for (_, n) in chars.by_ref() {
                     if n == '\n' {
                         line += 1;
                         break;
@@ -842,7 +842,7 @@ fn is_method_declaration(
     if prefix.is_empty() {
         return false;
     }
-    if prefix.iter().any(|t| *t == "=") {
+    if prefix.contains(&"=") {
         return false;
     }
     if is_control_keyword(prefix[0]) {

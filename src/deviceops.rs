@@ -137,6 +137,8 @@ impl Queue {
     ///
     /// Marking it running before returning means a second call cannot hand the
     /// same work to another worker.
+    // Inherent queue method: taking work mutates queue state, not iteration.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<Operation> {
         let operation = self
             .operations
@@ -171,6 +173,12 @@ impl Queue {
 
     pub fn all(&self) -> &[Operation] {
         &self.operations
+    }
+}
+
+impl Default for Queue {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

@@ -161,11 +161,7 @@ pub fn summary(frames: &[Frame], budget_ms: f64) -> String {
     let janky = slow_frames(frames, budget_ms).len();
     // Percent is rounded to the nearest integer because the line is meant to
     // be glanced at; `janky_ratio` carries the exact two-decimal value.
-    let percent = if total == 0 {
-        0
-    } else {
-        (janky * 100 + total / 2) / total
-    };
+    let percent = (janky * 100 + total / 2).checked_div(total).unwrap_or(0);
     let worst_ms = worst(frames, 1)
         .first()
         .map_or(0.0, |frame| frame.duration_ms);

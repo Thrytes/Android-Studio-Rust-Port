@@ -309,6 +309,12 @@ impl TabGroups {
     }
 }
 
+impl Default for TabGroups {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Remove a tab by index and repair `active`.
 fn remove_tab_at(group: &mut Group, index: usize) {
     if index >= group.tabs.len() {

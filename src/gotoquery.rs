@@ -66,7 +66,7 @@ pub fn parse(text: &str) -> GotoQuery {
 /// user is still typing a bare name.
 pub fn matches_file(query: &GotoQuery, relative_path: &str) -> bool {
     let file_name = relative_path
-        .rsplit(|c: char| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(relative_path)
         .to_lowercase();
@@ -120,7 +120,7 @@ fn parse_number(text: &str) -> Option<usize> {
 /// an extension, matching how the file icons module treats names.
 fn has_extension(name: &str) -> bool {
     let name = name
-        .rsplit(|c: char| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(name);
     match name.rfind('.') {

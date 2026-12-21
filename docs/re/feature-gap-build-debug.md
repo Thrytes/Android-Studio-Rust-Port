@@ -1,6 +1,8 @@
 # Feature gap: build, run, debug and profile
 
-Comparison of the installed Android Studio against Rust Studio (`G:\Andriod IDE Rusted\Android-Studio-Rust-Port`), limited to build/run/debug/profile tooling.
+Comparison of the installed Android Studio against Rust Studio (`D:\PROJECTS\ANDROID STUDIO RUST PORT`), limited to build/run/debug/profile tooling.
+
+Snapshot from the 2026-12 Android Studio inspection: the status column records the Rust Studio tree at that time, not the current product state. Current status lives in `FEATURES.md`, `HANDOFF.md` and `docs/WIRING-QUEUE.md`.
 
 - **Android Studio:** `G:\Android Studio`, build `AI-262.10968.63.2623.17128235` (`build.txt`, `product-info.json`).
 - **Evidence method:** the IDE's plugin jars were opened as ZIP archives and their class entries listed. A class name in a row means that class ships in the named jar, which is direct evidence that the feature exists. Jar evidence is likewise listed by file name.

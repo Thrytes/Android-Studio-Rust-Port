@@ -595,7 +595,7 @@ fn java_params(text: &str, start: usize, end: usize) -> Vec<String> {
             let name = param
                 .split(|c: char| !is_ident_char(c))
                 .filter(|word| !word.is_empty())
-                .last()
+                .next_back()
                 .unwrap_or("");
             if is_identifier(name) {
                 Some(name.to_string())

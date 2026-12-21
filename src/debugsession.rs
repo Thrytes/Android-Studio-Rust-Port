@@ -26,6 +26,12 @@ pub struct Session {
     events: Vec<String>,
 }
 
+impl Default for Session {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Session {
     /// A fresh session with no target.
     pub fn new() -> Session {

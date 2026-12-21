@@ -119,7 +119,7 @@ pub fn declaring_files(files: &[(String, &str)], type_name: &str) -> Vec<String>
 /// The moved file's new path: target package as directories, file name kept.
 pub fn moved_path(path: &str, target_package: &str) -> String {
     let name = path
-        .rsplit(|c: char| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(path);
     // Follow the input's separator style so Windows paths stay Windows paths.
@@ -221,7 +221,7 @@ fn parse_package_line(line: &str) -> Option<String> {
 
 /// Package implied by a source-rooted path, e.g. `src/main/kotlin/a/b/F.kt`.
 fn package_from_path(path: &str) -> Option<String> {
-    let segments: Vec<&str> = path.split(|c: char| c == '/' || c == '\\').collect();
+    let segments: Vec<&str> = path.split(['/', '\\']).collect();
     // The last segment is the file name; a package only covers directories.
     let dirs = &segments[..segments.len().saturating_sub(1)];
     for start in 0..dirs.len() {

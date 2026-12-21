@@ -56,11 +56,11 @@ pub fn deep_links(manifest: &str) -> Vec<DeepLink> {
 
         let parent_is_filter = stack
             .last()
-            .map_or(false, |open| open.name == "intent-filter");
+            .is_some_and(|open| open.name == "intent-filter");
 
         if tag.name == "intent-filter" {
             let parent = stack.last();
-            let is_activity = parent.map_or(false, |open| {
+            let is_activity = parent.is_some_and(|open| {
                 matches!(open.name.as_str(), "activity" | "activity-alias")
             });
             if is_activity {
@@ -73,7 +73,7 @@ pub fn deep_links(manifest: &str) -> Vec<DeepLink> {
                         .and_then(|open| attr(&open.attrs, "android:name"))
                         .map(str::to_string),
                     auto_verify: attr(&tag.attrs, "android:autoVerify")
-                        .map_or(false, |value| value.trim().eq_ignore_ascii_case("true")),
+                        .is_some_and(|value| value.trim().eq_ignore_ascii_case("true")),
                     view: false,
                     data: Vec::new(),
                 });
@@ -159,7 +159,7 @@ pub fn validate(link: &DeepLink) -> Vec<String> {
     if link
         .path_prefix
         .as_deref()
-        .map_or(false, |prefix| !prefix.trim().is_empty())
+        .is_some_and(|prefix| !prefix.trim().is_empty())
         && host.is_none()
     {
         problems.push("pathPrefix is set but the host is missing".to_string());
@@ -396,14 +396,10 @@ fn tags(xml: &str) -> Vec<Tag> {
 }
 
 fn starts_with(chars: &[char], at: usize, needle: &str) -> bool {
-    let mut index = at;
-    for ch in needle.chars() {
-        if chars.get(index) != Some(&ch) {
-            return false;
-        }
-        index += 1;
-    }
-    true
+    needle
+        .chars()
+        .enumerate()
+        .all(|(offset, ch)| chars.get(at + offset) == Some(&ch))
 }
 
 fn skip_past(chars: &[char], from: usize, needle: &str) -> usize {

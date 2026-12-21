@@ -252,13 +252,12 @@ pub fn destination_ids(xml: &str) -> Vec<String> {
                     depth += 1;
                 }
             }
-            "fragment" | "dialog" | "activity" => {
-                if depth > 0 {
+            "fragment" | "dialog" | "activity"
+                if depth > 0 => {
                     if let Some(id) = attr(&tag, "android:id") {
                         push_id(&mut ids, id.value);
                     }
                 }
-            }
             _ => {}
         }
     }

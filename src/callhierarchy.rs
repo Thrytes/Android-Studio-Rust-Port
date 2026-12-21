@@ -216,21 +216,14 @@ struct Frame {
 /// Pop frames whose block has closed. An empty body such as `fun f() {}` has a
 /// zero brace delta, so seeing `{` also counts as opening the frame.
 fn close_frames(frames: &mut Vec<Frame>, depth: i32, saw_open: bool) {
-    loop {
-        let done = match frames.last_mut() {
-            Some(frame) => {
-                if !frame.opened && (saw_open || depth > frame.base) {
-                    frame.opened = true;
-                }
-                frame.opened && depth <= frame.base
-            }
-            None => break,
-        };
-        if done {
-            frames.pop();
-        } else {
+    while let Some(frame) = frames.last_mut() {
+        if !frame.opened && (saw_open || depth > frame.base) {
+            frame.opened = true;
+        }
+        if !(frame.opened && depth <= frame.base) {
             break;
         }
+        frames.pop();
     }
 }
 

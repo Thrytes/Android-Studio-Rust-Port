@@ -257,7 +257,7 @@ fn scan_quoted(sql: &str, start: usize, quote: char) -> usize {
     while let Some(c) = sql[pos..].chars().next() {
         pos += c.len_utf8();
         if c == quote {
-            if sql[pos..].chars().next() == Some(quote) {
+            if sql[pos..].starts_with(quote) {
                 pos += quote.len_utf8();
             } else {
                 return pos;

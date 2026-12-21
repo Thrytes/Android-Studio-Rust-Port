@@ -48,6 +48,7 @@ pub struct SearchOutcome {
 }
 
 #[derive(Clone, Debug)]
+#[derive(Default)]
 pub struct FindInFilesState {
     pub open: bool,
     pub query: String,
@@ -67,24 +68,6 @@ pub struct FindInFilesState {
     pub error: Option<String>,
 }
 
-impl Default for FindInFilesState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            query: String::new(),
-            case_sensitive: false,
-            masks: String::new(),
-            replace_with: String::new(),
-            replace_preview: Vec::new(),
-            results: Vec::new(),
-            selected: 0,
-            focus: false,
-            searching: false,
-            truncated: false,
-            error: None,
-        }
-    }
-}
 
 impl FindInFilesState {
     pub fn total_matches(&self) -> usize {

@@ -325,9 +325,7 @@ fn receiver_tier(
     let Some(declared) = declared else {
         return Some(FALLBACK_RECEIVER);
     };
-    let Some(wanted) = wanted else {
-        return None;
-    };
+    let wanted = wanted?;
     let (ty, _) = receiver_chain(declared);
     if same_receiver(&ty, wanted) {
         Some(EXACT_RECEIVER)

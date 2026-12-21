@@ -42,16 +42,16 @@ fn next_tag<'a>(xml: &'a str, from: usize) -> Option<Tag<'a>> {
             i += 1;
             continue;
         }
-        if rest.starts_with("<!--") {
-            i += 4 + rest[4..].find("-->")? + 3;
-        } else if rest.starts_with("<![CDATA[") {
-            i += 9 + rest[9..].find("]]>")? + 3;
-        } else if rest.starts_with("<?") {
-            i += 2 + rest[2..].find("?>")? + 2;
-        } else if rest.starts_with("<!") {
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            i += 4 + comment.find("-->")? + 3;
+        } else if let Some(cdata) = rest.strip_prefix("<![CDATA[") {
+            i += 9 + cdata.find("]]>")? + 3;
+        } else if let Some(pi) = rest.strip_prefix("<?") {
+            i += 2 + pi.find("?>")? + 2;
+        } else if let Some(decl) = rest.strip_prefix("<!") {
             // DOCTYPE or another declaration. Android resources do not use an
             // internal subset, so the first `>` ends it.
-            i += 2 + rest[2..].find('>')? + 1;
+            i += 2 + decl.find('>')? + 1;
         } else {
             let end = tag_end(xml, i)?;
             let inner = &xml[i + 1..end - 1];

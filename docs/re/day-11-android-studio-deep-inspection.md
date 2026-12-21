@@ -5,7 +5,8 @@ Reference install: `D:\MISC INSTALLS\Android Studio`
 Build: `AI-262.10968.63.2622.16975389`, product `Android Studio 2026.2.2`
 Deliverable: analysis only. No source file of the Rust port was changed by this pass.
 
-This document extends `docs/re/android-studio-rea-report.md`. That earlier report
+This document extends `docs/re/android-studio-rea-report.md` (an earlier local
+report, not present in this checkout). That earlier report
 described an REA inventory of two artifacts. This pass could not use REA (see
 §2) and instead measured the whole installation directly, including the default
 keymap, the action registry and selected class signatures. Where the two reports
@@ -814,7 +815,8 @@ symbol index depends on them.
   comparison was made. Earlier days' screenshots remain the visual evidence.
 - The 4.87M method count includes generated protobuf/Kotlin code; it is an
   inventory, not a complexity metric.
-- The older `android-studio-rea-report.md` describes a different tool path and
+- The older `android-studio-rea-report.md` (not present in this checkout)
+  describes a different tool path and
   smaller sample. This document supersedes its scale numbers, not its
   historical record.
 - No code was written or changed. The only artifact is this file.

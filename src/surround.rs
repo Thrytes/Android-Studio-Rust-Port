@@ -474,7 +474,6 @@ fn push_type_list(into: &mut Vec<String>, list: &str) {
     parts.push(current);
     for part in parts {
         let name = part
-            .trim()
             .split_whitespace()
             .next()
             .unwrap_or("")

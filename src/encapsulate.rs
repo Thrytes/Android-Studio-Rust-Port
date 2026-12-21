@@ -249,7 +249,7 @@ fn whole_word_positions(text: &str, word: &str) -> Vec<usize> {
     for (index, _) in text.match_indices(word) {
         let before = text[..index].chars().next_back();
         let after = text[index + word.len()..].chars().next();
-        if !before.map_or(false, is_identifier_char) && !after.map_or(false, is_identifier_char) {
+        if !before.is_some_and(is_identifier_char) && !after.is_some_and(is_identifier_char) {
             positions.push(index);
         }
     }
@@ -303,14 +303,9 @@ fn compound_operator(chars: &[char], index: usize) -> Option<(&'static str, usiz
 
 /// Whether `text` starts at `index` in `chars`.
 fn starts_with(chars: &[char], index: usize, text: &str) -> bool {
-    let mut cursor = index;
-    for expected in text.chars() {
-        if chars.get(cursor) != Some(&expected) {
-            return false;
-        }
-        cursor += 1;
-    }
-    true
+    text.chars()
+        .enumerate()
+        .all(|(offset, expected)| chars.get(index + offset) == Some(&expected))
 }
 
 /// Whether `needle` starts at `index`.
@@ -322,7 +317,7 @@ fn matches_at(chars: &[char], index: usize, needle: &[char]) -> bool {
 fn is_whole_word(chars: &[char], start: usize, end: usize) -> bool {
     let before = start.checked_sub(1).map(|index| chars[index]);
     let after = chars.get(end).copied();
-    !before.map_or(false, is_identifier_char) && !after.map_or(false, is_identifier_char)
+    !before.is_some_and(is_identifier_char) && !after.is_some_and(is_identifier_char)
 }
 
 /// Drop spaces and tabs at the end of `out`.

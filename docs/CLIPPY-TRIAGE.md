@@ -172,3 +172,32 @@ duplicates, 1 warning each for the `soak` bench, the `rust-studio` binary, the
 cached-replay artifact (one `int_plus_one` block was not reprinted), not a
 source change; the first full run's **708** raw blocks remain the recorded
 total.
+
+## Mechanical lint pass (priority lints, allowed files)
+
+Scope: `src/*.rs` excluding `studio.rs`, `gui.rs`, `lib.rs` and `main.rs`.
+Priority lints: `unnecessary_map_or`, `manual_pattern_char_comparison`,
+`needless_lifetimes`, `manual_strip`, `unnecessary_sort_by`. Each group of
+about 10 files was followed by `cargo test --locked --lib` (11052 passed, 0
+failed).
+
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Priority-lint warning blocks in allowed files | 428 | 0 | -428 |
+| All-target warning blocks (whole workspace) | 708 | 491 | -217 |
+| Distinct lints (whole workspace) | 66 | 63 | -3 |
+| Files with at least one warning | 338 | 150 | -188 |
+
+| Priority lint (allowed files) | Before | After |
+| --- | ---: | ---: |
+| `unnecessary_map_or` | 241 | 0 |
+| `manual_pattern_char_comparison` | 119 | 0 |
+| `needless_lifetimes` | 36 | 0 |
+| `manual_strip` | 18 | 0 |
+| `unnecessary_sort_by` | 14 | 0 |
+
+`cargo clippy --locked` (default targets) after the pass: 230 warning blocks
+(`rstudio` lib 228, `rust-studio` bin 1, `rstudio` bin 1).
+
+42 allowed files changed. The shared files `src/studio.rs`, `src/gui.rs`,
+`src/lib.rs` and `src/main.rs` were not edited.

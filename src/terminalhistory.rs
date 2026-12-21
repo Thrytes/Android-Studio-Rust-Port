@@ -66,6 +66,8 @@ impl TerminalHistory {
 
     /// Walk one entry newer. Past the newest entry this returns `None` and
     /// leaves the cursor on the live line again.
+    // Inherent cursor method: the history is navigated in both directions.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<&str> {
         match self.cursor {
             // Already on the live line: nothing newer to recall.

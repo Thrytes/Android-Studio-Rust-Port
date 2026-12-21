@@ -154,7 +154,7 @@ pub fn levels(text: &str, offset: usize) -> Vec<(usize, usize)> {
     // Bracket levels alternate contents, delimiters, contents, delimiters...
     // from the innermost pair outwards.
     for (open, close) in bracket_pairs(&chars, &literals) {
-        if open + 1 <= offset && offset <= close {
+        if open < offset && offset <= close {
             out.push((open + 1, close));
         }
         if open <= offset && offset <= close + 1 {

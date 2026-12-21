@@ -81,7 +81,7 @@ fn parse_line(line: &str) -> Option<DeviceFile> {
 fn is_permissions(token: &str) -> bool {
     let mut chars = token.chars();
     match chars.next() {
-        Some(kind) if matches!(kind, '-' | 'd' | 'l' | 'b' | 'c' | 'p' | 's') => {}
+        Some('-' | 'd' | 'l' | 'b' | 'c' | 'p' | 's') => {}
         _ => return false,
     }
     token.len() == 10

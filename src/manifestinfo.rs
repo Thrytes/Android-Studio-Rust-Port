@@ -384,9 +384,7 @@ fn attr_value<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
         match rest.chars().next() {
             Some(quote @ ('"' | '\'')) => {
                 let after_quote = &rest[quote.len_utf8()..];
-                let Some(end) = after_quote.find(quote) else {
-                    return None;
-                };
+                let end = after_quote.find(quote)?;
                 value = &after_quote[..end];
                 rest = &after_quote[end + quote.len_utf8()..];
             }

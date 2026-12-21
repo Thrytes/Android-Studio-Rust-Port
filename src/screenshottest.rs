@@ -31,7 +31,7 @@ pub struct Comparison {
 /// renderer noise (anti-aliasing, colour rounding). `max_delta` ignores the
 /// tolerance and always reports the largest channel difference.
 pub fn compare(reference: &[u8], actual: &[u8], tolerance: u8) -> Option<Comparison> {
-    if reference.len() != actual.len() || reference.len() % 4 != 0 {
+    if reference.len() != actual.len() || !reference.len().is_multiple_of(4) {
         return None;
     }
 
@@ -39,7 +39,7 @@ pub fn compare(reference: &[u8], actual: &[u8], tolerance: u8) -> Option<Compari
     let mut changed_pixels = 0;
     let mut max_delta = 0;
 
-    for (reference_pixel, actual_pixel) in reference.chunks_exact(4).zip(actual.chunks_exact(4)) {
+    for (reference_pixel, actual_pixel) in reference.as_chunks::<4>().0.iter().zip(actual.as_chunks::<4>().0) {
         let mut changed = false;
         for (reference_channel, actual_channel) in reference_pixel.iter().zip(actual_pixel) {
             let delta = reference_channel.abs_diff(*actual_channel);
@@ -121,7 +121,7 @@ pub fn report(preview: &str, comparison: &Comparison) -> String {
 /// rows. Returns an empty vector when `width` is zero or the buffers cannot be
 /// read as whole pixels.
 pub fn diff_rows(reference: &[u8], actual: &[u8], width: u32) -> Vec<String> {
-    if width == 0 || reference.len() != actual.len() || reference.len() % 4 != 0 {
+    if width == 0 || reference.len() != actual.len() || !reference.len().is_multiple_of(4) {
         return Vec::new();
     }
 

@@ -90,7 +90,7 @@ fn parse_zipalign_line(line: &str) -> Option<Entry> {
 /// they are copied anyway and their file offset never reaches the loader.
 /// A zero alignment means no boundary was requested, so nothing can violate it.
 fn needs_alignment(entry: &Entry, alignment: u64) -> bool {
-    entry.stored && alignment > 0 && entry.offset % alignment != 0
+    entry.stored && alignment > 0 && !entry.offset.is_multiple_of(alignment)
 }
 
 /// Names of the stored entries whose offset is not a multiple of `alignment`, sorted.

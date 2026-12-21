@@ -388,8 +388,8 @@ fn is_constraint(word: &str) -> bool {
 
 fn matching_paren(tokens: &[Token], open: usize) -> Option<usize> {
     let mut depth = 0usize;
-    for index in open..tokens.len() {
-        match tokens[index] {
+    for (index, token) in tokens.iter().enumerate().skip(open) {
+        match token {
             Token::Symbol('(') => depth += 1,
             Token::Symbol(')') => {
                 depth = depth.saturating_sub(1);

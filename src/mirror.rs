@@ -248,7 +248,7 @@ pub fn map_pointer(
     view: (f32, f32),
     device: (u32, u32),
 ) -> Option<(u32, u32)> {
-    if !(view.0 > 0.0) || !(view.1 > 0.0) || device.0 == 0 || device.1 == 0 {
+    if view.0 <= 0.0 || view.1 <= 0.0 || view.0.is_nan() || view.1.is_nan() || device.0 == 0 || device.1 == 0 {
         return None;
     }
     let x = (position.0.max(0.0) / view.0 * device.0 as f32).round() as u32;

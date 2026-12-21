@@ -227,8 +227,8 @@ fn initializes(constructor: &str, name: &str) -> bool {
         // not initialize `x`.
         let value_at = from + relative + needle.len();
         let value = &compact[value_at..];
-        if value.starts_with(name) {
-            let after = value[name.len()..].chars().next();
+        if let Some(stripped) = value.strip_prefix(name) {
+            let after = stripped.chars().next();
             if after.is_none_or(|c| !is_ident_char(c)) {
                 return true;
             }

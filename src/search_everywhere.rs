@@ -98,7 +98,7 @@ pub fn group(hits: &[Hit]) -> Vec<(HitKind, Vec<&Hit>)> {
             continue;
         }
         // Stable sort: equal scores keep the order search() already chose.
-        bucket.sort_by(|a, b| b.score.cmp(&a.score));
+        bucket.sort_by_key(|a| std::cmp::Reverse(a.score));
         groups.push((kind, bucket));
     }
     groups

@@ -237,7 +237,7 @@ pub fn most_saved(entries: &[ApkEntry], count: usize) -> Vec<ApkEntry> {
 pub fn largest(entries: &[ApkEntry], count: usize) -> Vec<ApkEntry> {
     let mut sorted = entries.to_vec();
     // Stable sort keeps archive order for equal sizes, so the list is deterministic.
-    sorted.sort_by(|a, b| b.uncompressed.cmp(&a.uncompressed));
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.uncompressed));
     sorted.truncate(count);
     sorted
 }

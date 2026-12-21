@@ -218,10 +218,9 @@ fn attr(tag: &str, name: &str) -> Option<String> {
             _ => continue,
         };
         let start = cursor + 1;
-        match bytes[start..].iter().position(|&byte| byte == quote) {
-            Some(len) => return Some(unescape(&tag[start..start + len])),
-            // Unterminated quote: no value can be trusted.
-            None => return None,
+        {
+            let len = bytes[start..].iter().position(|&byte| byte == quote)?;
+            return Some(unescape(&tag[start..start + len]))
         }
     }
     None

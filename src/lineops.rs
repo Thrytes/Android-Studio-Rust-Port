@@ -80,7 +80,7 @@ pub fn sort_lines_descending(text: &str, case_sensitive: bool) -> String {
         // would also reverse equal lines and lose stability.
         lines.sort_by(|a, b| b.cmp(a));
     } else {
-        lines.sort_by(|a, b| b.to_lowercase().cmp(&a.to_lowercase()));
+        lines.sort_by_key(|a| std::cmp::Reverse(a.to_lowercase()));
     }
     join_lines(&lines, trailing, "\n")
 }

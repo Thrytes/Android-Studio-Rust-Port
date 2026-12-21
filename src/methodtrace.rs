@@ -15,9 +15,9 @@
 //! clock=wall
 //! elapsed-time-usec=1234
 //! *threads
-//! 1	main
+//! 1    main
 //! *methods
-//! 0x4	com.example.Main	run	()V	Main.java
+//! 0x4    com.example.Main    run    ()V    Main.java
 //! *end
 //! <32-byte binary header><records...>
 //! ```

@@ -2,8 +2,10 @@
 
 Reverse-engineering note for the tool-window, editor-UI and platform-service surface of Android Studio, compared against what Rust Studio already has.
 
+Snapshot from the 2026-12 Android Studio inspection: the status column records the Rust Studio tree at that time, not the current product state. Current status lives in `FEATURES.md`, `HANDOFF.md` and `docs/WIRING-QUEUE.md`.
+
 - **Android Studio inspected:** `G:\Android Studio` (found via `studio64.exe`), product `Android Studio`, build `AI-262.10968.63.2623.17128235` (`product-info.json`), 76 bundled plugins under `plugins/`.
-- **Rust Studio inspected:** `G:\Andriod IDE Rusted\Android-Studio-Rust-Port` - `src/` module doc comments and exports, `src/lib.rs`, `src/studio.rs`, `src/gui.rs`, `FEATURES.md`.
+- **Rust Studio inspected:** `D:\PROJECTS\ANDROID STUDIO RUST PORT` - `src/` module doc comments and exports, `src/lib.rs`, `src/studio.rs`, `src/gui.rs`, `FEATURES.md`.
 - **Method:** read-only listing and inspection of the installed IDE's plugin directories, module descriptors and JAR entries (PowerShell + `System.IO.Compression`). No git commands were run and no existing file was modified; this note is the only new file.
 - **Status legend:** `implemented` = a Rust module covers the feature end-to-end; `partial` = a module covers part of it (named in the cell); `missing` = no Rust module or UI evidence.
 

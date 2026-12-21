@@ -186,7 +186,7 @@ fn version_from_url(url: &str) -> String {
     // Drop the artifact suffix after the version; a bare version has no known
     // suffix and is kept whole.
     match rest.rsplit_once('-') {
-        Some((version, suffix)) if matches!(suffix, "bin" | "all" | "src") => version.to_string(),
+        Some((version, "bin" | "all" | "src")) => version.to_string(),
         _ => rest.to_string(),
     }
 }

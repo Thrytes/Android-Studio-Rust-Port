@@ -68,14 +68,10 @@ fn local_name(name: &str) -> &str {
 }
 
 fn matches_at(chars: &[char], at: usize, needle: &str) -> bool {
-    let mut index = at;
-    for expected in needle.chars() {
-        if chars.get(index) != Some(&expected) {
-            return false;
-        }
-        index += 1;
-    }
-    true
+    needle
+        .chars()
+        .enumerate()
+        .all(|(offset, expected)| chars.get(at + offset) == Some(&expected))
 }
 
 fn find_seq(chars: &[char], from: usize, needle: &str) -> Option<usize> {

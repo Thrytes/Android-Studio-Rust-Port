@@ -207,11 +207,11 @@ pub fn resolve_with(
             .join("\n");
         return Err(format!(
             "ambiguous output: {} modules report variant `{}`:\n{list}\n\
-             Use a module-qualified task such as `:{}:{}`.",
+             Use a module-qualified task such as `:{}:assemble{}`.",
             matches.len(),
             task_ref.variant_display,
             matches[0].0,
-            format!("assemble{}", task_ref.variant_display)
+            task_ref.variant_display
         ));
     }
 

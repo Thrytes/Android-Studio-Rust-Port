@@ -86,7 +86,7 @@ fn android_api(token: &str) -> Option<u32> {
 fn api_in_name(name: &str) -> Option<u32> {
     name.split(|character: char| !character.is_ascii_digit())
         .filter(|run| !run.is_empty())
-        .last()?
+        .next_back()?
         .parse()
         .ok()
 }

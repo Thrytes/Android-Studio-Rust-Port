@@ -349,7 +349,7 @@ fn find_line(text: &str) -> Option<usize> {
 /// Extract the class name after `Error inflating class`.
 fn find_class(text: &str) -> Option<String> {
     let rest = text.split_once(INFLATE_MARKER)?.1;
-    let token = rest.trim_start().split_whitespace().next()?;
+    let token = rest.split_whitespace().next()?;
     let token = token.trim_end_matches([':', ',', ';', ')']);
 
     // `<unknown>` is Android's placeholder when inflation failed before a
@@ -376,7 +376,7 @@ fn find_resource(text: &str) -> Option<String> {
     }
 
     let rest = text.split_once(RESOURCE_REF_MARKER)?.1;
-    let token = rest.trim_start().split_whitespace().next()?;
+    let token = rest.split_whitespace().next()?;
     let token = token.trim_end_matches([',', ';', ')', ':']);
 
     if token.is_empty() {

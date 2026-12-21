@@ -192,7 +192,7 @@ pub fn replace(text: &str, occurrences: &[Occurrence], name: &str) -> String {
                 && occurrence.end <= chars.len()
         })
         .collect();
-    selected.sort_by(|left, right| right.start.cmp(&left.start));
+    selected.sort_by_key(|left| std::cmp::Reverse(left.start));
 
     // Start of the range replaced most recently to the right; an earlier
     // occurrence may not reach past it.

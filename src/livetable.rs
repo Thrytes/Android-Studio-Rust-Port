@@ -128,7 +128,7 @@ pub fn summary(view: &TableView) -> String {
 ///
 /// `limit` is a viewport cap, so a larger value is clamped to the row count and
 /// zero yields an empty result.
-pub fn visible_rows<'a>(view: &'a TableView, limit: usize) -> Vec<&'a str> {
+pub fn visible_rows(view: &TableView, limit: usize) -> Vec<&str> {
     let start = view.rows.len().saturating_sub(limit);
     view.rows[start..].iter().map(String::as_str).collect()
 }

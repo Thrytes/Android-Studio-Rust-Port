@@ -217,8 +217,8 @@ pub fn placeholders(template: &str) -> Vec<String> {
     let mut rest = template;
     while let Some(open) = rest.find('{') {
         let after = &rest[open + 1..];
-        if after.starts_with('{') {
-            rest = &after[1..];
+        if let Some(stripped) = after.strip_prefix('{') {
+            rest = stripped;
             continue;
         }
         let Some(close) = after.find('}') else {

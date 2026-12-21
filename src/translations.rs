@@ -350,7 +350,7 @@ fn locale_of(path: &str) -> String {
 
 /// Whether the nearest `values*` directory is the unqualified default one.
 fn is_plain_values(path: &str) -> bool {
-    path.split(|c| c == '/' || c == '\\')
+    path.split(['/', '\\'])
         .rev()
         .find(|segment| segment.starts_with("values")) == Some("values")
 }

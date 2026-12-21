@@ -221,7 +221,7 @@ fn walk_cycles(
 }
 
 /// Rotate `cycle` so it starts at its lexicographically smallest name.
-fn rotate_to_smallest(cycle: &mut Vec<String>) {
+fn rotate_to_smallest(cycle: &mut [String]) {
     let Some(min) = cycle.iter().min() else {
         return;
     };

@@ -20,17 +20,13 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
     let mut state = SHA256_INITIAL;
-    let mut blocks = bytes.chunks_exact(64);
-    for block in &mut blocks {
-        let Ok(block) = <&[u8; 64]>::try_from(block) else {
-            continue;
-        };
+    let (blocks, remainder) = bytes.as_chunks::<64>();
+    for block in blocks {
         sha256_compress(&mut state, block);
     }
 
     // Pad the tail in one or two blocks. With 56 or more remaining bytes the
     // 0x80 marker and the 64-bit length no longer fit in one block.
-    let remainder = blocks.remainder();
     let mut tail = [0u8; 128];
     tail[..remainder.len()].copy_from_slice(remainder);
     tail[remainder.len()] = 0x80;
@@ -54,7 +50,7 @@ fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
 
 fn sha256_compress(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut schedule = [0u32; 64];
-    for (word, bytes) in schedule.iter_mut().zip(block.chunks_exact(4)) {
+    for (word, bytes) in schedule.iter_mut().zip(block.as_chunks::<4>().0) {
         *word = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     }
     for index in 16..64 {

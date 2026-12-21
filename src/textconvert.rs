@@ -55,7 +55,7 @@ const BASE64_ALPHABET: &[u8; 64] =
 /// Standard Base64 with `=` padding.
 fn base64_encode(text: &str) -> String {
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         // A short final chunk is padded with zero bytes; the padding characters
         // below tell the decoder to ignore those bits.
@@ -87,7 +87,7 @@ fn base64_decode(text: &str) -> Result<String, String> {
             "invalid Base64: {padding} padding characters (at most 2 allowed)"
         ));
     }
-    if padding > 0 && text.len() % 4 != 0 {
+    if padding > 0 && !text.len().is_multiple_of(4) {
         return Err(format!(
             "invalid Base64: {padding} padding characters but length {} is not a multiple of 4",
             text.len()

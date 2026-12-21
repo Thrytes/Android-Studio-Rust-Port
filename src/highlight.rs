@@ -685,7 +685,7 @@ fn widen_range(text: &str, start: usize, end: usize) -> (usize, usize) {
             }
         } else if let Some(span_start) = open.take() {
             // Only spans overlapping the requested range can widen it.
-            if span_start <= end && number - 1 >= start {
+            if span_start <= end && number > start {
                 start = start.min(span_start);
                 end = end.max(number - 1);
             }
@@ -766,7 +766,7 @@ fn token_index_after_line(tokens: &[String], line: usize) -> Option<usize> {
             }
         }
     }
-    if line >= newlines + 1 {
+    if line > newlines {
         Some(tokens.len())
     } else {
         None

@@ -72,7 +72,7 @@ pub fn hit(breakpoint: &TempBreakpoint) -> (TempBreakpoint, bool) {
 }
 
 /// Breakpoints that were not removed yet, in their original order.
-pub fn remaining<'a>(breakpoints: &'a [TempBreakpoint]) -> Vec<&'a TempBreakpoint> {
+pub fn remaining(breakpoints: &[TempBreakpoint]) -> Vec<&TempBreakpoint> {
     breakpoints
         .iter()
         .filter(|breakpoint| !breakpoint.removed)

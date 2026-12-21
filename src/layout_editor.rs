@@ -143,6 +143,12 @@ impl EditorState {
     }
 }
 
+impl Default for EditorState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Find `old` in `next`, using the previous list to judge whether its id can
 /// be trusted as an identity.
 fn remap(old: &ElementRef, previous: &[ElementRef], next: &[ElementRef]) -> Option<usize> {

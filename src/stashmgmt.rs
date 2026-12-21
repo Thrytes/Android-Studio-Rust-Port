@@ -29,7 +29,7 @@ pub fn parse(text: &str) -> Vec<Stash> {
     let mut stashes: Vec<Stash> = text.lines().filter_map(parse_line).collect();
     // The catalog orders entries by descending index, so sort once here
     // instead of making every caller repeat it.
-    stashes.sort_by(|left, right| right.index.cmp(&left.index));
+    stashes.sort_by_key(|left| std::cmp::Reverse(left.index));
     stashes
 }
 

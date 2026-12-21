@@ -152,7 +152,7 @@ pub fn add_permission(xml: &str, permission: &str) -> Result<String, String> {
     let anchor = tags
         .iter()
         .filter(|tag| tag.name == "uses-permission" && well_formed(xml, tag))
-        .last()
+        .next_back()
         .unwrap_or(manifest);
 
     let insertion = format!("{newline}    {element}");

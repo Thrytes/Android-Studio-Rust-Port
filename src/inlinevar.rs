@@ -388,10 +388,9 @@ fn parse_declaration(line: &str, name: &str) -> Option<Declaration> {
     let trimmed = line.trim_start();
     let (is_var, rest) = if let Some(rest) = trimmed.strip_prefix("var") {
         (true, rest)
-    } else if let Some(rest) = trimmed.strip_prefix("val") {
-        (false, rest)
     } else {
-        return None;
+        let rest = trimmed.strip_prefix("val")?;
+        (false, rest)
     };
     // The keyword must be a whole word: `value` is not a declaration.
     if !rest.starts_with(|c: char| c.is_whitespace()) {
@@ -407,14 +406,13 @@ fn parse_declaration(line: &str, name: &str) -> Option<Declaration> {
         // Typed declaration: the type runs up to the initializer `=`.
         let equals = find_plain_equals(rest)?;
         &rest[equals + 1..]
-    } else if let Some(rest) = after_name.strip_prefix('=') {
+    } else {
+        let rest = after_name.strip_prefix('=')?;
         // `==` is a comparison, never an initializer.
         if rest.starts_with('=') {
             return None;
         }
         rest
-    } else {
-        return None;
     };
     let expr = complete_initializer(initializer)?;
     // `trim_start` keeps the suffix relation, so this offset is exact.

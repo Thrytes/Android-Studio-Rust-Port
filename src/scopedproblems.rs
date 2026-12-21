@@ -29,7 +29,7 @@ pub fn rank(severity: &str) -> u8 {
 
 /// Last path segment, treating both separators so Windows paths work.
 fn file_name(path: &str) -> &str {
-    path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Whether `tail` is the end of `full` on a path boundary.

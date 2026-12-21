@@ -306,7 +306,7 @@ fn class_name_of(chars: &[char], mask: &[bool]) -> Option<String> {
     let mut i = 0;
     while i < chars.len() {
         if mask[i] && is_ident_start(chars[i]) {
-            let word = word_at(&chars, i);
+            let word = word_at(chars, i);
             let start = i;
             i += word.chars().count();
             if word == "class" && prev_non_space_char(chars, start) != Some(':') {
@@ -851,7 +851,7 @@ fn has_word(text: &str, word: &str) -> bool {
 fn last_identifier(text: &str) -> String {
     text.split(|ch: char| !is_ident_part(ch))
         .filter(|part| !part.is_empty())
-        .last()
+        .next_back()
         .unwrap_or("")
         .to_string()
 }

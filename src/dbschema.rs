@@ -486,14 +486,13 @@ fn has_primary_key(tokens: &[Token]) -> bool {
         match token {
             Token::Symbol('(') => depth += 1,
             Token::Symbol(')') => depth = depth.saturating_sub(1),
-            Token::Word(text) if depth == 0 && text.eq_ignore_ascii_case("PRIMARY") => {
-                if tokens
+            Token::Word(text) if depth == 0 && text.eq_ignore_ascii_case("PRIMARY")
+                && tokens
                     .get(index + 1)
                     .is_some_and(|next| is_word(next, "KEY"))
-                {
+                => {
                     return true;
                 }
-            }
             _ => {}
         }
     }

@@ -71,6 +71,12 @@ impl Scratch {
     }
 }
 
+impl Default for Scratch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// True when `name` follows the scratch naming convention.
 ///
 /// Scratch names end in a dash and a counter, with an optional alphanumeric

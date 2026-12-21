@@ -361,7 +361,7 @@ fn tokenize(text: &str) -> Vec<Token<'_>> {
             '\n' => line += 1,
             c if c.is_whitespace() => {}
             '/' if chars.peek().map(|&(_, n)| n) == Some('/') => {
-                while let Some((_, n)) = chars.next() {
+                for (_, n) in chars.by_ref() {
                     if n == '\n' {
                         line += 1;
                         break;
@@ -523,21 +523,14 @@ struct ClassFrame {
 /// Pop frames whose block has closed. An empty body such as `class A {}` has a
 /// zero brace delta, so seeing `{` also counts as opening the frame.
 fn close_frames(frames: &mut Vec<ClassFrame>, depth: i32, saw_open: bool) {
-    loop {
-        let done = match frames.last_mut() {
-            Some(frame) => {
-                if !frame.opened && (saw_open || depth > frame.base) {
-                    frame.opened = true;
-                }
-                frame.opened && depth <= frame.base
-            }
-            None => break,
-        };
-        if done {
-            frames.pop();
-        } else {
+    while let Some(frame) = frames.last_mut() {
+        if !frame.opened && (saw_open || depth > frame.base) {
+            frame.opened = true;
+        }
+        if !(frame.opened && depth <= frame.base) {
             break;
         }
+        frames.pop();
     }
 }
 
@@ -624,7 +617,7 @@ fn methods_on(code: &str) -> Vec<String> {
         if let Some(name) = words
             .iter()
             .filter(|w| w.start >= word.end && w.end <= open && is_identifier(w.text))
-            .last()
+            .next_back()
         {
             out.push(name.text.to_string());
         }

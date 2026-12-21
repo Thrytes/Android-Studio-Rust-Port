@@ -31,7 +31,7 @@ pub struct Action {
 /// The registry is small (hundreds of actions at most) and is rebuilt rarely,
 /// so a `Vec` keeps registration order and avoids a second index that could
 /// disagree with the actions themselves.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Registry {
     actions: Vec<Action>,
 }
@@ -172,6 +172,7 @@ pub type Handler = Box<dyn FnMut(&Command) -> Result<(), String>>;
 ///
 /// A shortcut and a headless caller both go through [`Self::dispatch`], so a
 /// command behaves the same from the keymap, the command palette and the CLI.
+#[derive(Default)]
 pub struct Commands {
     registry: Registry,
     handlers: BTreeMap<String, Handler>,

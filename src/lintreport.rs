@@ -226,11 +226,10 @@ pub fn parse(xml: &str) -> Vec<LintIssue> {
                     }
                 }
             }
-            "explanation" => {
-                if current.is_some() && !self_closing {
+            "explanation"
+                if current.is_some() && !self_closing => {
                     explanation = Some(String::new());
                 }
-            }
             _ => {}
         }
     }
@@ -378,7 +377,7 @@ fn attr_value<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
             match rest.chars().next() {
                 Some(quote @ ('"' | '\'')) => {
                     let after = &rest[quote.len_utf8()..];
-                    let Some(end) = after.find(quote) else { return None };
+                    let end = after.find(quote)?;
                     value = Some(&after[..end]);
                     rest = &after[end + quote.len_utf8()..];
                 }

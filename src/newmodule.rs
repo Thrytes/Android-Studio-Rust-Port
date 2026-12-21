@@ -113,7 +113,7 @@ fn planned(relative_path: &str, content: String) -> PlannedFile {
 fn build_gradle(spec: &ModuleSpec) -> String {
     format!(
         "plugins {{\n    id(\"com.android.library\")\n    id(\"org.jetbrains.kotlin.android\")\n}}\n\nandroid {{\n    namespace = \"{namespace}\"\n    compileSdk = {compile_sdk}\n\n    defaultConfig {{\n        minSdk = {min_sdk}\n        consumerProguardFiles(\"consumer-rules.pro\")\n    }}\n\n    buildTypes {{\n        debug {{\n            isMinifyEnabled = false\n        }}\n        release {{\n            isMinifyEnabled = false\n            proguardFiles(\n                getDefaultProguardFile(\"proguard-android-optimize.txt\"),\n                \"proguard-rules.pro\"\n            )\n        }}\n    }}\n\n    compileOptions {{\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }}\n\n    kotlinOptions {{\n        jvmTarget = \"17\"\n    }}\n}}\n",
-        namespace = &spec.namespace,
+        namespace = spec.namespace,
         compile_sdk = COMPILE_SDK,
         min_sdk = spec.min_sdk
     )

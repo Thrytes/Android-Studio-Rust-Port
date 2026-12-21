@@ -299,11 +299,10 @@ fn quoted_list_contains(list: &str, id: &str) -> bool {
             end += 1;
         }
 
-        if end <= bytes.len() {
-            if list_contains(&list[start..end], id) {
+        if end <= bytes.len()
+            && list_contains(&list[start..end], id) {
                 return true;
             }
-        }
         index = end + 1;
     }
 
@@ -359,9 +358,9 @@ fn find_tag_start(line: &str) -> Option<usize> {
         match bytes.get(index + 1) {
             Some(b'!') | Some(b'?') | Some(b'/') => {
                 // Skip declarations, comments and closing tags on this line.
-                match line[index..].find('>') {
-                    Some(end) => index += end + 1,
-                    None => return None,
+                {
+                    let end = line[index..].find('>')?;
+                    index += end + 1
                 }
             }
             // XML names start with a letter, `_` or `:`. Requiring that keeps

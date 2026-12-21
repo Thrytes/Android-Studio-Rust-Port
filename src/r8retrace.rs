@@ -147,7 +147,7 @@ pub fn retrace_line(mappings: &[Mapping], line: &str) -> String {
         if let Some((range_signature, original)) =
             mapping.retrace_line_number(parts.method, parts.line)
         {
-            let range_method = member_name(&range_signature);
+            let range_method = member_name(range_signature);
             if !range_method.is_empty() {
                 method = range_method;
             }

@@ -147,6 +147,8 @@ impl Session {
     }
 
     /// Move to the next file (wrapping) and return it.
+    // Inherent walker method: the cursor wraps, so it is not an iterator.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<&FileDiff> {
         let file = next(&self.files, self.current.as_deref())?.clone();
         self.current = Some(file.path.clone());

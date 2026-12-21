@@ -617,8 +617,8 @@ fn rewrite_expression(text: &str) -> String {
 
 fn drop_trailing_semicolon(text: &str) -> &str {
     let trimmed = text.trim_end();
-    if trimmed.ends_with(';') {
-        trimmed[..trimmed.len() - 1].trim_end()
+    if let Some(stripped) = trimmed.strip_suffix(';') {
+        stripped.trim_end()
     } else {
         trimmed
     }

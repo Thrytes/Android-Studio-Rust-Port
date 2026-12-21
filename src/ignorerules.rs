@@ -139,11 +139,11 @@ pub fn matches(pattern: &str, path: &str) -> bool {
     }
 
     let pattern_segments: Vec<&str> = trimmed
-        .split(|c| c == '/' || c == '\\')
+        .split(['/', '\\'])
         .filter(|segment| !segment.is_empty())
         .collect();
     let path_segments: Vec<&str> = path
-        .split(|c| c == '/' || c == '\\')
+        .split(['/', '\\'])
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect();
     if pattern_segments.is_empty() || path_segments.is_empty() {
@@ -353,7 +353,7 @@ fn is_build_rule(rule: &str) -> bool {
 /// This is what makes `\`, `/`, a trailing separator and a doubled separator
 /// all behave the same for the rest of the module.
 fn segments(path: &str) -> Vec<String> {
-    path.split(|c| c == '/' || c == '\\')
+    path.split(['/', '\\'])
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .map(str::to_owned)
         .collect()

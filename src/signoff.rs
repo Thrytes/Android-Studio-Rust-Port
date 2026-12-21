@@ -50,8 +50,8 @@ pub fn add(message: &str, signer: &str) -> String {
         // message without any newline needs both the line break and the
         // blank separator.
         let newline = if message.contains("\r\n") { "\r\n" } else { "\n" };
-        if message.ends_with('\n') {
-            let before_last = message[..message.len() - 1].trim_end_matches('\r');
+        if let Some(without_last) = message.strip_suffix('\n') {
+            let before_last = without_last.trim_end_matches('\r');
             if !before_last.ends_with('\n') {
                 out.push_str(newline);
             }

@@ -380,7 +380,7 @@ fn find_call(text: &str, method: &str) -> Option<usize> {
     let needle = format!("{method}()");
     text.match_indices(&needle).find_map(|(index, _)| {
         let before = text[..index].chars().next_back();
-        if before.map_or(true, |c| !is_ident(c)) {
+        if before.is_none_or(|c| !is_ident(c)) {
             Some(index)
         } else {
             None
@@ -393,7 +393,7 @@ fn find_word(text: &str, word: &str) -> Option<usize> {
     text.match_indices(word).find_map(|(index, _)| {
         let before = text[..index].chars().next_back();
         let after = text[index + word.len()..].chars().next();
-        let boundary = |c: Option<char>| c.map_or(true, |c| !is_ident(c));
+        let boundary = |c: Option<char>| c.is_none_or(|c| !is_ident(c));
         if boundary(before) && boundary(after) {
             Some(index)
         } else {

@@ -84,7 +84,7 @@ pub fn strip_tags(html: &str) -> String {
 fn entity_at(text: &str) -> Option<(char, usize)> {
     let semi = text.find(';')?;
     // semi == 0 would mean an empty body; semi == 1 is `&;`.
-    if semi < 2 || semi > MAX_ENTITY_LEN {
+    if !(2..=MAX_ENTITY_LEN).contains(&semi) {
         return None;
     }
     let body = &text[1..semi];

@@ -93,6 +93,11 @@ impl ProjectIndex {
     pub fn len(&self) -> usize {
         self.entries.len()
     }
+
+    /// Whether the index holds no declarations.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
 }
 
 /// Match tier of `entry` for an already lowercased `needle`.
@@ -173,7 +178,7 @@ fn code_only(line: &str, state: &mut ScanState) -> String {
         match chars[i] {
             '/' if chars.get(i + 1) == Some(&'/') => {
                 // Line comment: the rest of the line is not code.
-                out.extend(std::iter::repeat(' ').take(chars.len() - i));
+                out.extend(std::iter::repeat_n(' ', chars.len() - i));
                 i = chars.len();
             }
             '/' if chars.get(i + 1) == Some(&'*') => {

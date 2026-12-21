@@ -118,14 +118,19 @@ FAIL abilist (raw getprop)  /  PASS abilist (flattened getprop)
 FAIL devicespec (raw getprop)  /  PASS devicespec (flattened getprop)
 ```
 
+Update (2026-12-21 audit): the raw-`getprop` format mismatch is fixed.
+`abilist::parse`, `devicespec::parse` and `devices::parse_getprop` now accept
+both `key=value` and the real `[key]: [value]` output (see
+`parses_real_device_bracket_output` in `devicespec.rs` and the bracket test in
+`abilist.rs`). The two FAIL rows above record the 2026-12-08 observation.
+
 ## Findings and API-level limits
 
 1. **`getprop` format mismatch (abilist, devicespec, devices::parse_getprop).**
    Real `adb shell getprop` prints `[key]: [value]` on API 28 (and every Android
-   version), while these parsers only accept `key=value`. Fed raw output they
-   silently return defaults (0 ABI(s), api 0). Only `emulator::boot_completed`
-   handles both shapes. Callers must flatten `[k]: [v]` to `k=v` first, or the
-   parsers should learn the bracket form.
+   version), while these parsers used to accept only `key=value`. Fed raw output
+   they silently returned defaults (0 ABI(s), api 0). Fixed since: all three
+   parsers now handle the bracket form.
 2. **32-bit device.** `ro.product.cpu.abilist64` is empty and the list is
    `armeabi-v7a,armeabi`. `abilist::supports(..., "arm64")` is correctly false;
    `arm` does not match `armeabi-v7a` by design (family prefix must end at `-`).

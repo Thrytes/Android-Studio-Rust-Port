@@ -255,7 +255,7 @@ fn tokenize(text: &str) -> Vec<Token<'_>> {
             '\n' => line += 1,
             c if c.is_whitespace() => {}
             '/' if chars.peek().map(|&(_, n)| n) == Some('/') => {
-                while let Some((_, n)) = chars.next() {
+                for (_, n) in chars.by_ref() {
                     if n == '\n' {
                         line += 1;
                         break;

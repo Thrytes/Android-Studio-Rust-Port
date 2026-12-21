@@ -34,7 +34,7 @@ pub fn parse(uri: &str) -> Option<DeepLink> {
     // The authority ends at the first path, query or fragment delimiter. A
     // fragment is dropped: Android never forwards it to the activity.
     let end = rest
-        .find(|ch| matches!(ch, '/' | '?' | '#'))
+        .find(['/', '?', '#'])
         .unwrap_or(rest.len());
     let (authority, after) = rest.split_at(end);
     let after = match after.find('#') {

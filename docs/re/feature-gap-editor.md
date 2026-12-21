@@ -1,13 +1,15 @@
 # Editor & Code-Intelligence Feature Gap
 
-Evidence-based inventory of the editor/code-intelligence surface of the installed Android Studio, compared with what this repository (Rust Studio) implements today.
+Evidence-based inventory of the editor/code-intelligence surface of the installed Android Studio, compared with what this repository (Rust Studio) implemented at inspection time.
+
+Snapshot from the 2026-12 Android Studio inspection: the status column records the Rust Studio tree at that time, not the current product state. Current status lives in `FEATURES.md`, `HANDOFF.md` and `docs/WIRING-QUEUE.md`.
 
 ## Scope and method
 
 - **Android Studio installation:** `G:\Android Studio` (the only `studio64.exe` found on the G: volume).
 - **Version:** `AI-262.10968.63.2623.17128235` (Android Studio 2026.2.3, product code `AI`), from `G:\Android Studio\product-info.json`.
 - **Size:** 76 bundled plugin directories, 1,097 jars, ~3.3 GB.
-- **Rust Studio:** this repository (`G:\Andriod IDE Rusted\Android-Studio-Rust-Port`), status from `src/` module names, `src/lib.rs`, `src/studio.rs`, and `docs/re/day-*.md` / `HANDOFF.md`.
+- **Rust Studio:** this repository (`D:\PROJECTS\ANDROID STUDIO RUST PORT`), status from `src/` module names, `src/lib.rs`, `src/studio.rs`, and `docs/re/day-*.md` / `HANDOFF.md`.
 - **Access:** read-only. No file in the installation or in the repository was modified; this document is the only new file.
 - **Status meaning:** `implemented` = the workflow exists and is wired; `partial` = a subset, an approximation, or only available through the opt-in Kotlin LSP; `missing` = no evidence in the Rust Studio source.
 
@@ -27,7 +29,7 @@ Android Studio:
 Rust Studio:
 
 - `src/lib.rs` module list, `src/studio.rs` public API, and the feature modules named per row.
-- `docs/re/day-06`, `day-08-editor-history`, `day-11-android-studio-deep-inspection`, `day-12-kotlin-lsp`, `day-13`, `day-14`, `day-15` … `day-25`, `HANDOFF.md`, `FEATURES.md`.
+- `docs/re/day-06-line-commands.md`, `day-08-editor-history`, `day-11-android-studio-deep-inspection`, `day-12-kotlin-lsp`, `day-13`, `day-14`, `day-15` … `day-25`, `HANDOFF.md`, `FEATURES.md`.
 
 ## 1. Editing basics
 

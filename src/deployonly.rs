@@ -157,8 +157,8 @@ fn stop_problem(output: &str) -> Option<String> {
 
 /// Run the deploy-only sequence through `run` and interpret the result.
 ///
-/// `run` is the caller's device transport - adb in the app, a closure in tests
-/// - so the module owns the sequence without spawning a process: force-stop,
+/// `run` is the caller's device transport (adb in the app, a closure in tests),
+/// so the module owns the sequence without spawning a process: force-stop,
 /// install, list packages, check the process. A failed command aborts
 /// immediately, and [`finish`] proves the install succeeded while the app was
 /// left stopped.

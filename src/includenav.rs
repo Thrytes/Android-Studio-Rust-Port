@@ -39,7 +39,7 @@ pub fn parse_include(line: &str) -> Option<(String, bool)> {
 /// The same root can appear twice on a target's include path; the navigation
 /// picker should still show one entry per real path.
 fn push_unique(out: &mut Vec<String>, candidate: String) {
-    if !out.iter().any(|existing| *existing == candidate) {
+    if !out.contains(&candidate) {
         out.push(candidate);
     }
 }

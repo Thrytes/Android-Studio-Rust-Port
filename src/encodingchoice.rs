@@ -118,12 +118,12 @@ fn strip_matching_bom(bytes: &[u8], kind: Kind) -> &[u8] {
 /// Decode UTF-16 code units, joining surrogate pairs and replacing bad ones.
 fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
     let mut units = Vec::with_capacity(bytes.len() / 2);
-    let mut chunks = bytes.chunks_exact(2);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = bytes.as_chunks::<2>();
+    for chunk in chunks {
         let unit = if little_endian {
-            u16::from_le_bytes([chunk[0], chunk[1]])
+            u16::from_le_bytes(*chunk)
         } else {
-            u16::from_be_bytes([chunk[0], chunk[1]])
+            u16::from_be_bytes(*chunk)
         };
         units.push(unit);
     }
@@ -134,7 +134,7 @@ fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
         .collect();
     // An odd trailing byte cannot form a code unit, but it is still damage
     // the user should see rather than silently lose.
-    if !chunks.remainder().is_empty() {
+    if !remainder.is_empty() {
         text.push(char::REPLACEMENT_CHARACTER);
     }
     text

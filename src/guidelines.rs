@@ -298,10 +298,9 @@ fn parse_element(tag: &str) -> Option<Guideline> {
         percent_label(percent)
     } else if let Some(begin) = attr(tag, "app:layout_constraintGuide_begin") {
         edge_label(begin, "start")
-    } else if let Some(end) = attr(tag, "app:layout_constraintGuide_end") {
-        edge_label(end, "end")
     } else {
-        return None; // A guideline without a position cannot be placed.
+        let end = attr(tag, "app:layout_constraintGuide_end")?;
+        edge_label(end, "end")
     };
     Some(Guideline {
         id,

@@ -707,13 +707,12 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
             }
             TokenKind::Other => {
                 let ch = chars[tok.start];
-                if ch == ':' && paren_depth == 0 {
-                    if pending.is_some_and(|p| decls[p.decl].kind == DeclKind::Type) {
+                if ch == ':' && paren_depth == 0
+                    && pending.is_some_and(|p| decls[p.decl].kind == DeclKind::Type) {
                         // A supertype clause means later parens are calls, not
                         // the primary constructor.
                         class_header_colon = true;
                     }
-                }
                 // `fun f() = ...`: an expression body instead of a block.
                 if ch == '=' && paren_depth == 0 {
                     if let Some(p) = pending.take() {

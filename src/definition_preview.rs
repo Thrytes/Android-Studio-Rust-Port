@@ -154,11 +154,10 @@ fn keyword_declaration(code: &str, tokens: &[Word<'_>], symbol: &str) -> bool {
                     return true;
                 }
             }
-            "val" | "var" => {
-                if tokens.get(index + 1).map(|word| word.text) == Some(symbol) {
+            "val" | "var"
+                if tokens.get(index + 1).map(|word| word.text) == Some(symbol) => {
                     return true;
                 }
-            }
             _ => {}
         }
     }

@@ -569,8 +569,8 @@ fn inspect_xml(text: &str, findings: &mut Vec<Finding>) {
             continue;
         }
 
-        if rest.starts_with("<!--") {
-            match rest[4..].find("-->") {
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            match comment.find("-->") {
                 Some(offset) => i += 4 + offset + 3,
                 None => {
                     findings.push(Finding::new(
@@ -584,15 +584,15 @@ fn inspect_xml(text: &str, findings: &mut Vec<Finding>) {
             }
             continue;
         }
-        if rest.starts_with("<![CDATA[") {
-            match rest[9..].find("]]>") {
+        if let Some(cdata) = rest.strip_prefix("<![CDATA[") {
+            match cdata.find("]]>") {
                 Some(offset) => i += 9 + offset + 3,
                 None => return,
             }
             continue;
         }
-        if rest.starts_with("<?") {
-            match rest[2..].find("?>") {
+        if let Some(pi) = rest.strip_prefix("<?") {
+            match pi.find("?>") {
                 Some(offset) => i += 2 + offset + 2,
                 None => return,
             }

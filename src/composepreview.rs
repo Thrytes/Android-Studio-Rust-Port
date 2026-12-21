@@ -460,7 +460,7 @@ fn r_references(source: &str) -> Vec<(String, String)> {
         let boundary = source[..at]
             .chars()
             .next_back()
-            .map_or(true, |ch| !(ch.is_alphanumeric() || ch == '_'));
+            .is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_'));
         let after = &source[at + 2..];
         let kind = take_identifier(after);
         let rest = &after[kind.len()..];
@@ -492,7 +492,7 @@ fn resource_value(
                 continue;
             }
             // Later files win a tie, matching Android's last-definition rule.
-            if best.as_ref().map_or(true, |(known, _, _)| priority >= *known) {
+            if best.as_ref().is_none_or(|(known, _, _)| priority >= *known) {
                 best = Some((priority, value.clone(), path.clone()));
             }
         }

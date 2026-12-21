@@ -175,20 +175,30 @@ fn diff_prefix_suffix(left: &[&str], right: &[&str]) -> Vec<DiffLine> {
     }
 
     let mut out = Vec::with_capacity(left.len() + right.len());
-    for index in 0..prefix {
+    for (index, entry) in left.iter().take(prefix).enumerate() {
         out.push(line(
             DiffKind::Equal,
-            left[index],
+            *entry,
             Some(index + 1),
             Some(index + 1),
         ));
     }
     // One changed block: remove the left middle, then add the right middle.
-    for index in prefix..left.len() - suffix {
-        out.push(line(DiffKind::Delete, left[index], Some(index + 1), None));
+    for (index, entry) in left
+        .iter()
+        .enumerate()
+        .take(left.len() - suffix)
+        .skip(prefix)
+    {
+        out.push(line(DiffKind::Delete, *entry, Some(index + 1), None));
     }
-    for index in prefix..right.len() - suffix {
-        out.push(line(DiffKind::Insert, right[index], None, Some(index + 1)));
+    for (index, entry) in right
+        .iter()
+        .enumerate()
+        .take(right.len() - suffix)
+        .skip(prefix)
+    {
+        out.push(line(DiffKind::Insert, *entry, None, Some(index + 1)));
     }
     for offset in 0..suffix {
         let left_index = left.len() - suffix + offset;

@@ -88,7 +88,7 @@ pub fn diff(path: &str, old: &str, new: &str) -> Vec<Patch> {
 pub fn apply(text: &str, patches: &[Patch]) -> String {
     let mut accepted: Vec<&Patch> = Vec::with_capacity(patches.len());
     for patch in patches {
-        if accepted.iter().any(|kept| overlaps(*kept, patch)) {
+        if accepted.iter().any(|kept| overlaps(kept, patch)) {
             continue;
         }
         accepted.push(patch);
@@ -193,7 +193,7 @@ pub fn summary(patches: &[Patch]) -> String {
         supported,
         rejected
     );
-    if let Some(reason) = patches.iter().find_map(|patch| unsupported_reason(patch)) {
+    if let Some(reason) = patches.iter().find_map(unsupported_reason) {
         text.push_str(&format!("; first rejected: {reason}"));
     }
     text

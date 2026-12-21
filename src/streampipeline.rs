@@ -119,10 +119,9 @@ pub fn predicate_holds(predicate: &str, value: &str) -> Option<bool> {
         ("!=", operand)
     } else if let Some(operand) = rest.strip_prefix('>') {
         (">", operand)
-    } else if let Some(operand) = rest.strip_prefix('<') {
-        ("<", operand)
     } else {
-        return None;
+        let operand = rest.strip_prefix('<')?;
+        ("<", operand)
     };
 
     let left: i64 = value.trim().parse().ok()?;

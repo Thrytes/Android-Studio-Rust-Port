@@ -55,7 +55,7 @@ pub fn app_frames<'a>(frames: &'a [Frame], packages: &[String]) -> Vec<&'a Frame
 }
 
 /// First frame that has a source file to open.
-pub fn first_source_frame<'a>(frames: &'a [Frame]) -> Option<&'a Frame> {
+pub fn first_source_frame(frames: &[Frame]) -> Option<&Frame> {
     frames.iter().find(|frame| !frame.file.is_empty())
 }
 

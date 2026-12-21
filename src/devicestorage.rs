@@ -115,7 +115,7 @@ fn parse_df_table(text: &str) -> Option<(u64, u64)> {
         // df reports 1K blocks; the UI needs bytes.
         let pair = (free.checked_mul(KB)?, total.checked_mul(KB)?);
         // Prefer the /data row when df printed several filesystems.
-        if fields.iter().any(|f| *f == "/data") {
+        if fields.contains(&"/data") {
             return Some(pair);
         }
         if fallback.is_none() {

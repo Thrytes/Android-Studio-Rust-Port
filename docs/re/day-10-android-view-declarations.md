@@ -60,7 +60,7 @@ Open the fixture and jump between variants (normal GUI):
    `@string/app_name` → `products/client/src/free/res/values/overlay.xml`, with
    `app_name` selected.
 3. Switch to `mobile · proDebug`, repeat from the same reference → the *other*
-   overlay, `src/pro/res/values/overlay.xml`.
+   overlay, `products/client/src/pro/res/values/overlay.xml`.
 
 Reproducible launch flags used for the screenshots:
 

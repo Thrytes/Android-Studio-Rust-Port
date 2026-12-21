@@ -300,17 +300,13 @@ fn app_id_from(line: &str) -> Option<String> {
     }
 
     let mut rest = rest;
-    loop {
-        if let Some(next) = rest
-            .strip_prefix('=')
-            .or_else(|| rest.strip_prefix(':'))
-            .or_else(|| rest.strip_prefix("is "))
-            .or_else(|| rest.strip_prefix("of "))
-        {
-            rest = next.trim_start();
-        } else {
-            break;
-        }
+    while let Some(next) = rest
+        .strip_prefix('=')
+        .or_else(|| rest.strip_prefix(':'))
+        .or_else(|| rest.strip_prefix("is "))
+        .or_else(|| rest.strip_prefix("of "))
+    {
+        rest = next.trim_start();
     }
 
     let token = rest.split_whitespace().next()?;

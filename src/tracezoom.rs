@@ -229,12 +229,12 @@ pub fn neighbors<'a>(events: &'a [Event], viewport: &Viewport) -> Vec<&'a Event>
 /// This is the workflow behind a double-click on a span. `None` means the
 /// index is out of range. `total` should cover the capture: a span outside it
 /// can be clamped away from the event, exactly like the viewport does.
-pub fn focus<'a>(
-    events: &'a [Event],
+pub fn focus(
+    events: &[Event],
     index: usize,
     context: f32,
     total: u64,
-) -> Option<(Viewport, Vec<&'a Event>)> {
+) -> Option<(Viewport, Vec<&Event>)> {
     let event = events.get(index)?;
     let viewport = clamp(&zoom_to(event.start_us, event.end_us, context), total);
     let visible = neighbors(events, &viewport);

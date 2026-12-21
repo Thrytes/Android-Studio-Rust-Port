@@ -366,8 +366,8 @@ fn parse_field(tokens: &[Token], start: usize, end: usize, fields: &mut Vec<Fiel
     // The initializer starts at the first top-level `=`; declarators are left.
     let mut angle = 0i32;
     let mut left_end = end;
-    for k in i..end {
-        match tokens[k].tok {
+    for (k, token) in tokens.iter().enumerate().take(end).skip(i) {
+        match &token.tok {
             Tok::Punct('<') => angle += 1,
             Tok::Punct('>') => angle -= 1,
             Tok::Punct('=') if angle == 0 => {
@@ -656,7 +656,7 @@ fn looks_like_declaration(line: &str, at: usize) -> bool {
     }
     let word = before
         .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-        .last()
+        .next_back()
         .unwrap_or("");
     // `return getName()` is a call even though a word precedes the name.
     !matches!(

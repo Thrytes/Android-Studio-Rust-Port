@@ -72,8 +72,8 @@ fn parse_update_line(line: &str) -> Option<(String, String, String)> {
         _ => line,
     };
     // Bracket forms have no commit range: `* [new branch] foo -> origin/foo`.
-    if rest.starts_with('[') {
-        let (kind, after) = rest[1..].split_once(']')?;
+    if let Some(bracketed) = rest.strip_prefix('[') {
+        let (kind, after) = bracketed.split_once(']')?;
         if !kind.starts_with("new ") {
             return None;
         }

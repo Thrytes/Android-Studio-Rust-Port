@@ -218,10 +218,9 @@ fn declaration_on(line: &str, path: &Path, number: usize) -> Option<Declaration>
         (name, SymbolKind::Field)
     } else if let Some(name) = method_name(line, &tokens) {
         (name, SymbolKind::Function)
-    } else if let Some(name) = field_like(line, &tokens) {
-        (name, SymbolKind::Field)
     } else {
-        return None;
+        let name = field_like(line, &tokens)?;
+        (name, SymbolKind::Field)
     };
 
     Some(Declaration {
@@ -290,7 +289,7 @@ fn kotlin_function(tokens: &[(usize, String)], chars: &[char]) -> Option<String>
     let name = tokens
         .iter()
         .filter(|(p, _)| *p > fun_position && *p < open)
-        .last()
+        .next_back()
         .map(|(_, w)| w.clone())?;
     // `fun interface Foo` is a type declaration, handled before this.
     if name == "interface" {

@@ -79,7 +79,7 @@ pub fn replace_all(text: &str, matches: &[Match], replacement: &str) -> (String,
     let mut count = 0;
 
     let mut ordered: Vec<&Match> = matches.iter().filter(|item| item.included).collect();
-    ordered.sort_by(|a, b| b.start.cmp(&a.start));
+    ordered.sort_by_key(|a| std::cmp::Reverse(a.start));
 
     // Start of the last replaced span: an earlier match must end at or before
     // it, otherwise the two spans overlap.

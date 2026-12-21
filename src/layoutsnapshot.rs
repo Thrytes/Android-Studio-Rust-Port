@@ -132,7 +132,7 @@ pub fn all(files: &[(String, String)]) -> Vec<Snapshot> {
         .iter()
         .filter_map(|(path, content)| load_one(path, content))
         .collect();
-    snapshots.sort_by(|a, b| b.taken_at.cmp(&a.taken_at));
+    snapshots.sort_by_key(|a| std::cmp::Reverse(a.taken_at));
     snapshots.dedup_by_key(|snapshot| snapshot.taken_at);
     snapshots
 }

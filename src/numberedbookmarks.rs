@@ -83,6 +83,12 @@ impl NumberedBookmarks {
     }
 }
 
+impl Default for NumberedBookmarks {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

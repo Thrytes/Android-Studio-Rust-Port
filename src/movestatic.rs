@@ -128,9 +128,7 @@ fn scan(text: &str) -> Vec<(Member, usize, usize)> {
                 continue;
             }
             b'}' => {
-                if depth > 0 {
-                    depth -= 1;
-                }
+                depth = depth.saturating_sub(1);
                 while classes.last().is_some_and(|scope| scope.body > depth) {
                     classes.pop();
                 }
@@ -181,8 +179,8 @@ fn scan(text: &str) -> Vec<(Member, usize, usize)> {
                         }
                     }
                 }
-                "fun" => {
-                    if companions.last().is_some_and(|body| *body == depth) {
+                "fun"
+                    if companions.last().is_some_and(|body| *body == depth) => {
                         if let Some(class) = classes.last() {
                             if let Some((name, start, stop)) = kotlin_fun(text, &mask, i) {
                                 found.push((
@@ -197,7 +195,6 @@ fn scan(text: &str) -> Vec<(Member, usize, usize)> {
                             }
                         }
                     }
-                }
                 _ => {}
             }
             i = end;
@@ -284,14 +281,13 @@ fn member_end(mask: &[u8], start: usize, kotlin: bool) -> usize {
             }
             b';' if depth == 0 => return i + 1,
             b'=' if depth == 0 => saw_equals = true,
-            b'\n' if kotlin && saw_equals && closed_params && depth == 0 && parens == 0 => {
+            b'\n' if kotlin && saw_equals && closed_params && depth == 0 && parens == 0
                 // Kotlin expression body (`fun f() = value`): stop at the
                 // newline unless the next line is a more indented continuation.
-                if next_line_indent(mask, i).is_none_or(|indent| indent <= line_indent(mask, start))
-                {
+                && next_line_indent(mask, i).is_none_or(|indent| indent <= line_indent(mask, start))
+                => {
                     return i;
                 }
-            }
             _ => {}
         }
         i += 1;
@@ -350,14 +346,13 @@ fn append_to_class(target: &str, block: &str) -> Option<String> {
     for (index, &byte) in mask.iter().enumerate() {
         match byte {
             b'{' => depth += 1,
-            b'}' => {
-                if depth > 0 {
+            b'}'
+                if depth > 0 => {
                     depth -= 1;
                     if depth == 0 {
                         close = Some(index);
                     }
                 }
-            }
             _ => {}
         }
     }

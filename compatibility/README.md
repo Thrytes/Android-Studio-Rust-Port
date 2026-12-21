@@ -124,10 +124,11 @@ separate generated file; the project x operation matrix is inside it):
   Gradle command/exit code/stdout tail, adb path and device list).
 - `summary` - counts per outcome for operations and checks.
 
-## Current state
+## Checked-in results (tier-0 snapshot)
 
 From the checked-in `compatibility/results.json` (tier 0, generated
-`2026-12-17T15:47:02Z`):
+`2026-12-17T15:47:02Z`; the suites have grown since - the GUI suite is now 67
+tests - so rerun the lab rather than reading these counts as current):
 
 - The fixture tier ran over `demo-app`, `modules-app` and `variants-app`.
 - Checks: `workflow_e2e` passed (12 tests) and `gui` passed (44 tests).

@@ -94,7 +94,7 @@ pub fn chars_per_line(width_px: f32, font_px: f32, scale: f32) -> usize {
     let per_char = char_width(font_px * scale);
     // A non-positive size would divide by zero or flip the sign; one character
     // is the honest answer when nothing measurable fits.
-    if !(per_char > 0.0) || !(width_px > 0.0) || !per_char.is_finite() || !width_px.is_finite() {
+    if per_char <= 0.0 || width_px <= 0.0 || !per_char.is_finite() || !width_px.is_finite() {
         return 1;
     }
     ((width_px / per_char).floor() as usize).max(1)
@@ -208,9 +208,7 @@ pub fn sample_text(source: &str) -> Option<String> {
     let mut rest = source;
     while let Some(start) = rest.find('"') {
         rest = &rest[start + 1..];
-        let Some(end) = rest.find('"') else {
-            return None;
-        };
+        let end = rest.find('"')?;
         let text = rest[..end].trim();
         if !text.is_empty() {
             return Some(text.chars().take(40).collect());

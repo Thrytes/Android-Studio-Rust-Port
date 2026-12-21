@@ -86,7 +86,7 @@ fn most_common_width(widths: &[usize]) -> usize {
 /// Split on any line ending so indentation is measured per line for LF, CRLF
 /// and old-Mac CR files alike.
 fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c| c == '\n' || c == '\r')
+    text.split(['\n', '\r'])
         .filter(|line| !line.is_empty())
 }
 

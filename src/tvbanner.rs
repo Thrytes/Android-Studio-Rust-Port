@@ -80,9 +80,9 @@ fn find_application(manifest: &str) -> Option<&str> {
         rest = &rest[offset..];
         if rest.starts_with("<!--") {
             // A commented-out application tag must not drive the preview.
-            match rest.find("-->") {
-                Some(end) => rest = &rest[end + 3..],
-                None => return None,
+            {
+                let end = rest.find("-->")?;
+                rest = &rest[end + 3..]
             }
             continue;
         }

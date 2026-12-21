@@ -51,7 +51,7 @@ fn is_boundary(chars: &[char], i: usize) -> bool {
     // HTTP | Server while plain capitals (ABC) stay one word.
     cur.is_uppercase()
         && prev.is_uppercase()
-        && chars.get(i + 1).map_or(false, |next| next.is_lowercase())
+        && chars.get(i + 1).is_some_and(|next| next.is_lowercase())
 }
 
 /// Join words as camelCase; the first word is fully lowercased.

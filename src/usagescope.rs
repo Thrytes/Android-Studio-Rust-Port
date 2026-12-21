@@ -409,18 +409,12 @@ fn word_before_paren<'a>(tokens: &[Token<'a>], open: usize) -> Option<&'a str> {
 /// frame (a body-less declaration) is done only after the depth passes below
 /// its base, so a following `{` on the next line can still open it.
 fn close_frames(frames: &mut Vec<Frame>, depth: i32) {
-    loop {
-        let done = match frames.last() {
-            Some(frame) => {
-                (frame.opened && depth <= frame.base) || (!frame.opened && depth < frame.base)
-            }
-            None => break,
-        };
-        if done {
-            frames.pop();
-        } else {
+    while let Some(frame) = frames.last() {
+        let done = (frame.opened && depth <= frame.base) || (!frame.opened && depth < frame.base);
+        if !done {
             break;
         }
+        frames.pop();
     }
 }
 

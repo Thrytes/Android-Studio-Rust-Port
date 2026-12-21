@@ -195,8 +195,9 @@ pub fn verify(
             ("bottom", actual.bottom, want.bottom),
         ];
         for (side, got, expected_pos) in sides {
-            // Written as a negated `<=` so NaN is reported instead of passing.
-            if !((got - expected_pos).abs() <= tolerance) {
+            // Written with an explicit NaN check so NaN is reported instead of passing.
+            let difference = (got - expected_pos).abs();
+            if difference > tolerance || difference.is_nan() {
                 messages.push(format!(
                     "{}: {} {} != {} ({})",
                     id,

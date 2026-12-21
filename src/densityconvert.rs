@@ -36,7 +36,7 @@ pub fn parse_density(name: &str) -> Option<f32> {
 /// A missing or non-positive scale cannot describe a pixel size, so it
 /// returns 0 instead of producing a nonsensical value.
 pub fn dp_to_px(dp: f32, scale: f32) -> u32 {
-    if !(scale > 0.0) || !scale.is_finite() {
+    if scale <= 0.0 || !scale.is_finite() {
         return 0;
     }
     (dp * scale).round() as u32
@@ -46,7 +46,7 @@ pub fn dp_to_px(dp: f32, scale: f32) -> u32 {
 ///
 /// Non-positive scales return 0.0 for the same reason as [`dp_to_px`].
 pub fn px_to_dp(px: u32, scale: f32) -> f32 {
-    if !(scale > 0.0) || !scale.is_finite() {
+    if scale <= 0.0 || !scale.is_finite() {
         return 0.0;
     }
     round1(px as f32 / scale)

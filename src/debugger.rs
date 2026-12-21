@@ -958,6 +958,12 @@ impl DebugSession {
     }
 }
 
+impl Default for DebugSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// One executable source line from a prepared class's method line table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutableLine {

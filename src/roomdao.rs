@@ -339,7 +339,7 @@ fn skip_quoted(text: &str, mut pos: usize, quote: char) -> usize {
     while let Some(c) = text[pos..].chars().next() {
         pos += c.len_utf8();
         if c == quote {
-            if text[pos..].chars().next() == Some(quote) {
+            if text[pos..].starts_with(quote) {
                 pos += quote.len_utf8();
             } else {
                 return pos;

@@ -84,7 +84,7 @@ pub fn parse(text: &str, configuration: &str) -> Option<DepNode> {
     // `open[d]` is the node at depth `d` still waiting for children.
     let mut open: Vec<DepNode> = Vec::new();
     for (prefix, label) in entries {
-        let depth = if unit == 0 { 0 } else { prefix.len() / unit };
+        let depth = prefix.len().checked_div(unit).unwrap_or(0);
         // A malformed jump can only mean "child of the last open node".
         let depth = depth.min(open.len());
         while open.len() > depth {
@@ -233,7 +233,7 @@ fn indent_fits(prefix: &str, unit: usize) -> bool {
         return false;
     }
     let bytes = prefix.as_bytes();
-    if bytes.len() % unit != 0 {
+    if !bytes.len().is_multiple_of(unit) {
         return false;
     }
     bytes.iter().enumerate().all(|(index, byte)| {

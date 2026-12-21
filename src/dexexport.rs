@@ -118,7 +118,7 @@ pub fn constant_value(operands: &str) -> Option<i64> {
     operands
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter_map(parse_number)
-        .last()
+        .next_back()
 }
 
 /// Parse one token as decimal or `0x` hexadecimal, with an optional `#`.

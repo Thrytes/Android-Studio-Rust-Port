@@ -47,6 +47,8 @@ impl<'a> Reader<'a> {
     ///
     /// An `Err` means the stream is malformed; the reader is then exhausted
     /// because the next field boundary can no longer be trusted.
+    // Inherent parser step: `Err` exhausts the reader, unlike `Iterator`.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<Result<Field<'a>, String>> {
         // Copy the slice reference out so returned fields can live for 'a
         // while `self` keeps advancing.

@@ -156,7 +156,7 @@ pub fn hints(call: &str, signature: &[(String, String)]) -> Vec<Hint> {
 pub fn apply(call: &str, hints: &[Hint]) -> String {
     let mut out = call.to_string();
     let mut ordered: Vec<&Hint> = hints.iter().collect();
-    ordered.sort_by(|a, b| b.position.cmp(&a.position));
+    ordered.sort_by_key(|a| std::cmp::Reverse(a.position));
     for hint in ordered {
         let at = byte_offset(&out, hint.position);
         out.insert_str(at, &format!("{} ", hint.label));

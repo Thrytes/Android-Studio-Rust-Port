@@ -138,7 +138,7 @@ pub fn select_by_typing(entries: &[TreeEntry], typed: &str) -> Option<usize> {
     let mut best: Option<(usize, i32)> = None;
     for (index, entry) in entries.iter().enumerate() {
         let candidate = score(typed, &entry.path);
-        if candidate > 0 && best.map_or(true, |(_, score)| candidate > score) {
+        if candidate > 0 && best.is_none_or(|(_, score)| candidate > score) {
             best = Some((index, candidate));
         }
     }

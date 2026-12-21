@@ -57,7 +57,7 @@ pub fn validate_dir(dir: &str) -> Result<(), String> {
         .split('/')
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect();
-    if segments.iter().any(|segment| *segment == "..") {
+    if segments.contains(&"..") {
         return Err(format!("resource directory '{dir}' must not contain '..'"));
     }
     let res = segments
@@ -197,7 +197,7 @@ pub fn kind_of(dir: &str) -> Option<String> {
         .split('/')
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect();
-    if segments.iter().any(|segment| *segment == "..") {
+    if segments.contains(&"..") {
         return None;
     }
     let res = segments.iter().position(|segment| *segment == "res")?;

@@ -48,7 +48,7 @@ pub fn should_suspend(filter: &HitFilter, hits: u32) -> bool {
     }
     match filter.mode.as_str() {
         "equal" => hits == filter.count,
-        "multiple" => hits > 0 && hits % filter.count == 0,
+        "multiple" => hits > 0 && hits.is_multiple_of(filter.count),
         "at-least" => hits >= filter.count,
         "greater" => hits > filter.count,
         // An unknown mode cannot be trusted to suspend the debugger.

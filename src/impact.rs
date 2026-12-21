@@ -259,8 +259,6 @@ pub fn analyze(files: &[(String, &str)], symbol: &str, origin: Option<&str>) -> 
         }
     } else if !references.is_empty() {
         Confidence::Medium
-    } else if has_test {
-        Confidence::Low
     } else {
         Confidence::Low
     };

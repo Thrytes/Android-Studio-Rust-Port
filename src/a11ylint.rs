@@ -324,7 +324,7 @@ fn parse_start_tag(xml: &str, start: usize) -> Option<(Tag, usize)> {
 
 /// The local class name of a tag, without package or namespace prefixes.
 fn simple_name(tag: &str) -> &str {
-    tag.rsplit(|ch| ch == '.' || ch == ':').next().unwrap_or(tag)
+    tag.rsplit(['.', ':']).next().unwrap_or(tag)
 }
 
 /// Whether a label attribute is present and actually names something.

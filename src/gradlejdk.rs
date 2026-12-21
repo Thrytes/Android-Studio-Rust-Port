@@ -258,7 +258,7 @@ pub fn wrapper_version(wrapper_properties: &str) -> Option<String> {
     // `8.7-bin`, `8.7-all` or `8.7-rc-1-bin`: the version is everything before
     // the trailing packaging label.
     let version = match stem.rsplit_once('-') {
-        Some((version, kind)) if matches!(kind, "bin" | "all" | "src") => version,
+        Some((version, "bin" | "all" | "src")) => version,
         _ => stem,
     };
     if version.is_empty() {

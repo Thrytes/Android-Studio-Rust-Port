@@ -302,8 +302,8 @@ impl LspClient {
                             }
                         }
                         // A notification.
-                        (None, Some(method)) => {
-                            if method == "textDocument/publishDiagnostics" {
+                        (None, Some(method))
+                            if method == "textDocument/publishDiagnostics" => {
                                 if let Some(params) = message.get("params") {
                                     if let Some((path, list)) = parse_publish(params) {
                                         if let Ok(mut map) = diagnostics.lock() {
@@ -312,7 +312,6 @@ impl LspClient {
                                     }
                                 }
                             }
-                        }
                         _ => {}
                     }
                 }
@@ -921,7 +920,7 @@ pub fn apply_text_edits(text: &str, edits: &[TextEdit]) -> Option<String> {
     {
         return None;
     }
-    ranges.sort_by(|a, b| b.0.cmp(&a.0));
+    ranges.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut chars: Vec<char> = text.chars().collect();
     for (start, end, new_text) in ranges {
         chars.splice(start..end, new_text.chars());

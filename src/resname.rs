@@ -43,7 +43,7 @@ const KINDS: &[&str] = &[
 /// than guessing a kind from an unrelated folder name.
 pub fn parse_path(relative: &str) -> Option<ResourceName> {
     let segments: Vec<&str> = relative
-        .split(|c| c == '/' || c == '\\')
+        .split(['/', '\\'])
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect();
     let res = segments.iter().position(|segment| *segment == "res")?;

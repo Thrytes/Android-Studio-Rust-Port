@@ -126,10 +126,8 @@ pub fn to_xml(anim: &ActionAnim) -> String {
 /// used for enter and pop-enter); callers usually want each resource once.
 pub fn transition_set(anim: &ActionAnim) -> Vec<String> {
     let mut out = Vec::new();
-    for value in [&anim.enter, &anim.exit, &anim.pop_enter, &anim.pop_exit] {
-        if let Some(value) = value {
-            out.push(value.clone());
-        }
+    for value in [&anim.enter, &anim.exit, &anim.pop_enter, &anim.pop_exit].into_iter().flatten() {
+        out.push(value.clone());
     }
     out.sort();
     out.dedup();
@@ -143,15 +141,13 @@ pub fn transition_set(anim: &ActionAnim) -> Vec<String> {
 /// rejected here with the offending action named.
 pub fn validate(anim: &ActionAnim) -> Result<(), String> {
     let mut any = false;
-    for value in [&anim.enter, &anim.exit, &anim.pop_enter, &anim.pop_exit] {
-        if let Some(value) = value {
-            any = true;
-            if !value.starts_with("@anim/") && !value.starts_with("@transition/") {
-                return Err(format!(
-                    "action '{}': '{}' is not an @anim/ or @transition/ resource",
-                    anim.action, value
-                ));
-            }
+    for value in [&anim.enter, &anim.exit, &anim.pop_enter, &anim.pop_exit].into_iter().flatten() {
+        any = true;
+        if !value.starts_with("@anim/") && !value.starts_with("@transition/") {
+            return Err(format!(
+                "action '{}': '{}' is not an @anim/ or @transition/ resource",
+                anim.action, value
+            ));
         }
     }
     if any {

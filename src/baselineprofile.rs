@@ -82,7 +82,7 @@ pub fn to_human(rule: &Rule) -> String {
 
 /// Rules that affect app startup: the main activity, its lifecycle entry
 /// points and class initializers.
-pub fn startup_rules<'a>(rules: &'a [Rule]) -> Vec<&'a Rule> {
+pub fn startup_rules(rules: &[Rule]) -> Vec<&Rule> {
     const NEEDLES: [&str; 4] = ["onCreate", "attachBaseContext", "<init>", "MainActivity"];
     rules
         .iter()

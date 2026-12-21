@@ -44,9 +44,9 @@ referenced outside its own module today.
 
 ## Measured
 
-Source: [`BENCHMARKS.md`](BENCHMARKS.md), table "Latest results" (2026-12-20,
+Source: [`BENCHMARKS.md`](../BENCHMARKS.md), table "Latest results" (2026-12-20,
 median of 5 runs). These are library micro-benchmarks, not end-to-end IDE
-latency. They were re-measured at HEAD `7686f33` on a shared machine with other
+latency. They were re-measured at commit `7686f33` on a shared machine with other
 workers running, so treat deltas against earlier runs with care.
 
 - Full re-tokenisation of a 2000-line / ~110 KB file (`highlight_full`):

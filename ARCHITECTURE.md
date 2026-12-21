@@ -101,7 +101,7 @@ dependency.
 (atomic row claims, never deleted), `proposals/` (per-row notes and patches
 plus `STATUS.md` with per-patch verdicts), `evidence/`, `blockers.md` and the
 gate reports. Committed summaries live in `docs/`: `WIRING-QUEUE.md`,
-`re/parity-ledger.md`, `EVIDENCE-INDEX.md` and `LEDGER-SUMMARY.md`.
+`docs/re/parity-ledger.md`, `EVIDENCE-INDEX.md` and `LEDGER-SUMMARY.md`.
 
 A ledger state is a claim, not a verdict: a row is `wired` only when a
 production caller reaches the module and a regression test proves the

@@ -1146,7 +1146,7 @@ fn tokenize(text: &str) -> Vec<Token<'_>> {
                 let mut dots = 1;
                 while dots < 3 {
                     match chars.peek() {
-                        Some(&(j, n)) if n == '.' => {
+                        Some(&(j, '.')) => {
                             end = j + 1;
                             chars.next();
                             dots += 1;

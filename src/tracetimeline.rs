@@ -78,7 +78,7 @@ impl Timeline {
             Some((lo, hi)) => {
                 let span = hi - lo;
                 // ceil(span * 5%) in u128 so a huge span cannot overflow.
-                let pad = ((span as u128 * 5 + 99) / 100) as u64;
+                let pad = (span as u128 * 5).div_ceil(100) as u64;
                 self.view_start_us = lo.saturating_sub(pad);
                 self.view_len_us = span.saturating_add(pad.saturating_mul(2)).max(1);
             }

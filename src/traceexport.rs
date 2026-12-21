@@ -156,11 +156,10 @@ pub fn validate_json(text: &str) -> bool {
             '"' => in_string = true,
             '[' => stack.push(']'),
             '{' => stack.push('}'),
-            ']' | '}' => {
-                if stack.pop() != Some(ch) {
+            ']' | '}'
+                if stack.pop() != Some(ch) => {
                     return false;
                 }
-            }
             _ => {}
         }
     }

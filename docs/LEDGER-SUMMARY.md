@@ -5,7 +5,7 @@ Generated view of the authoritative catalog ledger,
 local-only working state; this summary is regenerated from it and is never
 hand-edited. Do not "fix" numbers here - fix the ledger and regenerate.
 
-The snapshot below was generated on 2026-12-20 from the project root; the
+The snapshot below was generated on 2026-12-21 from the project root; the
 generator exited 0.
 
 ## Generator
@@ -32,16 +32,18 @@ $rows | Group-Object group | Sort-Object { [int]$_.Name } | ForEach-Object {
     "  group {0,-3} {1,3}" -f $_.Name, $_.Count
 }
 
-""
-"first 10 partial rows:"
-$rows | Where-Object { $_.state -eq 'partial' } | Select-Object -First 10 | ForEach-Object {
-    $hint = ($_.text -replace '[^\x20-\x7E]', ' ')
-    if ($hint.Length -gt 90) { $hint = $hint.Substring(0, 90) }
-    "  RS-{0:D3}  {1}" -f [int]$_.id, $hint.Trim()
+foreach ($state in 'passed', 'wired', 'partial') {
+    ""
+    "first 10 $state rows:"
+    $rows | Where-Object { $_.state -eq $state } | Select-Object -First 10 | ForEach-Object {
+        $hint = ($_.text -replace '[^\x20-\x7E]', ' ')
+        if ($hint.Length -gt 90) { $hint = $hint.Substring(0, 90) }
+        "  RS-{0:D3}  {1}" -f [int]$_.id, $hint.Trim()
+    }
 }
 ```
 
-## Snapshot 2026-12-20
+## Snapshot 2026-12-21
 
 ```text
 total rows: 800
@@ -93,6 +95,29 @@ counts per group:
   group 38   20
   group 39   20
   group 40   20
+
+first 10 passed rows:
+  RS-013  RS-013 Partial Source review
+  RS-031  RS-031 Reproduced failure Observed in a scratch fixture
+  RS-039  RS-039 Fixture passed Observed in a scratch fixture
+  RS-050  RS-050 Reproduced failure Observed in a scratch fixture
+  RS-083  RS-083 Reproduced failure Observed in a scratch fixture
+  RS-151  RS-151 Reproduced failure Observed in a scratch fixture
+  RS-223  RS-223 Reproduced failure Observed in a scratch fixture
+  RS-432  RS-432 Reproduced failure Observed in a scratch fixture
+  RS-452  RS-452 Fixture passed Observed in a scratch fixture
+
+first 10 wired rows:
+  RS-001  RS-001 Wired, unverified Source review
+  RS-002  RS-002 Wired, unverified Source review
+  RS-003  RS-003 Partial Source review
+  RS-004  RS-004 Partial Source review
+  RS-005  RS-005 Wired, unverified Source review
+  RS-006  RS-006 Partial Source review
+  RS-008  RS-008 Wired, unverified Source review
+  RS-009  RS-009 Wired, unverified Source review
+  RS-012  RS-012 Wired, unverified Source review
+  RS-015  RS-015 Wired, unverified Source review
 
 first 10 partial rows:
   RS-007  RS-007 No workflow found Source review

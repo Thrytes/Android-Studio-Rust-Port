@@ -534,7 +534,7 @@ fn parameters_from_signature(provided: &str) -> Vec<String> {
 
     split_top_level(&provided[open + 1..open + 1 + close], ',')
         .into_iter()
-        .filter_map(|part| normalize_type(part))
+        .filter_map(normalize_type)
         .collect()
 }
 

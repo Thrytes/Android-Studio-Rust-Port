@@ -421,7 +421,7 @@ fn callable_name(rest: &str) -> String {
     let tail = head
         .split(|ch: char| ch == '.' || ch.is_whitespace() || ch == '>')
         .filter(|part| !part.is_empty())
-        .last()
+        .next_back()
         .unwrap_or(head);
     tail.trim_start_matches('<').to_string()
 }

@@ -117,11 +117,7 @@ pub fn summary(sessions: &[Session]) -> String {
     let total = merged.len();
     let covered = merged.values().filter(|hit| **hit).count();
     // Whole percent, rounded to nearest; integer math avoids float display drift.
-    let percent = if total == 0 {
-        0
-    } else {
-        (covered * 100 + total / 2) / total
-    };
+    let percent = (covered * 100 + total / 2).checked_div(total).unwrap_or(0);
     format!(
         "{} session(s), {} line(s), {}% covered",
         sessions.len(),

@@ -113,11 +113,7 @@ pub fn average(events: &[FreqEvent], cpu: u32, from: u64, to: u64) -> u64 {
         covered += span;
     }
 
-    if covered == 0 {
-        0
-    } else {
-        (weighted / covered) as u64
-    }
+    (weighted.checked_div(covered).unwrap_or(0)) as u64
 }
 
 /// Human-readable frequency: `1.80 GHz` at or above 1 GHz, else `900 MHz`.

@@ -394,6 +394,8 @@ impl Session {
     }
 
     /// Move to the next slot; `false` ends the session on the last one.
+    // Inherent method: the session cursor is not an iterator.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> bool {
         if !self.active {
             return false;
@@ -523,11 +525,10 @@ pub fn valid_code(expanded: &str) -> bool {
                     return false;
                 }
             }
-            ')' => {
-                if stack.pop() != Some('(') {
+            ')'
+                if stack.pop() != Some('(') => {
                     return false;
                 }
-            }
             _ => {}
         }
     }

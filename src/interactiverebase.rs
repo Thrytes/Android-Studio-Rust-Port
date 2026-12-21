@@ -117,7 +117,7 @@ pub fn todo(steps: &[Step]) -> String {
 
         // A todo line is one line: a message with a line break would turn
         // the remainder into a command of its own.
-        let message = step.message.replace('\n', " ").replace('\r', " ");
+        let message = step.message.replace(['\n', '\r'], " ");
         let message = message.trim();
         if !message.is_empty() {
             out.push(' ');

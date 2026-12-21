@@ -625,11 +625,11 @@ fn decode_text(bytes: &[u8], encoding: u8) -> Result<String, String> {
     match encoding {
         0 | 1 => Ok(String::from_utf8_lossy(bytes).into_owned()),
         2 | 3 => {
-            if bytes.len() % 2 != 0 {
+            if !bytes.len().is_multiple_of(2) {
                 return Err("odd-length UTF-16 text value".to_string());
             }
             let units: Vec<u16> = bytes
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .map(|pair| {
                     if encoding == 2 {
                         u16::from_le_bytes([pair[0], pair[1]])

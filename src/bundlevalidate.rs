@@ -246,15 +246,11 @@ fn clean_token(raw: &str) -> &str {
 
 /// Remove numeric `:line` / `:column` suffixes without touching drive letters.
 fn strip_line_suffix(mut token: &str) -> &str {
-    loop {
-        let Some((head, tail)) = token.rsplit_once(':') else {
-            break;
-        };
-        if !tail.is_empty() && tail.chars().all(|ch| ch.is_ascii_digit()) {
-            token = head;
-        } else {
+    while let Some((head, tail)) = token.rsplit_once(':') {
+        if tail.is_empty() || !tail.chars().all(|ch| ch.is_ascii_digit()) {
             break;
         }
+        token = head;
     }
     token
 }

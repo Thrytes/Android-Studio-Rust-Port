@@ -75,8 +75,8 @@ pub fn map_pointer(
         f64::from(area_w),
         f64::from(area_h),
     );
-    // Written as negated comparisons so a NaN result is rejected too.
-    if !(draw_w > 0.0) || !(draw_h > 0.0) {
+    // Written with explicit NaN checks so a NaN result is rejected too.
+    if draw_w <= 0.0 || draw_h <= 0.0 || draw_w.is_nan() || draw_h.is_nan() {
         return None;
     }
 

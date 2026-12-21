@@ -380,30 +380,30 @@ fn parse_elements(xml: &str) -> Vec<Element> {
             continue;
         }
         let rest = &xml[index..];
-        if rest.starts_with("<!--") {
-            match rest[4..].find("-->") {
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            match comment.find("-->") {
                 Some(end) => index += 4 + end + 3,
                 None => break,
             }
-        } else if rest.starts_with("<![CDATA[") {
-            match rest[9..].find("]]>") {
+        } else if let Some(cdata) = rest.strip_prefix("<![CDATA[") {
+            match cdata.find("]]>") {
                 Some(end) => index += 9 + end + 3,
                 None => break,
             }
-        } else if rest.starts_with("<?") {
-            match rest[2..].find("?>") {
+        } else if let Some(pi) = rest.strip_prefix("<?") {
+            match pi.find("?>") {
                 Some(end) => index += 2 + end + 2,
                 None => break,
             }
-        } else if rest.starts_with("<!") {
-            match rest[2..].find('>') {
+        } else if let Some(decl) = rest.strip_prefix("<!") {
+            match decl.find('>') {
                 Some(end) => index += 2 + end + 1,
                 None => break,
             }
-        } else if rest.starts_with("</") {
-            match rest[2..].find('>') {
+        } else if let Some(closing) = rest.strip_prefix("</") {
+            match closing.find('>') {
                 Some(end) => {
-                    let name = rest[2..2 + end].trim();
+                    let name = closing[..end].trim();
                     close_element(&mut stack, &mut roots, name);
                     index += 2 + end + 1;
                 }
@@ -450,7 +450,7 @@ fn close_element(stack: &mut Vec<Element>, roots: &mut Vec<Element>, name: &str)
 }
 
 /// Push a finished element onto its parent, or the forest when there is none.
-fn attach(stack: &mut Vec<Element>, roots: &mut Vec<Element>, element: Element) {
+fn attach(stack: &mut [Element], roots: &mut Vec<Element>, element: Element) {
     match stack.last_mut() {
         Some(parent) => parent.children.push(element),
         None => roots.push(element),

@@ -858,7 +858,7 @@ fn first_identifier(text: &str) -> String {
 fn last_identifier(text: &str) -> String {
     text.split(|ch: char| !is_ident_part(ch))
         .filter(|part| !part.is_empty())
-        .last()
+        .next_back()
         .unwrap_or("")
         .to_string()
 }

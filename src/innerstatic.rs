@@ -607,11 +607,10 @@ fn member_names(text: &str, mask: &[bool], from: usize, to: usize) -> Vec<String
         if let Some(next_pos) = next {
             let next_byte = bytes[next_pos];
             let prev_is_dot = prev.map(|p| bytes[p] == b'.').unwrap_or(false);
-            if !prev_is_dot && !is_java_keyword(word) {
-                if next_byte == b'(' || next_byte == b';' || next_byte == b'=' {
+            if !prev_is_dot && !is_java_keyword(word)
+                && (next_byte == b'(' || next_byte == b';' || next_byte == b'=') {
                     names.push(word.to_string());
                 }
-            }
         }
         i = end;
     }

@@ -161,8 +161,8 @@ fn expand_braces(pattern: &str) -> Vec<String> {
     let mut depth = 0usize;
     let mut close = None;
     let mut in_class = false;
-    for i in start..chars.len() {
-        match chars[i] {
+    for (i, ch) in chars.iter().enumerate().skip(start) {
+        match *ch {
             '[' if !in_class => in_class = true,
             ']' if in_class => in_class = false,
             '{' if !in_class => depth += 1,

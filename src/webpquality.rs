@@ -43,7 +43,7 @@ pub struct QualityOption {
 pub fn parse(text: &str) -> Vec<QualityOption> {
     let mut parsed: Vec<QualityOption> = text.lines().filter_map(parse_line).collect();
     // Highest quality first: the preview list starts at the best setting.
-    parsed.sort_by(|a, b| b.quality.cmp(&a.quality));
+    parsed.sort_by_key(|a| std::cmp::Reverse(a.quality));
     parsed
 }
 

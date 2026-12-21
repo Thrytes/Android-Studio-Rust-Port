@@ -22,7 +22,7 @@ fn forward_slashes(path: &str) -> String {
 /// The preprocessor stops at the first match, so a repeated root later in the
 /// command line can never win; dropping it keeps the search order honest.
 fn push_unique(out: &mut Vec<String>, candidate: String) {
-    if !candidate.is_empty() && !out.iter().any(|existing| *existing == candidate) {
+    if !candidate.is_empty() && !out.contains(&candidate) {
         out.push(candidate);
     }
 }

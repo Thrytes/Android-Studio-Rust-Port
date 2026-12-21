@@ -356,7 +356,7 @@ fn matches_variant(set: &SourceSet, variant: &str, words: &[String]) -> bool {
         }
         SourceSet::Flavor(name) => {
             let name = name.to_ascii_lowercase();
-            variant == name || words.iter().any(|word| *word == name)
+            variant == name || words.contains(&name)
         }
         SourceSet::Other(name) => variant == name.to_ascii_lowercase(),
         SourceSet::Test | SourceSet::AndroidTest => false,

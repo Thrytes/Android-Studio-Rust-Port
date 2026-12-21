@@ -43,7 +43,7 @@ pub fn parse(text: &str) -> Vec<Entry> {
         let mut current = first;
         loop {
             let trailing = trailing_backslashes(current);
-            if trailing % 2 == 0 {
+            if trailing.is_multiple_of(2) {
                 logical.push_str(current);
                 break;
             }

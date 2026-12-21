@@ -318,8 +318,8 @@ fn code(text: &str, extension: &str) -> Vec<Item> {
             }
 
             // Fields: a declaration ending in `;` inside a type body.
-            if !declared && depth > 0 {
-                if trimmed.ends_with(';') && !trimmed.contains('(') {
+            if !declared && depth > 0
+                && trimmed.ends_with(';') && !trimmed.contains('(') {
                     let first = trimmed.split_whitespace().next().unwrap_or("");
                     if !CONTROL.contains(&first) && !first.starts_with('}') && trimmed.len() > 2 {
                         let label: String = trimmed.trim_end_matches(';').trim().to_string();
@@ -336,7 +336,6 @@ fn code(text: &str, extension: &str) -> Vec<Item> {
                         });
                     }
                 }
-            }
         }
 
         depth = (depth + brace_delta(raw, &mut in_comment)).max(0);

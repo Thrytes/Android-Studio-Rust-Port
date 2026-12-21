@@ -90,10 +90,9 @@ fn parse_line(raw: &str) -> Option<Diagnostic> {
     // mistaken for a severity tag.
     let (severity, rest) = if let Some(rest) = line.strip_prefix("e: ") {
         ("error", rest)
-    } else if let Some(rest) = line.strip_prefix("w: ") {
-        ("warning", rest)
     } else {
-        return None;
+        let rest = line.strip_prefix("w: ")?;
+        ("warning", rest)
     };
 
     // The KSP tag identifies the producer, not the problem; keep it out of the

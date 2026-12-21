@@ -66,10 +66,11 @@ of the whole window layer.
 - Presets (Battery Saver/Balanced/Smooth/High Quality), custom FPS/bitrate,
   audio/keep-awake/screen-off toggles: **implemented** in the argument builder.
 - Session states, duplicate prevention, process cleanup: **implemented**.
-- Embedded video in the egui window: **pending** - `openh264` is now a
-  dependency and builds, but the scrcpy socket protocol client, decode
-  pipeline and texture upload are not implemented yet; the external window is
-  the working fallback.
+- Embedded video in the egui window: **implemented and unit/simulated-verified**
+  - `scrcpy_protocol`, `video_decode` (openh264), `frame_queue` and
+  `device_stream` are wired into Studio (`mirror_stream`, `mirror_frame`) and
+  rendered in the GUI; the live in-app stream has not yet been exercised
+  against a phone.
 
 ### Running Devices
 
@@ -80,7 +81,7 @@ of the whole window layer.
   `adb exec-out screencap -p` and validated PNG writing.
 - Screen recording: **partially implemented** - argument builder is ready;
   no start/stop UI yet.
-- Live display, zoom, fullscreen: **pending** (depends on embedded mirroring).
+- Live display: **implemented** in the GUI; zoom and fullscreen: **pending**.
 - Pointer injection: **pending** - coordinate mapping is implemented and
   tested, but there is no embedded display to click on yet.
 

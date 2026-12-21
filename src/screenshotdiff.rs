@@ -101,7 +101,7 @@ fn dimmed_gray(pixel: &[u8]) -> u8 {
 
 /// Ceiling division that cannot overflow (`cell` is at least 1).
 fn ceil_div(value: usize, cell: usize) -> usize {
-    value / cell + usize::from(value % cell != 0)
+    value / cell + usize::from(!value.is_multiple_of(cell))
 }
 
 /// Compare two images pixel by pixel.
@@ -173,8 +173,8 @@ pub fn diff_image(
     let mut output = Vec::with_capacity(expected.rgba.len());
     for (expected_px, actual_px) in expected
         .rgba
-        .chunks_exact(4)
-        .zip(actual.rgba.chunks_exact(4))
+        .as_chunks::<4>().0.iter()
+        .zip(actual.rgba.as_chunks::<4>().0)
     {
         let gray = dimmed_gray(expected_px);
         let pixel = if pixel_delta(expected_px, actual_px) > tolerance {

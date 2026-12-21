@@ -307,11 +307,11 @@ fn find_word(text: &str, word: &str, from: usize) -> Option<usize> {
         let before_ok = text[..start]
             .chars()
             .next_back()
-            .map_or(true, |ch| !is_identifier_char(ch));
+            .is_none_or(|ch| !is_identifier_char(ch));
         let after_ok = text[end..]
             .chars()
             .next()
-            .map_or(true, |ch| !is_identifier_char(ch));
+            .is_none_or(|ch| !is_identifier_char(ch));
         if before_ok && after_ok {
             return Some(start);
         }
@@ -415,7 +415,7 @@ fn matches_at(chars: &[char], index: usize, needle: &[char]) -> bool {
 fn is_whole_word(chars: &[char], start: usize, end: usize) -> bool {
     let before = start.checked_sub(1).map(|index| chars[index]);
     let after = chars.get(end).copied();
-    !before.map_or(false, is_identifier_char) && !after.map_or(false, is_identifier_char)
+    !before.is_some_and(is_identifier_char) && !after.is_some_and(is_identifier_char)
 }
 
 #[cfg(test)]

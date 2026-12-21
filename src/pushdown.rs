@@ -460,7 +460,7 @@ fn is_child_receiver(receiver: &str, child_names: &[String]) -> bool {
     child_names.iter().any(|child| {
         receiver
             .strip_prefix(child.as_str())
-            .map_or(false, |rest| {
+            .is_some_and(|rest| {
                 // Reject `ChildAB` for child `ChildA`, accept `ChildA.foo()`.
                 rest.is_empty() || !is_ident_continue(rest.as_bytes()[0])
             })

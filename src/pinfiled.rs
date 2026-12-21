@@ -55,7 +55,7 @@ pub fn pin(vars: &[Variable], name: &str) -> Vec<Variable> {
 }
 
 /// Pinned variables first, then the rest; each group sorted by name.
-pub fn order<'a>(vars: &'a [Variable]) -> Vec<&'a Variable> {
+pub fn order(vars: &[Variable]) -> Vec<&Variable> {
     let mut out: Vec<&Variable> = vars.iter().collect();
     // `b.pinned.cmp(&a.pinned)` puts true before false, i.e. pinned rows first.
     out.sort_by(|a, b| b.pinned.cmp(&a.pinned).then_with(|| a.name.cmp(&b.name)));
