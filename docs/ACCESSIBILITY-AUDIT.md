@@ -141,3 +141,44 @@ Use these as the template rather than inventing a new one:
   Android layout XML, not the IDE theme.
 - Decorative painted art on the welcome screen has no text alternative, but it
   is decoration, so it is not counted as a finding.
+
+## Keyboard accessibility audit (Day 3, 2026-12-21)
+
+Scope: all **197** `egui::Window` call sites in `src/gui.rs` (one per
+dialog/window function), checked for Tab order, Escape dismissal, Enter as the
+default action and focused-widget visibility. Proposal with the per-dialog list:
+`.coding-progress/proposals/KBD-focus.md` and `KBD-focus.patch`.
+
+| Aspect | Before | After | Remaining gap |
+|---|---|---|---|
+| Escape dismisses the dialog | 36 / 197 | **195 / 197** | `git_view` and `debugger_window` are session windows, not dialog flags |
+| Initial focus requested | 12 / 197 | **16 / 197** | 181 dialogs still leave focus on the editor/opener |
+| Enter default action | 16 / 197 | 16 / 197 | 181 dialogs rely on tabbing to a button |
+| Focus trap / modal layer | none | none | Tab and Shift+Tab can leave a dialog |
+| Focus outline | fill change only | 2 px accent stroke plus fill | - |
+
+Findings and fixes:
+
+- **Escape** was the clear mechanical gap: the central Escape block in
+  `shortcuts` covered only 31 flags, while 69 windows already have a close
+  button and most have Cancel/Close. The block now dismisses the remaining
+  `studio.*_open` flags and the non-bool states (Merge Editor, Fetch Remotes,
+  Ignore Rules, Revert Lines, Hex View, Unsaved changes, Close Other Tabs,
+  File changed on disk). Escape still clears every open dialog flag at once,
+  not only the topmost.
+- **Initial focus**: `Filter Lines`, `JSON Path`, `Project Intelligence` and
+  `Device Shell` now focus their primary field on the first visible frame via a
+  new `dialog_first_frame` helper. Enter in the first two is now reachable.
+- **Tab order**: `src/gui.rs` has no `.tab_index`, focus lock, modal layer or
+  `Order` override; egui uses widget creation order, which matches reading
+  order. No focus trap exists, so Tab can move to background widgets.
+- **Focused-widget visibility**: egui styles focus as the `active` widget
+  state. The dark theme now sets `visuals.widgets.active.bg_stroke` to a 2 px
+  accent stroke, so focus is not conveyed by fill alone.
+
+Verification in the isolated copy (2026-12-21): `cargo check --locked` ok;
+`cargo test --locked --test gui` **73 passed**, 0 failed;
+`cargo test --locked --lib` **11056 passed**, 0 failed. A temporary GUI test
+confirmed Escape dismissal for nine previously uncovered dialogs, then was
+removed. These totals are the copy snapshot's; the live tree has since gained
+tests (the handed-in expectation was 69 / 11055).

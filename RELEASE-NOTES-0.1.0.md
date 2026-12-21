@@ -86,13 +86,32 @@ Evidence sources: [`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/
 - **GUI test suite**: `cargo test --locked --test gui` - 67 passed, 0 failed.
 - **Compatibility tier 0**: the deterministic fixture harness runs on
   `fixtures/demo-app`, `modules-app`, `variants-app`.
+- **Real toolchain** ([`.coding-progress/REAL-TOOLCHAIN-REPORT.md`](.coding-progress/REAL-TOOLCHAIN-REPORT.md),
+  2026-12-21): 4/4 suites PASS - `real_build` 1/1 (2963.07 s), `real_sync` 2/2
+  (52.89 s), `real_variants` 1/1 (9.86 s) and `real_new_project` 1/1 (39.91 s);
+  0 failures.
+- **Device integration** ([`.coding-progress/DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md)):
+  `gui_real_run::edit_save_and_run_through_the_window` PASS (1 passed, 45.47 s)
+  and 31 device rows PASS / 0 FAIL / 1 SKIPPED-API28 / 18 BLOCKED on a Redmi 6A
+  (Android 9, API 28).
 
 ## Known limitations / not verified
 
-- **Device and emulator rows** - deployment, debugging, logcat, profiling and
-  live mirror acceptance are blocked: they need an authorized device or
-  emulator, and none was available
-  ([`COMPATIBILITY.md`](COMPATIBILITY.md), [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)).
+- **Device and emulator rows** - the device integration test and 31 device rows
+  PASS on a Redmi 6A (Android 9 / API 28, serial `dea7de7b7d29`), 0 FAIL, 1
+  SKIPPED-API28 and 18 BLOCKED
+  ([`.coding-progress/DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md)).
+  Remaining blocked work is emulator/AVD-only rows (snapshots, virtual sensors,
+  virtual microphone, network shaping, AVD creation/wipe), Wear and TV rows,
+  Compose-only rows (live edit, preview, semantics), multi-device and
+  remote-device rows, and rows missing fixture/test dependencies. Wireless
+  pairing is skipped on API 28 (needs Android 11+); newer-API checks are
+  skipped, never passed ([`compatibility/README.md`](compatibility/README.md)).
+  First installs were refused by MIUI's "Install via USB" gate; after consent
+  the runs above passed, and consent does not survive uninstall. The checked-in
+  `compatibility/results.json` snapshot still shows the pre-consent run (exit
+  1, 3 deployment failures, gui 69 tests); the post-consent run in
+  `DEVICE-EVIDENCE.md` is exit 0 with gui 81 tests.
 - **Compose rendering** - the Compose preview needs an external Kotlin/Compose
   host; without it the preview features report a blocked state instead of
   rendering ([`COMPATIBILITY.md`](COMPATIBILITY.md)).
@@ -103,14 +122,15 @@ Evidence sources: [`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/
   [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)).
 - **GUI binary not smoke-tested** - only `rstudio.exe --help` was executed from
   the extracted archive; `rust-studio.exe` starts were not verified in this pass.
-- **No real-project compatibility** - tiers 1-5 (pinned public Android
-  projects) are not started; no pinned real project has been executed
-  ([`COMPATIBILITY.md`](COMPATIBILITY.md)).
+- **No pinned public-project compatibility** - the real toolchain suites pass
+  (above), but tiers 1-5 over pinned public Android projects are not started:
+  `compatibility/manifest.json` has no `realProjects` entries and `--tier 1` or
+  higher exits 2 ([`compatibility/README.md`](compatibility/README.md)).
 - **No installer, no published release** - no MSIX/Inno Setup/WiX project
   exists, and there is no GitHub release, feed or download page
   ([`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)).
 - **Not a fully gated release** - the full `-Full` verification gate is not
-  recorded, and `cargo fmt --check` / `cargo clippy` are not clean
+  recorded, and `cargo fmt --check` still reports pre-existing debt
   ([`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)).
 - **Performance** - no performance numbers are claimed in these notes.
   Measured micro-benchmarks live in [`BENCHMARKS.md`](BENCHMARKS.md); GUI

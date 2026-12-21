@@ -1,6 +1,6 @@
 {
     "schemaVersion":  1,
-    "generatedAt":  "2026-12-21T14:04:20Z",
+    "generatedAt":  "2026-12-21T14:44:24Z",
     "tier":  0,
     "tierName":  "fixtures",
     "environment":  {
@@ -21,9 +21,9 @@
                        "outcome":  "pass",
                        "reason":  null,
                        "exitCode":  0,
-                       "durationMs":  187643,
+                       "durationMs":  169155,
                        "summary":  "test result: ok. 12 passed; 0 failed; 0 ignored",
-                       "outputTail":  "running 12 tests\ntest generic_test_task_plan_never_deploys ... ok\ntest replace_in_files_applies_only_checked_rows_and_undoes_as_one_step ... ok\ntest change_impact_lists_dependents_module_and_test_then_jumps ... ok\ntest safe_delete_refuses_usages_and_needs_force_for_unreadable_files ... ok\ntest run_adapter_streams_fake_process_output_and_cancels ... ok\ntest variant_apk_resolution_and_disconnected_device_gets_no_command ... ok\ntest unsaved_kotlin_edit_survives_variant_switch_and_resolves_variant_resource ... ok\ntest workspace_close_reopen_keeps_saved_edits_and_rejects_late_old_results ... ok\ntest switching_projects_clears_previous_test_results ... ok\ntest test_results_directory_uses_gradle_build_layout ... ok\ntest late_sync_result_from_previous_project_is_rejected ... ok\ntest test_results_follow_failure_rerun_and_reject_stale_report ... ok\n\ntest result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.55s"
+                       "outputTail":  "running 12 tests\ntest generic_test_task_plan_never_deploys ... ok\ntest replace_in_files_applies_only_checked_rows_and_undoes_as_one_step ... ok\ntest safe_delete_refuses_usages_and_needs_force_for_unreadable_files ... ok\ntest change_impact_lists_dependents_module_and_test_then_jumps ... ok\ntest run_adapter_streams_fake_process_output_and_cancels ... ok\ntest switching_projects_clears_previous_test_results ... ok\ntest workspace_close_reopen_keeps_saved_edits_and_rejects_late_old_results ... ok\ntest variant_apk_resolution_and_disconnected_device_gets_no_command ... ok\ntest unsaved_kotlin_edit_survives_variant_switch_and_resolves_variant_resource ... ok\ntest test_results_directory_uses_gradle_build_layout ... ok\ntest late_sync_result_from_previous_project_is_rejected ... ok\ntest test_results_follow_failure_rerun_and_reject_stale_report ... ok\n\ntest result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.96s"
                    },
                    {
                        "name":  "gui",
@@ -31,9 +31,9 @@
                        "outcome":  "pass",
                        "reason":  null,
                        "exitCode":  0,
-                       "durationMs":  140674,
-                       "summary":  "test result: ok. 69 passed; 0 failed; 0 ignored",
-                       "outputTail":  "on_opens_only_its_dialog ... ok\ntest cellular_button_opens_only_its_dialog ... ok\ntest alt_1_toggles_the_project_tool_window ... ok\ntest compose_preview_delivers_typed_state_values ... ok\ntest compose_animation_dialog_scrubs_with_the_position_slider ... ok\ntest ambiguous_declarations_show_a_chooser_that_opens_the_picked_file ... ok\ntest back_returns_to_the_caret_remembered_for_that_tab ... ok\ntest class_search_offers_generated_classes ... ok\ntest compare_apk_button_opens_only_its_dialog ... ok\ntest copy_reference_shortcut_copies_the_qualified_symbol ... ok\ntest color_picker_apply_writes_the_color_as_one_undo_step ... ok\ntest ctrl_o_opens_the_file_picker ... ok\ntest android_view_and_ctrl_b_follow_the_selected_variant ... ok\ntest close_project_asks_about_dirty_tabs_and_returns_to_welcome ... ok\ntest ctrl_e_recent_files_reopens_the_last_edited_file ... ok\ntest debugger_exception_breakpoint_reports_its_outcome ... ok\ntest ctrl_f_finds_and_steps_through_matches ... ok\ntest closing_a_dirty_tab_offers_save_discard_cancel ... ok\ntest ctrl_f12_file_structure_filters_and_jumps ... ok\ntest ctrl_d_duplicates_the_caret_line ... ok\ntest debugger_window_lists_controls_threads_frames_and_variables ... ok\ntest editor_shows_a_line_number_gutter ... ok\ntest audited_widgets_expose_accessible_names ... ok\ntest generated_directories_are_not_in_the_tree ... ok\ntest launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one ... ok\ntest device_tools_snapshot_result_and_refusal_are_shown ... ok\ntest design_panel_previews_with_project_theme_and_device_density ... ok\ntest escape_returns_focus_to_the_editor_selection ... ok\ntest invalid_task_is_refused_by_the_window ... ok\ntest ctrl_s_saves_the_active_buffer ... ok\ntest ctrl_z_in_the_find_field_does_not_undo_the_file ... ok\ntest logcat_tab_offers_start_and_explains_missing_devices ... ok\ntest find_in_files_groups_results_and_enter_opens_the_exact_match ... ok\ntest edit_configurations_persists_named_run_configurations ... ok\ntest packaged_resources_button_opens_only_its_dialog ... ok\ntest markdown_preview_opens_local_links ... ok\ntest go_to_file_searches_the_project_and_opens_the_choice ... ok\ntest edit_save_through_the_widgets_writes_the_file ... ok\ntest problems_tab_reports_no_problems_when_idle ... ok\ntest gradle_jdk_dialog_applies_the_selected_installation ... ok\ntest redo_after_undo_marks_the_saved_buffer_dirty_again ... ok\ntest restore_deleted_file_palette_action_brings_the_file_and_tab_back ... ok\ntest run_without_a_project_is_refused ... ok\ntest restore_recovered_files_palette_action_reopens_dirty_buffers ... ok\ntest run_configuration_dropdown_lists_variants_and_opens_the_dialog ... ok\ntest synced_model_populates_configurations_and_the_run_target ... ok\ntest override_members_shortcut_opens_the_generate_dialog ... ok\ntest occurrence_counter_highlights_only_the_caret_symbol ... ok\ntest translations_dialog_lists_missing_keys_for_the_filtered_locale ... ok\ntest switching_project_with_unsaved_edits_asks_first ... ok\ntest structure_tool_window_lists_methods_and_jumps ... ok\ntest speed_search_opens_the_first_matching_file ... ok\ntest watch_evaluates_a_supported_expression_against_the_suspended_frame ... ok\ntest tabs_keep_independent_buffers_and_mark_the_active_one ... ok\ntest toolbar_back_and_forward_walk_the_edit_history ... ok\ntest welcome_screen_replaces_the_editor_until_a_project_is_open ... ok\ntest window_shows_the_android_studio_layout ... ok\ntest resource_browser_previews_vector_drawables_and_falls_back ... ok\ntest stale_coverage_report_is_flagged_in_the_editor ... ok\ntest temperature_button_opens_only_its_dialog ... ok\ntest undo_in_one_tab_leaves_the_saved_file_clean_and_the_other_dirty ... ok\ntest watchpoint_rejects_a_malformed_spec_and_reports_a_missing_session ... ok\ntest test_results_chooser_reopens_an_exported_run ... ok\ntest welcome_new_project_wizard_keeps_values_when_going_back ... ok\n\ntest result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.93s"
+                       "durationMs":  45146,
+                       "summary":  "test result: ok. 81 passed; 0 failed; 0 ignored",
+                       "outputTail":  "compose_preview_delivers_typed_state_values ... ok\ntest audited_widgets_expose_accessible_names ... ok\ntest ctrl_o_opens_the_file_picker ... ok\ntest ctrl_e_recent_files_reopens_the_last_edited_file ... ok\ntest ctrl_f12_file_structure_filters_and_jumps ... ok\ntest ctrl_f_finds_and_steps_through_matches ... ok\ntest compare_apk_button_opens_only_its_dialog ... ok\ntest debugger_exception_breakpoint_reports_its_outcome ... ok\ntest debugger_window_lists_controls_threads_frames_and_variables ... ok\ntest back_returns_to_the_caret_remembered_for_that_tab ... ok\ntest android_view_and_ctrl_b_follow_the_selected_variant ... ok\ntest design_panel_previews_with_project_theme_and_device_density ... ok\ntest device_tools_snapshot_result_and_refusal_are_shown ... ok\ntest editor_shows_a_line_number_gutter ... ok\ntest escape_returns_focus_to_the_editor_selection ... ok\ntest fingerprint_button_opens_the_fingerprint_dialog ... ok\ntest create_build_type_dialog_previews_the_plan_and_its_tasks ... ok\ntest find_in_files_groups_results_and_enter_opens_the_exact_match ... ok\ntest invalid_task_is_refused_by_the_window ... ok\ntest launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one ... ok\ntest color_picker_apply_writes_the_color_as_one_undo_step ... ok\ntest gradle_jdk_dialog_applies_the_selected_installation ... ok\ntest ctrl_z_in_the_find_field_does_not_undo_the_file ... ok\ntest markdown_preview_opens_local_links ... ok\ntest occurrence_counter_highlights_only_the_caret_symbol ... ok\ntest new_build_type_dialog_previews_the_derived_script_and_assemble_task ... ok\ntest override_members_shortcut_opens_the_generate_dialog ... ok\ntest closing_a_dirty_tab_offers_save_discard_cancel ... ok\ntest ctrl_d_duplicates_the_caret_line ... ok\ntest problems_tab_reports_no_problems_when_idle ... ok\ntest pressure_button_opens_the_atmospheric_pressure_dialog ... ok\ntest pinch_button_opens_the_two_finger_pinch_dialog ... ok\ntest edit_configurations_persists_named_run_configurations ... ok\ntest generated_directories_are_not_in_the_tree ... ok\ntest proximity_button_opens_the_proximity_sensor_dialog ... ok\ntest ctrl_s_saves_the_active_buffer ... ok\ntest run_without_a_project_is_refused ... ok\ntest restore_recovered_files_palette_action_reopens_dirty_buffers ... ok\ntest restore_deleted_file_palette_action_brings_the_file_and_tab_back ... ok\ntest run_configuration_dropdown_lists_variants_and_opens_the_dialog ... ok\ntest logcat_tab_offers_start_and_explains_missing_devices ... ok\ntest synced_model_populates_configurations_and_the_run_target ... ok\ntest switching_project_with_unsaved_edits_asks_first ... ok\ntest tabs_keep_independent_buffers_and_mark_the_active_one ... ok\ntest structure_tool_window_lists_methods_and_jumps ... ok\ntest translations_dialog_lists_missing_keys_for_the_filtered_locale ... ok\ntest toolbar_back_and_forward_walk_the_edit_history ... ok\ntest watch_evaluates_a_supported_expression_against_the_suspended_frame ... ok\ntest undo_in_one_tab_leaves_the_saved_file_clean_and_the_other_dirty ... ok\ntest paste_inside_a_string_literal_is_escaped_and_undoes_once ... ok\ntest edit_save_through_the_widgets_writes_the_file ... ok\ntest welcome_screen_replaces_the_editor_until_a_project_is_open ... ok\ntest window_shows_the_android_studio_layout ... ok\ntest stale_coverage_report_is_flagged_in_the_editor ... ok\ntest go_to_file_searches_the_project_and_opens_the_choice ... ok\ntest packaged_resources_button_opens_only_its_dialog ... ok\ntest watchpoint_rejects_a_malformed_spec_and_reports_a_missing_session ... ok\ntest welcome_new_project_wizard_keeps_values_when_going_back ... ok\ntest temperature_button_opens_only_its_dialog ... ok\ntest resource_browser_previews_vector_drawables_and_falls_back ... ok\ntest speed_search_opens_the_first_matching_file ... ok\ntest redo_after_undo_marks_the_saved_buffer_dirty_again ... ok\ntest test_results_chooser_reopens_an_exported_run ... ok\n\ntest result: ok. 81 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.21s"
                    }
                ],
     "projects":  [
@@ -61,7 +61,7 @@
                                                                                "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
                                                                                "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\demo-app\\gradlew.bat --quiet projects",
                                                                                "exitCode":  0,
-                                                                               "durationMs":  2398,
+                                                                               "durationMs":  19725,
                                                                                "timedOut":  false,
                                                                                "stdoutTail":  "Projects:\r\n\r\n------------------------------------------------------------\r\nRoot project \u0027rstudio-fixture\u0027\r\n------------------------------------------------------------\r\n\r\nLocation: D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\demo-app\r\n\r\nProject hierarchy:\r\n\r\nRoot project \u0027rstudio-fixture\u0027\r\n\\--- Project \u0027:app\u0027\r\n\r\nProject locations:\r\n\r\nproject \u0027:app\u0027 - \\app\r\n\r\nTo see a list of the tasks of a project, run gradlew \u003cproject-path\u003e:tasks\r\nFor example, try running gradlew :app:tasks",
                                                                                "stderrTail":  ""
@@ -79,8 +79,8 @@
                                                           "reason":  "Gradle build is not part of the fast fixture tier."
                                                       },
                                             "deployment":  {
-                                                               "outcome":  "failed",
-                                                               "reason":  "adb install -r failed.",
+                                                               "outcome":  "pass",
+                                                               "reason":  null,
                                                                "details":  {
                                                                                "adb":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
                                                                                "devices":  [
@@ -111,14 +111,57 @@
                                                                                              },
                                                                                              {
                                                                                                  "name":  "install",
-                                                                                                 "status":  "failed",
-                                                                                                 "reason":  "adb install did not report Success.",
+                                                                                                 "status":  "pass",
                                                                                                  "details":  {
                                                                                                                  "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 install -r D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\demo-app\\app\\build\\outputs\\apk\\free\\debug\\app-free-debug.apk",
-                                                                                                                 "exitCode":  1,
-                                                                                                                 "durationMs":  20763,
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "durationMs":  9309,
                                                                                                                  "timedOut":  false,
-                                                                                                                 "outputTail":  "Performing Streamed Install\nadb.exe: failed to install D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\demo-app\\app\\build\\outputs\\apk\\free\\debug\\app-free-debug.apk: Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]"
+                                                                                                                 "outputTail":  "Performing Streamed Install\r\nSuccess"
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "installed-package",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 shell pm list packages dev.rstudio.fixture.free",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "outputTail":  "package:dev.rstudio.fixture.free"
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "launch",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 shell am start -W -n dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "durationMs":  6723,
+                                                                                                                 "outputTail":  "Starting: Intent { cmp=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity }\r\nStatus: ok\r\nActivity: dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity\r\nThisTime: 4458\r\nTotalTime: 4458\r\nWaitTime: 6398\r\nComplete"
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "activity-visible",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 shell dumpsys activity activities | grep -F -m 5 dev.rstudio.fixture.free",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "source":  "dumpsys activity activities | grep -F",
+                                                                                                                 "matchedLines":  [
+                                                                                                                                      "* TaskRecord{b04d3ac #111 A=dev.rstudio.fixture.free U=0 StackId=107 sz=1}",
+                                                                                                                                      "affinity=dev.rstudio.fixture.free",
+                                                                                                                                      "intent={flg=0x10000000 cmp=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity}",
+                                                                                                                                      "realActivity=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity",
+                                                                                                                                      "Activities=[ActivityRecord{7e0e81a u0 dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity t111}]"
+                                                                                                                                  ]
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "cleanup-uninstall",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 uninstall dev.rstudio.fixture.free",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "outputTail":  "Success"
                                                                                                              }
                                                                                              }
                                                                                          ]
@@ -150,7 +193,7 @@
                                                                                "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
                                                                                "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\\gradlew.bat --quiet projects",
                                                                                "exitCode":  0,
-                                                                               "durationMs":  15571,
+                                                                               "durationMs":  20653,
                                                                                "timedOut":  false,
                                                                                "stdoutTail":  "Projects:\r\n\r\n------------------------------------------------------------\r\nRoot project \u0027modules-fixture\u0027\r\n------------------------------------------------------------\r\n\r\nLocation: D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\r\n\r\nProject hierarchy:\r\n\r\nRoot project \u0027modules-fixture\u0027\r\n+--- Project \u0027:mobile\u0027\r\n\\--- Project \u0027:shared\u0027\r\n\r\nProject locations:\r\n\r\nproject \u0027:mobile\u0027 - \\products\\android-client\r\nproject \u0027:shared\u0027 - \\shared\r\n\r\nTo see a list of the tasks of a project, run gradlew \u003cproject-path\u003e:tasks\r\nFor example, try running gradlew :mobile:tasks",
                                                                                "stderrTail":  ""
@@ -168,8 +211,8 @@
                                                           "reason":  "Gradle build is not part of the fast fixture tier."
                                                       },
                                             "deployment":  {
-                                                               "outcome":  "failed",
-                                                               "reason":  "adb install -r failed.",
+                                                               "outcome":  "pass",
+                                                               "reason":  null,
                                                                "details":  {
                                                                                "adb":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
                                                                                "devices":  [
@@ -178,7 +221,7 @@
                                                                                "device":  "dea7de7b7d29",
                                                                                "apiLevel":  28,
                                                                                "apk":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\\products\\android-client\\build\\outputs\\apk\\demo\\debug\\mobile-demo-debug.apk",
-                                                                               "apkSource":  "built",
+                                                                               "apkSource":  "reused",
                                                                                "package":  "com.example.mobile.demo",
                                                                                "launcherActivity":  "com.example.mobile.MainActivity",
                                                                                "cleanup":  "Uninstall after a pass; keep the app installed after a failure for inspection.",
@@ -191,26 +234,66 @@
                                                                                                              }
                                                                                              },
                                                                                              {
-                                                                                                 "name":  "build",
+                                                                                                 "name":  "apk",
                                                                                                  "status":  "pass",
+                                                                                                 "reason":  "Reused an existing debug APK (delete the fixture build directory to force a rebuild).",
                                                                                                  "details":  {
-                                                                                                                 "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\\gradlew.bat --quiet assembleDebug",
-                                                                                                                 "exitCode":  0,
-                                                                                                                 "durationMs":  15742,
-                                                                                                                 "timedOut":  false,
-                                                                                                                 "outputTail":  ""
+                                                                                                                 "apk":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\\products\\android-client\\build\\outputs\\apk\\demo\\debug\\mobile-demo-debug.apk"
                                                                                                              }
                                                                                              },
                                                                                              {
                                                                                                  "name":  "install",
-                                                                                                 "status":  "failed",
-                                                                                                 "reason":  "adb install did not report Success.",
+                                                                                                 "status":  "pass",
                                                                                                  "details":  {
                                                                                                                  "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 install -r D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\\products\\android-client\\build\\outputs\\apk\\demo\\debug\\mobile-demo-debug.apk",
-                                                                                                                 "exitCode":  1,
-                                                                                                                 "durationMs":  18002,
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "durationMs":  23680,
                                                                                                                  "timedOut":  false,
-                                                                                                                 "outputTail":  "Performing Streamed Install\nadb.exe: failed to install D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\modules-app\\products\\android-client\\build\\outputs\\apk\\demo\\debug\\mobile-demo-debug.apk: Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]"
+                                                                                                                 "outputTail":  "Performing Streamed Install\r\nSuccess"
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "installed-package",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 shell pm list packages com.example.mobile.demo",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "outputTail":  "package:com.example.mobile.demo"
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "launch",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 shell am start -W -n com.example.mobile.demo/com.example.mobile.MainActivity",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "durationMs":  5624,
+                                                                                                                 "outputTail":  "Starting: Intent { cmp=com.example.mobile.demo/com.example.mobile.MainActivity }\r\nStatus: ok\r\nActivity: com.example.mobile.demo/com.example.mobile.MainActivity\r\nThisTime: 3214\r\nTotalTime: 3214\r\nWaitTime: 5135\r\nComplete"
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "activity-visible",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 shell dumpsys activity activities | grep -F -m 5 com.example.mobile.demo",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "source":  "dumpsys activity activities | grep -F",
+                                                                                                                 "matchedLines":  [
+                                                                                                                                      "* TaskRecord{8bd10b #113 A=com.example.mobile.demo U=0 StackId=109 sz=1}",
+                                                                                                                                      "affinity=com.example.mobile.demo",
+                                                                                                                                      "intent={flg=0x10000000 cmp=com.example.mobile.demo/com.example.mobile.MainActivity}",
+                                                                                                                                      "realActivity=com.example.mobile.demo/com.example.mobile.MainActivity",
+                                                                                                                                      "Activities=[ActivityRecord{85db3bb u0 com.example.mobile.demo/com.example.mobile.MainActivity t113}]"
+                                                                                                                                  ]
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "cleanup-uninstall",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 uninstall com.example.mobile.demo",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "outputTail":  "Success"
                                                                                                              }
                                                                                              }
                                                                                          ]
@@ -242,7 +325,7 @@
                                                                                "androidSdk":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk",
                                                                                "command":  "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\variants-app\\gradlew.bat --quiet projects",
                                                                                "exitCode":  0,
-                                                                               "durationMs":  2474,
+                                                                               "durationMs":  1931,
                                                                                "timedOut":  false,
                                                                                "stdoutTail":  "Projects:\r\n\r\n------------------------------------------------------------\r\nRoot project \u0027variants-fixture\u0027\r\n------------------------------------------------------------\r\n\r\nLocation: D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\variants-app\r\n\r\nProject hierarchy:\r\n\r\nRoot project \u0027variants-fixture\u0027\r\n\\--- Project \u0027:mobile\u0027\r\n\r\nProject locations:\r\n\r\nproject \u0027:mobile\u0027 - \\products\\client\r\n\r\nTo see a list of the tasks of a project, run gradlew \u003cproject-path\u003e:tasks\r\nFor example, try running gradlew :mobile:tasks",
                                                                                "stderrTail":  ""
@@ -260,8 +343,8 @@
                                                           "reason":  "Gradle build is not part of the fast fixture tier."
                                                       },
                                             "deployment":  {
-                                                               "outcome":  "failed",
-                                                               "reason":  "adb install -r failed.",
+                                                               "outcome":  "pass",
+                                                               "reason":  null,
                                                                "details":  {
                                                                                "adb":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
                                                                                "devices":  [
@@ -292,14 +375,57 @@
                                                                                              },
                                                                                              {
                                                                                                  "name":  "install",
-                                                                                                 "status":  "failed",
-                                                                                                 "reason":  "adb install did not report Success.",
+                                                                                                 "status":  "pass",
                                                                                                  "details":  {
                                                                                                                  "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 install -r D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\variants-app\\products\\client\\build\\outputs\\apk\\free\\debug\\mobile-free-debug.apk",
-                                                                                                                 "exitCode":  1,
-                                                                                                                 "durationMs":  14115,
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "durationMs":  29548,
                                                                                                                  "timedOut":  false,
-                                                                                                                 "outputTail":  "Performing Streamed Install\nadb.exe: failed to install D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\variants-app\\products\\client\\build\\outputs\\apk\\free\\debug\\mobile-free-debug.apk: Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]"
+                                                                                                                 "outputTail":  "Performing Streamed Install\r\nSuccess"
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "installed-package",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 shell pm list packages com.example.variants.free",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "outputTail":  "package:com.example.variants.free"
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "launch",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 shell am start -W -n com.example.variants.free/com.example.variants.MainActivity",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "durationMs":  8988,
+                                                                                                                 "outputTail":  "Starting: Intent { cmp=com.example.variants.free/com.example.variants.MainActivity }\r\nStatus: ok\r\nActivity: com.example.variants.free/com.example.variants.MainActivity\r\nThisTime: 6059\r\nTotalTime: 6059\r\nWaitTime: 8074\r\nComplete"
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "activity-visible",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 shell dumpsys activity activities | grep -F -m 5 com.example.variants.free",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "source":  "dumpsys activity activities | grep -F",
+                                                                                                                 "matchedLines":  [
+                                                                                                                                      "* TaskRecord{657c06d #115 A=com.example.variants.free U=0 StackId=111 sz=1}",
+                                                                                                                                      "affinity=com.example.variants.free",
+                                                                                                                                      "intent={flg=0x10000000 cmp=com.example.variants.free/com.example.variants.MainActivity}",
+                                                                                                                                      "realActivity=com.example.variants.free/com.example.variants.MainActivity",
+                                                                                                                                      "Activities=[ActivityRecord{6456a7 u0 com.example.variants.free/com.example.variants.MainActivity t115}]"
+                                                                                                                                  ]
+                                                                                                             }
+                                                                                             },
+                                                                                             {
+                                                                                                 "name":  "cleanup-uninstall",
+                                                                                                 "status":  "pass",
+                                                                                                 "details":  {
+                                                                                                                 "command":  "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe -s dea7de7b7d29 uninstall com.example.variants.free",
+                                                                                                                 "exitCode":  0,
+                                                                                                                 "outputTail":  "Success"
                                                                                                              }
                                                                                              }
                                                                                          ]
@@ -310,9 +436,9 @@
                  ],
     "summary":  {
                     "operations":  {
-                                       "pass":  3,
+                                       "pass":  6,
                                        "partial":  0,
-                                       "failed":  3,
+                                       "failed":  0,
                                        "blocked":  0,
                                        "untested":  3,
                                        "n/a":  3

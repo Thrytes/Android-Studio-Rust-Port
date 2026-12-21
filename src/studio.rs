@@ -4033,8 +4033,6 @@ pub struct Studio {
     pub stage_path: Option<String>,
     pub stage_session: Option<crate::hunkstage::Session>,
     pub stage_error: Option<String>,
-    /// Editor macro (RS-423): recording flag, captured actions and the
-    /// text/caret snapshot the next capture is diffed against.
     /// CODEOWNERS rules for the open project.
     codeowners: Vec<crate::codeowners::Rule>,
     /// APK Analyzer window.
@@ -7696,8 +7694,27 @@ impl Studio {
                 }
             })?
         };
-        let mut changed = Vec::new();
+        // Closed files first, atomically and journaled: a failed write restores
+        // the files already written instead of leaving a half-applied rename.
+        let mut written: Vec<(PathBuf, String)> = Vec::new();
+        let mut buffers: Vec<(PathBuf, String)> = Vec::new();
         for (path, after) in staged {
+            if self.tabs.iter().any(|doc| doc.path == path) {
+                buffers.push((path, after));
+                continue;
+            }
+            let old =
+                fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if let Err(error) = write_atomically(&path, after.as_bytes()) {
+                for (done, done_old) in written.iter().rev() {
+                    let _ = write_atomically(done, done_old.as_bytes());
+                }
+                return Err(format!("{}: {error}", path.display()));
+            }
+            written.push((path, old));
+        }
+        let mut changed = Vec::new();
+        for (path, after) in buffers {
             if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == path) {
                 let before = doc.caret_state();
                 let old = std::mem::replace(&mut doc.text, after);
@@ -7706,9 +7723,6 @@ impl Studio {
                 let after = doc.caret_state();
                 doc.record_command(&old, before, after);
                 changed.push(path);
-            } else {
-                write_atomically(&path, after.as_bytes())
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
             }
         }
         for path in changed {
@@ -19038,6 +19052,9 @@ impl Studio {
 
 
 
+
+
+
     /// Cycle the selected foldable posture, keeping it only if the guest agrees.
     ///
     /// Sends the hinge command, then reads `adb shell wm size` and compares it
@@ -23571,6 +23588,10 @@ impl Studio {
         }
     }
 
+
+
+
+
     // ------------------------------------------------------------ push preview
 
     /// Run one hidden git command in `project`: (success, combined output).
@@ -26095,6 +26116,10 @@ impl Studio {
     /// `entries` one `key=value` line of the native configuration. Returns
     /// the new variant and path, whether a rebuild is needed and the updated
     /// entries, or `None` when no variant is available.
+    ///
+    /// The arguments mirror separate UI fields; the flat signature is
+    /// deliberate so callers do not need a temporary struct.
+    #[allow(clippy::too_many_arguments)]
     pub fn native_variant_switch(
         &self,
         configs: &str,
@@ -30582,6 +30607,8 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+
+
     #[test]
     fn tree_skips_generated_directories() {
         let root = scratch("tree");
@@ -32099,6 +32126,7 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
             .starts_with("  - 0 package(s), 0 header(s), 0 lib(s)"));
     }
 
+
     #[test]
     fn room_dao_shortcuts_and_prepare() {
         let root = scratch("room-dao");
@@ -32299,6 +32327,79 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn encoding_previews_and_converts_the_saved_bytes() {
+        let root = scratch("encoding");
+        let file = root.join("Text.kt");
+        fs::write(&file, "héllo\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        let previews = studio.encoding_previews();
+        assert_eq!(previews.len(), crate::encodingchoice::supported().len());
+        let utf16 = previews
+            .iter()
+            .find(|choice| choice.encoding == "utf-16le")
+            .unwrap();
+        assert_eq!(utf16.preview, "héllo\n");
+
+        // Conversion changes what the file holds and keeps the buffer clean.
+        studio.convert_active_encoding("UTF-16 LE").unwrap();
+        let bytes = fs::read(&file).unwrap();
+        assert_eq!(&bytes[..2], &[0xFF, 0xFE]);
+        assert_eq!(crate::encoding::decode(&bytes).text, "héllo\n");
+        assert_eq!(
+            studio.doc().unwrap().encoding,
+            crate::encoding::Encoding::Utf16Le
+        );
+        assert!(!studio.doc().unwrap().dirty());
+
+        // A dirty buffer is never rewritten, and unknown labels are refused.
+        studio.doc_mut().unwrap().text.push('!');
+        assert!(studio.convert_active_encoding("UTF-8").is_err());
+        studio.doc_mut().unwrap().text.pop();
+        assert!(studio.convert_active_encoding("klingon").is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+
+
+    #[test]
+    fn room_migration_derives_the_missing_column_and_test_plan() {
+        let root = scratch("room-migration");
+        let mut studio = studio_for(&root);
+        studio.room_schema_from =
+            r#"{"version": 1, "tables": [{"name": "users", "columns": ["id", "name"]}]}"#
+                .into();
+        studio.room_schema_to =
+            r#"{"version": 2, "tables": [{"name": "users", "columns": ["id", "name", "email"]}]}"#
+                .into();
+
+        assert_eq!(studio.room_missing_columns(), vec!["users.email"]);
+        assert!(studio.room_extra_columns().is_empty());
+        let plan = studio.room_test_plan();
+        assert!(
+            plan.iter().any(|line| line.contains("createDatabase")),
+            "{plan:?}"
+        );
+        assert!(
+            plan.iter().any(|line| line.contains("runMigrationsAndValidate")),
+            "{plan:?}"
+        );
+        assert!(plan.iter().any(|line| line.contains("email")), "{plan:?}");
+        let summary = studio.room_migration_summary();
+        assert!(summary.contains("v1 -> v2"), "{summary}");
+        assert!(summary.contains("1 missing"), "{summary}");
+
+        // A target that is not newer is explained and produces no plan.
+        studio.room_schema_to = r#"{"version": 1, "tables": []}"#.into();
+        assert!(studio.room_test_plan().is_empty());
+        assert!(studio.room_migration_summary().contains("must be greater"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
 
 
 
@@ -32346,6 +32447,8 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
 
         let _ = fs::remove_dir_all(&root);
     }
+
+
 
     #[test]
     fn refresh_highlight_tracks_edits_and_reuses_the_cache() {
@@ -33992,6 +34095,58 @@ val url = \"https://example.com/XXX\"
             fs::read_to_string(&other).unwrap(),
             "class Banana { fun taste() = 2 }\n"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_workspace_edit_write_rolls_back_the_files_already_written() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = scratch("workspace-edit-rollback");
+        let first = root.join("First.kt");
+        let second = root.join("Second.kt");
+        fs::write(&first, "one\n").unwrap();
+        fs::write(&second, "two\n").unwrap();
+        let mut studio = studio_for(&root);
+        let edit = crate::lsp::WorkspaceEdit {
+            changes: vec![
+                (
+                    first.clone(),
+                    vec![crate::lsp::TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 3,
+                        new_text: "ONE".to_string(),
+                    }],
+                ),
+                (
+                    second.clone(),
+                    vec![crate::lsp::TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 3,
+                        new_text: "TWO".to_string(),
+                    }],
+                ),
+            ],
+        };
+
+        // The second file can be read but not replaced while the lock is held.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1) // FILE_SHARE_READ
+            .open(&second)
+            .unwrap();
+        let error = studio.apply_workspace_edit(&edit).unwrap_err();
+        drop(lock);
+
+        assert!(error.contains("Second.kt"), "{error}");
+        assert_eq!(fs::read_to_string(&first).unwrap(), "one\n");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "two\n");
+
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -38993,40 +39148,6 @@ annotation class MyPreviews {
         let _ = fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn room_migration_derives_the_missing_column_and_test_plan() {
-        let root = scratch("room-migration");
-        let mut studio = studio_for(&root);
-        studio.room_schema_from =
-            r#"{"version": 1, "tables": [{"name": "users", "columns": ["id", "name"]}]}"#
-                .into();
-        studio.room_schema_to =
-            r#"{"version": 2, "tables": [{"name": "users", "columns": ["id", "name", "email"]}]}"#
-                .into();
-
-        assert_eq!(studio.room_missing_columns(), vec!["users.email"]);
-        assert!(studio.room_extra_columns().is_empty());
-        let plan = studio.room_test_plan();
-        assert!(
-            plan.iter().any(|line| line.contains("createDatabase")),
-            "{plan:?}"
-        );
-        assert!(
-            plan.iter().any(|line| line.contains("runMigrationsAndValidate")),
-            "{plan:?}"
-        );
-        assert!(plan.iter().any(|line| line.contains("email")), "{plan:?}");
-        let summary = studio.room_migration_summary();
-        assert!(summary.contains("v1 -> v2"), "{summary}");
-        assert!(summary.contains("1 missing"), "{summary}");
-
-        // A target that is not newer is explained and produces no plan.
-        studio.room_schema_to = r#"{"version": 1, "tables": []}"#.into();
-        assert!(studio.room_test_plan().is_empty());
-        assert!(studio.room_migration_summary().contains("must be greater"));
-
-        let _ = fs::remove_dir_all(&root);
-    }
 
 
     /// RS-168: a loaded route is paced on the emulator and each fix is
@@ -39140,41 +39261,6 @@ annotation class MyPreviews {
 
 
 
-    #[test]
-    fn encoding_previews_and_converts_the_saved_bytes() {
-        let root = scratch("encoding");
-        let file = root.join("Text.kt");
-        fs::write(&file, "héllo\n").unwrap();
-        let mut studio = studio_for(&root);
-        studio.request_file(&file);
-
-        let previews = studio.encoding_previews();
-        assert_eq!(previews.len(), crate::encodingchoice::supported().len());
-        let utf16 = previews
-            .iter()
-            .find(|choice| choice.encoding == "utf-16le")
-            .unwrap();
-        assert_eq!(utf16.preview, "héllo\n");
-
-        // Conversion changes what the file holds and keeps the buffer clean.
-        studio.convert_active_encoding("UTF-16 LE").unwrap();
-        let bytes = fs::read(&file).unwrap();
-        assert_eq!(&bytes[..2], &[0xFF, 0xFE]);
-        assert_eq!(crate::encoding::decode(&bytes).text, "héllo\n");
-        assert_eq!(
-            studio.doc().unwrap().encoding,
-            crate::encoding::Encoding::Utf16Le
-        );
-        assert!(!studio.doc().unwrap().dirty());
-
-        // A dirty buffer is never rewritten, and unknown labels are refused.
-        studio.doc_mut().unwrap().text.push('!');
-        assert!(studio.convert_active_encoding("UTF-8").is_err());
-        studio.doc_mut().unwrap().text.pop();
-        assert!(studio.convert_active_encoding("klingon").is_err());
-
-        let _ = fs::remove_dir_all(&root);
-    }
 
     #[test]
     fn converting_encoding_never_overwrites_an_external_edit() {

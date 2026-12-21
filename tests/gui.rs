@@ -3351,3 +3351,614 @@ fn alt_shift_t_opens_the_bitmap_tiling_dialog() {
     assert!(h.query_by_label("Bitmap tiling").is_none());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn pinch_button_opens_the_two_finger_pinch_dialog() {
+    let root = project_with("dialog-pinch", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.pinch_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Pinch").click_accesskit();
+    h.run();
+    assert!(h.state().studio.pinch_open, "Pinch did not open");
+    assert!(
+        h.query_by_label("Two-finger Pinch").is_some(),
+        "Two-finger Pinch window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // The dialog opens with a symmetric spread: 200 px -> 300 px is zoom 1.5.
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label("zoom 1.50").is_some(),
+        "zoom row missing: {:?}",
+        h.state().studio.pinch_message
+    );
+    assert!(
+        h.query_by_label_contains("(zoom in, center stable)").is_some(),
+        "gesture direction row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.pinch_open);
+    assert!(h.query_by_label("Two-finger Pinch").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn proximity_button_opens_the_proximity_sensor_dialog() {
+    let root = project_with("dialog-proximity", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.proximity_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Proximity").click_accesskit();
+    h.run();
+    assert!(h.state().studio.proximity_open, "Proximity did not open");
+    assert!(
+        h.query_by_label("Proximity Sensor").is_some(),
+        "Proximity Sensor window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.proximity_log_text =
+        "proximity=0\nproximity=5\nproximity=0\n".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("3 value(s): near, far, near").is_some(),
+        "proximity summary row missing"
+    );
+    assert!(
+        h.query_by_label_contains("expected: near -> far -> near").is_some(),
+        "expected listener sequence missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.proximity_open);
+    assert!(h.query_by_label("Proximity Sensor").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pressure_button_opens_the_atmospheric_pressure_dialog() {
+    let root = project_with("dialog-pressure", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.pressure_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Pressure").click_accesskit();
+    h.run();
+    assert!(h.state().studio.pressure_open, "Pressure did not open");
+    assert!(
+        h.query_by_label("Atmospheric Pressure").is_some(),
+        "Atmospheric Pressure window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.pressure_set = "1013.25".to_string();
+    h.run();
+    h.get_by_label("Compare reading").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("1013.25 hPa (sea level) set, no delivered reading")
+            .is_some(),
+        "pressure check row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.pressure_open);
+    assert!(h.query_by_label("Atmospheric Pressure").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn fingerprint_button_opens_the_fingerprint_dialog() {
+    let root = project_with("dialog-fingerprint", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.fingerprint_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Fingerprint").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.fingerprint_open,
+        "Fingerprint did not open"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_by_label("Fingerprint").is_some(),
+        "Fingerprint window missing"
+    );
+
+    // Finger 1 is the default id and nothing is enrolled: the touch is a
+    // reject and the fixture logs the error callback, never success.
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("finger 1 not enrolled").is_some(),
+        "not-enrolled row missing"
+    );
+    assert!(
+        h.query_by_label_contains("Fixture callback: onAuthenticationError").is_some(),
+        "error callback row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.fingerprint_open);
+    assert!(h.query_by_label("Fingerprint").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sms_button_opens_the_incoming_sms_dialog() {
+    let root = project_with("dialog-sms", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.sms_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("SMS").click_accesskit();
+    h.run();
+    assert!(h.state().studio.sms_open, "SMS did not open");
+    assert!(
+        h.query_by_label("Incoming SMS").is_some(),
+        "Incoming SMS window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.sms_from = "+12345".to_string();
+    h.state_mut().studio.sms_body = "hello".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("emu sms send +12345 \"hello\"").is_some(),
+        "injection command row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.sms_open);
+    assert!(h.query_by_label("Incoming SMS").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn charger_button_opens_the_charger_connection_dialog() {
+    let root = project_with("dialog-charger", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.charger_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Charger").click_accesskit();
+    h.run();
+    assert!(h.state().studio.charger_open, "Charger did not open");
+    assert!(
+        h.query_by_label("Charger Connection").is_some(),
+        "Charger Connection window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // The two battery dumps are the dialog's editable state.
+    assert!(h.query_by_label("Before").is_some(), "Before column missing");
+    assert!(h.query_by_label("After").is_some(), "After column missing");
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.charger_open);
+    assert!(h.query_by_label("Charger Connection").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mic_button_opens_the_virtual_microphone_dialog() {
+    let root = project_with("dialog-mic", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.mic_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Mic").click_accesskit();
+    h.run();
+    assert!(h.state().studio.mic_open, "Mic did not open");
+    assert!(
+        h.query_by_label("Virtual Microphone").is_some(),
+        "Virtual Microphone window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // Console acknowledged and the meter rose: the check must pass.
+    h.state_mut().studio.mic_console_text = "OK".to_string();
+    h.state_mut().studio.mic_before_text = "0".to_string();
+    h.state_mut().studio.mic_after_text = "1000, 1000".to_string();
+    h.run();
+    h.get_by_label("Check meter").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("microphone input verified").is_some(),
+        "mic check row missing: {:?}",
+        h.state().studio.mic_check
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.mic_open);
+    assert!(h.query_by_label("Virtual Microphone").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn proxy_button_opens_the_emulator_proxy_dialog() {
+    let root = project_with("dialog-proxy", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.proxy_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Proxy").click_accesskit();
+    h.run();
+    assert!(h.state().studio.proxy_open, "Proxy did not open");
+    assert!(
+        h.query_by_label("Emulator Proxy").is_some(),
+        "Emulator Proxy window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.proxy_text = "127.0.0.1:8080".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("installed: proxy 127.0.0.1:8080 (restore pending: true)")
+            .is_some(),
+        "installed proxy row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.proxy_open);
+    assert!(h.query_by_label("Emulator Proxy").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn latency_button_opens_the_network_latency_dialog() {
+    let root = project_with("dialog-latency", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.latency_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Latency").click_accesskit();
+    h.run();
+    assert!(h.state().studio.latency_open, "Latency did not open");
+    assert!(
+        h.query_by_label("Network Latency").is_some(),
+        "Network Latency window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.latency_baseline = "100".to_string();
+    h.state_mut().studio.latency_measured = "500".to_string();
+    h.run();
+    h.get_by_label("Check").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("round-trip increased").is_some(),
+        "latency check row missing: {:?}",
+        h.state().studio.latency_message
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.latency_open);
+    assert!(h.query_by_label("Network Latency").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn throughput_button_opens_the_network_throughput_dialog() {
+    let root = project_with("dialog-throughput", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.throughput_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Throughput").click_accesskit();
+    h.run();
+    assert!(h.state().studio.throughput_open, "Throughput did not open");
+    assert!(
+        h.query_by_label("Network Throughput").is_some(),
+        "Network Throughput window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // 100 kB at a 1 Mbps baseline takes longer once GPRS throttles it.
+    h.state_mut().studio.throughput_bytes = "100000".to_string();
+    h.state_mut().studio.throughput_baseline = "1000".to_string();
+    h.state_mut().studio.throughput_measured = "5".to_string();
+    h.run();
+    h.get_by_label("Estimate").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("transfer is slower under this profile").is_some(),
+        "throughput verdict row missing: {:?}",
+        h.state().studio.throughput_message
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.throughput_open);
+    assert!(h.query_by_label("Network Throughput").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn port_forwards_button_opens_the_port_forwards_dialog() {
+    let root = project_with("dialog-port-forwards", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.portforward_open);
+
+    // Device Manager is the host of the button; a pre-set SDK error keeps its
+    // refresh from touching the machine's SDK or adb.
+    h.state_mut().studio.sdk_error = Some("no sdk in test".to_string());
+    h.state_mut().studio.device_manager_open = true;
+    h.state_mut().studio.portforward_listing =
+        "emulator-5554 tcp:8080 tcp:9090\n".to_string();
+    h.run();
+    h.get_by_label("Port Forwards").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.portforward_open,
+        "Port Forwards did not open"
+    );
+    assert!(
+        h.query_by_label("adb forward --list").is_some(),
+        "port forward listing header missing"
+    );
+    assert!(
+        h.query_by_label_contains("emulator-5554 tcp:8080 tcp:9090").is_some(),
+        "forward row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.portforward_open);
+    assert!(h.query_by_label_contains("emulator-5554 tcp:8080 tcp:9090").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn users_button_opens_the_device_users_dialog() {
+    let root = project_with("dialog-users", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.userchoice_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.build_tab = BuildTab::RunningDevices;
+    h.run();
+    h.get_by_label("Users").click();
+    h.run();
+    assert!(
+        h.state().studio.userchoice_open,
+        "Users did not open the chooser"
+    );
+    assert!(
+        h.query_by_label("Device Users").is_some(),
+        "Device Users window missing"
+    );
+
+    h.state_mut().studio.userchoice_listing =
+        "UserInfo{0:Owner:c13} running\nuser 10: Work profile\n".to_string();
+    h.run();
+    assert!(
+        h.query_by_label_contains("2 user(s): 0 Owner (current), 10 Work profile").is_some(),
+        "user summary row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.userchoice_open);
+    assert!(h.query_by_label("Device Users").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Point the studio's adb at the test stand-in binary.
+fn use_fake_adb(studio: &mut Studio, root: &Path) {
+    studio.sdk_location = Some(rstudio::sdk::SdkLocation {
+        root: root.to_path_buf(),
+        adb: Some(PathBuf::from(env!("CARGO_BIN_EXE_fake-adb"))),
+        emulator: None,
+        avdmanager: None,
+        sdkmanager: None,
+    });
+}
+
+#[test]
+fn storage_button_opens_the_device_storage_dialog() {
+    let root = project_with("dialog-storage", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.storage_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Storage").click_accesskit();
+    h.run();
+    assert!(h.state().studio.storage_open, "Storage did not open");
+    assert!(
+        h.query_by_label("Device Storage").is_some(),
+        "Device Storage window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.storage_serial = "emulator-5554".to_string();
+    h.state_mut().studio.storage_text = "Filesystem 1K-blocks Used Available Use% Mounted\n\
+         /dev/block/dm-60 26214400 13107200 13107200 50% /data\n"
+        .to_string();
+    h.run();
+    h.get_by_label("Parse").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("device 12.5 GB free of 25.0 GB (50.0%)").is_some(),
+        "storage reading row missing: {:?}",
+        h.state().studio.storage_error
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.storage_open);
+    assert!(h.query_by_label("Device Storage").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn abis_button_opens_the_device_abi_dialog() {
+    let root = project_with("dialog-abis", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.abilist_open);
+
+    // A pre-set SDK error keeps Device Manager's refresh off the machine.
+    h.state_mut().studio.sdk_error = Some("no sdk in test".to_string());
+    h.state_mut().studio.device_manager_open = true;
+    h.run();
+    h.get_by_label("ABIs").click_accesskit();
+    h.run();
+    assert!(h.state().studio.abilist_open, "ABIs did not open");
+    assert!(
+        h.query_by_label("Device ABIs").is_some(),
+        "Device ABIs window missing"
+    );
+
+    h.state_mut().studio.abilist_props = "ro.build.version.sdk=34\n\
+         ro.product.cpu.abilist=arm64-v8a,armeabi-v7a\n\
+         ro.sf.lcd_density=420\n\
+         persist.sys.locale=en-US\n"
+        .to_string();
+    h.run();
+    h.get_by_label("Capture spec").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("api 34, arm64-v8a, 420 dpi, en-US").is_some(),
+        "device spec summary row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.abilist_open);
+    assert!(h.query_by_label("Device ABIs").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dpad_button_opens_the_directional_pad_dialog() {
+    let root = project_with("dialog-dpad", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    use_fake_adb(&mut h.state_mut().studio, &root);
+    h.run();
+    assert!(!h.state().studio.dpad_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("DPad").click_accesskit();
+    h.run();
+    assert!(h.state().studio.dpad_open, "DPad did not open");
+    assert!(
+        h.query_by_label("Directional Pad").is_some(),
+        "Directional Pad window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.dpad_serial = "emulator-5554".to_string();
+    h.state_mut().studio.dpad_focusables_text = "Button A\nButton B\n".to_string();
+    h.run();
+    h.get_by_label("down").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("2 focusable(s), focus on Button B").is_some(),
+        "focus summary row missing: {:?}",
+        h.state().studio.dpad_message
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.dpad_open);
+    assert!(h.query_by_label("Directional Pad").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn media_button_opens_the_media_buttons_dialog() {
+    let root = project_with("dialog-media", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    use_fake_adb(&mut h.state_mut().studio, &root);
+    h.run();
+    assert!(!h.state().studio.media_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Media").click_accesskit();
+    h.run();
+    assert!(h.state().studio.media_open, "Media did not open");
+    assert!(
+        h.query_by_label("Media Buttons").is_some(),
+        "Media Buttons window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.media_serial = "emulator-5554".to_string();
+    h.run();
+    h.get_by_label("play").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("KEYCODE_MEDIA_PLAY: play").is_some(),
+        "media callback row missing: {:?}",
+        h.state().studio.media_last
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.media_open);
+    assert!(h.query_by_label("Media Buttons").is_none());
+    let _ = fs::remove_dir_all(&root);
+}

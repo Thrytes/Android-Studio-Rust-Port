@@ -31,69 +31,76 @@ the named source; where two sources disagree, both are kept with their dates.
 
 ## Performance
 
-Proposal measurements run interleaved on a shared machine; the `BENCHMARKS.md`
-rows are separate runs, so both sets are shown.
+Latest `BENCHMARKS.md` table (2026-12-21, HEAD d49dbd9, 9 samples, median
+milliseconds): `highlight_full` **3.851** (p95 3.962), `studio_open_fixture`
+**5.871**, `studio_open_stress` **25.229**, `large_file_full_highlight_10mb`
+**415.989**; `large_file_open_10mb` 21.488. The machine was shared (CPU load
+13% / 27% / 17% across the three invocations) with unrelated edits in the
+tree, so treat deltas with care.
 
-- `load_project` duplicate work removed (`PERF-load-project.md`, 2026-12-20):
-  `studio_open_fixture` 12.994 -> 7.500 ms (1.73x), `studio_open_stress`
-  57.854 -> 38.987 ms (1.48x); ranges overlap, 3 runs per side.
-  `BENCHMARKS.md`: `studio_open_fixture` 10.589 ms (2026-12-20, 9 runs), 6.954
-  ms (2026-12-21 at fcdad1d, 9 runs).
-- `filewatch::walk` uses `DirEntry::file_type` (`PERF-load-project-2.md`,
-  2026-12-20): fixture 7.561 -> 6.032 ms (1.25x, directional), stress
-  32.016 -> 20.253 ms (1.58x, clean).
-- Highlight `push_token` preallocates `kind:text` (`PERF-highlight.md`,
-  2026-12-20): `highlight_full` 9.909 -> 4.953 ms (2.00x). `BENCHMARKS.md`:
-  8.799 ms (2026-12-20, 5 runs), 4.637 ms (2026-12-21 at fcdad1d, 9 runs); the
-  proposal also cites the 2026-12-13 baseline 5.303 ms.
+Earlier `BENCHMARKS.md` runs: `highlight_full` 8.799 (2026-12-20, 5 runs),
+4.637 (2026-12-21 at fcdad1d, 9 runs), baseline 5.303 (2026-12-13);
+`studio_open_fixture` 10.589 (2026-12-20, 9 runs), 6.954 (2026-12-21 at
+fcdad1d, 9 runs).
+
+Proposal measurements (2026-12-20, interleaved, 3 runs per side):
+`load_project` fixture 12.994 -> 7.500 ms, stress 57.854 -> 38.987;
+`filewatch::walk` fixture 7.561 -> 6.032, stress 32.016 -> 20.253;
+`highlight_full` 9.909 -> 4.953.
 
 ## Quality
 
-- Clippy, non-shared modules (`docs/CLIPPY-TRIAGE.md`): priority-lint warning
-  blocks 428 -> 0 in allowed files; all-target warning blocks 708 -> 491;
-  files with a warning 338 -> 150; `cargo clippy --locked` afterwards: 230
-  warning blocks.
-- Clippy/rustfmt final cleanup (`docs/CLIPPY-TRIAGE.md`): allowed-file warnings
-  0; workspace warning blocks 47 -> 36; rustfmt debt 695 -> 473 distinct files
-  (remaining debt is pre-existing in untouched files).
+- Clippy final (`docs/CLIPPY-TRIAGE.md`): `cargo clippy --locked --all-targets`
+  -> **0 warning blocks**. Passes went 708 -> 263 -> 47 -> 41 -> 0 all-target
+  blocks; allowed-file warnings 428 -> 0; shared files 41 -> 0 (`studio.rs`
+  30, `gui.rs` 10, `main.rs` 1).
+- Suites at that point: lib **11061 passed**, gui **81 passed**, `rstudio` bin
+  **10 passed**, 0 failed.
+- rustfmt debt: 695 -> 473 distinct files; the rest is pre-existing in
+  untouched files.
 - Accessibility (`docs/ACCESSIBILITY-AUDIT.md`, 2026-12-18): all 5 findings
-  fixed in `gui.rs`, covered by widget tests where the harness can assert them;
-  later the A2-101 ComboBox got an accessible name (82e2811) and the A4-150 APK
-  Analyzer input `labelled_by` (cc75ac4).
-- Real bugs:
-  - `BUGFIX-6` logcat repaint, `BUGFIX-9` unbounded Gradle output,
-    `BUGFIX-11` deleted-file undo, `BUGFIX-15` crash recovery - patches
-    verified in a working copy; no `STATUS.md` verdict and not in the live
-    tree.
-  - `A4-A4.147` apksig: `parse` now accepts a run where at least one signing
-    scheme verified (before: every printed scheme had to be true).
-  - `A2-RS781` / `CONSOLIDATED-a2-studio` motionscene: `scene` re-quotes
-    unquoted attribute values.
-  - `A2-A2.100` extractstring: `escape` writes `\'` and `\\`, `unescape`
-    reverses them (14 module tests).
+  fixed in `gui.rs`; later A2-101 got an accessible ComboBox name (82e2811)
+  and A4-150 an APK Analyzer `labelled_by` (cc75ac4).
+- Real bugs landed: `A4-A4.147` apksig, `A2-RS781` motionscene quoting,
+  `A2-A2.100` extractstring escape/unescape (14 module tests).
+- `BUGFIX-6/9/11/15` (logcat repaint, Gradle output bound, deleted-file undo,
+  crash recovery) were verified as working-copy patches but had no `STATUS.md`
+  verdict and were not in the live tree at the recorded sources.
 
 ## Verification
 
-- Last full gate, `GATE-REPORT-3.md` (2026-12-20, HEAD 7686f33):
-  `scripts/verify.ps1` 8/8 steps; full workspace **11180 passed, 0 failed, 6
-  ignored** across 23 result groups.
-- Earlier full gate at 6096fa9 (`HANDOFF.md` / `GATE-REPORT-2.md`): **11175
-  passed, 0 failed, 6 ignored**. Both dated 2026-12-20; different HEADs, and
-  11180 is the later run.
-- Current suite gates at fcdad1d: lib **11052 passed**, GUI **67 passed**, 0
-  failed.
+- Real toolchain (`REAL-TOOLCHAIN-REPORT.md`, 2026-12-21): **4/4 suites PASS** -
+  `real_build` 1/1 (2963.07 s), `real_sync` 2/2 (52.89 s), `real_variants` 1/1
+  (9.86 s) and the `real_new_project` continuation 1/1 (39.91 s, deployed to
+  `dea7de7b7d29`); 0 failures.
+- Device integration (`DEVICE-EVIDENCE.md`): `gui_real_run::
+  edit_save_and_run_through_the_window` **PASS** - 1 passed, 0 failed, 45.47 s;
+  compatibility tier 0 exit 0, operations pass 6 / failed 0 / blocked 0 /
+  untested 3 / n/a 3, checks pass 2.
+- Last full gate (`GATE-REPORT-3.md`, 2026-12-20, HEAD 7686f33): `verify.ps1`
+  8/8 steps; workspace **11180 passed, 0 failed, 6 ignored** across 23 groups.
+  Earlier gate at 6096fa9: **11175 passed, 0 failed, 6 ignored**.
 - Release build (`RELEASE-BUILD-REPORT.md`, 2026-12-21, HEAD fcdad1d):
-  `cargo build --locked --release` **PASS**, 134 s wall (cargo "2m 14s");
-  `rstudio.exe --help` exit 0, binary 1,070,592 bytes. Release-mode lib tests
-  **FAILED**: 11050 passed, 2 failed - both `StorageFull` because D: had 0
-  bytes free, not assertion failures; rerun when disk space is available.
+  `cargo build --locked --release` PASS; `rstudio.exe --help` exit 0, binary
+  1,070,592 bytes. Release-mode lib tests: 11050 passed, 2 failed (`StorageFull`
+  when D: was full, not assertions).
+
+## Device evidence
+
+- Redmi 6A (`dea7de7b7d29`), Android 9 / API 28, MIUI V11: **31 row PASS**, 0
+  FAIL, 1 SKIPPED-API28 (wireless pairing) and 18 BLOCKED, plus the
+  `gui_real_run` integration PASS. Blocked rows are emulator/AVD/Wear,
+  Compose-only, multi-device or missing test dependencies.
+- Install consent: first adb installs failed with
+  `INSTALL_FAILED_USER_RESTRICTED`. Enabling Developer options -> "Install via
+  USB" and tapping the on-device "Install via USB?" dialog (Install / Deny,
+  10 s countdown) made every tested `adb install` flag combination succeed.
+  Consent does not survive uninstall.
 
 ## Blocked
 
-- Device/emulator rows: deployment, debugging, logcat, profiling and live
-  mirror acceptance (`COMPATIBILITY.md` "Not verified", `FEATURES.md` Blocked).
-  A physical device is attached as of 2026-12-21 (Redmi 6A, API 28); no
-  acceptance run is recorded, and emulator/AVD-specific rows still need a guest.
+- 18 device rows: emulator/AVD-only, Wear, Compose-only, multi-device or
+  missing test dependencies (`DEVICE-EVIDENCE.md`).
 - Compose preview rendering: needs the external Kotlin/Compose host
   (`.coding-progress/blockers.md`).
 - Signed packaging: unsigned candidate only, no signing credentials

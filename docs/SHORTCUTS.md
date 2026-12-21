@@ -192,17 +192,18 @@ also consumes a more-specific one, and the first registration wins.
 
 | Action | Old | New | Why |
 |---|---|---|---|
-| Copy Reference | Ctrl+Alt+Shift+R | Ctrl+Alt+Shift+Y | Ctrl+R (Replace) consumed the old chord first. Now only Ctrl+Y redo shadows it, and only while the editor is focused |
-| Override Members | Ctrl+O | Ctrl+Alt+Shift+G | Ctrl+O is Open File (`src/gui.rs:617`); handler and palette label now agree (`src/commandpalette.rs:64`) |
+| Copy Reference | Ctrl+Alt+Shift+R | Ctrl+Alt+Shift+Y | Ctrl+R (Replace) consumed the old chord first; nothing shadows Y now (the redo block is registered later) |
+| Override Members | Ctrl+O | Ctrl+Alt+Shift+G | Ctrl+O is Open File (`src/gui.rs:634`); handler and palette label now agree (`src/commandpalette.rs:64`) |
 
 Open File keeps Ctrl+O. There is no Copy Reference entry in the command
 palette, so its chord is only listed in this doc and in the handler comment
-(`src/gui.rs:750-752`).
+(`src/gui.rs:767-768`).
 
 Also on 2026-12-21: the superseded Ctrl+Alt+Shift+R macro-record and
 Ctrl+Alt+M macro-replay handlers were removed (the macro flow is Alt+M /
-Alt+Shift+M, `src/gui.rs:790-811`), and Rearrange Code's handler moved to
-`src/gui.rs:425-437`, above Ctrl+R, so Ctrl+Alt+Shift+R now reaches it.
+Alt+Shift+M, `src/gui.rs:808-825`), Rearrange Code's handler moved above
+Ctrl+R (`src/gui.rs:440-452`), and Reverse lines moved above Ctrl+R
+(`src/gui.rs:554-563`), so Ctrl+Alt+Shift+R and Ctrl+Alt+R now reach them.
 
 ### Remaining conflicts
 
@@ -212,7 +213,6 @@ by it and the listed action never runs.
 | Winner | Also consumes | Dead actions |
 |---|---|---|
 | Save `Ctrl+S` `src/gui.rs:516` | Ctrl+Alt+S, Ctrl+Alt+Shift+S | Settings (`:563`), Sort lines (`:555`) |
-| Replace `Ctrl+R` `src/gui.rs:538` | Ctrl+Alt+R | Reverse lines (`:596`) |
 | Parameter info `Ctrl+P` `src/gui.rs:501` | Ctrl+Alt+P, Ctrl+Alt+Shift+P | Project intelligence (`:968`), Expand postfix template (`:659`) |
 | Go to implementation `Ctrl+Alt+B` `src/gui.rs:715` | Ctrl+Alt+Shift+B | Annotate with blame (`:728`) |
 | Record macro `Alt+M` `src/gui.rs:791` | Alt+Shift+M | Replay macro (`:802`) |
@@ -228,10 +228,14 @@ by it and the listed action never runs.
 | Extract method `Ctrl+Alt+M` `src/gui.rs:782` | Ctrl+Alt+Shift+M | Export Markdown HTML (`:1253`) |
 | Surround with `Ctrl+Alt+T` `src/gui.rs:604` | Ctrl+Alt+Shift+T | Open related test / production class (`:1359`) |
 
-Ctrl+Alt+Shift+R is no longer in this table: Rearrange Code (`:425-437`) is
-now registered before Ctrl+R and gets the chord. Ctrl+Alt+Shift+G (Override
-Members, `:622-631`) has no earlier consumer. Ctrl+Alt+Shift+Y (Copy
-Reference, `:753-767`) is listed under conditional chains instead.
+Ctrl+R no longer shadows anything: Ctrl+Alt+R goes to Reverse lines
+(`:554-563`) and Ctrl+Alt+Shift+R to Rearrange Code (`:440-452`), both
+registered before it. Ctrl+Alt+Shift+G (Override Members, `:639-648`) has no
+earlier consumer. Ctrl+Alt+Shift+Y (Copy Reference, `:769-784`) is not
+shadowed either; see conditional chains for the Y ordering.
+
+Line numbers are as of the 2026-12-21 pass; the file is edited concurrently,
+so re-grep before relying on an exact line.
 
 Duplicate registrations (same action twice, second dead): Alt+B
 `src/gui.rs:871`, `:877` and `:883`; Insert `src/gui.rs:1308`, `:1331` and
@@ -243,9 +247,11 @@ Conditional chains - the first consumer only wins while its guard is active:
   Down/Up `:393`/`:396` are consumed before Shift+Enter (`:481`), Alt+Enter
   (`:487`), Shift+Tab (`:415`), Tab (`:417`), live-template Esc (`:420`),
   Alt+Shift+Up/Down (`:1053`/`:1062`) and the dialog lists.
-- Editor focused: Ctrl+Y redo `src/gui.rs:1037` consumes Ctrl+Shift+Y delete
-  line (`:998`) and Ctrl+Alt+Shift+Y Copy Reference (`:758`); Ctrl+Shift+Z
-  redo `:1035` consumes Ctrl+Alt+Shift+Z distraction-free mode (`:1412`).
+- Editor focused: Ctrl+Shift+Z redo `src/gui.rs:1052` consumes
+  Ctrl+Alt+Shift+Z distraction-free mode (`:1436`). Y has no such shadow:
+  Ctrl+Shift+Y delete line (`:1013`) and Ctrl+Alt+Shift+Y Copy Reference
+  (`:769`) are registered before the redo block (`:1049`), so they win and
+  Ctrl+Y redo (`:1054`) never sees those chords.
 - New-project wizard open: Esc `src/gui.rs:386` cancels it and returns from
   `shortcuts()`, so no other chord runs that frame.
 

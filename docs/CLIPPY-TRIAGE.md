@@ -290,18 +290,22 @@ The owner-locked shared files were cleaned in small groups.
 
 | Metric | Before | After | Delta |
 | --- | ---: | ---: | ---: |
-| All-target warning blocks | 41 | 3 | -38 |
-| `studio.rs` | 30 | 1 | -29 |
-| `gui.rs` | 10 | 2 | -8 |
+| All-target warning blocks | 41 | 0 | -41 |
+| `studio.rs` | 30 | 0 | -30 |
+| `gui.rs` | 10 | 0 | -10 |
 | `main.rs` | 1 | 0 | -1 |
 
-The three remaining blocks are `collapsible_match` in `gui.rs` (the suggested
-guard form makes the match non-exhaustive), `items_after_test_module` in
-`gui.rs` (large structural move) and `too_many_arguments` in `studio.rs`
-(public API design decision).
+All three remaining blocks were resolved. `collapsible_match` was removed by
+restructuring the match into an exhaustive `if let Some(loaded)` with a nested
+`if`/`else if`. `items_after_test_module` was removed by moving the two
+trailing dialog functions before the test module, leaving the test module at
+the end of `gui.rs`. `too_many_arguments` is a deliberate flat public API; it
+keeps an explicit `#[allow(clippy::too_many_arguments)]` with a doc reason.
 
-Suites: `cargo test --locked --lib` 11058 passed, 0 failed;
-`cargo test --locked --test gui` 73 passed, 0 failed;
+Final `cargo clippy --locked --all-targets`: **0 warning blocks**.
+
+Suites: `cargo test --locked --lib` 11061 passed, 0 failed;
+`cargo test --locked --test gui` 81 passed, 0 failed;
 `cargo test --locked --bin rstudio` 10 passed, 0 failed.
 
 Files changed: `src/studio.rs`, `src/gui.rs`, `src/main.rs`.
