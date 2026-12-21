@@ -46,7 +46,7 @@ same adb server, but keep one adb version on PATH to avoid server restarts.
 | Unit tests (JVM) | `fixture` | Fixture with `src/test` sources. |
 | Build | `fixture` | Gradle assemble of a fixture. |
 | Artifact lookup | `fixture` | Locate the produced APK. |
-| Deployment (install + launch) | `device` | Build a fixture APK and `adb install`/`am start` on `dea7de7b7d29`. |
+| Deployment (install + launch) | `device` | Build a fixture APK and `adb install`/`am start` on `dea7de7b7d29`. MIUI currently refuses adb installs (`INSTALL_FAILED_USER_RESTRICTED`) until "Install via USB" is enabled in Developer options. |
 | Debugging (JDWP attach, breakpoints) | `device` | Debug APK + attach; Java debugging works on API 28. |
 | Logcat capture | `device` | `adb logcat` read from the phone. |
 | Performance (basic cpu/mem/heap) | `device` | `dumpsys` / heap dump on API 28. |
@@ -78,6 +78,8 @@ counted as success.
 2. Build a fixture APK (`gradlew.bat assembleDebug`) and add an install/launch
    row. Deployment is `untested` today even with the device; it becomes a real
    `pass` only once the harness installs and launches on `dea7de7b7d29`.
+   The current blocker is MIUI: enable Developer options -> "Install via USB"
+   (the harness already records the refusal as `failed`, never `pass`).
 3. Checks that can pass on this device first: deployment, launch, logcat,
    screenshot, input, mirroring, debugger attach, basic performance/stability.
 4. Keep wireless pairing and newer-API behavior `untested` until an

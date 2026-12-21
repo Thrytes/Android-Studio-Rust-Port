@@ -27,13 +27,13 @@ helper; groups 29 and 30 are 20/20 partial.
 
 | Candidate | Evidence required | Current state |
 |---|---|---|
-| v0.1 | Safe everyday editing, real project sync, build, tests and deployment | Partial: editing, sync, build and deploy paths exist and are tested on fixtures; real Gradle/device acceptance needs the SDK and an authorized device. |
+| v0.1 | Safe everyday editing, real project sync, build, tests and deployment | Partial: editing, sync, build and deploy paths exist and are tested on fixtures; real Gradle/device acceptance is unrecorded (JDK, Android SDK and a device are present in the 2026-12-21 environment). |
 | v0.2 | Shared production services, catalog reconciliation and working subsystem integration | Partial: action registry, edit transactions, debug session, task runner, device operations and the 800-row ledger exist; 231 rows are `partial` and 173 `helper`. |
 | v0.3 | Public-alpha candidate: downloadable Windows build, polished UI, reproducible benchmarks, ten-project compatibility report | Not met: no installer yet, GUI benchmark numbers unmeasured, compatibility tier 0 (fixtures) only. |
 | v0.4 | Verified Linux workflows and platform abstractions | Not met: Windows-first; Linux workflows have not been run. |
 | v0.5 | Equivalent GUI, CLI and MCP workflows | Partial: CLI subcommands and the read-only MCP server exist; equivalence replay is not complete. |
 | v0.6 | Validated language providers and safe semantic edits | Partial: refactorings and Kotlin LSP integration exist; provider comparisons against compiler output are not complete. |
-| v0.7 | Real preview, debugging and profiling workflows | Partial: Compose preview compilation is blocked without a Kotlin/Compose host; JDWP and profiler tooling exist but need a device session. |
+| v0.7 | Real preview, debugging and profiling workflows | Partial: Compose preview compilation is blocked without a Kotlin/Compose host; JDWP and profiler tooling exist, a device is attached, but no device session is recorded. |
 | v0.8 | Working extension SDK and verified macOS workflows | Not met: the extension SDK and macOS workflows are not started. |
 | v0.9 | Compatibility expansion, long-running stability and documented upgrade recovery | Not met: compatibility expansion, stability soak and upgrade recovery are not started. |
 | v1.0 | Production acceptance of supported workflows with disclosed limitations | Not met: production acceptance is not established. |
@@ -43,8 +43,9 @@ helper; groups 29 and 30 are 20/20 partial.
 ### Wiring backlog
 
 - [`docs/WIRING-QUEUE.md`](docs/WIRING-QUEUE.md): 39 shared-file rows
-  (29 `studio.rs`, 10 `gui.rs`) covering 62 unique RS ids. Recorded verdicts:
-  12 already covered, 10 patch applied, 15 queued, 1 blocked, 1 needs-author.
+  (29 `studio.rs`, 10 `gui.rs`) covering 62 unique RS ids. Recorded verdicts
+  (WIRING-QUEUE summary, 2026-12-20): 25 already covered, 12 patch applied,
+  1 queued, 1 blocked, 0 needs-author.
 - `src/studio.rs` and `src/gui.rs` are single-owner files; a worker claims a row
   atomically in `.coding-progress/claims/<id>.lock` before editing. Claims are
   never deleted.

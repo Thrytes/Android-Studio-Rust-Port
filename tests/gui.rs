@@ -2963,3 +2963,391 @@ class Child : Base() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Minimal PNG header: signature plus an IHDR chunk with the given size.
+fn png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    bytes.extend_from_slice(&13u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    bytes
+}
+
+#[test]
+fn paste_inside_a_string_literal_is_escaped_and_undoes_once() {
+    let source = "fun main() {\n    val message = \"hello\"\n}\n";
+    let root = project_with("paste-literal", &[("Main.kt", source)]);
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("Main.kt").click();
+    h.run();
+
+    let path = root.join("Main.kt");
+    let text = h.state().studio.doc().unwrap().text.clone();
+    let caret = text.find("hello").unwrap() + "hello".len();
+    h.state_mut().studio.restore_editor = Some((path, caret, caret));
+    h.run();
+    h.run();
+    assert_eq!(h.state().studio.doc().unwrap().caret, caret);
+
+    // One paste event, one frame: the shortcut must intercept it before the
+    // text widget inserts the clipboard verbatim and breaks the literal.
+    h.event(egui::Event::Paste("say \"hi\"\nnext\tline".to_string()));
+    h.step();
+
+    assert_eq!(
+        h.state().studio.doc().unwrap().text,
+        "fun main() {\n    val message = \"hellosay \\\"hi\\\"\\nnext\\tline\"\n}\n",
+        "the paste must be escaped into the string literal"
+    );
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run();
+    assert_eq!(
+        h.state().studio.doc().unwrap().text,
+        source,
+        "Ctrl+Z must undo the whole paste in one step"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn alt_d_opens_the_bitmap_density_inspector() {
+    let root = scratch("density-inspector");
+    fs::create_dir_all(root.join("app/src/main/res/drawable-hdpi")).unwrap();
+    fs::write(
+        root.join("app/src/main/res/drawable-hdpi/icon.png"),
+        png_header(48, 48),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("app/src/main/res/drawable-xxhdpi")).unwrap();
+    fs::write(
+        root.join("app/src/main/res/drawable-xxhdpi/icon.png"),
+        png_header(96, 96),
+    )
+    .unwrap();
+
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.density_inspect_open);
+
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::D);
+    h.run();
+    assert!(
+        h.state().studio.density_inspect_open,
+        "Alt+D did not open the density inspector"
+    );
+    assert!(
+        h.query_by_label("Bitmap densities").is_some(),
+        "Bitmap densities window missing"
+    );
+
+    h.state_mut().studio.density_name = "icon".to_string();
+    h.run();
+    assert!(
+        h.query_by_label_contains("drawable-hdpi: 48x48 px = 32.0x32.0 dp").is_some(),
+        "hdpi variant row missing"
+    );
+    assert!(
+        h.query_by_label_contains("drawable-xxhdpi: 96x96 px = 32.0x32.0 dp").is_some(),
+        "xxhdpi variant row missing"
+    );
+    assert!(
+        h.query_by_label_contains("2 variant(s), 0 mismatch").is_some(),
+        "summary row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.density_inspect_open);
+    assert!(h.query_by_label("Bitmap densities").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn new_build_type_dialog_previews_the_derived_script_and_assemble_task() {
+    let script = concat!(
+        "android {\n",
+        "    buildTypes {\n",
+        "        debug {\n",
+        "            isMinifyEnabled = false\n",
+        "        }\n",
+        "    }\n",
+        "}\n",
+    );
+    let root = project_with("buildtype-preview", &[("app/build.gradle.kts", script)]);
+    let mut h = harness(&root);
+    h.run();
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("New type").click_accesskit();
+    h.run();
+    assert!(h.state().studio.buildtype_open, "New type did not open");
+    assert!(
+        h.query_by_label("New Build Type").is_some(),
+        "New Build Type window missing"
+    );
+    // The Build panel's own "Preview" tab would make the dialog button ambiguous.
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.buildtype_script = script.to_string();
+    h.state_mut().studio.buildtype_name = "staging".to_string();
+    h.state_mut().studio.buildtype_base = "debug".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+
+    let studio = &h.state().studio;
+    assert_eq!(studio.buildtype_error, None);
+    assert!(
+        studio.buildtype_preview.contains("create(\"staging\")"),
+        "preview missing the new build type: {}",
+        studio.buildtype_preview
+    );
+    assert!(
+        h.query_by_label(":assembleStaging").is_some(),
+        "assemble task row missing"
+    );
+    assert!(
+        h.query_by_label("Run assemble task").is_some(),
+        "run button missing after a preview"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.buildtype_open);
+    assert!(h.query_by_label("New Build Type").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn create_build_type_dialog_previews_the_plan_and_its_tasks() {
+    let script = concat!(
+        "android {\n",
+        "    buildTypes {\n",
+        "        debug {\n",
+        "            isMinifyEnabled = false\n",
+        "        }\n",
+        "    }\n",
+        "}\n",
+    );
+    let root = project_with("buildtype-plan", &[("app/build.gradle.kts", script)]);
+    let mut h = harness(&root);
+    h.run();
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("BuildType").click_accesskit();
+    h.run();
+    assert!(h.state().studio.build_type_open, "BuildType did not open");
+    assert!(
+        h.query_by_label("Create Build Type").is_some(),
+        "Create Build Type window missing"
+    );
+    // The Build panel's own "Preview" tab would make the dialog button ambiguous.
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.build_type_name = "staging".to_string();
+    h.state_mut().studio.build_type_base = "debug".to_string();
+    h.state_mut().studio.build_type_flavors = "demo".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+
+    let studio = &h.state().studio;
+    assert_eq!(studio.build_type_error, None);
+    assert!(studio.build_type_plan.is_some(), "no plan after Preview");
+    assert!(
+        h.query_by_label("2 build type(s): debug, staging").is_some(),
+        "plan summary row missing"
+    );
+    assert!(
+        h.query_by_label(":assembleDemoStaging").is_some(),
+        "new assemble task row missing"
+    );
+    assert!(
+        h.query_by_label("Run assemble").is_some(),
+        "run button missing after a plan"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.build_type_open);
+    assert!(h.query_by_label("Create Build Type").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn alt_shift_p_opens_the_nine_patch_seam_lint() {
+    let root = project_with("seam-lint", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.seam_open);
+
+    h.key_press_modifiers(
+        egui::Modifiers::ALT.plus(egui::Modifiers::SHIFT),
+        egui::Key::P,
+    );
+    h.run();
+    assert!(
+        h.state().studio.seam_open,
+        "Alt+Shift+P did not open the seam lint"
+    );
+    assert!(
+        h.query_by_label("Nine-patch seams").is_some(),
+        "Nine-patch seams window missing"
+    );
+
+    // Two separate top stretches and one left stretch: uneven horizontally.
+    h.state_mut().studio.seam_border = "9x9 2,0 3,0 6,0 7,0 0,4".to_string();
+    h.run();
+    assert!(
+        h.query_by_label_contains("uneven horizontal stretch (2 region(s))").is_some(),
+        "horizontal seam issue missing"
+    );
+    assert!(h.query_by_label_contains("stretch region at x 2..3").is_some());
+    assert!(h.query_by_label_contains("stretch region at y 4..4").is_some());
+    assert!(h.query_by_label_contains("1 issue(s)").is_some());
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.seam_open);
+    assert!(h.query_by_label("Nine-patch seams").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn alt_h_opens_the_theme_inheritance_explorer() {
+    let root = project_with(
+        "theme-explorer",
+        &[(
+            "app/src/main/res/values/styles.xml",
+            "<resources>\n    <style name=\"Theme.Child\" parent=\"Theme.Parent\">\n        <item name=\"background\">#111111</item>\n    </style>\n    <style name=\"Theme.Parent\">\n        <item name=\"android:textColor\">#222222</item>\n    </style>\n</resources>\n",
+        )],
+    );
+    let mut h = harness(&root);
+    h.state_mut().studio.preview_theme = "Theme.Child".to_string();
+    h.run();
+    assert!(!h.state().studio.theme_explorer_open);
+
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::H);
+    h.run();
+    assert!(
+        h.state().studio.theme_explorer_open,
+        "Alt+H did not open the theme explorer"
+    );
+    assert!(
+        h.query_by_label("Theme inheritance").is_some(),
+        "Theme inheritance window missing"
+    );
+    assert!(
+        h.query_by_label_contains("Theme.Child (parent Theme.Parent)")
+            .is_some(),
+        "theme chain row missing"
+    );
+    assert!(
+        h.query_by_label_contains("TextView.background = #111111 (from theme)")
+            .is_some(),
+        "resolved attribute row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.theme_explorer_open);
+    assert!(h.query_by_label("Theme inheritance").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn alt_s_opens_the_shrinker_report_dialog() {
+    let root = project_with("shrinker-report", &[("a.txt", "alpha")]);
+    let report = root.join("resources.txt");
+    fs::write(
+        &report,
+        "app/src/main/res/drawable/icon.png 1.5K referenced from com.app.Main\n- app/src/main/res/drawable/gone.png 800\n",
+    )
+    .unwrap();
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.shrink_open);
+
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::S);
+    h.run();
+    assert!(
+        h.state().studio.shrink_open,
+        "Alt+S did not open the shrinker report"
+    );
+    assert!(
+        h.query_by_label("Shrinker report").is_some(),
+        "Shrinker report window missing"
+    );
+
+    let report_text = fs::read_to_string(&report).unwrap();
+    h.state_mut().studio.shrink_entries = rstudio::shrinkreport::parse(&report_text);
+    h.run();
+    assert!(
+        h.query_by_label_contains("2 resource(s): 1 kept (1.5 KB), 1 removed (800 B)")
+            .is_some(),
+        "report summary row missing"
+    );
+    h.state_mut().studio.shrink_query = "drawable/icon.png".to_string();
+    h.run();
+    assert!(
+        h.query_by_label_contains("drawable/icon.png: referenced from com.app.Main")
+            .is_some(),
+        "keep reason row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.shrink_open);
+    assert!(h.query_by_label("Shrinker report").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn alt_shift_t_opens_the_bitmap_tiling_dialog() {
+    let root = project_with("bitmap-tiling", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.tile_open);
+
+    h.key_press_modifiers(
+        egui::Modifiers::ALT.plus(egui::Modifiers::SHIFT),
+        egui::Key::T,
+    );
+    h.run();
+    assert!(
+        h.state().studio.tile_open,
+        "Alt+Shift+T did not open the bitmap tiling dialog"
+    );
+    assert!(
+        h.query_by_label("Bitmap tiling").is_some(),
+        "Bitmap tiling window missing"
+    );
+
+    h.state_mut().studio.tile_source = "tile".to_string();
+    h.state_mut().studio.tile_surface = "100x50".to_string();
+    h.state_mut().studio.tile_size = "30x20".to_string();
+    h.run();
+    assert!(
+        h.query_by_label_contains("android:tileMode=\"repeat\"").is_some(),
+        "wrapped drawable row missing"
+    );
+    assert!(
+        h.query_by_label_contains("100x50 surface, 30x20 tile: 4x3 tiles").is_some(),
+        "tile count row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.tile_open);
+    assert!(h.query_by_label("Bitmap tiling").is_none());
+    let _ = fs::remove_dir_all(&root);
+}

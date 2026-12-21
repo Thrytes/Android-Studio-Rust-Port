@@ -92,6 +92,8 @@ rows are separate runs, so both sets are shown.
 
 - Device/emulator rows: deployment, debugging, logcat, profiling and live
   mirror acceptance (`COMPATIBILITY.md` "Not verified", `FEATURES.md` Blocked).
+  A physical device is attached as of 2026-12-21 (Redmi 6A, API 28); no
+  acceptance run is recorded, and emulator/AVD-specific rows still need a guest.
 - Compose preview rendering: needs the external Kotlin/Compose host
   (`.coding-progress/blockers.md`).
 - Signed packaging: unsigned candidate only, no signing credentials

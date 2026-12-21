@@ -71,6 +71,46 @@ Extra unnamed widgets found while opening the audited dialogs were also fixed:
 the SVG artwork editor, the AVD wizard's API/ABI/system-image/profile combos
 and RAM/cores sliders, and the Change Signature index slider.
 
+## Day 2 sweep (2026-12-21)
+
+Scope: every interactive widget inside a dialog/window in `src/gui.rs` that
+still had no accessible name. Widget counts are sourced from
+`.coding-progress/proposals/A11Y-names.md`; the change is `A11Y-names.patch`
+(196 gui.rs hunks, applied whole - 0 skipped).
+
+| Gate | Command | Result |
+|---|---|---|
+| compile | `cargo check --locked` | ok |
+| GUI suite | `cargo test --locked --test gui` | 69 passed, 0 failed |
+| a11y tests | `cargo test --locked --test gui -- audited_widgets_expose_accessible_names audited_form_inputs_expose_accessible_names` | 2 passed, 0 failed |
+| library suite | `cargo test --locked --lib` | 11055 passed, 0 failed |
+
+Both a11y tests are integration tests in `tests/gui.rs`; the `--lib` variants
+match no test (`running 0 tests`, 11055 filtered out). Re-checked 2026-12-21:
+`--test gui` 69 passed; the a11y pair alone 2 passed (67 filtered out).
+
+**226 widgets named across 98 dialog/window functions:**
+
+| Kind | Count | Name source |
+|---|---|---|
+| TextEdit / Slider | 210 | `.labelled_by(caption.id)`; an unbound caption is captured as `let a11y_label_N = ui.label(...)` |
+| ComboBox | 11 | `widget_info` with `Role::ComboBox` and the caption as name (7 further combos already had one; duplicates removed) |
+| Icon-only Button | 4 | "Previous pending change", "Next pending change", "Move up", "Move down" |
+| Checkbox (`without_text`) | 1 | `WidgetInfo::selected(Role::CheckBox, ..., "Stage line: {line}")` in Stage Lines |
+
+**Remaining unnamed (deliberate):**
+
+- Multiline output/listing panes with no caption at all (read-only dumps such as
+  `git_view`'s commit message, `signing_config_text`,
+  `dependency_scope_script`). Naming them needs a new visible caption - a UI
+  change beyond a minimal name.
+- Widgets whose caption sits in a conditional branch that may not render with
+  them (13 sites rejected by the guard), and before/after pairs sharing one
+  caption (`mic_before_text` / `mic_after_text`, ...).
+- `ui.selectable_label(...)` rows: already named by their text.
+- Buttons with dynamic but meaningful text (`ui.button(key)`,
+  `ui.button(label)`, `format!(...)`): already named.
+
 ## Priority order
 
 1. **Finding 3 - unnamed form inputs (12 sites).** A screen-reader user cannot

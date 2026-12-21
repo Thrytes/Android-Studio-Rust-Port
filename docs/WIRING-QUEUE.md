@@ -18,8 +18,9 @@ the recorded evidence says so.
 
 The proposal ledger (`.coding-progress/proposals/STATUS.md`, updated
 2026-12-20) classifies 37 patches: 17 applies-clean, 18 already applied,
-1 partially applied (`A1-A1.036`) and 1 validated but blocked by drift
-(`A5-039`). That is patch-level, not one verdict per queue row.
+1 partially applied (`A1-A1.036`) and 1 retired as already present
+(`A5-039`; the watch-evaluation feature is live - see the `start_debug()` row).
+That is patch-level, not one verdict per queue row.
 
 Verdict key: **already covered** (works on HEAD, no patch needed), **patch
 applied** (wiring is in the tree), **needs-author** (patch conflicts or is
@@ -52,8 +53,8 @@ corrupt and must be regenerated), **blocked** (external dependency), **queued**
 | RS-168 | `load_location_route()` | GPX or KML is parsed. The UI copies replay commands instead of scheduling and checking updates. | `locationroute.rs` | patch applied | SUPPORT-RS-168 wires `start_location_replay` / `step_location_replay` through hidden adb; A4-060 retired (replay functions and controls already live). |
 | RS-169 | `next_posture()` | Cycles a local label and prepares a command. No guest response is checked. | `foldableposture.rs` | already covered | A4.061 mark: already covered on HEAD. Needs an emulator for guest proof. |
 | RS-173 | `load_system_images()` | The helper filters a provided SDK listing by host ABI. API and ABI selection inside creation remains incomplete. | `avd.rs` | already covered | A4.063 mark; SUPPORT-RS-173 also applied (`create_avd` honours the selected image). Remaining scan/filter limit noted in `SUPPORT-RS-173.md`. |
-| RS-195 | `run_active()` | The toolbar reuses current settings. The immutable last-run record now exists and `rerun_last` repeats it, but no GUI path calls `rerun_last`. | none named in the row | queued | `last_run` + `rerun_last` are implemented and unit-tested (`rerun_repeats_the_recorded_task_and_module`, `rerun_without_a_record_is_refused`, `rerun_refuses_a_record_from_another_project`). Patch `.coding-progress\proposals\SUPPORT-RS-195-2.patch` is re-appliable (`git apply --check` exit 0), but an apply attempt on 2026-12-20 was reversed: `cargo test --locked --test gui` failed to compile with E0428 (duplicate `watchpoint_rejects_a_malformed_spec_and_reports_a_missing_session` at `tests/gui.rs:2710` and `:2861`), unrelated to the patch; the lib suite was not run. |
-| RS-201, RS-211, RS-215, RS-218 | `start_debug()` | The handler forwards a port, reads VM identity and removes the forward. It retains no debug loop or source association. Step logic exists in the model. The UI attach path closes the connection before a user can step. Resume and pause require a live session. The current attach path returns after reading VM identity. No running thread selector backed by an active debugger was found. | `debugger_client.rs`, `debugger.rs` | patch applied | SUPPORT-RS-201 adds `poll_debug_event` (the missing debug loop) and is in the debugger batch (5ed36cf). A5-039 (watch evaluation) is still blocked by drift -> needs-author for that part. |
+| RS-195 | `run_active()` | The toolbar reuses current settings. The immutable last-run record now exists and `rerun_last` repeats it, but no GUI path calls `rerun_last`. | none named in the row | queued | `last_run` + `rerun_last` are implemented and unit-tested (`rerun_repeats_the_recorded_task_and_module`, `rerun_without_a_record_is_refused`, `rerun_refuses_a_record_from_another_project`). Patch `.coding-progress\proposals\SUPPORT-RS-195-2.patch` is re-appliable (`git apply --check` exit 0); the 2026-12-20 apply attempt was reversed on an unrelated E0428 duplicate-test compile error, which is gone now (`watchpoint_rejects_a_malformed_spec_and_reports_a_missing_session` is defined once at `tests/gui.rs:2817`). Next: re-apply and rerun the gui suite. |
+| RS-201, RS-211, RS-215, RS-218 | `start_debug()` | The handler forwards a port, reads VM identity and removes the forward. It retains no debug loop or source association. Step logic exists in the model. The UI attach path closes the connection before a user can step. Resume and pause require a live session. The current attach path returns after reading VM identity. No running thread selector backed by an active debugger was found. | `debugger_client.rs`, `debugger.rs` | patch applied | SUPPORT-RS-201 adds `poll_debug_event` (the missing debug loop) and is in the debugger batch (5ed36cf). A5-039 is retired: watch evaluation is already live (`watch_evaluates_a_supported_expression_against_the_suspended_frame` at `tests/gui.rs:2545`; `debug_evaluate_local` called at `src/gui.rs:20518`). |
 | RS-202 | `toggle_breakpoint_at_line()` | Gutter clicks update the model; ClassPrepare events bind breakpoints to running classes. | `debugger.rs` | already covered | `toggle_breakpoint_at_line` calls `debug.toggle_breakpoint` (`src/studio.rs`), and `studio_debug` handles ClassPrepare via `debugger::bind_class` (`src/studio_debug.rs`). |
 | RS-282 | `lsp_did_change()` | Local diagnostics are computed with or without a Kotlin server; server diagnostics stay conditional. | `lsp.rs` | already covered | `lsp_did_change` always fills `local_diagnostics` via `lsp::local_diagnostics` and merges them in `lsp_diagnostics` (`src/studio.rs`); the server `did_change` is sent only when a client exists. |
 | RS-390 | `poll()` | The polling path handles changed open documents. It does not establish project-wide create, remove and rename tracking. | `filewatch.rs` | patch applied | A1-RS390 is recorded as already applied in the A7 status ledger. |
@@ -90,14 +91,17 @@ Rows merge several RS ids by function, so the RS-id count is larger than the row
 count. The already-covered count includes one partial row
 (`device_tools_dialog`: RS-175/179/192 covered, remaining ids queued) and the
 patch-applied count includes two mixed rows (`rebuild_active`,
-`apk_analyzer_dialog`). Several covered rows are still end-to-end blocked by the
-Compose host or a device; their Evidence column says so.
+`apk_analyzer_dialog`). Several covered rows are still end-to-end unproven on the
+Compose host or a device; a device is attached as of 2026-12-21, but no
+acceptance run is recorded, and their Evidence column says so.
 
 The one queued row is RS-195: `last_run` / `rerun_last` exist and are
-unit-tested, but no GUI caller is wired yet and the apply attempt was blocked by
-an unrelated duplicate-test compile error; `.coding-progress\proposals\SUPPORT-RS-195-2.patch`
-is prepared and re-appliable. `textscale` has no caller, but the RS-771
-workbench-scaling behaviour is implemented through `zoomfit` + `editor_font_points`.
+unit-tested, but no GUI caller is wired yet. The earlier duplicate-test compile
+error is gone (`watchpoint_rejects_a_malformed_spec_and_reports_a_missing_session`
+is defined once, `tests/gui.rs:2817`), so `.coding-progress\proposals\SUPPORT-RS-195-2.patch`
+can be re-applied and the gui suite rerun. `textscale` has no caller, but the
+RS-771 workbench-scaling behaviour is implemented through `zoomfit` +
+`editor_font_points`.
 
 ## Final tally (2026-12-21)
 

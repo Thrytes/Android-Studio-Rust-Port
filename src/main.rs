@@ -874,6 +874,7 @@ fn mcp_server(session: Option<&Path>, token: Option<&str>) -> i32 {
     0
 }
 
+#[cfg(test)]
 fn mcp_call(params: &serde_json::Value) -> Result<serde_json::Value, (i32, String)> {
     mcp_call_session(params, None, None)
 }

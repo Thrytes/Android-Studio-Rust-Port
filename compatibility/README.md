@@ -150,7 +150,8 @@ current):
   `untested` 3 (build), `n/a` 3 (unit tests), no `blocked` and no `partial`.
 - Deployment: each project built or reused a debug APK, then
   `adb install -r` was refused by the device; the adb output is kept in
-  `details.steps`. A pass requires both install and launch verification.
+  `details.steps`. A pass requires both install and launch verification, and
+  API-gated steps are recorded as `skipped-for-api`, never `pass`.
   The app is uninstalled after a pass and left installed after a failure.
 - Real tiers are not implemented: `realProjects` is empty and `--tier 1` (or
   higher) exits 2. Deployment is `untested` without a device and

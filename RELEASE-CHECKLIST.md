@@ -133,8 +133,9 @@ committed ([`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/RELEASE
   - Open: not started.
 
 - [ ] **Real Gradle build and sync on a real project**
-  - Open: blocked on JDK, Android SDK and a warm Gradle cache; the real tests
-    are `#[ignore]`d. Deployment rows additionally need a device.
+  - Open: the 2026-12-21 environment has a JDK, Android SDK, Gradle cache
+    and an attached device, but `realProjects` is empty and the real tests are
+    `#[ignore]`d. Next: pin a project, then run the commands below.
   - Re-prove when the environment exists:
     ```powershell
     cargo test --test real_build -- --ignored --nocapture
@@ -146,8 +147,10 @@ committed ([`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/RELEASE
 ## Devices, Compose and platforms
 
 - [ ] **Device/emulator rows** (deployment, debugging, logcat, profiling, ...)
-  - Open: needs an authorized device or emulator; 38 device rows are blocked
-    ([`ROADMAP.md`](ROADMAP.md)). No command can prove these without a device.
+  - Open: an authorized device is attached (`adb`: `dea7de7b7d29`, Redmi 6A,
+    API 28), but the 38 device rows have no recorded run and several need a
+    specific AVD profile ([`ROADMAP.md`](ROADMAP.md)). Next: execute and record
+    them on the attached device.
 
 - [ ] **Compose preview rendering**
   - Open: needs an external Kotlin/Compose compiler and runtime host. Without
@@ -203,7 +206,8 @@ No candidate is met. Every box is unchecked, with the current status.
 
 - [ ] **v0.1** - Safe everyday editing, real project sync, build, tests and
   deployment - **partial**. Edit/sync/build/deploy paths exist and are tested on
-  fixtures; real Gradle and device rows are blocked or untested.
+  fixtures; real Gradle and device rows are untested (environment present, no
+  recorded run).
 - [ ] **v0.2** - Shared production services, catalog reconciliation and working
   subsystem integration - **partial**. 800-row ledger reconciled in part: 231
   rows `partial`, 173 `helper`, 39 shared-file rows still queued in
@@ -220,7 +224,8 @@ No candidate is met. Every box is unchecked, with the current status.
   **partial**. Refactorings and Kotlin LSP integration exist; compiler-output
   comparisons incomplete.
 - [ ] **v0.7** - Real preview, debugging and profiling workflows - **partial**.
-  Compose rendering blocked without a host; JDWP/profiler need a device session.
+  Compose rendering blocked without a host; JDWP/profiler have no recorded
+  device session (a device is attached).
 - [ ] **v0.8** - Working extension SDK and verified macOS workflows -
   **not met**. Not started.
 - [ ] **v0.9** - Compatibility expansion, long-running stability and documented
@@ -237,7 +242,7 @@ No candidate is met. Every box is unchecked, with the current status.
 - [ ] Ten distinct real projects pass the declared core workflow - **not met**:
   tier 1 not started, no pinned projects.
 - [ ] At least one genuine device/emulator deployment and debug session -
-  **not met**: blocked on an authorized device.
+  **not met**: a device is attached, but no deployment/debug session is recorded.
 - [ ] Usable Java and Kotlin editing - **partial**: editing and Kotlin LSP exist;
   provider comparisons against compiler output incomplete.
 - [ ] Basic XML and Compose support - **partial**: XML editing exists; Compose

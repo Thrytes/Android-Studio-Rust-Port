@@ -202,19 +202,19 @@ Test commands are copied from the source when it names one.
 | RS-453 | partial: RS-453 PARTIAL: src/searchinsel.rs complete; verified standalone rustc --edition 2021 --test src\searchinsel.rs -> 13 passed. No production caller -… | claim `.coding-progress/claims/A2.046.lock` | rustc --edition 2021 --test src\searchinsel.rs |
 | RS-780 | partial: RS-780 PARTIAL: src/caretvis.rs (caret width/blink parsing and visibility) verified standalone rustc --edition 2021 --test src\caretvis.rs -> see log… | claim `.coding-progress/claims/A2.044.lock` | rustc --edition 2021 --test src\caretvis.rs |
 
-## proposal pending (9)
+## proposal pending (9 recorded 2026-12-18; 6 applied since)
 
 | RS id | What is proven | Evidence source | Test command |
 |---|---|---|---|
 | RS-033 | proposal pending: A2.038 · RS-033 Extend and shrink selection | claim `.coding-progress/claims/A2.038.lock`, proposal `.coding-progress/proposals/A2-A2.038.md` | cargo test --lib extend_then_shrink_selection_round_trips<br>cargo test --locked --lib extend_then_shrink_selection_round_trips |
-| RS-042 | proposal pending: A1.009 · RS-042 - indexed symbol navigation | claim `.coding-progress/claims/A1.009.lock`, proposal `.coding-progress/proposals/A1-RS042.md` | rustc --test --edition 2021 src\project_index.rs<br>cargo test --locked --lib resolves_the_last_of_two_thousand_five_classes |
+| RS-042 | proposal pending: A1.009 · RS-042 - indexed symbol navigation · **recheck 2026-12-21: already applied (STATUS.md)** | claim `.coding-progress/claims/A1.009.lock`, proposal `.coding-progress/proposals/A1-RS042.md` | rustc --test --edition 2021 src\project_index.rs<br>cargo test --locked --lib resolves_the_last_of_two_thousand_five_classes |
 | RS-051 | proposal pending: A2.032 · RS-051 Go to last edit | claim `.coding-progress/claims/A2.032.lock`, proposal `.coding-progress/proposals/A2-A2.032.md` | cargo test --locked --lib go_to_last_edit_returns_to_the_edit_location |
 | RS-053 | proposal pending: A2.014 · RS-053 Recent files switcher | claim `.coding-progress/claims/A2.014.lock`, proposal `.coding-progress/proposals/A2-A2.014.md` | cargo test --locked --lib recent_files_switch_to_a_recently_used_file |
-| RS-067 | proposal pending: A3.001 · SEMLOCK · proposal | proposal `.coding-progress/proposals/A3-001.md` | cargo test --locked --lib rename<br>cargo test --locked --lib without_a_language_server |
-| RS-080 | proposal pending: A3.013 · RS-080 · Highlight usages in file · proposal | proposal `.coding-progress/proposals/A3-013.md`, commit `83ba7e5`, commit `bc10cbf` | cargo test --locked --lib selectionhighlight<br>cargo test --locked --test gui |
-| RS-112 | proposal pending: A3.020 · RS-112 · Resource name validation · proposal | proposal `.coding-progress/proposals/A3-020.md` | rustc --edition 2021 --test src\resqualifier.rs -o target\tmp\a3-020-resqualifier-tests.exe<br>cargo test --locked --lib resqualifier |
-| RS-120 | proposal pending: A3.018 / RS-120 · Jump from manifest to component | proposal `.coding-progress/proposals/A3-120.md` | cargo test --locked --lib manifest_component |
-| RS-417 | proposal pending: A1.014 · RS-416 - mark folder excluded | proposal `.coding-progress/proposals/A1-RS416.md` | rustc --test --edition 2021 src\excludedfolder.rs<br>cargo test --locked --lib -- exclude |
+| RS-067 | proposal pending: A3.001 · SEMLOCK · proposal · **recheck 2026-12-21: already applied (STATUS.md)** | proposal `.coding-progress/proposals/A3-001.md` | cargo test --locked --lib rename<br>cargo test --locked --lib without_a_language_server |
+| RS-080 | proposal pending: A3.013 · RS-080 · Highlight usages in file · proposal · **recheck 2026-12-21: already applied (STATUS.md)** | proposal `.coding-progress/proposals/A3-013.md`, commit `83ba7e5`, commit `bc10cbf` | cargo test --locked --lib selectionhighlight<br>cargo test --locked --test gui |
+| RS-112 | proposal pending: A3.020 · RS-112 · Resource name validation · proposal · **recheck 2026-12-21: already applied (STATUS.md)** | proposal `.coding-progress/proposals/A3-020.md` | rustc --edition 2021 --test src\resqualifier.rs -o target\tmp\a3-020-resqualifier-tests.exe<br>cargo test --locked --lib resqualifier |
+| RS-120 | proposal pending: A3.018 / RS-120 · Jump from manifest to component · **recheck 2026-12-21: already applied (`manifest_component` wired at `src/studio.rs:6281`, `:16706`)** | proposal `.coding-progress/proposals/A3-120.md` | cargo test --locked --lib manifest_component |
+| RS-417 | proposal pending: A1.014 · RS-416 - mark folder excluded · **recheck 2026-12-21: already applied (STATUS.md)** | proposal `.coding-progress/proposals/A1-RS416.md` | rustc --test --edition 2021 src\excludedfolder.rs<br>cargo test --locked --lib -- exclude |
 
 ## blocked (2)
 
@@ -229,7 +229,7 @@ Test commands are copied from the source when it names one.
 
 - none
 
-### Proposals still pending A7 (21)
+### Proposals still pending A7 (18 as of 2026-12-21: 17 applies-clean + 1 partial; list below is the 2026-12-18 snapshot)
 
 - `.coding-progress/proposals/A1-CORE.md` - catalog ids: none named
 - `.coding-progress/proposals/A1-DOC.md` - catalog ids: none named

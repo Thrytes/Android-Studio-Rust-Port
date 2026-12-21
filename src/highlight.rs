@@ -526,10 +526,13 @@ enum ScanState {
 
 /// Iterate `(1-based line number, line text without '\n', has newline)`.
 fn lines(text: &str) -> impl Iterator<Item = (usize, &str, bool)> {
-    let count = text.split('\n').count();
-    text.split('\n')
-        .enumerate()
-        .map(move |(index, line)| (index + 1, line, index + 1 < count))
+    let mut parts = text.split('\n').peekable();
+    let mut number = 0usize;
+    std::iter::from_fn(move || {
+        let line = parts.next()?;
+        number += 1;
+        Some((number, line, parts.peek().is_some()))
+    })
 }
 
 /// 1-based line number containing char position `index` (clamped to the text).
@@ -582,6 +585,215 @@ fn raw_closes(chars: &[char], index: usize, hashes: usize) -> bool {
 
 /// Tokenise one line into `tokens`, carrying multi-line state in `state`.
 fn scan_line(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) {
+    if line.is_ascii() {
+        scan_line_ascii(line, state, tokens);
+    } else {
+        scan_line_chars(line, state, tokens);
+    }
+}
+
+/// Tokenise one ASCII line with byte indexing.
+///
+/// ASCII characters are one byte each, so this is exactly [`scan_line_chars`]
+/// without the per-line `Vec<char>` allocation and without Unicode table
+/// lookups: every char predicate below reduces to its ASCII byte equivalent.
+fn scan_line_ascii(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match *state {
+            ScanState::BlockComment { mut depth } => {
+                let start = i;
+                while i < bytes.len() && depth > 0 {
+                    if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                        depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                push_token_str(tokens, "cmt", &line[start..i]);
+                *state = if depth == 0 {
+                    ScanState::Normal
+                } else {
+                    ScanState::BlockComment { depth }
+                };
+            }
+            ScanState::RawString { hashes } => {
+                let start = i;
+                let mut closed = false;
+                while i < bytes.len() {
+                    if raw_closes_bytes(bytes, i, hashes) {
+                        i += 1 + hashes;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                push_token_str(tokens, "raw", &line[start..i]);
+                *state = if closed {
+                    ScanState::Normal
+                } else {
+                    ScanState::RawString { hashes }
+                };
+            }
+            ScanState::Normal => {
+                let c = bytes[i];
+                // Line comment.
+                if c == b'/' && bytes.get(i + 1) == Some(&b'/') {
+                    let start = i;
+                    i = bytes.len();
+                    push_token_str(tokens, "cmt", &line[start..i]);
+                    continue;
+                }
+                // Block comment (nested).
+                if c == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                    let start = i;
+                    i += 2;
+                    let mut depth = 1usize;
+                    while i < bytes.len() && depth > 0 {
+                        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                            depth += 1;
+                            i += 2;
+                        } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                            depth -= 1;
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    push_token_str(tokens, "cmt", &line[start..i]);
+                    if depth > 0 {
+                        *state = ScanState::BlockComment { depth };
+                    }
+                    continue;
+                }
+                // Raw string: r"..." / r#"..."# (also br#"..."#).
+                let raw_at = if c == b'r' {
+                    Some(i)
+                } else if c == b'b' && bytes.get(i + 1) == Some(&b'r') {
+                    Some(i + 1)
+                } else {
+                    None
+                };
+                if let Some(raw_at) = raw_at {
+                    let mut hashes_at = raw_at + 1;
+                    while bytes.get(hashes_at) == Some(&b'#') {
+                        hashes_at += 1;
+                    }
+                    if bytes.get(hashes_at) == Some(&b'"') {
+                        let hashes = hashes_at - raw_at - 1;
+                        let start = i;
+                        i = hashes_at + 1;
+                        let mut closed = false;
+                        while i < bytes.len() {
+                            if raw_closes_bytes(bytes, i, hashes) {
+                                i += 1 + hashes;
+                                closed = true;
+                                break;
+                            }
+                            i += 1;
+                        }
+                        push_token_str(tokens, "raw", &line[start..i]);
+                        if !closed {
+                            *state = ScanState::RawString { hashes };
+                        }
+                        continue;
+                    }
+                }
+                // String or char literal. Normal strings do not span lines.
+                if c == b'"' || c == b'\'' {
+                    let quote = c;
+                    let start = i;
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != quote {
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                            i += 1;
+                        }
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                    push_token_str(tokens, "str", &line[start..i]);
+                    continue;
+                }
+                // Annotation.
+                if c == b'@' {
+                    let start = i;
+                    i += 1;
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    push_token_str(tokens, "ann", &line[start..i]);
+                    continue;
+                }
+                // Number.
+                if c.is_ascii_digit() {
+                    let start = i;
+                    while i < bytes.len()
+                        && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+                    {
+                        i += 1;
+                    }
+                    push_token_str(tokens, "num", &line[start..i]);
+                    continue;
+                }
+                // Identifier.
+                if c.is_ascii_alphabetic() || c == b'_' {
+                    let start = i;
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    push_token_str(tokens, "id", &line[start..i]);
+                    continue;
+                }
+                // Horizontal whitespace.
+                if ascii_whitespace(c) {
+                    let start = i;
+                    while i < bytes.len() && ascii_whitespace(bytes[i]) {
+                        i += 1;
+                    }
+                    push_token_str(tokens, "ws", &line[start..i]);
+                    continue;
+                }
+                // Punctuation.
+                push_token_str(tokens, "punct", &line[i..i + 1]);
+                i += 1;
+            }
+        }
+    }
+}
+
+/// `char::is_whitespace` for an ASCII byte (vertical tab included).
+fn ascii_whitespace(byte: u8) -> bool {
+    byte.is_ascii_whitespace() || byte == 0x0B
+}
+
+/// Does the quote at `index` close a raw string with `hashes` '#' characters?
+fn raw_closes_bytes(bytes: &[u8], index: usize, hashes: usize) -> bool {
+    bytes.get(index) == Some(&b'"')
+        && (0..hashes).all(|offset| bytes.get(index + 1 + offset) == Some(&b'#'))
+}
+
+/// Push `kind:text` for an already-sliced `&str` (the ASCII path).
+fn push_token_str(tokens: &mut Vec<String>, kind: &str, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let mut token = String::with_capacity(kind.len() + 1 + text.len());
+    token.push_str(kind);
+    token.push(':');
+    token.push_str(text);
+    tokens.push(token);
+}
+
+/// Tokenise one line into `tokens` using `char` indexing (nonzero-width
+/// characters; the ASCII fast path is [`scan_line_ascii`]).
+fn scan_line_chars(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) {
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -764,6 +976,21 @@ pub fn tokens_for_lines(text: &str, start_line: usize, end_line: usize) -> Vec<S
         return tokens;
     }
     let mut state = ScanState::Normal;
+    if start_line == 1 {
+        // The range starts at the first line, so every scanned token belongs to
+        // the result: scan straight into `tokens` instead of collecting each
+        // line into a scratch vector and moving it over.
+        for (number, line, has_newline) in lines(text) {
+            scan_line(line, &mut state, &mut tokens);
+            if has_newline {
+                tokens.push("ws:\n".to_string());
+            }
+            if number >= end_line {
+                break;
+            }
+        }
+        return tokens;
+    }
     let mut line_tokens = Vec::new();
     for (number, line, has_newline) in lines(text) {
         line_tokens.clear();
@@ -1102,7 +1329,7 @@ mod tests {
 
     #[test]
     fn dirty_range_counts_chars_not_bytes() {
-        let range = dirty_range("héllo\nwörld", "héllo\nwXrld").unwrap();
+        let range = dirty_range("hÃƒÂ©llo\nwÃƒÂ¶rld", "hÃƒÂ©llo\nwXrld").unwrap();
         assert_eq!(
             range,
             DirtyRange {
@@ -1317,7 +1544,7 @@ mod tests {
 
     #[test]
     fn retag_preserves_text_with_multibyte_chars() {
-        let text = "val é = \"\"\"\nSELECT 'ü' FROM t\n\"\"\"\n";
+        let text = "val ÃƒÂ© = \"\"\"\nSELECT 'ÃƒÂ¼' FROM t\n\"\"\"\n";
         let tokens = all_tokens(text);
         let retagged = retag_injections(&tokens, text);
         assert_eq!(tokens_text(&retagged), text);

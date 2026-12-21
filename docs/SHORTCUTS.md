@@ -1,10 +1,10 @@
 # Keyboard shortcuts
 
 Every chord below comes from the code: the hard-coded handlers in
-`shortcuts()` (`src/gui.rs:324-1376`, keys consumed with
+`shortcuts()` (`src/gui.rs:368-1517`, keys consumed with
 `input_mut(...consume_key...)`), the toolbar Alt+letter mnemonics
-(`src/gui.rs:1431-1456`), and the default keymap in `src/keymap.rs`.
-Nothing here is invented. Last audited 2026-12-20
+(`src/gui.rs:1532-1598`), and the default keymap in `src/keymap.rs`.
+Nothing here is invented. Last audited 2026-12-21
 (`.coding-progress/SHORTCUT-AUDIT.md` has the full chord -> handler -> line table).
 
 **Rebindable vs hard-coded.** `src/keymap.rs` defines 15 default actions and
@@ -37,7 +37,7 @@ tables mark keymap-listed chords as *rebindable (stored)*.
 | Ctrl+Alt+Shift+C | Convert (units, colours, ...) | hard-coded |
 | Ctrl+Alt+Shift+Insert | New scratch file | hard-coded |
 | Ctrl+Alt+Shift+P | Expand postfix template | hard-coded |
-| Ctrl+Alt+Shift+R | Rearrange code | hard-coded - shadowed by Ctrl+R (Replace), see Known conflicts |
+| Ctrl+Alt+Shift+R | Rearrange code | hard-coded |
 | Ctrl+Alt+M | Extract method | hard-coded |
 | Ctrl+Alt+N | Inline variable | hard-coded |
 | Ctrl+Alt+V | Introduce variable | hard-coded |
@@ -173,8 +173,8 @@ binding has no handler.
 
 ## Alt+letter toolbar mnemonics
 
-`alt_mnemonic` (`src/gui.rs:19266-19285`) reads Alt+letter in the toolbar
-(`src/gui.rs:1431-1456`): Alt+F opens a project, Alt+G go to file, Alt+N new
+`alt_mnemonic` (`src/gui.rs:21290`) reads Alt+letter in the toolbar
+(`src/gui.rs:1548-1614`): Alt+F opens a project, Alt+G go to file, Alt+N new
 module, Alt+R recent files, Alt+D refresh devices, Alt+S sync project,
 Alt+B toggle build, Alt+U run active. The reader does not consume the key, and
 `shortcuts()` runs first, so Alt+G, Alt+N, Alt+S and Alt+B never fire
@@ -188,12 +188,21 @@ handler's Ctrl/Command, Alt and Shift must be held, but **extra Alt/Shift on
 the key press is ignored**. A less-specific chord registered earlier therefore
 also consumes a more-specific one, and the first registration wins.
 
-### Chords changed (2026-12-20)
+### Chords changed (2026-12-21)
 
 | Action | Old | New | Why |
 |---|---|---|---|
-| Copy Reference | Ctrl+Alt+Shift+R | Ctrl+Alt+Shift+Y | Ctrl+R (Replace) consumed the old chord first |
-| Override Members | Ctrl+O | Ctrl+Alt+Shift+G | Ctrl+O is Open File; handler and palette label now agree |
+| Copy Reference | Ctrl+Alt+Shift+R | Ctrl+Alt+Shift+Y | Ctrl+R (Replace) consumed the old chord first. Now only Ctrl+Y redo shadows it, and only while the editor is focused |
+| Override Members | Ctrl+O | Ctrl+Alt+Shift+G | Ctrl+O is Open File (`src/gui.rs:617`); handler and palette label now agree (`src/commandpalette.rs:64`) |
+
+Open File keeps Ctrl+O. There is no Copy Reference entry in the command
+palette, so its chord is only listed in this doc and in the handler comment
+(`src/gui.rs:750-752`).
+
+Also on 2026-12-21: the superseded Ctrl+Alt+Shift+R macro-record and
+Ctrl+Alt+M macro-replay handlers were removed (the macro flow is Alt+M /
+Alt+Shift+M, `src/gui.rs:790-811`), and Rearrange Code's handler moved to
+`src/gui.rs:425-437`, above Ctrl+R, so Ctrl+Alt+Shift+R now reaches it.
 
 ### Remaining conflicts
 
@@ -202,40 +211,47 @@ by it and the listed action never runs.
 
 | Winner | Also consumes | Dead actions |
 |---|---|---|
-| Save `Ctrl+S` `src/gui.rs:415` | Ctrl+Alt+S, Ctrl+Alt+Shift+S | Settings (`:460`), Sort lines (`:450`) |
-| Replace `Ctrl+R` `src/gui.rs:437` | Ctrl+Alt+R, Ctrl+Alt+Shift+R | Reverse lines (`:493`), Rearrange code (`:518`) |
-| Parameter info `Ctrl+P` `src/gui.rs:400` | Ctrl+Alt+P, Ctrl+Alt+Shift+P | Project intelligence (`:864`), Expand postfix template (`:565`) |
-| Go to implementation `Ctrl+Alt+B` `src/gui.rs:622` | Ctrl+Alt+Shift+B | Annotate with blame (`:630`) |
-| Record macro `Alt+M` `src/gui.rs:697` | Alt+Shift+M | Replay macro (`:706`) |
-| Implement members `Ctrl+I` `src/gui.rs:542` | Ctrl+Shift+I, Ctrl+Alt+I | Quick definition (`:803`), Change impact (`:873`) |
-| Live templates `Ctrl+J` `src/gui.rs:596` | Ctrl+Shift+J, Ctrl+Alt+Shift+J | Join lines (`:885`), JSON path tool (`:1157`) |
-| Introduce variable `Ctrl+Alt+V` `src/gui.rs:727` | Ctrl+Alt+Shift+V | Layout validation (`:907`) |
-| Extend selection `Ctrl+W` `src/gui.rs:1001` | Ctrl+Shift+W | Shrink selection (`:1005`) |
-| Find next `F3` `src/gui.rs:1036` | Shift+F3 | Find previous (`:1039`) |
-| Run active `Ctrl+F9` `src/gui.rs:1047` | Ctrl+Shift+F9 | Rebuild (`:1053`) |
-| Toggle bookmark `F11` `src/gui.rs:1065` | Shift+F11 | Bookmarks list (`:1068`) |
-| Recent locations `Ctrl+Shift+E` `src/gui.rs:441` | Ctrl+Alt+Shift+E | Emoji picker (`:1121`) |
-| Reformat code `Ctrl+Alt+L` `src/gui.rs:818` | Ctrl+Alt+Shift+L | Line filter (`:1135`) |
-| Extract method `Ctrl+Alt+M` `src/gui.rs:689` | Ctrl+Alt+Shift+M | Export Markdown HTML (`:1145`) |
-| Surround with `Ctrl+Alt+T` `src/gui.rs:501` | Ctrl+Alt+Shift+T | Open related test / production class (`:1244`) |
+| Save `Ctrl+S` `src/gui.rs:516` | Ctrl+Alt+S, Ctrl+Alt+Shift+S | Settings (`:563`), Sort lines (`:555`) |
+| Replace `Ctrl+R` `src/gui.rs:538` | Ctrl+Alt+R | Reverse lines (`:596`) |
+| Parameter info `Ctrl+P` `src/gui.rs:501` | Ctrl+Alt+P, Ctrl+Alt+Shift+P | Project intelligence (`:968`), Expand postfix template (`:659`) |
+| Go to implementation `Ctrl+Alt+B` `src/gui.rs:715` | Ctrl+Alt+Shift+B | Annotate with blame (`:728`) |
+| Record macro `Alt+M` `src/gui.rs:791` | Alt+Shift+M | Replay macro (`:802`) |
+| Implement members `Ctrl+I` `src/gui.rs:632` | Ctrl+Shift+I, Ctrl+Alt+I | Quick definition (`:907`), Change impact (`:977`) |
+| Live templates `Ctrl+J` `src/gui.rs:686` | Ctrl+Shift+J, Ctrl+Alt+Shift+J | Join lines (`:989`), JSON path tool (`:1265`) |
+| Introduce variable `Ctrl+Alt+V` `src/gui.rs:824` | Ctrl+Alt+Shift+V | Layout validation (`:1011`) |
+| Extend selection `Ctrl+W` `src/gui.rs:1106` | Ctrl+Shift+W | Shrink selection (`:1109`) |
+| Find next `F3` `src/gui.rs:1141` | Shift+F3 | Find previous (`:1144`) |
+| Run active `Ctrl+F9` `src/gui.rs:1152` | Ctrl+Shift+F9 | Rebuild (`:1157`) |
+| Toggle bookmark `F11` `src/gui.rs:1170` | Shift+F11 | Bookmarks list (`:1173`) |
+| Recent locations `Ctrl+Shift+E` `src/gui.rs:544` | Ctrl+Alt+Shift+E | Emoji picker (`:1225`) |
+| Reformat code `Ctrl+Alt+L` `src/gui.rs:922` | Ctrl+Alt+Shift+L | Line filter (`:1239`) |
+| Extract method `Ctrl+Alt+M` `src/gui.rs:782` | Ctrl+Alt+Shift+M | Export Markdown HTML (`:1253`) |
+| Surround with `Ctrl+Alt+T` `src/gui.rs:604` | Ctrl+Alt+Shift+T | Open related test / production class (`:1359`) |
+
+Ctrl+Alt+Shift+R is no longer in this table: Rearrange Code (`:425-437`) is
+now registered before Ctrl+R and gets the chord. Ctrl+Alt+Shift+G (Override
+Members, `:622-631`) has no earlier consumer. Ctrl+Alt+Shift+Y (Copy
+Reference, `:753-767`) is listed under conditional chains instead.
 
 Duplicate registrations (same action twice, second dead): Alt+B
-`src/gui.rs:772` and `:778`; Insert `src/gui.rs:1198` and `:1221`.
+`src/gui.rs:871`, `:877` and `:883`; Insert `src/gui.rs:1308`, `:1331` and
+`:1390`.
 
 Conditional chains - the first consumer only wins while its guard is active:
 
-- Completion popup open: Enter `src/gui.rs:351`, Tab `:352`, Esc `:356` and
-  Down/Up `:345`/`:348` are consumed before Shift+Enter (`:380`), Alt+Enter
-  (`:386`), Shift+Tab (`:367`), Tab (`:369`), live-template Esc (`:372`),
-  Alt+Shift+Up/Down (`:946`/`:955`) and the dialog lists.
-- Editor focused: Ctrl+Shift+Z redo `src/gui.rs:928` consumes
-  Ctrl+Alt+Shift+Z distraction-free mode (`:1269`).
-- New-project wizard open: Esc `src/gui.rs:338` cancels it and returns from
+- Completion popup open: Enter `src/gui.rs:399`, Tab `:400`, Esc `:404` and
+  Down/Up `:393`/`:396` are consumed before Shift+Enter (`:481`), Alt+Enter
+  (`:487`), Shift+Tab (`:415`), Tab (`:417`), live-template Esc (`:420`),
+  Alt+Shift+Up/Down (`:1053`/`:1062`) and the dialog lists.
+- Editor focused: Ctrl+Y redo `src/gui.rs:1037` consumes Ctrl+Shift+Y delete
+  line (`:998`) and Ctrl+Alt+Shift+Y Copy Reference (`:758`); Ctrl+Shift+Z
+  redo `:1035` consumes Ctrl+Alt+Shift+Z distraction-free mode (`:1412`).
+- New-project wizard open: Esc `src/gui.rs:386` cancels it and returns from
   `shortcuts()`, so no other chord runs that frame.
 
-Alt+letter mnemonics: Alt+G `src/gui.rs:640`, Alt+B `:772`, Alt+S `:942` and
-Alt+N `:1177` are consumed before the toolbar reader
-(`src/gui.rs:1431-1456`), so the mnemonics for go-to-file, build, sync and new
+Alt+letter mnemonics: Alt+G `src/gui.rs:734`, Alt+B `:871`, Alt+S `:1047` and
+Alt+N `:1286` are consumed before the toolbar reader
+(`src/gui.rs:1532-1598`), so the mnemonics for go-to-file, build, sync and new
 module are dead. Alt+F, Alt+R, Alt+D and Alt+U still work.
 
 The keymap table itself is conflict-free: `cargo test --locked --lib keymap`

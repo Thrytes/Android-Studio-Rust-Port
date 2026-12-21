@@ -13,6 +13,9 @@ use std::thread;
 
 use crate::history::{Caret, EditHistory, EditKind};
 
+type GroupedEdits = Vec<(String, Vec<(usize, String, String)>)>;
+type MoveJournal = Vec<(PathBuf, Option<(String, Caret)>, String)>;
+
 /// Directories that are generated or irrelevant and never shown in the tree.
 pub const SKIP_DIRS: &[&str] = &[
     "build",
@@ -1204,11 +1207,8 @@ impl Run {
     }
 
     pub fn poll(&mut self) {
-        loop {
-            match self.rx.try_recv() {
-                Ok(line) => self.log.push(line),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
-            }
+        while let Ok(line) = self.rx.try_recv() {
+            self.log.push(line);
         }
 
         if let Some(child) = self.child.as_mut() {
@@ -1746,6 +1746,8 @@ pub enum PendingSwitch {
     Project(PathBuf),
     CloseProject,
     CloseTab(PathBuf),
+    /// The window was closed; unsaved buffers still need an answer.
+    Quit,
 }
 
 /// Write through a temp file in the same directory, then swap it into place.
@@ -2625,6 +2627,9 @@ pub struct Studio {
     pub run: Option<Run>,
     pub banner: Option<Banner>,
     pub pending: Option<PendingSwitch>,
+    /// Set after a quit prompt was answered with Save or Discard: the window
+    /// layer may now close the viewport.
+    pub quit_confirmed: bool,
     /// Set when a save found a newer version on disk; the dialog must be
     /// answered before anything is written or built.
     pub save_conflict: Option<SaveConflict>,
@@ -4371,9 +4376,6 @@ impl Studio {
         self.refresh_port_forwards()
     }
 
-
-    ///
-
     /// Pairs every applied id with its `register(...)` line or class
     /// declaration across the project's source files.
     pub fn convention_plugin_rows(
@@ -4471,6 +4473,7 @@ impl Studio {
             run: None,
             banner: None,
             pending: None,
+            quit_confirmed: false,
             save_conflict: None,
             readonly_state: None,
             close_others_prompt: None,
@@ -6228,16 +6231,37 @@ impl Studio {
         let Some(target) = crate::encoding::by_label(encoding) else {
             return Err(format!("Unsupported encoding: {encoding}"));
         };
-        let Some(doc) = self.doc_mut() else {
+        if self.doc().is_none() {
             return Err("No file open.".to_string());
-        };
-        if doc.dirty() {
+        }
+        let index = self.active_tab;
+        if self.tabs[index].dirty() {
             return Err("Save or revert the file before changing its encoding.".to_string());
         }
-        let path = doc.path.clone();
-        doc.encoding = target;
-        doc.overwrite_disk()
-            .map_err(|error| format!("{}: {error}", path.display()))
+        let path = self.tabs[index].path.clone();
+        // Conversion rewrites the file: an external edit since it was opened
+        // must be resolved first, exactly like an ordinary save.
+        match self.tabs[index].ensure_unchanged_on_disk() {
+            Ok(()) => {}
+            Err(SaveError::Conflict) => {
+                self.raise_save_conflict(&path);
+                return Err(format!(
+                    "{} changed on disk, so the encoding was not changed. Resolve the conflict first.",
+                    display_name(&path)
+                ));
+            }
+            Err(SaveError::Io(error)) => return Err(format!("{}: {error}", path.display())),
+        }
+        // Keep the text that is about to be re-encoded in Local History.
+        let previous = self.tabs[index].text.clone();
+        self.snapshot_history(&path, &previous);
+        let previous_encoding = self.tabs[index].encoding;
+        self.tabs[index].encoding = target;
+        if let Err(error) = self.tabs[index].overwrite_disk() {
+            self.tabs[index].encoding = previous_encoding;
+            return Err(format!("{}: {error}", path.display()));
+        }
+        Ok(())
     }
 
 
@@ -7885,6 +7909,13 @@ impl Studio {
             return Err("The New Project wizard is not open.".into());
         };
         let spec = wizard.spec()?;
+        // Creating a project loads it, and loading drops every open tab: never
+        // do that while a buffer still holds unsaved edits.
+        if self.tabs.iter().any(Document::dirty) {
+            return Err(
+                "Save or discard the unsaved files before creating a new project.".to_string(),
+            );
+        }
         crate::newproject::generate(&spec)?;
         self.new_project = None;
         self.load_project(&spec.destination());
@@ -8448,9 +8479,11 @@ impl Studio {
                     .position(|d| &d.path == path)
                     .into_iter()
                     .collect(),
-                PendingSwitch::Project(_) | PendingSwitch::CloseProject => (0..self.tabs.len())
-                    .filter(|index| self.tabs[*index].dirty())
-                    .collect(),
+                PendingSwitch::Project(_) | PendingSwitch::CloseProject | PendingSwitch::Quit => {
+                    (0..self.tabs.len())
+                        .filter(|index| self.tabs[*index].dirty())
+                        .collect()
+                }
             };
             for index in targets {
                 if !self.tabs.get(index).is_some_and(|doc| doc.dirty()) {
@@ -8504,6 +8537,15 @@ impl Studio {
                     }
                     self.close_tab_at(index);
                 }
+            }
+            PendingSwitch::Quit => {
+                if choice == SwitchChoice::Discard {
+                    for doc in self.tabs.iter_mut() {
+                        doc.revert();
+                    }
+                }
+                // The window layer sees this and asks the viewport to close.
+                self.quit_confirmed = true;
             }
         }
     }
@@ -9852,6 +9894,18 @@ impl Studio {
         needle.is_empty() || line.to_lowercase().contains(&needle)
     }
 
+    /// Ask to quit: unsaved buffers open the Save / Discard / Cancel prompt
+    /// instead of letting the window close. Returns true when quitting may
+    /// proceed immediately (nothing unsaved).
+    pub fn request_quit(&mut self) -> bool {
+        if self.tabs.iter().any(Document::dirty) {
+            self.pending = Some(PendingSwitch::Quit);
+            false
+        } else {
+            true
+        }
+    }
+
     /// Close Project with the same Save / Discard / Cancel prompt as AS.
     pub fn request_close_project(&mut self) {
         if self.project.is_none() {
@@ -10970,8 +11024,10 @@ impl Studio {
         let previews = self.find_in_files.replace_preview.clone();
         let checked = std::mem::take(&mut self.find_in_files_checked);
 
+        // Build every replacement before touching anything, so the batch is
+        // decided as a whole.
+        let mut replacements: Vec<(PathBuf, String, String)> = Vec::new();
         let mut cursor = 0usize;
-        let mut files_changed = 0usize;
         let mut occurrences = 0usize;
         for preview in &previews {
             let rows = preview.lines.len().max(1);
@@ -11022,14 +11078,34 @@ impl Studio {
             if new_text == text {
                 continue;
             }
-            files_changed += 1;
             occurrences += file_occurrences;
-            if self.tabs.iter().any(|doc| doc.path == preview.path) {
-                self.replace_active_text(&preview.path, &text, &new_text);
-            } else {
-                fs::write(&preview.path, &new_text).map_err(|e| {
-                    format!("Could not write {}: {e}", preview.path.display())
-                })?;
+            replacements.push((preview.path.clone(), text, new_text));
+        }
+
+        // Closed files first, atomically and journaled: a failed write rolls
+        // back the files already written instead of leaving a half-applied
+        // replace on disk.
+        let mut written: Vec<(PathBuf, String)> = Vec::new();
+        for (path, old, new) in &replacements {
+            if self.tabs.iter().any(|doc| doc.path == *path) {
+                continue;
+            }
+            if let Err(error) = write_atomically(path, new.as_bytes()) {
+                for (done, done_old) in written.iter().rev() {
+                    let _ = write_atomically(done, done_old.as_bytes());
+                }
+                return Err(format!("Could not write {}: {error}", path.display()));
+            }
+            written.push((path.clone(), old.clone()));
+        }
+
+        // Buffers cannot fail, so they are edited only after every disk write
+        // succeeded.
+        let mut files_changed = 0usize;
+        for (path, old, new) in &replacements {
+            files_changed += 1;
+            if self.tabs.iter().any(|doc| doc.path == *path) {
+                self.replace_active_text(path, old, new);
             }
         }
         self.find_in_files.replace_preview.clear();
@@ -11708,7 +11784,7 @@ impl Studio {
         let method = self.change_signature_method.trim().to_string();
         // Group call edits by file: (line, before, after). Skipped sites are
         // preview-only rows and never become edits.
-        let mut groups: Vec<(String, Vec<(usize, String, String)>)> = Vec::new();
+        let mut groups: GroupedEdits = Vec::new();
         for preview in &self.change_signature_preview {
             if preview.skipped.is_some() {
                 continue;
@@ -11772,7 +11848,7 @@ impl Studio {
     fn apply_call_edits(text: &str, edits: &[(usize, String, String)]) -> (String, usize) {
         let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
         let mut sorted = edits.to_vec();
-        sorted.sort_by(|a, b| b.0.cmp(&a.0));
+        sorted.sort_by_key(|a| std::cmp::Reverse(a.0));
         let mut count = 0;
         for (line, before, after) in sorted {
             let index = line.saturating_sub(1);
@@ -16172,7 +16248,7 @@ impl Studio {
             return Err("Preview the rename first.".to_string());
         }
         let plan = self.res_rename_plan.clone();
-        let mut groups: Vec<(String, Vec<(usize, String, String)>)> = Vec::new();
+        let mut groups: GroupedEdits = Vec::new();
         let mut renames: Vec<(String, String)> = Vec::new();
         for edit in &plan {
             if edit.line == 0 {
@@ -16187,7 +16263,7 @@ impl Studio {
         }
         let mut changed = 0;
         for (path, edits) in groups {
-            let text = match self.tabs.iter().find(|doc| doc.path == *&path) {
+            let text = match self.tabs.iter().find(|doc| doc.path == path) {
                 Some(doc) => doc.text.clone(),
                 None => fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?,
             };
@@ -18701,16 +18777,33 @@ impl Studio {
                 let Some(project) = self.project.clone() else {
                     return Err("Open a project first.".to_string());
                 };
+                // Closed files first, atomically and journaled: a failed write
+                // rolls the already written files back instead of leaving the
+                // project half-patched.
+                let mut written: Vec<(PathBuf, String)> = Vec::new();
+                let mut buffers: Vec<(PathBuf, String, String)> = Vec::new();
                 for (name, old, text) in &changed {
                     let target = project.join(name);
+                    if self.tabs.iter().any(|doc| doc.path == target) {
+                        buffers.push((target, old.clone(), text.clone()));
+                        continue;
+                    }
+                    if let Err(error) = write_atomically(&target, text.as_bytes()) {
+                        for (done, done_old) in written.iter().rev() {
+                            let _ = write_atomically(done, done_old.as_bytes());
+                        }
+                        return Err(format!("{}: {error}", target.display()));
+                    }
+                    written.push((target, old.clone()));
+                }
+                // Buffer edits cannot fail, so they run only after every disk
+                // write succeeded.
+                for (target, old, text) in buffers {
                     if let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == target) {
                         let before = doc.caret_state();
-                        doc.text = text.clone();
+                        doc.text = text;
                         let after = doc.caret_state();
-                        doc.record_command(old, before, after);
-                    } else {
-                        fs::write(&target, text)
-                            .map_err(|e| format!("{}: {e}", target.display()))?;
+                        doc.record_command(&old, before, after);
                     }
                 }
                 self.tree = scan_tree(&project);
@@ -19138,7 +19231,7 @@ impl Studio {
     ///
     /// Buffers get their previous text (and a clamped caret) back without a
     /// history entry; closed files are written back to disk.
-    fn restore_move_files(&mut self, done: &[(PathBuf, Option<(String, Caret)>, String)]) {
+    fn restore_move_files(&mut self, done: &MoveJournal) {
         for (path, open, old_text) in done.iter().rev() {
             match open {
                 Some((text, _)) => {
@@ -19255,7 +19348,7 @@ impl Studio {
         }
 
         // Apply, journaling the previous text of every touched file.
-        let mut done: Vec<(PathBuf, Option<(String, Caret)>, String)> = Vec::new();
+        let mut done: MoveJournal = Vec::new();
         let mut failure: Option<String> = None;
         for entry in &prepared {
             if entry.open {
@@ -28786,7 +28879,7 @@ fn prune_history(dir: &Path, keep: usize) {
             Some((stamp, path))
         })
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, path) in files.into_iter().skip(keep) {
         let _ = fs::remove_file(path);
     }
@@ -28820,7 +28913,7 @@ fn list_history(root: &Path, path: &Path) -> Vec<HistoryEntry> {
             })
         })
         .collect();
-    out.sort_by(|a, b| b.stamp.cmp(&a.stamp));
+    out.sort_by_key(|a| std::cmp::Reverse(a.stamp));
     out
 }
 
@@ -29832,6 +29925,49 @@ mod tests {
         assert!(studio.apply_patch_text().is_err());
         assert!(studio.patch_apply_error.is_some());
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_patch_write_rolls_back_the_files_already_patched() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = scratch("patch-rollback");
+        fs::create_dir_all(root.join("src")).unwrap();
+        let first = root.join("src/First.kt");
+        let second = root.join("src/Second.kt");
+        fs::write(&first, "one\n").unwrap();
+        fs::write(&second, "two\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.patch_apply_text = "\
+--- a/src/First.kt
++++ b/src/First.kt
+@@ -1 +1 @@
+-one
++ONE
+--- a/src/Second.kt
++++ b/src/Second.kt
+@@ -1 +1 @@
+-two
++TWO
+"
+        .to_string();
+
+        // The second file can be read but not replaced while the lock is held,
+        // so the failure happens after the first file was written.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1) // FILE_SHARE_READ
+            .open(&second)
+           .unwrap();
+        let error = studio.apply_patch_text().unwrap_err();
+        drop(lock);
+
+        assert!(error.contains("Second.kt"), "{error}");
+        assert_eq!(fs::read_to_string(&first).unwrap(), "one\n");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "two\n");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -32711,6 +32847,52 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_replace_in_files_write_rolls_back_the_files_already_written() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = scratch("replace-in-files-rollback");
+        let first = root.join("First.kt");
+        let second = root.join("Second.kt");
+        fs::write(&first, "val target = 1\n").unwrap();
+        fs::write(&second, "val target = 2\n").unwrap();
+        let mut studio = studio_for(&root);
+
+        studio.find_in_files.query = "target".to_string();
+        studio.find_in_files.replace_with = "renamed".to_string();
+        studio.find_in_files.results = vec![
+            crate::findinfiles::FileMatches {
+                path: first.clone(),
+                relative: "First.kt".to_string(),
+                matches: Vec::new(),
+            },
+            crate::findinfiles::FileMatches {
+                path: second.clone(),
+                relative: "Second.kt".to_string(),
+                matches: Vec::new(),
+            },
+        ];
+        studio.preview_replace_in_files();
+        assert_eq!(studio.find_in_files.replace_preview.len(), 2);
+
+        // Allow readers of the second file but no writer, so its replacement
+        // fails after the first file was already written.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1) // FILE_SHARE_READ
+            .open(&second)
+            .unwrap();
+        let error = studio.apply_checked_replace_in_files().unwrap_err();
+        drop(lock);
+
+        assert!(error.contains("Second.kt"), "{error}");
+        assert_eq!(fs::read_to_string(&first).unwrap(), "val target = 1\n");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "val target = 2\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn whitespace_diff_view_filters_and_marks_the_open_diff() {
         use crate::diff::{DiffKind, DiffLine};
@@ -35195,6 +35377,43 @@ val url = \"https://example.com/XXX\"
     }
 
     #[test]
+    fn quitting_with_unsaved_buffers_prompts_before_closing() {
+        let root = scratch("quit-prompt");
+        let file = root.join("Notes.kt");
+        fs::write(&file, "saved\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.open_tab(&file);
+        studio.doc_mut().unwrap().text = "unsaved\n".to_string();
+
+        // A dirty buffer never lets the window close directly.
+        assert!(!studio.request_quit());
+        assert_eq!(studio.pending, Some(PendingSwitch::Quit));
+        assert!(!studio.quit_confirmed);
+        studio.resolve_pending(SwitchChoice::Cancel);
+        assert!(!studio.quit_confirmed);
+        assert_eq!(studio.doc().unwrap().text, "unsaved\n");
+        assert!(studio.doc().unwrap().dirty());
+
+        // Discard restores the saved text before the close is confirmed.
+        assert!(!studio.request_quit());
+        studio.resolve_pending(SwitchChoice::Discard);
+        assert!(studio.quit_confirmed);
+        assert_eq!(studio.doc().unwrap().text, "saved\n");
+        assert!(!studio.doc().unwrap().dirty());
+
+        // Save writes the buffer, then quitting proceeds without a prompt.
+        studio.doc_mut().unwrap().text = "second\n".to_string();
+        studio.quit_confirmed = false;
+        assert!(!studio.request_quit());
+        studio.resolve_pending(SwitchChoice::Save);
+        assert!(studio.quit_confirmed);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "second\n");
+        assert!(studio.request_quit(), "nothing is dirty after saving");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn new_project_generates_opens_and_shows_the_starter_activity() {
         let root = scratch("new-project");
         let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
@@ -35278,6 +35497,45 @@ val url = \"https://example.com/XXX\"
         assert!(studio.new_project.is_some(), "wizard must stay open");
         assert!(studio.project.is_none());
         assert!(!root.join("missing parent/My Application").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn creating_a_project_never_drops_unsaved_buffers() {
+        let root = scratch("new-project-dirty");
+        let file = root.join("open.txt");
+        fs::write(&file, "saved").unwrap();
+        let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
+        studio.restore_session = false;
+        studio.load_project(&root);
+        studio.open_tab(&file);
+        studio.doc_mut().unwrap().text.push('!');
+
+        studio.start_new_project();
+        {
+            let wizard = studio.new_project.as_mut().unwrap();
+            wizard.app_name = "Dirty App".into();
+            wizard.package = "com.example.dirty".into();
+            wizard.location = root.display().to_string();
+        }
+        let error = studio.finish_new_project().unwrap_err();
+        assert!(error.contains("unsaved"), "{error}");
+        assert_eq!(studio.doc().unwrap().text, "saved!");
+        assert!(studio.doc().unwrap().dirty());
+        assert_eq!(
+            studio.project.as_deref(),
+            Some(root.as_path()),
+            "the old project stays open"
+        );
+        assert!(!root.join("Dirty App").exists(), "nothing was generated");
+        assert!(studio.new_project.is_some(), "the wizard stays open");
+
+        // After saving, the same request goes through.
+        studio.save_active().unwrap();
+        let destination = studio.finish_new_project().unwrap();
+        assert_eq!(destination, root.join("Dirty App"));
+        assert_eq!(studio.project.as_deref(), Some(destination.as_path()));
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -38919,6 +39177,29 @@ annotation class MyPreviews {
     }
 
     #[test]
+    fn converting_encoding_never_overwrites_an_external_edit() {
+        let root = scratch("encoding-conflict");
+        let file = root.join("Text.kt");
+        fs::write(&file, "h├⌐llo\n").unwrap();
+        let mut studio = studio_for(&root);
+        studio.request_file(&file);
+
+        // Another editor writes a newer version while the buffer is clean.
+        fs::write(&file, "newer from disk\n").unwrap();
+        let error = studio.convert_active_encoding("UTF-16 LE").unwrap_err();
+        assert!(error.contains("changed on disk"), "{error}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "newer from disk\n");
+        assert_eq!(
+            studio.doc().unwrap().encoding,
+            crate::encoding::Encoding::Utf8,
+            "the encoding must not change when the rewrite was refused"
+        );
+        assert!(studio.save_conflict.is_some(), "the conflict dialog must open");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn clipboard_comparison_lists_rows_and_jumps_to_file_lines() {
         let root = scratch("clipdiff");
         let file = root.join("Main.kt");
@@ -40836,17 +41117,17 @@ annotation class MyPreviews {
         let root = scratch("new-module-rollback");
         let settings = root.join("settings.gradle.kts");
         fs::write(&settings, "include(\":app\")\n").unwrap();
-        let mut permissions = fs::metadata(&settings).unwrap().permissions();
+        let original_permissions = fs::metadata(&settings).unwrap().permissions();
+        let mut permissions = original_permissions.clone();
         permissions.set_readonly(true);
-        fs::set_permissions(&settings, permissions.clone()).unwrap();
+        fs::set_permissions(&settings, permissions).unwrap();
         let mut studio = studio_for(&root);
         studio.new_module_name = "core_ui".to_string();
         studio.new_module_namespace = "com.example.core_ui".to_string();
 
         let result = studio.create_module();
 
-        permissions.set_readonly(false);
-        fs::set_permissions(&settings, permissions).unwrap();
+        fs::set_permissions(&settings, original_permissions).unwrap();
         assert!(result.is_err(), "a failed include must not report success");
         assert!(
             !root.join("core_ui").exists(),

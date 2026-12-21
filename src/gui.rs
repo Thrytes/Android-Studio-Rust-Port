@@ -421,7 +421,9 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.finish_live_template();
         }
     }
-    // Macro recording and replay (A2.051).
+    // Rearrange Code: regroup class members by the configured order.
+    // Registered before the Ctrl+R handler below: consume_key ignores extra
+    // Alt/Shift, so a generic Ctrl+R would otherwise swallow this chord.
     if ctx.input_mut(|i| {
         i.consume_key(
             egui::Modifiers::COMMAND
@@ -430,19 +432,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::Key::R,
         )
     }) {
-        if studio.macro_recording.is_some() {
-            studio.stop_macro_recording();
-        } else {
-            studio.start_macro_recording();
-        }
-    }
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
-            egui::Key::M,
-        )
-    }) {
-        studio.replay_last_macro();
+        studio.rearrange_code();
     }
     // Postfix templates: Tab right after `expr.if` expands it.
     if studio.live_template.is_none()
@@ -624,17 +614,6 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.optimize_imports_active();
     }
-    // Rearrange Code: regroup class members by the configured order.
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND
-                .plus(egui::Modifiers::ALT)
-                .plus(egui::Modifiers::SHIFT),
-            egui::Key::R,
-        )
-    }) {
-        studio.rearrange_code();
-    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
         studio.open_goto_file();
     }
@@ -769,7 +748,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     }
     // RS-392: Copy Reference. Ctrl+Alt+Shift+C is taken by Convert and
-    // Ctrl+Alt+Shift+R is consumed by Ctrl+R (Replace) first, so this action
+    // Ctrl+Alt+Shift+R is claimed by Rearrange Code, so this action
     // uses Ctrl+Alt+Shift+Y, which no earlier handler consumes.
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -1401,6 +1380,11 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             }
         }
+    }
+    // Ctrl+T swaps the two characters around the caret (registered after
+    // every Ctrl+...T chord above, since consume_key ignores extra modifiers).
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::T)) {
+        studio.transpose_chars();
     }
     // Insert toggles overwrite mode; typed text then replaces existing text.
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Insert)) {
@@ -2374,22 +2358,20 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                                     )
                                     .to_string();
                                     if relative == module {
-                                        match studio.module_loaded(&module) {
-                                            Some(true) => {
+                                        if let Some(loaded) = studio.module_loaded(&module) {
+                                            if loaded {
                                                 if ui.button("Unload module from index").clicked()
                                                 {
                                                     studio.unload_module(&module);
                                                     ui.close();
                                                 }
+                                            } else if ui
+                                                .button("Reload module into index")
+                                                .clicked()
+                                            {
+                                                studio.reload_module(&module);
+                                                ui.close();
                                             }
-                                            Some(false) => {
-                                                if ui.button("Reload module into index").clicked()
-                                                {
-                                                    studio.reload_module(&module);
-                                                    ui.close();
-                                                }
-                                            }
-                                            None => {}
                                         }
                                     }
                                 });
@@ -6205,8 +6187,9 @@ fn shrink_report_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             }
             ui.horizontal(|ui| {
-                ui.label("Resource");
-                ui.text_edit_singleline(&mut studio.shrink_query);
+                let resource_label = ui.label("Resource");
+                ui.text_edit_singleline(&mut studio.shrink_query)
+                    .labelled_by(resource_label.id);
             });
             ui.separator();
             ui.label(egui::RichText::new(studio.shrink_explain()).monospace());
@@ -11269,7 +11252,7 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                         // Typing or a slider move writes the value; the button
                         // (or Enter) delivers it to the composition.
-                        let id = egui::Id::new(("compose-state-value", state_index));
+                        let id = egui::Id::unique(("compose-state-value", state_index));
                         let mut draft: String = ui
                             .ctx()
                             .data(|data| data.get_temp(id))
@@ -11652,12 +11635,14 @@ type ResourceSelection = Option<(
     Option<crate::resourcebrowser::Preview>,
 )>;
 
+type BrowserGroups = Vec<(String, Vec<(String, String, String, usize)>)>;
+
 /// Resource Browser: resources grouped by type, name and qualifier.
 fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.resource_browser_open {
         return;
     }
-    let groups: Vec<(String, Vec<(String, String, String, usize)>)> =
+    let groups: BrowserGroups =
         crate::resourcebrowser::group(&studio.browser_resources)
             .into_iter()
             .map(|(kind, items)| {
@@ -17971,8 +17956,10 @@ fn seam_lint_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .resizable(true)
         .default_width(440.0)
         .show(ui.ctx(), |ui| {
-            ui.label("WxH then black border pixels, e.g. 9x9 2,0 3,0 0,4");
-            ui.text_edit_singleline(&mut studio.seam_border);
+            let border_hint =
+                ui.label("WxH then black border pixels, e.g. 9x9 2,0 3,0 0,4");
+            ui.text_edit_singleline(&mut studio.seam_border)
+                .labelled_by(border_hint.id);
             ui.separator();
             for line in studio.seam_report() {
                 ui.label(egui::RichText::new(line).monospace().size(10.5));
@@ -18612,6 +18599,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         });
     if signing {
         studio.open_signing_alias();
+        signing_alias_dialog(ui, studio);
     }
     if export_settings || import_settings {
         let path = ui
@@ -21518,17 +21506,21 @@ fn tile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::Grid::new("bitmap-tiling-grid")
                 .num_columns(2)
                 .show(ui, |ui| {
-                    ui.label("Drawable");
-                    ui.text_edit_singleline(&mut studio.tile_source);
+                    let drawable_label = ui.label("Drawable");
+                    ui.text_edit_singleline(&mut studio.tile_source)
+                        .labelled_by(drawable_label.id);
                     ui.end_row();
-                    ui.label("Tile mode");
-                    ui.text_edit_singleline(&mut studio.tile_mode);
+                    let mode_label = ui.label("Tile mode");
+                    ui.text_edit_singleline(&mut studio.tile_mode)
+                        .labelled_by(mode_label.id);
                     ui.end_row();
-                    ui.label("Surface");
-                    ui.text_edit_singleline(&mut studio.tile_surface);
+                    let surface_label = ui.label("Surface");
+                    ui.text_edit_singleline(&mut studio.tile_surface)
+                        .labelled_by(surface_label.id);
                     ui.end_row();
-                    ui.label("Tile size");
-                    ui.text_edit_singleline(&mut studio.tile_size);
+                    let size_label = ui.label("Tile size");
+                    ui.text_edit_singleline(&mut studio.tile_size)
+                        .labelled_by(size_label.id);
                     ui.end_row();
                 });
             ui.separator();
@@ -22341,11 +22333,13 @@ fn theme_explorer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::Grid::new("theme-explorer-grid")
                 .num_columns(2)
                 .show(ui, |ui| {
-                    ui.label("Widget");
-                    ui.text_edit_singleline(&mut studio.theme_explorer_widget);
+                    let widget_label = ui.label("Widget");
+                    ui.text_edit_singleline(&mut studio.theme_explorer_widget)
+                        .labelled_by(widget_label.id);
                     ui.end_row();
-                    ui.label("Attribute");
-                    ui.text_edit_singleline(&mut studio.theme_explorer_attr);
+                    let attribute_label = ui.label("Attribute");
+                    ui.text_edit_singleline(&mut studio.theme_explorer_attr)
+                        .labelled_by(attribute_label.id);
                     ui.end_row();
                 });
             ui.separator();
@@ -23630,9 +23624,9 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.add_space(10.0);
                     ui.label(
                         RichText::new(format!(
-                            "The project goes into {}{}.",
+                            "The project goes into {}\\{}.",
                             wizard.location.trim().trim_end_matches(['/', '\\']),
-                            format!("\\{}", wizard.app_name.trim())
+                            wizard.app_name.trim()
                         ))
                         .size(10.5)
                         .color(MUTED),
@@ -23716,6 +23710,7 @@ fn pending_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         ),
         PendingSwitch::CloseProject => "Save changes before closing the project?".to_string(),
         PendingSwitch::CloseTab(_) => "Save changes before closing this file?".to_string(),
+        PendingSwitch::Quit => "Save changes before quitting?".to_string(),
     };
 
     let mut choice: Option<SwitchChoice> = None;
@@ -24952,6 +24947,15 @@ fn dropped_paths(files: &[egui::DroppedFileHandle]) -> Vec<String> {
 
 impl eframe::App for StudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Closing the window must not drop unsaved buffers: cancel the close
+        // and answer the prompt first. Once confirmed, the viewport closes.
+        if self.studio.quit_confirmed {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if ui.ctx().input(|input| input.viewport().close_requested())
+            && !self.studio.request_quit()
+        {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         self.studio.poll();
         self.studio.sync_tool_windows();
         // RS-411: files dropped from Explorer open as tabs in the current

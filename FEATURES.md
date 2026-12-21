@@ -48,11 +48,12 @@ are per-row and tracked in the wiring queue.
 
 ### Android integration
 
-State: wired for sync/build/deploy; live device work blocked.
+State: wired for sync/build/deploy; live device acceptance is not recorded (a device is attached as of 2026-12-21).
 Gradle sync, variant-aware resources, build through the project wrapper and
 ADB deploy/launch are wired (`sync.rs`, `resources.rs`, `build.rs`, `adb.rs`).
 The device and AVD managers are wired; emulator launch/stop, wireless QR
-scanning and anything that needs a running guest are blocked on a device.
+scanning and anything that needs a running guest still need a running
+emulator/guest or a specific AVD profile (a physical device is attached).
 
 ### Compose preview and layout editor
 
@@ -69,15 +70,15 @@ State: wired attach and event loop; stepping needs a live device.
 JDWP transport, breakpoints, conditionals, logpoints, watches, coroutines,
 smart step, run-to-cursor and the event poll are wired
 (`debugger.rs`, `debugger_client.rs`, `studio_debug.rs`). Real stepping and
-thread inspection are blocked on an authorized device with a debuggable app.
+thread inspection still need a debuggable app and a recorded session on the attached device.
 
 ### Rust Connect (device mirroring)
 
 State: partial - helpers and the external mirror wired; the embedded pipeline
-is implemented and unit/simulated-verified, live stream blocked.
+is implemented and unit/simulated-verified; live stream acceptance is not recorded.
 External scrcpy mirroring and screenshot capture are wired. The embedded
 mirror pipeline (protocol -> H.264 -> texture) is implemented and wired into
-Studio/GUI; its live acceptance and the recording UI are blocked on a device
+Studio/GUI; its live acceptance and the recording UI await a recorded device
 session.
 
 ### Headless CLI, MCP and benchmarks
@@ -99,8 +100,11 @@ parameter info and document/workspace symbols are wired through `lsp.rs` and
   and Compose runtime.
 - Live emulator/device sessions: emulator launch, embedded mirror, screen
   recording, logcat from a device, stepping a debugger, wireless pairing by QR.
-- Real Gradle build/test acceptance - needs the Android SDK, JDK and a warm
-  Gradle cache.
+  A physical device is attached (Redmi 6A, API 28); runs are not recorded, and
+  emulator/AVD-specific rows still need a running guest.
+- Real Gradle build/test acceptance - JDK, Android SDK and a Gradle cache
+  are present, but no real project is pinned and the `#[ignore]`d tests have not
+  been run.
 - Packaging output is unsigned.
 
 Separately, `cargo fmt --check` and `clippy -D warnings` still fail on

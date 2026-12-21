@@ -281,3 +281,27 @@ The newest whole-workspace figure is **36** warning blocks (`cargo clippy
 remaining rustfmt debt is pre-existing in untouched files - shared files and
 modules outside the allowed set - while every changed non-shared module now
 passes `rustfmt --edition 2021 --check`.
+
+## Shared-file lint pass
+
+The owner-locked shared files were cleaned in small groups.
+`cargo test --locked --lib` ran after each group, and
+`cargo test --locked --test gui` ran for `gui.rs` changes.
+
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| All-target warning blocks | 41 | 3 | -38 |
+| `studio.rs` | 30 | 1 | -29 |
+| `gui.rs` | 10 | 2 | -8 |
+| `main.rs` | 1 | 0 | -1 |
+
+The three remaining blocks are `collapsible_match` in `gui.rs` (the suggested
+guard form makes the match non-exhaustive), `items_after_test_module` in
+`gui.rs` (large structural move) and `too_many_arguments` in `studio.rs`
+(public API design decision).
+
+Suites: `cargo test --locked --lib` 11058 passed, 0 failed;
+`cargo test --locked --test gui` 73 passed, 0 failed;
+`cargo test --locked --bin rstudio` 10 passed, 0 failed.
+
+Files changed: `src/studio.rs`, `src/gui.rs`, `src/main.rs`.
