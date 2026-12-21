@@ -14,30 +14,32 @@ the run history below.
 
 | Bench | Median | p95 | Runs | Source |
 |---|---|---|---|---|
-| highlight_full | 8.799 | 9.522 | 5 | 2026-12-20 |
-| highlight_incremental_one_line | 5.231 | 6.288 | 5 | 2026-12-20 |
-| line_index_lookup_x1000 | 3.231 | 3.321 | 5 | 2026-12-20 |
-| bracket_match_nested_200 | 0.007 | 0.020 | 5 | 2026-12-20 |
-| livetemplate_fill_mirror | 0.002 | 0.002 | 5 | 2026-12-20 |
-| fuzzy_rank_10k | 20.317 | 30.971 | 5 | 2026-12-20 |
-| json_format_medium | 0.181 | 0.198 | 5 | 2026-12-20 |
-| line_index_build_10k | 0.513 | 0.536 | 5 | 2026-12-20 |
-| diff_large | 0.862 | 0.898 | 5 | 2026-12-20 |
-| find_in_files_generated | 1.508 | 1.640 | 5 | 2026-12-20 |
-| json_format_large | 7.018 | 7.425 | 5 | 2026-12-20 |
-| studio_open_fixture | 10.589 | 15.796 | 9 | 2026-12-20 |
-| project_index_fixture | 0.114 | 0.124 | 5 | 2026-12-20 |
-| workspace_restore_fixture | 0.002 | 0.003 | 5 | 2026-12-20 |
-| studio_open_stress | 42.231 | 72.543 | 9 | 2026-12-20 |
-| project_index_stress | 97.619 | 122.042 | 5 | 2026-12-20 |
-| large_file_open_10mb | 25.941 | 27.737 | 5 | 2026-12-20 |
-| large_file_full_highlight_10mb | 1162.986 | 2026.560 | 5 | 2026-12-20 |
-| tab_switch_fixture | 0.012 | 0.038 | 5 | 2026-12-20 |
-| undo_100_edits | 0.006 | 0.017 | 5 | 2026-12-20 |
+| highlight_full | 4.637 | 4.964 | 9 | 2026-12-21 fcdad1d |
+| highlight_incremental_one_line | 5.602 | 7.428 | 9 | 2026-12-21 fcdad1d |
+| line_index_lookup_x1000 | 3.212 | 3.442 | 9 | 2026-12-21 fcdad1d |
+| bracket_match_nested_200 | 0.005 | 0.012 | 9 | 2026-12-21 fcdad1d |
+| livetemplate_fill_mirror | 0.001 | 0.002 | 9 | 2026-12-21 fcdad1d |
+| fuzzy_rank_10k | 17.774 | 18.365 | 9 | 2026-12-21 fcdad1d |
+| json_format_medium | 0.149 | 0.152 | 9 | 2026-12-21 fcdad1d |
+| line_index_build_10k | 0.304 | 0.512 | 9 | 2026-12-21 fcdad1d |
+| diff_large | 0.663 | 1.002 | 9 | 2026-12-21 fcdad1d |
+| find_in_files_generated | 1.487 | 1.546 | 9 | 2026-12-21 fcdad1d |
+| json_format_large | 6.857 | 7.012 | 9 | 2026-12-21 fcdad1d |
+| studio_open_fixture | 6.954 | 8.416 | 9 | 2026-12-21 fcdad1d |
+| project_index_fixture | 0.076 | 0.081 | 9 | 2026-12-21 fcdad1d |
+| workspace_restore_fixture | 0.002 | 0.003 | 9 | 2026-12-21 fcdad1d |
+| studio_open_stress | 35.943 | 36.074 | 9 | 2026-12-21 fcdad1d |
+| project_index_stress | 96.693 | 100.584 | 9 | 2026-12-21 fcdad1d |
+| large_file_open_10mb | 21.491 | 24.663 | 9 | 2026-12-21 fcdad1d |
+| large_file_full_highlight_10mb | 651.104 | 667.277 | 9 | 2026-12-21 fcdad1d |
+| tab_switch_fixture | 0.009 | 0.025 | 9 | 2026-12-21 fcdad1d |
+| undo_100_edits | 0.008 | 0.012 | 9 | 2026-12-21 fcdad1d |
 
-Re-measured 2026-12-20 at HEAD 7686f33e6a59f36587af14da1bfb13f2574f764f on a
-shared machine (other workers running); treat deltas against earlier runs with
-care.
+Re-measured 2026-12-21 at HEAD fcdad1d4338de7df759b7f7fa2b4d634f948cd00 on a
+shared machine (other workers running; CPU load 52.2% / 85.1% / 93.6% at the
+start of the three invocations). Median is the median of the three invocation
+medians, p95 likewise; 9 samples per case. Treat deltas against earlier runs
+with care.
 
 ## Targets (engineering goals, not measurements)
 

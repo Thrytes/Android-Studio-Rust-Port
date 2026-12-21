@@ -3,95 +3,86 @@
 You are picking up **Rust Studio**, a native Android IDE written in Rust
 (egui/eframe) at `D:\PROJECTS\ANDROID STUDIO RUST PORT`. This file is for the
 next developer (human or AI). The human guide is `DEVELOPING.md`, the feature
-inventory is `FEATURES.md`, and the per-ID port status is
-`docs/re/parity-ledger.md`.
+inventory `FEATURES.md`, the per-ID status `docs/re/parity-ledger.md`, and the
+session record `SESSION-SUMMARY.md`.
 
-## Current head
+## Current head (2026-12-21)
 
-- `git log -1 --oneline`: `6096fa9 feat: apply rebased git and gradle-home gui dialogs`
-- Branch `main`, 16 commits ahead of `origin/main`.
-- Working tree: one modified file, `fixtures/variants-app/products/client/src/main/res/values/strings.xml`
-  (intentionally left uncommitted by the gate runs). `.coding-progress/`
-  (progress, claims, blockers, proposals) is local working state and is not
-  committed. Check with `git status -sb`.
+- `git log -1 --oneline`: `e283979 docs: reconcile changelog, ledger summary and cross-references`
+- Branch `main`, 1 commit ahead of `origin/main`.
+- Shared checkout: other workers may hold uncommitted edits; check
+  `git status -sb`. `.coding-progress/` is local working state, not committed.
+  The pre-existing `fixtures/variants-app/.../strings.xml` change is
+  intentionally uncommitted.
 
-## Active workflow
+## What is done
 
-- Parallel workers, one file each; `src/studio.rs` and `src/gui.rs` are
-  single-owner shared files, so wiring waits for that owner.
-- Queue rows are claimed atomically under `.coding-progress/claims/<id>.lock`
-  (`New-Item -ItemType File -ErrorAction Stop`). Never delete a claim.
-- After claiming, **read the module first**. If the row's acceptance check is
-  already satisfied, write `already covered` into the claim and move on.
-- Module files stay std-only where possible and verify alone with
-  `rustc --test src\<module>.rs`. Shared-file wiring is tracked in
-  `docs/WIRING-QUEUE.md`.
+- **Register exhausted.** `features.json` holds 800/800 rows (RS-001..RS-800,
+  40 ranges of 20, no gaps or duplicates): 9 passed / 387 wired / 231 partial /
+  173 helper. `GAP-REPORT.md` swept every partial and helper row (404).
+- **Proposals drained.** `FINAL-TALLY.md` over the 111 gui ids: 17 rebased /
+  35 retired / 3 needs-author / 3 applied / 0 dropped / 53 no verdict.
+  `FINAL-MISSING.md` re-checked the 56 unresolved ids in `studio.rs`, `gui.rs`
+  and `tests/gui.rs`: 47 fully present, 8 partial, 1 truly missing.
+- **Performance wins.** `load_project` duplicate work removed, `filewatch`
+  per-entry metadata query removed, highlight `push_token` preallocated - see
+  `SESSION-SUMMARY.md` and `BENCHMARKS.md`.
+- **Clippy clean in non-shared files.** Priority-lint warning blocks in allowed
+  files 428 -> 0 (`docs/CLIPPY-TRIAGE.md`).
+- **Gates green.** `GATE-REPORT-3.md` (HEAD 7686f33, 2026-12-20):
+  `scripts/verify.ps1` 8/8 steps, full workspace 11180 passed / 0 failed /
+  6 ignored. Current gates at fcdad1d: lib 11052, GUI 67, 0 failed. Release
+  build PASS (`RELEASE-BUILD-REPORT.md`, 2026-12-21).
 
-## Where the work stands
+## What is left
 
-- Module frontier drained: every catalog row has its standalone module; the
-  remaining work is wiring into `studio.rs`/`gui.rs`.
-- Wiring queue: `docs/WIRING-QUEUE.md` now carries recorded verdicts. Of 39
-  rows (29 `studio.rs`, 10 `gui.rs`): 10 already covered (one partial row),
-  12 patch applied, 1 needs-author, 1 blocked, 15 queued. `features.json`
-  records most as
-  `wired`, but the queue's rule still applies - a row needs a regression test
-  proving the user-visible behavior.
-- Proposal integration: the consolidation commits (see `CHANGELOG.md`,
-  2026-12-20) applied the studio, gui, A4 and debugger batches. The per-id gui
-  rebase is not finished: 105 of 111 ids were still unprocessed when that
-  session ended (next index in `%TEMP%\gui111-index.txt`).
-- Latest gate (`GATE-REPORT-2.md`, at `6096fa9`): `scripts/verify.ps1` 8/8
-  passed; full suite 11175 passed, 0 failed, 6 ignored across 23 targets.
-  An earlier bisect note calling the two gui failures pre-existing/flaky was
-  wrong (its control copy was not at HEAD): they were caused by a stacked gui
-  patch suffix, which was reversed and revalidated per patch (15 kept, 12
-  rejected); the tree is green since. Re-run the gate before trusting that on
-  the current tree.
-- Benchmark harness: `benchmarks/ide.rs`, run with `cargo bench --bench ide`.
-  Numbers live in `BENCHMARKS.md` - do not quote them here.
-- CLI and read-only MCP server: `rstudio` with
-  open/sync/build/test/inspect/dependencies/profile/mcp subcommands.
-- Compatibility lab (`compatibility/`, `COMPATIBILITY.md`), packaging
-  (`packaging/`) and docs (`ARCHITECTURE.md`, `ROADMAP.md`, `BENCHMARKS.md`,
-  `CHANGELOG.md`, `docs/re/`).
+- **Device/emulator rows** - deployment, debugging, logcat, profiling and live
+  mirror acceptance need an authorized device; A4.058 (RS-166) also needs a
+  hosted remote-device provider. Real Gradle acceptance needs the SDK, JDK and
+  a warm Gradle cache.
+- **Compose host** - the compiled Compose preview cannot render without the
+  external Kotlin/Compose host.
+- **Signing** - the packaging output is unsigned, no signing credentials exist,
+  and A4.096 signing-scheme toggles have no dialog host.
+- **Open proposal ids** - truly missing: `A2-A2.059`; partially present:
+  `A1-A1.050`, `A2-A2.051`, `A2-A2.057`, `A2-A2.071`, `A2-A2.094`,
+  `A4-A4.054`, `A4-A4.078`, `A4-A4.079`.
+- **Shared-file clippy** - `cargo clippy --locked` still reports 230 warning
+  blocks (lib 228, bins 2) after the priority pass.
+- **Release-mode lib rerun** - 11050 passed, 2 failed, both `StorageFull` on a
+  full D: drive; rerun when space is available.
 
-## Restart commands
+## Commands to re-prove
 
 ```powershell
+# Repo state
+git status -sb
+
+# Fast gate: 8 suites, hidden child windows
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify.ps1
+
+# Full workspace suite
+cargo test --locked --no-fail-fast
+
+# The two current suite gates
 cargo test --locked --lib
 cargo test --locked --test gui
-cargo test --locked --test cli
-cargo test --locked --test workflow_e2e
+
+# Release build
+cargo build --locked --release
+
+# Benchmarks (numbers go to BENCHMARKS.md, never hand-edited)
 cargo bench --bench ide -- --runs 5
+
+# Ledger totals
+$rows = Get-Content '.coding-progress/features.json' -Raw | ConvertFrom-Json
+$rows | Group-Object state | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Count)" }
 ```
-
-## Known limitations and blockers
-
-- **Device rows**: 38 A4 rows (device/emulator tools, sensors, camera, network
-  shaping, test broadcast, permissions, backups...) need an authorized Android
-  device or emulator; several also need a specific AVD profile (foldable,
-  automotive, TV, Wear).
-- **Remote device**: A4.058 (RS-166) stays blocked - it needs a hosted
-  remote-device provider account/credential, and no provider API client exists.
-- **Compose host**: the Kotlin/Compose host is absent, so the compiled Compose
-  preview cannot render. Discovery, planning, configuration and resource
-  resolution are implemented.
-- **Signing**: packaging output is unsigned; A4.096 (signing scheme toggles)
-  has no signing dialog host yet.
-- **Real Gradle acceptance**: needs the Android SDK, JDK and a warm Gradle
-  cache (also for creating or wiping real AVDs).
-- **Patch backlog**: needs-author patches still conflict or are corrupt
-  (`A2-A2.057/059/060/062/063/064`, `A4-A4.052`, and others listed in
-  `.coding-progress/proposals/STATUS.md`); regenerate at apply time because
-  shared files keep moving.
-- `cargo fmt --check` / `clippy -D warnings` fail on pre-existing files; see
-  `.coding-progress/blockers.md`.
 
 ## Where to look next
 
-1. `AGENTS.md` (repo rules)
-2. `docs/WIRING-QUEUE.md` (what is waiting on shared files)
-3. `.coding-progress/proposals/STATUS.md` (per-patch verdicts and rebase passes)
-4. `docs/re/parity-ledger.md` (honest per-ID state)
-5. `BENCHMARKS.md` (measured performance)
+1. `AGENTS.md` - repo rules.
+2. `SESSION-SUMMARY.md` - the 2026-12-20/21 record.
+3. `docs/WIRING-QUEUE.md` - per-row wiring verdicts.
+4. `.coding-progress/FINAL-TALLY.md` and `FINAL-MISSING.md` - proposal drain.
+5. `docs/re/parity-ledger.md` - honest per-ID state.

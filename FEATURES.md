@@ -19,34 +19,29 @@ counted separately below.
 
 ## Totals
 
-800 catalog rows (ledger snapshot, 2026-12-20):
+800 catalog rows (ledger snapshot, 2026-12-21):
 
 | passed | wired | partial | helper |
 |---:|---:|---:|---:|
-| 19 | 188 | 10 | 583 |
+| 9 | 387 | 231 | 173 |
 
-Since that snapshot the shared-file work kept moving: 62 wiring-queue rows
-(29 `studio.rs` + 10 `gui.rs` functions) all have a support claim or a recorded
-assessment, 327 proposal patches exist for them, and the consolidated
-`studio.rs` / debugger patches have been applied to the live tree. The library
-suite is **10933 passed** after that.
+Since that snapshot the shared-file work kept moving: the wiring queue has 39
+rows (29 `studio.rs` + 10 `gui.rs` functions), each with a support claim or a
+recorded assessment, and the consolidated `studio.rs` / debugger patches have
+been applied to the live tree. The library suite is **11052 passed** after that.
 
 ## Verified working (passed)
 
 RS-013 close other tabs · RS-031 toggle line comments · RS-039 convert line
-endings · RS-042 indexed symbol navigation · RS-050 go to line and column ·
-RS-057 regex search · RS-058 whole-word matching · RS-064 cross-module rename ·
-RS-067 move class or package · RS-083 Gradle task execution · RS-100 locate
-built artifact · RS-151 discover preview functions · RS-190 choose deployment
-device · RS-223 test results tree · RS-432 toggle selection case · RS-433 sort
-selected lines · RS-435 remove duplicate lines · RS-436 trim trailing
-whitespace · RS-452 incremental editor search.
+endings · RS-050 go to line and column · RS-083 Gradle task execution ·
+RS-151 discover preview functions · RS-223 test results tree · RS-432 toggle
+case of selection · RS-452 incremental editor search.
 
 ## By area
 
 ### IDE core
 
-State: mixed - a broad wired surface; 15 of the 19 passed rows live here.
+State: mixed - a broad wired surface.
 Editors, tabs, project tree, search, navigation, history, terminal and the
 inspectors are wired (`studio.rs`, `gui.rs` and their modules). Remaining gaps
 are per-row and tracked in the wiring queue.
@@ -78,11 +73,12 @@ thread inspection are blocked on an authorized device with a debuggable app.
 
 ### Rust Connect (device mirroring)
 
-State: partial - helpers and the external mirror wired, embedded stream
-blocked.
+State: partial - helpers and the external mirror wired; the embedded pipeline
+is implemented and unit/simulated-verified, live stream blocked.
 External scrcpy mirroring and screenshot capture are wired. The embedded
-mirror pipeline (protocol -> H.264 -> texture) and the recording UI are
-blocked on a live device session.
+mirror pipeline (protocol -> H.264 -> texture) is implemented and wired into
+Studio/GUI; its live acceptance and the recording UI are blocked on a device
+session.
 
 ### Headless CLI, MCP and benchmarks
 
@@ -112,6 +108,7 @@ pre-existing files (see `.coding-progress/blockers.md`).
 
 ## Test totals
 
-- Library: 10933 (last consolidated run)
-- GUI: 34, CLI: 12, LSP: 8, terminal: 2, workflow_e2e: 9, subprocess_output: 1
-  (last recorded; counts drift as rows land)
+- Library: 11052 passed (latest gate, `fcdad1d`)
+- GUI: 67 passed (latest gate, `fcdad1d`)
+- CLI 12, LSP 8, terminal 2, workflow_e2e 9, subprocess_output 1 (last
+  recorded; counts drift as rows land)

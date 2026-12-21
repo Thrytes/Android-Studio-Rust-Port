@@ -184,7 +184,7 @@ failed).
 | Metric | Before | After | Delta |
 | --- | ---: | ---: | ---: |
 | Priority-lint warning blocks in allowed files | 428 | 0 | -428 |
-| All-target warning blocks (whole workspace) | 708 | 491 | -217 |
+| All-target warning blocks (whole workspace) | 708 | 263 | -445 |
 | Distinct lints (whole workspace) | 66 | 63 | -3 |
 | Files with at least one warning | 338 | 150 | -188 |
 
@@ -201,3 +201,42 @@ failed).
 
 42 allowed files changed. The shared files `src/studio.rs`, `src/gui.rs`,
 `src/lib.rs` and `src/main.rs` were not edited.
+
+## Mechanical lint pass (remaining non-priority, allowed files)
+
+Fresh hidden `cargo clippy --locked --all-targets` run after the priority pass.
+Machine-applicable suggestions were applied only in `src/*.rs`, excluding
+`studio.rs`, `gui.rs`, `lib.rs` and `main.rs`; design lints were left alone.
+
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Warning blocks in allowed files | 215 | 0 | -215 |
+| All-target warning blocks (whole workspace) | 263 | 47 | -216 |
+| Distinct lints (whole workspace) | 63 | 29 | -34 |
+| Files with at least one warning | 150 | 8 | -142 |
+
+The remaining 47 blocks are outside the allowed module set: 41 in the shared
+files (`studio.rs` 30, `gui.rs` 10, `main.rs` 1) and 6 in test/bench targets.
+Each group of about 10 files was followed by `cargo test --locked --lib`
+(11052 passed, 0 failed). 39 allowed files changed in this pass.
+
+## Mechanical lint pass (default targets, allowed files)
+
+Independent follow-up on the same allowed module set, measured with
+`cargo clippy --locked` (default targets, JSON diagnostics) before and after:
+machine-applicable suggestions plus hand fixes for `filter_next`,
+`question_mark`, `collapsible_match`, `while_let_loop`, `manual_is_multiple_of`,
+`chunks_exact_to_as_chunks`, `double_ended_iterator_last`, `needless_borrow`,
+`manual_contains`, `new_without_default`, `neg_cmp_op_on_partial_ord`,
+`manual_checked_ops`, `derivable_impls`, `len_without_is_empty`,
+`type_complexity` (type aliases) and similar mechanical lints.
+
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Warning blocks in allowed files | 194 | 0 | -194 |
+| Files with at least one warning (allowed) | 132 | 0 | -132 |
+| All-target warning blocks (whole workspace) | 230 | 36 | -194 |
+
+`cargo test --locked --lib`: 11052 passed, 0 failed, both before and after.
+The shared files `studio.rs`, `gui.rs`, `lib.rs` and `main.rs` were not edited;
+the remaining 36 blocks are all outside the allowed module set.

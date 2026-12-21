@@ -98,3 +98,21 @@ unit-tested, but no GUI caller is wired yet and the apply attempt was blocked by
 an unrelated duplicate-test compile error; `.coding-progress\proposals\SUPPORT-RS-195-2.patch`
 is prepared and re-appliable. `textscale` has no caller, but the RS-771
 workbench-scaling behaviour is implemented through `zoomfit` + `editor_font_points`.
+
+## Final tally (2026-12-21)
+
+Gui proposal ledger (2026-12-21): 111 proposals - 17 rebased, 35 retired, 3 needs-author, 3 applied, 0 dropped, 53 without any verdict.
+
+Source: `.coding-progress/proposals/STATUS.md`, latest explicit verdict per id
+(`kept` counted as applied; A5-041 promoted to applied by a later merged-and-passing
+record). Full per-state lists: `.coding-progress/FINAL-TALLY.md`.
+
+| State | Count |
+| --- | ---: |
+| rebased | 17 |
+| retired | 35 |
+| needs-author | 3 |
+| applied | 3 |
+| dropped | 0 |
+| no verdict | 53 |
+| **Total** | **111** |

@@ -14,17 +14,18 @@ success.
 | 4 | 100 projects | Not started. |
 | 5 | 250+ projects | Not started. |
 
-## Verified surface (2026-12-20)
+## Verified surface (2026-12-21)
 
-Latest gate run on Windows at HEAD `6096fa9` (shared checkout):
+Latest gates on Windows at HEAD `fcdad1d` (shared checkout):
 
-- Full suite `cargo test --locked --no-fail-fast`: **11175 passed, 0 failed,
-  6 ignored**.
-- `scripts/verify.ps1`: **8/8 steps passed** (`check`, `lib`, `gui`, `cli`,
-  `workflow_e2e`, `terminal`, `lsp`, `subprocess_output`).
-- Release build `cargo build --locked --release`: **PASS**; the produced
-  `rstudio.exe --help` exits 0.
-- Release-mode library tests: **11047 passed, 0 failed**.
+- Library suite `cargo test --locked --lib`: **11052 passed, 0 failed**.
+- GUI suite `cargo test --locked --test gui`: **67 passed, 0 failed**.
+- Release build `cargo build --locked --release`: **PASS**.
+
+The last full-workspace run (2026-12-20, HEAD `6096fa9`) recorded **11175
+passed, 0 failed, 6 ignored**, and `scripts/verify.ps1` passed **8/8** steps
+there (`check`, `lib`, `gui`, `cli`, `workflow_e2e`, `terminal`, `lsp`,
+`subprocess_output`).
 
 These are build and test results for this checkout, not a real-project
 compatibility tier. The six ignored tests are the documented real-environment
