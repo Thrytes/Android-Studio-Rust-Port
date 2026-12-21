@@ -146,6 +146,60 @@ fn dialog_first_frame(ctx: &egui::Context, salt: &str) -> bool {
     }
 }
 
+/// KBD-focus-trap: keep Tab/Shift+Tab inside the topmost open dialog.
+///
+/// egui 0.38 has no focus trap of its own, but it has a modal layer
+/// ([`egui::Memory::set_modal_layer`], the same mechanism `egui::Modal` uses):
+/// widgets on layers below it are not registered as focusable, so the Tab
+/// chain cycles inside the dialog instead of walking the whole app.
+///
+/// The layer is engaged by the first Tab press while a window is open and
+/// stays engaged for that window until it closes. Engaging it eagerly would
+/// work too, but it also blocks pointer interaction with the background,
+/// which changes hover state (and starts scrollbar fade animations) on every
+/// dialog open; tests run the UI only until it settles.
+fn trap_focus_in_top_window(ctx: &egui::Context) {
+    let top = ctx.memory(|memory| {
+        let visible = memory.areas().visible_layer_ids();
+        let layers: Vec<egui::LayerId> = memory.layer_ids().collect();
+        let mut layer = layers
+            .into_iter()
+            .rev()
+            .find(|layer| layer.order == egui::Order::Middle && visible.contains(layer))?;
+        // A popup is a sublayer of the window that owns it: trap in the whole
+        // window, not just the popup.
+        while let Some(parent) = memory.areas().parent_layer(layer) {
+            layer = parent;
+        }
+        Some(layer)
+    });
+    let Some(top) = top else {
+        return;
+    };
+
+    // Engage on Tab, remember it for this window.
+    let engaged = egui::Id::unique("kbd-focus-trap-engaged");
+    if ctx.input(|input| input.key_pressed(egui::Key::Tab)) {
+        ctx.data_mut(|data| data.insert_temp(engaged, top));
+    }
+    if ctx.data(|data| data.get_temp::<egui::LayerId>(engaged)) != Some(top) {
+        ctx.data_mut(|data| data.remove::<egui::LayerId>(engaged));
+        return;
+    }
+
+    ctx.memory_mut(|memory| memory.set_modal_layer(top));
+    // Focus left behind on a layer below the modal one would make Tab a no-op
+    // (the widget is no longer in the focus chain). Drop it, so Tab starts at
+    // the first widget of the dialog instead.
+    if let Some(focused) = ctx.memory(|memory| memory.focused()) {
+        if let Some(response) = ctx.read_response(focused) {
+            if !ctx.memory(|memory| memory.is_above_modal_layer(response.layer_id)) {
+                ctx.memory_mut(|memory| memory.surrender_focus(focused));
+            }
+        }
+    }
+}
+
 fn icon_for(name: &str, is_dir: bool) -> (&'static str, Color32) {
     if is_dir {
         return ("", MUTED);
@@ -346,6 +400,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     dependency_scope_dialog(ui, studio);
     dependencies_dialog(ui, studio);
     apk_analyzer_dialog(ui, studio);
+    dex_inspector_dialog(ui, studio);
     device_manager_dialog(ui, studio);
     wireless_pairing_dialog(ui, studio);
     avd_wizard_dialog(ui, studio);
@@ -4418,6 +4473,9 @@ fn bug_report_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_width(f32::INFINITY),
                 ).labelled_by(a11y_label_3.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "bug_report_dialog") {
+                    response.request_focus();
+                }
                 if ui.button("Open").clicked() || enter {
                     load = true;
                 }
@@ -4724,6 +4782,9 @@ fn standby_bucket_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_width(220.0),
                 ).labelled_by(a11y_label_8.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "standby_bucket_dialog") {
+                    response.request_focus();
+                }
             });
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Bucket").size(11.0).color(MUTED));
@@ -6261,6 +6322,9 @@ fn changelists_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("new list"),
                 ).labelled_by(a11y_label_12.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "changelists_window") {
+                    response.request_focus();
+                }
                 if ui.small_button("Create").clicked() || enter {
                     if let Err(message) = studio.create_changelist() {
                         studio.changelist_note = Some(message);
@@ -6716,6 +6780,9 @@ fn density_override_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     egui::TextEdit::singleline(&mut studio.density_serial).desired_width(200.0),
                 ).labelled_by(a11y_label_13.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "density_override_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_14 = ui.label(RichText::new("Density").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.density_target)
@@ -8408,6 +8475,21 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
         })
         .unwrap_or_default();
 
+    // First diagnostic message per 1-based line, for the screen-reader
+    // description of the caret line. LSP lines are 0-based.
+    let diagnostics_by_line: std::collections::HashMap<usize, String> = studio
+        .doc()
+        .map(|doc| {
+            let mut by_line = std::collections::HashMap::new();
+            for diagnostic in studio.lsp_diagnostics(&doc.path) {
+                by_line
+                    .entry(diagnostic.line + 1)
+                    .or_insert(diagnostic.message);
+            }
+            by_line
+        })
+        .unwrap_or_default();
+
     // Matching bracket under the caret, highlighted with the same painter.
     let bracket_marks: Vec<usize> = studio
         .doc()
@@ -8730,6 +8812,39 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                         let column = consumed.rsplit('\n').next().unwrap_or("").chars().count() + 1;
                         (line, column)
                     });
+
+                    // Screen readers hear the caret line, its selection and the
+                    // first diagnostic on it. The text is kept out of the widget
+                    // label so the editor is still named by its file.
+                    if let Some((line, _)) = cursor_now {
+                        let line_text = doc.text.lines().nth(line - 1).unwrap_or("").to_string();
+                        let selection = caret_range.and_then(|(primary, secondary)| {
+                            if primary == secondary {
+                                return None;
+                            }
+                            let (start, end) = (primary.min(secondary), primary.max(secondary));
+                            let line_start: usize = doc
+                                .text
+                                .lines()
+                                .take(line - 1)
+                                .map(|text| text.chars().count() + 1)
+                                .sum();
+                            let line_end = line_start + line_text.chars().count();
+                            let from = start.max(line_start).min(line_end) - line_start;
+                            let to = end.max(line_start).min(line_end) - line_start;
+                            (to > from).then_some((from, to))
+                        });
+                        let info = crate::accessibleeditor::LineInfo {
+                            line,
+                            text: line_text,
+                            selection,
+                            diagnostic: diagnostics_by_line.get(&line).cloned(),
+                        };
+                        let description = crate::accessibleeditor::describe(&info);
+                        ui.ctx().accesskit_node_builder(editor_id, |node| {
+                            node.set_description(&description);
+                        });
+                    }
 
                     // The widget already wrote its edit into `text`; diff it
                     // against the last recorded revision so this tab's history
@@ -9406,6 +9521,9 @@ fn build_type_plan_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("staging"),
                 );
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "build_type_plan_dialog") {
+                    response.request_focus();
+                }
                 ui.label(RichText::new("Derived from").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.build_type_base)
@@ -11764,6 +11882,9 @@ fn res_rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(kind.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "res_rename_dialog") {
+                    response.request_focus();
+                }
                 let old = ui.label(RichText::new("Old").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.res_rename_old).desired_width(150.0),
@@ -11972,6 +12093,9 @@ fn maven_publish_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_width(120.0),
                 ).labelled_by(a11y_label_51.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "maven_publish_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_52 = ui.label(RichText::new("Repository root").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.maven_publish_repo_root)
@@ -12114,6 +12238,9 @@ fn cellular_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(serial.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "cellular_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_53 = ui.label(RichText::new("Voice state").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.cellular_voice)
@@ -12208,6 +12335,9 @@ fn temperature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(serial.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "temperature_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_54 = ui.label(RichText::new("Celsius").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.temperature_set)
@@ -12288,6 +12418,9 @@ fn fingerprint_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_width(150.0),
                 ).labelled_by(a11y_label_55.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "fingerprint_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_56 = ui.label(RichText::new("Finger id").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.fingerprint_id)
@@ -12479,6 +12612,9 @@ fn sms_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     egui::TextEdit::singleline(&mut studio.sms_serial).desired_width(150.0),
                 ).labelled_by(a11y_label_59.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "sms_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_60 = ui.label(RichText::new("From").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.sms_from)
@@ -12660,6 +12796,9 @@ fn proxy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     egui::TextEdit::singleline(&mut studio.proxy_serial).desired_width(150.0),
                 ).labelled_by(a11y_label_65.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "proxy_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_66 = ui.label(RichText::new("Proxy").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.proxy_text)
@@ -12739,6 +12878,9 @@ fn latency_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_width(140.0),
                 ).labelled_by(a11y_label_67.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "latency_dialog") {
+                    response.request_focus();
+                }
                 ui.label(RichText::new("Profile").size(11.0).color(MUTED));
                 let combo_a11y_6 = egui::ComboBox::from_id_salt("latency-profile")
                     .selected_text(&studio.latency_profile)
@@ -12835,6 +12977,9 @@ fn throughput_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_width(140.0),
                 ).labelled_by(a11y_label_70.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "throughput_dialog") {
+                    response.request_focus();
+                }
                 ui.label(RichText::new("Profile").size(11.0).color(MUTED));
                 let combo_a11y_5 = egui::ComboBox::from_id_salt("throughput-profile")
                     .selected_text(&studio.throughput_profile)
@@ -12933,6 +13078,9 @@ fn proximity_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_width(150.0),
                 ).labelled_by(a11y_label_74.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "proximity_dialog") {
+                    response.request_focus();
+                }
                 if ui.button("Set near").clicked() || enter {
                     near = true;
                 }
@@ -13017,6 +13165,9 @@ fn pressure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_width(150.0),
                 ).labelled_by(a11y_label_76.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "pressure_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_77 = ui.label(RichText::new("hPa").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.pressure_set)
@@ -13303,6 +13454,9 @@ fn pinch_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     egui::TextEdit::singleline(&mut studio.pinch_serial).desired_width(150.0),
                 ).labelled_by(a11y_label_83.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "pinch_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_84 = ui.label(RichText::new("Steps").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.pinch_steps).desired_width(40.0),
@@ -13660,6 +13814,9 @@ fn add_dependency_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("androidx.core:core-ktx:1.12.0"),
                 ).labelled_by(a11y_label_88.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "add_dependency_dialog") {
+                    response.request_focus();
+                }
             });
             ui.horizontal(|ui| {
                 let a11y_label_89 = ui.label(RichText::new("Configuration").size(11.0).color(MUTED));
@@ -13749,6 +13906,9 @@ fn broadcast_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .hint_text("action=com.app.TEST extra.count=3"),
             ).labelled_by(a11y_label_91.id);
             enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if dialog_first_frame(ui.ctx(), "broadcast_dialog") {
+                response.request_focus();
+            }
             let a11y_label_92 = ui.label(
                 RichText::new("Receiver log line (optional)")
                     .size(11.0)
@@ -14161,6 +14321,9 @@ fn extract_catalog_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .desired_width(f32::INFINITY),
             ).labelled_by(a11y_label_100.id);
             enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if dialog_first_frame(ui.ctx(), "extract_catalog_dialog") {
+                response.request_focus();
+            }
             let a11y_label_101 = ui.label(
                 RichText::new("gradle/libs.versions.toml")
                     .size(11.0)
@@ -14313,6 +14476,9 @@ fn build_field_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("API_URL"),
                 ).labelled_by(a11y_label_104.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "build_field_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_105 = ui.label(RichText::new("Type").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.build_field_type)
@@ -14768,6 +14934,9 @@ fn vehicle_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("0x11400400"),
                 ).labelled_by(a11y_label_115.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "vehicle_dialog") {
+                    response.request_focus();
+                }
                 let a11y_label_116 = ui.label(RichText::new("Value").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.vehicle_value)
@@ -16640,6 +16809,9 @@ fn move_class_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(caption.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "move_class_dialog") {
+                    response.request_focus();
+                }
             });
             ui.horizontal(|ui| {
                 let a11y_label_157 = ui.label(RichText::new("Target package").size(11.0).color(MUTED));
@@ -16736,6 +16908,9 @@ fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(caption.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "change_signature_dialog") {
+                    response.request_focus();
+                }
             });
             ui.horizontal(|ui| {
                 let a11y_label_158 = ui.label(RichText::new("Parameter").size(11.0).color(MUTED));
@@ -17392,6 +17567,9 @@ fn new_module_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("core_ui"),
                 ).labelled_by(a11y_label_161.id);
                 enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if dialog_first_frame(ui.ctx(), "new_module_dialog") {
+                    response.request_focus();
+                }
             });
             ui.horizontal(|ui| {
                 let a11y_label_162 = ui.label(RichText::new("Namespace").size(11.0));
@@ -19307,6 +19485,89 @@ fn apk_size_columns(entries: &[crate::apkentries::ApkEntry]) -> Vec<crate::sizec
         .collect()
 }
 
+/// DEX inspection: classes, methods and references from dexdump text.
+fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.dex_open {
+        return;
+    }
+    let mut parse_dump = false;
+    let mut close = false;
+    egui::Window::new("DEX Inspector")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(RichText::new("dexdump -d output").size(11.0).color(MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.dex_dump)
+                    .code_editor()
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label(
+                RichText::new("ProGuard/R8 mapping (optional)")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut studio.dex_mapping)
+                    .code_editor()
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Class filter").size(11.0).color(MUTED));
+                ui.add(egui::TextEdit::singleline(&mut studio.dex_query).desired_width(220.0));
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Known constant").size(11.0).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.dex_export_constant)
+                        .desired_width(120.0),
+                );
+                if ui.button("Export").clicked() {
+                    studio.export_dex_class();
+                }
+            });
+            if !studio.dex_export_output.is_empty() {
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&studio.dex_export_output)
+                                .monospace()
+                                .size(9.5),
+                        );
+                    });
+            }
+            if !studio.dex_message.is_empty() {
+                ui.label(RichText::new(&studio.dex_message).size(11.0));
+            }
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .show(ui, |ui| {
+                    for line in studio.dex_matches() {
+                        ui.label(RichText::new(line).monospace().size(10.0));
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui.button("Parse dump").clicked() {
+                    parse_dump = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if parse_dump {
+        studio.parse_dex_dump();
+    }
+    if close {
+        studio.dex_open = false;
+    }
+}
+
 /// APK Analyzer: entry sizes from the ZIP central directory, largest first.
 fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.apk_analyzer_open {
@@ -20144,6 +20405,9 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             )
             .labelled_by(caption.id);
             enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if dialog_first_frame(ui.ctx(), "avd_wizard_dialog") {
+                response.request_focus();
+            }
             ui.add_space(6.0);
             ui.label(RichText::new("System image").size(11.0).color(MUTED));
             ui.horizontal(|ui| {
@@ -22626,6 +22890,9 @@ fn color_picker_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .hint_text("#RRGGBB"),
             );
             enter = (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if dialog_first_frame(ui.ctx(), "color_picker_dialog") {
+                response.request_focus();
+            }
             if let Some(rgb) = rgb {
                 let (rect, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 48.0),
@@ -22896,6 +23163,11 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
         "device-manager" => studio.device_manager_open = true,
         "run" => {
             if let Err(message) = studio.run_active() {
+                studio.banner = Some(Banner::Error(message));
+            }
+        }
+        "rerun-last" => {
+            if let Err(message) = studio.rerun_last() {
                 studio.banner = Some(Banner::Error(message));
             }
         }
@@ -25253,6 +25525,9 @@ impl eframe::App for StudioApp {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
         draw(ui, &mut self.studio);
+        // KBD-focus-trap: after every dialog has been shown, make the topmost
+        // open window modal for keyboard focus (Tab cycles inside it).
+        trap_focus_in_top_window(ui.ctx());
     }
 }
 

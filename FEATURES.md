@@ -28,7 +28,7 @@ counted separately below.
 Since that snapshot the shared-file work kept moving: the wiring queue has 39
 rows (29 `studio.rs` + 10 `gui.rs` functions), each with a support claim or a
 recorded assessment, and the consolidated `studio.rs` / debugger patches have
-been applied to the live tree. The library suite is **11052 passed** after that.
+been applied to the live tree. The library suite is **11061 passed** after that.
 
 ## Verified working (passed)
 
@@ -112,7 +112,7 @@ pre-existing files (see `.coding-progress/blockers.md`).
 
 ## Test totals
 
-- Library: 11052 passed (latest gate, `fcdad1d`)
-- GUI: 67 passed (latest gate, `fcdad1d`)
+- Library: 11061 passed (latest gate, `fcdad1d`)
+- GUI: 97 passed (latest gate, `fcdad1d`)
 - CLI 12, LSP 8, terminal 2, workflow_e2e 9, subprocess_output 1 (last
   recorded; counts drift as rows land)

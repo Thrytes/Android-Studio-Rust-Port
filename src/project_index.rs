@@ -33,13 +33,25 @@ pub struct ProjectIndex {
 impl ProjectIndex {
     /// Scan every `(path, text)` pair into a fresh index.
     pub fn build(files: &[(String, &str)]) -> Self {
-        let mut index = Self {
-            entries: Vec::new(),
-        };
+        // Scan each file once, then sort once: sorting after every file made
+        // the build cost grow with files squared (each `update` re-sorted all
+        // entries collected so far).
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (path, text) in files {
-            index.update(path, text);
+            // A repeated path replaces its earlier scan, exactly like `update`.
+            if !seen.insert(path.as_str()) {
+                entries.retain(|entry| entry.path != path.as_str());
+            }
+            entries.extend(scan(path, text));
         }
-        index
+        entries.sort_by(|a, b| {
+            a.path
+                .cmp(&b.path)
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Self { entries }
     }
 
     /// Replace the entries of `path` with a fresh scan of `text`.

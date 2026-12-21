@@ -6,8 +6,10 @@ the named source; where two sources disagree, both are kept with their dates.
 ## Register
 
 - `features.json`: 800/800 rows present (RS-001..RS-800, no gaps or duplicates
-  per `progress.md`), all 40 ranges holding 20 rows: **9 passed / 387 wired /
-  231 partial / 173 helper** (`FINAL-TALLY.md` cross-check matches exactly).
+  per `progress.md`), all 40 ranges holding 20 rows: **9 passed / 394 wired /
+  224 partial / 173 helper** (live ledger; `LEDGER-CONTRADICTIONS.md` records the
+  2026-12-21 re-verification upgrade from 387 wired / 231 partial. `FINAL-TALLY.md`
+  cross-check matched the pre-upgrade totals exactly).
 - `GAP-REPORT.md` (2026-12-20) swept every partial and helper row against
   claims and proposals: 404 rows - 201 partial with a ready proposal, 30
   partial without, 170 helper without a claim, 1 helper with a claim only, 2
@@ -54,8 +56,8 @@ Proposal measurements (2026-12-20, interleaved, 3 runs per side):
   -> **0 warning blocks**. Passes went 708 -> 263 -> 47 -> 41 -> 0 all-target
   blocks; allowed-file warnings 428 -> 0; shared files 41 -> 0 (`studio.rs`
   30, `gui.rs` 10, `main.rs` 1).
-- Suites at that point: lib **11061 passed**, gui **81 passed**, `rstudio` bin
-  **10 passed**, 0 failed.
+- Suites (2026-12-21 run): lib **11061 passed**, gui **97 passed**; `rstudio`
+  bin **10 passed** from the clippy pass, 0 failed.
 - rustfmt debt: 695 -> 473 distinct files; the rest is pre-existing in
   untouched files.
 - Accessibility (`docs/ACCESSIBILITY-AUDIT.md`, 2026-12-18): all 5 findings
@@ -69,7 +71,8 @@ Proposal measurements (2026-12-20, interleaved, 3 runs per side):
 
 ## Verification
 
-- Real toolchain (`REAL-TOOLCHAIN-REPORT.md`, 2026-12-21): **4/4 suites PASS** -
+- Real toolchain (`REAL-TOOLCHAIN-REPORT.md`, 2026-12-21): **4/4 tests PASS**
+  (3 real-environment suites + the `real_new_project` continuation) -
   `real_build` 1/1 (2963.07 s), `real_sync` 2/2 (52.89 s), `real_variants` 1/1
   (9.86 s) and the `real_new_project` continuation 1/1 (39.91 s, deployed to
   `dea7de7b7d29`); 0 failures.
@@ -77,9 +80,12 @@ Proposal measurements (2026-12-20, interleaved, 3 runs per side):
   edit_save_and_run_through_the_window` **PASS** - 1 passed, 0 failed, 45.47 s;
   compatibility tier 0 exit 0, operations pass 6 / failed 0 / blocked 0 /
   untested 3 / n/a 3, checks pass 2.
-- Last full gate (`GATE-REPORT-3.md`, 2026-12-20, HEAD 7686f33): `verify.ps1`
-  8/8 steps; workspace **11180 passed, 0 failed, 6 ignored** across 23 groups.
-  Earlier gate at 6096fa9: **11175 passed, 0 failed, 6 ignored**.
+- Full gates (newest first): `GATE-REPORT-8.md` (HEAD d49dbd9, dirty tree with
+  CONSOLIDATED-studio-7 applied): full workspace exit 0, 0 failed, 6 ignored,
+  clippy 0 warning blocks (lib 11061, gui 89 at that run). `GATE-REPORT-3.md`
+  (2026-12-20, HEAD 7686f33): `verify.ps1` 8/8 steps; workspace **11180 passed,
+  0 failed, 6 ignored** across 23 groups. Earlier gate at 6096fa9: **11175
+  passed, 0 failed, 6 ignored**.
 - Release build (`RELEASE-BUILD-REPORT.md`, 2026-12-21, HEAD fcdad1d):
   `cargo build --locked --release` PASS; `rstudio.exe --help` exit 0, binary
   1,070,592 bytes. Release-mode lib tests: 11050 passed, 2 failed (`StorageFull`

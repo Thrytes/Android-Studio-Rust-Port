@@ -18,8 +18,8 @@ success.
 
 Latest gates on Windows at HEAD `fcdad1d` (shared checkout):
 
-- Library suite `cargo test --locked --lib`: **11052 passed, 0 failed**.
-- GUI suite `cargo test --locked --test gui`: **67 passed, 0 failed**.
+- Library suite `cargo test --locked --lib`: **11061 passed, 0 failed**.
+- GUI suite `cargo test --locked --test gui`: **97 passed, 0 failed**.
 - Release build `cargo build --locked --release`: **PASS**.
 
 The last full-workspace run (2026-12-20, HEAD `6096fa9`) recorded **11175

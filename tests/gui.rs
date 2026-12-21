@@ -397,6 +397,54 @@ fn editor_shows_a_line_number_gutter() {
 }
 
 #[test]
+fn editor_exposes_the_caret_line_to_screen_readers() {
+    use egui_kittest::kittest::NodeT;
+
+    let root = project_with(
+        "accessible-editor",
+        &[(
+            "src/Main.kt",
+            "val alpha = 1\nval beta = 2\nval gamma = 3\n",
+        )],
+    );
+    let file = root.join("src/Main.kt");
+    let mut h = harness(&root);
+    h.run();
+    h.state_mut().studio.request_file(&file);
+    h.run();
+
+    // Select `beta` on line 2; the editor restores the caret from this request.
+    let text = h.state().studio.doc().unwrap().text.clone();
+    let start = text.find("beta").unwrap();
+    let end = start + "beta".len();
+    h.state_mut().studio.restore_editor = Some((file, end, start));
+    h.run();
+    // The restore is applied after the editor body, so read the next frame.
+    h.run();
+
+    let editor = h.get_by_role(egui::accesskit::Role::MultilineTextInput);
+    let description = editor
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        description.contains("line 2"),
+        "caret line missing from description: {description}"
+    );
+    assert!(
+        description.contains("val beta = 2"),
+        "caret line text missing from description: {description}"
+    );
+    assert!(
+        description.contains("selected characters"),
+        "selection missing from description: {description}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn stale_coverage_report_is_flagged_in_the_editor() {
     // The JaCoCo path is package-relative, so the source must sit under the
     // report's package for the suffix match the gutter uses.
@@ -3951,7 +3999,7 @@ fn media_button_opens_the_media_buttons_dialog() {
     h.get_by_label("play").click();
     h.run();
     assert!(
-        h.query_by_label_contains("KEYCODE_MEDIA_PLAY: play").is_some(),
+        h.query_by_label_contains("MEDIA_PLAY_PAUSE: play").is_some(),
         "media callback row missing: {:?}",
         h.state().studio.media_last
     );
@@ -3960,5 +4008,345 @@ fn media_button_opens_the_media_buttons_dialog() {
     h.run();
     assert!(!h.state().studio.media_open);
     assert!(h.query_by_label("Media Buttons").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn vehicle_button_opens_the_vehicle_properties_dialog() {
+    let root = project_with("dialog-vehicle", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.vehicle_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Vehicle").click_accesskit();
+    h.run();
+    assert!(h.state().studio.vehicle_open, "Vehicle did not open");
+    assert!(
+        h.query_by_label("Vehicle Properties").is_some(),
+        "Vehicle Properties window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.vehicle_text =
+        "0x11400400 HVAC_TEMPERATURE value=22\n".to_string();
+    h.state_mut().studio.vehicle_id = "0x11400400".to_string();
+    h.state_mut().studio.vehicle_value = "26".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("HVAC_TEMPERATURE: 22 -> 26").is_some(),
+        "vehicle update row missing: {:?}",
+        h.state().studio.vehicle_error
+    );
+    assert!(
+        h.query_by_label_contains("Car API callback: onPropertyEventChange").is_some(),
+        "vehicle callback row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.vehicle_open);
+    assert!(h.query_by_label("Vehicle Properties").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sensor_button_opens_the_virtual_sensor_dialog() {
+    let root = project_with("dialog-sensor", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.sensor_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Sensor").click_accesskit();
+    h.run();
+    assert!(h.state().studio.sensor_open, "Sensor did not open");
+    assert!(
+        h.query_by_label("Virtual Sensor").is_some(),
+        "Virtual Sensor window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    assert!(
+        h.query_by_label_contains("pitch 0, roll 0, |g| 9.81").is_some(),
+        "flat pose row missing: {:?}",
+        h.state().studio.sensor_summary
+    );
+    h.get_by_label("Up").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("pitch 5, roll 0, |g| 9.81").is_some(),
+        "pitched pose row missing: {:?}",
+        h.state().studio.sensor_summary
+    );
+    assert!(
+        h.query_by_label_contains("emu sensor set acceleration").is_some(),
+        "sensor command row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.sensor_open);
+    assert!(h.query_by_label("Virtual Sensor").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn broadcast_button_opens_the_test_broadcast_dialog() {
+    let root = project_with("dialog-broadcast", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.broadcast_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Broadcast").click_accesskit();
+    h.run();
+    assert!(h.state().studio.broadcast_open, "Broadcast did not open");
+    assert!(
+        h.query_by_label("Test Broadcast").is_some(),
+        "Test Broadcast window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.broadcast_serial = "emulator-5554".to_string();
+    h.state_mut().studio.broadcast_intent_text =
+        "action=com.app.TEST extra.count=3".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("am broadcast -a com.app.TEST --ei count 3").is_some(),
+        "broadcast command row missing: {:?}",
+        h.state().studio.broadcast_error
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.broadcast_open);
+    assert!(h.query_by_label("Test Broadcast").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn camera_button_opens_the_virtual_camera_dialog() {
+    let root = project_with("dialog-camera", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.vcam_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Camera").click_accesskit();
+    h.run();
+    assert!(h.state().studio.vcam_open, "Camera did not open");
+    assert!(
+        h.query_by_label("Virtual Camera").is_some(),
+        "Virtual Camera window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    assert!(
+        h.query_by_label_contains("camera (0.0, 0.0, 0.0) yaw 0 pitch 0").is_some(),
+        "origin pose row missing: {:?}",
+        h.state().studio.vcam_summary
+    );
+    h.get_by_label("W move").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("camera (0.0, 0.0, 1.0) yaw 0 pitch 0").is_some(),
+        "moved pose row missing: {:?}",
+        h.state().studio.vcam_summary
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.vcam_open);
+    assert!(h.query_by_label("Virtual Camera").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn reverse_button_opens_the_reverse_port_mapping_dialog() {
+    let root = project_with("dialog-reverse", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.reverse_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Reverse").click_accesskit();
+    h.run();
+    assert!(h.state().studio.reverse_open, "Reverse did not open");
+    assert!(
+        h.query_by_label("Reverse Port Mapping").is_some(),
+        "Reverse Port Mapping window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.reverse_serial = "emulator-5554".to_string();
+    h.state_mut().studio.reverse_remote = "8080".to_string();
+    h.state_mut().studio.reverse_local = "9090".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("adb -s emulator-5554 reverse tcp:8080 tcp:9090").is_some(),
+        "reverse command row missing: {:?}",
+        h.state().studio.reverse_error
+    );
+    assert!(
+        h.query_by_label_contains("http://127.0.0.1:8080").is_some(),
+        "device URL row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.reverse_open);
+    assert!(h.query_by_label("Reverse Port Mapping").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dumpsys_button_opens_the_device_state_dump_dialog() {
+    let root = project_with("dialog-dumpsys", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.dumpsys_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Dumpsys").click_accesskit();
+    h.run();
+    assert!(h.state().studio.dumpsys_open, "Dumpsys did not open");
+    assert!(
+        h.query_by_label("Device State Dump").is_some(),
+        "Device State Dump window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.dumpsys_report_text =
+        "DUMP OF SERVICE activity:\n  mResumedActivity: com.example/.Main\nDUMP OF SERVICE package:\n  Package [com.example]\n"
+            .to_string();
+    h.state_mut().studio.dumpsys_service = "activity".to_string();
+    h.run();
+    h.get_by_label("Show").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("activity: 1 line(s) shown of 1").is_some(),
+        "dumpsys summary row missing: {:?}",
+        h.state().studio.dumpsys_error
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.dumpsys_open);
+    assert!(h.query_by_label("Device State Dump").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn permissions_button_opens_the_runtime_permissions_dialog() {
+    let root = project_with("dialog-permissions", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.perms_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Permissions").click_accesskit();
+    h.run();
+    assert!(h.state().studio.perms_open, "Permissions did not open");
+    assert!(
+        h.query_by_label("Runtime Permissions").is_some(),
+        "Runtime Permissions window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.perms_package = "dev.rstudio.fixture.free".to_string();
+    h.state_mut().studio.perms_dump_text = "android.permission.CAMERA granted=true policy=false\n\
+         android.permission.CONTACTS granted=true policy=true\n"
+        .to_string();
+    h.run();
+    h.get_by_label("Prepare").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("1 revoke command(s)").is_some(),
+        "revoke count row missing: {:?}",
+        h.state().studio.perms_error
+    );
+    assert!(
+        h.query_by_label_contains(
+            "adb shell pm revoke dev.rstudio.fixture.free android.permission.CAMERA"
+        )
+        .is_some(),
+        "revoke command row missing"
+    );
+    assert!(
+        h.query_by_label_contains("android.permission.CONTACTS: fixed by device policy").is_some(),
+        "policy-blocked row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.perms_open);
+    assert!(h.query_by_label("Runtime Permissions").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn appinfo_button_opens_the_application_info_dialog() {
+    let root = project_with("dialog-appinfo", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.appinfo_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("AppInfo").click_accesskit();
+    h.run();
+    assert!(h.state().studio.appinfo_open, "AppInfo did not open");
+    assert!(
+        h.query_by_label("Application Info").is_some(),
+        "Application Info window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.appinfo_serial = "emulator-5554".to_string();
+    h.state_mut().studio.appinfo_package = "com.example.app".to_string();
+    h.state_mut().studio.appinfo_dump =
+        "Packages:\n  Package [com.example.app] (abc123):\n    versionName=1.4.2\n".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("com.example.app 1.4.2").is_some(),
+        "app info summary row missing: {:?}",
+        h.state().studio.appinfo_error
+    );
+    assert!(
+        h.query_by_label_contains(
+            "adb -s emulator-5554 shell am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:com.example.app"
+        )
+        .is_some(),
+        "details intent row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.appinfo_open);
+    assert!(h.query_by_label("Application Info").is_none());
     let _ = fs::remove_dir_all(&root);
 }
