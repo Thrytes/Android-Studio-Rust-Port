@@ -1613,6 +1613,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.device_manager_open = false;
         studio.devshell_open = false;
         studio.dex_filter_open = false;
+        studio.dex_inspector_open = false;
         studio.dex_open = false;
         studio.dircompare_open = false;
         studio.dpad_open = false;
@@ -3215,6 +3216,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .clicked()
                                 {
                                     studio.open_lockfile_dialog();
+                                }
+                                if ui
+                                    .small_button("Gradle Home")
+                                    .on_hover_text("Inspect the Gradle user home")
+                                    .clicked()
+                                {
+                                    studio.open_gradle_home_dialog();
                                 }
                                 if ui
                                     .small_button("Cellular")
@@ -5642,11 +5650,11 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             ("Author", &mut filter.author),
             ("Branch", &mut filter.branch),
         ] {
-            ui.label(RichText::new(label).size(10.0).color(MUTED));
+            let caption = ui.label(RichText::new(label).size(10.0).color(MUTED));
             ui.add(
                 egui::TextEdit::singleline(field.get_or_insert_with(String::new))
                     .desired_width(90.0),
-            );
+            ).labelled_by(caption.id);
         }
     });
     ui.horizontal(|ui| {
@@ -16177,30 +16185,45 @@ fn appinfo_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            let mut changed = false;
             ui.horizontal(|ui| {
                 let a11y_label_148 = ui.label(RichText::new("Serial").size(11.0).color(MUTED));
-                ui.add(
-                    egui::TextEdit::singleline(&mut studio.appinfo_serial)
-                        .desired_width(150.0),
-                ).labelled_by(a11y_label_148.id);
+                changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(&mut studio.appinfo_serial)
+                            .desired_width(150.0),
+                    )
+                    .labelled_by(a11y_label_148.id)
+                    .changed();
                 let a11y_label_149 = ui.label(RichText::new("Package").size(11.0).color(MUTED));
-                ui.add(
-                    egui::TextEdit::singleline(&mut studio.appinfo_package)
-                        .desired_width(280.0)
-                        .hint_text("com.example.app"),
-                ).labelled_by(a11y_label_149.id);
+                changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(&mut studio.appinfo_package)
+                            .desired_width(280.0)
+                            .hint_text("com.example.app"),
+                    )
+                    .labelled_by(a11y_label_149.id)
+                    .changed();
             });
             let a11y_label_150 = ui.label(
                 RichText::new("Paste `adb shell dumpsys package <package>` (optional)")
                     .size(11.0)
                     .color(MUTED),
             );
-            ui.add(
-                egui::TextEdit::multiline(&mut studio.appinfo_dump)
-                    .code_editor()
-                    .desired_rows(6)
-                    .desired_width(f32::INFINITY),
-            ).labelled_by(a11y_label_150.id);
+            changed |= ui
+                .add(
+                    egui::TextEdit::multiline(&mut studio.appinfo_dump)
+                        .code_editor()
+                        .desired_rows(6)
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(a11y_label_150.id)
+                .changed();
+            // Any edit invalidates the previewed plan: "Open on device" must
+            // not act on the package or serial shown before the edit.
+            if changed {
+                studio.appinfo_plan = None;
+            }
             if let Some(error) = &studio.appinfo_error {
                 ui.label(RichText::new(error.as_str()).size(11.0).color(ERROR));
             }
@@ -19487,7 +19510,7 @@ fn apk_size_columns(entries: &[crate::apkentries::ApkEntry]) -> Vec<crate::sizec
 
 /// DEX inspection: classes, methods and references from dexdump text.
 fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
-    if !studio.dex_open {
+    if !studio.dex_inspector_open {
         return;
     }
     let mut parse_dump = false;
@@ -19498,14 +19521,14 @@ fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
-            ui.label(RichText::new("dexdump -d output").size(11.0).color(MUTED));
+            let dump_label = ui.label(RichText::new("dexdump -d output").size(11.0).color(MUTED));
             ui.add(
                 egui::TextEdit::multiline(&mut studio.dex_dump)
                     .code_editor()
                     .desired_rows(8)
                     .desired_width(f32::INFINITY),
-            );
-            ui.label(
+            ).labelled_by(dump_label.id);
+            let mapping_label = ui.label(
                 RichText::new("ProGuard/R8 mapping (optional)")
                     .size(11.0)
                     .color(MUTED),
@@ -19515,17 +19538,19 @@ fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .code_editor()
                     .desired_rows(3)
                     .desired_width(f32::INFINITY),
-            );
+            ).labelled_by(mapping_label.id);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Class filter").size(11.0).color(MUTED));
-                ui.add(egui::TextEdit::singleline(&mut studio.dex_query).desired_width(220.0));
+                let filter_label = ui.label(RichText::new("Class filter").size(11.0).color(MUTED));
+                ui.add(egui::TextEdit::singleline(&mut studio.dex_query).desired_width(220.0))
+                    .labelled_by(filter_label.id);
             });
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Known constant").size(11.0).color(MUTED));
+                let constant_label =
+                    ui.label(RichText::new("Known constant").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.dex_export_constant)
                         .desired_width(120.0),
-                );
+                ).labelled_by(constant_label.id);
                 if ui.button("Export").clicked() {
                     studio.export_dex_class();
                 }
@@ -19564,7 +19589,7 @@ fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.parse_dex_dump();
     }
     if close {
-        studio.dex_open = false;
+        studio.dex_inspector_open = false;
     }
 }
 
@@ -25750,11 +25775,12 @@ fn amend_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         ERROR
                     }),
             );
+            let message_label = ui.label(RichText::new("Message").size(11.0).color(MUTED));
             ui.add(
                 egui::TextEdit::multiline(&mut studio.amend_message)
                     .desired_rows(5)
                     .desired_width(f32::INFINITY),
-            );
+            ).labelled_by(message_label.id);
             if let Some(note) = studio.amend_note.clone() {
                 ui.label(RichText::new(note).size(10.5).color(MUTED));
             }

@@ -305,7 +305,7 @@ keeps an explicit `#[allow(clippy::too_many_arguments)]` with a doc reason.
 Final `cargo clippy --locked --all-targets`: **0 warning blocks**.
 
 Suites: `cargo test --locked --lib` 11061 passed, 0 failed;
-`cargo test --locked --test gui` 97 passed, 0 failed;
+`cargo test --locked --test gui` 102 passed, 0 failed;
 `cargo test --locked --bin rstudio` 10 passed, 0 failed.
 
 Files changed: `src/studio.rs`, `src/gui.rs`, `src/main.rs`.

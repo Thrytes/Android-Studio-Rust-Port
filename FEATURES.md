@@ -113,6 +113,6 @@ pre-existing files (see `.coding-progress/blockers.md`).
 ## Test totals
 
 - Library: 11061 passed (latest gate, `fcdad1d`)
-- GUI: 97 passed (latest gate, `fcdad1d`)
+- GUI: 102 passed (latest gate, `fcdad1d`)
 - CLI 12, LSP 8, terminal 2, workflow_e2e 9, subprocess_output 1 (last
   recorded; counts drift as rows land)

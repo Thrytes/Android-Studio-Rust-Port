@@ -56,7 +56,7 @@ Proposal measurements (2026-12-20, interleaved, 3 runs per side):
   -> **0 warning blocks**. Passes went 708 -> 263 -> 47 -> 41 -> 0 all-target
   blocks; allowed-file warnings 428 -> 0; shared files 41 -> 0 (`studio.rs`
   30, `gui.rs` 10, `main.rs` 1).
-- Suites (2026-12-21 run): lib **11061 passed**, gui **97 passed**; `rstudio`
+- Suites (2026-12-21 run): lib **11061 passed**, gui **102 passed**; `rstudio`
   bin **10 passed** from the clippy pass, 0 failed.
 - rustfmt debt: 695 -> 473 distinct files; the rest is pre-existing in
   untouched files.

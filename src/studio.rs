@@ -3358,6 +3358,8 @@ pub struct Studio {
     pub dex_filter_namespace: String,
     pub dex_filter_view: Option<crate::dexfilter::View>,
     pub dex_filter_error: Option<String>,
+    /// DEX inspector dialog (RS-325).
+    pub dex_inspector_open: bool,
     /// DEX method count dialog (RS-334).
     pub dex_open: bool,
     pub dex_output_text: String,
@@ -4976,6 +4978,7 @@ impl Studio {
             dex_filter_namespace: String::new(),
             dex_filter_view: None,
             dex_filter_error: None,
+            dex_inspector_open: false,
             dex_open: false,
             dex_output_text: String::new(),
             dex_limit: crate::dexcount::DEFAULT_LIMIT.to_string(),
@@ -24110,7 +24113,7 @@ impl Studio {
     /// Serve one APK over the local network and remember its URL.
     /// Open the DEX inspection dialog.
     pub fn open_dex_inspector(&mut self) {
-        self.dex_open = true;
+        self.dex_inspector_open = true;
         self.dex_classes.clear();
         self.dex_message.clear();
     }

@@ -31,7 +31,7 @@ session record `SESSION-SUMMARY.md`.
   files 428 -> 0 (`docs/CLIPPY-TRIAGE.md`).
 - **Gates green.** `GATE-REPORT-3.md` (HEAD 7686f33, 2026-12-20):
   `scripts/verify.ps1` 8/8 steps, full workspace 11180 passed / 0 failed /
-  6 ignored. Current gates at fcdad1d: lib 11061, GUI 97, 0 failed. Release
+  6 ignored. Current gates at fcdad1d: lib 11061, GUI 102, 0 failed. Release
   build PASS (`RELEASE-BUILD-REPORT.md`, 2026-12-21).
 
 ## What is left

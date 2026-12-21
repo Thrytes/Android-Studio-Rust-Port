@@ -4344,9 +4344,274 @@ fn appinfo_button_opens_the_application_info_dialog() {
         "details intent row missing"
     );
 
+    // Editing an input invalidates the preview: "Open on device" must not act
+    // on the package that was previewed before the edit.
+    h.get_by_label("Package")
+        .set_text_value_accesskit("com.other.app");
+    h.run();
+    assert!(
+        h.state().studio.appinfo_plan.is_none(),
+        "editing the package kept the stale plan"
+    );
+    assert!(
+        h.query_by_label_contains("com.example.app 1.4.2").is_none(),
+        "stale app info summary row still shown"
+    );
+
     h.get_by_label("Close").click();
     h.run();
     assert!(!h.state().studio.appinfo_open);
     assert!(h.query_by_label("Application Info").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dex_inspector_opens_from_the_apk_analyzer_as_its_own_window() {
+    let root = project_with("dialog-dex-inspector", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.dex_open);
+    assert!(!h.state().studio.dex_inspector_open);
+
+    h.state_mut().studio.apk_analyzer_open = true;
+    h.run();
+    h.get_by_label("Inspect DEX").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.dex_inspector_open,
+        "Inspect DEX did not open the inspector"
+    );
+    assert!(
+        h.query_by_label("DEX Inspector").is_some(),
+        "DEX Inspector window missing"
+    );
+    // The method-count dialog is a different tool: one flag must not open both.
+    assert!(
+        !h.state().studio.dex_open,
+        "the inspector set the method-count flag"
+    );
+    assert!(
+        h.query_by_label("DEX Method Counts").is_none(),
+        "the method-count window opened with the inspector"
+    );
+
+    // Leave only the inspector, so its Close is unambiguous.
+    h.state_mut().studio.apk_analyzer_open = false;
+    h.state_mut().studio.dex_dump = "\
+Class #0            -
+  Class descriptor  : 'Lcom/example/Main;'
+  Direct methods    -
+    #0              : name          : '<init>'
+      type          : '()V'
+      code          -
+0000: invoke-direct {v0}, Ljava/lang/Object;.<init>:()V // method@0001
+    #1              : name          : 'onCreate'
+      type          : '(Landroid/os/Bundle;)V'
+"
+    .to_string();
+    h.run();
+    h.get_by_label("Parse dump").click_accesskit();
+    h.run();
+    assert!(
+        h.query_by_label_contains("com.example.Main  (2 method(s), 2 reference(s))").is_some(),
+        "class row missing: {:?}",
+        h.state().studio.dex_message
+    );
+    assert!(
+        h.query_by_label_contains("1 class(es), 2 method(s), 2 reference(s)").is_some(),
+        "summary row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.dex_inspector_open);
+    assert!(h.query_by_label("DEX Inspector").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Run git in `dir`; the amend action reads the real repository.
+fn git_in(dir: &Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git must be installed for this test");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn amend_button_opens_the_amend_window() {
+    let root = project_with("dialog-amend", &[("a.txt", "alpha")]);
+    git_in(&root, &["init", "-q"]);
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "base commit",
+        ],
+    );
+    git_in(&root, &["branch", "base"]);
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "tip commit",
+        ],
+    );
+    // One commit ahead of the upstream: amending only rewrites local history.
+    git_in(&root, &["branch", "--set-upstream-to=base"]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.amend_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    // The Git panel keeps animating its scrollbars for a few frames.
+    h.run_steps(8);
+    h.get_by_label("Amend").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.amend_open,
+        "Amend did not open: {:?}",
+        h.state().studio.banner
+    );
+    // The Amend window is hosted by the Git view, so the panel stays open.
+    assert!(
+        h.query_by_label("Amend Commit").is_some(),
+        "Amend Commit window missing"
+    );
+    // One row from the tip: hash, parent and message.
+    assert!(
+        h.query_by_label_contains("(parent ").is_some(),
+        "tip summary row missing"
+    );
+    assert!(
+        h.query_by_label_contains("tip is local only: amending is safe").is_some(),
+        "local-only warning missing"
+    );
+    assert_eq!(h.state().studio.amend_ahead, 1);
+
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(!h.state().studio.amend_open);
+    assert!(h.query_by_label("Amend Commit").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sync_scroll_button_opens_the_aligned_scroll_window() {
+    let root = project_with("dialog-sync-scroll", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.sync_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    // The Git panel keeps animating its scrollbars for a few frames.
+    h.run_steps(8);
+    h.get_by_label("Sync Scroll").click_accesskit();
+    h.run();
+    assert!(h.state().studio.sync_open, "Sync Scroll did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_by_label("Sync Scroll").is_some(),
+        "Sync Scroll window missing"
+    );
+
+    h.state_mut().studio.sync_left = "alpha\nbeta\ngamma".to_string();
+    h.state_mut().studio.sync_right = "alpha\nBETA\ngamma".to_string();
+    h.run();
+    assert!(
+        h.query_by_label_contains("2 aligned hunk(s)").is_some(),
+        "alignment summary row missing"
+    );
+    assert!(
+        h.query_by_label("L alpha").is_some(),
+        "left window row missing"
+    );
+    assert!(
+        h.query_by_label("R alpha").is_some(),
+        "right window row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.sync_open);
+    assert!(h.query_by_label("Sync Scroll").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn secondary_display_button_opens_the_display_window() {
+    let root = project_with("dialog-secondary-display", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.secondary_open);
+
+    // A pre-set SDK error keeps Device Manager's refresh off the machine.
+    h.state_mut().studio.sdk_error = Some("no sdk in test".to_string());
+    h.state_mut().studio.device_manager_open = true;
+    h.run();
+    h.get_by_label_contains("Secondary display").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.secondary_open,
+        "Secondary Display did not open"
+    );
+    h.state_mut().studio.device_manager_open = false;
+    h.run();
+    assert!(
+        h.query_by_label("Secondary Display").is_some(),
+        "Secondary Display window missing"
+    );
+
+    // The dialog seeds the primary display and lists it.
+    assert!(
+        h.query_by_label_contains("1 display(s), 1 attached").is_some(),
+        "display summary row missing"
+    );
+    assert!(
+        h.query_by_label_contains("0 Primary 1080x2400 attached").is_some(),
+        "primary display row missing"
+    );
+
+    // One attach-launch-detach cycle names its commands.
+    h.state_mut().studio.secondary_activity = "com.example/.MainActivity".to_string();
+    h.run();
+    h.get_by_label("Attach, launch, detach").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("am start --display 1 -n com.example/.MainActivity").is_some(),
+        "launch command row missing: {:?}",
+        h.state().studio.secondary_message
+    );
+    assert!(
+        h.query_by_label_contains("1 Secondary 1080x2400 detached").is_some(),
+        "detached display row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.secondary_open);
+    assert!(h.query_by_label("Secondary Display").is_none());
     let _ = fs::remove_dir_all(&root);
 }
