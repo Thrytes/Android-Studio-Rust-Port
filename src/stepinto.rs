@@ -25,7 +25,7 @@ pub struct Frame {
 /// The debugger may report either separator depending on where the path came
 /// from (device, Windows host, build cache), so both are recognized.
 fn file_name(path: &str) -> &str {
-    path.rsplit(|ch| ch == '/' || ch == '\\')
+    path.rsplit(['/', '\\'])
         .find(|part| !part.is_empty())
         .unwrap_or("")
 }
@@ -76,7 +76,7 @@ fn mentions_call(line: &str, method: &str) -> bool {
     while let Some(offset) = line[search..].find(&needle) {
         let start = search + offset;
         let before = line[..start].chars().next_back();
-        if before.map_or(true, |ch| !is_ident(ch)) {
+        if before.is_none_or(|ch| !is_ident(ch)) {
             return true;
         }
         search = start + needle.len();
@@ -100,7 +100,7 @@ fn callee(frames: &[Frame], index: usize) -> Option<&Frame> {
 
 /// Whether frame `index` can be stepped into.
 pub fn can_step_into(frames: &[Frame], index: usize, known_files: &[String]) -> bool {
-    callee(frames, index).map_or(false, |frame| has_source(frame, known_files))
+    callee(frames, index).is_some_and(|frame| has_source(frame, known_files))
 }
 
 /// Debugger arguments for stepping into `thread_id`.

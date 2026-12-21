@@ -435,8 +435,13 @@ fn push_token(tokens: &mut Vec<String>, kind: &str, text: &[char]) {
     if text.is_empty() {
         return;
     }
-    let text: String = text.iter().collect();
-    tokens.push(format!("{kind}:{text}"));
+    // Build "kind:text" in one allocation. `text.len()` is a char count, which
+    // is exactly the byte length for ASCII; multibyte text may grow once.
+    let mut token = String::with_capacity(kind.len() + 1 + text.len());
+    token.push_str(kind);
+    token.push(':');
+    token.extend(text.iter());
+    tokens.push(token);
 }
 
 /// The source text carried by a token (everything after the first ':').

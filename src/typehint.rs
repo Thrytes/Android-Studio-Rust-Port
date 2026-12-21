@@ -81,7 +81,7 @@ fn stage_label(raw: &str, first: bool) -> String {
         return trimmed.to_string();
     }
     let cut = trimmed
-        .find(|c| c == '{' || c == '(')
+        .find(['{', '('])
         .unwrap_or(trimmed.len());
     trimmed[..cut].trim().to_string()
 }
@@ -89,7 +89,7 @@ fn stage_label(raw: &str, first: bool) -> String {
 /// The call name used for matching, e.g. `map` from `map { it.length }`.
 fn stage_name(stage: &str) -> &str {
     let cut = stage
-        .find(|c| c == '{' || c == '(')
+        .find(['{', '('])
         .unwrap_or(stage.len());
     stage[..cut].trim()
 }

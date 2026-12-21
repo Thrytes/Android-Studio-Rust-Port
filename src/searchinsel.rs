@@ -43,7 +43,7 @@ fn whole_word_at(chars: &[char], start: usize, end: usize) -> bool {
     }
     let before = start.checked_sub(1).map(|index| chars[index]);
     let after = chars.get(end).copied();
-    !before.map_or(false, is_word_char) && !after.map_or(false, is_word_char)
+    !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char)
 }
 
 /// Non-overlapping whole-word occurrences of `word`, as character ranges.

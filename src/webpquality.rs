@@ -118,7 +118,7 @@ pub fn options(original: u64) -> Vec<QualityOption> {
 /// Smallest option whose SSIM is at least `min_ssim`.
 ///
 /// Ties on size prefer the higher SSIM, so equal bytes never buy less quality.
-pub fn best<'a>(options: &'a [QualityOption], min_ssim: f32) -> Option<&'a QualityOption> {
+pub fn best(options: &[QualityOption], min_ssim: f32) -> Option<&QualityOption> {
     options
         .iter()
         .filter(|option| option.ssim >= min_ssim)

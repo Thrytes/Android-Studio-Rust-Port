@@ -166,7 +166,7 @@ pub fn validate(actions: &[UiAction]) -> Result<(), String> {
             return Err(format!("{:?} action has no target", action.kind));
         }
         // A Type without text would emit typeText("") - reject it instead.
-        if action.kind == ActionKind::Type && action.text.as_deref().map_or(true, str::is_empty) {
+        if action.kind == ActionKind::Type && action.text.as_deref().is_none_or(str::is_empty) {
             return Err(format!("type action for \"{}\" has no text", action.target));
         }
     }

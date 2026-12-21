@@ -114,8 +114,8 @@ fn push_indent(out: &mut String, columns: usize, tab_size: usize) {
 pub fn detect(text: &str) -> (bool, usize) {
     let mut uses_tabs = false;
     let mut narrowest = usize::MAX;
-    for line in text.split(|c| c == '\n' || c == '\r') {
-        let line = line.trim_end_matches(|c| c == ' ' || c == '\t');
+    for line in text.split(['\n', '\r']) {
+        let line = line.trim_end_matches([' ', '\t']);
         if line.is_empty() {
             continue;
         }

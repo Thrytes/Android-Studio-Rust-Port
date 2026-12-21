@@ -285,11 +285,11 @@ fn finish_capture(
     apply_failure(nodes, suite, case, held);
 }
 
-fn case_mut<'a>(
-    nodes: &'a mut [ClassNode],
+fn case_mut(
+    nodes: &mut [ClassNode],
     suite: Option<usize>,
     case: Option<usize>,
-) -> Option<&'a mut CaseResult> {
+) -> Option<&mut CaseResult> {
     let node = nodes.get_mut(suite?)?;
     node.cases.get_mut(case?)
 }

@@ -163,7 +163,7 @@ pub fn is_continuation(line: &str) -> bool {
 
 /// Leading spaces and tabs of a line.
 fn leading_ws(line: &str) -> &str {
-    let trimmed = line.trim_start_matches(|c: char| c == ' ' || c == '\t');
+    let trimmed = line.trim_start_matches([' ', '\t']);
     &line[..line.len() - trimmed.len()]
 }
 

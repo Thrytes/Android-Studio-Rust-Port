@@ -86,7 +86,7 @@ pub fn disassembly_match(step: &Step, disassembly: &[(u64, String)]) -> bool {
     disassembly
         .iter()
         .find(|(address, _)| *address == step.pc_before)
-        .map_or(false, |(_, text)| text.trim() == step.instruction.trim())
+        .is_some_and(|(_, text)| text.trim() == step.instruction.trim())
 }
 
 /// One-line report: `3 step(s), 2 valid`, counting ARM64-sized steps as valid.

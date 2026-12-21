@@ -19,12 +19,12 @@ fn normalize(path: &str) -> String {
 
 /// Last path segment (`app/src/FooTest.kt` -> `FooTest.kt`).
 fn file_name(path: &str) -> &str {
-    path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Everything before the last separator, or `""` for a bare file name.
 fn dir_name(path: &str) -> &str {
-    match path.rfind(|c| c == '/' || c == '\\') {
+    match path.rfind(['/', '\\']) {
         Some(index) => &path[..index],
         None => "",
     }

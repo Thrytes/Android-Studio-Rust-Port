@@ -385,7 +385,7 @@ fn needs_underscore(chars: &[char], index: usize) -> bool {
     let previous = chars[index - 1];
     let next_is_lower = chars
         .get(index + 1)
-        .map_or(false, |next| next.is_lowercase());
+        .is_some_and(|next| next.is_lowercase());
     previous.is_lowercase()
         || previous.is_numeric()
         || (previous.is_uppercase() && next_is_lower)

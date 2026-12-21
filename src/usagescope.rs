@@ -105,7 +105,7 @@ pub fn summary(decls: &[Decl], usages: &[Usage], symbol: &str) -> String {
     let mut kept = 0;
     let mut excluded_labels: Vec<String> = Vec::new();
     for usage in usages {
-        let belongs = decl.map_or(false, |d| same_scope(d, usage));
+        let belongs = decl.is_some_and(|d| same_scope(d, usage));
         if belongs {
             kept += 1;
             continue;
@@ -159,7 +159,7 @@ fn declaration_for<'a>(decls: &'a [Decl], usages: &[Usage], symbol: &str) -> Opt
             .count();
         // Keep the first declaration on a tie so source order decides, not
         // the last item visited.
-        if hits > 0 && best.map_or(true, |(best_hits, _)| hits > best_hits) {
+        if hits > 0 && best.is_none_or(|(best_hits, _)| hits > best_hits) {
             best = Some((hits, decl));
         }
     }
@@ -296,7 +296,7 @@ fn scan_declarations(
 
         let keyword = matches!(token.text, "class" | "object" | "fun" | "val");
         let previous = index.checked_sub(1).and_then(|i| tokens.get(i));
-        let member_access = previous.map_or(false, |t| t.text == "." || t.text == ":");
+        let member_access = previous.is_some_and(|t| t.text == "." || t.text == ":");
 
         if keyword && paren == 0 && !member_access {
             // A previous header without a body ended here: `class A` followed
@@ -467,8 +467,8 @@ fn mentions(text: &str, symbol: &str) -> bool {
         let before_ok = text[..begin]
             .chars()
             .next_back()
-            .map_or(true, |c| !is_word(c));
-        let after_ok = text[end..].chars().next().map_or(true, |c| !is_word(c));
+            .is_none_or(|c| !is_word(c));
+        let after_ok = text[end..].chars().next().is_none_or(|c| !is_word(c));
         if before_ok && after_ok {
             return true;
         }

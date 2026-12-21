@@ -193,7 +193,7 @@ pub fn find_by_text<'a>(node: &'a UiNode, needle: &str) -> Vec<&'a UiNode> {
             candidate
                 .text
                 .as_deref()
-                .map_or(false, |text| text.to_lowercase().contains(&needle))
+                .is_some_and(|text| text.to_lowercase().contains(&needle))
         })
         .collect()
 }
@@ -212,7 +212,7 @@ pub fn find_by_id<'a>(node: &'a UiNode, id: &str) -> Vec<&'a UiNode> {
     flatten(node)
         .into_iter()
         .filter(|candidate| {
-            candidate.resource_id.as_deref().map_or(false, |stored| {
+            candidate.resource_id.as_deref().is_some_and(|stored| {
                 stored == needle || stored.rsplit('/').next() == Some(needle)
             })
         })

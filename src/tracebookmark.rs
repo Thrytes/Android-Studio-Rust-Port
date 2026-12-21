@@ -95,7 +95,7 @@ pub fn jump(bookmarks: &[Bookmark], name: &str, current_track: u32) -> Option<(u
 }
 
 /// Bookmarks that are not on `track`, in the order they were stored.
-pub fn from_other_track<'a>(bookmarks: &'a [Bookmark], track: u32) -> Vec<&'a Bookmark> {
+pub fn from_other_track(bookmarks: &[Bookmark], track: u32) -> Vec<&Bookmark> {
     bookmarks
         .iter()
         .filter(|bookmark| bookmark.track != track)

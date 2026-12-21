@@ -117,7 +117,7 @@ fn starts_new_part(chars: &[char], index: usize) -> bool {
         && current.is_uppercase()
         && chars
             .get(index + 1)
-            .map_or(false, |&next| next.is_lowercase())
+            .is_some_and(|&next| next.is_lowercase())
     {
         return true;
     }

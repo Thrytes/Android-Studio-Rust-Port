@@ -251,11 +251,11 @@ fn cdata_body(raw: &str) -> &str {
 }
 
 fn starts_with_whitespace(text: &str) -> bool {
-    text.chars().next().map_or(false, char::is_whitespace)
+    text.chars().next().is_some_and(char::is_whitespace)
 }
 
 fn ends_with_whitespace(text: &str) -> bool {
-    text.chars().next_back().map_or(false, char::is_whitespace)
+    text.chars().next_back().is_some_and(char::is_whitespace)
 }
 
 #[cfg(test)]

@@ -140,7 +140,7 @@ fn match_known<'a>(line: &str, known: &'a [String]) -> Option<&'a str> {
         if test.is_empty() || !contains_word(line, test) {
             continue;
         }
-        if best.map_or(true, |current| test.len() > current.len()) {
+        if best.is_none_or(|current| test.len() > current.len()) {
             best = Some(test);
         }
     }

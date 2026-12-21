@@ -196,7 +196,7 @@ pub fn summary(fields: &[BindingField]) -> String {
 fn java_field(line: &str) -> Option<BindingField> {
     let declaration = line.strip_suffix(';')?;
     // Methods, class headers and initializers are not fields.
-    if declaration.contains(|c: char| matches!(c, '(' | ')' | '{' | '}')) {
+    if declaration.contains(['(', ')', '{', '}']) {
         return None;
     }
     let tokens: Vec<&str> = declaration.split_whitespace().collect();

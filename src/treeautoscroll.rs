@@ -70,7 +70,7 @@ pub fn scroll_to_visible(
 ///
 /// Directories and rows without a source extension yield `None`, which tells
 /// the editor to keep its current tab.
-pub fn editor_target<'a>(rows: &'a [String], selected: usize) -> Option<&'a String> {
+pub fn editor_target(rows: &[String], selected: usize) -> Option<&String> {
     rows.get(selected).filter(|row| follows(row.as_str()))
 }
 
@@ -101,9 +101,9 @@ pub fn summary(selected: usize, scroll: usize, rows: &[String]) -> String {
 
 /// Last path segment of `row`, for display in the status line.
 fn file_name(row: &str) -> &str {
-    let trimmed = row.trim_end_matches(|c| c == '/' || c == '\\');
+    let trimmed = row.trim_end_matches(['/', '\\']);
     trimmed
-        .rsplit(|c| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .filter(|name| !name.is_empty())
         .unwrap_or(trimmed)

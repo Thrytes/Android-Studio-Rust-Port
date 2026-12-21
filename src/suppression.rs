@@ -24,7 +24,7 @@ pub struct Suppression {
 /// `lint.xml` is configuration even though it is XML; any other `.xml` file is
 /// a resource where a `tools:ignore` attribute stays local to the view.
 pub fn narrowest(path: &str) -> &'static str {
-    let name = path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
 
     if name.eq_ignore_ascii_case("lint.xml") {
         return "config";
@@ -230,7 +230,7 @@ fn line_ending(line: &str) -> &'static str {
 /// Leading spaces and tabs of a line.
 fn indentation(line: &str) -> &str {
     let content = without_line_ending(line);
-    let trimmed = content.trim_start_matches(|c| c == ' ' || c == '\t');
+    let trimmed = content.trim_start_matches([' ', '\t']);
     &content[..content.len() - trimmed.len()]
 }
 

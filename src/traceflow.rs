@@ -74,7 +74,7 @@ fn parse_point(text: &str) -> Option<(u64, u32)> {
 }
 
 /// Flows that start at `ts`, sorted by id.
-pub fn outgoing<'a>(flows: &'a [Flow], ts: u64) -> Vec<&'a Flow> {
+pub fn outgoing(flows: &[Flow], ts: u64) -> Vec<&Flow> {
     let mut found: Vec<&Flow> = flows.iter().filter(|flow| flow.from_ts == ts).collect();
     found.sort_by_key(|flow| flow.id);
     found

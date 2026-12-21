@@ -609,7 +609,7 @@ fn decode_record(record: &[u8], encoding: u8) -> Result<Vec<Value>, String> {
 
 /// Sign-extend a 1-8 byte big-endian integer.
 fn signed_int(bytes: &[u8]) -> i64 {
-    let mut value: i64 = if bytes.first().map_or(false, |byte| byte & 0x80 != 0) {
+    let mut value: i64 = if bytes.first().is_some_and(|byte| byte & 0x80 != 0) {
         -1
     } else {
         0

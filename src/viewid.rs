@@ -62,7 +62,7 @@ fn id_names(chars: &[char], skip: Option<(usize, usize)>) -> Vec<String> {
         while end < chars.len() && is_id_char(chars[end]) {
             end += 1;
         }
-        let skipped = skip.map_or(false, |(start, stop)| index >= start && index < stop);
+        let skipped = skip.is_some_and(|(start, stop)| index >= start && index < stop);
         if !skipped && end > name_start {
             names.push(chars[name_start..end].iter().collect());
         }
@@ -156,7 +156,7 @@ fn needs_underscore(chars: &[char], index: usize) -> bool {
     let previous = chars[index - 1];
     let next_is_lower = chars
         .get(index + 1)
-        .map_or(false, |next| next.is_ascii_lowercase());
+        .is_some_and(|next| next.is_ascii_lowercase());
     previous.is_ascii_lowercase()
         || previous.is_ascii_digit()
         || (previous.is_ascii_uppercase() && next_is_lower)
@@ -220,7 +220,7 @@ pub fn assign(xml: &str, element_start: usize, tag: &str) -> Option<(String, Str
         Some('?') | Some('!') | Some('/') | Some('>')
     ) || chars
         .get(element_start + 1)
-        .map_or(true, |ch| ch.is_whitespace())
+        .is_none_or(|ch| ch.is_whitespace())
     {
         return None;
     }

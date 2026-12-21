@@ -36,7 +36,7 @@ pub fn parse_options(text: &str) -> ExportOptions {
         include_passed: true,
         path: String::from("test-report.xml"),
     };
-    for pair in text.split(|ch: char| ch == ';' || ch == '\n' || ch == '\r') {
+    for pair in text.split([';', '\n', '\r']) {
         let Some((key, value)) = pair.split_once('=') else {
             continue;
         };

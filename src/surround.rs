@@ -183,7 +183,7 @@ fn byte_index(text: &str, char_offset: usize) -> usize {
 fn line_indent(text: &str, byte: usize) -> &str {
     let line_start = text[..byte].rfind('\n').map_or(0, |newline| newline + 1);
     let line = &text[line_start..];
-    let trimmed = line.trim_start_matches(|c| c == ' ' || c == '\t');
+    let trimmed = line.trim_start_matches([' ', '\t']);
     &line[..line.len() - trimmed.len()]
 }
 
@@ -244,7 +244,7 @@ fn calls(selection: &str, name: &str) -> bool {
         let before_ok = selection[..start]
             .chars()
             .next_back()
-            .map_or(true, |c| !(c.is_alphanumeric() || c == '_' || c == '$'));
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '$'));
         let after_ok = selection[end..].trim_start().starts_with('(');
         if before_ok && after_ok {
             return true;
@@ -319,8 +319,8 @@ fn word_tail_offsets(line: &str, word: &str) -> Vec<usize> {
         let before_ok = line[..start]
             .chars()
             .next_back()
-            .map_or(true, |c| !is_ident(c));
-        let after_ok = line[end..].chars().next().map_or(true, |c| !is_ident(c));
+            .is_none_or(|c| !is_ident(c));
+        let after_ok = line[end..].chars().next().is_none_or(|c| !is_ident(c));
         if before_ok && after_ok {
             tails.push(end);
         }

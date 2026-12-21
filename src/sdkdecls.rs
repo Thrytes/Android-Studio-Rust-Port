@@ -107,7 +107,7 @@ pub fn effective_target(info: &SdkInfo) -> u32 {
 ///
 /// A missing minimum places no restriction on the device.
 pub fn supports(info: &SdkInfo, api: u32) -> bool {
-    info.min.map_or(true, |min| api >= min)
+    info.min.is_none_or(|min| api >= min)
 }
 
 /// What the packaged manifest declares, with consistency warnings.

@@ -333,7 +333,7 @@ pub fn escape(value: &str) -> String {
 fn locale_of(path: &str) -> String {
     // Walk from the file outwards so a parent folder named `values` cannot
     // win over the real `values-de` directory.
-    let segments: Vec<&str> = path.split(|c| c == '/' || c == '\\').collect();
+    let segments: Vec<&str> = path.split(['/', '\\']).collect();
     for segment in segments.iter().rev() {
         let Some(rest) = segment.strip_prefix("values") else {
             continue;
@@ -352,8 +352,7 @@ fn locale_of(path: &str) -> String {
 fn is_plain_values(path: &str) -> bool {
     path.split(|c| c == '/' || c == '\\')
         .rev()
-        .find(|segment| segment.starts_with("values"))
-        .map_or(false, |segment| segment == "values")
+        .find(|segment| segment.starts_with("values")) == Some("values")
 }
 
 /// The language/region part of a `values-*` qualifier list.

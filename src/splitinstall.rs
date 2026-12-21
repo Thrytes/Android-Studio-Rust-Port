@@ -50,7 +50,7 @@ pub fn parse_metadata(text: &str) -> Vec<SplitApk> {
     for line in text.lines() {
         let mut rest = line;
         loop {
-            match rest.find(|c: char| c == '{' || c == '}') {
+            match rest.find(['{', '}']) {
                 Some(index) => {
                     let (segment, tail) = rest.split_at(index);
                     read_fields(segment, &mut objects);
@@ -126,7 +126,7 @@ fn number_value(text: &str, key: &str) -> Option<u64> {
 /// File stem of a metadata `outputFile`, ignoring any directory part.
 fn file_stem(file: &str) -> String {
     let base = file
-        .rsplit(|c: char| c == '/' || c == '\\')
+        .rsplit(['/', '\\'])
         .next()
         .unwrap_or(file);
     match base.rsplit_once('.') {
@@ -208,7 +208,7 @@ fn language_qualifier(text: &str) -> Option<&str> {
 
 /// First language subtag of a user tag (`pt-BR` and `pt_BR` both give `pt`).
 fn language_prefix(tag: &str) -> &str {
-    tag.split(|c: char| c == '_' || c == '-').next().unwrap_or(tag)
+    tag.split(['_', '-']).next().unwrap_or(tag)
 }
 
 /// Pick the install set: base first, then compatible splits sorted by name.

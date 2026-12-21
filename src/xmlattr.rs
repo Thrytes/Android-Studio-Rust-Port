@@ -318,7 +318,7 @@ fn bare_id(value: &str) -> &str {
 /// Fold arbitrary text into a lowercase Android resource name.
 fn id_base(source: &str) -> String {
     let name = source
-        .rsplit(|ch| ch == '.' || ch == ':' || ch == '/')
+        .rsplit(['.', ':', '/'])
         .next()
         .unwrap_or(source);
     let mut out = String::new();

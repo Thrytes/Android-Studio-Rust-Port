@@ -79,7 +79,7 @@ fn parse_line(line: &str) -> Option<TombstoneFrame> {
 
 /// Keep only the file name: tombstones print `/data/app/.../libfoo.so`.
 fn library_name(path: &str) -> String {
-    path.rsplit(|c| c == '/' || c == '\\')
+    path.rsplit(['/', '\\'])
         .next()
         .unwrap_or(path)
         .to_string()
@@ -183,7 +183,7 @@ pub fn symbolize(
         }
         if best
             .as_ref()
-            .map_or(true, |(best_address, _)| address >= *best_address)
+            .is_none_or(|(best_address, _)| address >= *best_address)
         {
             best = Some((address, symbol));
         }

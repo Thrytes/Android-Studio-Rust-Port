@@ -250,7 +250,7 @@ fn set_difference(left: &[String], right: &[String]) -> Vec<String> {
 
 /// Split a path on both separators, dropping empty and `.` segments.
 fn segments(path: &str) -> Vec<&str> {
-    path.split(|c| c == '/' || c == '\\')
+    path.split(['/', '\\'])
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect()
 }

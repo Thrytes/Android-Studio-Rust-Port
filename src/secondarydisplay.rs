@@ -46,7 +46,7 @@ fn parse_line(line: &str) -> Option<Display> {
             name = value.trim().to_string();
         } else if let Some(value) = field.strip_prefix("state") {
             // Both `state ON` and `state=ON` appear across Android versions.
-            let value = value.trim_start_matches(|c: char| c == ' ' || c == '=');
+            let value = value.trim_start_matches([' ', '=']);
             attached = value.eq_ignore_ascii_case("ON");
         } else if let Some((left, right)) = field.split_once('x') {
             // A size is only accepted when both sides are numbers; anything

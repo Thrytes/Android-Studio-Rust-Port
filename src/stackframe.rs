@@ -32,7 +32,7 @@ pub fn select(frames: &[Frame], index: usize) -> Option<&Frame> {
 }
 
 /// Locals declared by `frame`, in declaration order.
-pub fn locals_for<'a>(locals: &'a [Local], frame: usize) -> Vec<&'a Local> {
+pub fn locals_for(locals: &[Local], frame: usize) -> Vec<&Local> {
     // Filtering with `iter` keeps the original order; no sort is needed
     // because the debugger reports locals top to bottom.
     locals.iter().filter(|local| local.frame == frame).collect()

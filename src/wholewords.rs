@@ -100,7 +100,7 @@ fn whole_word_at(chars: &[char], start: usize, end: usize) -> bool {
 
 /// Both sides are boundaries when neither neighbour is a word character.
 fn boundaries_are_clear(before: Option<char>, after: Option<char>) -> bool {
-    !before.map_or(false, is_word_char) && !after.map_or(false, is_word_char)
+    !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char)
 }
 
 #[cfg(test)]

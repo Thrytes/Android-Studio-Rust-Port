@@ -260,7 +260,7 @@ fn parse_tag(chars: &[char], start: usize) -> Option<(Tag, usize)> {
     let mut attrs = Vec::new();
     let mut self_closing = false;
     loop {
-        while chars.get(index).map_or(false, |ch| ch.is_whitespace()) {
+        while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
             index += 1;
         }
         match chars.get(index) {
@@ -282,12 +282,12 @@ fn parse_tag(chars: &[char], start: usize) -> Option<(Tag, usize)> {
                     index += 1;
                 }
                 let key: String = chars[key_start..index].iter().collect();
-                while chars.get(index).map_or(false, |ch| ch.is_whitespace()) {
+                while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
                     index += 1;
                 }
                 if chars.get(index) == Some(&'=') {
                     index += 1;
-                    while chars.get(index).map_or(false, |ch| ch.is_whitespace()) {
+                    while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
                         index += 1;
                     }
                     let value = read_attr_value(chars, &mut index);

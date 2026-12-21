@@ -67,7 +67,7 @@ pub fn failed(sections: &[TaskSection]) -> Vec<&TaskSection> {
 /// The suffix form lets a short name such as `compileDebugKotlin` find
 /// `:app:compileDebugKotlin` without the caller rebuilding the module prefix.
 /// An exact match wins so a suffix cannot shadow a task that is named exactly.
-pub fn output_of<'a>(sections: &'a [TaskSection], task: &str) -> Option<String> {
+pub fn output_of(sections: &[TaskSection], task: &str) -> Option<String> {
     let section = sections
         .iter()
         .find(|section| section.task == task)

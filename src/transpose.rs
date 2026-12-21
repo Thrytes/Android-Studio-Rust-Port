@@ -124,7 +124,7 @@ fn transpose_pair(chars: &[char], caret: usize) -> Option<(usize, usize, usize)>
     let before = chars[caret - 1];
     let after = chars.get(caret).copied();
     // Middle of a word: swap the letters on both sides of the caret.
-    if is_word_char(before) && after.map_or(false, is_word_char) {
+    if is_word_char(before) && after.is_some_and(is_word_char) {
         return Some((caret - 1, caret, caret + 1));
     }
     // End of a word: swap the two letters before the caret.

@@ -39,7 +39,7 @@ impl Tag {
 /// requirement; only an explicit `android:required="false"` opts out.
 fn is_required(tag: &Tag) -> bool {
     tag.attr("android:required")
-        .map_or(true, |value| value.trim() != "false")
+        .is_none_or(|value| value.trim() != "false")
 }
 
 /// `android:name` values of required `<uses-feature>` declarations, sorted.

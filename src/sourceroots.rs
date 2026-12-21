@@ -145,7 +145,7 @@ pub fn summary(roots: &[SourceRoot]) -> String {
 /// the caller add roots discovered elsewhere. Duplicates are removed by path;
 /// the first occurrence wins.
 pub fn from_build_model(module_dir: &str, variant: &str, extra_dirs: &[String]) -> Vec<SourceRoot> {
-    let module = module_dir.trim_end_matches(|c| c == '/' || c == '\\');
+    let module = module_dir.trim_end_matches(['/', '\\']);
     let prefix = if module.is_empty() {
         String::new()
     } else {
@@ -317,7 +317,7 @@ pub fn summary_with_unclassified(roots: &[SourceRoot], unknown: &[String]) -> St
 fn segments(path: &str) -> Vec<&str> {
     // Windows callers mix separators; splitting on both makes classification
     // independent of which one the path happens to use.
-    path.split(|c| c == '/' || c == '\\')
+    path.split(['/', '\\'])
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect()
 }

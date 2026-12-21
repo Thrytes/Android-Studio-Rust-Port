@@ -505,7 +505,7 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                     }
                     "fun" => {
                         // `fun interface Foo` is a modifier, not a function.
-                        let next_is_interface = tokens.get(i + 1).map_or(false, |next| {
+                        let next_is_interface = tokens.get(i + 1).is_some_and(|next| {
                             next.kind == TokenKind::Ident
                                 && chars[next.start..next.end].iter().copied().eq("interface".chars())
                         });
@@ -564,7 +564,7 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
                         // `val x: Int = 1`, `var Foo.bar = 2`, `val y by lazy`.
                         let mut j = i + 1;
                         let destructuring =
-                            tokens.get(j).map_or(false, |t| t.kind == TokenKind::OpenParen);
+                            tokens.get(j).is_some_and(|t| t.kind == TokenKind::OpenParen);
                         if !destructuring {
                             let mut first: Option<Token> = None;
                             let mut last: Option<Token> = None;
@@ -658,7 +658,7 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
             }
             TokenKind::CloseParen => {
                 paren_depth = paren_depth.saturating_sub(1);
-                if ctor_paren.map_or(false, |(depth, _)| depth > paren_depth) {
+                if ctor_paren.is_some_and(|(depth, _)| depth > paren_depth) {
                     ctor_paren = None;
                 }
             }
@@ -688,7 +688,7 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
             }
             TokenKind::CloseBrace => {
                 let closing_depth = stack.len();
-                if pending.map_or(false, |p| p.depth >= closing_depth) {
+                if pending.is_some_and(|p| p.depth >= closing_depth) {
                     pending = None;
                 }
                 if let Some(decl) = stack.pop() {
@@ -708,7 +708,7 @@ fn parse_decls(chars: &[char]) -> Vec<Decl> {
             TokenKind::Other => {
                 let ch = chars[tok.start];
                 if ch == ':' && paren_depth == 0 {
-                    if pending.map_or(false, |p| decls[p.decl].kind == DeclKind::Type) {
+                    if pending.is_some_and(|p| decls[p.decl].kind == DeclKind::Type) {
                         // A supertype clause means later parens are calls, not
                         // the primary constructor.
                         class_header_colon = true;
@@ -861,7 +861,7 @@ fn resolve_target(chars: &[char], decls: &[Decl], offset: usize, word: &str) -> 
                 .scope
                 .iter()
                 .any(|segment| qualifiers.iter().any(|q| q.eq_ignore_ascii_case(segment)))
-                && best.map_or(true, |b| decls[b].scope.len() < decl.scope.len())
+                && best.is_none_or(|b| decls[b].scope.len() < decl.scope.len())
             {
                 best = Some(index);
             }
@@ -876,7 +876,7 @@ fn resolve_target(chars: &[char], decls: &[Decl], offset: usize, word: &str) -> 
             continue;
         }
         if chain.starts_with(&decl.scope)
-            && best.map_or(true, |b| decls[b].scope.len() < decl.scope.len())
+            && best.is_none_or(|b| decls[b].scope.len() < decl.scope.len())
         {
             best = Some(index);
         }

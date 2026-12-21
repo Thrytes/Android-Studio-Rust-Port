@@ -55,7 +55,7 @@ pub fn parse_junit(xml: &str) -> Vec<TestSuite> {
 pub fn identity(case: &TestCase) -> String {
     let class = case
         .class
-        .rsplit(|character| character == '.' || character == '/')
+        .rsplit(['.', '/'])
         .next()
         .unwrap_or("");
     if class.is_empty() {
@@ -144,7 +144,7 @@ pub fn reports_in(directory: &Path) -> Vec<PathBuf> {
             path.is_file()
                 && path
                     .extension()
-                    .map_or(false, |extension| extension.eq_ignore_ascii_case("xml"))
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
         })
         .collect();
     paths.sort();
@@ -218,7 +218,7 @@ fn declares_method(line: &str, method: &str) -> bool {
         let bounded = line[..pos]
             .chars()
             .next_back()
-            .map_or(true, |ch| !(ch.is_alphanumeric() || ch == '_'));
+            .is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_'));
         let after = line[pos + method.len()..].trim_start();
         if bounded && after.starts_with('(') {
             let prefix = line[..pos].trim_end();
@@ -226,7 +226,7 @@ fn declares_method(line: &str, method: &str) -> bool {
                 return true;
             }
             let java_like = !prefix.ends_with('.')
-                && prefix.split_whitespace().last().map_or(false, |token| {
+                && prefix.split_whitespace().last().is_some_and(|token| {
                     !matches!(
                         token,
                         "return" | "if" | "else" | "while" | "for" | "when" | "assert"

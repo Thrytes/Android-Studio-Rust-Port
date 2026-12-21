@@ -82,6 +82,22 @@ fn harness(project: &Path) -> Harness<'static, StudioApp> {
     harness_for(studio)
 }
 
+/// Wide harness for the build action row: the row lives in a horizontal
+/// ScrollArea, so at the default 1366 px some toolbar buttons are clipped and
+/// absent from the accessibility tree.
+fn wide_harness(project: &Path) -> Harness<'static, StudioApp> {
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.save_actions.ensure_final_newline = false;
+    studio.load_project(project);
+    Harness::builder()
+        .with_size(egui::Vec2::new(2600.0, 900.0))
+        .build_eframe(move |cc| {
+            apply_theme(&cc.egui_ctx);
+            StudioApp::new(studio)
+        })
+}
+
 fn editor_text(h: &Harness<'static, StudioApp>) -> String {
     h.state()
         .studio
@@ -2560,6 +2576,150 @@ fn watch_evaluates_a_supported_expression_against_the_suspended_frame() {
     assert!(
         h.query_by_label_contains("int 42").is_some(),
         "a supported expression should evaluate against the suspended frame"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// "One dialog per flag": the toolbar button opens its own window, leaves
+/// every other dialog closed, and its Close button hides it again.
+fn assert_dialog_opens_and_closes(
+    h: &mut Harness<'static, StudioApp>,
+    button: &str,
+    window: &str,
+    own_flag: fn(&Studio) -> bool,
+    others: &[(&str, fn(&Studio) -> bool)],
+) {
+    h.get_by_label("Build").click();
+    h.run();
+    // The action row is a horizontal ScrollArea; the accesskit click reaches
+    // a button that is scrolled out of view, the pointer click would not.
+    h.get_by_label(button).click_accesskit();
+    h.run();
+
+    assert!(own_flag(&h.state().studio), "{button}: open flag not set");
+    assert!(
+        h.query_by_label(window).is_some(),
+        "{button}: {window} window not open"
+    );
+    for &(other_window, other_flag) in others {
+        assert!(
+            !other_flag(&h.state().studio),
+            "{button}: {other_window} shares the flag"
+        );
+        assert!(
+            h.query_by_label(other_window).is_none(),
+            "{button}: {other_window} window also opened"
+        );
+    }
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(
+        !own_flag(&h.state().studio),
+        "{button}: Close left the flag set"
+    );
+    assert!(
+        h.query_by_label(window).is_none(),
+        "{button}: {window} window still open after Close"
+    );
+}
+
+#[test]
+fn temperature_button_opens_only_its_dialog() {
+    let root = project_with("dialog-temperature", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert_dialog_opens_and_closes(
+        &mut h,
+        "Temperature",
+        "Ambient Temperature",
+        |s| s.temperature_open,
+        &[
+            ("Cellular Radio", |s: &Studio| s.cellular_open),
+            ("Incoming Call", |s: &Studio| s.call_open),
+            ("Compare APKs", |s: &Studio| s.apk_compare_open),
+            ("Packaged Resources", |s: &Studio| s.restable_open),
+        ],
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cellular_button_opens_only_its_dialog() {
+    let root = project_with("dialog-cellular", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert_dialog_opens_and_closes(
+        &mut h,
+        "Cellular",
+        "Cellular Radio",
+        |s| s.cellular_open,
+        &[
+            ("Ambient Temperature", |s: &Studio| s.temperature_open),
+            ("Incoming Call", |s: &Studio| s.call_open),
+            ("Compare APKs", |s: &Studio| s.apk_compare_open),
+            ("Packaged Resources", |s: &Studio| s.restable_open),
+        ],
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn call_button_opens_only_its_dialog() {
+    let root = project_with("dialog-call", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert_dialog_opens_and_closes(
+        &mut h,
+        "Call",
+        "Incoming Call",
+        |s| s.call_open,
+        &[
+            ("Cellular Radio", |s: &Studio| s.cellular_open),
+            ("Ambient Temperature", |s: &Studio| s.temperature_open),
+            ("Compare APKs", |s: &Studio| s.apk_compare_open),
+            ("Packaged Resources", |s: &Studio| s.restable_open),
+        ],
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn compare_apk_button_opens_only_its_dialog() {
+    let root = project_with("dialog-compare-apk", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert_dialog_opens_and_closes(
+        &mut h,
+        "CompareAPK",
+        "Compare APKs",
+        |s| s.apk_compare_open,
+        &[
+            ("Cellular Radio", |s: &Studio| s.cellular_open),
+            ("Incoming Call", |s: &Studio| s.call_open),
+            ("Ambient Temperature", |s: &Studio| s.temperature_open),
+            ("Packaged Resources", |s: &Studio| s.restable_open),
+        ],
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn packaged_resources_button_opens_only_its_dialog() {
+    let root = project_with("dialog-resources", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert_dialog_opens_and_closes(
+        &mut h,
+        "Resources",
+        "Packaged Resources",
+        |s| s.restable_open,
+        &[
+            ("Cellular Radio", |s: &Studio| s.cellular_open),
+            ("Incoming Call", |s: &Studio| s.call_open),
+            ("Compare APKs", |s: &Studio| s.apk_compare_open),
+            ("Ambient Temperature", |s: &Studio| s.temperature_open),
+        ],
     );
     let _ = fs::remove_dir_all(&root);
 }

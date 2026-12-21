@@ -288,7 +288,7 @@ pub fn rewrite_signature(signature: &str, change: &Change) -> String {
 fn call_start(line: &str, method: &str) -> Option<usize> {
     for (start, _) in line.match_indices(method) {
         let before = line[..start].chars().next_back();
-        if before.map_or(false, |ch| ch.is_alphanumeric() || ch == '_') {
+        if before.is_some_and(|ch| ch.is_alphanumeric() || ch == '_') {
             // `mygreet(` is not a call to `greet`.
             continue;
         }

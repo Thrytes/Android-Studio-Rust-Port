@@ -305,7 +305,7 @@ fn clause_at(tokens: &[Token<'_>], index: usize) -> Option<&'static str> {
             }
             words += 1;
         }
-        if matched && best.map_or(true, |current| words > current.split(' ').count()) {
+        if matched && best.is_none_or(|current| words > current.split(' ').count()) {
             best = Some(clause);
         }
     }

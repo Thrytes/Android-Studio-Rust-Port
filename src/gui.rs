@@ -415,6 +415,45 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.finish_live_template();
         }
     }
+    // Macro recording and replay (A2.051).
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::R,
+        )
+    }) {
+        if studio.macro_recording.is_some() {
+            studio.stop_macro_recording();
+        } else {
+            studio.start_macro_recording();
+        }
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::M,
+        )
+    }) {
+        studio.replay_last_macro();
+    }
+    // Postfix templates: Tab right after `expr.if` expands it.
+    if studio.live_template.is_none()
+        && studio.postfix_applies()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+    {
+        studio.apply_postfix_template();
+    }
+    // Complete the current statement (Ctrl+Shift+Enter).
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            egui::Key::Enter,
+        )
+    }) {
+        studio.complete_current_statement();
+    }
     // Smart Enter inside a Java string literal splits it into two literals.
     if studio.smart_enter_applies()
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
@@ -824,6 +863,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.banner = Some(Banner::Error(message));
         }
     }
+
     // View binding: jump from a binding field to its XML view (RS-524).
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::B)) {
         if let Err(message) = studio.goto_binding_view() {
@@ -1256,29 +1296,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.seam_open = true;
     }
-    // Insert toggles overwrite mode; typed text then replaces existing text.
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Insert)) {
-        studio.toggle_overwrite_mode();
-    }
-    if studio.overwrite_mode {
-        let editor_id = studio.doc().map(|d| egui::Id::unique(("code-editor", &d.path)));
-        if editor_id.map(|id| ctx.memory(|m| m.has_focus(id))).unwrap_or(false) {
-            let typed: Vec<String> = ctx.input_mut(|i| {
-                let mut typed = Vec::new();
-                i.events.retain(|event| match event {
-                    egui::Event::Text(text) => {
-                        typed.push(text.clone());
-                        false
-                    }
-                    _ => true,
-                });
-                typed
-            });
-            for text in typed {
-                studio.type_overwrite(&text);
-            }
-        }
-    }
+
     // Insert toggles overwrite mode; typed text then replaces existing text.
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Insert)) {
         studio.toggle_overwrite_mode();
@@ -1353,6 +1371,29 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
                         "No related test or production class.".to_string(),
                     ))
                 }
+            }
+        }
+    }
+    // Insert toggles overwrite mode; typed text then replaces existing text.
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Insert)) {
+        studio.toggle_overwrite_mode();
+    }
+    if studio.overwrite_mode {
+        let editor_id = studio.doc().map(|d| egui::Id::unique(("code-editor", &d.path)));
+        if editor_id.map(|id| ctx.memory(|m| m.has_focus(id))).unwrap_or(false) {
+            let typed: Vec<String> = ctx.input_mut(|i| {
+                let mut typed = Vec::new();
+                i.events.retain(|event| match event {
+                    egui::Event::Text(text) => {
+                        typed.push(text.clone());
+                        false
+                    }
+                    _ => true,
+                });
+                typed
+            });
+            for text in typed {
+                studio.type_overwrite(&text);
             }
         }
     }
@@ -2296,6 +2337,33 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                                         copy_content_path = Some(path.clone());
                                         ui.close();
                                     }
+                                    // Module unloading (RS-404): only the index
+                                    // entry changes, the files stay on disk.
+                                    let relative =
+                                        project_relative_path(studio.project.as_deref(), &path);
+                                    let module = crate::moduleunload::module_of(
+                                        &relative.replace('\\', "/"),
+                                    )
+                                    .to_string();
+                                    if relative == module {
+                                        match studio.module_loaded(&module) {
+                                            Some(true) => {
+                                                if ui.button("Unload module from index").clicked()
+                                                {
+                                                    studio.unload_module(&module);
+                                                    ui.close();
+                                                }
+                                            }
+                                            Some(false) => {
+                                                if ui.button("Reload module into index").clicked()
+                                                {
+                                                    studio.reload_module(&module);
+                                                    ui.close();
+                                                }
+                                            }
+                                            None => {}
+                                        }
+                                    }
                                 });
                             } else {
                                 let (icon, color) = icon_for(&name, false);
@@ -2756,10 +2824,7 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                             studio.open_signing_wizard();
                         }
 
-                        egui::ScrollArea::horizontal()
-                            .id_salt("build-actions")
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                                 if named_close_button(ui, "Hide Build panel").clicked() {
                                     studio.show_build = false;
                                 }
@@ -3153,8 +3218,7 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                 {
                                     studio.open_config_cache_report();
                                 }
-                                });
-                            });
+                        });
                     });
                 });
             ui.separator();
@@ -10644,7 +10708,6 @@ fn finding_label(issue: &crate::uicheck::Issue) -> String {
     format!("{}:{}  {}", issue.element, issue.line, issue.message)
 }
 
-/// Density variants of one bitmap (RS-531): the intended dp size per bucket.
 /// Compose UI-check findings for the active file.
 ///
 /// The selected preview target supplies its parameters and resolved resource
@@ -11686,11 +11749,12 @@ fn cellular_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Serial").size(11.0).color(MUTED));
+                let serial = ui.label(RichText::new("Serial").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.cellular_serial)
                         .desired_width(150.0),
-                );
+                )
+                .labelled_by(serial.id);
                 ui.label(RichText::new("Voice state").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.cellular_voice)
@@ -11698,7 +11762,7 @@ fn cellular_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("in-service"),
                 );
             });
-            ui.label(
+            let dump = ui.label(
                 RichText::new("Paste the fixture's dumpsys service-state line (optional)")
                     .size(11.0)
                     .color(MUTED),
@@ -11708,7 +11772,8 @@ fn cellular_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .code_editor()
                     .desired_rows(4)
                     .desired_width(f32::INFINITY),
-            );
+            )
+            .labelled_by(dump.id);
             if let Some(error) = &studio.cellular_error {
                 ui.label(RichText::new(error.as_str()).size(11.0).color(ERROR));
             }
@@ -11776,11 +11841,12 @@ fn temperature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Serial").size(11.0).color(MUTED));
+                let serial = ui.label(RichText::new("Serial").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.temperature_serial)
                         .desired_width(150.0),
-                );
+                )
+                .labelled_by(serial.id);
                 ui.label(RichText::new("Celsius").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.temperature_set)
@@ -11788,7 +11854,7 @@ fn temperature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("36.5"),
                 );
             });
-            ui.label(
+            let log = ui.label(
                 RichText::new("Fixture reading (`temperature=` line)")
                     .size(11.0)
                     .color(MUTED),
@@ -11798,7 +11864,8 @@ fn temperature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .code_editor()
                     .desired_rows(4)
                     .desired_width(f32::INFINITY),
-            );
+            )
+            .labelled_by(log.id);
             if let Some(check) = &studio.temperature_check {
                 ui.separator();
                 ui.label(
@@ -11931,11 +11998,12 @@ fn call_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Serial").size(11.0).color(MUTED));
+                let serial = ui.label(RichText::new("Serial").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.call_serial)
                         .desired_width(150.0),
-                );
+                )
+                .labelled_by(serial.id);
                 ui.label(RichText::new("Number").size(11.0).color(MUTED));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.call_number)
@@ -11954,7 +12022,7 @@ fn call_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     end = true;
                 }
             });
-            ui.label(
+            let dump = ui.label(
                 RichText::new("Paste `dumpsys telephony.registry` output")
                     .size(11.0)
                     .color(MUTED),
@@ -11964,7 +12032,8 @@ fn call_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .code_editor()
                     .desired_rows(5)
                     .desired_width(f32::INFINITY),
-            );
+            )
+            .labelled_by(dump.id);
             if ui.button("Read state").clicked() {
                 read = true;
             }
@@ -14502,7 +14571,7 @@ fn restable_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
-            ui.label(
+            let dump = ui.label(
                 RichText::new("Paste `aapt2 dump resources` output")
                     .size(11.0)
                     .color(MUTED),
@@ -14512,7 +14581,8 @@ fn restable_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .code_editor()
                     .desired_rows(8)
                     .desired_width(f32::INFINITY),
-            );
+            )
+            .labelled_by(dump.id);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Filter").size(11.0).color(MUTED));
                 ui.add(
@@ -18816,7 +18886,6 @@ fn apk_size_columns(entries: &[crate::apkentries::ApkEntry]) -> Vec<crate::sizec
         .collect()
 }
 
-/// DEX inspection: classes, methods and references from dexdump text.
 /// APK Analyzer: entry sizes from the ZIP central directory, largest first.
 fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.apk_analyzer_open {

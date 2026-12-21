@@ -27,7 +27,7 @@ pub fn parse(manifest: &str) -> Option<(String, String)> {
 /// `("drawable-xhdpi", (320, 180))`. Returns `None` when the path has no folder
 /// the table knows about.
 pub fn dimensions(path: &str, sizes: &[(String, (u32, u32))]) -> Option<(u32, u32)> {
-    for segment in path.split(|c| c == '/' || c == '\\') {
+    for segment in path.split(['/', '\\']) {
         if let Some((_, size)) = sizes
             .iter()
             .find(|(folder, _)| folder.as_str() == segment)
@@ -59,7 +59,7 @@ pub fn source<'a>(banner_ref: &str, files: &'a [String]) -> Option<&'a String> {
     files.iter().find(|file| {
         file_name(file)
             .strip_prefix(name)
-            .map_or(false, |rest| rest.starts_with('.'))
+            .is_some_and(|rest| rest.starts_with('.'))
     })
 }
 
@@ -107,7 +107,7 @@ fn attribute<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
         let after = &rest[index + wanted.len()..];
         // The name must start and end on a token boundary: this rejects matches
         // inside another attribute's value or a longer attribute name.
-        if before.map_or(false, char::is_whitespace)
+        if before.is_some_and(char::is_whitespace)
             && after.starts_with(|c: char| c.is_whitespace() || c == '=')
         {
             return attribute_value(after);
@@ -165,7 +165,7 @@ fn resource_name(reference: &str) -> &str {
 
 /// File name part of a path, accepting both separators.
 fn file_name(path: &str) -> &str {
-    path.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 #[cfg(test)]

@@ -31,7 +31,7 @@ pub fn parse_pid(ps_output: &str, package: &str) -> Option<i32> {
         let matches = name == package
             || name
                 .strip_prefix(package)
-                .map_or(false, |rest| rest.starts_with(':'));
+                .is_some_and(|rest| rest.starts_with(':'));
         if matches {
             if let Ok(pid) = pid.parse::<i32>() {
                 return Some(pid);
