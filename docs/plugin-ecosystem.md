@@ -40,7 +40,14 @@ languages:
   `[contributes.dap.<language>]` adapter and performs the `initialize`/`launch`
   handshake, but there is no breakpoint UI, stack/variables view or DAP event
   pump loop yet.
-- **Grammar highlighting, tool windows, settings pages (M3, planned).** Not
+- **Tool windows (M3, done for command-backed windows).** `[contributes.toolwindows.<key>]`
+  runs a plugin command hidden from the **Plugin Tools** dialog (Build panel)
+  and shows its output; the Dart & Flutter fixture contributes Flutter DevTools.
+- **One-click installs (catalog).** The Plugins dialog lists ready manifests for
+  19 major languages with an **Install** button and a server-on-PATH status; no
+  manual folder copy is needed. It writes `plugin.toml` only and never
+  downloads servers.
+- **Grammar highlighting, per-plugin settings pages (M3, still planned).** Not
   parsed from the manifest yet.
 
 So "support for language X" today means: the server starts, files are routed

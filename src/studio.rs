@@ -11092,6 +11092,34 @@ impl Studio {
         }
     }
 
+    /// Install one built-in catalog plugin into the per-user plugin folder.
+    ///
+    /// Writes `<plugins>/<id>/plugin.toml` and reloads the registry, so the
+    /// plugin's servers, runs, templates and tool windows are live at once.
+    pub fn install_catalog_plugin(&mut self, id: &str) -> Result<String, String> {
+        let Some(dir) = plugins_dir() else {
+            return Err("APPDATA is not set, so there is no plugin folder.".to_string());
+        };
+        self.install_catalog_plugin_into(id, &dir)
+    }
+
+    /// Install a catalog plugin into `dir` and reload the registry from it.
+    fn install_catalog_plugin_into(&mut self, id: &str, dir: &Path) -> Result<String, String> {
+        let entry = crate::plugincatalog::entry(id)
+            .ok_or_else(|| format!("Unknown catalog plugin '{id}'."))?;
+        let target = dir.join(entry.id);
+        let manifest_path = target.join("plugin.toml");
+        if manifest_path.exists() {
+            return Err(format!("{} is already installed.", entry.name));
+        }
+        fs::create_dir_all(&target)
+            .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
+        fs::write(&manifest_path, entry.manifest)
+            .map_err(|error| format!("Could not write {}: {error}", manifest_path.display()))?;
+        self.reload_plugins_from(dir)?;
+        Ok(format!("Installed {}.", entry.name))
+    }
+
     /// Load plugins from the per-user plugin folder, when it exists.
     pub fn load_default_plugins(&mut self) {
         if let Some(dir) = plugins_dir() {
@@ -31464,6 +31492,55 @@ while ($true) {
         );
         studio.close_tool_window();
         studio.cancel_run();
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn catalog_plugin_install_writes_manifest_and_reloads_registry() {
+        let root = scratch("catalog-install");
+        let mut studio = studio_for(&root);
+        let dir = root.join("plugins");
+        let message = studio
+            .install_catalog_plugin_into("dart-flutter", &dir)
+            .expect("dart-flutter installs");
+        assert_eq!(message, "Installed Dart & Flutter.");
+        assert!(dir.join("dart-flutter").join("plugin.toml").is_file());
+        assert_eq!(
+            studio.plugin_registry.plugins(),
+            &["dart-flutter".to_string()]
+        );
+        assert!(studio.plugin_registry.lsp_for("dart").is_some());
+        assert!(studio.plugin_registry.tool_window("devtools").is_some());
+        assert!(
+            studio
+                .configs
+                .iter()
+                .any(|config| config.label == "Flutter Run"),
+            "the Flutter Run config should join the run picker"
+        );
+
+        // Installing a second language adds to the same registry.
+        let message = studio
+            .install_catalog_plugin_into("python-lsp", &dir)
+            .expect("python-lsp installs");
+        assert_eq!(message, "Installed Python.");
+        assert!(studio.plugin_registry.lsp_for("python").is_some());
+        assert_eq!(studio.plugin_registry.plugins().len(), 2);
+
+        // A second install of the same entry is refused, not overwritten.
+        assert_eq!(
+            studio
+                .install_catalog_plugin_into("python-lsp", &dir)
+                .unwrap_err(),
+            "Python is already installed."
+        );
+        assert_eq!(
+            studio
+                .install_catalog_plugin_into("nope", &dir)
+                .unwrap_err(),
+            "Unknown catalog plugin 'nope'."
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

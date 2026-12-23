@@ -9192,3 +9192,44 @@ fn plugin_tools_dialog_starts_a_contributed_tool_window_and_shows_its_output() {
     assert!(!h.state().studio.tool_window_open);
     let _ = fs::remove_dir_all(&root);
 }
+
+// ---------------------------------------------------------------------------
+// Built-in plugin catalog: the Plugins dialog lists ready-made manifests for
+// major languages with an Install button and a server availability status.
+
+#[test]
+fn plugin_catalog_lists_entries_with_install_buttons_in_the_plugins_dialog() {
+    let root = project_with("plugin-catalog-dialog", &[("a.txt", "alpha")]);
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.save_actions.ensure_final_newline = false;
+    studio.load_project(&root);
+    studio.plugins_open = true;
+    let mut h = wide_harness_for(studio);
+    h.run();
+
+    assert!(
+        h.query_by_label("Catalog").is_some(),
+        "the Plugins dialog has no Catalog section"
+    );
+    for name in [
+        "Dart & Flutter",
+        "Python",
+        "TypeScript & JavaScript",
+        "Go",
+        "Rust",
+    ] {
+        let installed =
+            h.state().studio.plugin_registry.plugins().iter().any(|id| {
+                rstudio::plugincatalog::entry(id).is_some_and(|entry| entry.name == name)
+            });
+        if installed {
+            continue;
+        }
+        assert!(
+            h.query_by_label(&format!("Install {name}")).is_some(),
+            "catalog entry {name:?} has no Install button"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}

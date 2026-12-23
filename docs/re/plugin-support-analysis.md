@@ -36,9 +36,17 @@ carried over is the process behind the plugin:
 | Project templates | `[contributes.templates.<key>]` | Works: Flutter App card in the wizard runs `flutter create`. |
 | Tool windows (DevTools, widget inspector, log viewers) | `[contributes.toolwindows.<key>]` | M3 slice landed: the Build panel's **Plugin Tools** dialog lists the windows, runs the command hidden and shows output. `{vm_service}` is filled from the active run's Dart VM service line. |
 | Binary Kotlin/JVM plugin logic (Flutter Property Editor, live templates, inspection rules) | None | Out of scope by design; needs host code or an external process with its own protocol. |
-| Marketplace install/update | Manual folder copy + **Reload** | Install UI is M4. |
+| Marketplace install/update | Built-in catalog: 19 ready manifests with an **Install** button and a server-on-PATH status in the Plugins dialog | One-click manifest install landed; no Marketplace download or update check yet (M4). |
 
 ## What landed in this session
+
+0. **Built-in plugin catalog.** `src/plugincatalog.rs` holds complete manifests
+   for Dart & Flutter, Python, TypeScript & JavaScript, Go, Rust, C/C++,
+   Java, Kotlin, Ruby, PHP, Swift, C#, Lua, YAML, JSON, HTML, CSS, Shell
+   (Bash) and SQL, each with the server binary and an install hint. The
+   Plugins dialog lists them with an **Install** button and `<server> on PATH`
+   or `<server> missing - <hint>`; `Studio::install_catalog_plugin` writes
+   `<plugins>/<id>/plugin.toml` and reloads the registry in place.
 
 1. **M3 declarative tool windows.** `[contributes.toolwindows.<key>]` parses
    (`label`, `command`, `requires`), the registry keeps them, `Studio` runs one
@@ -87,6 +95,8 @@ carried over is the process behind the plugin:
 
 1. Extend the device acceptance to Hot Restart and the Dart debug adapter
    (breakpoint round trip) on the Redmi 6A.
+2. Offer one-click server install / server setup commands per catalog entry
+   when the binary is missing (still no plugin code in the IDE process).
 2. DAP UI for plugin adapters: event pump in `Studio::poll`, breakpoint sync
    (`setBreakpoints`), Debugger window stack frames/variables for the DAP path.
 3. Consume `[contributes.commands]` in the command palette.

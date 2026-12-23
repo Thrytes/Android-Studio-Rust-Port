@@ -1,0 +1,599 @@
+//! Built-in plugin catalog: ready-made manifests for major languages.
+//!
+//! Installing a catalog entry writes its `plugin.toml` into
+//! `<home>/RustStudio/plugins/<id>/` - the same folder scan the registry
+//! already reads - so no code, download or restart is needed. Each entry names
+//! the language server binary it expects on `PATH`, so the Plugins dialog can
+//! say whether the toolchain is ready before the user opens a file.
+
+use crate::pluginmanifest;
+
+/// One ready-made plugin manifest in the catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatalogEntry {
+    /// Plugin id, also the install folder name and the manifest `id`.
+    pub id: &'static str,
+    /// Display name shown in the Plugins dialog.
+    pub name: &'static str,
+    /// Primary language id the plugin claims.
+    pub language: &'static str,
+    /// Language server executable expected on `PATH`.
+    pub server: &'static str,
+    /// How to install the server when it is missing.
+    pub hint: &'static str,
+    /// Complete `plugin.toml` text written by an install.
+    pub manifest: &'static str,
+}
+
+const DART_FLUTTER: &str = r#"id = "dart-flutter"
+name = "Dart & Flutter"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.dart]
+command = "dart"
+args = ["language-server", "--protocol=lsp"]
+
+[contributes.dap.dart]
+command = "flutter"
+args = ["debug-adapter"]
+
+[contributes.run.flutter]
+label = "Flutter Run"
+command = "flutter run -d {device}"
+requires = ["device"]
+
+[contributes.templates.flutter_app]
+label = "Flutter App"
+command = "flutter create --org {org} {name}"
+
+[contributes.toolwindows.devtools]
+label = "Flutter DevTools"
+command = "dart devtools --no-launch-browser --machine {vm_service}"
+requires = ["vm_service"]
+
+[contributes.filetypes]
+dart = "dart"
+"#;
+
+const PYTHON: &str = r#"id = "python-lsp"
+name = "Python"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.python]
+command = "pyright-langserver"
+args = ["--stdio"]
+
+[contributes.run.python]
+label = "Python File"
+command = "python {project}/main.py"
+
+[contributes.filetypes]
+py = "python"
+pyi = "python"
+"#;
+
+const TYPESCRIPT: &str = r#"id = "typescript-lsp"
+name = "TypeScript & JavaScript"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.typescript]
+command = "typescript-language-server"
+args = ["--stdio"]
+
+[contributes.lsp.javascript]
+command = "typescript-language-server"
+args = ["--stdio"]
+
+[contributes.run.typescript]
+label = "TypeScript (Node)"
+command = "node {project}/index.js"
+
+[contributes.filetypes]
+ts = "typescript"
+tsx = "typescript"
+js = "javascript"
+jsx = "javascript"
+mjs = "javascript"
+cjs = "javascript"
+"#;
+
+const GO: &str = r#"id = "gopls"
+name = "Go"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.go]
+command = "gopls"
+args = []
+
+[contributes.run.go]
+label = "Go Run"
+command = "go run {project}"
+
+[contributes.filetypes]
+go = "go"
+"#;
+
+const RUST: &str = r#"id = "rust-analyzer"
+name = "Rust"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.rust]
+command = "rust-analyzer"
+args = []
+
+[contributes.run.cargo]
+label = "Cargo Run"
+command = "cargo run --manifest-path {project}/Cargo.toml"
+
+[contributes.filetypes]
+rs = "rust"
+"#;
+
+const CPP: &str = r#"id = "clangd"
+name = "C/C++"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.cpp]
+command = "clangd"
+args = []
+
+[contributes.run.cmake]
+label = "CMake Build"
+command = "cmake --build {project}"
+
+[contributes.filetypes]
+cpp = "cpp"
+cc = "cpp"
+cxx = "cpp"
+hpp = "cpp"
+hh = "cpp"
+c = "cpp"
+"#;
+
+const JAVA: &str = r#"id = "java-lsp"
+name = "Java"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.java]
+command = "jdtls"
+args = []
+
+[contributes.filetypes]
+java = "java"
+"#;
+
+const KOTLIN: &str = r#"id = "kotlin-lsp"
+name = "Kotlin"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.kotlin]
+command = "kotlin-language-server"
+args = []
+
+[contributes.filetypes]
+kt = "kotlin"
+kts = "kotlin"
+"#;
+
+const RUBY: &str = r#"id = "ruby-lsp"
+name = "Ruby"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.ruby]
+command = "solargraph"
+args = ["stdio"]
+
+[contributes.filetypes]
+rb = "ruby"
+"#;
+
+const PHP: &str = r#"id = "php-lsp"
+name = "PHP"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.php]
+command = "intelephense"
+args = ["--stdio"]
+
+[contributes.filetypes]
+php = "php"
+"#;
+
+const SWIFT: &str = r#"id = "swift-lsp"
+name = "Swift"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.swift]
+command = "sourcekit-lsp"
+args = []
+
+[contributes.filetypes]
+swift = "swift"
+"#;
+
+const CSHARP: &str = r#"id = "csharp-lsp"
+name = "C#"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.csharp]
+command = "omnisharp"
+args = ["--languageserver"]
+
+[contributes.filetypes]
+cs = "csharp"
+"#;
+
+const LUA: &str = r#"id = "lua-lsp"
+name = "Lua"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.lua]
+command = "lua-language-server"
+args = []
+
+[contributes.filetypes]
+lua = "lua"
+"#;
+
+const YAML: &str = r#"id = "yaml-lsp"
+name = "YAML"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.yaml]
+command = "yaml-language-server"
+args = ["--stdio"]
+
+[contributes.filetypes]
+yaml = "yaml"
+yml = "yaml"
+"#;
+
+const JSON: &str = r#"id = "json-lsp"
+name = "JSON"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.json]
+command = "vscode-json-language-server"
+args = ["--stdio"]
+
+[contributes.filetypes]
+json = "json"
+jsonc = "json"
+"#;
+
+const HTML: &str = r#"id = "html-lsp"
+name = "HTML"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.html]
+command = "vscode-html-language-server"
+args = ["--stdio"]
+
+[contributes.filetypes]
+html = "html"
+htm = "html"
+"#;
+
+const CSS: &str = r#"id = "css-lsp"
+name = "CSS"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.css]
+command = "vscode-css-language-server"
+args = ["--stdio"]
+
+[contributes.filetypes]
+css = "css"
+scss = "scss"
+less = "less"
+"#;
+
+const SHELL: &str = r#"id = "shellscript-lsp"
+name = "Shell (Bash)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.shellscript]
+command = "bash-language-server"
+args = ["start"]
+
+[contributes.filetypes]
+sh = "shellscript"
+bash = "shellscript"
+"#;
+
+const SQL: &str = r#"id = "sql-lsp"
+name = "SQL"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.sql]
+command = "sqls"
+args = []
+
+[contributes.filetypes]
+sql = "sql"
+"#;
+
+/// Every catalog entry, in the order the Plugins dialog lists them.
+pub fn entries() -> &'static [CatalogEntry] {
+    &[
+        CatalogEntry {
+            id: "dart-flutter",
+            name: "Dart & Flutter",
+            language: "dart",
+            server: "dart",
+            hint: "Install the Flutter SDK and put dart and flutter on PATH.",
+            manifest: DART_FLUTTER,
+        },
+        CatalogEntry {
+            id: "python-lsp",
+            name: "Python",
+            language: "python",
+            server: "pyright-langserver",
+            hint: "npm install -g pyright",
+            manifest: PYTHON,
+        },
+        CatalogEntry {
+            id: "typescript-lsp",
+            name: "TypeScript & JavaScript",
+            language: "typescript",
+            server: "typescript-language-server",
+            hint: "npm install -g typescript typescript-language-server",
+            manifest: TYPESCRIPT,
+        },
+        CatalogEntry {
+            id: "gopls",
+            name: "Go",
+            language: "go",
+            server: "gopls",
+            hint: "go install golang.org/x/tools/gopls@latest",
+            manifest: GO,
+        },
+        CatalogEntry {
+            id: "rust-analyzer",
+            name: "Rust",
+            language: "rust",
+            server: "rust-analyzer",
+            hint: "rustup component add rust-analyzer",
+            manifest: RUST,
+        },
+        CatalogEntry {
+            id: "clangd",
+            name: "C/C++",
+            language: "cpp",
+            server: "clangd",
+            hint: "Install LLVM (clangd) and put clangd on PATH.",
+            manifest: CPP,
+        },
+        CatalogEntry {
+            id: "java-lsp",
+            name: "Java",
+            language: "java",
+            server: "jdtls",
+            hint: "Install Eclipse JDT Language Server (jdtls) and put it on PATH.",
+            manifest: JAVA,
+        },
+        CatalogEntry {
+            id: "kotlin-lsp",
+            name: "Kotlin",
+            language: "kotlin",
+            server: "kotlin-language-server",
+            hint: "Install kotlin-language-server and put it on PATH.",
+            manifest: KOTLIN,
+        },
+        CatalogEntry {
+            id: "ruby-lsp",
+            name: "Ruby",
+            language: "ruby",
+            server: "solargraph",
+            hint: "gem install solargraph",
+            manifest: RUBY,
+        },
+        CatalogEntry {
+            id: "php-lsp",
+            name: "PHP",
+            language: "php",
+            server: "intelephense",
+            hint: "npm install -g intelephense",
+            manifest: PHP,
+        },
+        CatalogEntry {
+            id: "swift-lsp",
+            name: "Swift",
+            language: "swift",
+            server: "sourcekit-lsp",
+            hint: "Install the Swift toolchain (sourcekit-lsp) and put it on PATH.",
+            manifest: SWIFT,
+        },
+        CatalogEntry {
+            id: "csharp-lsp",
+            name: "C#",
+            language: "csharp",
+            server: "omnisharp",
+            hint: "Download OmniSharp (OmniSharp.exe on Windows) and put it on PATH.",
+            manifest: CSHARP,
+        },
+        CatalogEntry {
+            id: "lua-lsp",
+            name: "Lua",
+            language: "lua",
+            server: "lua-language-server",
+            hint: "Install lua-language-server and put it on PATH.",
+            manifest: LUA,
+        },
+        CatalogEntry {
+            id: "yaml-lsp",
+            name: "YAML",
+            language: "yaml",
+            server: "yaml-language-server",
+            hint: "npm install -g yaml-language-server",
+            manifest: YAML,
+        },
+        CatalogEntry {
+            id: "json-lsp",
+            name: "JSON",
+            language: "json",
+            server: "vscode-json-language-server",
+            hint: "npm install -g vscode-langservers-extracted",
+            manifest: JSON,
+        },
+        CatalogEntry {
+            id: "html-lsp",
+            name: "HTML",
+            language: "html",
+            server: "vscode-html-language-server",
+            hint: "npm install -g vscode-langservers-extracted",
+            manifest: HTML,
+        },
+        CatalogEntry {
+            id: "css-lsp",
+            name: "CSS",
+            language: "css",
+            server: "vscode-css-language-server",
+            hint: "npm install -g vscode-langservers-extracted",
+            manifest: CSS,
+        },
+        CatalogEntry {
+            id: "shellscript-lsp",
+            name: "Shell (Bash)",
+            language: "shellscript",
+            server: "bash-language-server",
+            hint: "npm install -g bash-language-server",
+            manifest: SHELL,
+        },
+        CatalogEntry {
+            id: "sql-lsp",
+            name: "SQL",
+            language: "sql",
+            server: "sqls",
+            hint: "go install github.com/sqls-server/sqls@latest",
+            manifest: SQL,
+        },
+    ]
+}
+
+/// The catalog entry with `id`, if one exists.
+pub fn entry(id: &str) -> Option<&'static CatalogEntry> {
+    entries().iter().find(|entry| entry.id == id)
+}
+
+/// Whether the entry's language server executable is on `PATH`.
+///
+/// Uses the same resolver as the language-server launcher, so a `.bat`/`.cmd`
+/// shim found through `PATHEXT` counts as available.
+pub fn server_available(entry: &CatalogEntry) -> bool {
+    crate::pluginlsp::resolve(entry.server).is_some()
+}
+
+/// The parsed manifest of `entry`; catalog manifests are validated by tests.
+pub fn manifest(entry: &CatalogEntry) -> pluginmanifest::Manifest {
+    pluginmanifest::parse(entry.manifest).expect("catalog manifests are valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_catalog_entry_parses_and_resolves_in_the_registry() {
+        let mut ids = HashSet::new();
+        for entry in entries() {
+            assert!(ids.insert(entry.id), "duplicate catalog id {}", entry.id);
+            let manifest = pluginmanifest::parse(entry.manifest)
+                .unwrap_or_else(|error| panic!("{}: {error}", entry.id));
+            assert_eq!(manifest.id, entry.id, "manifest id mismatch");
+            assert_eq!(manifest.api, 305, "{}", entry.id);
+            assert!(
+                manifest
+                    .lsp
+                    .iter()
+                    .any(|lsp| lsp.language == entry.language && lsp.command == entry.server),
+                "{} does not declare its server for {}",
+                entry.id,
+                entry.language
+            );
+            assert!(
+                manifest
+                    .filetypes
+                    .iter()
+                    .any(|(_, language)| language == entry.language),
+                "{} has no filetype for {}",
+                entry.id,
+                entry.language
+            );
+
+            let mut registry = crate::pluginregistry::Registry::new();
+            registry.add_manifest(&manifest);
+            let server = registry
+                .lsp_for(entry.language)
+                .unwrap_or_else(|| panic!("{} did not resolve a server", entry.id));
+            assert_eq!(server.command, entry.server, "{}", entry.id);
+            assert_eq!(server.plugin, entry.id, "{}", entry.id);
+        }
+        assert!(entries().len() >= 15, "catalog covers the major languages");
+    }
+
+    #[test]
+    fn catalog_lookup_and_manifest_round_trip() {
+        let dart = entry("dart-flutter").expect("Dart & Flutter is in the catalog");
+        assert_eq!(dart.language, "dart");
+        let manifest = manifest(dart);
+        assert_eq!(manifest.toolwindows.len(), 1);
+        assert_eq!(manifest.runs.len(), 1);
+        assert_eq!(manifest.templates.len(), 1);
+        let text = pluginmanifest::to_text(&manifest);
+        assert_eq!(pluginmanifest::parse(&text).unwrap(), manifest);
+        assert!(entry("not-a-plugin").is_none());
+    }
+
+    #[test]
+    fn availability_reports_missing_server_binaries() {
+        let missing = CatalogEntry {
+            id: "missing",
+            name: "Missing",
+            language: "missing",
+            server: "rstudio-catalog-missing-server-xyz",
+            hint: "",
+            manifest: "",
+        };
+        assert!(!server_available(&missing));
+    }
+}

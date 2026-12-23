@@ -14532,6 +14532,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut close = false;
     let mut reload = false;
+    let mut install: Option<String> = None;
     egui::Window::new("Plugins")
         .collapsible(false)
         .resizable(true)
@@ -14564,9 +14565,39 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             for error in studio.plugin_registry.errors() {
                 ui.label(RichText::new(error).size(10.0).color(ERROR));
             }
+            ui.separator();
+            ui.label(RichText::new("Catalog").size(11.0).strong());
+            for entry in crate::plugincatalog::entries() {
+                let installed = studio
+                    .plugin_registry
+                    .plugins()
+                    .iter()
+                    .any(|id| id == entry.id);
+                ui.horizontal(|ui| {
+                    if installed {
+                        ui.label(RichText::new(entry.name).monospace().size(10.5));
+                        ui.label(RichText::new("installed").size(10.0).color(MUTED));
+                    } else {
+                        if ui.button(format!("Install {}", entry.name)).clicked() {
+                            install = Some(entry.id.to_string());
+                        }
+                        let available = crate::plugincatalog::server_available(entry);
+                        let status = if available {
+                            format!("{} on PATH", entry.server)
+                        } else {
+                            format!("{} missing - {}", entry.server, entry.hint)
+                        };
+                        ui.label(
+                            RichText::new(status)
+                                .size(10.0)
+                                .color(if available { MUTED } else { ERROR }),
+                        );
+                    }
+                });
+            }
             ui.label(
                 RichText::new(
-                    "New plugin folders appear after Reload. A folder with a disabled marker stays skipped.",
+                    "New plugin folders appear after Reload or Install. A folder with a disabled marker stays skipped.",
                 )
                 .size(10.0)
                 .color(MUTED),
@@ -14583,6 +14614,12 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if reload {
         match studio.reload_plugins() {
             Ok(()) => studio.banner = Some(Banner::Info("Plugins reloaded.".to_string())),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
+    if let Some(id) = install {
+        match studio.install_catalog_plugin(&id) {
+            Ok(message) => studio.banner = Some(Banner::Info(message)),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
     }

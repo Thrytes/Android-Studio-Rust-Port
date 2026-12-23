@@ -17,9 +17,10 @@ and Compose support stays built-in; everything else is a plugin.
 > tool windows (`[contributes.toolwindows.<key>]`) run a plugin command and
 > show its output in the **Plugin Tools** dialog, and editor commands
 > (completion, hover, definition, format, code actions, rename, signature help,
-> outline) ask the plugin server that owns the file. Grammar highlighting and
-> a per-plugin settings page are still planned; M4 (capability enforcement,
-> install UX, marketplace prep) is **planned**. Each section below says which
+> outline) ask the plugin server that owns the file. A built-in catalog offers
+> one-click installs for 19 major languages. Grammar highlighting and a
+> per-plugin settings page are still planned; M4 (capability enforcement,
+> marketplace download) is **planned**. Each section below says which
 > milestone a feature belongs to.
 
 ## What a plugin is
@@ -166,7 +167,8 @@ A skipped folder is silent: nothing about it appears in the Plugins dialog.
 Disabling never deletes the plugin directory, so removing the marker and
 reloading (or restarting) is all it takes to flip it back on.
 `src/plugininstall.rs` can list installed folders, toggle this marker and copy
-a plugin in, but the install UI is not wired yet (M4). The separate extension
+a plugin in; the built-in catalog's **Install** button uses the manifest copy
+path described under [Built-in catalog](#built-in-catalog-one-click-install). The separate extension
 listing kept in `workspace.json` also carries an explicit `enabled` /
 `disabled` flag per line, which `pluginlifecycle::to_text` writes and `parse`
 reads back.
@@ -179,6 +181,25 @@ loaded plugin id, every resolved language server (`language -> command args`)
 and every load error. Plugins skipped for a `disabled` marker or an API
 mismatch are not listed. **Reload** rescans the folder in place; a reload
 error is shown in the dialog banner.
+
+### Built-in catalog (one-click install)
+
+Below the loaded plugins the dialog lists the built-in catalog
+(`src/plugincatalog.rs`): Dart & Flutter, Python, TypeScript & JavaScript,
+Go, Rust, C/C++, Java, Kotlin, Ruby, PHP, Swift, C#, Lua, YAML, JSON, HTML,
+CSS, Shell (Bash) and SQL. Each row shows either **installed** or an **Install**
+button plus a server status:
+
+- `<server> on PATH` - the language server executable is found by the same
+  resolver the launcher uses (`.bat`/`.cmd` shims through `PATHEXT`).
+- `<server> missing - <install hint>` - the manifest can still be installed;
+  the hint names the package to install (e.g. `npm install -g pyright`).
+
+**Install** writes `<plugins>/<id>/plugin.toml` and reloads the registry at
+once, so the plugin's servers, run configurations, templates and tool windows
+are live without a restart. An already installed entry is not overwritten - a
+manually installed plugin with the same id keeps winning. The catalog is
+offline: it installs manifests only, never downloads or runs server binaries.
 
 ## Dart/Flutter walkthrough
 

@@ -714,6 +714,7 @@ pub mod pinfiled;
 pub mod pinnedtab;
 pub mod pkglist;
 pub mod pkgversion;
+pub mod plugincatalog;
 pub mod plugininstall;
 pub mod pluginlifecycle;
 pub mod pluginlsp;
