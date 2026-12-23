@@ -63,7 +63,10 @@ struct RunArgs {
 
 enum Command {
     Run(RunArgs),
-    Sync { project: PathBuf, json: bool },
+    Sync {
+        project: PathBuf,
+        json: bool,
+    },
     Build {
         project: PathBuf,
         variant: Option<String>,
@@ -115,8 +118,8 @@ fn parse_args(raw: Vec<String>) -> Result<Command, String> {
     let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "run" | "open" | "sync" | "build" | "test" | "inspect" | "dependencies"
-            | "profile" | "mcp" => {
+            "run" | "open" | "sync" | "build" | "test" | "inspect" | "dependencies" | "profile"
+            | "mcp" => {
                 if command.is_some() {
                     return Err(format!("unexpected second command `{arg}`"));
                 }
@@ -238,9 +241,7 @@ fn main() {
         Command::Inspect { project, json } => inspect_command(&project, json),
         Command::Dependencies { project, module } => dependencies_command(&project, module),
         Command::Profile { project, file } => profile_command(&project, file),
-        Command::Mcp { session, token } => {
-            mcp_server(session.as_deref(), token.as_deref())
-        }
+        Command::Mcp { session, token } => mcp_server(session.as_deref(), token.as_deref()),
     };
     std::process::exit(code);
 }
@@ -248,7 +249,10 @@ fn main() {
 /// Validate and absolutise `--project`.
 fn resolve_project(dir: &Path) -> Result<PathBuf, String> {
     if !dir.is_dir() {
-        return Err(format!("project directory does not exist: {}", dir.display()));
+        return Err(format!(
+            "project directory does not exist: {}",
+            dir.display()
+        ));
     }
     // Absolute from here on: the wrapper is spawned with the project as its
     // working directory, so a relative path would otherwise be resolved twice.
@@ -388,7 +392,10 @@ fn model_summary(project: &Path, model: &rstudio::sync::ProjectModel) -> String 
         ));
     }
     if !model.library_modules.is_empty() {
-        out.push_str(&format!("libraries: {}\n", model.library_modules.join(", ")));
+        out.push_str(&format!(
+            "libraries: {}\n",
+            model.library_modules.join(", ")
+        ));
     }
     out
 }
@@ -421,18 +428,16 @@ fn sync_command(dir: &Path, json: bool) -> i32 {
         Ok(report) => {
             if json {
                 let mut value = model_json(&project, &report.model);
-                value["dependencies"] = serde_json::json!(
-                    report
-                        .dependencies
-                        .iter()
-                        .map(|dependency| serde_json::json!({
-                            "owner": &dependency.owner,
-                            "target": &dependency.target,
-                            "project": dependency.project,
-                            "label": dependency.label(),
-                        }))
-                        .collect::<Vec<_>>()
-                );
+                value["dependencies"] = serde_json::json!(report
+                    .dependencies
+                    .iter()
+                    .map(|dependency| serde_json::json!({
+                        "owner": &dependency.owner,
+                        "target": &dependency.target,
+                        "project": dependency.project,
+                        "label": dependency.label(),
+                    }))
+                    .collect::<Vec<_>>());
                 println!("{value}");
             } else {
                 print!("{}", model_summary(&project, &report.model));
@@ -501,7 +506,10 @@ fn task_command(
             };
             let Some(found) = model.variants.iter().find(|v| v.name == name) else {
                 let known: Vec<&str> = model.variants.iter().map(|v| v.name.as_str()).collect();
-                eprintln!("rstudio: unknown variant `{name}`; known: {}", known.join(", "));
+                eprintln!(
+                    "rstudio: unknown variant `{name}`; known: {}",
+                    known.join(", ")
+                );
                 return 2;
             };
             if testing {
@@ -526,7 +534,15 @@ fn task_command(
         Err(failure) => {
             eprintln!();
             eprintln!("rstudio: {}", failure.reason);
-            for line in failure.tail.iter().rev().take(20).collect::<Vec<_>>().iter().rev() {
+            for line in failure
+                .tail
+                .iter()
+                .rev()
+                .take(20)
+                .collect::<Vec<_>>()
+                .iter()
+                .rev()
+            {
                 eprintln!("  {line}");
             }
             1

@@ -53,7 +53,7 @@ corrupt and must be regenerated), **blocked** (external dependency), **queued**
 | RS-168 | `load_location_route()` | GPX or KML is parsed. The UI copies replay commands instead of scheduling and checking updates. | `locationroute.rs` | patch applied | SUPPORT-RS-168 wires `start_location_replay` / `step_location_replay` through hidden adb; A4-060 retired (replay functions and controls already live). |
 | RS-169 | `next_posture()` | Cycles a local label and prepares a command. No guest response is checked. | `foldableposture.rs` | already covered | A4.061 mark: already covered on HEAD. Needs an emulator for guest proof. |
 | RS-173 | `load_system_images()` | The helper filters a provided SDK listing by host ABI. API and ABI selection inside creation remains incomplete. | `avd.rs` | already covered | A4.063 mark; SUPPORT-RS-173 also applied (`create_avd` honours the selected image). Remaining scan/filter limit noted in `SUPPORT-RS-173.md`. |
-| RS-195 | `run_active()` | The toolbar reuses current settings. The immutable last-run record exists and `rerun_last` repeats it; the gui handler is live but nothing dispatches it. | `commandpalette.rs` | queued | `last_run` + `rerun_last` are implemented and unit-tested (`rerun_repeats_the_recorded_task_and_module`, `rerun_without_a_record_is_refused`, `rerun_refuses_a_record_from_another_project`). The `"rerun-last"` arm now calls `studio.rerun_last()` at `src/gui.rs:23194`, but `src/commandpalette.rs` has no `rerun-last` action (the patch's first hunk is still missing), so the row stays unreachable. Next: apply the remaining `src/commandpalette.rs` hunk from `SUPPORT-RS-195-2.patch` (or add the action), then rerun `cargo test --locked --test gui`. |
+| RS-195 | `run_active()` | The toolbar reuses current settings. The immutable last-run record exists and `rerun_last` repeats it; the palette action now dispatches it. | `commandpalette.rs` | patch applied | `last_run` + `rerun_last` are implemented and unit-tested (`rerun_repeats_the_recorded_task_and_module`, `rerun_without_a_record_is_refused`, `rerun_refuses_a_record_from_another_project`). The `"rerun-last"` palette action is registered in `src/commandpalette.rs` next to `run`/`debug`, and its arm calls `studio.rerun_last()` at `src/gui.rs:23194`. Verified 2026-12-23: `cargo test --locked --test gui` 106 passed; `cargo test --locked --lib` 11061 passed. |
 | RS-201, RS-211, RS-215, RS-218 | `start_debug()` | The handler forwards a port, reads VM identity and removes the forward. It retains no debug loop or source association. Step logic exists in the model. The UI attach path closes the connection before a user can step. Resume and pause require a live session. The current attach path returns after reading VM identity. No running thread selector backed by an active debugger was found. | `debugger_client.rs`, `debugger.rs` | patch applied | SUPPORT-RS-201 adds `poll_debug_event` (the missing debug loop) and is in the debugger batch (5ed36cf). A5-039 is retired: watch evaluation is already live (`watch_evaluates_a_supported_expression_against_the_suspended_frame` at `tests/gui.rs:2593`; `debug_evaluate_local` called at `src/gui.rs:21039`). |
 | RS-202 | `toggle_breakpoint_at_line()` | Gutter clicks update the model; ClassPrepare events bind breakpoints to running classes. | `debugger.rs` | already covered | `toggle_breakpoint_at_line` calls `debug.toggle_breakpoint` (`src/studio.rs`), and `studio_debug` handles ClassPrepare via `debugger::bind_class` (`src/studio_debug.rs`). |
 | RS-282 | `lsp_did_change()` | Local diagnostics are computed with or without a Kotlin server; server diagnostics stay conditional. | `lsp.rs` | already covered | `lsp_did_change` always fills `local_diagnostics` via `lsp::local_diagnostics` and merges them in `lsp_diagnostics` (`src/studio.rs`); the server `did_change` is sent only when a client exists. |
@@ -81,10 +81,10 @@ corrupt and must be regenerated), **blocked** (external dependency), **queued**
 | Verdict | Rows |
 | --- | ---: |
 | already covered | 25 |
-| patch applied | 12 |
+| patch applied | 13 |
 | needs-author | 0 |
 | blocked | 1 |
-| queued | 1 |
+| queued | 0 |
 | **Total** | **39** |
 
 Rows merge several RS ids by function, so the RS-id count is larger than the row
@@ -96,11 +96,11 @@ Compose host or a device; a Redmi 6A was attached on 2026-12-21 but is
 disconnected again as of 2026-12-23 (`adb devices` empty), and no acceptance
 run is recorded, so their Evidence column says so.
 
-The one queued row is RS-195: `last_run` / `rerun_last` exist and are
-unit-tested, and the `"rerun-last"` gui handler is wired at `src/gui.rs:23194`,
-but no palette action dispatches it yet (`src/commandpalette.rs` lacks the
-`rerun-last` entry from `SUPPORT-RS-195-2.patch`). Once the action lands, rerun
-the gui suite. `textscale` has no caller, but the
+No queued rows remain: RS-195 is now wired end to end. `last_run` /
+`rerun_last` exist and are unit-tested, the `"rerun-last"` palette action is
+registered in `src/commandpalette.rs`, and its arm calls `studio.rerun_last()`
+at `src/gui.rs:23194` (verified 2026-12-23: gui suite 106 passed, lib suite
+11061 passed). `textscale` has no caller, but the
 RS-771 workbench-scaling behaviour is implemented through `zoomfit` +
 `editor_font_points`.
 

@@ -56,7 +56,11 @@ fn read_dir_sorted(dir: &Path) -> Vec<(bool, String, PathBuf)> {
         .map(|entry| {
             let path = entry.path();
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            (is_dir, entry.file_name().to_string_lossy().to_string(), path)
+            (
+                is_dir,
+                entry.file_name().to_string_lossy().to_string(),
+                path,
+            )
         })
         .filter(|(is_dir, name, _)| {
             if !*is_dir {
@@ -144,10 +148,7 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<FileNode>) {
 
 /// Build the Android view from the synced variant: manifests, packages and
 /// resource types. Files are the real files; groups are display-only.
-fn build_android_nodes(
-    variant: &crate::sync::Variant,
-    flatten_packages: bool,
-) -> Vec<AndroidNode> {
+fn build_android_nodes(variant: &crate::sync::Variant, flatten_packages: bool) -> Vec<AndroidNode> {
     let base = format!("android/{}", variant.module_path);
     let mut out = vec![AndroidNode {
         key: base.clone(),
@@ -209,7 +210,10 @@ fn build_android_nodes(
                         .join(".")
                 })
                 .unwrap_or_default();
-            packages.entry(package).or_default().push(file.to_path_buf());
+            packages
+                .entry(package)
+                .or_default()
+                .push(file.to_path_buf());
         });
     }
     for (package, files) in packages {
@@ -259,7 +263,11 @@ fn build_android_nodes(
         let Ok(entries) = fs::read_dir(root) else {
             continue;
         };
-        let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
         dirs.sort();
         for dir in dirs {
             let Some(kind) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else {
@@ -270,7 +278,10 @@ fn build_android_nodes(
                     return;
                 };
                 if seen.insert((kind.clone(), name)) {
-                    types.entry(kind.clone()).or_default().push(file.to_path_buf());
+                    types
+                        .entry(kind.clone())
+                        .or_default()
+                        .push(file.to_path_buf());
                 }
             });
         }
@@ -555,8 +566,7 @@ fn run_adb_args_output(adb: &Path, args: &[String]) -> Result<String, String> {
         && matches!(
             adb.extension().and_then(|extension| extension.to_str()),
             Some("bat" | "cmd")
-        )
-    {
+        ) {
         let mut process = Command::new("cmd.exe");
         process.arg("/C").arg(adb);
         process
@@ -583,11 +593,7 @@ fn run_adb_args_output(adb: &Path, args: &[String]) -> Result<String, String> {
 /// Run one shell command line hidden (Windows `cmd /C`, else `sh -c`).
 fn run_shell_line(command: &str) -> Result<(), String> {
     if cfg!(windows) {
-        run_shell_args(&[
-            "cmd".to_string(),
-            "/C".to_string(),
-            command.to_string(),
-        ])
+        run_shell_args(&["cmd".to_string(), "/C".to_string(), command.to_string()])
     } else {
         run_shell_args(&["sh".to_string(), "-c".to_string(), command.to_string()])
     }
@@ -927,7 +933,6 @@ impl RunConfig {
     }
 }
 
-
 #[derive(Clone, Debug, Default)]
 pub enum SyncState {
     #[default]
@@ -964,7 +969,11 @@ pub fn validate_task(task: &str) -> Result<(), String> {
     if task.contains(char::is_whitespace) {
         return Err("A Gradle task cannot contain spaces".into());
     }
-    let leaf = task.trim_start_matches(':').rsplit(':').next().unwrap_or("");
+    let leaf = task
+        .trim_start_matches(':')
+        .rsplit(':')
+        .next()
+        .unwrap_or("");
     let lower = leaf.to_lowercase();
     if !lower.starts_with("assemble") || leaf.len() <= "assemble".len() {
         return Err(format!(
@@ -998,7 +1007,8 @@ impl LogBuffer {
     pub fn push(&mut self, line: String) {
         self.bytes += line.len() + 1;
         self.lines.push_back(line);
-        while self.lines.len() > MAX_LOG_LINES || (self.bytes > MAX_LOG_BYTES && self.lines.len() > 1)
+        while self.lines.len() > MAX_LOG_LINES
+            || (self.bytes > MAX_LOG_BYTES && self.lines.len() > 1)
         {
             if let Some(old) = self.lines.pop_front() {
                 self.bytes = self.bytes.saturating_sub(old.len() + 1);
@@ -1177,8 +1187,7 @@ impl Run {
     pub fn cancel(&mut self) {
         let tree_stopped = kill_process_tree(self.pid);
         if let Some(mut child) = self.child.take() {
-            let deadline =
-                std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             let mut exited = false;
             loop {
                 match child.try_wait() {
@@ -1952,10 +1961,6 @@ fn save_file_associations(associations: &[(String, String)]) {
     write_settings(&value);
 }
 
-
-
-
-
 /// Store the current tool-window sizes so the next launch opens the same way.
 pub fn save_ui_sizes(project_width: f32, build_height: f32) {
     let mut value = settings_json();
@@ -1974,13 +1979,22 @@ fn load_editor_settings() -> crate::editorsettings::EditorSettings {
     let value = settings_json();
     let editor = value.get("editor");
     let mut settings = crate::editorsettings::EditorSettings::default();
-    if let Some(font) = editor.and_then(|e| e.get("font_size")).and_then(|v| v.as_f64()) {
+    if let Some(font) = editor
+        .and_then(|e| e.get("font_size"))
+        .and_then(|v| v.as_f64())
+    {
         settings.font_size = font as f32;
     }
-    if let Some(tab) = editor.and_then(|e| e.get("tab_size")).and_then(|v| v.as_u64()) {
+    if let Some(tab) = editor
+        .and_then(|e| e.get("tab_size"))
+        .and_then(|v| v.as_u64())
+    {
         settings.tab_size = tab as usize;
     }
-    if let Some(wrap) = editor.and_then(|e| e.get("soft_wrap")).and_then(|v| v.as_bool()) {
+    if let Some(wrap) = editor
+        .and_then(|e| e.get("soft_wrap"))
+        .and_then(|v| v.as_bool())
+    {
         settings.soft_wrap = wrap;
     }
     if let Some(show) = editor
@@ -2068,18 +2082,11 @@ fn remember_open_files(project: &Path, files: &[PathBuf], active: &Path) {
     }
 
     let mut last: HashMap<String, String> = load_settings();
-    last.insert(
-        project.display().to_string(),
-        active.display().to_string(),
-    );
+    last.insert(project.display().to_string(), active.display().to_string());
     value["last_file"] = serde_json::json!(last);
 
     let mut open: HashMap<String, Vec<String>> = HashMap::new();
-    if let Some(map) = value
-        .get("open_files")
-        .and_then(|v| v.as_object())
-        .cloned()
-    {
+    if let Some(map) = value.get("open_files").and_then(|v| v.as_object()).cloned() {
         for (project_key, list) in map {
             if let Some(items) = list.as_array() {
                 open.insert(
@@ -2233,7 +2240,11 @@ fn remember_extdocs(project: &Path, text: &str) {
         value = serde_json::json!({});
     }
     let mut all: HashMap<String, serde_json::Value> = HashMap::new();
-    if let Some(map) = value.get("external_docs").and_then(|v| v.as_object()).cloned() {
+    if let Some(map) = value
+        .get("external_docs")
+        .and_then(|v| v.as_object())
+        .cloned()
+    {
         for (key, entry) in map {
             all.insert(key, entry);
         }
@@ -2243,7 +2254,6 @@ fn remember_extdocs(project: &Path, text: &str) {
     write_settings(&value);
 }
 
-
 /// Layout saved for this project in an earlier session.
 fn saved_layout(project: &Path) -> Option<SavedLayout> {
     let text = fs::read_to_string(settings_path()?).ok()?;
@@ -2251,7 +2261,8 @@ fn saved_layout(project: &Path) -> Option<SavedLayout> {
     layout_from(value.get("layout")?.get(project.display().to_string())?)
 }
 
-fn saved_last_file(project: &Path) -> Option<PathBuf> {    let map = load_settings();
+fn saved_last_file(project: &Path) -> Option<PathBuf> {
+    let map = load_settings();
     let entry = map.get(&project.display().to_string())?;
     let path = PathBuf::from(entry);
     if path.is_file() {
@@ -2308,7 +2319,11 @@ fn remember_excluded_folders(project: &Path, folders: &[String]) {
         value = serde_json::json!({});
     }
     let mut all: HashMap<String, serde_json::Value> = HashMap::new();
-    if let Some(map) = value.get("excluded_folders").and_then(|v| v.as_object()).cloned() {
+    if let Some(map) = value
+        .get("excluded_folders")
+        .and_then(|v| v.as_object())
+        .cloned()
+    {
         for (key, entry) in map {
             all.insert(key, entry);
         }
@@ -2340,7 +2355,11 @@ fn remember_file_templates(project: &Path, templates: &[crate::filetemplate::Tem
         value = serde_json::json!({});
     }
     let mut all: HashMap<String, serde_json::Value> = HashMap::new();
-    if let Some(map) = value.get("file_templates").and_then(|v| v.as_object()).cloned() {
+    if let Some(map) = value
+        .get("file_templates")
+        .and_then(|v| v.as_object())
+        .cloned()
+    {
         for (key, entry) in map {
             all.insert(key, entry);
         }
@@ -2378,7 +2397,11 @@ fn remember_file_nesting(project: &Path, enabled: bool, rules: &str) {
     }
     let key = project.display().to_string();
     let mut toggles: HashMap<String, serde_json::Value> = HashMap::new();
-    if let Some(map) = value.get("file_nesting").and_then(|v| v.as_object()).cloned() {
+    if let Some(map) = value
+        .get("file_nesting")
+        .and_then(|v| v.as_object())
+        .cloned()
+    {
         for (name, entry) in map {
             toggles.insert(name, entry);
         }
@@ -2399,8 +2422,6 @@ fn remember_file_nesting(project: &Path, enabled: bool, rules: &str) {
     value["file_nesting_rules"] = serde_json::json!(rules_map);
     write_settings(&value);
 }
-
-
 
 /// Installed extensions saved in the workspace settings.
 fn saved_plugins() -> Vec<crate::pluginlifecycle::Plugin> {
@@ -4620,9 +4641,7 @@ impl Studio {
             local_diagnostics: HashMap::new(),
             inspection_hits: Vec::new(),
             inspection_findings: Vec::new(),
-            inspection_profile: crate::inspectionrun::parse_profile(
-                "[profile]\nname = Default\n",
-            ),
+            inspection_profile: crate::inspectionrun::parse_profile("[profile]\nname = Default\n"),
             session_dir: None,
             session_token: String::new(),
             session_snapshot_revision: 0,
@@ -4753,8 +4772,7 @@ impl Studio {
             r8_message: String::new(),
             bundle_targeting_open: false,
             bundle_target_splits: String::new(),
-            bundle_target_spec_a: "api=34 abi=arm64-v8a density=xxhdpi languages=en"
-                .to_string(),
+            bundle_target_spec_a: "api=34 abi=arm64-v8a density=xxhdpi languages=en".to_string(),
             bundle_target_spec_b: "api=30 abi=x86 density=hdpi languages=de".to_string(),
             bundle_target_report: Vec::new(),
             r8_why_text: String::new(),
@@ -5731,14 +5749,6 @@ impl Studio {
         self.pkglist_message = text;
     }
 
-
-
-
-
-
-
-
-
     /// Extract the named entry from the loaded APK into the target path.
     pub fn extract_apk_entry(&mut self) {
         let Some(path) = self.apk_path.clone() else {
@@ -5771,9 +5781,6 @@ impl Studio {
         }
     }
 
-
-
-
     pub fn start_sync(&mut self) {
         let Some(project) = self.project.clone() else {
             self.banner = Some(Banner::Error("Open a project before syncing.".into()));
@@ -5789,10 +5796,7 @@ impl Studio {
         };
         let (tx, rx) = channel();
         thread::spawn(move || {
-            let _ = tx.send((
-                generation,
-                crate::sync::sync_project_report(&project),
-            ));
+            let _ = tx.send((generation, crate::sync::sync_project_report(&project)));
         });
         self.sync_rx = Some(rx);
     }
@@ -5926,11 +5930,7 @@ impl Studio {
         self.sync_dependencies = dependencies;
         // Replace, never merge: a stale configuration must not survive a sync
         // that no longer produces it.
-        self.configs = model
-            .variants
-            .iter()
-            .map(RunConfig::from_variant)
-            .collect();
+        self.configs = model.variants.iter().map(RunConfig::from_variant).collect();
         self.selected_config = 0;
         // Modules come from the sync; an unloaded module stays unloaded.
         let mut module_names: Vec<String> = model
@@ -6023,9 +6023,8 @@ impl Studio {
         let text = doc.text.clone();
         if self.highlight_path.as_ref() != Some(&path) {
             let line_count = text.split('\n').count();
-            self.highlight_tokens = std::sync::Arc::new(crate::highlight::tokens_for_lines(
-                &text, 1, line_count,
-            ));
+            self.highlight_tokens =
+                std::sync::Arc::new(crate::highlight::tokens_for_lines(&text, 1, line_count));
         } else if self.highlight_text != text {
             let tokens =
                 crate::highlight::incremental(&self.highlight_tokens, &text, &self.highlight_text);
@@ -6064,7 +6063,6 @@ impl Studio {
             .filter_map(|issue| crate::qualityinsights::resolve_source(issue, files))
             .collect()
     }
-
 
     /// The variant behind the selected run configuration.
     /// Open the signed release artifact wizard.
@@ -6265,8 +6263,6 @@ impl Studio {
         Ok(())
     }
 
-
-
     /// Show package leaf labels in the Android view (RS-407).
     ///
     /// The row keys keep the fully qualified package, so opening a file and
@@ -6351,10 +6347,9 @@ impl Studio {
         let Some(name) = reference else {
             // No local resource reference: try the Java/Kotlin interop names
             // (getFoo() <-> foo) before asking the language server.
-            if (ext == "java" || ext == "kt")
-                && self.goto_interop_declaration(path, offset) {
-                    return Ok(());
-                }
+            if (ext == "java" || ext == "kt") && self.goto_interop_declaration(path, offset) {
+                return Ok(());
+            }
             return self.lsp_goto_definition(path, offset);
         };
         if ext == "java" || ext == "kt" {
@@ -6370,9 +6365,7 @@ impl Studio {
         let variant = self
             .active_variant()
             .cloned()
-            .ok_or_else(|| {
-                "Sync the project before using Go to Declaration.".to_string()
-            })?;
+            .ok_or_else(|| "Sync the project before using Go to Declaration.".to_string())?;
         let model = match &self.sync {
             SyncState::Ready { model, .. } => model.clone(),
             _ => return Err("Sync the project before using Go to Declaration.".into()),
@@ -6435,7 +6428,10 @@ impl Studio {
                 }
                 true
             }
-            crate::javakotlin::Resolution::Ambiguous { resolved, candidates } => {
+            crate::javakotlin::Resolution::Ambiguous {
+                resolved,
+                candidates,
+            } => {
                 let items: Vec<crate::resources::Declaration> = candidates
                     .iter()
                     .map(|decl| interop_declaration(decl, &files))
@@ -6462,9 +6458,7 @@ impl Studio {
         let mut reference: Option<(PathBuf, usize)> = None;
         for root in &variant.resource_dirs {
             walk_android_files(root, &mut |file| {
-                if reference.is_some()
-                    || file.extension().and_then(|e| e.to_str()) != Some("xml")
-                {
+                if reference.is_some() || file.extension().and_then(|e| e.to_str()) != Some("xml") {
                     return;
                 }
                 let Ok(text) = fs::read_to_string(file) else {
@@ -6503,9 +6497,8 @@ impl Studio {
             return;
         }
         if !self.lsp_may_start() {
-            self.lsp_error = Some(
-                "Language services are paused by the current performance mode.".to_string(),
-            );
+            self.lsp_error =
+                Some("Language services are paused by the current performance mode.".to_string());
             return;
         }
         let Some(project) = self.project.clone() else {
@@ -6556,7 +6549,10 @@ impl Studio {
         if self.lsp_analysis.as_ref() == Some(&analysis) {
             return None;
         }
-        let sent = self.lsp.as_ref().map(|client| client.did_change_configuration(analysis.settings()));
+        let sent = self
+            .lsp
+            .as_ref()
+            .map(|client| client.did_change_configuration(analysis.settings()));
         let outcome = match sent {
             Some(Ok(())) => LspRefresh::Sent(analysis.clone()),
             Some(Err(_)) => {
@@ -6701,11 +6697,13 @@ impl Studio {
                 .iter()
                 .any(|rule| rule.id == hit.rule)
             {
-                self.inspection_profile.rules.push(crate::inspectionrun::Rule {
-                    id: hit.rule.clone(),
-                    enabled: true,
-                    severity: hit.severity.clone(),
-                });
+                self.inspection_profile
+                    .rules
+                    .push(crate::inspectionrun::Rule {
+                        id: hit.rule.clone(),
+                        enabled: true,
+                        severity: hit.severity.clone(),
+                    });
             }
         }
 
@@ -6951,7 +6949,9 @@ impl Studio {
         let scoped = crate::usagescope::scoped_usages(chosen, &usages, &symbol);
         let summary = crate::usagescope::summary(chosen, &usages, &symbol);
         if scoped.is_empty() {
-            self.banner = Some(Banner::Info(format!("No usages of {symbol} found in scope.")));
+            self.banner = Some(Banner::Info(format!(
+                "No usages of {symbol} found in scope."
+            )));
             return Ok(());
         }
         self.references = scoped
@@ -7147,7 +7147,10 @@ impl Studio {
                 .collect();
         let mut by_path: HashMap<String, Vec<crate::aiedit::EditProposal>> = HashMap::new();
         for proposal in chosen {
-            by_path.entry(proposal.path.clone()).or_default().push(proposal);
+            by_path
+                .entry(proposal.path.clone())
+                .or_default()
+                .push(proposal);
         }
         let mut planned: Vec<(String, String, String)> = Vec::new();
         for (path, proposals) in &by_path {
@@ -7205,7 +7208,6 @@ impl Studio {
         }
         lines.join("\n")
     }
-
 
     /// Reformat the active document with server edits, as one undo step
     /// (Ctrl+Alt+L).
@@ -7337,8 +7339,6 @@ impl Studio {
         Ok(())
     }
 
-
-
     /// Format the active XML buffer locally, as one undo step.
     fn format_xml_active(&mut self) -> Result<(), String> {
         let index = self.active_tab;
@@ -7405,7 +7405,6 @@ impl Studio {
         true
     }
 
-
     /// Open the completion popup for the caret (Ctrl+Space).
     pub fn lsp_complete_at_caret(&mut self) -> Result<(), String> {
         let items = {
@@ -7431,9 +7430,7 @@ impl Studio {
             .map(|doc| {
                 let chars: Vec<char> = doc.text.chars().take(doc.caret).collect();
                 let mut start = chars.len();
-                while start > 0
-                    && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_')
-                {
+                while start > 0 && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_') {
                     start -= 1;
                 }
                 chars[start..].iter().collect::<String>()
@@ -7619,9 +7616,7 @@ impl Studio {
             };
             let old = doc.text.clone();
             let before = doc.caret_state();
-            let Some((new, caret)) =
-                crate::lsp::apply_completion(&old, doc.caret, &item)
-            else {
+            let Some((new, caret)) = crate::lsp::apply_completion(&old, doc.caret, &item) else {
                 self.close_completion();
                 return;
             };
@@ -7706,8 +7701,7 @@ impl Studio {
                 buffers.push((path, after));
                 continue;
             }
-            let old =
-                fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let old = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             if let Err(error) = write_atomically(&path, after.as_bytes()) {
                 for (done, done_old) in written.iter().rev() {
                     let _ = write_atomically(done, done_old.as_bytes());
@@ -7796,7 +7790,13 @@ impl Studio {
         let buffers: Vec<(String, String, bool)> = self
             .tabs
             .iter()
-            .map(|doc| (doc.path.display().to_string(), doc.text.clone(), doc.dirty()))
+            .map(|doc| {
+                (
+                    doc.path.display().to_string(),
+                    doc.text.clone(),
+                    doc.dirty(),
+                )
+            })
             .collect();
         let results = crate::renamesites::rename_buffers(&buffers, &symbol, new_name);
         // Refuse BEFORE touching any buffer: a lexical rename across files the
@@ -7967,10 +7967,7 @@ impl Studio {
         let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
         let dir = absolute.as_path();
         if !dir.is_dir() {
-            self.banner = Some(Banner::Error(format!(
-                "Not a directory: {}",
-                dir.display()
-            )));
+            self.banner = Some(Banner::Error(format!("Not a directory: {}", dir.display())));
             return;
         }
         self.project = Some(dir.to_path_buf());
@@ -8184,9 +8181,9 @@ impl Studio {
             return;
         };
         let target = crate::bracketmatch::matching_bracket(&doc.text, doc.caret).or_else(|| {
-            doc.caret.checked_sub(1).and_then(|before| {
-                crate::bracketmatch::matching_bracket(&doc.text, before)
-            })
+            doc.caret
+                .checked_sub(1)
+                .and_then(|before| crate::bracketmatch::matching_bracket(&doc.text, before))
         });
         if let Some(target) = target {
             doc.set_caret(target, target);
@@ -8336,7 +8333,6 @@ impl Studio {
         out
     }
 
-
     pub fn select_tab(&mut self, index: usize) {
         if index < self.tabs.len() {
             self.focus_tab(index);
@@ -8414,7 +8410,10 @@ impl Studio {
             return;
         }
         // Remember it for Ctrl+Shift+T before dropping the buffer.
-        let closed = self.tabs.get(index).map(|doc| (doc.path.clone(), doc.caret));
+        let closed = self
+            .tabs
+            .get(index)
+            .map(|doc| (doc.path.clone(), doc.caret));
         if let Some((path, caret)) = closed {
             self.closed_tabs.record(&path, caret);
         }
@@ -8496,11 +8495,10 @@ impl Studio {
                     .position(|d| &d.path == path)
                     .into_iter()
                     .collect(),
-                PendingSwitch::Project(_) | PendingSwitch::CloseProject | PendingSwitch::Quit => {
-                    (0..self.tabs.len())
-                        .filter(|index| self.tabs[*index].dirty())
-                        .collect()
-                }
+                PendingSwitch::Project(_) | PendingSwitch::CloseProject | PendingSwitch::Quit => (0
+                    ..self.tabs.len())
+                    .filter(|index| self.tabs[*index].dirty())
+                    .collect(),
             };
             for index in targets {
                 if !self.tabs.get(index).is_some_and(|doc| doc.dirty()) {
@@ -8622,9 +8620,10 @@ impl Studio {
 
     /// Recovery directory for the open project.
     pub fn recovery_dir(&self) -> Option<PathBuf> {
-        self.project
-            .as_ref()
-            .map(|project| self.recovery_root.join(crate::recovery::project_key(project)))
+        self.project.as_ref().map(|project| {
+            self.recovery_root
+                .join(crate::recovery::project_key(project))
+        })
     }
 
     /// Snapshot every dirty buffer so a crash loses at most the last edits.
@@ -8903,8 +8902,10 @@ impl Studio {
     /// `gradleflags::rerun_args` owns the rerun policy for any task, not only
     /// assemble. Offline stays out because the runner adds it once.
     pub fn rebuild_args(&self, task: &str) -> Vec<String> {
-        let mut args =
-            crate::gradleflags::rerun_args(std::slice::from_ref(&task.to_string()), self.gradle_offline);
+        let mut args = crate::gradleflags::rerun_args(
+            std::slice::from_ref(&task.to_string()),
+            self.gradle_offline,
+        );
         args.retain(|arg| arg != task && arg != "--offline");
         args
     }
@@ -9144,9 +9145,9 @@ impl Studio {
                                     "sys.boot_completed",
                                 ]);
                                 crate::processext::hide_window(&mut command);
-                                let output = command.output().map_err(|error| {
-                                    format!("could not run adb: {error}")
-                                })?;
+                                let output = command
+                                    .output()
+                                    .map_err(|error| format!("could not run adb: {error}"))?;
                                 Ok(String::from_utf8_lossy(&output.stdout).to_string())
                             },
                         );
@@ -9651,10 +9652,6 @@ impl Studio {
         }
     }
 
-
-
-
-
     pub fn device_label(&self) -> String {
         self.selected_device
             .clone()
@@ -9782,7 +9779,6 @@ impl Studio {
             crate::devicespec::save(&spec, "device-spec.json")
         );
     }
-
 
     pub fn start_logcat_with(&mut self, adb: &Path) {
         if self.logcat.is_some() {
@@ -10133,7 +10129,6 @@ impl Studio {
             .collect()
     }
 
-
     pub fn close_find(&mut self) {
         self.find.open = false;
         self.find.focus = false;
@@ -10250,14 +10245,10 @@ impl Studio {
                     }
                 } else {
                     let length = self.find.query.chars().count();
-                    crate::wholewords::find_all(
-                        &old,
-                        &self.find.query,
-                        self.find.case_sensitive,
-                    )
-                    .into_iter()
-                    .map(|start| (start, start + length))
-                    .collect()
+                    crate::wholewords::find_all(&old, &self.find.query, self.find.case_sensitive)
+                        .into_iter()
+                        .map(|start| (start, start + length))
+                        .collect()
                 };
                 if hits.is_empty() {
                     return 0;
@@ -10441,9 +10432,15 @@ impl Studio {
         let on_match = matches.contains(&caret);
         let chosen = if backwards {
             if on_match {
-                matches.iter().rposition(|m| *m < caret).unwrap_or(matches.len() - 1)
+                matches
+                    .iter()
+                    .rposition(|m| *m < caret)
+                    .unwrap_or(matches.len() - 1)
             } else {
-                matches.iter().rposition(|m| *m <= caret).unwrap_or(matches.len() - 1)
+                matches
+                    .iter()
+                    .rposition(|m| *m <= caret)
+                    .unwrap_or(matches.len() - 1)
             }
         } else if on_match {
             matches.iter().position(|m| *m > caret).unwrap_or(0)
@@ -10480,10 +10477,8 @@ impl Studio {
             return;
         };
         let relative = path.strip_prefix(&project).unwrap_or(path);
-        self.excluded_folders = crate::excludedfolder::exclude(
-            &self.excluded_folders,
-            &relative.display().to_string(),
-        );
+        self.excluded_folders =
+            crate::excludedfolder::exclude(&self.excluded_folders, &relative.display().to_string());
         if self.restore_session {
             remember_excluded_folders(&project, &self.excluded_folders);
         }
@@ -10503,9 +10498,6 @@ impl Studio {
             remember_excluded_folders(&project, &self.excluded_folders);
         }
     }
-
-
-
 
     /// Reload installed extensions from the workspace settings (RS-383).
     pub fn load_plugins(&mut self) {
@@ -10627,9 +10619,7 @@ impl Studio {
     }
 
     fn save_working_sets(&mut self) -> Result<(), String> {
-        self.working_sets
-            .save(&self.working_sets_dir)
-            .map(|_| ())
+        self.working_sets.save(&self.working_sets_dir).map(|_| ())
     }
 
     /// Whether `path` lives under a folder excluded from search.
@@ -10767,7 +10757,6 @@ impl Studio {
         Ok(())
     }
 
-
     /// Loaded state of `name`, if the index knows that module.
     pub fn module_loaded(&self, name: &str) -> Option<bool> {
         self.module_index
@@ -10777,25 +10766,9 @@ impl Studio {
             .map(|(_, loaded)| *loaded)
     }
 
-
-
     // --------------------------------------------------------- working sets
 
-
-
-
-
-
     // --------------------------------------------------------- working sets
-
-
-
-
-
-
-
-
-
 
     pub fn open_find_in_files(&mut self) {
         self.find_in_files.open = true;
@@ -10861,12 +10834,8 @@ impl Studio {
         self.find_in_files.searching = true;
         let (tx, rx) = channel();
         thread::spawn(move || {
-            let (files, truncated) = crate::findinfiles::search_project(
-                &root,
-                &buffers,
-                &search_text,
-                case_sensitive,
-            );
+            let (files, truncated) =
+                crate::findinfiles::search_project(&root, &buffers, &search_text, case_sensitive);
             let _ = tx.send(crate::findinfiles::SearchOutcome {
                 generation,
                 query,
@@ -10912,8 +10881,7 @@ impl Studio {
         let masks = crate::filemask::parse(&self.find_in_files.masks);
         let mut files = outcome.files;
         files.retain(|file| {
-            crate::filemask::accepts(&masks, &file.relative)
-                && !self.is_search_excluded(&file.path)
+            crate::filemask::accepts(&masks, &file.relative) && !self.is_search_excluded(&file.path)
         });
         self.find_in_files.results = files;
         self.find_in_files.truncated = outcome.truncated;
@@ -10967,7 +10935,9 @@ impl Studio {
                 let old = (path.clone(), before);
                 if self.history.last() != Some(&old) {
                     self.history.truncate(
-                        self.history_index.map(|i| i + 1).unwrap_or(self.history.len()),
+                        self.history_index
+                            .map(|i| i + 1)
+                            .unwrap_or(self.history.len()),
                     );
                     self.history.push(old);
                 }
@@ -11254,12 +11224,7 @@ impl Studio {
                 index
                     .query("")
                     .into_iter()
-                    .map(|entry| {
-                        (
-                            entry.name.clone(),
-                            format!("{}:{}", entry.path, entry.line),
-                        )
-                    })
+                    .map(|entry| (entry.name.clone(), format!("{}:{}", entry.path, entry.line)))
                     .collect()
             })
             .unwrap_or_default()
@@ -11408,7 +11373,6 @@ impl Studio {
         }))
     }
 
-
     /// Identifier under, or immediately before, a char offset.
     fn word_at_offset(text: &str, offset: usize) -> Option<String> {
         let chars: Vec<char> = text.chars().collect();
@@ -11523,7 +11487,9 @@ impl Studio {
         }
         match sites.len() {
             0 => {
-                self.banner = Some(Banner::Error(format!("No implementations of {word} found.")));
+                self.banner = Some(Banner::Error(format!(
+                    "No implementations of {word} found."
+                )));
             }
             1 => {
                 let site = sites.remove(0);
@@ -11668,7 +11634,6 @@ impl Studio {
         crate::supernav::offered(&self.supernav_sites)
     }
 
-
     /// Quick Definition (Ctrl+Shift+I): show the declaration of the symbol at
     /// the caret in a popup without leaving the call site.
     pub fn quick_definition_at_caret(&mut self) {
@@ -11688,8 +11653,9 @@ impl Studio {
                 self.definition_preview_open = true;
             }
             None => {
-                self.banner =
-                    Some(Banner::Info("No declaration found for the symbol at the caret.".into()));
+                self.banner = Some(Banner::Info(
+                    "No declaration found for the symbol at the caret.".into(),
+                ));
             }
         }
     }
@@ -11761,12 +11727,8 @@ impl Studio {
             )));
             return;
         };
-        let mut preview = crate::signaturechange::preview_calls_safe(
-            &borrowed,
-            &method,
-            &declaration.2,
-            &change,
-        );
+        let mut preview =
+            crate::signaturechange::preview_calls_safe(&borrowed, &method, &declaration.2, &change);
         let skipped =
             crate::signaturechange::skipped_with_reasons(&borrowed, &method, &declaration.2);
         for site in &skipped {
@@ -12496,8 +12458,7 @@ impl Studio {
         let origin = doc.path.display().to_string();
         let text = doc.text.clone();
         let caret = doc.caret;
-        let symbol = Self::word_at_offset(&text, caret)
-            .or_else(|| enclosing_type_at(&text, caret));
+        let symbol = Self::word_at_offset(&text, caret).or_else(|| enclosing_type_at(&text, caret));
         let Some(symbol) = symbol else {
             self.banner = Some(Banner::Error("No symbol at caret.".to_string()));
             return;
@@ -12528,7 +12489,11 @@ impl Studio {
 
     /// Jump to one probable test file.
     pub fn open_impact_test(&mut self, index: usize) {
-        let Some(path) = self.impact.as_ref().and_then(|impact| impact.tests.get(index)) else {
+        let Some(path) = self
+            .impact
+            .as_ref()
+            .and_then(|impact| impact.tests.get(index))
+        else {
             return;
         };
         let path = PathBuf::from(path);
@@ -12563,8 +12528,7 @@ impl Studio {
 
     /// Open Generate Overrides (Ctrl+O) for the class at the caret.
     pub fn open_generate_overrides(&mut self) {
-        let Some((type_name, class_text, declarations, files)) =
-            self.member_generation_context()
+        let Some((type_name, class_text, declarations, files)) = self.member_generation_context()
         else {
             self.banner = Some(Banner::Error("No enclosing class at caret.".to_string()));
             return;
@@ -12645,8 +12609,7 @@ impl Studio {
     /// arguments and compiler-checked before being offered. Problems are
     /// reported in the banner and the dialog stays closed.
     pub fn open_implement_members(&mut self) {
-        let Some((type_name, class_text, declarations, files)) =
-            self.member_generation_context()
+        let Some((type_name, class_text, declarations, files)) = self.member_generation_context()
         else {
             self.banner = Some(Banner::Error("No enclosing class at caret.".to_string()));
             return;
@@ -12689,7 +12652,9 @@ impl Studio {
             return;
         }
         if members.is_empty() {
-            self.banner = Some(Banner::Info("No abstract members to implement.".to_string()));
+            self.banner = Some(Banner::Info(
+                "No abstract members to implement.".to_string(),
+            ));
             return;
         }
         self.implement_members_selected = vec![true; members.len()];
@@ -12705,8 +12670,7 @@ impl Studio {
     /// its root-first path, self time and direct children with durations.
     /// Empty when the name is absent or the trace has no samples.
     pub fn flame_drilldown(&self, folded: &str, name: &str) -> Vec<String> {
-        let frames =
-            crate::flamechart::from_samples(&crate::flamechart::parse_folded(folded));
+        let frames = crate::flamechart::from_samples(&crate::flamechart::parse_folded(folded));
         let Some(index) = crate::flamechart::position(&frames, name) else {
             return Vec::new();
         };
@@ -13008,7 +12972,10 @@ impl Studio {
             Some((found, line)) => {
                 format!("{}.{} -> {found} at line {line}", decl.class, decl.method)
             }
-            None => format!("{}.{} has no native implementation", decl.class, decl.method),
+            None => format!(
+                "{}.{} has no native implementation",
+                decl.class, decl.method
+            ),
         }
     }
 
@@ -13027,8 +12994,7 @@ impl Studio {
                 .join("gradle-wrapper.properties"),
         )
         .unwrap_or_default();
-        let choice =
-            crate::gradlejdk::resolve(&gradle_properties, java_home, &wrapper);
+        let choice = crate::gradlejdk::resolve(&gradle_properties, java_home, &wrapper);
         self.gradle_jdk_options = choice
             .as_ref()
             .map(|choice| crate::gradlejdk::options(choice, java_home, &[]))
@@ -13134,12 +13100,7 @@ impl Studio {
             .filter(|node| node.is_dir)
             .map(|node| node.path.display().to_string())
             .collect();
-        crate::sourceroots::project_roots(
-            &tree_dirs,
-            &self.source_root_module_dir(),
-            variant,
-            &[],
-        )
+        crate::sourceroots::project_roots(&tree_dirs, &self.source_root_module_dir(), variant, &[])
     }
 
     /// Statements for one atomic batch of approved database cell edits.
@@ -13230,7 +13191,11 @@ impl Studio {
             .unwrap_or_default();
         let mut lines: Vec<String> = Vec::new();
         for resource in candidates {
-            let mark = if Some(&resource.path) == winner_path.as_ref() { "*" } else { " " };
+            let mark = if Some(&resource.path) == winner_path.as_ref() {
+                "*"
+            } else {
+                " "
+            };
             // The dialog lists project-relative paths; the workflow files
             // carry absolute ones.
             let shown = resource
@@ -13243,11 +13208,12 @@ impl Studio {
         }
         lines.push(format!(
             "winner for {flavor}/{build_type}: {}",
-            winner.map(|resource| resource.source_set.as_str()).unwrap_or("none")
+            winner
+                .map(|resource| resource.source_set.as_str())
+                .unwrap_or("none")
         ));
         lines
     }
-
 
     pub fn active_source_roots(&self, variant: &str) -> Vec<crate::sourceroots::SourceRoot> {
         let roots = self.project_source_roots(variant);
@@ -13308,10 +13274,7 @@ impl Studio {
     }
 
     /// Source and class files under `roots`, plus files already in the tree.
-    fn source_files_under(
-        &self,
-        roots: &[crate::sourceroots::SourceRoot],
-    ) -> Vec<String> {
+    fn source_files_under(&self, roots: &[crate::sourceroots::SourceRoot]) -> Vec<String> {
         let mut files: Vec<String> = self
             .tree
             .iter()
@@ -13378,9 +13341,7 @@ impl Studio {
         self.agp_plan = crate::agpupgrade::upgrade_plan(&borrowed, &latest);
         self.agp_upgrade_selected = vec![true; self.agp_plan.len()];
         self.agp_note = match &self.agp_current {
-            Some((_, _, version)) => {
-                crate::agpupgrade::compatibility_note(version, &latest)
-            }
+            Some((_, _, version)) => crate::agpupgrade::compatibility_note(version, &latest),
             None => "No Android Gradle Plugin version found in this project.".to_string(),
         };
         self.agp_upgrade_open = true;
@@ -13504,8 +13465,7 @@ impl Studio {
         let Some((_, original)) = files.iter().find(|(path, _)| path == &edit.path) else {
             return Err(format!("No text for {}.", edit.path));
         };
-        let Some(inserted) =
-            crate::adddependency::insert(original, &dependency, &configuration)
+        let Some(inserted) = crate::adddependency::insert(original, &dependency, &configuration)
         else {
             return Err(format!(
                 "{} is already a dependency of {module}.",
@@ -13544,9 +13504,7 @@ impl Studio {
             }
             Err(error) => {
                 let message = match &error {
-                    crate::adddependency::AddDependencyError::Rejected(message) => {
-                        message.clone()
-                    }
+                    crate::adddependency::AddDependencyError::Rejected(message) => message.clone(),
                     crate::adddependency::AddDependencyError::SyncFailed { message, .. } => {
                         message.clone()
                     }
@@ -13600,8 +13558,7 @@ impl Studio {
             &self.lockfile_version,
         ) {
             Ok(plan) => {
-                let message =
-                    format!("Locked {} to {} ({}).", plan.module, plan.to, plan.summary);
+                let message = format!("Locked {} to {} ({}).", plan.module, plan.to, plan.summary);
                 self.lockfile_text = plan.text;
                 self.lockfile_plan = None;
                 self.lockfile_error = None;
@@ -13716,13 +13673,6 @@ impl Studio {
         self.verify_message = crate::verifymeta::failures_summary(&self.verify_failures);
     }
 
-
-
-
-
-
-
-
     /// Path of the wrapper properties file of the open project.
     fn wrapper_properties_path(&self) -> Option<PathBuf> {
         self.project.as_ref().map(|root| {
@@ -13826,10 +13776,8 @@ impl Studio {
     /// Preview the extraction without writing anything.
     pub fn preview_extract_catalog(&mut self) {
         self.extract_catalog_error = None;
-        match crate::catalogextract::extract(
-            &self.extract_catalog_line,
-            &self.extract_catalog_text,
-        ) {
+        match crate::catalogextract::extract(&self.extract_catalog_line, &self.extract_catalog_text)
+        {
             Ok(result) => self.extract_catalog_result = Some(result),
             Err(message) => {
                 self.extract_catalog_result = None;
@@ -13893,7 +13841,6 @@ impl Studio {
         }
     }
 
-
     /// User template declarations, parsed from the editable text.
     pub fn user_templates(&self) -> Vec<crate::templatecontext::Template> {
         crate::templatecontext::parse(&self.template_contexts)
@@ -13914,7 +13861,6 @@ impl Studio {
             .collect()
     }
 
-
     /// Replace the careted line with the catalog accessor and declare it.
     ///
     /// The catalog is updated before the build line so a failed catalog write
@@ -13927,7 +13873,11 @@ impl Studio {
             };
             (doc.text.clone(), doc.path.clone(), doc.caret)
         };
-        let line_index = old_text.chars().take(caret).filter(|ch| *ch == '\n').count();
+        let line_index = old_text
+            .chars()
+            .take(caret)
+            .filter(|ch| *ch == '\n')
+            .count();
         let line = old_text
             .lines()
             .nth(line_index)
@@ -14234,7 +14184,6 @@ impl Studio {
         }
     }
 
-
     /// Open the outgoing-artifacts dialog for the active module/variant.
     pub fn open_artifacts_dialog(&mut self) {
         self.artifacts_open = true;
@@ -14264,7 +14213,8 @@ impl Studio {
         let artifacts = crate::outgoing::parse(&self.artifacts_listing);
         if artifacts.is_empty() {
             self.artifacts_report = None;
-            self.artifacts_error = Some("Paste a module variant file kind listing first.".to_string());
+            self.artifacts_error =
+                Some("Paste a module variant file kind listing first.".to_string());
             return;
         }
         match crate::outgoing::report(
@@ -14362,18 +14312,17 @@ impl Studio {
     pub fn verify_gradle_home(&mut self) {
         self.gradle_home_error = None;
         match crate::gradlehome::reported_home(&self.gradle_home_output) {
-            Some(reported) => match crate::gradlehome::verify(
-                &self.gradle_home_effective,
-                &reported,
-            ) {
-                Ok(()) => {
-                    self.gradle_home_message = format!(
-                        "Verified: Gradle used {}.",
-                        crate::gradlehome::normalize(&reported)
-                    );
+            Some(reported) => {
+                match crate::gradlehome::verify(&self.gradle_home_effective, &reported) {
+                    Ok(()) => {
+                        self.gradle_home_message = format!(
+                            "Verified: Gradle used {}.",
+                            crate::gradlehome::normalize(&reported)
+                        );
+                    }
+                    Err(message) => self.gradle_home_error = Some(message),
                 }
-                Err(message) => self.gradle_home_error = Some(message),
-            },
+            }
             None => {
                 self.gradle_home_error =
                     Some("No 'Gradle user home:' line in the captured output.".to_string());
@@ -14417,8 +14366,7 @@ impl Studio {
         if entries.is_empty() {
             self.restable_variants.clear();
             self.restable_message.clear();
-            self.restable_error =
-                Some("Paste `aapt2 dump resources` output first.".to_string());
+            self.restable_error = Some("Paste `aapt2 dump resources` output first.".to_string());
             return;
         }
         self.restable_message = crate::restable::value_summary(&entries);
@@ -14457,8 +14405,7 @@ impl Studio {
                 Ok(days) => days,
                 Err(_) => {
                     self.keystore_plan = None;
-                    self.keystore_error =
-                        Some("Validity must be a number of days.".to_string());
+                    self.keystore_error = Some("Validity must be a number of days.".to_string());
                     return;
                 }
             },
@@ -14528,8 +14475,7 @@ impl Studio {
     pub fn parse_bundle_validation(&mut self) {
         if self.bundle_validate_text.trim().is_empty() {
             self.bundle_validate_report.clear();
-            self.bundle_validate_message =
-                "Paste bundletool validate output first.".to_string();
+            self.bundle_validate_message = "Paste bundletool validate output first.".to_string();
             return;
         }
         let errors = crate::bundlevalidate::parse_bundletool(&self.bundle_validate_text);
@@ -14578,7 +14524,6 @@ impl Studio {
         self.review_note = None;
         self.review_open = true;
     }
-
 
     /// Apply a duration to a MotionScene and report the persisted value.
     ///
@@ -14639,12 +14584,10 @@ impl Studio {
         let classes = crate::dexfilter::parse(&self.dex_filter_text);
         if classes.is_empty() {
             self.dex_filter_view = None;
-            self.dex_filter_error =
-                Some("Paste a class listing (class method-count).".to_string());
+            self.dex_filter_error = Some("Paste a class listing (class method-count).".to_string());
             return;
         }
-        self.dex_filter_view =
-            Some(crate::dexfilter::view(&classes, &self.dex_filter_namespace));
+        self.dex_filter_view = Some(crate::dexfilter::view(&classes, &self.dex_filter_namespace));
     }
 
     /// Open the final SDK declarations dialog with the app manifest.
@@ -14723,8 +14666,7 @@ impl Studio {
         let info = crate::sdkdecls::parse_xml(&self.sdkdecls_text);
         if info == crate::sdkdecls::SdkInfo::default() {
             self.sdkdecls_report = None;
-            self.sdkdecls_error =
-                Some("No numeric uses-sdk declarations found.".to_string());
+            self.sdkdecls_error = Some("No numeric uses-sdk declarations found.".to_string());
             return;
         }
         self.sdkdecls_report = Some(crate::sdkdecls::report(&info));
@@ -14764,8 +14706,7 @@ impl Studio {
             .collect();
         if entries.is_empty() {
             self.size_report = None;
-            self.size_error =
-                Some("Paste entries as `path size [compressed]`.".to_string());
+            self.size_error = Some("Paste entries as `path size [compressed]`.".to_string());
             return;
         }
         self.size_report = Some(crate::downloadsize::from_entries(&entries));
@@ -14844,7 +14785,8 @@ impl Studio {
             return;
         }
         let mappings = crate::reversemap::parse(&self.reverse_listing);
-        if let Some(existing) = crate::reversemap::find(&mappings, self.reverse_serial.trim(), remote)
+        if let Some(existing) =
+            crate::reversemap::find(&mappings, self.reverse_serial.trim(), remote)
         {
             self.reverse_error = Some(format!(
                 "Remote port {remote} is already mapped to {}.",
@@ -14965,9 +14907,8 @@ impl Studio {
         if permissions.is_empty() {
             self.perms_commands.clear();
             self.perms_blocked.clear();
-            self.perms_error = Some(
-                "Paste the fixture dump (permission granted=true policy=false).".to_string(),
-            );
+            self.perms_error =
+                Some("Paste the fixture dump (permission granted=true policy=false).".to_string());
             return;
         }
         if self.perms_package.trim().is_empty() {
@@ -15109,7 +15050,6 @@ impl Studio {
         Ok(())
     }
 
-
     /// Insert or replace one quantity in the active values file's first
     /// `<plurals>` block (RS-535) as one undo step.
     ///
@@ -15179,8 +15119,7 @@ impl Studio {
         self.apkpaths_error = None;
         if self.apkpaths_output.trim().is_empty() {
             self.apkpaths_located = None;
-            self.apkpaths_error =
-                Some("Run Locate or paste `pm path` output first.".to_string());
+            self.apkpaths_error = Some("Run Locate or paste `pm path` output first.".to_string());
             return;
         }
         self.apkpaths_located = Some(crate::apkpaths::locate(
@@ -15221,8 +15160,7 @@ impl Studio {
         let Some(broadcast) = crate::testbroadcast::parse(&self.broadcast_intent_text) else {
             self.broadcast_command.clear();
             self.broadcast_problems.clear();
-            self.broadcast_error =
-                Some("Use action=<id> extra.<key>=<value>.".to_string());
+            self.broadcast_error = Some("Use action=<id> extra.<key>=<value>.".to_string());
             return;
         };
         self.broadcast_command =
@@ -15269,8 +15207,7 @@ impl Studio {
         self.storage_error = None;
         let Some(threshold) = crate::devicestorage::parse_size(&self.storage_threshold) else {
             self.storage_reading = None;
-            self.storage_error =
-                Some("Threshold must be a size such as 1G or 512M.".to_string());
+            self.storage_error = Some("Threshold must be a size such as 1G or 512M.".to_string());
             return;
         };
         let source = format!("adb -s {} shell df /data", self.storage_serial.trim());
@@ -15353,11 +15290,8 @@ impl Studio {
     fn refresh_sensor(&mut self) {
         let pose = self.sensor_pose();
         self.sensor_summary = pose.summary();
-        self.sensor_command = pose.command(
-            self.selected_device
-                .as_deref()
-                .unwrap_or("emulator-5554"),
-        );
+        self.sensor_command =
+            pose.command(self.selected_device.as_deref().unwrap_or("emulator-5554"));
     }
 
     /// Open the virtual sensor pose dialog at the flat pose.
@@ -15421,13 +15355,6 @@ impl Studio {
             report,
         ])
     }
-
-
-
-
-
-
-
 
     /// Open the fingerprint event simulation dialog.
     pub fn open_fingerprint_dialog(&mut self) {
@@ -15704,8 +15631,7 @@ impl Studio {
                 self.latency_check = Some(check);
             }
             _ => {
-                self.latency_message =
-                    "Baseline and measured must be numbers in ms.".to_string();
+                self.latency_message = "Baseline and measured must be numbers in ms.".to_string();
             }
         }
     }
@@ -15819,8 +15745,9 @@ impl Studio {
             Ok(value) => value,
             Err(_) => {
                 self.pressure_check = None;
-                self.banner =
-                    Some(Banner::Error("Pressure must be a number in hPa.".to_string()));
+                self.banner = Some(Banner::Error(
+                    "Pressure must be a number in hPa.".to_string(),
+                ));
                 return;
             }
         };
@@ -15900,8 +15827,9 @@ impl Studio {
             Ok(value) => value,
             Err(_) => {
                 self.temperature_check = None;
-                self.banner =
-                    Some(Banner::Error("Temperature must be a number in Celsius.".to_string()));
+                self.banner = Some(Banner::Error(
+                    "Temperature must be a number in Celsius.".to_string(),
+                ));
                 return;
             }
         };
@@ -15929,8 +15857,8 @@ impl Studio {
             return Err("Select a device first.".to_string());
         }
         if self.charger_before.trim().is_empty() {
-            self.charger_before = self
-                .run_adb_command(&format!("adb -s {serial} shell dumpsys battery"))?;
+            self.charger_before =
+                self.run_adb_command(&format!("adb -s {serial} shell dumpsys battery"))?;
         }
         let command = if ac {
             crate::charger::plug_command(&serial)
@@ -15938,10 +15866,13 @@ impl Studio {
             crate::charger::unplug_command(&serial)
         };
         self.run_adb_command(&command)?;
-        self.charger_after = self
-            .run_adb_command(&format!("adb -s {serial} shell dumpsys battery"))?;
-        self.charger_transition =
-            Some(crate::charger::transition(&self.charger_before, &self.charger_after, ac));
+        self.charger_after =
+            self.run_adb_command(&format!("adb -s {serial} shell dumpsys battery"))?;
+        self.charger_transition = Some(crate::charger::transition(
+            &self.charger_before,
+            &self.charger_after,
+            ac,
+        ));
         Ok(())
     }
     /// Open the media button dialog.
@@ -15993,8 +15924,16 @@ impl Studio {
             return None;
         }
         Some([
-            crate::pinch::TouchPoint { id: 0, x: x0, y: y0 },
-            crate::pinch::TouchPoint { id: 1, x: x1, y: y1 },
+            crate::pinch::TouchPoint {
+                id: 0,
+                x: x0,
+                y: y0,
+            },
+            crate::pinch::TouchPoint {
+                id: 1,
+                x: x1,
+                y: y1,
+            },
         ])
     }
 
@@ -16014,7 +15953,11 @@ impl Studio {
             "{} ({}, center {})",
             gesture.summary,
             gesture.direction,
-            if gesture.center_stable { "stable" } else { "drifts" }
+            if gesture.center_stable {
+                "stable"
+            } else {
+                "drifts"
+            }
         );
         self.pinch_gesture = Some(gesture);
     }
@@ -16152,8 +16095,7 @@ impl Studio {
                         .map(|parent| parent.display().to_string())
                         .unwrap_or_default();
                     for mut artifact in crate::builtartifact::parse_metadata(&text) {
-                        artifact.path =
-                            crate::builtartifact::resolve_path(&outputs_dir, &artifact);
+                        artifact.path = crate::builtartifact::resolve_path(&outputs_dir, &artifact);
                         artifacts.push(artifact);
                     }
                 });
@@ -16167,7 +16109,10 @@ impl Studio {
             .unwrap_or_default();
         artifacts.sort_by(|a, b| {
             let key = |artifact: &crate::builtartifact::Artifact| {
-                (!artifact.variant.to_lowercase().contains(&active), artifact.path.clone())
+                (
+                    !artifact.variant.to_lowercase().contains(&active),
+                    artifact.path.clone(),
+                )
             };
             key(a).cmp(&key(b))
         });
@@ -16234,8 +16179,9 @@ impl Studio {
         if kind.is_empty() || old.is_empty() || new.is_empty() {
             self.res_rename_refs.clear();
             self.res_rename_plan.clear();
-            self.banner =
-                Some(Banner::Error("Kind, old and new names are required.".into()));
+            self.banner = Some(Banner::Error(
+                "Kind, old and new names are required.".into(),
+            ));
             return;
         }
         let files = self.project_source_files();
@@ -16295,7 +16241,9 @@ impl Studio {
             changed += 1;
         }
         self.res_rename_open = false;
-        self.banner = Some(Banner::Info(format!("Renamed resource in {changed} place(s).")));
+        self.banner = Some(Banner::Info(format!(
+            "Renamed resource in {changed} place(s)."
+        )));
         Ok(())
     }
 
@@ -16347,7 +16295,10 @@ impl Studio {
             .manifests
             .iter()
             .map(|path| path.display().to_string())
-            .find(|path| path.replace('\\', "/").ends_with("src/main/AndroidManifest.xml"))
+            .find(|path| {
+                path.replace('\\', "/")
+                    .ends_with("src/main/AndroidManifest.xml")
+            })
             .or_else(|| {
                 variant
                     .manifests
@@ -16430,8 +16381,7 @@ impl Studio {
             let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
             let index = line.saturating_sub(1);
             if let Some(current) = lines.get(index) {
-                if let (Some(open), Some(close)) = (current.find('>'), current.rfind("</string>"))
-                {
+                if let (Some(open), Some(close)) = (current.find('>'), current.rfind("</string>")) {
                     if open < close {
                         let mut new_line = String::new();
                         new_line.push_str(&current[..=open]);
@@ -16471,7 +16421,11 @@ impl Studio {
         variant
             .resource_dirs
             .iter()
-            .find(|dir| dir.to_string_lossy().replace('\\', "/").contains("src/main"))
+            .find(|dir| {
+                dir.to_string_lossy()
+                    .replace('\\', "/")
+                    .contains("src/main")
+            })
             .cloned()
             .or_else(|| variant.resource_dirs.first().cloned())
     }
@@ -16505,8 +16459,7 @@ impl Studio {
                 let relative = path.trim_start_matches("res/");
                 let target = res_root.join(relative);
                 if let Some(parent) = target.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                    fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
                 fs::write(&target, content).map_err(|e| format!("{}: {e}", target.display()))?;
                 self.request_file(&target);
@@ -16573,8 +16526,7 @@ impl Studio {
                 let content = crate::resqualifier::initial_content(&dir);
                 let target = res_root.join(&file);
                 if let Some(parent) = target.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                    fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
                 fs::write(&target, content).map_err(|e| format!("{}: {e}", target.display()))?;
                 self.request_file(&target);
@@ -16619,7 +16571,6 @@ impl Studio {
         self.replace_active_text(&path, &old, &updated);
         Ok(missing)
     }
-
 
     /// Replace the selection with a resource reference and declare it.
     pub fn apply_extract_string(&mut self) -> Result<(), String> {
@@ -16672,8 +16623,7 @@ impl Studio {
             doc.record_command(&before_text, before, after);
         } else {
             if let Some(parent) = strings_path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+                fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
             }
             fs::write(&strings_path, declared)
                 .map_err(|e| format!("{}: {e}", strings_path.display()))?;
@@ -16693,8 +16643,8 @@ impl Studio {
     }
     /// Load an animated vector into the timeline preview (RS-530).
     pub fn load_anim_vector(&mut self, path: &Path) -> Result<(), String> {
-        let text = fs::read_to_string(path)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let text =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
         let keyframes = crate::animvector::parse(&text);
         if keyframes.is_empty() {
             return Err("No pathData animators in that file.".to_string());
@@ -16728,7 +16678,6 @@ impl Studio {
         (path, label)
     }
 
-
     /// Write the adaptive icon files into the main resource directory.
     pub fn generate_launcher_icon(&mut self) -> Result<(), String> {
         let Some(variant) = self.active_variant().cloned() else {
@@ -16739,7 +16688,11 @@ impl Studio {
         let res_dir = variant
             .resource_dirs
             .iter()
-            .find(|dir| dir.to_string_lossy().replace('\\', "/").contains("src/main"))
+            .find(|dir| {
+                dir.to_string_lossy()
+                    .replace('\\', "/")
+                    .contains("src/main")
+            })
             .cloned()
             .or_else(|| variant.resource_dirs.first().cloned())
             .ok_or_else(|| "No resource directory for this variant.".to_string())?;
@@ -16798,7 +16751,6 @@ impl Studio {
         self.replace_active_text(&path, &old, &updated);
         Ok(crate::themedicon::summary(&updated))
     }
-
 
     /// Manifest component jump: `android:name=".MainActivity"` opens the class
     /// named in the manifest. Returns true when it jumped.
@@ -16957,17 +16909,22 @@ impl Studio {
             out.push_str("\n  (not declared in this project)");
         }
         let attribute = self.theme_explorer_attr.trim();
-        let attribute = if attribute.is_empty() { "background" } else { attribute };
+        let attribute = if attribute.is_empty() {
+            "background"
+        } else {
+            attribute
+        };
         let widget = self.theme_explorer_widget.trim();
-        let widget = if widget.is_empty() { "TextView" } else { widget };
+        let widget = if widget.is_empty() {
+            "TextView"
+        } else {
+            widget
+        };
         let (value, origin) =
             crate::previewtheme::resolve_full(&themes, &name, widget, attribute, &colors);
-        out.push_str(&format!(
-            "\n{widget}.{attribute} = {value} (from {origin})"
-        ));
+        out.push_str(&format!("\n{widget}.{attribute} = {value} (from {origin})"));
         out
     }
-
 
     /// Colour table for preview backgrounds: open buffers win over disk.
     fn preview_color_table(&self) -> Vec<(String, String)> {
@@ -17039,17 +16996,13 @@ impl Studio {
         lines
     }
 
-
     /// Background actually painted for `params`, or `None` when hidden.
     ///
     /// Honours `showBackground`, resolves `@color/...` against the project's
     /// colour table (open buffers win) and falls back to the selected theme's
     /// background. This is the parameter-aware companion of
     /// [`Self::preview_background`], whose theme-only API stays unchanged.
-    pub fn preview_painted_background(
-        &self,
-        params: &[(String, String)],
-    ) -> Option<(u8, u8, u8)> {
+    pub fn preview_painted_background(&self, params: &[(String, String)]) -> Option<(u8, u8, u8)> {
         let theme_background = self
             .compose_theme_background
             .clone()
@@ -17211,7 +17164,6 @@ impl Studio {
         Ok(())
     }
 
-
     /// Open the ConstraintLayout anchor editor (RS-123).
     pub fn open_constraint_editor(&mut self) {
         self.constraints_open = true;
@@ -17285,12 +17237,10 @@ impl Studio {
             return;
         }
         if !crate::useruninstall::installed_for(&entries, package, user) {
-            self.useruninstall_message =
-                format!("{package} is not installed for user {user}.");
+            self.useruninstall_message = format!("{package} is not installed for user {user}.");
             return;
         }
-        self.useruninstall_message =
-            crate::useruninstall::uninstall_command(package, user);
+        self.useruninstall_message = crate::useruninstall::uninstall_command(package, user);
     }
 
     /// Check the pasted post-uninstall listing against the pre-uninstall one.
@@ -17309,7 +17259,8 @@ impl Studio {
                 } else {
                     "owner copy not present"
                 };
-                self.useruninstall_message = format!("Verified: {package} removed for user {user}, {owner}.");
+                self.useruninstall_message =
+                    format!("Verified: {package} removed for user {user}, {owner}.");
             }
             Err(error) => self.useruninstall_message = error,
         }
@@ -17330,7 +17281,10 @@ impl Studio {
             .iter()
             .filter_map(|node| {
                 let (_, id) = node.label.split_once('#')?;
-                Some((id.to_string(), (node.rect.width as f32, node.rect.height as f32)))
+                Some((
+                    id.to_string(),
+                    (node.rect.width as f32, node.rect.height as f32),
+                ))
             })
             .collect();
         crate::constraintedit::resolve(&anchors, &sizes, 360.0, 800.0)
@@ -17407,7 +17361,6 @@ impl Studio {
         known
     }
 
-
     /// Jump to the class or resource of one failure.
     pub fn open_render_failure(&mut self, index: usize) -> Result<(), String> {
         let Some(failure) = self.render_failures.get(index).cloned() else {
@@ -17421,7 +17374,10 @@ impl Studio {
                 .map(|(path, text)| (path.clone(), text.as_str()))
                 .collect();
             let index = crate::project_index::ProjectIndex::build(&borrowed);
-            if let Some(entry) = index.query(&short).into_iter().find(|entry| entry.name == short)
+            if let Some(entry) = index
+                .query(&short)
+                .into_iter()
+                .find(|entry| entry.name == short)
             {
                 let path = PathBuf::from(&entry.path);
                 let line = entry.line;
@@ -17575,8 +17531,7 @@ impl Studio {
             else {
                 continue;
             };
-            for config in
-                crate::multipreview::expand(&custom, &target.annotation.params, variants)
+            for config in crate::multipreview::expand(&custom, &target.annotation.params, variants)
             {
                 targets.push(crate::composepreview::PreviewTarget {
                     function: target.function.clone(),
@@ -17604,10 +17559,7 @@ impl Studio {
                 continue;
             }
             for provider in crate::previewparams::parse(&text) {
-                if !providers
-                    .iter()
-                    .any(|known| known.name == provider.name)
-                {
+                if !providers.iter().any(|known| known.name == provider.name) {
                     providers.push(provider);
                 }
             }
@@ -17788,13 +17740,8 @@ impl Studio {
                 // the preview width in px, the preview font size, and the
                 // target's own parameters.
 
-                let block = crate::fontscale::preview_block(
-                    &sample,
-                    content.0 as f32,
-                    14.0,
-                    &params,
-                    1.2,
-                );
+                let block =
+                    crate::fontscale::preview_block(&sample, content.0 as f32, 14.0, &params, 1.2);
                 format!(
                     "\"{sample}\": {} line(s), {:.0}px at {:.1}x",
                     block.lines.len(),
@@ -17818,7 +17765,6 @@ impl Studio {
         self.bundle_target_report =
             crate::bundletargeting::explain_devices(&splits, &[first, second]);
     }
-
 
     /// Open the commit review for the current changed files (RS-301).
     ///
@@ -17858,8 +17804,7 @@ impl Studio {
         crate::processext::hide_window(&mut command);
         match command.current_dir(&project).output() {
             Ok(output) if output.status.success() => {
-                let commits =
-                    crate::commitparents::parse(&String::from_utf8_lossy(&output.stdout));
+                let commits = crate::commitparents::parse(&String::from_utf8_lossy(&output.stdout));
                 self.commit_parents = crate::commitparents::parents(&commits, hash);
                 self.commit_parents_hash = hash.to_string();
             }
@@ -17869,12 +17814,9 @@ impl Studio {
                     String::from_utf8_lossy(&output.stderr).trim()
                 )));
             }
-            Err(e) => {
-                self.banner = Some(Banner::Error(format!("could not run git: {e}")))
-            }
+            Err(e) => self.banner = Some(Banner::Error(format!("could not run git: {e}"))),
         }
     }
-
 
     /// Toggle one path in the commit review list.
     pub fn commit_toggle(&mut self, path: &str) {
@@ -18003,7 +17945,6 @@ impl Studio {
         }
     }
 
-
     /// Project `values*` resource files as `(folder, text)` pairs.
     ///
     /// Buffers win over disk, and the folder name keeps its locale qualifier
@@ -18087,10 +18028,8 @@ impl Studio {
     /// Reset every state to its pristine baseline as one recomposition.
     pub fn reset_compose_states(&mut self) {
         let composition = self.compose_composition();
-        let next = crate::composeinteract::reset_composition(
-            &composition,
-            &self.compose_states_initial,
-        );
+        let next =
+            crate::composeinteract::reset_composition(&composition, &self.compose_states_initial);
         self.store_compose_composition(next);
     }
 
@@ -18304,7 +18243,10 @@ impl Studio {
         let track = tracks.iter().find(|track| track.name == name)?;
         let mut lines = vec![crate::threadtrack::summary(track)];
         for slice in crate::threadtrack::in_range(track, start, end) {
-            lines.push(format!("{}-{} {}", slice.start_us, slice.end_us, slice.label));
+            lines.push(format!(
+                "{}-{} {}",
+                slice.start_us, slice.end_us, slice.label
+            ));
         }
         for (label, busy) in crate::threadtrack::by_label(track) {
             lines.push(format!("{label}: {busy} us"));
@@ -18347,7 +18289,6 @@ impl Studio {
         )
     }
 
-
     /// Parse an ART method trace and fill the capture details (RS-243).
     ///
     /// The file is binary after its text header, so it is read as bytes. A
@@ -18357,8 +18298,9 @@ impl Studio {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.banner =
-                    Some(Banner::Error(format!("Could not read method trace: {error}")));
+                self.banner = Some(Banner::Error(format!(
+                    "Could not read method trace: {error}"
+                )));
                 return;
             }
         };
@@ -18379,8 +18321,9 @@ impl Studio {
                     .unwrap_or_default();
             }
             Err(reason) => {
-                self.banner =
-                    Some(Banner::Error(format!("Could not parse method trace: {reason}")));
+                self.banner = Some(Banner::Error(format!(
+                    "Could not parse method trace: {reason}"
+                )));
             }
         }
     }
@@ -18442,7 +18385,9 @@ impl Studio {
                     .unwrap_or_default();
             }
             Err(reason) => {
-                self.banner = Some(Banner::Error(format!("Could not parse heap dump: {reason}")));
+                self.banner = Some(Banner::Error(format!(
+                    "Could not parse heap dump: {reason}"
+                )));
             }
         }
     }
@@ -18481,24 +18426,6 @@ impl Studio {
         )
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     /// Check the active document for accessibility and layout issues.
     ///
     /// Layout XML goes through the element rules; Kotlin source is parsed into
@@ -18506,7 +18433,10 @@ impl Studio {
     /// be, which is the closest the static checker gets without a renderer.
     pub fn run_ui_check(&mut self) {
         let text = self.doc().map(|doc| doc.text.clone()).unwrap_or_default();
-        let kotlin = self.doc().map(|doc| doc.extension() == "kt").unwrap_or(false);
+        let kotlin = self
+            .doc()
+            .map(|doc| doc.extension() == "kt")
+            .unwrap_or(false);
         let issues = if kotlin {
             // Check the selected target the way the preview would render it:
             // its surface, its font scale and the resources it resolved. A
@@ -18613,7 +18543,11 @@ impl Studio {
         let params = &target.annotation.params;
         let source = self.compose_target_text(&target.path);
         let (width, height) = crate::previewdims::of(params, (360, 640));
-        let orientation = if width > height { "landscape" } else { "portrait" };
+        let orientation = if width > height {
+            "landscape"
+        } else {
+            "portrait"
+        };
         let insets = crate::previewsystemui::insets(params, orientation);
         let locale = crate::previewlocale::locale_of(params);
         let content = crate::previewsystemui::content_bounds((width, height), &insets);
@@ -18786,9 +18720,7 @@ impl Studio {
                             .iter()
                             .find(|(candidate, _)| candidate == name)
                             .map(|(_, old)| old.clone())?;
-                        (old.as_str() != text.as_str()).then(|| {
-                            (name.clone(), old, text.clone())
-                        })
+                        (old.as_str() != text.as_str()).then(|| (name.clone(), old, text.clone()))
                     })
                     .collect();
                 let Some(project) = self.project.clone() else {
@@ -18834,7 +18766,6 @@ impl Studio {
             }
         }
     }
-
 
     /// Release one reserved remote device, returning its release command.
     ///
@@ -18886,9 +18817,10 @@ impl Studio {
             .selected_device
             .clone()
             .ok_or_else(|| "Select an emulator first.".to_string())?;
-        let is_emulator = self.device_infos.iter().any(|info| {
-            info.serial == serial && info.kind == crate::devices::DeviceKind::Emulator
-        }) || serial.starts_with("emulator-");
+        let is_emulator =
+            self.device_infos.iter().any(|info| {
+                info.serial == serial && info.kind == crate::devices::DeviceKind::Emulator
+            }) || serial.starts_with("emulator-");
         if !is_emulator {
             return Err(format!("{serial} is not an emulator."));
         }
@@ -18925,7 +18857,6 @@ impl Studio {
         self.location_replay = None;
     }
 
-
     /// Advance the route replay one frame: send a due fix or check the pending
     /// one against the emulator's location.
     ///
@@ -18947,8 +18878,6 @@ impl Studio {
         self.location_replay = Some(replay);
         step
     }
-
-
 
     /// Start pacing the loaded route on the selected emulator.
     ///
@@ -18972,7 +18901,6 @@ impl Studio {
         ));
         Ok(())
     }
-
 
     /// Start replaying the parsed route on the selected emulator.
     ///
@@ -19046,18 +18974,6 @@ impl Studio {
         }
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
     /// Cycle the selected foldable posture, keeping it only if the guest agrees.
     ///
     /// Sends the hinge command, then reads `adb shell wm size` and compares it
@@ -19065,8 +18981,7 @@ impl Studio {
     /// non-hinged profile is refused before any command runs.
     pub fn next_posture(&mut self) {
         let profile = self.posture_profile();
-        let Some(name) = crate::foldableposture::next_posture(&profile, &self.posture_name)
-        else {
+        let Some(name) = crate::foldableposture::next_posture(&profile, &self.posture_name) else {
             self.banner = Some(Banner::Error(format!(
                 "{profile} has no hinge; fold postures need a foldable profile."
             )));
@@ -19120,11 +19035,7 @@ impl Studio {
     fn posture_profile(&self) -> String {
         self.selected_device
             .as_ref()
-            .and_then(|serial| {
-                self.device_infos
-                    .iter()
-                    .find(|info| &info.serial == serial)
-            })
+            .and_then(|serial| self.device_infos.iter().find(|info| &info.serial == serial))
             .and_then(|info| info.avd.clone())
             .filter(|avd| !avd.is_empty())
             .unwrap_or_else(|| self.snapshot_avd.clone())
@@ -19269,7 +19180,6 @@ impl Studio {
         }
     }
 
-
     /// Apply the plan: package and import edits, then move the declaring file
     /// on disk when it is not open in a buffer.
     ///
@@ -19293,8 +19203,7 @@ impl Studio {
             // without semantic resolution an open class must not be saved,
             // moved on disk and retargeted blindly.
             return Err(
-                "Move Class needs a language server for reliable symbol resolution."
-                    .to_string(),
+                "Move Class needs a language server for reliable symbol resolution.".to_string(),
             );
         }
         let target = plan.target.clone();
@@ -19318,13 +19227,14 @@ impl Studio {
         let mut prepared: Vec<Prepared> = Vec::new();
         for (path, edits) in groups {
             let path_buf = PathBuf::from(&path);
-            let (open, old_text): (bool, String) = match self.tabs.iter().find(|doc| doc.path == path_buf) {
-                Some(doc) => (true, doc.text.clone()),
-                None => (
-                    false,
-                    fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
-                ),
-            };
+            let (open, old_text): (bool, String) =
+                match self.tabs.iter().find(|doc| doc.path == path_buf) {
+                    Some(doc) => (true, doc.text.clone()),
+                    None => (
+                        false,
+                        fs::read_to_string(&path_buf).map_err(|e| format!("{path}: {e}"))?,
+                    ),
+                };
             let new_text = crate::moveclass::apply_edits(&old_text, &edits);
             if new_text == old_text {
                 continue;
@@ -19360,8 +19270,7 @@ impl Studio {
                     ));
                 }
                 if let Some(parent) = moved.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                    fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
                 declaring = Some((entry.path.clone(), moved));
             }
@@ -19373,7 +19282,10 @@ impl Studio {
         for entry in &prepared {
             if entry.open {
                 let Some(doc) = self.tabs.iter_mut().find(|doc| doc.path == entry.path) else {
-                    failure = Some(format!("{}: buffer closed during the move", entry.path.display()));
+                    failure = Some(format!(
+                        "{}: buffer closed during the move",
+                        entry.path.display()
+                    ));
                     break;
                 };
                 let old = doc.text.clone();
@@ -19381,7 +19293,11 @@ impl Studio {
                 doc.text = entry.new_text.clone();
                 let (caret, anchor) = (doc.caret, doc.anchor);
                 doc.set_caret(caret, anchor);
-                done.push((entry.path.clone(), Some((old, before)), entry.old_text.clone()));
+                done.push((
+                    entry.path.clone(),
+                    Some((old, before)),
+                    entry.old_text.clone(),
+                ));
             } else if let Err(error) = write_atomically(&entry.path, entry.new_text.as_bytes()) {
                 failure = Some(format!("{}: {error}", entry.path.display()));
                 break;
@@ -19748,7 +19664,6 @@ impl Studio {
         true
     }
 
-
     /// `Ctrl+Y`: remove the caret's whole line.
     pub fn delete_line(&mut self) {
         let (line, column) = self.cursor;
@@ -19814,7 +19729,7 @@ impl Studio {
         let Some(doc) = self.doc_mut() else {
             return;
         };
-        
+
         let new_cursor = if down {
             let Some((start, end, _)) = line_span(&doc.text, line) else {
                 return;
@@ -19920,11 +19835,6 @@ impl Studio {
         true
     }
 
-
-
-
-
-
     /// `Ctrl+/`: comment or uncomment the caret's line.
     /// Comment or uncomment every line of a multi-line selection as one undo
     /// step. Returns false for single-line selections so the caret-line path
@@ -20011,10 +19921,6 @@ impl Studio {
         true
     }
 
-
-
-
-
     /// Start or stop recording an editor macro (Alt+M); returns the new state.
     pub fn toggle_macro_recording(&mut self) -> bool {
         self.macro_legacy_recording = !self.macro_legacy_recording;
@@ -20042,8 +19948,9 @@ impl Studio {
         if new == old && new_caret == old_caret {
             return;
         }
-        self.macro_actions
-            .extend(crate::macrorecord::capture(&old, &new, old_caret, new_caret));
+        self.macro_actions.extend(crate::macrorecord::capture(
+            &old, &new, old_caret, new_caret,
+        ));
         self.macro_legacy_snapshot = Some((new, new_caret));
     }
 
@@ -20089,11 +19996,6 @@ impl Studio {
         }
         lines.join("\n")
     }
-
-
-
-
-
 
     pub fn toggle_comment(&mut self) {
         if self.toggle_comment_lines() {
@@ -20217,21 +20119,25 @@ impl Studio {
     /// and returns symbols; otherwise the local line-oriented parser is used.
     /// Parsed once per distinct buffer revision.
     pub fn structure(&mut self) -> &[crate::structure::Item] {
-        let key = self.doc().map(|doc| (doc.path.clone(), text_hash(&doc.text)));
+        let key = self
+            .doc()
+            .map(|doc| (doc.path.clone(), text_hash(&doc.text)));
         if key != self.structure_key {
             let from_server = self.lsp_document_symbols();
             let parsed = match from_server {
                 Some(items) if !items.is_empty() => items,
                 _ => match self.doc() {
-                    Some(doc) if doc.extension() == "properties" => crate::properties::parse(&doc.text)
-                        .into_iter()
-                        .map(|entry| crate::structure::Item {
-                            label: entry.key,
-                            kind: crate::structure::ItemKind::Field,
-                            line: entry.line,
-                            depth: 0,
-                        })
-                        .collect(),
+                    Some(doc) if doc.extension() == "properties" => {
+                        crate::properties::parse(&doc.text)
+                            .into_iter()
+                            .map(|entry| crate::structure::Item {
+                                label: entry.key,
+                                kind: crate::structure::ItemKind::Field,
+                                line: entry.line,
+                                depth: 0,
+                            })
+                            .collect()
+                    }
                     Some(doc) if doc.extension() == "json" => crate::jsonoutline::items(&doc.text)
                         .into_iter()
                         .map(|item| crate::structure::Item {
@@ -20375,7 +20281,6 @@ impl Studio {
         self.sync_open = true;
     }
 
-
     /// Jump to one bookmark and close the list.
     pub fn open_bookmark(&mut self, index: usize) {
         if let Some(bookmark) = self.bookmarks.get(index).cloned() {
@@ -20416,14 +20321,11 @@ impl Studio {
 
     // ---------------------------------------------------------- ignore rules
 
-
-
     // ---------------------------------------------------------------- todos
     /// Open the unified/side-by-side toggle window (RS-691).
     pub fn open_unified_toggle(&mut self) {
         self.unified_open = true;
     }
-
 
     /// Rescan the project for TODO-style comments.
     ///
@@ -20473,7 +20375,11 @@ impl Studio {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let mut paths: Vec<String> = self.git_files.iter().map(|file| file.path.clone()).collect();
+        let mut paths: Vec<String> = self
+            .git_files
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
         paths.sort();
         paths.dedup();
         let mut changes = Vec::new();
@@ -20615,8 +20521,7 @@ impl Studio {
             std::process::id(),
             text_hash(relative)
         ));
-        fs::create_dir_all(&dir)
-            .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+        fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
         // Conflict stages: 1 = base, 2 = local (ours), 3 = remote (theirs).
         let mut paths = Vec::new();
         for (stage, name) in [(1, "base"), (2, "local"), (3, "remote")] {
@@ -20641,15 +20546,10 @@ impl Studio {
         // Start merged from the working file so an untouched conflict is coherent.
         fs::copy(project.join(relative), &merged)
             .map_err(|e| format!("Could not prepare merged file: {e}"))?;
-        let config =
-            fs::read_to_string(project.join(".git").join("config")).unwrap_or_default();
+        let config = fs::read_to_string(project.join(".git").join("config")).unwrap_or_default();
         let tool = crate::mergetool::parse_config(&config);
         self.merge_tool_session = Some(crate::mergetool::Resolution::new(
-            tool,
-            &paths[0],
-            &paths[1],
-            &paths[2],
-            &merged,
+            tool, &paths[0], &paths[1], &paths[2], &merged,
         ));
         self.merge_tool_path = Some(project.join(relative));
         self.merge_tool_note = Some(format!("Prepared for {relative}."));
@@ -20665,9 +20565,9 @@ impl Studio {
         command.args(session.args());
         // The merge tool is an interactive user application: its window is
         // the point, so it is not hidden like a background Git call.
-        command.spawn().map_err(|e| {
-            format!("Could not launch {}: {e}", session.tool.command)
-        })?;
+        command
+            .spawn()
+            .map_err(|e| format!("Could not launch {}: {e}", session.tool.command))?;
         self.merge_tool_note = Some(format!(
             "{} launched. Consume when it exits.",
             session.tool.command
@@ -20694,21 +20594,15 @@ impl Studio {
 
     // --------------------------------------------------------- external merge
 
-
-
-
     // --------------------------------------------------------- external merge
-
-
-
 
     /// Put a stored revision back into the buffer as one undo step.
     pub fn restore_history(&mut self, index: usize) -> Result<(), String> {
         let Some(entry) = self.local_history.get(index).cloned() else {
             return Ok(());
         };
-        let text = fs::read_to_string(&entry.path)
-            .map_err(|e| format!("Could not read revision: {e}"))?;
+        let text =
+            fs::read_to_string(&entry.path).map_err(|e| format!("Could not read revision: {e}"))?;
         let tab = self.active_tab;
         let changed = {
             let Some(doc) = self.tabs.get_mut(tab) else {
@@ -20812,11 +20706,6 @@ impl Studio {
 
     // ---------------------------------------------------------- revert lines
 
-
-
-
-
-
     fn snapshot_history(&self, path: &Path, text: &str) {
         if let Some(root) = self.local_history_root.as_ref() {
             snapshot_file(root, path, text);
@@ -20903,7 +20792,6 @@ impl Studio {
         Ok(())
     }
 
-
     /// Jump to the typed line in the active file (Ctrl+G).
     pub fn apply_goto_line(&mut self) -> Result<(), String> {
         let query = self.goto_line_query.trim().to_string();
@@ -20979,8 +20867,7 @@ impl Studio {
         if package.is_empty() {
             return Err("Enter a package name.".to_string());
         }
-        let commands =
-            crate::standbybucket::apply_commands(&serial, &package, self.standby_bucket);
+        let commands = crate::standbybucket::apply_commands(&serial, &package, self.standby_bucket);
         self.run_adb_command(&commands[0])?;
         self.standby_read_text = self.run_adb_command(&commands[1])?;
         self.standby_message =
@@ -20989,8 +20876,8 @@ impl Studio {
     }
 
     pub fn device_key_named(&mut self, name: &str) -> Result<(), String> {
-        let code = crate::keycodes::code(name)
-            .ok_or_else(|| format!("Unknown Android key {name}"))?;
+        let code =
+            crate::keycodes::code(name).ok_or_else(|| format!("Unknown Android key {name}"))?;
         self.device_key(&code.to_string())
     }
 
@@ -21001,14 +20888,6 @@ impl Studio {
             .map(str::to_string)
             .collect()
     }
-
-
-
-
-
-
-
-
 
     pub fn device_screenshot(&mut self) -> Result<PathBuf, String> {
         let (adb, serial) = self.device_target()?;
@@ -21348,11 +21227,6 @@ impl Studio {
         doc.set_caret(end, start);
     }
 
-
-
-
-
-
     /// Whether a postfix template (`expr.if`) ends at the caret.
     pub fn postfix_applies(&self) -> bool {
         self.doc()
@@ -21368,7 +21242,8 @@ impl Studio {
             return false;
         };
         let old = doc.text.clone();
-        let Some((start, end, expanded)) = crate::postfixtemplates::expand_at(&old, doc.caret) else {
+        let Some((start, end, expanded)) = crate::postfixtemplates::expand_at(&old, doc.caret)
+        else {
             return false;
         };
         let before = doc.caret_state();
@@ -21469,19 +21344,13 @@ impl Studio {
         true
     }
 
-
-
-
-
     /// Start capturing editor changes as a macro.
     pub fn start_macro_recording(&mut self) {
         self.macro_recording = Some(Vec::new());
         self.macro_snapshot = self
             .doc()
             .map(|doc| (doc.path.clone(), doc.text.clone(), doc.caret));
-        self.banner = Some(Banner::Info(
-            "Recording macro - Alt+M stops.".to_string(),
-        ));
+        self.banner = Some(Banner::Info("Recording macro - Alt+M stops.".to_string()));
     }
 
     /// Stop recording, compact the stream and keep it for replay.
@@ -21577,7 +21446,6 @@ impl Studio {
         true
     }
 
-
     /// Load Play Asset Delivery packs from the editor text (RS-542).
     ///
     /// Accepts the compact `:name mode assets` lines and the Gradle
@@ -21643,12 +21511,8 @@ impl Studio {
         let selected: String = old.chars().skip(from).take(to - from).collect();
         let changed = match operation {
             LineOperation::Sort => crate::lineops::sort_lines(&selected, true),
-            LineOperation::RemoveDuplicates => {
-                crate::lineops::remove_duplicate_lines(&selected)
-            }
-            LineOperation::TrimWhitespace => {
-                crate::lineops::trim_trailing_whitespace(&selected)
-            }
+            LineOperation::RemoveDuplicates => crate::lineops::remove_duplicate_lines(&selected),
+            LineOperation::TrimWhitespace => crate::lineops::trim_trailing_whitespace(&selected),
             LineOperation::ToggleLineEndings => {
                 if old.contains("\r\n") {
                     crate::lineops::convert_line_endings(&selected, false)
@@ -21708,7 +21572,6 @@ impl Studio {
         let path = doc.path.clone();
         self.lsp_did_change(&path);
     }
-
 
     /// Toggle the case of the selection, or of the whole document.
     pub fn toggle_case_selection(&mut self) {
@@ -22011,9 +21874,8 @@ impl Studio {
         files.truncate(MAX_FILES);
         self.dupdetect_results =
             crate::dupdetect::compare_all(&files, self.dupdetect_window.max(1));
-        self.dupdetect_note = (total > files.len()).then(|| {
-            format!("scanned first {} of {total} source file(s)", files.len())
-        });
+        self.dupdetect_note = (total > files.len())
+            .then(|| format!("scanned first {} of {total} source file(s)", files.len()));
     }
 
     /// Open the Backward Dependencies dialog for `package`.
@@ -22198,8 +22060,8 @@ impl Studio {
         let Some(entry) = self.local_history.get(index).cloned() else {
             return Ok(());
         };
-        let old = fs::read_to_string(&entry.path)
-            .map_err(|e| format!("Could not read revision: {e}"))?;
+        let old =
+            fs::read_to_string(&entry.path).map_err(|e| format!("Could not read revision: {e}"))?;
         let Some(doc) = self.doc() else {
             return Ok(());
         };
@@ -22313,7 +22175,6 @@ impl Studio {
         }
     }
 
-
     /// Filtered hits for the current query, capped for the list view.
     pub fn class_search_results(&self) -> Vec<crate::symbolindex::Declaration> {
         crate::symbolindex::matching(&self.symbol_index, &self.class_search_query)
@@ -22336,19 +22197,20 @@ impl Studio {
             .collect();
         let mut lines = vec![crate::dexexport::summary(&methods)];
         if let Ok(value) = self.dex_export_constant.trim().parse::<i64>() {
-            lines.push(match crate::dexexport::find_constant(&instructions, value) {
-                Some(index) => format!(
-                    "const {value} at instruction {index} (address {:04x})",
-                    instructions[index].address
-                ),
-                None => format!("const {value} not found"),
-            });
+            lines.push(
+                match crate::dexexport::find_constant(&instructions, value) {
+                    Some(index) => format!(
+                        "const {value} at instruction {index} (address {:04x})",
+                        instructions[index].address
+                    ),
+                    None => format!("const {value} not found"),
+                },
+            );
         }
         lines.push(crate::dexexport::export(&instructions));
         self.dex_export_output = lines.join("\n");
         self.dex_message = lines[0].clone();
     }
-
 
     /// Open one Go to Class hit.
     pub fn open_class_search_result(&mut self, index: usize) {
@@ -22405,7 +22267,6 @@ impl Studio {
         format!("16 KB page alignment: {verdict} ({libraries} stored .so)")
     }
 
-
     /// Fill the history entries from `git log --decorate --name-status` text.
     pub fn load_git_history(&mut self, text: &str) {
         self.git_history_entries = parse_git_history(text);
@@ -22449,7 +22310,6 @@ impl Studio {
         ));
         self.sigverify_open = true;
     }
-
 
     /// Run `git log --decorate --name-status` hidden and load the entries.
     pub fn refresh_git_history(&mut self) -> Result<(), String> {
@@ -22536,8 +22396,6 @@ impl Studio {
     }
 
     // ---------------------------------------------------------------- fetch
-
-
 
     // -------------------------------------------------- workspace time travel
 
@@ -22743,12 +22601,7 @@ impl Studio {
             .output()
             .ok()
             .filter(|output| output.status.success())
-            .and_then(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .trim()
-                    .parse()
-                    .ok()
-            })
+            .and_then(|output| String::from_utf8_lossy(&output.stdout).trim().parse().ok())
             .unwrap_or(0);
         self.amend_note = None;
         self.amend_open = true;
@@ -22807,7 +22660,6 @@ impl Studio {
             Err(self.amend_note.clone().unwrap_or_default())
         }
     }
-
 
     /// Fill the preview of what restoring `id` would change.
     pub fn preview_checkpoint(&mut self, id: u64) {
@@ -22887,10 +22739,7 @@ impl Studio {
     }
 
     /// Write a whole checkpoint state through buffers or to disk.
-    fn write_checkpoint_texts(
-        &mut self,
-        texts: &BTreeMap<String, String>,
-    ) -> Result<(), String> {
+    fn write_checkpoint_texts(&mut self, texts: &BTreeMap<String, String>) -> Result<(), String> {
         for (path, text) in texts {
             self.write_source_text(Path::new(path), text)?;
         }
@@ -22953,13 +22802,7 @@ impl Studio {
                 | crate::debugger::SessionState::Stopping
         ));
         let unsaved = self.tabs.iter().any(|doc| doc.dirty());
-        crate::perfmode::may_start(
-            self.performance_mode,
-            builds,
-            debuggers,
-            unsaved,
-            service,
-        )
+        crate::perfmode::may_start(self.performance_mode, builds, debuggers, unsaved, service)
     }
 
     /// Whether the Kotlin language server may start now.
@@ -22982,10 +22825,7 @@ impl Studio {
     }
 
     /// Pause one background service, keeping it in the list with its state.
-    pub fn suspend_service(
-        &mut self,
-        service: crate::perfmode::Service,
-    ) -> Result<(), String> {
+    pub fn suspend_service(&mut self, service: crate::perfmode::Service) -> Result<(), String> {
         if service.is_foreground() {
             return Err("Foreground services cannot be suspended.".to_string());
         }
@@ -23034,9 +22874,15 @@ impl Studio {
             .collect::<Vec<_>>()
             .join(";");
         let pairs: Vec<(&str, String)> = vec![
-            ("editor.fontSize", self.editor_settings.font_size.to_string()),
+            (
+                "editor.fontSize",
+                self.editor_settings.font_size.to_string(),
+            ),
             ("editor.tabSize", self.editor_settings.tab_size.to_string()),
-            ("editor.softWrap", self.editor_settings.soft_wrap.to_string()),
+            (
+                "editor.softWrap",
+                self.editor_settings.soft_wrap.to_string(),
+            ),
             (
                 "editor.formatOnSave",
                 self.editor_settings.format_on_save.to_string(),
@@ -23053,16 +22899,10 @@ impl Studio {
             ("keymap.bindings", bindings),
             ("theme.light", self.editor_light_theme.to_string()),
             ("preview.theme", self.preview_theme.clone()),
-            (
-                "performance.mode",
-                self.performance_mode.name().to_string(),
-            ),
+            ("performance.mode", self.performance_mode.name().to_string()),
             ("layout.projectWidth", self.project_width.to_string()),
             ("layout.buildHeight", self.build_height.to_string()),
-            (
-                "layout.structureHeight",
-                self.structure_height.to_string(),
-            ),
+            ("layout.structureHeight", self.structure_height.to_string()),
             ("search.excludes", self.excluded_folders.join(";")),
         ];
         pairs
@@ -23159,8 +22999,7 @@ impl Studio {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        write_atomically(path, json.as_bytes())
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        write_atomically(path, json.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(())
     }
 
@@ -23169,10 +23008,9 @@ impl Studio {
     /// Every key must be a non-empty string entry; private paths and secrets
     /// are refused by name, and unknown keys leave the receiver's value.
     pub fn import_portable_settings(&mut self, path: &Path) -> Result<Vec<String>, String> {
-        let text =
-            fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         let object = value
             .as_object()
             .ok_or_else(|| "Expected a JSON object of settings.".to_string())?;
@@ -23341,11 +23179,7 @@ impl Studio {
     }
 
     /// Grant one permission (label or identifier) to an installed extension.
-    pub fn grant_extension_permission(
-        &mut self,
-        id: &str,
-        permission: &str,
-    ) -> Result<(), String> {
+    pub fn grant_extension_permission(&mut self, id: &str, permission: &str) -> Result<(), String> {
         if !self.extension_host.plugins.contains_key(id) {
             return Err(format!("unknown extension {id}"));
         }
@@ -23384,9 +23218,7 @@ impl Studio {
             return Err(format!("unknown extension {id}"));
         };
         plugin.crash(message);
-        self.banner = Some(Banner::Error(format!(
-            "Extension {id} crashed: {message}"
-        )));
+        self.banner = Some(Banner::Error(format!("Extension {id} crashed: {message}")));
         Ok(())
     }
 
@@ -23532,10 +23364,7 @@ impl Studio {
     ///
     /// The walk starts at the file's directory, stops at a config declaring
     /// `root = true`, and never leaves the project root.
-    fn editorconfig_chain(
-        &self,
-        path: &Path,
-    ) -> Vec<(PathBuf, crate::editorconfig::EditorConfig)> {
+    fn editorconfig_chain(&self, path: &Path) -> Vec<(PathBuf, crate::editorconfig::EditorConfig)> {
         let Some(project) = self.project.as_deref() else {
             return Vec::new();
         };
@@ -23591,10 +23420,6 @@ impl Studio {
         }
     }
 
-
-
-
-
     // ------------------------------------------------------------ push preview
 
     /// Run one hidden git command in `project`: (success, combined output).
@@ -23627,8 +23452,7 @@ impl Studio {
         }
         // Without an upstream the log range is invalid; the preview still
         // shows the branch line with an empty commit list.
-        let (log_ok, log) =
-            self.run_push_git(&project, &["log", "--oneline", "@{upstream}..HEAD"]);
+        let (log_ok, log) = self.run_push_git(&project, &["log", "--oneline", "@{upstream}..HEAD"]);
         let log = if log_ok { log } else { String::new() };
         match crate::pushpreview::from_status(&status, &log) {
             Some(preview) => {
@@ -23708,8 +23532,7 @@ impl Studio {
                 };
             }
             None => {
-                self.pkgversion_message =
-                    "No versionCode in the installed metadata.".to_string();
+                self.pkgversion_message = "No versionCode in the installed metadata.".to_string();
             }
         }
     }
@@ -23722,9 +23545,8 @@ impl Studio {
         if self.mirror_running(&serial) {
             return Err(format!("Already mirroring {serial}"));
         }
-        let binary = crate::mirror::locate(self.scrcpy_path.as_deref()).ok_or_else(|| {
-            "scrcpy was not found; set RUSTUDIO_SCRCPY to its path".to_string()
-        })?;
+        let binary = crate::mirror::locate(self.scrcpy_path.as_deref())
+            .ok_or_else(|| "scrcpy was not found; set RUSTUDIO_SCRCPY to its path".to_string())?;
         let options = crate::mirror::MirrorOptions::default();
         let args = crate::mirror::launch_args(&serial, &options);
         let mut command = Command::new(&binary);
@@ -23837,7 +23659,9 @@ impl Studio {
             &self.fgservice_notification_dump,
             &self.fgservice_service_dump,
         ) {
-            Ok(()) => self.fgservice_message = "Verified: notification and foreground state.".to_string(),
+            Ok(()) => {
+                self.fgservice_message = "Verified: notification and foreground state.".to_string()
+            }
             Err(error) => self.fgservice_message = error,
         }
     }
@@ -23910,8 +23734,7 @@ impl Studio {
         phase: MirrorPointerPhase,
     ) -> Option<String> {
         let serial = self.selected_device.clone()?;
-        let (x, y) =
-            crate::mirror::map_pointer(position, self.mirror_view, self.mirror_device)?;
+        let (x, y) = crate::mirror::map_pointer(position, self.mirror_view, self.mirror_device)?;
         match phase {
             MirrorPointerPhase::Down => {
                 self.mirror_drag_from = Some((x, y));
@@ -23950,8 +23773,7 @@ impl Studio {
             && matches!(
                 adb.extension().and_then(|extension| extension.to_str()),
                 Some("bat" | "cmd")
-            )
-        {
+            ) {
             let mut process = Command::new("cmd.exe");
             process.arg("/C").arg(&adb);
             process
@@ -23998,7 +23820,6 @@ impl Studio {
         Some(lines.join("\n"))
     }
 
-
     /// Select a view in a dumped hierarchy and describe it.
     ///
     /// `xml` is a `uiautomator dump`, `(x, y)` the device pixel the user
@@ -24015,7 +23836,6 @@ impl Studio {
         let path: Vec<String> = path.iter().map(|index| index.to_string()).collect();
         Some(format!("{name} [{}]", path.join("/")))
     }
-
 
     /// Discover wireless debugging services through adb mDNS and prefill the
     /// pairing dialog when a pairing service is found.
@@ -24093,11 +23913,6 @@ impl Studio {
         Ok(())
     }
 
-
-
-
-
-
     pub fn send_device_text(&mut self) -> Result<(), String> {
         let (adb, serial) = self.device_target()?;
         let text = std::mem::take(&mut self.device_text);
@@ -24151,8 +23966,7 @@ impl Studio {
 
     pub fn share_apk(&mut self, apk: &Path) -> Result<(), String> {
         self.stop_share();
-        let bytes =
-            fs::read(apk).map_err(|e| format!("Could not read {}: {e}", apk.display()))?;
+        let bytes = fs::read(apk).map_err(|e| format!("Could not read {}: {e}", apk.display()))?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_secs())
@@ -24262,7 +24076,11 @@ impl Studio {
         let (t, first, second) = samples
             .iter()
             .copied()
-            .max_by(|left, right| (left.1 - left.2).abs().total_cmp(&(right.1 - right.2).abs()))
+            .max_by(|left, right| {
+                (left.1 - left.2)
+                    .abs()
+                    .total_cmp(&(right.1 - right.2).abs())
+            })
             .unwrap_or((0.0, 0.0, 0.0));
         format!(
             "{} -> {}: max difference {:.3} at t={:.3} ({:.3} vs {:.3})",
@@ -24275,7 +24093,6 @@ impl Studio {
         )
     }
 
-
     /// Bind `extension` to `editor` and update open buffers (RS-765).
     pub fn associate_file_type(&mut self, extension: &str, editor: &str) {
         self.file_associations =
@@ -24285,17 +24102,9 @@ impl Studio {
 
     /// Drop an association and update open buffers (RS-765).
     pub fn disassociate_file_type(&mut self, extension: &str) {
-        self.file_associations =
-            crate::fileassoc::disassociate(&self.file_associations, extension);
+        self.file_associations = crate::fileassoc::disassociate(&self.file_associations, extension);
         self.reapply_file_associations();
     }
-
-
-
-
-
-
-
 
     /// Recompute the language of every open buffer from the associations.
     fn reapply_file_associations(&mut self) {
@@ -24387,8 +24196,16 @@ impl Studio {
         let Some((_, _, black)) = crate::ninepatch::parse_markers(&self.seam_border) else {
             return vec!["Enter WxH and border pixels, e.g. 9x9 2,0 3,0 0,4".to_string()];
         };
-        let top: Vec<u32> = black.iter().filter(|(_, y)| *y == 0).map(|(x, _)| *x).collect();
-        let left: Vec<u32> = black.iter().filter(|(x, _)| *x == 0).map(|(_, y)| *y).collect();
+        let top: Vec<u32> = black
+            .iter()
+            .filter(|(_, y)| *y == 0)
+            .map(|(x, _)| *x)
+            .collect();
+        let left: Vec<u32> = black
+            .iter()
+            .filter(|(x, _)| *x == 0)
+            .map(|(_, y)| *y)
+            .collect();
         let issues = crate::patchseam::analyze(&top, &left);
         let problems: Vec<String> = issues
             .iter()
@@ -24396,12 +24213,17 @@ impl Studio {
             .cloned()
             .collect();
         let mut lines = problems.clone();
-        lines.extend(crate::patchseam::locate_axis(&crate::patchseam::runs(&top), "horizontal"));
-        lines.extend(crate::patchseam::locate_axis(&crate::patchseam::runs(&left), "vertical"));
+        lines.extend(crate::patchseam::locate_axis(
+            &crate::patchseam::runs(&top),
+            "horizontal",
+        ));
+        lines.extend(crate::patchseam::locate_axis(
+            &crate::patchseam::runs(&left),
+            "vertical",
+        ));
         lines.push(crate::patchseam::summary(&problems));
         lines
     }
-
 
     /// Keep the selection in the clipboard ring when the editor copies/cuts.
     pub fn remember_selection_in_clipboard(&mut self) {
@@ -24461,7 +24283,6 @@ impl Studio {
         doc.record_command(&old, before, after);
         true
     }
-
 
     /// Remove safely unused imports from the active file (Ctrl+Alt+O).
     ///
@@ -24600,8 +24421,7 @@ impl Studio {
         self.dependency_scope_answers.clear();
         self.dependency_scope_exports.clear();
         if decls.is_empty() {
-            self.dependency_scope_message =
-                "No api/implementation declarations found.".to_string();
+            self.dependency_scope_message = "No api/implementation declarations found.".to_string();
             return;
         }
         let selected: Vec<crate::dependencyscope::Decl> =
@@ -24677,7 +24497,6 @@ impl Studio {
         self.buildtype_error = None;
     }
 
-
     /// Assemble task for the new build type in the active module.
     pub fn build_type_task(&self) -> String {
         let module = self
@@ -24712,19 +24531,6 @@ impl Studio {
         let task = self.build_type_task();
         self.run_gradle_task(&task)
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Run one test class or method of the active module and variant (RS-221).
     ///
@@ -24794,8 +24600,8 @@ impl Studio {
             .map_err(|error| format!("{}: {error}", plan.database))?;
         let wal_path = directory.join(format!("{}-wal", plan.database));
         let image = if wal_path.exists() {
-            let wal = fs::read(&wal_path)
-                .map_err(|error| format!("{}: {error}", wal_path.display()))?;
+            let wal =
+                fs::read(&wal_path).map_err(|error| format!("{}: {error}", wal_path.display()))?;
             crate::dbsnapshot::apply_wal(&database, &wal)?
         } else {
             database
@@ -24970,7 +24776,6 @@ impl Studio {
         stem.to_string()
     }
 
-
     /// Run any Gradle task with extra flags through the wrapper. This is the
     /// generic execution path: it never installs or launches anything.
     pub fn run_gradle_task_args(&mut self, name: &str, extra: &[&str]) -> Result<(), String> {
@@ -25037,7 +24842,9 @@ impl Studio {
             }
             let text = output.lines.join("\n");
             let message = match child.wait() {
-                Ok(status) if status.success() => Ok(format!("{task_for_thread}: BUILD SUCCESSFUL")),
+                Ok(status) if status.success() => {
+                    Ok(format!("{task_for_thread}: BUILD SUCCESSFUL"))
+                }
                 Ok(status) => {
                     let lines: Vec<&str> = text.lines().collect();
                     let tail: Vec<&str> = lines.iter().rev().take(8).rev().copied().collect();
@@ -25143,14 +24950,6 @@ impl Studio {
         Ok(())
     }
 
-
-
-
-
-
-
-
-
     pub fn refresh_git_status(&mut self) {
         if self.git_rx.is_some() {
             return;
@@ -25206,8 +25005,7 @@ impl Studio {
         if target.is_empty() {
             return Err("Choose a branch to switch to.".to_string());
         }
-        let (branches_ok, branches_text) =
-            self.run_switch_step(&["branch", "-v", "--no-color"]);
+        let (branches_ok, branches_text) = self.run_switch_step(&["branch", "-v", "--no-color"]);
         if !branches_ok {
             return Err(format!(
                 "git branch failed: {}",
@@ -25215,12 +25013,15 @@ impl Studio {
             ));
         }
         let branches = crate::branchswitch::parse(&branches_text);
-        let dirty: Vec<String> = self.git_files.iter().map(|file| file.path.clone()).collect();
+        let dirty: Vec<String> = self
+            .git_files
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
         let from = crate::branchswitch::current(&branches)
             .map(|branch| branch.name.clone())
             .unwrap_or_else(|| "HEAD".to_string());
-        let (diff_ok, diff_text) =
-            self.run_switch_step(&["diff", "--name-only", &from, &target]);
+        let (diff_ok, diff_text) = self.run_switch_step(&["diff", "--name-only", &from, &target]);
         let branch_files: Vec<String> = if diff_ok {
             diff_text
                 .lines()
@@ -25231,8 +25032,7 @@ impl Studio {
         } else {
             Vec::new()
         };
-        let plan =
-            crate::branchswitch::switch_plan(&branches, &target, &dirty, &branch_files)?;
+        let plan = crate::branchswitch::switch_plan(&branches, &target, &dirty, &branch_files)?;
         let stashed = plan
             .first()
             .map(|step| step == "git stash push")
@@ -25336,10 +25136,6 @@ impl Studio {
     }
 
     // -------------------------------------------------------- branch switch
-
-
-
-
 
     /// Load the branch list in the background.
     pub fn refresh_branches(&mut self) {
@@ -25649,8 +25445,7 @@ impl Studio {
             .map_err(|e| format!("could not run git: {e}"))?;
         let mut text = String::from_utf8_lossy(&output.stdout).to_string();
         text.push_str(&String::from_utf8_lossy(&output.stderr));
-        self.cherry_session
-            .record(&text, output.status.success());
+        self.cherry_session.record(&text, output.status.success());
         self.refresh_git_status();
         if output.status.success() {
             Ok(())
@@ -25668,11 +25463,6 @@ impl Studio {
     }
 
     // ----------------------------------------------------------- cherry-pick
-
-
-
-
-
 
     /// Open the revision history of the active file (RS-316).
     pub fn open_file_history(&mut self) {
@@ -25752,7 +25542,11 @@ impl Studio {
         if self.git_files.is_empty() {
             return Err("No changed files. Refresh the Git panel first.".to_string());
         }
-        let paths: Vec<String> = self.git_files.iter().map(|file| file.path.clone()).collect();
+        let paths: Vec<String> = self
+            .git_files
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
         let files = self.working_texts(&paths);
         if files.is_empty() {
             return Err("No readable changed files to shelf.".to_string());
@@ -25845,13 +25639,6 @@ impl Studio {
 
     // ---------------------------------------------------------------- shelves
 
-
-
-
-
-
-
-
     // --------------------------------------------------------- apk analyzer
 
     /// Open the binary manifest inspection dialog.
@@ -25914,11 +25701,13 @@ impl Studio {
     }
     /// Load a resource shrinker report (`resources.txt`) for inspection.
     pub fn load_shrink_report(&mut self, path: &Path) -> Result<(), String> {
-        let text = fs::read_to_string(path)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let text =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
         self.shrink_entries = crate::shrinkreport::parse(&text);
         self.shrink_open = true;
-        self.banner = Some(Banner::Info(crate::shrinkreport::summary(&self.shrink_entries)));
+        self.banner = Some(Banner::Info(crate::shrinkreport::summary(
+            &self.shrink_entries,
+        )));
         Ok(())
     }
 
@@ -25934,17 +25723,15 @@ impl Studio {
         }
     }
 
-
     /// Import one exported JUnit report without running anything.
     ///
     /// Replaces the Test Runner data with the saved report, so a run can be
     /// inspected after its build directory is gone. Returns the report summary;
     /// a file with no test cases keeps the current results and records why.
     pub fn import_test_results(&mut self, path: &Path) -> Result<String, String> {
-        let xml = fs::read_to_string(path)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        let Some(imported) =
-            crate::testimport::parse_junit(&path.display().to_string(), &xml)
+        let xml =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let Some(imported) = crate::testimport::parse_junit(&path.display().to_string(), &xml)
         else {
             let message = format!("{} holds no test cases.", path.display());
             self.test_results_error = Some(message.clone());
@@ -26047,10 +25834,7 @@ impl Studio {
                 .iter()
                 .find(|variant| variant.module_path == module)
             {
-                return variant
-                    .module_dir
-                    .join("build")
-                    .join("test-results");
+                return variant.module_dir.join("build").join("test-results");
             }
         }
         let module_dir = module.trim_start_matches(':').replace(':', "\\");
@@ -26085,7 +25869,11 @@ impl Studio {
         self.theme_dirty = true;
         self.banner = Some(Banner::Info(format!(
             "Editor theme: {}",
-            if self.editor_light_theme { "light" } else { "dark" }
+            if self.editor_light_theme {
+                "light"
+            } else {
+                "dark"
+            }
         )));
         self.editor_light_theme
     }
@@ -26245,15 +26033,13 @@ impl Studio {
     /// Explain the pasted consumer request against the pasted producer list.
     pub fn explain_variant_matching(&mut self) {
         if self.variantmatch_consumer.trim().is_empty() {
-            self.variantmatch_error = Some(
-                "Enter the requested attributes, e.g. buildType=debug.".to_string(),
-            );
+            self.variantmatch_error =
+                Some("Enter the requested attributes, e.g. buildType=debug.".to_string());
             self.variantmatch_report = None;
             return;
         }
         if self.variantmatch_producers.trim().is_empty() {
-            self.variantmatch_error =
-                Some("Enter one producer variant per line.".to_string());
+            self.variantmatch_error = Some("Enter one producer variant per line.".to_string());
             self.variantmatch_report = None;
             return;
         }
@@ -26263,8 +26049,6 @@ impl Studio {
             &self.variantmatch_producers,
         ));
     }
-
-
 
     pub fn reload_gradle_tasks(&mut self) {
         self.gradle_tasks_rx = None;
@@ -26312,7 +26096,11 @@ impl Studio {
         self.manifestplace_expanded.clear();
         self.manifestplace_unresolved.clear();
         let flavor = self.manifestplace_flavor.trim();
-        let flavor = if flavor.is_empty() { None } else { Some(flavor) };
+        let flavor = if flavor.is_empty() {
+            None
+        } else {
+            Some(flavor)
+        };
         let updated = match crate::manifestplace::set(
             &self.manifestplace_gradle,
             self.manifestplace_key.trim(),
@@ -26339,14 +26127,6 @@ impl Studio {
         self.manifestplace_unresolved = report.unresolved;
         self.manifestplace_message = crate::manifestplace::summary(&placeholders);
     }
-
-
-
-
-
-
-
-
 
     /// Load the dependency list for the selected module in the background.
     pub fn open_dependencies(&mut self) {
@@ -26588,8 +26368,7 @@ impl Studio {
                     .extension()
                     .and_then(|extension| extension.to_str()),
                 Some("bat" | "cmd")
-            )
-        {
+            ) {
             let mut command = Command::new("cmd.exe");
             command.arg("/C").arg(&sdkmanager);
             command
@@ -27253,7 +27032,12 @@ impl Studio {
         if self.find_in_files.searching {
             workers += 1;
         }
-        if self.run.as_ref().map(|run| run.is_running()).unwrap_or(false) {
+        if self
+            .run
+            .as_ref()
+            .map(|run| run.is_running())
+            .unwrap_or(false)
+        {
             workers += 1;
         }
         if self.gradle_run_rx.is_some() {
@@ -27317,13 +27101,8 @@ impl Studio {
             })
             .collect();
         let apk_text = apk.to_string_lossy().to_string();
-        let outcomes = crate::multidevice::deploy(
-            &targets,
-            serials,
-            0,
-            "",
-            &apk_text,
-            |serial, apk| {
+        let outcomes =
+            crate::multidevice::deploy(&targets, serials, 0, "", &apk_text, |serial, apk| {
                 let args = vec![
                     "adb".to_string(),
                     "-s".to_string(),
@@ -27333,14 +27112,11 @@ impl Studio {
                     apk.to_string(),
                 ];
                 run_adb_args(&adb, &args)
-            },
-        );
+            });
         if outcomes.is_empty() {
             return Err("No compatible devices selected.".to_string());
         }
-        let failed = outcomes
-            .iter()
-            .any(|outcome| outcome.status == "failed");
+        let failed = outcomes.iter().any(|outcome| outcome.status == "failed");
         self.banner = Some(Banner::Info(crate::multidevice::summary(&outcomes)));
         self.multi_device_outcomes = outcomes;
         if failed {
@@ -27354,9 +27130,8 @@ impl Studio {
     pub fn run_prelaunch_gate(&mut self) -> Result<(), String> {
         let tasks = self.prelaunch_tasks.clone();
         let chosen = self.prelaunch_chosen.clone();
-        let gate = crate::prelaunch::execute_gate(&tasks, &chosen, |task| {
-            run_shell_args(&task.command)
-        });
+        let gate =
+            crate::prelaunch::execute_gate(&tasks, &chosen, |task| run_shell_args(&task.command));
         let message = gate.message();
         self.banner = Some(if gate.allows() {
             Banner::Info(message.clone())
@@ -27403,12 +27178,8 @@ impl Studio {
             .ok_or_else(|| "Select a device first.".to_string())?;
         let package = self.app_package()?;
         let manifest = self.app_manifest_text()?;
-        let delivery = crate::deeplink::delivery(
-            &manifest,
-            &serial,
-            &self.deep_link_uri,
-            Some(&package),
-        )?;
+        let delivery =
+            crate::deeplink::delivery(&manifest, &serial, &self.deep_link_uri, Some(&package))?;
         self.run_adb_command(&delivery.command)?;
         let dump = self.run_adb_command(&format!(
             "adb -s {serial} shell dumpsys activity activities"
@@ -27425,10 +27196,9 @@ impl Studio {
                 "{} opened {activity} instead of the declared handler.",
                 delivery.uri
             ),
-            crate::deeplink::DeliveryCheck::Unknown => format!(
-                "Could not verify which activity handled {}.",
-                delivery.uri
-            ),
+            crate::deeplink::DeliveryCheck::Unknown => {
+                format!("Could not verify which activity handled {}.", delivery.uri)
+            }
         };
         self.banner = Some(if handled {
             Banner::Info(message.clone())
@@ -27452,12 +27222,10 @@ impl Studio {
             .ok_or_else(|| "Select a device first.".to_string())?;
         let apk = self.apk_for_deploy()?;
         let package = self.app_package()?;
-        let deployed = crate::deployonly::deploy(
-            &serial,
-            &apk.to_string_lossy(),
-            &package,
-            |command| self.run_adb_command(command),
-        )?;
+        let deployed =
+            crate::deployonly::deploy(&serial, &apk.to_string_lossy(), &package, |command| {
+                self.run_adb_command(command)
+            })?;
         self.banner = Some(Banner::Info(format!(
             "Installed {} ({}) - app left stopped.",
             deployed.package, deployed.artifact
@@ -27716,11 +27484,7 @@ impl Studio {
 
     /// Rename an AVD and refresh the local AVD list.
     pub fn rename_avd(&mut self, old: &str, new: &str) -> Result<(), String> {
-        let outcome = crate::avdrename::apply(
-            &self.avd_home.to_string_lossy(),
-            old,
-            new,
-        )?;
+        let outcome = crate::avdrename::apply(&self.avd_home.to_string_lossy(), old, new)?;
         self.avd_names = avd_names_in(&self.avd_home);
         self.banner = Some(Banner::Info(format!(
             "Renamed AVD {old} to {new} ({} identity file(s) updated).",
@@ -27766,8 +27530,7 @@ impl Studio {
                 self.rotation_error = None;
                 self.banner = Some(Banner::Info(format!(
                     "Rotated {} to {}.",
-                    serial,
-                    self.rotation_name
+                    serial, self.rotation_name
                 )));
                 Ok(())
             }
@@ -27935,16 +27698,18 @@ impl Studio {
         let result = self
             .doc()
             .filter(|doc| doc.extension() == "json")
-            .and_then(|doc| {
-                crate::jsonpointer::resolve(&doc.text, self.json_path_query.trim())
-            })
+            .and_then(|doc| crate::jsonpointer::resolve(&doc.text, self.json_path_query.trim()))
             .unwrap_or_else(|| "No value at this path".to_string());
         self.json_path_result = result;
     }
 
     /// Open JSON schema assistance for the active JSON buffer (RS-387).
     pub fn open_json_schema_assistance(&mut self) {
-        if self.doc().map(|doc| doc.extension() == "json").unwrap_or(false) {
+        if self
+            .doc()
+            .map(|doc| doc.extension() == "json")
+            .unwrap_or(false)
+        {
             self.json_schema_open = true;
             self.run_json_schema_check();
             self.refresh_json_schema_completions();
@@ -27990,7 +27755,8 @@ impl Studio {
         self.json_schema_problems = crate::jsonschema::validate(&schema, &document);
         for name in crate::jsonschema::required_fields(&self.json_schema_text) {
             if !document.iter().any(|(key, _)| key == &name) {
-                self.json_schema_problems.push(format!("missing required {name}"));
+                self.json_schema_problems
+                    .push(format!("missing required {name}"));
             }
         }
     }
@@ -28084,7 +27850,11 @@ impl Studio {
             .take(element.end - element.start)
             .collect();
         let name = self.style_name.trim();
-        let name = if name.is_empty() { "Widget.App.Custom" } else { name };
+        let name = if name.is_empty() {
+            "Widget.App.Custom"
+        } else {
+            name
+        };
         let attributes: Vec<(String, String)> = crate::createstyle::parse_attributes(&tag)
             .into_iter()
             .filter(|(attribute, _)| attribute != "android:id" && attribute != "style")
@@ -28102,7 +27872,6 @@ impl Studio {
         ];
         Some((style, rewritten, report))
     }
-
 
     /// Qualified resource names for the attribute inspector's choice menus.
     ///
@@ -28355,19 +28124,12 @@ impl Studio {
         out
     }
 
-
     /// Filtered properties of the view at a device point.
     ///
     /// Parses the dumped hierarchy, selects the deepest view at `(x, y)` and
     /// returns `name = value` rows matching `query`. Empty when the point hits
     /// nothing or the dump is unreadable.
-    pub fn layout_node_attributes(
-        &self,
-        xml: &str,
-        x: i32,
-        y: i32,
-        query: &str,
-    ) -> Vec<String> {
+    pub fn layout_node_attributes(&self, xml: &str, x: i32, y: i32, query: &str) -> Vec<String> {
         let Ok(root) = crate::uihierarchy::parse(xml) else {
             return Vec::new();
         };
@@ -28454,8 +28216,7 @@ impl Studio {
         };
         let old = doc.text.clone();
         let path = doc.path.clone();
-        let Some((new, _)) =
-            crate::layout_editor::move_and_persist(&old, element.start, dx, dy)
+        let Some((new, _)) = crate::layout_editor::move_and_persist(&old, element.start, dx, dy)
         else {
             return Err("That element has no canvas position yet.".to_string());
         };
@@ -28502,7 +28263,6 @@ impl Studio {
         Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
     }
 
-
     /// Validate the active layout's placed widgets against the screen matrix
     /// (RS-124). Returns the panel summary.
     ///
@@ -28520,13 +28280,17 @@ impl Studio {
             .filter_map(|element| {
                 let placement = crate::layout_editor::load(&text, element.start)?;
                 let name = element.id.clone().unwrap_or_else(|| element.tag.clone());
-                Some((name, placement.x, placement.y, placement.width, placement.height))
+                Some((
+                    name,
+                    placement.x,
+                    placement.y,
+                    placement.width,
+                    placement.height,
+                ))
             })
             .collect();
         crate::validationgrid::compare(&boxes)
     }
-
-
 
     // ------------------------------------------------------------ debugger
 
@@ -28534,12 +28298,7 @@ impl Studio {
     ///
     /// Parses the dump, selects the worker by id or short class name and
     /// returns `name = value` rows. `None` when the worker is not listed.
-    pub fn worker_detail(
-        &self,
-        dump: &str,
-        id: &str,
-        available: &[&str],
-    ) -> Option<Vec<String>> {
+    pub fn worker_detail(&self, dump: &str, id: &str, available: &[&str]) -> Option<Vec<String>> {
         let states = crate::workerstate::parse(dump);
         let state = crate::workerstate::find(&states, id)?;
         Some(
@@ -28698,7 +28457,6 @@ impl Studio {
         lines.extend(rows);
         lines.join("\n")
     }
-
 }
 
 /// AVD names installed in the SDK, from `emulator -list-avds`.
@@ -28806,7 +28564,6 @@ impl Studio {
     }
 }
 
-
 /// Where AVDs live; `ANDROID_AVD_HOME` wins over the user default.
 fn avd_home() -> PathBuf {
     std::env::var_os("ANDROID_AVD_HOME")
@@ -28824,8 +28581,6 @@ fn working_sets_dir() -> PathBuf {
         .and_then(|path| path.parent().map(|parent| parent.join("working-sets")))
         .unwrap_or_else(|| std::env::temp_dir().join("rstudio-working-sets"))
 }
-
-
 
 /// Scratch files live in the app data folder, never in the project.
 fn default_scratch_dir() -> PathBuf {
@@ -28845,7 +28600,6 @@ fn default_shelf_root() -> Option<PathBuf> {
     let base = std::env::var("APPDATA").ok()?;
     Some(PathBuf::from(base).join("RustStudio").join("shelves"))
 }
-
 
 /// Stable per-file directory name: readable prefix plus a path hash.
 fn history_key(path: &Path) -> String {
@@ -29058,10 +28812,6 @@ fn collect_xml_reports(directory: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
-
-
-
-
 }
 
 /// Run `command` in `directory` on a worker thread, then map its combined
@@ -29137,10 +28887,7 @@ pub fn error_location(line: &str, project: Option<&Path>) -> Option<(PathBuf, us
             }
             // Accept `file:line` only when a separator follows, so timestamps and
             // other colon-number pairs are ignored.
-            let terminated = matches!(
-                bytes.get(cursor),
-                Some(':') | Some(')') | Some(',') | None
-            );
+            let terminated = matches!(bytes.get(cursor), Some(':') | Some(')') | Some(',') | None);
             if terminated {
                 let line_number: usize = digits.parse().ok()?;
                 let raw = PathBuf::from(&token);
@@ -29382,7 +29129,6 @@ impl Studio {
     }
 }
 
-
 impl Studio {
     /// Open the bytecode view from `javap` output (RS-385).
     ///
@@ -29446,7 +29192,9 @@ impl Studio {
 
 impl Studio {
     /// Parse both Room schema texts and check the version direction.
-    fn room_schema_pair(&self) -> Result<(crate::roommigration::Schema, crate::roommigration::Schema), String> {
+    fn room_schema_pair(
+        &self,
+    ) -> Result<(crate::roommigration::Schema, crate::roommigration::Schema), String> {
         let from = crate::roommigration::parse_schema(&self.room_schema_from);
         let to = crate::roommigration::parse_schema(&self.room_schema_to);
         crate::roommigration::validate(&from, &to)?;
@@ -29697,12 +29445,10 @@ mod tests {
     fn ninepatch_report_maps_regions_and_checks_corner_preservation() {
         let root = scratch("ninepatch");
         let mut studio = studio_for(&root);
-        studio.ninepatch_border =
-            "9x9 2,0 3,0 4,0 0,3 0,4 3,8 4,8 8,2 8,3".to_string();
+        studio.ninepatch_border = "9x9 2,0 3,0 4,0 0,3 0,4 3,8 4,8 8,2 8,3".to_string();
         // Same content markers at the same inner offsets as the 9x9
         // border; only the stretch segments grew.
-        studio.ninepatch_enlarged =
-            "13x13 4,0 5,0 6,0 0,4 0,5 3,12 4,12 12,2 12,3".to_string();
+        studio.ninepatch_enlarged = "13x13 4,0 5,0 6,0 0,4 0,5 3,12 4,12 12,2 12,3".to_string();
 
         let report = studio.ninepatch_report();
         assert!(report.contains("9x9: regions valid"), "{report}");
@@ -29713,10 +29459,8 @@ mod tests {
         assert!(studio.ninepatch_report().contains("Enter WxH"));
 
         // A content box that moved in the enlarged fixture is reported.
-        studio.ninepatch_border =
-            "9x9 2,0 3,0 4,0 0,3 0,4 3,8 4,8 8,2 8,3".to_string();
-        studio.ninepatch_enlarged =
-            "13x13 4,0 5,0 6,0 0,3 0,4 5,12 6,12 12,3 12,4".to_string();
+        studio.ninepatch_border = "9x9 2,0 3,0 4,0 0,3 0,4 3,8 4,8 8,2 8,3".to_string();
+        studio.ninepatch_enlarged = "13x13 4,0 5,0 6,0 0,3 0,4 5,12 6,12 12,3 12,4".to_string();
         assert!(studio.ninepatch_report().contains("corners MOVED"));
 
         let _ = fs::remove_dir_all(&root);
@@ -29731,7 +29475,10 @@ mod tests {
         studio.open_tab(&file);
         studio.doc_mut().unwrap().set_caret(1, 1);
 
-        assert!(!studio.type_overwrite("X"), "insert mode is left to the widget");
+        assert!(
+            !studio.type_overwrite("X"),
+            "insert mode is left to the widget"
+        );
         assert!(studio.toggle_overwrite_mode());
         assert!(studio.type_overwrite("XY"));
         assert_eq!(studio.doc().unwrap().text, "aXY\n");
@@ -29758,7 +29505,11 @@ mod tests {
 
         studio.select_current_line();
         let doc = studio.doc().unwrap();
-        assert_eq!((doc.anchor, doc.caret), (0, 61), "the whole line and its break");
+        assert_eq!(
+            (doc.anchor, doc.caret),
+            (0, 61),
+            "the whole line and its break"
+        );
         assert_eq!(crate::selectline::logical_line(&doc.text, 55), (0, 60));
         assert!(crate::selectline::wrapped_rows(&long, 20) > 1);
 
@@ -29825,25 +29576,13 @@ mod tests {
         // Same variant: no rebuild, entries still normalized.
         assert!(studio
             .native_variant_switch(
-                configs,
-                "x86_64",
-                "release",
-                "x86_64",
-                "release",
-                "app",
-                entries
+                configs, "x86_64", "release", "x86_64", "release", "app", entries
             )
             .unwrap()
             .contains("rebuild: false"));
         assert_eq!(
             studio.native_variant_switch(
-                "",
-                "x86_64",
-                "release",
-                "x86_64",
-                "release",
-                "app",
-                entries
+                "", "x86_64", "release", "x86_64", "release", "app", entries
             ),
             None
         );
@@ -29989,7 +29728,7 @@ mod tests {
             .read(true)
             .share_mode(1) // FILE_SHARE_READ
             .open(&second)
-           .unwrap();
+            .unwrap();
         let error = studio.apply_patch_text().unwrap_err();
         drop(lock);
 
@@ -30162,10 +29901,9 @@ mod tests {
         let offset = before_error.chars().count();
         studio.doc_mut().unwrap().set_caret(offset, offset);
         studio.expand_emmet_at_caret();
-        assert!(studio
-            .banner
-            .as_ref()
-            .is_some_and(|banner| matches!(banner, Banner::Error(message) if message.contains("Emmet"))));
+        assert!(studio.banner.as_ref().is_some_and(
+            |banner| matches!(banner, Banner::Error(message) if message.contains("Emmet"))
+        ));
         assert_eq!(studio.doc().unwrap().text, before_error);
 
         let _ = fs::remove_dir_all(&root);
@@ -30265,7 +30003,9 @@ mod tests {
         assert_eq!(studio.supernav_labels(), vec!["Base.run", "Other.run"]);
         studio.open_supernav_site(1);
         assert!(!studio.supernav_open);
-        assert!(studio.doc().is_some_and(|doc| doc.path.ends_with("Other.kt")));
+        assert!(studio
+            .doc()
+            .is_some_and(|doc| doc.path.ends_with("Other.kt")));
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -30274,9 +30014,7 @@ mod tests {
     fn external_docs_resolve_the_class_page() {
         let root = scratch("extdocs");
         let mut studio = studio_for(&root);
-        studio.set_extdocs_text(
-            "androidx.core:core-ktx:1.12.0 = https://example.com/reference/\n",
-        );
+        studio.set_extdocs_text("androidx.core:core-ktx:1.12.0 = https://example.com/reference/\n");
 
         studio.open_external_docs(
             "androidx.core.widget.RecyclerView",
@@ -30307,7 +30045,6 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn structural_search_previews_and_replaces_matches() {
@@ -30347,8 +30084,7 @@ mod tests {
         fs::write(&file, "class Main\n").unwrap();
         let mut studio = studio_for(&root);
         let path = file.display().to_string();
-        let comments =
-            format!("{path}:1 @abc123 | looks good\n{path}:1 @old999 | outdated note\n");
+        let comments = format!("{path}:1 @abc123 | looks good\n{path}:1 @old999 | outdated note\n");
         studio.open_pr_review(&comments, "a\nb\n", "a\nc\n", "abc123");
         assert!(studio.pr_open);
         assert_eq!(studio.pr_diff, vec!["- b".to_string(), "+ c".to_string()]);
@@ -30364,7 +30100,9 @@ mod tests {
 
         let key = threads[0].0.clone();
         studio.open_pr_thread(&key);
-        assert!(studio.doc().is_some_and(|doc| doc.path.ends_with("Main.kt")));
+        assert!(studio
+            .doc()
+            .is_some_and(|doc| doc.path.ends_with("Main.kt")));
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -30474,8 +30212,14 @@ mod tests {
         let studio = studio_for(&root);
         let kt = root.join("app/src/Main.kt");
         let java = root.join("app/src/Main.java");
-        assert_eq!(studio.editorconfig_indent(&kt), Some(("space".to_string(), 4)));
-        assert_eq!(studio.editorconfig_indent(&java), Some(("space".to_string(), 2)));
+        assert_eq!(
+            studio.editorconfig_indent(&kt),
+            Some(("space".to_string(), 4))
+        );
+        assert_eq!(
+            studio.editorconfig_indent(&java),
+            Some(("space".to_string(), 2))
+        );
         assert_eq!(
             studio.editorconfig_setting(&kt, "indent_style").as_deref(),
             Some("space")
@@ -30509,7 +30253,11 @@ mod tests {
 
         assert!(studio.toggle_readonly().unwrap());
         assert!(fs::metadata(&file).unwrap().permissions().readonly());
-        assert!(studio.readonly_label().contains("read-only"), "{}", studio.readonly_label());
+        assert!(
+            studio.readonly_label().contains("read-only"),
+            "{}",
+            studio.readonly_label()
+        );
 
         assert!(!studio.toggle_readonly().unwrap());
         assert!(!fs::metadata(&file).unwrap().permissions().readonly());
@@ -30534,8 +30282,7 @@ mod tests {
     #[test]
     fn native_flags_report_uses_the_target_flags() {
         let studio = studio_for(&scratch("native-flags"));
-        let commands =
-            "[{\"file\":\"D:/work/src/a.c\",\"command\":\"gcc -Iabs -DA -std=c11\"}]";
+        let commands = "[{\"file\":\"D:/work/src/a.c\",\"command\":\"gcc -Iabs -DA -std=c11\"}]";
         assert_eq!(
             studio.native_flags_report(commands, "src/a.c"),
             "1 include dir(s), 1 define(s), C11\ninclude: abs\ndefine: A"
@@ -30610,8 +30357,6 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
     #[test]
     fn tree_skips_generated_directories() {
         let root = scratch("tree");
@@ -30658,7 +30403,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn layout_inspector_finds_the_tapped_view() {
         let root = scratch("layout-inspector");
@@ -30697,7 +30441,9 @@ mod tests {
         assert!(text.contains("\"name\":\"draw\""));
         // An unknown format is an error and writes nothing.
         let bad = root.join("bad.trace");
-        assert!(studio.export_system_trace(&bad, events, "perfetto").is_err());
+        assert!(studio
+            .export_system_trace(&bad, events, "perfetto")
+            .is_err());
         assert!(!bad.exists());
     }
 
@@ -30743,7 +30489,9 @@ mod tests {
             studio
                 .revision_compare_report(snapshots, "abc123", "def456", Some("Main.kt"))
                 .as_deref(),
-            Some("Main.kt abc123 -> def456 (+1 -1):\n-     println(\"hi\")\n+     println(\"bye\")")
+            Some(
+                "Main.kt abc123 -> def456 (+1 -1):\n-     println(\"hi\")\n+     println(\"bye\")"
+            )
         );
         assert_eq!(
             studio.revision_compare_report(snapshots, "abc123", "def456", Some("Gone.kt")),
@@ -30767,7 +30515,8 @@ mod tests {
 
         let consumer = studio.doc().unwrap().text.clone();
         assert!(
-            consumer.contains("<include layout=\"@layout/fragment_header\" android:id=\"@+id/header\""),
+            consumer
+                .contains("<include layout=\"@layout/fragment_header\" android:id=\"@+id/header\""),
             "{consumer}"
         );
         assert!(!consumer.contains("<ImageView"), "{consumer}");
@@ -30801,14 +30550,22 @@ mod tests {
         studio.style_name = "Widget.App.Save".to_string();
 
         let (style, view, report) = studio.style_preview().expect("preview");
-        assert!(style.contains("<item name=\"android:text\">Save</item>"), "{style}");
-        assert!(style.contains("<item name=\"android:padding\">8dp</item>"), "{style}");
+        assert!(
+            style.contains("<item name=\"android:text\">Save</item>"),
+            "{style}"
+        );
+        assert!(
+            style.contains("<item name=\"android:padding\">8dp</item>"),
+            "{style}"
+        );
         assert!(!style.contains("android:id"), "{style}");
         assert!(view.contains("android:id=\"@+id/save\""), "{view}");
         assert!(view.contains("style=\"@style/Widget.App.Save\""), "{view}");
         assert!(!view.contains("android:text"), "{view}");
         assert!(
-            report.iter().any(|line| line.contains("rendering preserved: true")),
+            report
+                .iter()
+                .any(|line| line.contains("rendering preserved: true")),
             "{report:?}"
         );
 
@@ -30848,10 +30605,6 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
-
-
-
-
 
     #[test]
     fn thread_track_report_expands_a_named_thread() {
@@ -30950,7 +30703,6 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn package_chain_expands_when_a_sibling_appears() {
         let root = scratch("package-sibling");
@@ -31022,7 +30774,10 @@ mod tests {
             .all(|(_, value)| value.is_empty()));
 
         // A template with the same name replaces the old one.
-        assert_eq!(studio.add_file_template("# name = Screen\nclass ${NAME}"), 1);
+        assert_eq!(
+            studio.add_file_template("# name = Screen\nclass ${NAME}"),
+            1
+        );
         // The stored text is the editable form, so it parses back.
         let text = crate::filetemplate::to_text(&studio.file_templates[0]);
         assert_eq!(crate::filetemplate::parse(&text).name, "Screen");
@@ -31075,7 +30830,6 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn creating_a_sibling_directory_stays_beside_the_selected_folder() {
         let root = scratch("sibling-dir");
@@ -31121,7 +30875,10 @@ mod tests {
         assert!(studio.dupdetect_open);
         let joined = studio.dupdetect_results.join("\n");
         assert!(joined.contains("A.kt:"), "{joined}");
-        assert!(joined.contains("<-> ") && joined.contains("B.kt:"), "{joined}");
+        assert!(
+            joined.contains("<-> ") && joined.contains("B.kt:"),
+            "{joined}"
+        );
 
         // A window longer than any file finds nothing.
         studio.dupdetect_window = 10_000;
@@ -31176,7 +30933,6 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn tabs_keep_independent_buffers() {
@@ -31352,7 +31108,6 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn closing_a_dirty_tab_asks_first() {
@@ -31628,11 +31383,15 @@ View#cover x=0 y=0 w=100 h=100 z=0 elevation=4dp
 View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
 
         assert_eq!(
-            studio.layout_snapshot_occluder(snapshot, "hidden").as_deref(),
+            studio
+                .layout_snapshot_occluder(snapshot, "hidden")
+                .as_deref(),
             Some("hidden is hidden behind cover")
         );
         assert_eq!(
-            studio.layout_snapshot_occluder(snapshot, "cover").as_deref(),
+            studio
+                .layout_snapshot_occluder(snapshot, "cover")
+                .as_deref(),
             Some("cover is visible")
         );
         // An unknown view has no answer.
@@ -31674,7 +31433,6 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn network_rules_alter_the_delivered_response() {
         let root = scratch("network-rules");
@@ -31697,7 +31455,11 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         assert_eq!(delivered.status, 500);
         assert_eq!(delivered.body, "{\"error\":\"boom\"}");
         assert_eq!(delivered.headers[0].1, "text/plain");
-        assert!(crate::networkrules::verify(500, "{\"error\":\"boom\"}", &delivered));
+        assert!(crate::networkrules::verify(
+            500,
+            "{\"error\":\"boom\"}",
+            &delivered
+        ));
 
         // No matching rule leaves the response untouched.
         assert_eq!(
@@ -31731,7 +31493,6 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         );
     }
 
-
     #[test]
     fn breadcrumbs_follow_the_active_file() {
         let root = scratch("breadcrumbs");
@@ -31743,10 +31504,7 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let mut studio = studio_for(&root);
         studio.request_file(&file);
         let trail = studio.breadcrumbs();
-        assert_eq!(
-            trail.last().map(String::as_str),
-            Some("MainActivity.java")
-        );
+        assert_eq!(trail.last().map(String::as_str), Some("MainActivity.java"));
         assert!(trail.contains(&"java".to_string()));
 
         let _ = fs::remove_dir_all(&root);
@@ -31780,8 +31538,6 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
             .is_empty());
         let _ = fs::remove_dir_all(&root);
     }
-
-
 
     #[test]
     fn bookmark_toggles_on_the_caret_line() {
@@ -31869,7 +31625,6 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn cpu_profile_attributes_folded_stacks_to_methods() {
         let root = scratch("cpu-profile");
@@ -31891,11 +31646,7 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         // The flame tree counts every frame inclusively.
         assert_eq!(
             studio.cpu_flame,
-            vec![
-                "com.app.Main 6",
-                "  com.app.Work 4",
-                "  com.app.Idle 2"
-            ]
+            vec!["com.app.Main 6", "  com.app.Work 4", "  com.app.Idle 2"]
         );
 
         let _ = fs::remove_dir_all(&root);
@@ -31917,8 +31668,8 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let root = scratch("method-trace");
         let file = root.join("capture.trace");
         // Text header plus two headerless records: enter and exit of `run`.
-        let mut bytes = b"*version\n2\nclock=wall\n*methods\n0x10\tcom.example.Main\trun\t()V\n*end\n"
-            .to_vec();
+        let mut bytes =
+            b"*version\n2\nclock=wall\n*methods\n0x10\tcom.example.Main\trun\t()V\n*end\n".to_vec();
         bytes.extend_from_slice(&1u16.to_le_bytes());
         bytes.extend_from_slice(&0x10u32.to_le_bytes());
         bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -31930,7 +31681,11 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
 
         studio.load_method_trace(&file);
 
-        assert!(studio.method_trace_summary.contains("v2"), "{}", studio.method_trace_summary);
+        assert!(
+            studio.method_trace_summary.contains("v2"),
+            "{}",
+            studio.method_trace_summary
+        );
         assert!(
             studio.method_trace_summary.contains("2 event(s)"),
             "{}",
@@ -32129,7 +31884,6 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
             .starts_with("  - 0 package(s), 0 header(s), 0 lib(s)"));
     }
 
-
     #[test]
     fn room_dao_shortcuts_and_prepare() {
         let root = scratch("room-dao");
@@ -32151,9 +31905,7 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
             "SELECT * FROM users"
         );
         assert_eq!(
-            studio
-                .room_dao_prepare(dao, "insert", "name=Ada")
-                .unwrap(),
+            studio.room_dao_prepare(dao, "insert", "name=Ada").unwrap(),
             "INSERT INTO users (name) VALUES ('Ada')"
         );
         // A missing value and an unknown method are refused.
@@ -32259,10 +32011,6 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
-
-
     #[test]
     fn postfix_template_expands_at_the_caret() {
         let root = scratch("postfix");
@@ -32275,7 +32023,10 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
 
         assert!(studio.postfix_applies());
         assert!(studio.apply_postfix_template());
-        assert_eq!(studio.doc().unwrap().text, "val ok = if ((a || b) && c) { }");
+        assert_eq!(
+            studio.doc().unwrap().text,
+            "val ok = if ((a || b) && c) { }"
+        );
 
         // After expansion there is no template suffix left to apply.
         assert!(!studio.postfix_applies());
@@ -32298,7 +32049,10 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
 
         let doc = studio.doc().unwrap();
         assert_eq!(doc.text, "    if (x) {\n        \n    }");
-        assert_eq!(doc.caret, crate::completestatement::caret_in_body(&doc.text));
+        assert_eq!(
+            doc.caret,
+            crate::completestatement::caret_in_body(&doc.text)
+        );
 
         // A finished statement is left alone.
         assert!(!studio.complete_current_statement());
@@ -32366,15 +32120,12 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
     #[test]
     fn room_migration_derives_the_missing_column_and_test_plan() {
         let root = scratch("room-migration");
         let mut studio = studio_for(&root);
         studio.room_schema_from =
-            r#"{"version": 1, "tables": [{"name": "users", "columns": ["id", "name"]}]}"#
-                .into();
+            r#"{"version": 1, "tables": [{"name": "users", "columns": ["id", "name"]}]}"#.into();
         studio.room_schema_to =
             r#"{"version": 2, "tables": [{"name": "users", "columns": ["id", "name", "email"]}]}"#
                 .into();
@@ -32387,7 +32138,8 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
             "{plan:?}"
         );
         assert!(
-            plan.iter().any(|line| line.contains("runMigrationsAndValidate")),
+            plan.iter()
+                .any(|line| line.contains("runMigrationsAndValidate")),
             "{plan:?}"
         );
         assert!(plan.iter().any(|line| line.contains("email")), "{plan:?}");
@@ -32402,11 +32154,6 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
 
         let _ = fs::remove_dir_all(&root);
     }
-
-
-
-
-
 
     #[test]
     fn recorded_macro_replays_two_edits_and_a_caret_move() {
@@ -32451,13 +32198,13 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
     #[test]
     fn refresh_highlight_tracks_edits_and_reuses_the_cache() {
         let root = scratch("highlight-incremental");
         let file = root.join("Big.kt");
-        let text: String = (0..300).map(|i| format!("val v{i} = {i} // note\n")).collect();
+        let text: String = (0..300)
+            .map(|i| format!("val v{i} = {i} // note\n"))
+            .collect();
         fs::write(&file, &text).unwrap();
         let mut studio = studio_for(&root);
         studio.request_file(&file);
@@ -32486,11 +32233,7 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
     fn live_table_update_appends_and_caps() {
         let root = scratch("live-table");
         let studio = studio_for(&root);
-        let view = crate::livetable::new(
-            "users",
-            vec!["a".to_string(), "b".to_string()],
-            2,
-        );
+        let view = crate::livetable::new("users", vec!["a".to_string(), "b".to_string()], 2);
 
         let (next, header) = studio.live_table_update(&view, "3|c\n3|c\nid|header\n4|d\n", 3);
         assert_eq!(next.rows, vec!["b", "c", "d"]);
@@ -32524,7 +32267,10 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let out = studio.doc().unwrap().text.clone();
         assert!(out.starts_with("class A {\n"), "{out}");
         assert!(out.ends_with("void g() {  }\n}\n"), "{out}");
-        assert!(out.contains("    void f() {\n        int x = 1;\n    }\n"), "{out}");
+        assert!(
+            out.contains("    void f() {\n        int x = 1;\n    }\n"),
+            "{out}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -32586,13 +32332,15 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn type_hierarchy_lists_supertypes_and_subtypes() {
         let root = scratch("type-hierarchy");
         let file = root.join("Shape.kt");
-        fs::write(&file, "interface Shape\nopen class Base : Shape\nclass Circle : Base\n")
-            .unwrap();
+        fs::write(
+            &file,
+            "interface Shape\nopen class Base : Shape\nclass Circle : Base\n",
+        )
+        .unwrap();
         let mut studio = studio_for(&root);
         studio.request_file(&file);
         let offset = studio.doc().unwrap().text.find("Circle").unwrap();
@@ -32719,7 +32467,10 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         );
         // An empty interval is reported, not skipped.
         let empty = studio.power_rail_report(capture, 100, 200);
-        assert!(empty.starts_with("0 sample(s), 0 rail(s), 0 uJ | avg 0 uA | peak none"), "{empty}");
+        assert!(
+            empty.starts_with("0 sample(s), 0 rail(s), 0 uJ | avg 0 uA | peak none"),
+            "{empty}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -32770,7 +32521,10 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let log = "abc1234 first\nabc9999 second\n";
         assert_eq!(
             studio.copy_commit_hash(log, "abc12").unwrap(),
-            ("abc1234".to_string(), "copied abc1234 (abc1234)".to_string())
+            (
+                "abc1234".to_string(),
+                "copied abc1234 (abc1234)".to_string()
+            )
         );
         // Ambiguous and unknown prefixes are errors, never a guess.
         assert!(studio.copy_commit_hash(log, "abc").is_err());
@@ -32827,8 +32581,16 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
             .map(|(group, _)| *group)
             .collect();
         use crate::projectintel::Group;
-        for expected in [Group::Module, Group::Activity, Group::Compose, Group::Resource] {
-            assert!(groups.contains(&expected), "missing {expected:?} in {groups:?}");
+        for expected in [
+            Group::Module,
+            Group::Activity,
+            Group::Compose,
+            Group::Resource,
+        ] {
+            assert!(
+                groups.contains(&expected),
+                "missing {expected:?} in {groups:?}"
+            );
         }
 
         studio.project_intel_query = "activity_main".to_string();
@@ -32861,8 +32623,7 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         assert!(!text.binary);
         assert_eq!(text.text, "{\n  \"a\": 1\n}");
 
-        let binary =
-            studio.http_body_view("Content-Type: image/png", "\u{89}PNG", true, 2);
+        let binary = studio.http_body_view("Content-Type: image/png", "\u{89}PNG", true, 2);
         assert!(binary.binary);
         assert_eq!(binary.text, "C2 89 … 3 more byte(s)");
 
@@ -32885,7 +32646,11 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let profile = ui.join("Profile.kt");
         fs::write(&profile, "fun show(user: User) {}\n").unwrap();
         let user_test = test.join("UserTest.kt");
-        fs::write(&user_test, "class UserTest { fun renders() { User(\"a\") } }\n").unwrap();
+        fs::write(
+            &user_test,
+            "class UserTest { fun renders() { User(\"a\") } }\n",
+        )
+        .unwrap();
 
         let mut studio = studio_for(&root);
         studio.request_file(&user);
@@ -32897,7 +32662,10 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let impact = studio.impact.clone().unwrap();
         assert_eq!(impact.symbol, "User");
         assert_eq!(impact.modules, vec!["app".to_string()]);
-        assert!(impact.tests.iter().any(|path| path.ends_with("UserTest.kt")));
+        assert!(impact
+            .tests
+            .iter()
+            .any(|path| path.ends_with("UserTest.kt")));
         let index = impact
             .references
             .iter()
@@ -33030,7 +32798,6 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         assert!(shown.contains("+let·x·=·1;"), "unexpected view: {shown}");
     }
 
-
     #[test]
     fn heap_reference_path_reaches_the_nearest_root() {
         let root = scratch("heap-reference");
@@ -33040,7 +32807,9 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         let classes = "1 com.app.Main\n2 com.app.View\n3 com.app.Activity";
 
         assert_eq!(
-            studio.heap_reference_path(edges, roots, classes, 1).as_deref(),
+            studio
+                .heap_reference_path(edges, roots, classes, 1)
+                .as_deref(),
             Some("distance 2 to root 3: com.app.Main -> com.app.View -> com.app.Activity (root)")
         );
         // An unreachable object and an empty graph have no path.
@@ -33075,7 +32844,11 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
         studio.lsp_find_usages_at_caret().unwrap();
 
         assert!(studio.references_open);
-        let lines: Vec<usize> = studio.references.iter().map(|location| location.line + 1).collect();
+        let lines: Vec<usize> = studio
+            .references
+            .iter()
+            .map(|location| location.line + 1)
+            .collect();
         // The declaration and the nested call are kept...
         assert_eq!(lines, vec![3, 4]);
         // ...and only from the a package.
@@ -33124,7 +32897,10 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
             ]
         );
         // The root has no path line, and an unknown frame has no lines.
-        assert_eq!(studio.flame_drilldown(folded, "main")[0], "self 0 sample(s)");
+        assert_eq!(
+            studio.flame_drilldown(folded, "main")[0],
+            "self 0 sample(s)"
+        );
         assert!(studio.flame_drilldown(folded, "missing").is_empty());
         assert!(studio.flame_drilldown("", "main").is_empty());
 
@@ -33233,14 +33009,25 @@ val url = \"https://example.com/XXX\"
         let mut studio = studio_for(&root);
         studio.seam_border = "9x9 2,0 3,0 6,0 7,0 0,4".to_string();
         let report = studio.seam_report();
-        assert!(report[0].contains("uneven horizontal stretch (2 region(s))"), "{report:?}");
-        assert!(report.iter().any(|line| line == "stretch region at x 2..3"), "{report:?}");
-        assert!(report.iter().any(|line| line == "stretch region at x 6..7"), "{report:?}");
-        assert!(report.iter().any(|line| line == "stretch region at y 4..4"), "{report:?}");
+        assert!(
+            report[0].contains("uneven horizontal stretch (2 region(s))"),
+            "{report:?}"
+        );
+        assert!(
+            report.iter().any(|line| line == "stretch region at x 2..3"),
+            "{report:?}"
+        );
+        assert!(
+            report.iter().any(|line| line == "stretch region at x 6..7"),
+            "{report:?}"
+        );
+        assert!(
+            report.iter().any(|line| line == "stretch region at y 4..4"),
+            "{report:?}"
+        );
         assert_eq!(report.last().unwrap(), "1 issue(s)");
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn todo_markers_are_listed_and_all_recognised() {
@@ -33345,7 +33132,10 @@ val url = \"https://example.com/XXX\"
             "adaptive icon: foreground, background, monochrome"
         );
         let text = studio.doc().unwrap().text.clone();
-        assert!(text.contains("<monochrome android:drawable=\"@drawable/ic_launcher_monochrome\"/>"), "{text}");
+        assert!(
+            text.contains("<monochrome android:drawable=\"@drawable/ic_launcher_monochrome\"/>"),
+            "{text}"
+        );
         assert!(studio.undo());
         assert_eq!(studio.doc().unwrap().text, xml);
 
@@ -33356,7 +33146,6 @@ val url = \"https://example.com/XXX\"
         assert!(studio.add_monochrome_layer().is_err());
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn graph_window_loads_rows_and_parent_topology() {
@@ -33369,8 +33158,7 @@ val url = \"https://example.com/XXX\"
 |/
 * aaaaaaa base
 ";
-        let parents =
-            "ddddddd bbbbbbb ccccccc\nbbbbbbb aaaaaaa\nccccccc aaaaaaa\naaaaaaa\n";
+        let parents = "ddddddd bbbbbbb ccccccc\nbbbbbbb aaaaaaa\nccccccc aaaaaaa\naaaaaaa\n";
         studio.load_git_graph(graph, parents);
         assert!(studio.git_graph_open);
         assert_eq!(studio.git_graph.len(), 4);
@@ -33454,8 +33242,6 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&store);
     }
 
-
-
     #[test]
     fn history_snapshots_are_listed_newest_first_and_pruned() {
         let root = scratch("history");
@@ -33483,7 +33269,9 @@ val url = \"https://example.com/XXX\"
         let xml = r#"<hierarchy><node class="android.widget.FrameLayout" bounds="[0,0][1080,1920]"><node class="android.widget.Button" text="Pay now" resource-id="com.example:id/pay" clickable="true" bounds="[0,1600][1000,1700]"/></node></hierarchy>"#;
 
         let rows = studio.layout_node_attributes(xml, 10, 1650, "");
-        assert!(rows.iter().any(|row| row == "class = android.widget.Button"));
+        assert!(rows
+            .iter()
+            .any(|row| row == "class = android.widget.Button"));
         assert!(rows.iter().any(|row| row.starts_with("bounds = ")));
         assert_eq!(
             studio.layout_node_attributes(xml, 10, 1650, "pay"),
@@ -33493,8 +33281,12 @@ val url = \"https://example.com/XXX\"
             ]
         );
         // Outside every view, or an unreadable dump, selects nothing.
-        assert!(studio.layout_node_attributes(xml, 5000, 5000, "").is_empty());
-        assert!(studio.layout_node_attributes("not xml", 0, 0, "").is_empty());
+        assert!(studio
+            .layout_node_attributes(xml, 5000, 5000, "")
+            .is_empty());
+        assert!(studio
+            .layout_node_attributes("not xml", 0, 0, "")
+            .is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -33516,14 +33308,23 @@ val url = \"https://example.com/XXX\"
         fs::write(&file, xml).unwrap();
         let mut studio = studio_for(&root);
         studio.request_file(&file);
-        assert_eq!(studio.array_items(), vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+        assert_eq!(
+            studio.array_items(),
+            vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
         studio.reorder_array_item(2, 0).unwrap();
-        assert_eq!(studio.array_items(), vec!["c".to_string(), "a".to_string(), "b".to_string()]);
+        assert_eq!(
+            studio.array_items(),
+            vec!["c".to_string(), "a".to_string(), "b".to_string()]
+        );
         // The runtime index order follows the XML order.
         let order = crate::arrayreorder::index_order(&studio.array_items());
         assert_eq!(order[0], (0, "c".to_string()));
         assert!(studio.undo());
-        assert_eq!(studio.array_items(), vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+        assert_eq!(
+            studio.array_items(),
+            vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -33542,8 +33343,14 @@ val url = \"https://example.com/XXX\"
         let summary = studio.insert_plural_quantity().unwrap();
         assert_eq!(summary, "3 quantity(ies): one, two, other");
         let text = studio.doc().unwrap().text.clone();
-        assert!(text.contains("<item quantity=\"two\">%d pairs</item>"), "{text}");
-        assert!(text.contains("<item quantity=\"other\">%d items</item>"), "{text}");
+        assert!(
+            text.contains("<item quantity=\"two\">%d pairs</item>"),
+            "{text}"
+        );
+        assert!(
+            text.contains("<item quantity=\"other\">%d items</item>"),
+            "{text}"
+        );
         assert!(studio.undo());
         assert_eq!(studio.doc().unwrap().text, xml);
         let _ = fs::remove_dir_all(&root);
@@ -33559,9 +33366,20 @@ val url = \"https://example.com/XXX\"
         studio.tile_size = "30x20".to_string();
 
         let lines = studio.tile_preview();
-        assert!(lines[0].contains("android:tileMode=\"repeat\""), "{lines:?}");
-        assert!(lines.iter().any(|line| line == "100x50 surface, 30x20 tile: 4x3 tiles"), "{lines:?}");
-        assert!(lines.iter().any(|line| line == "stretches: false"), "{lines:?}");
+        assert!(
+            lines[0].contains("android:tileMode=\"repeat\""),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "100x50 surface, 30x20 tile: 4x3 tiles"),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line == "stretches: false"),
+            "{lines:?}"
+        );
 
         // An unknown mode is reported instead of emitted.
         studio.tile_mode = "stretch".to_string();
@@ -33569,7 +33387,6 @@ val url = \"https://example.com/XXX\"
         assert!(lines[0].contains("unknown tile mode"), "{lines:?}");
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn icon_name_report_flags_shared_names() {
@@ -33629,7 +33446,8 @@ val url = \"https://example.com/XXX\"
     fn worker_detail_explains_the_selected_worker() {
         let root = scratch("worker-detail");
         let studio = studio_for(&root);
-        let dump = "123 com.app.SyncWorker FAILED attempt=3 next=120000 constraints=battery,network";
+        let dump =
+            "123 com.app.SyncWorker FAILED attempt=3 next=120000 constraints=battery,network";
 
         let rows = studio.worker_detail(dump, "123", &["network"]).unwrap();
         assert_eq!(
@@ -33644,7 +33462,10 @@ val url = \"https://example.com/XXX\"
             ]
         );
         // The short class name selects the same worker.
-        assert_eq!(studio.worker_detail(dump, "SyncWorker", &[]).unwrap().len(), 6);
+        assert_eq!(
+            studio.worker_detail(dump, "SyncWorker", &[]).unwrap().len(),
+            6
+        );
         // An unknown worker has no details.
         assert_eq!(studio.worker_detail(dump, "999", &[]), None);
 
@@ -33676,7 +33497,9 @@ val url = \"https://example.com/XXX\"
             "worker 999 is not listed"
         );
         assert_eq!(
-            studio.confirm_worker_cancelled("ENQUEUED", "CANCELLED").unwrap(),
+            studio
+                .confirm_worker_cancelled("ENQUEUED", "CANCELLED")
+                .unwrap(),
             "cancelled"
         );
         assert!(studio
@@ -33756,14 +33579,9 @@ val url = \"https://example.com/XXX\"
             ]
         );
         // Version only: every build of 1.4.2, including the 2-crash one.
-        assert_eq!(
-            studio.crash_release_issues(dump, "1.4.2", None).len(),
-            3
-        );
+        assert_eq!(studio.crash_release_issues(dump, "1.4.2", None).len(), 3);
         // Another release or an empty version matches nothing.
-        assert!(studio
-            .crash_release_issues(dump, "9.9.9", None)
-            .is_empty());
+        assert!(studio.crash_release_issues(dump, "9.9.9", None).is_empty());
         assert!(studio.crash_release_issues(dump, "", None).is_empty());
 
         let _ = fs::remove_dir_all(&root);
@@ -33826,7 +33644,6 @@ val url = \"https://example.com/XXX\"
 
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn line_operations_edit_the_whole_document() {
@@ -33904,7 +33721,6 @@ val url = \"https://example.com/XXX\"
         assert_eq!(studio.doc().unwrap().text, xml);
         let _ = fs::remove_dir_all(&root);
     }
-
 
     /// RS-050: `line:column` must apply both coordinates, clamped safely.
     #[test]
@@ -34060,7 +33876,10 @@ val url = \"https://example.com/XXX\"
         studio.doc_mut().unwrap().set_caret(offset, offset);
         studio.cursor = line_col_at(text, offset);
         let result = studio.rename_across_project("flavor");
-        assert!(result.is_err(), "unopened files must block a lexical rename");
+        assert!(
+            result.is_err(),
+            "unopened files must block a lexical rename"
+        );
         assert_eq!(
             studio.doc().unwrap().text,
             text,
@@ -34235,7 +34054,9 @@ val url = \"https://example.com/XXX\"
         assert!(results
             .iter()
             .any(|declaration| declaration.name == "MainActivity"));
-        assert!(results.iter().any(|declaration| declaration.name == "onCreate"));
+        assert!(results
+            .iter()
+            .any(|declaration| declaration.name == "onCreate"));
 
         studio.class_search_query = "mainact".to_string();
         let results = studio.class_search_results();
@@ -34331,7 +34152,6 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn custom_extension_opens_with_the_associated_language() {
         let root = scratch("file-assoc");
@@ -34349,8 +34169,6 @@ val url = \"https://example.com/XXX\"
 
         let _ = fs::remove_dir_all(&root);
     }
-
-
 
     #[test]
     fn utf16_files_open_and_save_in_their_encoding() {
@@ -34401,7 +34219,10 @@ val url = \"https://example.com/XXX\"
 
         let mut studio = studio_for(&root);
         studio.request_file(&file);
-        assert!(studio.tabs.is_empty(), "binary file entered the text editor");
+        assert!(
+            studio.tabs.is_empty(),
+            "binary file entered the text editor"
+        );
         let (path, text) = studio.hex_view.clone().unwrap();
         assert_eq!(path, file);
         assert!(text.contains("41"));
@@ -34425,7 +34246,6 @@ val url = \"https://example.com/XXX\"
         assert!(summary.contains("tablet: ok"), "{summary}");
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn indent_conversion_runs_through_line_operations() {
@@ -34462,7 +34282,9 @@ val url = \"https://example.com/XXX\"
         // Elements in document order: LinearLayout, Button, Button.
         studio.select_layout_element(2);
         assert_eq!(studio.layout_attr_text, "B");
-        studio.apply_layout_attribute("android:text", "Save").unwrap();
+        studio
+            .apply_layout_attribute("android:text", "Save")
+            .unwrap();
         let text = studio.doc().unwrap().text.clone();
         assert!(
             text.contains("android:text=\"A\""),
@@ -34512,7 +34334,8 @@ val url = \"https://example.com/XXX\"
     fn insert_widget_places_under_the_selected_parent_with_a_placement() {
         let root = scratch("insert-widget");
         let file = root.join("activity_main.xml");
-        let xml = "<LinearLayout android:orientation=\"vertical\">\n    <Button />\n</LinearLayout>\n";
+        let xml =
+            "<LinearLayout android:orientation=\"vertical\">\n    <Button />\n</LinearLayout>\n";
         fs::write(&file, xml).unwrap();
 
         let mut studio = studio_for(&root);
@@ -34530,7 +34353,11 @@ val url = \"https://example.com/XXX\"
         assert!(text.contains("android:id=\"@+id/text_view\""), "{text}");
 
         // The selected element is the new widget and its rectangle loads back.
-        let start = studio.layout_editor.selected().expect("new widget selected").start;
+        let start = studio
+            .layout_editor
+            .selected()
+            .expect("new widget selected")
+            .start;
         assert_eq!(start, widget);
         let placement = crate::layout_editor::load(&text, start).expect("placement persisted");
         assert_eq!(placement.element, start);
@@ -34567,7 +34394,10 @@ val url = \"https://example.com/XXX\"
             .add_constraint("parent", "start", "start", 16.0)
             .unwrap();
         let text = studio.doc().unwrap().text.clone();
-        assert!(text.contains("app:layout_constraintStart_toStartOf=\"parent\""), "{text}");
+        assert!(
+            text.contains("app:layout_constraintStart_toStartOf=\"parent\""),
+            "{text}"
+        );
         assert!(text.contains("app:layout_marginStart=\"16dp\""), "{text}");
 
         let positions = studio.constraint_positions();
@@ -34644,16 +34474,15 @@ val url = \"https://example.com/XXX\"
     fn parameterized_results_keep_distinct_cases_and_worst_outcome() {
         let root = scratch("param-results");
         let mut studio = studio_for(&root);
-        let case = |name: &str, status: crate::testreport::TestStatus| {
-            crate::testreport::TestCase {
+        let case =
+            |name: &str, status: crate::testreport::TestStatus| crate::testreport::TestCase {
                 class: "com.example.ParamTest".to_string(),
                 name: name.to_string(),
                 status,
                 duration_ms: 1,
                 failure: None,
                 output: String::new(),
-            }
-        };
+            };
         studio.test_suites = vec![crate::testreport::TestSuite {
             name: "ParamTest".to_string(),
             cases: vec![
@@ -34740,8 +34569,7 @@ val url = \"https://example.com/XXX\"
             abi: "x86_64".to_string(),
             path: root.join("system-images"),
         }];
-        studio.avd_wizard_profiles =
-            crate::avd::parse_hardware_profiles(DEFAULT_HARDWARE_PROFILES);
+        studio.avd_wizard_profiles = crate::avd::parse_hardware_profiles(DEFAULT_HARDWARE_PROFILES);
         studio.avd_wizard_name = "Test_AVD".to_string();
         studio.avd_wizard_ram = 1024;
 
@@ -34793,8 +34621,6 @@ val url = \"https://example.com/XXX\"
 
         let _ = fs::remove_dir_all(&root);
     }
-
-
 
     #[test]
     fn find_matches_respect_case_and_offsets() {
@@ -34851,7 +34677,10 @@ val url = \"https://example.com/XXX\"
         let hits = studio.file_candidates("strings");
         assert_eq!(hits.len(), 1);
         assert!(hits[0].1.ends_with("app/src/strings.xml"));
-        assert!(hits[0].1.contains('/'), "candidates use project-relative paths");
+        assert!(
+            hits[0].1.contains('/'),
+            "candidates use project-relative paths"
+        );
 
         let all = studio.file_candidates("");
         assert!(all.len() >= 3, "empty query should list project files");
@@ -34956,8 +34785,6 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
     #[test]
     fn history_walks_back_and_forward_between_edits() {
         let root = scratch("history");
@@ -34974,12 +34801,18 @@ val url = \"https://example.com/XXX\"
         assert!(!studio.can_nav_forward());
 
         assert!(studio.nav_back());
-        assert_eq!(studio.doc().map(|d| d.file_name()), Some("a.txt".to_string()));
+        assert_eq!(
+            studio.doc().map(|d| d.file_name()),
+            Some("a.txt".to_string())
+        );
         assert!(!studio.can_nav_back());
         assert!(studio.can_nav_forward());
 
         assert!(studio.nav_forward());
-        assert_eq!(studio.doc().map(|d| d.file_name()), Some("b.txt".to_string()));
+        assert_eq!(
+            studio.doc().map(|d| d.file_name()),
+            Some("b.txt".to_string())
+        );
         assert_eq!(studio.cursor, (2, 1));
         assert!(!studio.nav_forward());
 
@@ -35074,7 +34907,11 @@ val url = \"https://example.com/XXX\"
         // Dirty siblings now open a prompt instead of refusing outright.
         assert_eq!(studio.close_other_tabs(0), Ok(()));
         assert_eq!(studio.close_others_pending(), Some(0));
-        assert_eq!(studio.tabs.len(), 2, "dirty tabs must survive until resolved");
+        assert_eq!(
+            studio.tabs.len(),
+            2,
+            "dirty tabs must survive until resolved"
+        );
         studio.resolve_close_others(false);
         assert_eq!(studio.tabs.len(), 1);
         assert_eq!(studio.tabs[0].path, a);
@@ -35112,11 +34949,18 @@ val url = \"https://example.com/XXX\"
         // Reset restores the built-in chord and clears the conflict.
         studio.keymap_reset("save");
         assert!(studio.keymap_conflicts().is_empty());
-        assert!(studio.keymap.bindings.iter().any(|binding| binding.action == "save"
-            && crate::keymap::format_chord(&binding.chord) == "Ctrl+S"));
+        assert!(studio
+            .keymap
+            .bindings
+            .iter()
+            .any(|binding| binding.action == "save"
+                && crate::keymap::format_chord(&binding.chord) == "Ctrl+S"));
 
         studio.keymap_reset_all();
-        assert_eq!(studio.keymap.bindings, crate::keymap::default_keymap().bindings);
+        assert_eq!(
+            studio.keymap.bindings,
+            crate::keymap::default_keymap().bindings
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -35142,7 +34986,10 @@ val url = \"https://example.com/XXX\"
             })
         );
         // A partial entry keeps defaults instead of failing.
-        assert_eq!(layout_from(&serde_json::json!({})), Some(SavedLayout::default()));
+        assert_eq!(
+            layout_from(&serde_json::json!({})),
+            Some(SavedLayout::default())
+        );
         assert_eq!(layout_from(&serde_json::json!("text")), None);
 
         for view in [ProjectView::Project, ProjectView::Android] {
@@ -35168,8 +35015,6 @@ val url = \"https://example.com/XXX\"
         );
         let _ = fs::remove_dir_all(&root);
     }
-
-
 
     #[test]
     fn editor_line_commands_edit_the_caret_line() {
@@ -35252,8 +35097,6 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
     #[test]
     fn toggle_comment_uses_xml_comments() {
         let root = scratch("xml-comment");
@@ -35333,9 +35176,15 @@ val url = \"https://example.com/XXX\"
         studio.request_file(&a);
 
         assert!(studio.nav_back());
-        assert_eq!(studio.doc().map(|d| d.file_name()), Some("b.txt".to_string()));
+        assert_eq!(
+            studio.doc().map(|d| d.file_name()),
+            Some("b.txt".to_string())
+        );
         assert!(studio.nav_forward());
-        assert_eq!(studio.doc().map(|d| d.file_name()), Some("a.txt".to_string()));
+        assert_eq!(
+            studio.doc().map(|d| d.file_name()),
+            Some("a.txt".to_string())
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -35389,8 +35238,6 @@ val url = \"https://example.com/XXX\"
 
         let _ = fs::remove_dir_all(&root);
     }
-
-
 
     #[test]
     fn non_ascii_selection_replacement_undoes_in_one_step() {
@@ -35510,8 +35357,6 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
     #[test]
     fn closing_a_project_is_prompted_when_a_tab_is_dirty() {
         let root = scratch("close-project-prompt");
@@ -35587,7 +35432,10 @@ val url = \"https://example.com/XXX\"
         let destination = studio.finish_new_project().unwrap();
         assert_eq!(destination, root.join("Hello & Co"));
         assert_eq!(studio.project.as_deref(), Some(destination.as_path()));
-        assert!(studio.new_project.is_none(), "the wizard closes after Finish");
+        assert!(
+            studio.new_project.is_none(),
+            "the wizard closes after Finish"
+        );
         assert_eq!(
             studio.doc().map(|d| d.file_name()),
             Some("MainActivity.java".to_string()),
@@ -35748,10 +35596,10 @@ val url = \"https://example.com/XXX\"
         assert!(nodes.iter().any(|n| n.label == "layout"));
         assert!(nodes.iter().any(|n| n.label == "values"));
         assert!(
-            nodes
-                .iter()
-                .any(|n| n.label == "activity_main.xml"
-                    && n.file.as_ref().is_some_and(|p| p.ends_with(Path::new("src/main/res/layout/activity_main.xml")))),
+            nodes.iter().any(|n| n.label == "activity_main.xml"
+                && n.file.as_ref().is_some_and(
+                    |p| p.ends_with(Path::new("src/main/res/layout/activity_main.xml"))
+                )),
             "layout row should point at the real file"
         );
         assert!(
@@ -35783,8 +35631,8 @@ val url = \"https://example.com/XXX\"
         let (model, project) = variants_fixture_model();
         let mut studio = studio_for(&project);
         studio.apply_sync(model);
-        let file = project
-            .join("products/client/src/main/java/com/example/variants/MainActivity.java");
+        let file =
+            project.join("products/client/src/main/java/com/example/variants/MainActivity.java");
         assert_eq!(
             studio.copy_path_from_content_root(&file),
             "src/main/java/com/example/variants/MainActivity.java"
@@ -35792,7 +35640,9 @@ val url = \"https://example.com/XXX\"
         // Outside every content root the absolute path is kept.
         let outside = std::env::temp_dir().join("Elsewhere.kt");
         assert!(
-            studio.copy_path_from_content_root(&outside).ends_with("Elsewhere.kt"),
+            studio
+                .copy_path_from_content_root(&outside)
+                .ends_with("Elsewhere.kt"),
             "outside path should stay absolute"
         );
     }
@@ -35804,7 +35654,11 @@ val url = \"https://example.com/XXX\"
         fs::create_dir_all(java.join("com/app/ui/home")).unwrap();
         fs::create_dir_all(java.join("com/app/ui/settings")).unwrap();
         fs::write(java.join("com/app/ui/home/Home.java"), "class Home {}").unwrap();
-        fs::write(java.join("com/app/ui/settings/Settings.java"), "class Settings {}").unwrap();
+        fs::write(
+            java.join("com/app/ui/settings/Settings.java"),
+            "class Settings {}",
+        )
+        .unwrap();
         let variant = crate::sync::Variant {
             module_path: ":app".into(),
             module_name: "app".into(),
@@ -35830,8 +35684,14 @@ val url = \"https://example.com/XXX\"
         assert!(!labels.contains(&"com.app.ui.home"), "{labels:?}");
         // The fully qualified names survive in the keys.
         let keys: Vec<&str> = flat.iter().map(|n| n.key.as_str()).collect();
-        assert!(keys.iter().any(|k| k.ends_with("/com.app.ui.home")), "{keys:?}");
-        assert!(keys.iter().any(|k| k.ends_with("/com.app.ui.settings")), "{keys:?}");
+        assert!(
+            keys.iter().any(|k| k.ends_with("/com.app.ui.home")),
+            "{keys:?}"
+        );
+        assert!(
+            keys.iter().any(|k| k.ends_with("/com.app.ui.settings")),
+            "{keys:?}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -35844,17 +35704,12 @@ val url = \"https://example.com/XXX\"
 
         let layout = project.join("products/client/src/main/res/layout/activity_main.xml");
         studio.request_file(&layout);
-        let offset = studio
-            .doc()
-            .unwrap()
-            .text
-            .find("@string/app_name")
-            .unwrap()
-            + 3;
+        let offset = studio.doc().unwrap().text.find("@string/app_name").unwrap() + 3;
         studio.goto_declaration_at(&layout, offset).unwrap();
         let doc = studio.doc().unwrap();
         assert!(
-            doc.path.ends_with(Path::new("src/free/res/values/overlay.xml")),
+            doc.path
+                .ends_with(Path::new("src/free/res/values/overlay.xml")),
             "freeDebug must open the free declaration: {:?}",
             doc.path
         );
@@ -36015,7 +35870,8 @@ val url = \"https://example.com/XXX\"
         let mut studio = studio_for(&project);
         studio.apply_sync(model);
 
-        let activity = project.join("products/client/src/main/java/com/example/variants/MainActivity.java");
+        let activity =
+            project.join("products/client/src/main/java/com/example/variants/MainActivity.java");
         studio.request_file(&activity);
         let offset = studio
             .doc()
@@ -36026,14 +35882,22 @@ val url = \"https://example.com/XXX\"
             + 3;
         studio.goto_declaration_at(&activity, offset).unwrap();
         let doc = studio.doc().unwrap();
-        assert!(doc.path.ends_with(Path::new("src/main/res/values/strings.xml")));
+        assert!(doc
+            .path
+            .ends_with(Path::new("src/main/res/values/strings.xml")));
         assert_eq!(selected_text(doc), "only_main");
 
         // The same Java reference follows the selected variant too.
         studio.request_file(&activity);
         let text = studio.doc().unwrap().text.clone();
         studio.doc_mut().unwrap().text = text.replace("R.string.only_main", "R.string.app_name");
-        let offset = studio.doc().unwrap().text.find("R.string.app_name").unwrap() + 3;
+        let offset = studio
+            .doc()
+            .unwrap()
+            .text
+            .find("R.string.app_name")
+            .unwrap()
+            + 3;
         studio.goto_declaration_at(&activity, offset).unwrap();
         assert!(studio
             .doc()
@@ -36042,7 +35906,13 @@ val url = \"https://example.com/XXX\"
             .ends_with(Path::new("src/free/res/values/overlay.xml")));
         studio.selected_config = 1;
         studio.request_file(&activity);
-        let offset = studio.doc().unwrap().text.find("R.string.app_name").unwrap() + 3;
+        let offset = studio
+            .doc()
+            .unwrap()
+            .text
+            .find("R.string.app_name")
+            .unwrap()
+            + 3;
         studio.goto_declaration_at(&activity, offset).unwrap();
         assert!(
             studio
@@ -36056,12 +35926,14 @@ val url = \"https://example.com/XXX\"
         studio.request_file(&activity);
         let text = studio.doc().unwrap().text.clone();
         let missing = text.find("R.string.app_name").unwrap() + 3;
-        studio.doc_mut().unwrap().text = text.replace("R.string.app_name", "R.string.does_not_exist");
+        studio.doc_mut().unwrap().text =
+            text.replace("R.string.app_name", "R.string.does_not_exist");
         let error = studio.goto_declaration_at(&activity, missing).unwrap_err();
         assert!(error.contains("No declaration"), "{error}");
 
         // A file whose R is another module's must not claim a local match.
-        let foreign = project.join("products/client/src/main/java/com/example/variants/Foreign.java");
+        let foreign =
+            project.join("products/client/src/main/java/com/example/variants/Foreign.java");
         fs::write(
             &foreign,
             "package com.example.variants;\nimport com.other.R;\nclass Foreign { int x = R.string.app_name; }\n",
@@ -36094,9 +35966,17 @@ val url = \"https://example.com/XXX\"
 
         assert_eq!(search(&mut studio), 1, "the dump file is searched at first");
         studio.exclude_folder(&root.join("dump"));
-        assert_eq!(search(&mut studio), 0, "an excluded folder must not be searched");
+        assert_eq!(
+            search(&mut studio),
+            0,
+            "an excluded folder must not be searched"
+        );
         studio.include_folder(&root.join("dump"));
-        assert_eq!(search(&mut studio), 1, "including it again restores the hit");
+        assert_eq!(
+            search(&mut studio),
+            1,
+            "including it again restores the hit"
+        );
     }
 
     #[test]
@@ -36140,7 +36020,6 @@ val url = \"https://example.com/XXX\"
         assert_eq!(test.depth, main.depth, "disabled nesting shows peers");
     }
 
-
     #[test]
     fn find_in_files_searches_saved_and_unsaved_files_and_excludes_build() {
         let root = scratch("find-files");
@@ -36176,7 +36055,11 @@ val url = \"https://example.com/XXX\"
             .collect();
         assert_eq!(relatives, vec!["src/Buffer.java", "src/Saved.java"]);
         let buffer_hits = &studio.find_in_files.results[0].matches;
-        assert_eq!(buffer_hits.len(), 1, "fresh and disk copies must not duplicate");
+        assert_eq!(
+            buffer_hits.len(),
+            1,
+            "fresh and disk copies must not duplicate"
+        );
         assert!(buffer_hits[0].preview.contains("needleUnsaved"));
         assert!(!buffer_hits[0].preview.contains("needleOnDisk"));
 
@@ -36213,7 +36096,11 @@ val url = \"https://example.com/XXX\"
         assert_eq!(studio.doc().map(|d| d.file_name()), Some("b.txt".into()));
         assert!(studio.nav_back());
         assert_eq!(studio.doc().map(|d| d.file_name()), Some("a.txt".into()));
-        assert_eq!(studio.doc().unwrap().caret, 7, "Back must restore the original caret");
+        assert_eq!(
+            studio.doc().unwrap().caret,
+            7,
+            "Back must restore the original caret"
+        );
 
         // A hit in the file already open must also leave a separate history
         // entry; otherwise Back would stay on the match.
@@ -36333,12 +36220,6 @@ val url = \"https://example.com/XXX\"
         let _ = fs::remove_dir_all(&first);
         let _ = fs::remove_dir_all(&second);
     }
-
-
-
-
-
-
 
     #[test]
     fn stale_find_results_never_replace_a_newer_query() {
@@ -36592,17 +36473,26 @@ val url = \"https://example.com/XXX\"
             matches!(studio.sync, SyncState::Ready { .. }),
             "typing must not start Gradle"
         );
-        assert!(studio.android_cache.is_some(), "typing should not rebuild the tree");
+        assert!(
+            studio.android_cache.is_some(),
+            "typing should not rebuild the tree"
+        );
 
         studio.save_active().unwrap();
-        assert!(studio.android_cache.is_none(), "saving a resource should refresh rows");
+        assert!(
+            studio.android_cache.is_none(),
+            "saving a resource should refresh rows"
+        );
 
         let _ = studio.android_nodes();
         let added = project.join("products/client/src/free/res/values/extra.xml");
-        fs::write(&added, "<resources><string name=\"extra\">Extra</string></resources>\n").unwrap();
-        studio.android_checked = Some(
-            std::time::Instant::now() - std::time::Duration::from_secs(10),
-        );
+        fs::write(
+            &added,
+            "<resources><string name=\"extra\">Extra</string></resources>\n",
+        )
+        .unwrap();
+        studio.android_checked =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(10));
         studio.maintain_android_view();
         assert!(
             studio.android_cache.is_none(),
@@ -36645,7 +36535,11 @@ val url = \"https://example.com/XXX\"
 
         let error = doc.save().unwrap_err();
         assert!(matches!(error, SaveError::Conflict), "{error}");
-        assert_eq!(fs::read_to_string(&file).unwrap(), "C", "C must stay on disk");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "C",
+            "C must stay on disk"
+        );
         assert_eq!(doc.text, "B", "B must stay in the editor");
         assert!(doc.dirty());
 
@@ -36702,7 +36596,11 @@ val url = \"https://example.com/XXX\"
         assert!(matches!(error, SaveError::Io(_)), "{error}");
         drop(lock);
 
-        assert_eq!(fs::read_to_string(&file).unwrap(), "A", "original was damaged");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "A",
+            "original was damaged"
+        );
         assert_eq!(doc.text, "B");
         assert!(doc.dirty());
         let leftovers = fs::read_dir(&root)
@@ -36742,7 +36640,10 @@ val url = \"https://example.com/XXX\"
         let error = studio.run_active().unwrap_err();
         assert!(error.contains("did not start"), "{error}");
         assert!(studio.run.is_none(), "the build must not start");
-        assert!(studio.save_conflict.is_some(), "the conflict dialog must open");
+        assert!(
+            studio.save_conflict.is_some(),
+            "the conflict dialog must open"
+        );
         assert_eq!(fs::read_to_string(&file).unwrap(), "C");
         assert_eq!(studio.doc().unwrap().text, "B");
         assert!(studio.doc().unwrap().dirty());
@@ -36792,10 +36693,11 @@ val url = \"https://example.com/XXX\"
             .as_deref()
             .unwrap_or("")
             .contains("Repository"));
-        assert!(!studio
-            .completions
-            .iter()
-            .any(|item| item.detail.as_deref().unwrap_or("").starts_with("Other")));
+        assert!(!studio.completions.iter().any(|item| item
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("Other")));
 
         studio.apply_completion(0);
         assert!(studio.doc().unwrap().text.contains("repository.save()"));
@@ -37201,9 +37103,7 @@ not a snapshot line
         assert!(studio.asset_pack_errors().is_empty());
 
         // A reload takes the new modes and reports a pack that cannot ship.
-        studio.load_asset_packs(
-            ":sample fast-follow assets/level2.png\n:bad sideways b.png\n",
-        );
+        studio.load_asset_packs(":sample fast-follow assets/level2.png\n:bad sideways b.png\n");
         assert_eq!(
             studio.asset_pack_delivery("sample").as_deref(),
             Some("fast-follow")
@@ -37233,7 +37133,9 @@ not a snapshot line
         assert!(studio.safeargs_summary().contains("home_to_detail"));
 
         let xml = studio.safe_direction_xml("actionHomeToDetail").unwrap();
-        assert!(xml.iter().any(|line| line.contains("action_home_to_detail")));
+        assert!(xml
+            .iter()
+            .any(|line| line.contains("action_home_to_detail")));
         assert!(xml.iter().any(|line| line.contains("argType=\"integer\"")));
 
         studio.open_safe_direction("actionHomeToDetail").unwrap();
@@ -37244,10 +37146,6 @@ not a snapshot line
 
         let _ = fs::remove_dir_all(&root);
     }
-
-
-
-
 
     #[test]
     fn cpu_profile_builds_top_down_and_bottom_up_views() {
@@ -37289,16 +37187,6 @@ not a snapshot line
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
-
-
-
-
-
-
-
-
     #[test]
     fn generate_overrides_inserts_the_active_file_language() {
         let root = scratch("generate-overrides-language");
@@ -37323,7 +37211,10 @@ not a snapshot line
         studio.request_file(&child_java);
         studio.cursor = (2, 1);
         studio.open_generate_overrides();
-        assert!(studio.generate_overrides_open, "no members offered for Java");
+        assert!(
+            studio.generate_overrides_open,
+            "no members offered for Java"
+        );
         studio.apply_generate_overrides().unwrap();
         let java = studio.doc().unwrap().text.clone();
         assert!(
@@ -37336,14 +37227,20 @@ not a snapshot line
         studio.request_file(&child_kotlin);
         studio.cursor = (2, 1);
         studio.open_generate_overrides();
-        assert!(studio.generate_overrides_open, "no members offered for Kotlin");
+        assert!(
+            studio.generate_overrides_open,
+            "no members offered for Kotlin"
+        );
         studio.apply_generate_overrides().unwrap();
         let kotlin = studio.doc().unwrap().text.clone();
         assert!(
             kotlin.contains("override fun greet(name: String): String {"),
             "{kotlin}"
         );
-        assert!(!kotlin.contains("@Override"), "Java leaked into Kotlin: {kotlin}");
+        assert!(
+            !kotlin.contains("@Override"),
+            "Java leaked into Kotlin: {kotlin}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -37568,7 +37465,11 @@ fun main() {
         let root = scratch("source-roots-model");
         let shared = root.join("build/generated/kotlin/com/example");
         fs::create_dir_all(&shared).unwrap();
-        fs::write(shared.join("Shared.kt"), "package com.example\nclass Shared\n").unwrap();
+        fs::write(
+            shared.join("Shared.kt"),
+            "package com.example\nclass Shared\n",
+        )
+        .unwrap();
         let debug = root.join("build/generated/source/kapt/debug/com/example");
         fs::create_dir_all(&debug).unwrap();
         fs::write(
@@ -37777,10 +37678,7 @@ fun main() {
         let upgraded = fs::read_to_string(&root_file).unwrap();
         assert!(upgraded.contains("8.7.0"), "{upgraded}");
         let app = fs::read_to_string(&app_file).unwrap();
-        assert!(
-            app.contains("8.3.0"),
-            "stale edit must be skipped: {app}"
-        );
+        assert!(app.contains("8.3.0"), "stale edit must be skipped: {app}");
         let feature = fs::read_to_string(&feature_file).unwrap();
         assert!(
             feature.contains("8.2.0"),
@@ -37825,7 +37723,10 @@ fun main() {
             "{persisted}"
         );
         assert_eq!(
-            studio.gradle_jdk_choice.as_ref().map(|choice| choice.path.as_str()),
+            studio
+                .gradle_jdk_choice
+                .as_ref()
+                .map(|choice| choice.path.as_str()),
             Some(env_jdk)
         );
 
@@ -37836,7 +37737,10 @@ fun main() {
         let persisted = fs::read_to_string(&properties).unwrap();
         assert!(!persisted.contains("org.gradle.java.home"), "{persisted}");
         assert_eq!(
-            studio.gradle_jdk_choice.as_ref().map(|choice| choice.source.as_str()),
+            studio
+                .gradle_jdk_choice
+                .as_ref()
+                .map(|choice| choice.source.as_str()),
             Some("JAVA_HOME")
         );
 
@@ -38042,7 +37946,6 @@ fun main() {
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn manifest_merge_prefers_agp_blame_and_falls_back_locally() {
         let root = scratch("merged-manifest-blame");
@@ -38053,9 +37956,8 @@ fun main() {
             "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example.local\">\n    <application android:label=\"FromLocal\" />\n</manifest>\n",
         )
         .unwrap();
-        let blame_dir = root.join(
-            "build/intermediates/manifest_merge_blame_file/debug/processDebugManifest",
-        );
+        let blame_dir =
+            root.join("build/intermediates/manifest_merge_blame_file/debug/processDebugManifest");
         fs::create_dir_all(&blame_dir).unwrap();
         let blame = blame_dir.join("manifest-merger-blame-debug-report.txt");
         fs::write(
@@ -38151,8 +38053,14 @@ fun main() {
                 .unwrap_or_else(|error| panic!("{relative}: {error}"))
         };
         let adaptive = read("mipmap-anydpi-v26/ic_launcher.xml");
-        assert!(adaptive.contains("@drawable/ic_launcher_foreground"), "{adaptive}");
-        assert!(adaptive.contains("@color/ic_launcher_background"), "{adaptive}");
+        assert!(
+            adaptive.contains("@drawable/ic_launcher_foreground"),
+            "{adaptive}"
+        );
+        assert!(
+            adaptive.contains("@color/ic_launcher_background"),
+            "{adaptive}"
+        );
         read("mipmap-anydpi-v26/ic_launcher_round.xml");
         read("drawable/ic_launcher_foreground.xml");
         let background = read("values/ic_launcher_background.xml");
@@ -38219,9 +38127,8 @@ fun main() {
             "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <uses-permission android:name=\"android.permission.INTERNET\" />\n</manifest>\n",
         )
         .unwrap();
-        let blame_dir = root.join(
-            "build/intermediates/manifest_merge_blame_file/debug/processDebugManifest",
-        );
+        let blame_dir =
+            root.join("build/intermediates/manifest_merge_blame_file/debug/processDebugManifest");
         fs::create_dir_all(&blame_dir).unwrap();
         fs::write(
             blame_dir.join("manifest-merger-blame-debug-report.txt"),
@@ -38296,7 +38203,9 @@ fun main() {
             .apply_layout_attribute("android:visibility", "maybe")
             .is_err());
 
-        studio.apply_layout_attribute("android:text", "Save").unwrap();
+        studio
+            .apply_layout_attribute("android:text", "Save")
+            .unwrap();
         studio
             .apply_layout_attribute("android:layout_width", "120dp")
             .unwrap();
@@ -38453,8 +38362,6 @@ fun main() {
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
     #[test]
     fn assign_id_for_layout_elements_is_collision_free_and_one_undo_step() {
         let root = scratch("layout-assign-id");
@@ -38514,7 +38421,10 @@ fun main() {
         let text = studio.doc().unwrap().text.clone();
         assert!(text.contains("android:layout_margin=\"8dp\""), "{text}");
         assert!(text.contains("android:layout_marginTop=\"4dp\""), "{text}");
-        assert!(text.contains("android:layout_marginLeft=\"16dp\""), "{text}");
+        assert!(
+            text.contains("android:layout_marginLeft=\"16dp\""),
+            "{text}"
+        );
         assert!(studio.undo());
         assert_eq!(studio.doc().unwrap().text, original);
 
@@ -38526,13 +38436,11 @@ fun main() {
         assert!(text.contains("android:layout_margin=\"8dp\""), "{text}");
         assert!(text.contains("android:layout_marginTop=\"4dp\""), "{text}");
         assert!(studio.undo());
-        assert!(
-            studio
-                .doc()
-                .unwrap()
-                .text
-                .contains("android:layout_marginLeft=\"16dp\"")
-        );
+        assert!(studio
+            .doc()
+            .unwrap()
+            .text
+            .contains("android:layout_marginLeft=\"16dp\""));
         assert!(studio.undo());
         assert_eq!(studio.doc().unwrap().text, original);
 
@@ -38580,18 +38488,20 @@ fun main() {
         assert_eq!(studio.preview_background(), Some("#ABCDEF".to_string()));
 
         // compose_config shows the theme-derived background too.
-        studio.compose_targets.push(crate::composepreview::PreviewTarget {
-            function: "Home".to_string(),
-            path: root.join("Home.kt").display().to_string(),
-            line: 1,
-            annotation: crate::composepreview::PreviewAnnotation {
-                name: "@Preview".to_string(),
-                params: vec![
-                    ("theme".to_string(), "\"Theme.Two\"".to_string()),
-                    ("showBackground".to_string(), "true".to_string()),
-                ],
-            },
-        });
+        studio
+            .compose_targets
+            .push(crate::composepreview::PreviewTarget {
+                function: "Home".to_string(),
+                path: root.join("Home.kt").display().to_string(),
+                line: 1,
+                annotation: crate::composepreview::PreviewAnnotation {
+                    name: "@Preview".to_string(),
+                    params: vec![
+                        ("theme".to_string(), "\"Theme.Two\"".to_string()),
+                        ("showBackground".to_string(), "true".to_string()),
+                    ],
+                },
+            });
         studio.select_compose_target(0);
         assert_eq!(studio.compose_theme_background.as_deref(), Some("#222222"));
         assert!(
@@ -38611,7 +38521,11 @@ fun main() {
         let root = scratch("render-inflate");
         let source_dir = root.join("app/src/main/java/com/demo");
         fs::create_dir_all(&source_dir).unwrap();
-        fs::write(source_dir.join("Custom.kt"), "package com.demo\n\nclass Custom\n").unwrap();
+        fs::write(
+            source_dir.join("Custom.kt"),
+            "package com.demo\n\nclass Custom\n",
+        )
+        .unwrap();
         let layout = root.join("activity_main.xml");
         let xml = "<LinearLayout>\n    <Button />\n    <com.demo.Custom />\n    <com.demo.Missing />\n    <com.airbnb.lottie.LottieAnimationView />\n</LinearLayout>\n";
         fs::write(&layout, xml).unwrap();
@@ -38628,7 +38542,6 @@ fun main() {
 
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn render_failure_resource_jumps_or_reports_missing() {
@@ -38860,8 +38773,7 @@ annotation class MyPreviews {
         assert!(studio
             .compose_targets
             .iter()
-            .all(|target| target.function == "Home"
-                && target.path == file.display().to_string()));
+            .all(|target| target.function == "Home" && target.path == file.display().to_string()));
 
         let param = |index: usize, key: &str| {
             studio.compose_targets[index]
@@ -38882,7 +38794,6 @@ annotation class MyPreviews {
 
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn recomposition_rows_keep_tree_order_and_counters() {
@@ -38954,9 +38865,18 @@ annotation class MyPreviews {
         let report = studio.resource_overlay_report("string", "title");
         assert_eq!(report.len(), 3, "{report:?}");
         // Without a synced variant `main` wins, and both versions are listed.
-        assert!(report.iter().any(|line| line.starts_with("* main")), "{report:?}");
-        assert!(report.iter().any(|line| line.contains("free: src/free")), "{report:?}");
-        assert!(report.last().unwrap().contains("winner for /: main"), "{report:?}");
+        assert!(
+            report.iter().any(|line| line.starts_with("* main")),
+            "{report:?}"
+        );
+        assert!(
+            report.iter().any(|line| line.contains("free: src/free")),
+            "{report:?}"
+        );
+        assert!(
+            report.last().unwrap().contains("winner for /: main"),
+            "{report:?}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -38991,7 +38911,6 @@ annotation class MyPreviews {
 
         let _ = fs::remove_dir_all(&root);
     }
-
 
     /// RS-145: Kotlin source is checked as a Compose tree (not as XML), while a
     /// layout file still goes through the element rules.
@@ -39048,7 +38967,9 @@ annotation class MyPreviews {
             "{startup:?}"
         );
         assert!(
-            startup.iter().any(|rule| rule == "com.app.MainActivity.onCreate()"),
+            startup
+                .iter()
+                .any(|rule| rule == "com.app.MainActivity.onCreate()"),
             "{startup:?}"
         );
         assert!(
@@ -39071,7 +38992,6 @@ annotation class MyPreviews {
 
         let _ = fs::remove_dir_all(&root);
     }
-
 
     /// RS-145: the Compose check runs against the selected preview's surface,
     /// font scale and resolved resources, not a blank default preview.
@@ -39134,10 +39054,15 @@ annotation class MyPreviews {
         assert!(text.contains("package com.app.model;"), "{text}");
         assert!(text.contains("parcelable User"), "{text}");
         assert!(text.contains("int id;"), "{text}");
-        assert!(studio.aidl_summary(&text).contains("1 parcelable(s), 2 field(s)"));
+        assert!(studio
+            .aidl_summary(&text)
+            .contains("1 parcelable(s), 2 field(s)"));
 
         let with_import = studio.aidl_add_import(&text, "com.app.service", "Api");
-        assert!(with_import.contains("import com.app.service.Api;"), "{with_import}");
+        assert!(
+            with_import.contains("import com.app.service.Api;"),
+            "{with_import}"
+        );
         assert!(studio.aidl_validate(&with_import).is_ok());
         // Running the action twice changes nothing.
         assert_eq!(
@@ -39150,8 +39075,6 @@ annotation class MyPreviews {
 
         let _ = fs::remove_dir_all(&root);
     }
-
-
 
     /// RS-168: a loaded route is paced on the emulator and each fix is
     /// confirmed from the guest location, not just copied as commands.
@@ -39187,10 +39110,15 @@ annotation class MyPreviews {
             crate::locationroute::Step::Failed { .. }
         ));
 
-        studio.start_location_replay_with_speed(1.0).expect("starts");
+        studio
+            .start_location_replay_with_speed(1.0)
+            .expect("starts");
         match studio.step_location_replay(0) {
             crate::locationroute::Step::Sent { command, .. } => {
-                assert!(command.contains("emu geo fix 20.000000 10.000000"), "{command}")
+                assert!(
+                    command.contains("emu geo fix 20.000000 10.000000"),
+                    "{command}"
+                )
             }
             other => panic!("expected a sent fix, got {other:?}"),
         }
@@ -39200,12 +39128,17 @@ annotation class MyPreviews {
         assert_eq!(
             studio.step_location_replay(0),
             crate::locationroute::Step::Applied {
-                point: crate::locationroute::GeoPoint { lat: 10.0, lon: 20.0 }
+                point: crate::locationroute::GeoPoint {
+                    lat: 10.0,
+                    lon: 20.0
+                }
             }
         );
         assert!(matches!(
             studio.step_location_replay(0),
-            crate::locationroute::Step::Waiting { next_at_ms: Some(_) }
+            crate::locationroute::Step::Waiting {
+                next_at_ms: Some(_)
+            }
         ));
 
         // After the leg time the second fix is sent and confirmed.
@@ -39262,9 +39195,6 @@ annotation class MyPreviews {
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
-
     #[test]
     fn converting_encoding_never_overwrites_an_external_edit() {
         let root = scratch("encoding-conflict");
@@ -39283,7 +39213,10 @@ annotation class MyPreviews {
             crate::encoding::Encoding::Utf8,
             "the encoding must not change when the rewrite was refused"
         );
-        assert!(studio.save_conflict.is_some(), "the conflict dialog must open");
+        assert!(
+            studio.save_conflict.is_some(),
+            "the conflict dialog must open"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -39371,11 +39304,6 @@ annotation class MyPreviews {
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
-
-
-
     /// RS-148: the preview run plan names the assemble task, the install and
     /// the launch of the selected composable on the chosen device.
     #[test]
@@ -39401,15 +39329,17 @@ annotation class MyPreviews {
             }],
             library_modules: Vec::new(),
         });
-        studio.compose_targets.push(crate::composepreview::PreviewTarget {
-            function: "Home".to_string(),
-            path: source.display().to_string(),
-            line: 1,
-            annotation: crate::composepreview::PreviewAnnotation {
-                name: "@Preview".to_string(),
-                params: Vec::new(),
-            },
-        });
+        studio
+            .compose_targets
+            .push(crate::composepreview::PreviewTarget {
+                function: "Home".to_string(),
+                path: source.display().to_string(),
+                line: 1,
+                annotation: crate::composepreview::PreviewAnnotation {
+                    name: "@Preview".to_string(),
+                    params: Vec::new(),
+                },
+            });
         studio.selected_device = Some("emulator-5554".to_string());
 
         studio.plan_preview_run(0);
@@ -39417,11 +39347,7 @@ annotation class MyPreviews {
         assert!(studio.preview_run_open);
         let plan = studio.preview_run_plan.clone().expect("plan");
         assert_eq!(plan.task, ":app:assembleDebug");
-        assert!(
-            plan.steps[0].contains("assembleDebug"),
-            "{:?}",
-            plan.steps
-        );
+        assert!(plan.steps[0].contains("assembleDebug"), "{:?}", plan.steps);
         assert!(
             plan.steps[1].contains("adb -s emulator-5554 install"),
             "{:?}",
@@ -39603,7 +39529,6 @@ annotation class MyPreviews {
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn night_preview_target_resolves_night_strings() {
         let root = scratch("night-preview");
@@ -39652,7 +39577,10 @@ annotation class MyPreviews {
             .clone();
         assert_eq!(value.as_deref(), Some("Day"));
         assert!(
-            studio.compose_strings.iter().any(|line| line == "greeting=Day"),
+            studio
+                .compose_strings
+                .iter()
+                .any(|line| line == "greeting=Day"),
             "{:?}",
             studio.compose_strings
         );
@@ -39674,12 +39602,18 @@ annotation class MyPreviews {
             .clone();
         assert_eq!(value.as_deref(), Some("Night"));
         assert!(
-            studio.compose_strings.iter().any(|line| line == "greeting=Night"),
+            studio
+                .compose_strings
+                .iter()
+                .any(|line| line == "greeting=Night"),
             "{:?}",
             studio.compose_strings
         );
         let config = studio.compose_config(dark);
-        assert!(config.iter().any(|line| line == "ui mode: night"), "{config:?}");
+        assert!(
+            config.iter().any(|line| line == "ui mode: night"),
+            "{config:?}"
+        );
         // No showBackground in the annotation: nothing is painted (RS-158).
         assert!(
             config.iter().any(|line| line == "background: hidden"),
@@ -39977,7 +39911,9 @@ annotation class MyPreviews {
         assert_eq!(studio.sdk_location.as_ref().unwrap().root, sdk_root);
         let plan = studio.sdk_install_plan.clone().expect("install plan");
         assert!(
-            plan.blockers.iter().any(|blocker| blocker.contains("license")),
+            plan.blockers
+                .iter()
+                .any(|blocker| blocker.contains("license")),
             "{:?}",
             plan.blockers
         );
@@ -39988,7 +39924,11 @@ annotation class MyPreviews {
         studio.refresh_device_manager_from(Some(&sdk_root));
         let plan = studio.sdk_install_plan.clone().expect("install plan");
         assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
-        assert!(plan.args.contains(&"--install".to_string()), "{:?}", plan.args);
+        assert!(
+            plan.args.contains(&"--install".to_string()),
+            "{:?}",
+            plan.args
+        );
 
         // A directory that is not an SDK is reported instead of being used.
         let bogus = root.join("not-an-sdk");
@@ -40011,12 +39951,16 @@ annotation class MyPreviews {
 
         // A click inside the view maps 1:2 onto the device screen.
         assert_eq!(
-            studio.mirror_command((100.0, 200.0), MirrorPointerPhase::Down).as_deref(),
+            studio
+                .mirror_command((100.0, 200.0), MirrorPointerPhase::Down)
+                .as_deref(),
             Some("adb -s emulator-5554 shell input motionevent DOWN 540 960")
         );
         // Releasing at the same point is a tap, not a swipe.
         assert_eq!(
-            studio.mirror_command((100.0, 200.0), MirrorPointerPhase::Up).as_deref(),
+            studio
+                .mirror_command((100.0, 200.0), MirrorPointerPhase::Up)
+                .as_deref(),
             Some("adb -s emulator-5554 shell input tap 540 960")
         );
 
@@ -40125,13 +40069,21 @@ annotation class MyPreviews {
             .run_snapshot_action(crate::emulatorsnapshot::SnapshotAction::Save)
             .unwrap();
         assert!(saved.success, "{}", saved.message);
-        assert!(saved.message.contains("quickboot saved"), "{}", saved.message);
+        assert!(
+            saved.message.contains("quickboot saved"),
+            "{}",
+            saved.message
+        );
 
         let restored = studio
             .run_snapshot_action(crate::emulatorsnapshot::SnapshotAction::Restore)
             .unwrap();
         assert!(!restored.success);
-        assert!(restored.message.contains("disk full"), "{}", restored.message);
+        assert!(
+            restored.message.contains("disk full"),
+            "{}",
+            restored.message
+        );
         assert!(matches!(studio.banner, Some(Banner::Error(_))));
         assert_eq!(
             studio.snapshot_result.as_ref().unwrap().message,
@@ -40225,8 +40177,7 @@ annotation class MyPreviews {
         studio.avd_home = root.join("avd");
         fs::create_dir_all(&studio.avd_home).unwrap();
         studio.sdk_location = Some(crate::sdk::discover(Some(&sdk_root)).unwrap());
-        studio.avd_wizard_profiles =
-            crate::avd::parse_hardware_profiles(DEFAULT_HARDWARE_PROFILES);
+        studio.avd_wizard_profiles = crate::avd::parse_hardware_profiles(DEFAULT_HARDWARE_PROFILES);
         studio.avd_wizard_name = "Filtered_AVD".to_string();
         studio.avd_wizard_ram = 2048;
         studio.avd_wizard_cores = 2;
@@ -40240,8 +40191,8 @@ annotation class MyPreviews {
         // Do not trigger a real Device Manager refresh in this headless test.
         studio.sdk_location = None;
         studio.create_avd().unwrap();
-        let config = fs::read_to_string(studio.avd_home.join("Filtered_AVD.avd/config.ini"))
-            .unwrap();
+        let config =
+            fs::read_to_string(studio.avd_home.join("Filtered_AVD.avd/config.ini")).unwrap();
         assert!(config.contains("abi.type=arm64-v8a"), "{config}");
         assert!(config.contains("hw.ramSize=2048"), "{config}");
         assert!(config.contains("hw.cpu.ncore=2"), "{config}");
@@ -40280,10 +40231,8 @@ annotation class MyPreviews {
         let sdk_root = root.join("sdk");
         fs::create_dir_all(sdk_root.join("platform-tools")).unwrap();
         fs::create_dir_all(sdk_root.join("system-images/android-34/google_apis/x86_64")).unwrap();
-        fs::create_dir_all(
-            sdk_root.join("system-images/android-34/google_apis_playstore/x86_64"),
-        )
-        .unwrap();
+        fs::create_dir_all(sdk_root.join("system-images/android-34/google_apis_playstore/x86_64"))
+            .unwrap();
 
         let mut studio = studio_for(&root);
         studio.avd_home = root.join("avd");
@@ -40305,8 +40254,8 @@ annotation class MyPreviews {
         // Do not trigger a real Device Manager refresh in this headless test.
         studio.sdk_location = None;
         studio.create_avd().unwrap();
-        let config = fs::read_to_string(studio.avd_home.join("Selected_AVD.avd/config.ini"))
-            .unwrap();
+        let config =
+            fs::read_to_string(studio.avd_home.join("Selected_AVD.avd/config.ini")).unwrap();
         assert!(config.contains("google_apis_playstore"), "{config}");
         match &studio.banner {
             Some(Banner::Info(message)) => {
@@ -40441,7 +40390,11 @@ annotation class MyPreviews {
         let saved = studio.record_saved_path.clone().unwrap();
         assert!(Path::new(&saved).is_file(), "{saved}");
         assert_eq!(
-            studio.recording_playback_args().unwrap().last().map(String::as_str),
+            studio
+                .recording_playback_args()
+                .unwrap()
+                .last()
+                .map(String::as_str),
             Some(saved.as_str())
         );
 
@@ -40520,10 +40473,7 @@ annotation class MyPreviews {
         assert!(error.contains("expected 5"), "{error}");
         let calls = fs::read_to_string(bin.join("calls.txt")).unwrap();
         let after: Vec<&str> = calls.lines().skip(before).collect();
-        assert!(
-            after.iter().any(|line| line.contains("reset")),
-            "{after:?}"
-        );
+        assert!(after.iter().any(|line| line.contains("reset")), "{after:?}");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -40669,7 +40619,10 @@ annotation class MyPreviews {
         let plan = studio.launch_plan.clone().unwrap();
         assert_eq!(plan.component, "com.example.app/.MainActivity");
         let calls = fs::read_to_string(root.join("calls.txt")).unwrap();
-        assert!(calls.contains("am start -n com.example.app/.MainActivity"), "{calls}");
+        assert!(
+            calls.contains("am start -n com.example.app/.MainActivity"),
+            "{calls}"
+        );
 
         // An activity the manifest does not declare is refused.
         studio.launch_activity_name = ".MissingActivity".to_string();
@@ -40726,7 +40679,10 @@ annotation class MyPreviews {
             Some(crate::deeplink::DeliveryCheck::Handled)
         );
         let calls = fs::read_to_string(root.join("calls.txt")).unwrap();
-        assert!(calls.contains("am start -a android.intent.action.VIEW"), "{calls}");
+        assert!(
+            calls.contains("am start -a android.intent.action.VIEW"),
+            "{calls}"
+        );
         assert!(calls.contains("dumpsys activity"), "{calls}");
 
         let _ = fs::remove_dir_all(&root);
@@ -40769,9 +40725,6 @@ annotation class MyPreviews {
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
-
     #[test]
     fn deploy_only_installs_without_launching() {
         let root = scratch("batch-deploy-only");
@@ -40791,7 +40744,10 @@ annotation class MyPreviews {
         assert!(calls.contains("install -r"), "{calls}");
         assert!(calls.contains("pm list packages"), "{calls}");
         assert!(calls.contains("pidof com.example.app"), "{calls}");
-        assert!(!calls.contains("am start"), "install-only must not launch: {calls}");
+        assert!(
+            !calls.contains("am start"),
+            "install-only must not launch: {calls}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -40833,9 +40789,9 @@ annotation class MyPreviews {
             studio.worker_graph_report(chain, "upload"),
             "4 node(s), 4 edge(s), fan-in upload (2)\nupload: 3 prerequisite(s) [decode, encode, resize], 0 dependent(s) [], fan-in 2"
         );
-        assert!(studio
-            .worker_graph_report(chain, "decode")
-            .ends_with("decode: 0 prerequisite(s) [], 3 dependent(s) [encode, resize, upload], fan-in 0"));
+        assert!(studio.worker_graph_report(chain, "decode").ends_with(
+            "decode: 0 prerequisite(s) [], 3 dependent(s) [encode, resize, upload], fan-in 0"
+        ));
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -41016,7 +40972,6 @@ annotation class MyPreviews {
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn coverage_lines_are_kept_for_the_gutter() {
         let root = scratch("coverage-lines");
@@ -41124,9 +41079,6 @@ annotation class MyPreviews {
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
-
     #[test]
     fn template_creation_writes_the_generated_file() {
         let root = scratch("file-template");
@@ -41168,11 +41120,9 @@ annotation class MyPreviews {
         let module = root.join("core_ui");
         assert!(module.join("build.gradle.kts").is_file());
         assert!(module.join("src/main/AndroidManifest.xml").is_file());
-        assert!(
-            module
-                .join("src/main/kotlin/com/example/core_ui/CoreUi.kt")
-                .is_file()
-        );
+        assert!(module
+            .join("src/main/kotlin/com/example/core_ui/CoreUi.kt")
+            .is_file());
         let settings = fs::read_to_string(root.join("settings.gradle.kts")).unwrap();
         assert!(settings.contains("include(\":core_ui\")"), "{settings}");
         assert!(settings.contains("include(\":app\")"), "{settings}");
@@ -41267,13 +41217,22 @@ annotation class MyPreviews {
         });
         studio.refresh_search_index();
         assert_eq!(studio.module_loaded("lib"), Some(true));
-        assert!(studio.search_symbols().iter().any(|(name, _)| name == "Lib"));
+        assert!(studio
+            .search_symbols()
+            .iter()
+            .any(|(name, _)| name == "Lib"));
 
         studio.unload_module("lib");
 
         assert_eq!(studio.module_loaded("lib"), Some(false));
-        assert!(!studio.search_symbols().iter().any(|(name, _)| name == "Lib"));
-        assert!(studio.search_symbols().iter().any(|(name, _)| name == "App"));
+        assert!(!studio
+            .search_symbols()
+            .iter()
+            .any(|(name, _)| name == "Lib"));
+        assert!(studio
+            .search_symbols()
+            .iter()
+            .any(|(name, _)| name == "App"));
         // Only the index changed: disk and project tree are untouched.
         assert!(root.join("lib/build.gradle.kts").is_file());
         assert!(root.join("lib/src/main/kotlin/Lib.kt").is_file());
@@ -41290,14 +41249,13 @@ annotation class MyPreviews {
         studio.reload_module("lib");
 
         assert_eq!(studio.module_loaded("lib"), Some(true));
-        assert!(studio.search_symbols().iter().any(|(name, _)| name == "Lib"));
+        assert!(studio
+            .search_symbols()
+            .iter()
+            .any(|(name, _)| name == "Lib"));
 
         let _ = fs::remove_dir_all(&root);
     }
-
-
-
-
 
     #[test]
     fn rebuild_args_rerun_any_task_and_output_is_exposed() {
@@ -41463,7 +41421,11 @@ R100\told/Old.kt\tnew/New.kt
         assert_eq!(first.commit.message, "Add feature");
         assert_eq!(
             first.refs,
-            vec!["main".to_string(), "origin/main".to_string(), "tag: v1".to_string()]
+            vec![
+                "main".to_string(),
+                "origin/main".to_string(),
+                "tag: v1".to_string()
+            ]
         );
         assert_eq!(first.files.len(), 2);
         assert_eq!(first.files[0].status, "M");
@@ -41512,14 +41474,16 @@ R100\told/Old.kt\tnew/New.kt
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn checkpoint_restore_previews_conflicts_and_undoes() {
         let root = scratch("checkpoint-restore");
         let a = root.join("A.kt");
         let b = root.join("B.kt");
-        fs::write(&a, "class A {\n    fun one(): Int {\n        return 1\n    }\n}\n")
-            .unwrap();
+        fs::write(
+            &a,
+            "class A {\n    fun one(): Int {\n        return 1\n    }\n}\n",
+        )
+        .unwrap();
         fs::write(&b, "val b = 1\n").unwrap();
 
         let mut studio = studio_for(&root);
@@ -41538,8 +41502,11 @@ R100\told/Old.kt\tnew/New.kt
                 .unwrap();
             studio.close_tab_at(index);
         }
-        fs::write(&a, "class A {\n    fun one(): Int {\n        return 99\n    }\n}\n")
-            .unwrap();
+        fs::write(
+            &a,
+            "class A {\n    fun one(): Int {\n        return 99\n    }\n}\n",
+        )
+        .unwrap();
 
         studio.preview_checkpoint(first);
         let entry = studio
@@ -41552,7 +41519,9 @@ R100\told/Old.kt\tnew/New.kt
 
         // A conflict is refused unless forced.
         let selected = vec![a.display().to_string()];
-        let error = studio.restore_checkpoint(first, &selected, false).unwrap_err();
+        let error = studio
+            .restore_checkpoint(first, &selected, false)
+            .unwrap_err();
         assert!(error.contains("force"), "{error}");
         assert!(fs::read_to_string(&a).unwrap().contains("return 99"));
 
@@ -41765,10 +41734,7 @@ R100\told/Old.kt\tnew/New.kt
             "val ok = if ((a || b) && c) { }\n"
         );
         assert!(studio.undo());
-        assert_eq!(
-            studio.doc().unwrap().text,
-            "val ok = (a || b) && c.if\n"
-        );
+        assert_eq!(studio.doc().unwrap().text, "val ok = (a || b) && c.if\n");
 
         // Plain text without a template is left alone.
         studio.doc_mut().unwrap().set_caret(3, 3);
@@ -41801,8 +41767,14 @@ R100\told/Old.kt\tnew/New.kt
 
         let mut receiver = studio_for(&root);
         let applied = receiver.import_portable_settings(&path).unwrap();
-        assert!(applied.contains(&"editor.fontSize".to_string()), "{applied:?}");
-        assert!(applied.contains(&"performance.mode".to_string()), "{applied:?}");
+        assert!(
+            applied.contains(&"editor.fontSize".to_string()),
+            "{applied:?}"
+        );
+        assert!(
+            applied.contains(&"performance.mode".to_string()),
+            "{applied:?}"
+        );
         assert_eq!(receiver.editor_settings.font_size, 17.0);
         assert_eq!(receiver.editor_settings.tab_size, 2);
         assert!(receiver.editor_settings.soft_wrap);
@@ -41899,7 +41871,10 @@ R100\told/Old.kt\tnew/New.kt
         let (late_tx, late_rx) = channel();
         drop(late_rx);
         assert!(late_tx
-            .send((5, Err::<crate::sync::SyncReport, String>("late".to_string())))
+            .send((
+                5,
+                Err::<crate::sync::SyncReport, String>("late".to_string())
+            ))
             .is_err());
 
         // A stale generation is ignored even if a receiver exists.
@@ -42173,10 +42148,12 @@ R100\told/Old.kt\tnew/New.kt
         // Project scope reports both files.
         studio.run_project_inspections(InspectionScope::Project);
         let groups = studio.inspection_groups();
-        assert!(groups.iter().any(|(rule, paths)| rule == "todo-comment"
-            && paths.contains(&a.display().to_string())));
-        assert!(groups.iter().any(|(rule, paths)| rule == "long-line"
-            && paths.contains(&b.display().to_string())));
+        assert!(groups.iter().any(
+            |(rule, paths)| rule == "todo-comment" && paths.contains(&a.display().to_string())
+        ));
+        assert!(groups
+            .iter()
+            .any(|(rule, paths)| rule == "long-line" && paths.contains(&b.display().to_string())));
         assert!(studio.inspection_findings.len() >= 2);
 
         // Opening a finding lands on its path.
@@ -42294,9 +42271,7 @@ R100\told/Old.kt\tnew/New.kt
         );
         // The task only tests: it never installs or launches the app.
         assert!(
-            !task.contains("install")
-                && !task.contains("assemble")
-                && !task.contains("start"),
+            !task.contains("install") && !task.contains("assemble") && !task.contains("start"),
             "{task}"
         );
 
@@ -42490,7 +42465,10 @@ R100\told/Old.kt\tnew/New.kt
         }];
 
         let options = format!("format=junit; path={}", report.display());
-        assert_eq!(studio.export_test_results(&options).unwrap(), report.display().to_string());
+        assert_eq!(
+            studio.export_test_results(&options).unwrap(),
+            report.display().to_string()
+        );
         let xml = fs::read_to_string(&report).unwrap();
         assert!(xml.contains("<testsuite name=\"Rust Studio test run\" tests=\"1\""));
         assert!(xml.contains("<testcase classname=\"com.example.MainTest\" name=\"runs\""));
@@ -42584,19 +42562,13 @@ R100\told/Old.kt\tnew/New.kt
         );
         // The stream reader is a thread; drain it with a bounded wait.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while studio
-            .logcat_log
-            .iter()
-            .all(|line| !line.contains("hello"))
+        while studio.logcat_log.iter().all(|line| !line.contains("hello"))
             && std::time::Instant::now() < deadline
         {
             studio.poll_logcat();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(studio
-            .logcat_log
-            .iter()
-            .any(|line| line.contains("hello")));
+        assert!(studio.logcat_log.iter().any(|line| line.contains("hello")));
         // The shell repaints immediately for a streamed line, once.
         assert!(studio.take_logcat_redraw());
         assert!(!studio.take_logcat_redraw());
@@ -42749,13 +42721,7 @@ R100\told/Old.kt\tnew/New.kt
 
         // The reply payload lands in the existing frame list.
         let mut writer = crate::jdwp::Writer::new();
-        writer
-            .u4(1)
-            .id(11, 8)
-            .u1(1)
-            .id(21, 8)
-            .id(31, 8)
-            .u8(0);
+        writer.u4(1).id(11, 8).u1(1).id(21, 8).id(31, 8).u8(0);
         studio
             .read_debug_reply(&command, &writer.into_bytes())
             .unwrap();
@@ -42784,11 +42750,6 @@ R100\told/Old.kt\tnew/New.kt
         let _ = fs::remove_dir_all(&root);
     }
 
-
-
-
-
-
     #[test]
     fn working_set_with_two_unrelated_packages_reopens_after_restart() {
         let root = scratch("working-set");
@@ -42798,7 +42759,10 @@ R100\told/Old.kt\tnew/New.kt
         studio
             .create_working_set(
                 "UI and data",
-                &["app/src/main/java/com/example/ui", "app/src/main/java/com/example/data"],
+                &[
+                    "app/src/main/java/com/example/ui",
+                    "app/src/main/java/com/example/data",
+                ],
             )
             .unwrap();
         assert!(studio
@@ -43002,6 +42966,4 @@ R100\told/Old.kt\tnew/New.kt
         assert!(!root.join("res/values-en-XA").exists());
         let _ = fs::remove_dir_all(&root);
     }
-
 }
-

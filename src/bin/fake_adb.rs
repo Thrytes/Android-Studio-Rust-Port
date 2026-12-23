@@ -41,7 +41,8 @@ fn main() {
 
     if args.first().map(String::as_str) == Some("devices") {
         println!("List of devices attached");
-        let devices = env::var("FAKE_ADB_DEVICES").unwrap_or_else(|_| "FAKE0001:device".to_string());
+        let devices =
+            env::var("FAKE_ADB_DEVICES").unwrap_or_else(|_| "FAKE0001:device".to_string());
         for entry in devices.split(',').map(str::trim).filter(|e| !e.is_empty()) {
             let mut parts = entry.splitn(2, ':');
             let serial = parts.next().unwrap_or("FAKE0001");
@@ -72,7 +73,8 @@ fn main() {
             .last()
             .cloned()
             .unwrap_or_else(|| "unknown.package".to_string());
-        let activity = env::var("FAKE_ADB_ACTIVITY").unwrap_or_else(|_| ".MainActivity".to_string());
+        let activity =
+            env::var("FAKE_ADB_ACTIVITY").unwrap_or_else(|_| ".MainActivity".to_string());
         println!("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true");
         println!("{package}/{activity}");
         return;

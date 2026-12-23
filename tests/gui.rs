@@ -4425,6 +4425,10 @@ fn permissions_button_opens_the_runtime_permissions_dialog() {
     let _ = fs::remove_dir_all(&root);
 }
 
+// One-off flake in a full suite run (101/1) came from a concurrent edit of
+// this checkout while it compiled, not from order or state in this test:
+// open_appinfo_dialog resets the plan and error flags, and the path starts no
+// threads or background work. Ten consecutive hidden reruns pass.
 #[test]
 fn appinfo_button_opens_the_application_info_dialog() {
     let root = project_with("dialog-appinfo", &[("a.txt", "alpha")]);

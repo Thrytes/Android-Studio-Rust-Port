@@ -6,10 +6,10 @@ next developer (human or AI). The human guide is `DEVELOPING.md`, the feature
 inventory `FEATURES.md`, the per-ID status `docs/re/parity-ledger.md`, and the
 session record `SESSION-SUMMARY.md`.
 
-## Current head (2026-12-21)
+## Current head (2026-12-23)
 
-- `git log -1 --oneline`: `e283979 docs: reconcile changelog, ledger summary and cross-references`
-- Branch `main`, 1 commit ahead of `origin/main`.
+- `git log -1 --oneline`: `bebdd37 chore: keep the fmt backup directory out of the repo`
+- Branch `main`, in sync with `origin/main` (both `bebdd37`).
 - Shared checkout: other workers may hold uncommitted edits; check
   `git status -sb`. `.coding-progress/` is local working state, not committed.
   The pre-existing `fixtures/variants-app/.../strings.xml` change is
@@ -31,8 +31,10 @@ session record `SESSION-SUMMARY.md`.
   files 428 -> 0 (`docs/CLIPPY-TRIAGE.md`).
 - **Gates green.** `GATE-REPORT-3.md` (HEAD 7686f33, 2026-12-20):
   `scripts/verify.ps1` 8/8 steps, full workspace 11180 passed / 0 failed /
-  6 ignored. Current gates at fcdad1d: lib 11061, GUI 102, 0 failed. Release
-  build PASS (`RELEASE-BUILD-REPORT.md`, 2026-12-21).
+  6 ignored. Current gates at 060bd95 (`GATE-REPORT-9.md`, 2026-12-23): full
+  suite 11237 passed / 0 failed / 6 ignored, lib 11061, GUI 106; clippy 0
+  warning blocks (`GATE-REPORT-8.md`). Release build PASS
+  (`RELEASE-BUILD-REPORT.md`, 2026-12-21).
 
 ## What is left
 

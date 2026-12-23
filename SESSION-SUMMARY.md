@@ -93,10 +93,12 @@ Proposal measurements (2026-12-20, interleaved, 3 runs per side):
 
 ## Device evidence
 
-- Redmi 6A (`dea7de7b7d29`), Android 9 / API 28, MIUI V11: **31 row PASS**, 0
-  FAIL, 1 SKIPPED-API28 (wireless pairing) and 18 BLOCKED, plus the
+- Redmi 6A (`dea7de7b7d29`), Android 9 / API 28, MIUI V11: **40 row PASS**, 0
+  FAIL, 1 SKIPPED-API28 (wireless pairing) and 9 BLOCKED, plus the
   `gui_real_run` integration PASS. Blocked rows are emulator/AVD/Wear,
-  Compose-only, multi-device or missing test dependencies.
+  Compose-only, multi-device or missing test dependencies. The phone is
+  disconnected now (dropped off USB mid-pass); cleanup is pending when it
+  reconnects.
 - Install consent: first adb installs failed with
   `INSTALL_FAILED_USER_RESTRICTED`. Enabling Developer options -> "Install via
   USB" and tapping the on-device "Install via USB?" dialog (Install / Deny,
@@ -105,7 +107,7 @@ Proposal measurements (2026-12-20, interleaved, 3 runs per side):
 
 ## Blocked
 
-- 18 device rows: emulator/AVD-only, Wear, Compose-only, multi-device or
+- 9 device rows: emulator/AVD-only, Wear, Compose-only, multi-device or
   missing test dependencies (`DEVICE-EVIDENCE.md`).
 - Compose preview rendering: needs the external Kotlin/Compose host
   (`.coding-progress/blockers.md`).
