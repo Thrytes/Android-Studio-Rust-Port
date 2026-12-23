@@ -208,6 +208,22 @@ fn spaced_words(name: &str) -> String {
     out
 }
 
+/// The capabilities this client advertises in the initialize request.
+///
+/// `publishDiagnostics` must be advertised: typescript-language-server only
+/// publishes diagnostics when the client says it supports them.
+fn client_capabilities() -> Value {
+    json!({
+        "workspace": {"workspaceFolders": true},
+        "window": {"workDoneProgress": false},
+        "textDocument": {
+            "synchronization": {"dynamicRegistration": false},
+            "definition": {"dynamicRegistration": false, "linkSupport": false},
+            "publishDiagnostics": {"relatedInformation": true}
+        }
+    })
+}
+
 /// A running language server plus the shared state its reader thread fills.
 pub struct LspClient {
     child: Child,
@@ -350,14 +366,7 @@ impl LspClient {
                 "rootUri": root_uri,
                 "workspaceFolders": [{"uri": root_uri, "name": root_name}],
                 "initializationOptions": options,
-                "capabilities": {
-                    "workspace": {"workspaceFolders": true},
-                    "window": {"workDoneProgress": false},
-                    "textDocument": {
-                        "synchronization": {"dynamicRegistration": false},
-                        "definition": {"dynamicRegistration": false, "linkSupport": false}
-                    }
-                }
+                "capabilities": client_capabilities()
             }),
             Duration::from_secs(60),
         )?;
@@ -1856,6 +1865,15 @@ mod tests {
         assert_eq!(empty.sync_kind(), 1);
         assert!(empty.labels().is_empty());
         assert_eq!(empty.summary(), "");
+
+        // The client side of the handshake asks for published diagnostics:
+        // typescript-language-server suppresses them unless the client
+        // advertises support.
+        let requested = client_capabilities();
+        assert_eq!(
+            requested["textDocument"]["publishDiagnostics"]["relatedInformation"],
+            json!(true)
+        );
     }
 
     #[test]
