@@ -6,7 +6,9 @@ and Compose support stays built-in; everything else is a plugin.
 
 > **Status.** M1 is **implemented**: `plugin.toml` manifests
 > (`pluginmanifest`), the folder registry (`pluginregistry`), per-language
-> LSP routing in the studio (`pluginlsp`) and the Plugins dialog. M2
+> LSP routing in the studio (`pluginlsp`) and the Plugins dialog. The parser
+> also reads `contributes.commands` (`label`, `command`), but no host code
+> consumes the parsed commands yet. M2
 > (Flutter run/debug) is **in progress**: plugin run configurations join the
 > run picker with `{device}` expansion, the `Flutter App` template is in the
 > New Project wizard, and the Dart DAP launch request is written through the
@@ -20,7 +22,7 @@ and Compose support stays built-in; everything else is a plugin.
 
 A plugin is a directory containing a `plugin.toml` manifest and optional
 assets (grammar files, templates, icons). The host reads the manifest and
-registers the contributions it declares.
+registers the contributions it can act on.
 
 The host never loads plugin code into its own process. Every plugin action is
 performed by a **child process** the host launches - a language server, a
@@ -29,8 +31,8 @@ no Rust code needs to understand a plugin's language.
 
 **Any language, not just Dart.** A plugin declares
 `[contributes.lsp.<language>]`, `[contributes.dap.<language>]`, run
-configurations, templates and filetypes for any language id; the host launches
-whatever process the manifest names. `fixtures/plugins/` has development
+configurations, templates, named commands and filetypes for any language id;
+the host launches whatever process the manifest names. `fixtures/plugins/` has development
 fixtures for `dart-flutter`, `python-lsp`, `typescript-lsp`, `gopls`, `clangd`
 and `rust-analyzer` - Dart/Flutter is one example in this document, not the
 definition. Binary IntelliJ/JetBrains plugins that require the JVM IntelliJ
@@ -67,11 +69,19 @@ breaking older plugins silently.
 | `[contributes.dap.<language>]` | language id | Debug adapter command + args. |
 | `[contributes.run.<id>]` | run config id | `label`, `command` template, `requires` (e.g. `device`). |
 | `[contributes.templates.<id>]` | template id | `label`, `command` template for the project wizard. |
+| `[contributes.commands.<id>]` | command id | `label` (defaults to the id) and `command` template. Parsed only - no host consumer yet. |
 | `[contributes.filetypes]` | file extension | Language id (grammar mapping is planned for M3). |
 
 Command templates support `{name}` substitution - `{device}`, `{project}`, `{org}`,
 `{name}` - filled in by the IDE from the device list, the open project or
 wizard fields.
+
+`contributes.commands` tables are parsed and kept on the manifest: `command` is
+required (a table without it is a parse error naming
+`contributes.commands.<id>`), `label` falls back to the table key, repeated
+tables for one id merge, and `to_text` writes them back. Nothing offers or runs
+these commands yet - there is no command-palette consumer, so a declared
+command is inert.
 
 The registry keeps the first server a plugin claims for a language: a later
 plugin cannot silently replace one that already works.
@@ -112,6 +122,11 @@ dart = "dart"
 behind this path.
 
 The schema is not Dart-specific: `fixtures/plugins/python-lsp/plugin.toml` declares `id = "python-lsp"`, `name = "Python"`, `version = "0.1.0"`, `api = 305` and `capabilities = ["spawn", "project-read"]`, with `[contributes.lsp.python]` (`pyright-langserver --stdio`), `[contributes.run.python]` (`Python File`, `python {project}/main.py`) and `[contributes.filetypes] python = "python"`. A plugin is just a manifest - the same schema covers Dart/Flutter, Python or any language, because the host only reads the tables and arrays and launches the processes they describe.
+
+No fixture declares `contributes.commands` yet. A plugin adds one table per
+command - `[contributes.commands.restart]` with `label = "Restart Server"` and
+`command = "dart restart"` - and the parser keeps it, but no host code lists or
+runs it yet.
 
 ## Where plugins live
 
