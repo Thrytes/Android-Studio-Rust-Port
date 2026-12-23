@@ -157,6 +157,23 @@ pub fn placeholders(command: &str) -> Vec<String> {
     names
 }
 
+/// Split a command template into program and arguments, expanding each part.
+///
+/// Whitespace separates parts; a placeholder may not contain whitespace.
+/// Values are inserted verbatim, so a device serial with a space stays one
+/// argument instead of being split again.
+pub fn parts(command: &str, values: &[(&str, &str)]) -> Result<(String, Vec<String>), String> {
+    let expanded: Vec<String> = command
+        .split_whitespace()
+        .map(|part| expand(part, values))
+        .collect::<Result<_, _>>()?;
+    let mut parts = expanded.into_iter();
+    let program = parts
+        .next()
+        .ok_or_else(|| "The plugin command is empty.".to_string())?;
+    Ok((program, parts.collect()))
+}
+
 /// Whether `config` needs a connected device before it can run.
 pub fn device_required(config: &RunConfig) -> bool {
     config
@@ -312,6 +329,14 @@ mod tests {
             vec!["device".to_string()]
         );
         assert!(placeholders("").is_empty());
+    }
+
+    #[test]
+    fn parts_expands_each_argument_and_keeps_spaced_values_whole() {
+        let (program, args) = parts("flutter run -d {device}", &[("device", "Pixel 7")]).unwrap();
+        assert_eq!(program, "flutter");
+        assert_eq!(args, vec!["run", "-d", "Pixel 7"]);
+        assert!(parts("", &[]).unwrap_err().contains("empty"));
     }
 
     #[test]

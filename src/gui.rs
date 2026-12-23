@@ -1687,6 +1687,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.pinch_open = false;
         studio.pkglist_open = false;
         studio.pkgversion_open = false;
+        studio.plugins_open = false;
         studio.plural_open = false;
         studio.portforward_open = false;
         studio.pressure_open = false;
@@ -12711,11 +12712,12 @@ fn call_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 read = true;
             }
             if let Some(call) = &studio.call_current {
-                ui.label(
-                    RichText::new(crate::incomingcall::summary(call))
-                        .size(11.0)
-                        .color(MUTED),
-                );
+                let summary = crate::incomingcall::summary(call);
+                // read_call_state copies the summary into call_message; showing
+                // both would duplicate the row.
+                if summary != studio.call_message {
+                    ui.label(RichText::new(summary).size(11.0).color(MUTED));
+                }
             }
             if let Some(transition) = &studio.call_transition {
                 use crate::incomingcall::Transition;

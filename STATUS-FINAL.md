@@ -1,13 +1,14 @@
 # STATUS-FINAL
 
-Current HEAD `f1d371f` (`style: format the four shared hubs and the last bin file`),
-branch `main`, in sync with `origin/main` (both `f1d371f`) (git); last 5 commits
-f1d371f, bebdd37, a9d25a0, 060bd95, c24c4db (git log --oneline -5).
+Current HEAD `1377479` (`feat: plugin system M1 - manifest, registry, dart LSP routing and dialog`),
+branch `main`, in sync with `origin/main` (both `1377479`), 9 modified files in the working
+tree (git status -sb); last 5 commits 1377479, 779d0db, 08f14f2, f1d371f, bebdd37 (git log --oneline -5).
 
 ## Gates and tests
 
-- Full workspace (GATE-REPORT-9.md, 2026-12-23, HEAD 060bd95, dirty shared tree): 23 targets, **11237 passed / 0 failed / 6 ignored**, exit 0; lib **11061**, GUI **106**.
-- The 6 ignored are the real-environment checks needing SDK + JDK + warm Gradle cache and/or a device (GATE-REPORT-9.md).
+- Full workspace (GATE-REPORT-12.md, 2026-12-23, HEAD 1377479, dirty shared tree): 23 targets, **11389 passed / 0 failed / 7 ignored**, exit 0; lib **11184**, GUI **135**; 11396 ran, no failing names.
+- The 7 ignored are real-environment checks needing SDK + JDK + warm Gradle cache and/or a device, plus the real Dart Analysis Server check (GATE-REPORT-12.md; PLUGIN-M1-EVIDENCE.md).
+- Plugin system M1 (PLUGIN-M1-EVIDENCE.md): six plugin modules (`pluginmanifest`, `pluginregistry`, `pluginrun`, `plugininstall`, `pluginlsp`, `pluginlifecycle`) plus `dartdebug`; `.dart` routed to the plugin LSP with restart on language switch; Plugins dialog; real Dart Analysis Server acceptance 1 passed (Dart 3.14) - M2 (run configs/templates/DAP) in progress.
 
 ## Clippy and fmt
 

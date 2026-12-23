@@ -26,7 +26,7 @@ The list below describes capabilities. Current per-area status lives in
 - **Performance modes** - Lite, Balanced and Performance set one resource policy for background work, worker count, cache memory and how eagerly previews and language services are built.
 - **Workspace time travel** - bounded local checkpoints of changed files, with preview, selective restore that refuses externally changed files, and undo around a successful restore.
 - **Extension SDK host** - extension manifests, explicit permissions, API-version checks and a lifecycle that contains a plugin crash instead of taking the host down.
-- **Plugins** - process-based toolchains described by a `plugin.toml` manifest: the host launches language servers, debug adapters and CLI tools as child processes and never loads plugin code into its own process. Dart/Flutter support is being built on it ([`docs/plugins.md`](docs/plugins.md)).
+- **Plugins** - process-based toolchains described by a `plugin.toml` manifest: the host launches language servers, debug adapters and CLI tools as child processes and never loads plugin code into its own process. Dart language support is working (M1 done); Flutter run/debug is in progress (M2), with no Flutter debug support yet ([`docs/plugins.md`](docs/plugins.md)).
 - **Benchmarks** - reproducible harnesses in `benchmarks/` (`cargo bench --bench ide`, plus the soak harness); recorded numbers are in [`BENCHMARKS.md`](BENCHMARKS.md).
 - **UTF-8-safe output** - build tools and logcat print localized text in the console code page; output reading survives undecodable bytes.
 

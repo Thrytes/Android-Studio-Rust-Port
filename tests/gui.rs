@@ -60,6 +60,7 @@ fn mobile_configs() -> Vec<RunConfig> {
             variant: "demoDebug".to_string(),
             module_dir: PathBuf::from("products/android-client"),
             application_id: "com.example.mobile.demo".to_string(),
+            plugin_run: None,
         },
         RunConfig {
             label: "mobile · fullDebug".to_string(),
@@ -68,6 +69,7 @@ fn mobile_configs() -> Vec<RunConfig> {
             variant: "fullDebug".to_string(),
             module_dir: PathBuf::from("products/android-client"),
             application_id: "com.example.mobile.full".to_string(),
+            plugin_run: None,
         },
     ]
 }
@@ -2122,6 +2124,7 @@ fn edit_configurations_persists_named_run_configurations() {
             variant: "demoDebug".to_string(),
             module_dir: PathBuf::from("mobile"),
             application_id: "com.example.demo".to_string(),
+            plugin_run: None,
         },
         RunConfig {
             label: "wear · debug".to_string(),
@@ -2130,6 +2133,7 @@ fn edit_configurations_persists_named_run_configurations() {
             variant: "debug".to_string(),
             module_dir: PathBuf::from("wear"),
             application_id: "com.example.wear".to_string(),
+            plugin_run: None,
         },
     ];
     h.state_mut().studio.selected_config = 1;
@@ -2270,6 +2274,7 @@ fn test_results_chooser_reopens_an_exported_run() {
         variant: "debug".to_string(),
         module_dir: root.join("app"),
         application_id: "com.example".to_string(),
+        plugin_run: None,
     }];
     h.state_mut().studio.selected_config = 0;
     let reports = root.join("app/build/test-results");
@@ -5856,6 +5861,7 @@ publishing {
     .to_string();
     h.state_mut().studio.maven_publish_module = "lib".to_string();
     h.run();
+    h.run();
     h.get_by_label("Plan").click();
     h.run();
     assert!(
@@ -5958,7 +5964,10 @@ fn plugin_registry_dialog_lists_a_loaded_plugin_and_its_server() {
     h.run();
     h.get_by_label("Plugin Registry").click_accesskit();
     h.run();
-    assert!(h.state().studio.plugins_open, "Plugin registry did not open");
+    assert!(
+        h.state().studio.plugins_open,
+        "Plugin registry did not open"
+    );
     assert!(
         h.query_by_label("dart-flutter").is_some(),
         "loaded plugin id row missing"
@@ -5975,4 +5984,471 @@ fn plugin_registry_dialog_lists_a_loaded_plugin_and_its_server() {
     assert!(h.query_by_label("dart-flutter").is_none());
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&plugins);
+}
+
+#[test]
+fn plugin_registry_dialog_lists_a_broken_manifest_as_an_error() {
+    let root = project_with("dialog-plugin-registry-broken", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+
+    // A plugin folder whose manifest lacks the required id: the registry keeps
+    // the parse error and loads no plugin.
+    let plugins = scratch("plugin-registry-broken");
+    let folder = plugins.join("broken");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("plugin.toml"), "api = 305\n").unwrap();
+    h.state_mut().studio.load_plugins(&plugins);
+    h.run();
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Plugin Registry").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.plugins_open,
+        "Plugin registry did not open"
+    );
+    assert!(
+        h.query_by_label_contains("0 plugin(s), 0 server(s), 1 error(s)")
+            .is_some(),
+        "broken manifest summary missing"
+    );
+    assert!(
+        h.query_by_label_contains("missing the required `id` field")
+            .is_some(),
+        "manifest parse error row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.plugins_open);
+    assert!(h
+        .query_by_label_contains("missing the required `id` field")
+        .is_none());
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&plugins);
+}
+
+#[test]
+fn escape_dismisses_the_plugin_registry_dialog() {
+    let root = project_with("dialog-plugin-registry-escape", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Plugin Registry").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.plugins_open,
+        "Plugin registry did not open"
+    );
+    assert!(
+        h.query_by_label_contains("0 plugin(s), 0 server(s), 0 error(s)")
+            .is_some(),
+        "registry summary missing"
+    );
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        !h.state().studio.plugins_open,
+        "Escape did not dismiss the plugin registry"
+    );
+    assert!(
+        h.query_by_label_contains("0 plugin(s), 0 server(s), 0 error(s)")
+            .is_none(),
+        "plugin registry window still visible"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn disabled_plugin_folder_is_skipped_by_the_registry_dialog() {
+    let root = project_with("dialog-plugin-registry-disabled", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+
+    // The dart-flutter fixture manifest plus a `disabled` marker: the registry
+    // skips the folder instead of loading it or reporting an error.
+    let plugins = scratch("plugin-registry-disabled");
+    let folder = plugins.join("dart-flutter");
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/plugins/dart-flutter/plugin.toml"),
+        folder.join("plugin.toml"),
+    )
+    .unwrap();
+    fs::write(folder.join("disabled"), "").unwrap();
+    h.state_mut().studio.load_plugins(&plugins);
+    h.run();
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Plugin Registry").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.plugins_open,
+        "Plugin registry did not open"
+    );
+    assert!(
+        h.query_by_label_contains("0 plugin(s), 0 server(s), 0 error(s)")
+            .is_some(),
+        "disabled plugin was not skipped"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.plugins_open);
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&plugins);
+}
+
+#[test]
+fn sign_button_opens_the_signed_release_artifact_dialog() {
+    let root = project_with("dialog-signing", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.signing_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Sign").click_accesskit();
+    h.run();
+    assert!(h.state().studio.signing_open, "Sign did not open");
+    assert!(
+        h.query_by_label("Signed Release Artifact").is_some(),
+        "Signed Release Artifact window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.signing_config_text = "\
+storeFile=release.jks
+storePassword=store-secret
+keyAlias=upload
+keyPassword=key-secret
+"
+    .to_string();
+    h.state_mut().studio.signing_module = "app".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Plan").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Ready: ./gradlew :app:assembleRelease")
+            .is_some(),
+        "signing build row missing: {:?}",
+        h.state().studio.signing_message
+    );
+
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.signing_open);
+    assert!(h.query_by_label("Signed Release Artifact").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn version_button_opens_the_installed_package_version_dialog() {
+    let root = project_with("dialog-pkg-version", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.pkgversion_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.build_tab = BuildTab::RunningDevices;
+    h.run();
+    h.get_by_label("Version").click();
+    h.run();
+    assert!(
+        h.state().studio.pkgversion_open,
+        "Version did not open"
+    );
+    assert!(
+        h.query_by_label("Installed Package Version").is_some(),
+        "Installed Package Version window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.pkgversion_text = "versionCode=42 versionName=1.4.2 minSdk=24".to_string();
+    h.state_mut().studio.pkgversion_expected = "versionCode=42 versionName=1.4.2".to_string();
+    h.run();
+    h.get_by_label("Compare").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("1.4.2 (42): match - same").is_some(),
+        "package version row missing: {:?}",
+        h.state().studio.pkgversion_message
+    );
+
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.pkgversion_open);
+    assert!(h.query_by_label("Installed Package Version").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn density_button_opens_the_display_density_dialog() {
+    let root = project_with("dialog-density", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.density_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.build_tab = BuildTab::RunningDevices;
+    h.state_mut().studio.selected_device = None;
+    h.run();
+    h.get_by_label("Density").click();
+    h.run();
+    assert!(h.state().studio.density_open, "Density did not open");
+    assert!(
+        h.query_by_label("Display Density").is_some(),
+        "Display Density window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.get_by_label("Read and plan").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Select a device first.").is_some(),
+        "density refusal row missing: {:?}",
+        h.state().studio.density_message
+    );
+
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.density_open);
+    assert!(h.query_by_label("Display Density").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn catalog_button_opens_the_extract_to_version_catalog_dialog() {
+    let root = project_with("dialog-catalog", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.extract_catalog_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Catalog").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.extract_catalog_open,
+        "Catalog did not open"
+    );
+    assert!(
+        h.query_by_label("Extract to Version Catalog").is_some(),
+        "Extract to Version Catalog window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.extract_catalog_line =
+        "implementation(\"androidx.core:core-ktx:1.12.0\")".to_string();
+    h.state_mut().studio.extract_catalog_text = "[libraries]\n".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("androidx.core:core-ktx -> libs.androidx.core.core.ktx")
+            .is_some(),
+        "catalog row missing: {:?}",
+        h.state().studio.extract_catalog_error
+    );
+
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(!h.state().studio.extract_catalog_open);
+    assert!(h.query_by_label("Extract to Version Catalog").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn temperature_button_opens_the_ambient_temperature_dialog() {
+    let root = project_with("dialog-temperature", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.temperature_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Temperature").click_accesskit();
+    h.run();
+    assert!(h.state().studio.temperature_open, "Temperature did not open");
+    assert!(
+        h.query_by_label("Ambient Temperature").is_some(),
+        "Ambient Temperature window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // Compare a requested value with a pasted fixture reading.
+    h.state_mut().studio.temperature_set = "36.5".to_string();
+    h.state_mut().studio.temperature_log_text = "I/sensor: temperature=36.5 C".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Compare reading").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("set 36.5 C, delivered 36.5 C (match)")
+            .is_some(),
+        "temperature comparison row missing"
+    );
+
+    // The comparison row grows the window: settle before clicking.
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.temperature_open);
+    assert!(h.query_by_label("Ambient Temperature").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn call_button_opens_the_incoming_call_dialog() {
+    let root = project_with("dialog-call", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.call_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Call").click_accesskit();
+    h.run();
+    assert!(h.state().studio.call_open, "Call did not open");
+    assert!(
+        h.query_by_label("Incoming Call").is_some(),
+        "Incoming Call window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // Read a telephony registry dump: the parsed state becomes a row.
+    h.state_mut().studio.call_dump_text =
+        "mCallState=1 mCallIncomingNumber=12345".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Read state").click();
+    h.run();
+    assert!(
+        h.query_all_by_label_contains("12345: ringing").count() >= 1,
+        "call state row missing: {:?}",
+        h.state().studio.call_message
+    );
+
+    // The state row grows the window: settle before clicking.
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.call_open);
+    assert!(h.query_by_label("Incoming Call").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cellular_button_opens_the_cellular_radio_dialog() {
+    let root = project_with("dialog-cellular", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.cellular_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Cellular").click_accesskit();
+    h.run();
+    assert!(h.state().studio.cellular_open, "Cellular did not open");
+    assert!(
+        h.query_by_label("Cellular Radio").is_some(),
+        "Cellular Radio window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // Preview the voice-state change and the callback it fires.
+    h.state_mut().studio.cellular_serial = "emulator-5554".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("-> voice in-service, data out-of-service")
+            .is_some(),
+        "cellular state change row missing: {:?}",
+        h.state().studio.cellular_error
+    );
+    assert!(
+        h.query_by_label_contains("onServiceStateChanged(voice=in-service, data=out-of-service)")
+            .is_some(),
+        "cellular callback row missing"
+    );
+
+    // The change rows grow the window: settle before clicking.
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.cellular_open);
+    assert!(h.query_by_label("Cellular Radio").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn compare_apk_button_opens_the_apk_compare_dialog() {
+    let root = project_with("dialog-apk-compare", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.apk_compare_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("CompareAPK").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.apk_compare_open,
+        "CompareAPK did not open"
+    );
+    assert!(
+        h.query_by_label("Compare APKs").is_some(),
+        "Compare APKs window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // Compare two entry listings: one changed entry and its size row.
+    h.state_mut().studio.apk_compare_old = "classes.dex 100 50\n".to_string();
+    h.state_mut().studio.apk_compare_new = "classes.dex 120 60\n".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Compare").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("1 changed, 0 added, 0 removed")
+            .is_some(),
+        "apk compare counts row missing: {:?}",
+        h.state().studio.apk_compare_error
+    );
+    assert!(
+        h.query_by_label_contains("APK grew").is_some(),
+        "apk compare summary row missing"
+    );
+
+    // The report rows grow the window: settle before clicking.
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.apk_compare_open);
+    assert!(h.query_by_label("Compare APKs").is_none());
+    let _ = fs::remove_dir_all(&root);
 }

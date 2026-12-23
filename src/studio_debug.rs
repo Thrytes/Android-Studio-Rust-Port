@@ -60,6 +60,45 @@ impl Studio {
         result
     }
 
+    /// Launch a Dart/Flutter debug session through the plugin-declared DAP
+    /// adapter.
+    ///
+    /// The adapter comes from `contributes.dap.dart` in the plugin registry.
+    /// The DAP launch request is framed and written through the same debugger
+    /// transport the other debug commands use ([`Self::start_debug`] keeps a
+    /// [`crate::debugger_client::DebuggerClient`] over [`SessionTransport`]),
+    /// so a session only needs an attached client. Returns a one-line summary
+    /// carrying the adapter command and the launch request.
+    pub fn start_dart_debug(
+        &mut self,
+        program: &std::path::Path,
+        device: Option<&str>,
+    ) -> Result<String, String> {
+        let adapter =
+            crate::dartdebug::adapter_for("dart", &self.plugin_registry).ok_or_else(|| {
+                "No Dart debug adapter is registered (contributes.dap.dart).".to_string()
+            })?;
+        let cwd = self
+            .project
+            .clone()
+            .or_else(|| program.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let request = crate::dartdebug::launch_request(program, device, &cwd);
+        let frame = crate::dartdebug::launch_frame(1, &request);
+        let client = self
+            .debug_client
+            .as_mut()
+            .ok_or_else(|| "No debugger attached.".to_string())?;
+        // The debugger transport is a plain byte pipe: hand it the DAP frame
+        // through the existing command exchange instead of inventing a second
+        // connection just for Dart.
+        client.execute(0, 0, frame.as_bytes())?;
+        Ok(format!(
+            "Dart debug launch sent via {}: {request}",
+            crate::dartdebug::dap_command(&adapter)
+        ))
+    }
+
     /// Read one event from the attached VM and apply it to the session.
     ///
     /// Returns the decoded event and the commands the session wants sent in
@@ -639,6 +678,91 @@ mod tests {
             studio.dual_debug_stop("java 5005 suspended\nnative 5005 running\n", "jni"),
             None
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Handle on everything a [`RecordingJdwp`] sent, readable after the
+    /// transport moved into the debugger client.
+    #[derive(Clone, Default)]
+    struct SentBytes(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+    /// In-memory JDWP transport like [`FakeJdwp`], but sends are recorded.
+    struct RecordingJdwp {
+        incoming: VecDeque<Vec<u8>>,
+        sent: SentBytes,
+    }
+
+    impl Transport for RecordingJdwp {
+        fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.sent.0.borrow_mut().extend_from_slice(bytes);
+            Ok(())
+        }
+
+        fn recv(&mut self) -> Result<Vec<u8>, String> {
+            self.incoming
+                .pop_front()
+                .ok_or_else(|| "no more data".to_string())
+        }
+    }
+
+    fn scratch(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("rstudio-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn register_dart_adapter(studio: &mut Studio) {
+        studio
+            .plugin_registry
+            .dap
+            .push(crate::pluginregistry::ServerSpec {
+                language: "dart".to_string(),
+                command: "flutter".to_string(),
+                args: vec!["debug-adapter".to_string()],
+                plugin: "dart-flutter".to_string(),
+            });
+    }
+
+    #[test]
+    fn start_dart_debug_sends_the_launch_frame_through_the_transport() {
+        let root = scratch("dart-debug-launch");
+        let mut studio = studio_for(&root);
+        register_dart_adapter(&mut studio);
+
+        let sent = SentBytes::default();
+        studio.debug_client = Some(DebuggerClient::new(SessionTransport(Box::new(
+            RecordingJdwp {
+                // Reply to the first command exchange on the transport.
+                incoming: VecDeque::from(vec![crate::jdwp::encode_reply(1, 0, &[])]),
+                sent: sent.clone(),
+            },
+        ))));
+
+        let summary = studio
+            .start_dart_debug(Path::new("lib/main.dart"), Some("emulator-5554"))
+            .unwrap();
+
+        let wire = String::from_utf8_lossy(&sent.0.borrow()).to_string();
+        assert!(wire.contains("\"command\":\"launch\""), "{wire}");
+        assert!(wire.contains("main.dart"), "{wire}");
+        assert!(wire.contains("\"deviceId\":\"emulator-5554\""), "{wire}");
+        assert!(summary.contains("Dart debug launch"), "{summary}");
+        assert!(summary.contains("main.dart"), "{summary}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn start_dart_debug_without_an_adapter_names_dart() {
+        let root = scratch("dart-debug-missing");
+        let mut studio = studio_for(&root);
+
+        let error = studio
+            .start_dart_debug(Path::new("lib/main.dart"), None)
+            .expect_err("a missing Dart adapter must not start a session");
+        assert!(error.contains("dart"), "{error}");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

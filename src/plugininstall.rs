@@ -481,6 +481,61 @@ mod tests {
         assert!(!plugins.join("escape.plugin").exists());
     }
 
+    /// The checked-in Dart & Flutter fixture manifest.
+    fn dart_fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join("plugins")
+            .join("dart-flutter")
+    }
+
+    #[test]
+    fn install_flow_with_the_real_dart_fixture() {
+        let scratch = Scratch::new("dart-fixture");
+        let home = scratch.path();
+        let plugins = plugins_dir(home);
+        assert_eq!(plugins, home.join("RustStudio").join("plugins"));
+
+        // Install the real fixture, then list it as enabled.
+        let fixture = dart_fixture();
+        let id = install_from(&plugins, &fixture).unwrap();
+        assert_eq!(id, "dart-flutter");
+        let installed = list(&plugins);
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].id, "dart-flutter");
+        assert_eq!(installed[0].version, "0.1.0");
+        assert!(installed[0].enabled);
+        assert_eq!(summary(&installed), "1 plugin(s): 1 enabled, 0 disabled");
+
+        // Disable it and list it as disabled.
+        set_enabled(&plugins, "dart-flutter", false).unwrap();
+        let disabled = list(&plugins);
+        assert_eq!(disabled.len(), 1);
+        assert!(!disabled[0].enabled);
+        assert_eq!(summary(&disabled), "1 plugin(s): 0 enabled, 1 disabled");
+
+        // The documented refusal: the same version is already installed.
+        let error = install_from(&plugins, &fixture).unwrap_err();
+        assert!(error.contains("already installed"), "{error}");
+        assert!(error.contains("0.1.0"), "{error}");
+
+        // A newer manifest (0.2.0) upgrades in place and keeps it disabled.
+        let newer = home.join("dart-flutter-0.2.0");
+        fs::create_dir_all(&newer).unwrap();
+        let manifest = fs::read_to_string(fixture.join("plugin.toml")).unwrap();
+        let manifest = manifest.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+        assert!(manifest.contains("version = \"0.2.0\""));
+        fs::write(newer.join("plugin.toml"), manifest).unwrap();
+
+        let id = install_from(&plugins, &newer).unwrap();
+        assert_eq!(id, "dart-flutter");
+        let upgraded = list(&plugins);
+        assert_eq!(upgraded.len(), 1);
+        assert_eq!(upgraded[0].version, "0.2.0");
+        assert!(!upgraded[0].enabled, "an update keeps the plugin disabled");
+        assert_eq!(summary(&upgraded), "1 plugin(s): 0 enabled, 1 disabled");
+    }
+
     #[test]
     fn summary_counts_enabled_and_disabled() {
         let item = |id: &str, enabled: bool| Installed {

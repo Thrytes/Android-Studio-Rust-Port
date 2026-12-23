@@ -100,12 +100,11 @@ parameter info and document/workspace symbols are wired through `lsp.rs` and
 
 ### Plugins
 
-State: M1/M2 in progress - manifest model and install exist; Dart language and
-Flutter run/debug wiring is being built. Android and Compose stay built-in;
-other toolchains are plugins (`docs/plugins.md`).
+State: M1 done, M2 in progress - manifest model, registry, Dart language routing and the Plugins dialog are in; Flutter run/debug wiring is being built. Android and Compose stay built-in; other toolchains are plugins (`docs/plugins.md`).
 
-- **M1** Manifest (`plugin.toml` parse/install/disable/update, `HOST_PLUGIN_API = 305` in `src/pluginlifecycle.rs`) and the contribution registry, installed under `%APPDATA%\RustStudio\plugins\` and disabled by default - exists.
-- **M1** `.dart` files routed to the plugin's `dart language-server` through `LspClient`; registry merged with the built-in language servers - in progress.
+- **M1** Manifest (`plugin.toml` parse/install/disable/update, `HOST_PLUGIN_API = 305` in `src/pluginlifecycle.rs`), the contribution registry (`pluginregistry`) and the install directory under `%APPDATA%\RustStudio\plugins\`, with a `disabled` marker file to switch a plugin off - done.
+- **M1** `.dart` files routed to the plugin's `dart language-server` through `LspClient`, restarting the client on a language switch (`lsp_serving`); Plugins dialog in the Build panel - done.
+- **M1** Real Dart Analysis Server acceptance passed (Dart 3.14, `cargo test --locked --lib real_dart_analysis_server -- --ignored`) - done.
 - **M2** Run configurations and project templates from manifest entries with `{device}`/`{org}`/`{name}` substitution - in progress.
 - **M2** Flutter run/debug: DAP adapter launched and connected to the existing debugger client; Dart debug spec - in progress.
 - **M3** Declarative tool windows (e.g. Widget Inspector), grammar highlighting, per-plugin settings page - planned.

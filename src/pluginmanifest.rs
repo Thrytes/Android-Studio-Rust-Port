@@ -844,6 +844,55 @@ dart = "dart"
         );
     }
 
+    /// Read a checked-in fixture manifest by plugin directory name.
+    fn fixture(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join("plugins")
+            .join(name)
+            .join("plugin.toml");
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+    }
+
+    #[test]
+    fn real_fixtures_round_trip_through_to_text() {
+        for (name, expected_summary) in [
+            (
+                "dart-flutter",
+                "dart-flutter 0.1.0 (api 305): 1 lsp, 1 dap, 1 run, 1 template, 1 filetype",
+            ),
+            (
+                "python-lsp",
+                "python-lsp 0.1.0 (api 305): 1 lsp, 0 dap, 1 run, 0 template, 1 filetype",
+            ),
+        ] {
+            let manifest = parse(&fixture(name)).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let text = to_text(&manifest);
+            assert_eq!(
+                parse(&text).unwrap_or_else(|error| panic!("{name} round trip: {error}")),
+                manifest,
+                "{name} must re-parse to the same manifest"
+            );
+            assert_eq!(summary(&manifest), expected_summary, "{name}");
+        }
+    }
+
+    #[test]
+    fn compatibility_follows_the_host_api_major_line() {
+        let host = crate::pluginlifecycle::HOST_PLUGIN_API;
+        let current = parse("id = \"p\"\napi = 305\n").expect("parses");
+        assert!(
+            compatible(&current, host),
+            "api 305 is on the host's major line"
+        );
+        let legacy = parse("id = \"p\"\napi = 1\n").expect("parses");
+        assert!(
+            !compatible(&legacy, host),
+            "api 1 is a different major line"
+        );
+    }
+
     #[test]
     fn malformed_values_are_errors() {
         let error = parse("id = \"p\"\napi = \"one\"\n").expect_err("api must be a number");

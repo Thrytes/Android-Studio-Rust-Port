@@ -918,6 +918,9 @@ pub struct RunConfig {
     /// The module's real directory, which need not match the module name.
     pub module_dir: PathBuf,
     pub application_id: String,
+    /// The plugin contribution behind this entry, when it is not a Gradle
+    /// variant. `None` for every synced Android variant.
+    pub plugin_run: Option<crate::pluginrun::RunConfig>,
 }
 
 impl RunConfig {
@@ -929,6 +932,23 @@ impl RunConfig {
             variant: variant.name.clone(),
             module_dir: variant.module_dir.clone(),
             application_id: variant.application_id.clone(),
+            plugin_run: None,
+        }
+    }
+
+    /// One entry for a plugin run contribution.
+    ///
+    /// `task` keeps the command template (`flutter run -d {device}`); it is
+    /// expanded at run time so a device change needs no resync.
+    pub fn from_plugin(run: &crate::pluginrun::RunConfig) -> Self {
+        Self {
+            label: run.label.clone(),
+            task: run.command.clone(),
+            module: String::new(),
+            variant: String::new(),
+            module_dir: PathBuf::new(),
+            application_id: String::new(),
+            plugin_run: Some(run.clone()),
         }
     }
 }
@@ -1109,6 +1129,14 @@ impl Run {
             command.arg("--device").arg(serial);
         }
         command.args(extra);
+        Run::spawn(command, task)
+    }
+
+    /// Start an already-built command with the same log plumbing.
+    ///
+    /// Plugin run configurations (`flutter run`) are not Gradle tasks but
+    /// stream into the same Build panel, so Stop and Rerun keep working.
+    pub fn spawn(mut command: Command, task: &str) -> std::io::Result<Self> {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -5692,9 +5720,50 @@ impl Studio {
                 "No run configuration available. Sync the project first, or enter a task manually."
                     .to_string()
             })?;
+            if let Some(run) = &config.plugin_run {
+                return self.plugin_run_command(run);
+            }
             validate_task(&config.task)?;
             Ok(config.task.clone())
         }
+    }
+
+    /// Values a plugin run template is expanded with.
+    ///
+    /// `{device}` is the serial selected in the device menu
+    /// (`selected_device`); `{project}` is the project root. A configuration
+    /// that declares `requires = ["device"]` is refused when nothing is
+    /// selected, with the same wording as the debugger.
+    fn plugin_run_values(
+        &self,
+        run: &crate::pluginrun::RunConfig,
+    ) -> Result<Vec<(String, String)>, String> {
+        if crate::pluginrun::device_required(run) && self.selected_device.is_none() {
+            return Err("Select a device first.".to_string());
+        }
+        Ok(vec![
+            (
+                "device".to_string(),
+                self.selected_device.clone().unwrap_or_default(),
+            ),
+            (
+                "project".to_string(),
+                self.project
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+            ),
+        ])
+    }
+
+    /// Expand a plugin run template for the selected device.
+    fn plugin_run_command(&self, run: &crate::pluginrun::RunConfig) -> Result<String, String> {
+        let values = self.plugin_run_values(run)?;
+        let borrowed: Vec<(&str, &str)> = values
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        crate::pluginrun::expand(&run.command, &borrowed)
     }
 
     /// Module directory for the selected configuration, so the APK lookup does
@@ -5944,6 +6013,7 @@ impl Studio {
         // that no longer produces it.
         self.configs = model.variants.iter().map(RunConfig::from_variant).collect();
         self.selected_config = 0;
+        self.refresh_plugin_configs();
         // Modules come from the sync; an unloaded module stays unloaded.
         let mut module_names: Vec<String> = model
             .variants
@@ -6545,7 +6615,27 @@ impl Studio {
         }
         self.selected_config = index;
         self.use_custom = false;
+        // A plugin configuration has no Gradle variant, so `active_variant`
+        // finds none and the Kotlin analysis stays on the last real variant.
         self.refresh_lsp_analysis();
+    }
+
+    /// Whether the selected configuration comes from a plugin.
+    pub fn active_config_is_plugin(&self) -> bool {
+        self.configs
+            .get(self.selected_config)
+            .is_some_and(|config| config.plugin_run.is_some())
+    }
+
+    /// Append the plugin run entries after the synced variants.
+    ///
+    /// Sync replaces `configs`, so this runs after every rebuild: plugin
+    /// entries are re-resolved from the registry, never stale leftovers.
+    pub fn refresh_plugin_configs(&mut self) {
+        self.configs.retain(|config| config.plugin_run.is_none());
+        for run in &self.plugin_registry.runs {
+            self.configs.push(RunConfig::from_plugin(run));
+        }
     }
 
     /// Hand the active variant's analysis inputs to the Kotlin server.
@@ -8096,6 +8186,7 @@ impl Studio {
         self.configs.clear();
         self.selected_config = 0;
         self.use_custom = false;
+        self.refresh_plugin_configs();
         self.cancel_sync("project switched");
         if !matches!(self.sync, SyncState::Canceled { .. }) {
             self.sync = SyncState::Never;
@@ -8853,6 +8944,13 @@ impl Studio {
             .ok_or_else(|| "Open a project first".to_string())?;
         let task = self.task()?;
         self.save_dirty_for_run()?;
+        if let Some(run) = self
+            .configs
+            .get(self.selected_config)
+            .and_then(|config| config.plugin_run.clone())
+        {
+            return self.start_plugin_run(&run, &task, &project);
+        }
 
         let module_dir = self.module_dir();
         let mut extra = Vec::new();
@@ -8961,9 +9059,55 @@ impl Studio {
         }
     }
 
+    /// Run one plugin configuration through the Build panel.
+    ///
+    /// The command is split and expanded by `pluginrun::parts`, resolved on
+    /// PATH like a language server (`.bat` shims run through `cmd.exe`) and
+    /// started hidden. Its output streams into the same `Run` log as a Gradle
+    /// build, so Stop and Rerun keep working.
+    fn start_plugin_run(
+        &mut self,
+        run: &crate::pluginrun::RunConfig,
+        expanded: &str,
+        project: &Path,
+    ) -> Result<(), String> {
+        let values = self.plugin_run_values(run)?;
+        let borrowed: Vec<(&str, &str)> = values
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        let (program, args) = crate::pluginrun::parts(&run.command, &borrowed)?;
+        let mut command = crate::pluginlsp::command_for(&program, &args);
+        command.current_dir(project);
+        crate::processext::hide_window(&mut command);
+        self.last_run = Some(LastRun {
+            project: project.to_path_buf(),
+            task: expanded.to_string(),
+            module_dir: None,
+            device: self.selected_device.clone(),
+            extra: Vec::new(),
+        });
+        match Run::spawn(command, expanded) {
+            Ok(session) => {
+                self.banner = None;
+                self.run = Some(session);
+                self.show_build = true;
+                Ok(())
+            }
+            Err(error) => {
+                let message = format!("Could not start {}: {error}", run.label);
+                self.banner = Some(Banner::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
     /// Rebuild the active variant without deploying (RS-095): the assemble
     /// task reruns every action but nothing is installed or launched.
     pub fn rebuild_active(&mut self) -> Result<(), String> {
+        if self.active_config_is_plugin() {
+            return Err("Rebuild is not available for a plugin configuration.".to_string());
+        }
         let task = self.task()?;
         let extra = self.rebuild_args(&task);
         let borrowed: Vec<&str> = extra.iter().map(String::as_str).collect();
@@ -10580,6 +10724,7 @@ impl Studio {
     /// Load plugin folders from `dir` and resolve their contributions.
     pub fn load_plugins(&mut self, dir: &Path) {
         self.plugin_registry.load_dir(dir);
+        self.refresh_plugin_configs();
     }
 
     /// Load plugins from the per-user plugin folder, when it exists.
@@ -30258,6 +30403,257 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// The plugin LSP handshake without the real Dart server.
+    ///
+    /// A PowerShell script speaks framed JSON-RPC on stdin/stdout: it answers
+    /// initialize, accepts initialized and appends every didOpen URI to
+    /// `fake-lsp.log`. The registry routes a `.dart` file to it; a `.kt` file
+    /// with the built-in Kotlin integration disabled must never reach the
+    /// running server. Unit tests cannot use `CARGO_BIN_EXE_fake-lsp` (that is
+    /// only set for integration tests), hence the script.
+    #[cfg(windows)]
+    #[test]
+    fn plugin_lsp_handshake_accepts_did_open_and_ignores_other_languages() {
+        use std::time::{Duration, Instant};
+
+        const FAKE_LSP: &str = r#"$ErrorActionPreference = 'Stop'
+$stdin = [Console]::OpenStandardInput()
+$stdout = [Console]::OpenStandardOutput()
+$log = Join-Path $PSScriptRoot 'fake-lsp.log'
+
+function Read-Line([System.IO.Stream]$stream) {
+    $line = ''
+    while ($true) {
+        $b = $stream.ReadByte()
+        if ($b -lt 0) { return $null }
+        if ($b -eq 10) { break }
+        if ($b -ne 13) { $line += [char]$b }
+    }
+    return $line
+}
+
+function Read-Body([System.IO.Stream]$stream, [int]$length) {
+    $buffer = New-Object byte[] $length
+    $read = 0
+    while ($read -lt $length) {
+        $n = $stream.Read($buffer, $read, $length - $read)
+        if ($n -le 0) { return $null }
+        $read += $n
+    }
+    return [System.Text.Encoding]::UTF8.GetString($buffer)
+}
+
+function Send([hashtable]$message) {
+    $json = $message | ConvertTo-Json -Compress -Depth 20
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    $header = [System.Text.Encoding]::ASCII.GetBytes("Content-Length: $($bytes.Length)`r`n`r`n")
+    $stdout.Write($header, 0, $header.Length)
+    $stdout.Write($bytes, 0, $bytes.Length)
+    $stdout.Flush()
+}
+
+while ($true) {
+    $length = 0
+    while ($true) {
+        $line = Read-Line $stdin
+        if ($null -eq $line) { exit 0 }
+        if ($line -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] }
+        if ($line -eq '') { break }
+    }
+    if ($length -le 0) { continue }
+    $body = Read-Body $stdin $length
+    if ($null -eq $body) { exit 0 }
+    $message = $body | ConvertFrom-Json
+    $method = $message.method
+    $id = $message.id
+    switch ($method) {
+        'initialize' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = @{ capabilities = @{ textDocumentSync = 1 } } })
+        }
+        'initialized' { }
+        'textDocument/didOpen' {
+            Add-Content -Path $log -Value $message.params.textDocument.uri
+        }
+        'shutdown' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = $null })
+        }
+        'exit' { exit 0 }
+        default {
+            if ($null -ne $id) {
+                Send (@{ jsonrpc = '2.0'; id = $id; result = $null })
+            }
+        }
+    }
+}
+"#;
+
+        let root = scratch("plugin-lsp-handshake");
+        let script = root.join("fake-lsp.ps1");
+        fs::write(&script, FAKE_LSP).unwrap();
+        let log = root.join("fake-lsp.log");
+
+        let mut studio = studio_for(&root);
+        // The built-in Kotlin server stays off; only the plugin server runs.
+        studio.lsp_enabled = false;
+        let script_arg = script.display().to_string().replace('\\', "/");
+        let manifest = crate::pluginmanifest::parse(&format!(
+            "id = \"dart-flutter\"\napi = 305\n\
+             [contributes.lsp.dart]\n\
+             command = \"powershell\"\n\
+             args = [\"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{script_arg}\"]\n"
+        ))
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+
+        // Opening a Dart file starts the declared server and syncs the file.
+        let dart = root.join("main.dart");
+        fs::write(&dart, "void main() {}\n").unwrap();
+        studio.request_file(&dart);
+        assert!(
+            studio.lsp.is_some(),
+            "plugin language server should start: {:?}",
+            studio.lsp_error
+        );
+        assert_eq!(studio.lsp_serving.as_deref(), Some("dart"));
+        assert!(
+            studio.lsp_sent.contains_key(&dart),
+            "didOpen was not accepted: {:?}",
+            studio.lsp_sent.keys().collect::<Vec<_>>()
+        );
+
+        // The server process itself saw the document on its stdin.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !log.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = fs::read_to_string(&log).unwrap_or_default();
+        assert!(seen.contains("main.dart"), "server log: {seen:?}");
+
+        // A Kotlin file with the built-in integration disabled must not be
+        // sent to the already running Dart server...
+        let kotlin = root.join("Main.kt");
+        fs::write(&kotlin, "fun main() {}\n").unwrap();
+        studio.request_file(&kotlin);
+        assert!(
+            !studio.lsp_sent.contains_key(&kotlin),
+            "kotlin file was sent: {:?}",
+            studio.lsp_sent.keys().collect::<Vec<_>>()
+        );
+        assert!(studio.lsp_sent.contains_key(&dart));
+        assert_eq!(studio.lsp_serving.as_deref(), Some("dart"));
+
+        // ...and the server receives nothing for it: the round trip below is
+        // answered only after every earlier stdin message was handled.
+        studio
+            .lsp
+            .as_ref()
+            .unwrap()
+            .request(
+                "rustStudio/sync",
+                serde_json::Value::Null,
+                Duration::from_secs(10),
+            )
+            .unwrap();
+        let seen = fs::read_to_string(&log).unwrap_or_default();
+        assert!(seen.contains("main.dart"), "server log: {seen:?}");
+        assert!(!seen.contains("Main.kt"), "server log: {seen:?}");
+
+        studio.stop_lsp();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_run_configs_join_the_synced_variants() {
+        let root = scratch("plugin-run-configs");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"dart-flutter\"\napi = 305\n\
+             [contributes.run.flutter]\nlabel = \"Flutter Run\"\n\
+             command = \"flutter run -d {device}\"\nrequires = [\"device\"]\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+        studio.refresh_plugin_configs();
+
+        assert_eq!(studio.configs.len(), 1);
+        assert_eq!(studio.configs[0].label, "Flutter Run");
+        assert!(studio.active_config_is_plugin());
+
+        // A sync replaces the Gradle entries but keeps the plugin one.
+        studio.apply_sync(crate::sync::ProjectModel {
+            gradle: "9.5.0".to_string(),
+            agp: None,
+            variants: Vec::new(),
+            library_modules: Vec::new(),
+        });
+        assert_eq!(studio.configs.len(), 1);
+        assert!(studio.configs[0].plugin_run.is_some());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_run_expands_the_selected_device() {
+        let root = scratch("plugin-run-device");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"dart-flutter\"\napi = 305\n\
+             [contributes.run.flutter]\nlabel = \"Flutter Run\"\n\
+             command = \"flutter run -d {device}\"\nrequires = [\"device\"]\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+        studio.refresh_plugin_configs();
+        studio.select_config(0);
+
+        assert_eq!(studio.task().unwrap_err(), "Select a device first.");
+        studio.selected_device = Some("emulator-5554".to_string());
+        assert_eq!(studio.task().unwrap(), "flutter run -d emulator-5554");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn start_plugin_run_streams_a_fake_command_into_the_build_panel() {
+        let root = scratch("plugin-run-start");
+        let mut studio = studio_for(&root);
+        let command = if cfg!(windows) {
+            "cmd.exe /c echo plugin-run-ok"
+        } else {
+            "echo plugin-run-ok"
+        };
+        let run = crate::pluginrun::RunConfig {
+            plugin: "echo-plugin".to_string(),
+            key: "echo".to_string(),
+            label: "Echo".to_string(),
+            command: command.to_string(),
+            requires: Vec::new(),
+        };
+        studio
+            .start_plugin_run(&run, command, &root)
+            .expect("the fake command starts");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio
+            .run
+            .as_ref()
+            .is_some_and(|run| run.is_running())
+            && std::time::Instant::now() < deadline
+        {
+            studio.run.as_mut().unwrap().poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let run = studio.run.as_ref().unwrap();
+        assert_eq!(run.phase, RunPhase::Succeeded);
+        assert!(
+            run.log.text().contains("plugin-run-ok"),
+            "output missing: {}",
+            run.log.text()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// Real-environment check: the Dart Analysis Server starts for a `.dart`
     /// file when `dart` is on PATH. Run with:
     /// `cargo test --locked --lib real_dart_analysis_server -- --ignored`
@@ -30265,6 +30661,7 @@ mod tests {
     #[ignore]
     #[test]
     fn real_dart_analysis_server_starts_for_a_dart_file() {
+        use std::time::{Duration, Instant};
         let root = scratch("real-dart-lsp");
         let appdata = root.join("appdata");
         let plugin = appdata.join("RustStudio").join("plugins").join("dart-flutter");
@@ -30279,7 +30676,8 @@ mod tests {
         let mut studio = studio_for(&root);
         studio.load_default_plugins();
         let file = root.join("main.dart");
-        fs::write(&file, "void main() {}\n").unwrap();
+        let broken = "void main() { undefinedSymbol; }\n";
+        fs::write(&file, broken).unwrap();
         studio.request_file(&file);
         match previous {
             Some(value) => std::env::set_var("APPDATA", value),
@@ -30291,6 +30689,65 @@ mod tests {
             "dart analysis server should start: {:?}",
             studio.lsp_error
         );
+
+        // Real LSP data: the server publishes an error for the undefined name.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut received = Vec::new();
+        while Instant::now() < deadline {
+            received = studio
+                .lsp
+                .as_ref()
+                .map(|client| client.diagnostics_for(&file))
+                .unwrap_or_default();
+            if received
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("undefinedSymbol"))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(
+            !received.is_empty(),
+            "no diagnostics arrived for {broken:?}"
+        );
+        assert!(
+            received.iter().any(|diagnostic| {
+                diagnostic.severity == crate::lsp::Severity::Error
+                    && diagnostic.message.contains("undefinedSymbol")
+            }),
+            "no error mentioning the undefined symbol: {received:?}"
+        );
+
+        // A clean file yields no error-severity diagnostics (warnings allowed).
+        fs::write(&file, "void main() {}\n").unwrap();
+        studio.doc_mut().unwrap().reload_from_disk().unwrap();
+        studio.lsp_did_change(&file);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut clean;
+        loop {
+            clean = studio
+                .lsp
+                .as_ref()
+                .map(|client| client.diagnostics_for(&file))
+                .unwrap_or_default();
+            if !clean
+                .iter()
+                .any(|diagnostic| diagnostic.severity == crate::lsp::Severity::Error)
+                || Instant::now() >= deadline
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(
+            !clean
+                .iter()
+                .any(|diagnostic| diagnostic.severity == crate::lsp::Severity::Error),
+            "clean file still has error diagnostics: {clean:?}"
+        );
+
+        studio.stop_lsp();
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -31364,6 +31821,7 @@ mod tests {
             variant: "debug".into(),
             module_dir: root.join("app"),
             application_id: "example.app".into(),
+            plugin_run: None,
         }
     }
 
@@ -31434,6 +31892,7 @@ mod tests {
             variant: "debug".into(),
             module_dir: root.join("app"),
             application_id: "example.app".into(),
+            plugin_run: None,
         }];
         // An I/O failure during the replacement (not a conflict): the file is
         // still there, but Windows refuses to swap it while it is locked.
@@ -36791,6 +37250,7 @@ val url = \"https://example.com/XXX\"
             variant: "debug".into(),
             module_dir: root.join("app"),
             application_id: "example.app".into(),
+            plugin_run: None,
         }];
         studio.doc_mut().unwrap().text = "B".to_string();
         fs::write(&file, "C").unwrap();
@@ -37696,6 +38156,7 @@ fun main() {
             variant: "debug".to_string(),
             module_dir: root.join("app"),
             application_id: "com.example".to_string(),
+            plugin_run: None,
         });
         studio.add_dependency_coordinate = "com.example:beta:2.0".to_string();
         studio.add_dependency_configuration = "implementation".to_string();
@@ -39621,6 +40082,7 @@ annotation class MyPreviews {
             variant: "debug".to_string(),
             module_dir: root.clone(),
             application_id: "com.example.app".to_string(),
+            plugin_run: None,
         });
         studio.selected_device = Some("emulator-5554".to_string());
 
@@ -40863,6 +41325,7 @@ annotation class MyPreviews {
             variant: "debug".to_string(),
             module_dir: root.clone(),
             application_id: "com.example.app".to_string(),
+            plugin_run: None,
         }];
         studio.selected_config = 0;
 
@@ -42766,6 +43229,7 @@ R100\told/Old.kt\tnew/New.kt
             variant: "debug".to_string(),
             module_dir: root.clone(),
             application_id: "com.example.app".to_string(),
+            plugin_run: None,
         });
         studio.selected_config = 0;
         let removed = studio.filter_logcat_to_package();

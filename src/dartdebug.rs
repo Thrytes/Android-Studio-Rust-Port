@@ -56,6 +56,77 @@ pub fn launch_args(program: &Path, device: Option<&str>) -> Vec<String> {
     args
 }
 
+/// The DAP `launch` request for `program` as a JSON object.
+///
+/// `program` is made absolute against `cwd` when it is relative and is always
+/// written with forward slashes, which the Dart adapter accepts on every
+/// platform. `deviceId` is only present when a device is given, and `cwd` is
+/// sent as the caller provided it. The object is built by hand so this module
+/// stays serde-free.
+pub fn launch_request(program: &Path, device: Option<&str>, cwd: &Path) -> String {
+    let program = if program.is_absolute() {
+        program.to_path_buf()
+    } else {
+        cwd.join(program)
+    };
+    let program = program.to_string_lossy().replace('\\', "/");
+    let mut request = format!(
+        "{{\"command\":\"launch\",\"type\":\"dart\",\"request\":\"launch\",\"program\":\"{}\"",
+        escape_json(&program)
+    );
+    if let Some(device) = device {
+        request.push_str(",\"deviceId\":\"");
+        request.push_str(&escape_json(device));
+        request.push('"');
+    }
+    request.push_str(",\"cwd\":\"");
+    request.push_str(&escape_json(&cwd.to_string_lossy()));
+    request.push_str("\"}");
+    request
+}
+
+/// A complete DAP wire frame for `request`.
+///
+/// `seq` is inserted as the first member of the request object (DAP numbers
+/// every request), and `Content-Length` is the UTF-8 byte length of the final
+/// JSON body, not its character count.
+pub fn launch_frame(seq: u32, request: &str) -> String {
+    let body = with_seq(seq, request);
+    format!("Content-Length: {}\r\n\r\n{}", body.len(), body)
+}
+
+/// Insert `"seq":<seq>` as the first member of a JSON object.
+fn with_seq(seq: u32, request: &str) -> String {
+    let request = request.trim();
+    if let Some(rest) = request.strip_prefix('{') {
+        let rest = rest.trim_start();
+        if rest == "}" {
+            return format!("{{\"seq\":{seq}}}");
+        }
+        return format!("{{\"seq\":{seq},{rest}");
+    }
+    format!("{{\"seq\":{seq},\"request\":{}}}", escape_json(request))
+}
+
+/// Escape `text` for a JSON string literal.
+fn escape_json(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            '\u{08}' => escaped.push_str("\\b"),
+            '\u{0c}' => escaped.push_str("\\f"),
+            ch if (ch as u32) < 0x20 => escaped.push_str(&format!("\\u{:04x}", ch as u32)),
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
 /// The adapter command as one printable line.
 ///
 /// Every part that contains whitespace (or is empty) is wrapped in double
@@ -304,5 +375,100 @@ mod tests {
         assert!(parse_adapter_output(": 42").is_none());
         assert!(parse_adapter_output("Content-Length:").is_none());
         assert!(parse_adapter_output("Content Length: 42").is_none());
+    }
+
+    #[test]
+    fn launch_request_writes_the_program_absolute_with_forward_slashes() {
+        let cwd = Path::new("C:\\work\\app");
+        let relative = launch_request(Path::new("lib\\main.dart"), None, cwd);
+        assert!(
+            relative.contains("\"program\":\"C:/work/app/lib/main.dart\""),
+            "{relative}"
+        );
+
+        let absolute = launch_request(Path::new("C:\\sdk\\bin\\dart.exe"), None, cwd);
+        assert!(
+            absolute.contains("\"program\":\"C:/sdk/bin/dart.exe\""),
+            "{absolute}"
+        );
+    }
+
+    #[test]
+    fn launch_request_includes_the_device_only_when_some() {
+        let cwd = Path::new("C:\\work\\app");
+        let program = Path::new("C:\\work\\app\\lib\\main.dart");
+
+        let without = launch_request(program, None, cwd);
+        assert!(!without.contains("deviceId"), "{without}");
+
+        let with = launch_request(program, Some("emulator-5554"), cwd);
+        assert!(with.contains("\"deviceId\":\"emulator-5554\""), "{with}");
+    }
+
+    #[test]
+    fn launch_request_escapes_cwd_backslashes() {
+        let request = launch_request(
+            Path::new("main.dart"),
+            None,
+            Path::new("C:\\Users\\me\\my app"),
+        );
+        assert!(
+            request.contains("\"cwd\":\"C:\\\\Users\\\\me\\\\my app\""),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn launch_request_escapes_quotes_in_a_path_with_spaces() {
+        let request = launch_request(
+            Path::new("C:\\Program Files\\my \"app\"\\main.dart"),
+            None,
+            Path::new("C:\\work"),
+        );
+        assert!(
+            request.contains("\"program\":\"C:/Program Files/my \\\"app\\\"/main.dart\""),
+            "{request}"
+        );
+        // Minimal well-formedness check: one object, balanced braces.
+        assert!(
+            request.starts_with('{') && request.ends_with('}'),
+            "{request}"
+        );
+        assert_eq!(request.matches('{').count(), 1, "{request}");
+        assert_eq!(request.matches('}').count(), 1, "{request}");
+    }
+
+    #[test]
+    fn launch_frame_content_length_counts_ascii_bytes() {
+        let frame = launch_frame(1, "{\"command\":\"launch\"}");
+        let (header, body) = frame.split_once("\r\n\r\n").unwrap();
+        assert_eq!(header, format!("Content-Length: {}", body.len()));
+        assert_eq!(body.len(), body.chars().count());
+    }
+
+    #[test]
+    fn launch_frame_content_length_counts_multibyte_bytes() {
+        let request = "{\"program\":\"C:/über/日本語/main.dart\"}";
+        let frame = launch_frame(2, request);
+        let (header, body) = frame.split_once("\r\n\r\n").unwrap();
+        assert_eq!(header, format!("Content-Length: {}", body.len()));
+        assert_eq!(body.len(), body.as_bytes().len());
+        assert!(body.len() > body.chars().count());
+        assert!(body.contains("C:/über/日本語/main.dart"), "{body}");
+    }
+
+    #[test]
+    fn launch_frame_embeds_the_seq() {
+        let frame = launch_frame(42, "{\"command\":\"launch\"}");
+        let body = frame.split_once("\r\n\r\n").unwrap().1;
+        assert!(body.starts_with("{\"seq\":42,"), "{body}");
+        assert!(body.contains("\"command\":\"launch\""), "{body}");
+    }
+
+    #[test]
+    fn launch_frame_of_an_empty_request_is_still_valid() {
+        let frame = launch_frame(7, "{}");
+        let body = frame.split_once("\r\n\r\n").unwrap().1;
+        assert_eq!(body, "{\"seq\":7}");
     }
 }

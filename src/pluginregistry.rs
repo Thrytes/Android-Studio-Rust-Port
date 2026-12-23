@@ -32,6 +32,10 @@ pub struct Registry {
     pub servers: Vec<ServerSpec>,
     /// Debug adapters, one per language.
     pub dap: Vec<ServerSpec>,
+    /// Run configurations contributed by accepted plugins.
+    pub runs: Vec<crate::pluginrun::RunConfig>,
+    /// Project templates contributed by accepted plugins.
+    pub templates: Vec<crate::pluginrun::Template>,
     /// Ids of the plugins whose manifests were accepted.
     pub plugins: Vec<String>,
     /// Problems met while loading; they never abort the scan.
@@ -145,6 +149,9 @@ impl Registry {
                 plugin: manifest.id.clone(),
             });
         }
+        let (runs, templates) = crate::pluginrun::from_manifest(manifest);
+        self.runs.extend(runs);
+        self.templates.extend(templates);
     }
 
     /// The debug adapter registered for `language`, if any.

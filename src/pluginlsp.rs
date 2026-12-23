@@ -57,21 +57,29 @@ fn quote(part: &str) -> String {
 
 /// The process for `spec`'s language server, not started yet.
 pub fn command(spec: &ServerSpec) -> Command {
-    match resolve(&spec.command) {
+    command_for(&spec.command, &spec.args)
+}
+
+/// The process for `program` with `args`, resolving PATH and batch shims.
+///
+/// Shared by language servers, run configurations and project templates so
+/// every plugin child starts the same way.
+pub fn command_for(program: &str, args: &[String]) -> Command {
+    match resolve(program) {
         Some(path) if is_script(&path) => {
             // A .bat/.cmd shim (dart.bat, flutter.bat) only runs through cmd.
             let mut command = Command::new("cmd.exe");
-            command.arg("/c").arg(&path).args(&spec.args);
+            command.arg("/c").arg(&path).args(args);
             command
         }
         Some(path) => {
             let mut command = Command::new(path);
-            command.args(&spec.args);
+            command.args(args);
             command
         }
         None => {
-            let mut command = Command::new(&spec.command);
-            command.args(&spec.args);
+            let mut command = Command::new(program);
+            command.args(args);
             command
         }
     }
@@ -224,6 +232,57 @@ mod lsp {
 mod tests {
     use super::*;
 
+    /// Serializes the tests that temporarily rewrite the process-wide PATH.
+    #[cfg(windows)]
+    static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Scratch directory prepended to PATH. Dropping it restores the previous
+    /// PATH and deletes the directory.
+    #[cfg(windows)]
+    struct ScratchPath {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        previous: Option<std::ffi::OsString>,
+        dir: std::path::PathBuf,
+    }
+
+    #[cfg(windows)]
+    impl ScratchPath {
+        fn new(label: &str) -> ScratchPath {
+            let lock = PATH_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let dir = std::env::temp_dir().join(format!(
+                "rstudio-pluginlsp-{}-{label}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let previous = std::env::var_os("PATH");
+            let mut path = dir.clone().into_os_string();
+            if let Some(previous) = &previous {
+                path.push(";");
+                path.push(previous);
+            }
+            std::env::set_var("PATH", path);
+            ScratchPath {
+                _lock: lock,
+                previous,
+                dir,
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for ScratchPath {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(previous) => std::env::set_var("PATH", previous),
+                None => std::env::remove_var("PATH"),
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
     fn spec(language: &str, command: &str, args: &[&str], plugin: &str) -> ServerSpec {
         ServerSpec {
             language: language.to_string(),
@@ -347,5 +406,54 @@ mod tests {
             "{error}"
         );
         assert!(error.contains("failed:"), "{error}");
+    }
+
+    /// The Flutter SDK ships an extensionless `dart` bash script next to
+    /// `dart.bat`; only the .bat is executable through CreateProcess.
+    #[cfg(windows)]
+    #[test]
+    fn resolve_prefers_the_pathext_batch_over_an_extensionless_script() {
+        let scratch = ScratchPath::new("resolve");
+        std::fs::write(scratch.dir.join("dart"), "#!/bin/sh\necho dart\n").unwrap();
+        std::fs::write(scratch.dir.join("dart.bat"), "@echo off\r\n").unwrap();
+
+        let resolved = resolve("dart").expect("dart resolves from the scratch directory");
+        assert!(
+            resolved.ends_with("dart.bat"),
+            "expected dart.bat, got {}",
+            resolved.display()
+        );
+        assert!(is_script(&resolved), "dart.bat must be treated as a script");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn command_wraps_the_resolved_batch_shim_in_cmd_exe() {
+        let scratch = ScratchPath::new("command");
+        std::fs::write(scratch.dir.join("dart"), "#!/bin/sh\necho dart\n").unwrap();
+        std::fs::write(scratch.dir.join("dart.bat"), "@echo off\r\n").unwrap();
+
+        let spec = spec(
+            "dart",
+            "dart",
+            &["language-server", "--protocol=lsp"],
+            "dart-flutter",
+        );
+        let command = command(&spec);
+
+        assert_eq!(command.get_program().to_string_lossy(), "cmd.exe");
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "/c".to_string(),
+                scratch.dir.join("dart.bat").to_string_lossy().to_string(),
+                "language-server".to_string(),
+                "--protocol=lsp".to_string(),
+            ]
+        );
     }
 }
