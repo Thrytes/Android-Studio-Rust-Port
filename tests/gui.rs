@@ -4747,3 +4747,180 @@ fn secondary_display_button_opens_the_display_window() {
     assert!(h.query_by_label("Secondary Display").is_none());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn apkpaths_button_opens_the_installed_apk_paths_dialog() {
+    let root = project_with("dialog-apkpaths", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.apkpaths_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("ApkPaths").click_accesskit();
+    h.run();
+    assert!(h.state().studio.apkpaths_open, "ApkPaths did not open");
+    assert!(
+        h.query_by_label("Installed APK Paths").is_some(),
+        "Installed APK Paths window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.apkpaths_serial = "emulator-5554".to_string();
+    h.state_mut().studio.apkpaths_package = "com.example.app".to_string();
+    h.state_mut().studio.apkpaths_output =
+        "package:/data/app/base.apk\npackage:/data/app/split_config.arm64_v8a.apk\n".to_string();
+    h.run();
+    h.get_by_label("Parse output").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("1 base, 1 split(s)").is_some(),
+        "APK path summary row missing: {:?}",
+        h.state().studio.apkpaths_error
+    );
+    assert!(
+        h.query_by_label_contains("2 pulls for com.example.app")
+            .is_some(),
+        "pull count row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.apkpaths_open);
+    assert!(h.query_by_label("Installed APK Paths").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn appdata_button_opens_the_application_data_dialog() {
+    let root = project_with("dialog-appdata", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.appdata_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("AppData").click_accesskit();
+    h.run();
+    assert!(h.state().studio.appdata_open, "AppData did not open");
+    assert!(
+        h.query_by_label("Application Data").is_some(),
+        "Application Data window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.appdata_before = "sound=on\nvibrate=off\n".to_string();
+    h.state_mut().studio.appdata_after = String::new();
+    h.state_mut().studio.appdata_output = "Success\n".to_string();
+    h.run();
+    h.get_by_label("Check result").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("2 preference(s) cleared").is_some(),
+        "clear-data summary row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.appdata_open);
+    assert!(h.query_by_label("Application Data").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn toolchain_button_opens_the_java_toolchain_dialog() {
+    let root = project_with("dialog-toolchain", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.toolchain_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Toolchain").click_accesskit();
+    h.run();
+    assert!(h.state().studio.toolchain_open, "Toolchain did not open");
+    assert!(
+        h.query_by_label("Java Toolchain").is_some(),
+        "Java Toolchain window missing"
+    );
+    // The Build tab row also carries a "Preview" label.
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.toolchain_gradle_jvm = "21".to_string();
+    h.state_mut().studio.toolchain_scripts_text = "kotlin { jvmToolchain(17) }".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Kotlin 17 (toolchain), Gradle runs on 21")
+            .is_some(),
+        "toolchain description row missing: {:?}",
+        h.state().studio.toolchain_error
+    );
+    assert!(
+        h.query_by_label_contains("1 toolchain(s), 1 differs from Gradle JVM 21")
+            .is_some(),
+        "toolchain summary row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.toolchain_open);
+    assert!(h.query_by_label("Java Toolchain").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn gradle_home_button_opens_the_gradle_user_home_dialog() {
+    let root = project_with("dialog-gradle-home", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.gradle_home_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Gradle Home").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.gradle_home_open,
+        "Gradle Home did not open"
+    );
+    assert!(
+        h.query_by_label("Gradle User Home").is_some(),
+        "Gradle User Home window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.gradle_home_cli = "D:/gradle-home-test".to_string();
+    h.run();
+    h.get_by_label("Recompute").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Gradle home: D:/gradle-home-test")
+            .is_some(),
+        "gradle home summary row missing: {:?}",
+        h.state().studio.gradle_home_error
+    );
+
+    h.state_mut().studio.gradle_home_output =
+        "Gradle user home: D:\\gradle-home-test\n".to_string();
+    h.run();
+    h.get_by_label("Verify output").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Verified: Gradle used D:/gradle-home-test.")
+            .is_some(),
+        "gradle home verification row missing: {:?}",
+        h.state().studio.gradle_home_error
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.gradle_home_open);
+    assert!(h.query_by_label("Gradle User Home").is_none());
+    let _ = fs::remove_dir_all(&root);
+}

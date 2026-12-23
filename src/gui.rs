@@ -16348,20 +16348,26 @@ fn appdata_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             )
             .labelled_by(a11y_label_147.id);
             ui.columns(2, |columns| {
-                columns[0].label(RichText::new("Preferences before").size(11.0).color(MUTED));
-                columns[0].add(
-                    egui::TextEdit::multiline(&mut studio.appdata_before)
-                        .code_editor()
-                        .desired_rows(5)
-                        .desired_width(f32::INFINITY),
-                );
-                columns[1].label(RichText::new("Preferences after").size(11.0).color(MUTED));
-                columns[1].add(
-                    egui::TextEdit::multiline(&mut studio.appdata_after)
-                        .code_editor()
-                        .desired_rows(5)
-                        .desired_width(f32::INFINITY),
-                );
+                let a11y_label_148 =
+                    columns[0].label(RichText::new("Preferences before").size(11.0).color(MUTED));
+                columns[0]
+                    .add(
+                        egui::TextEdit::multiline(&mut studio.appdata_before)
+                            .code_editor()
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(a11y_label_148.id);
+                let a11y_label_149 =
+                    columns[1].label(RichText::new("Preferences after").size(11.0).color(MUTED));
+                columns[1]
+                    .add(
+                        egui::TextEdit::multiline(&mut studio.appdata_after)
+                            .code_editor()
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(a11y_label_149.id);
             });
             if let Some(outcome) = &studio.appdata_outcome {
                 ui.separator();
