@@ -1149,7 +1149,7 @@ impl Run {
     /// stream into the same Build panel, so Stop and Rerun keep working.
     pub fn spawn(mut command: Command, task: &str) -> std::io::Result<Self> {
         command
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(windows)]
@@ -1215,6 +1215,25 @@ impl Run {
 
     pub fn is_running(&self) -> bool {
         self.phase == RunPhase::Running
+    }
+
+    /// Write to the child's stdin, e.g. hot reload keys for `flutter run`.
+    pub fn write(&mut self, text: &str) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let child = self.child.as_mut().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the build has no running child",
+            )
+        })?;
+        let stdin = child.stdin.as_mut().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the build's stdin is closed",
+            )
+        })?;
+        stdin.write_all(text.as_bytes())?;
+        stdin.flush()
     }
 
     /// Stop the running build and its Gradle descendants.
@@ -4005,6 +4024,14 @@ pub struct Studio {
     pub(crate) debug_forward: Option<(PathBuf, String, u16)>,
     /// Next JDWP request id this Studio will use.
     pub(crate) debug_request_id: u32,
+    /// Live Dart DAP adapter child, kept between requests; `None` when no
+    /// Dart debug session is running. DAP and JDWP sessions are mutually
+    /// exclusive, so one slot matches the debugger model.
+    pub(crate) dap_client: Option<crate::dapclient::DapClient>,
+    /// Adapter messages streamed by the DAP reader thread; `Some` while an
+    /// event-mode session runs. [`Self::dap_next_event`] consumes them with a
+    /// bounded wait instead of blocking on the adapter's stdout.
+    pub(crate) dap_events: Option<std::sync::mpsc::Receiver<String>>,
     /// Binary file shown as a hex dump instead of an editor tab.
     pub hex_view: Option<(PathBuf, String)>,
     /// On-disk stamps of open tabs, to notice outside edits.
@@ -5429,6 +5456,8 @@ impl Studio {
             debug_process: None,
             debug_forward: None,
             debug_request_id: 1,
+            dap_client: None,
+            dap_events: None,
             hex_view: None,
             disk_stamps: HashMap::new(),
             project_stamps: Vec::new(),
@@ -6684,10 +6713,7 @@ impl Studio {
     }
 
     fn lsp_did_open(&mut self, path: &Path, text: &str) {
-        let Some(language) = crate::lsp::language_id(path) else {
-            return;
-        };
-        if language == "kotlin" {
+        let language = if crate::lsp::language_id(path) == Some("kotlin") {
             if !self.lsp_enabled {
                 return;
             }
@@ -6696,23 +6722,35 @@ impl Studio {
                 self.lsp_serving = Some("kotlin".to_string());
             }
             self.ensure_lsp();
+            "kotlin".to_string()
         } else if let Some(server) = self.plugin_lsp_for(path).cloned() {
+            let language = server.language.clone();
             self.ensure_plugin_lsp(&server);
+            language
         } else {
             return;
-        }
+        };
         let Some(client) = self.lsp.as_ref() else {
             return;
         };
-        if client.did_open(path, language, text).is_ok() {
+        if client.did_open(path, &language, text).is_ok() {
             self.lsp_sent.insert(path.to_path_buf(), text.to_string());
         }
     }
 
-    /// Registry server that would serve `path`, if a plugin owns its language.
+    /// Registry server that would serve `path`, if a plugin claims it.
+    ///
+    /// Plugin-declared `[contributes.filetypes]` entries decide for their
+    /// extensions, so a plugin can own extensions the host table does not
+    /// know; everything else falls back to the built-in language table.
     fn plugin_lsp_for(&self, path: &Path) -> Option<&crate::pluginregistry::ServerSpec> {
-        let language = crate::lsp::language_id(path)?;
-        self.plugin_registry.lsp_for(language)
+        self.plugin_registry.servers().iter().find(|server| {
+            crate::pluginlsp::language_matches_with_filetypes(
+                server,
+                path,
+                &self.plugin_registry.filetypes,
+            )
+        })
     }
 
     /// Whether opening `language` must replace the running client.
@@ -6735,9 +6773,8 @@ impl Studio {
         self.stop_lsp();
         self.lsp_serving = Some(server.language.clone());
         if !self.lsp_may_start() {
-            self.lsp_error = Some(
-                "Language services are paused by the current performance mode.".to_string(),
-            );
+            self.lsp_error =
+                Some("Language services are paused by the current performance mode.".to_string());
             return;
         }
         let Some(project) = self.project.clone() else {
@@ -8182,7 +8219,10 @@ impl Studio {
             };
             let _ = tx.send((result, destination));
         });
-        self.template_job = Some(TemplateJob { label: job_label, rx });
+        self.template_job = Some(TemplateJob {
+            label: job_label,
+            rx,
+        });
         self.banner = Some(Banner::Info(format!("Creating {}…", template.label)));
         Ok(())
     }
@@ -9203,6 +9243,21 @@ impl Studio {
                 Err(message)
             }
         }
+    }
+
+    /// Send one line to the running process's stdin.
+    ///
+    /// `flutter run` reads single keys: `r` hot reloads, `R` hot restarts,
+    /// `q` quits. The newline is appended here so callers pass just the key.
+    pub fn send_run_input(&mut self, line: &str) -> Result<(), String> {
+        let run = self
+            .run
+            .as_mut()
+            .ok_or_else(|| "Nothing is running.".to_string())?;
+        let mut text = line.to_string();
+        text.push('\n');
+        run.write(&text)
+            .map_err(|error| format!("Could not write to the running process: {error}"))
     }
 
     /// Rebuild the active variant without deploying (RS-095): the assemble
@@ -10257,6 +10312,9 @@ impl Studio {
         // Stop a running build first: dropping the handle alone would leave
         // the Gradle process tree alive after its project state is gone.
         self.cancel_run();
+        // The Dart adapter is a child process too: stop it before the project
+        // it belongs to disappears.
+        self.stop_dap_session();
         // Save the layout of the project being left before clearing it.
         self.remember_layout();
         self.project = None;
@@ -10829,6 +10887,31 @@ impl Studio {
     pub fn load_plugins(&mut self, dir: &Path) {
         self.plugin_registry.load_dir(dir);
         self.refresh_plugin_configs();
+    }
+
+    /// Reload plugin folders from the per-user plugin folder.
+    ///
+    /// Replaces the registry's contributions with a fresh scan, so plugin
+    /// folders installed since startup appear without restarting. A manifest
+    /// that fails to parse is returned as `Err` after the scan (its message
+    /// is also kept in the registry's errors); an unreadable folder returns
+    /// `Err` and keeps the previous registry, as `reload_from_dir` documents.
+    pub fn reload_plugins(&mut self) -> Result<(), String> {
+        let Some(dir) = plugins_dir() else {
+            return Err("APPDATA is not set, so there is no plugin folder.".to_string());
+        };
+        self.reload_plugins_from(&dir)
+    }
+
+    /// Reload the registry from `dir` and refresh the run configurations.
+    fn reload_plugins_from(&mut self, dir: &Path) -> Result<(), String> {
+        self.plugin_registry.reload_from_dir(dir)?;
+        self.refresh_plugin_configs();
+        if self.plugin_registry.errors.is_empty() {
+            Ok(())
+        } else {
+            Err(self.plugin_registry.errors.join("\n"))
+        }
     }
 
     /// Load plugins from the per-user plugin folder, when it exists.
@@ -23343,6 +23426,7 @@ impl Studio {
     ///
     /// Every key must be a non-empty string entry; private paths and secrets
     /// are refused by name, and unknown keys leave the receiver's value.
+    /// Only keys the file actually names are applied and reported.
     pub fn import_portable_settings(&mut self, path: &Path) -> Result<Vec<String>, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let value: serde_json::Value =
@@ -23378,6 +23462,11 @@ impl Studio {
         let imported = crate::settingsexport::import(&current, &exported);
         let mut applied = Vec::new();
         for setting in imported {
+            // `import` merges onto the whole catalog; only keys the file named
+            // were actually imported, so the report lists just those.
+            if !object.contains_key(&setting.key) {
+                continue;
+            }
             if self.apply_portable_setting(&setting.key, &setting.value)? {
                 applied.push(setting.key);
             }
@@ -30473,6 +30562,72 @@ mod tests {
     }
 
     #[test]
+    fn reload_plugins_replaces_contributions_and_keeps_the_registry_on_a_bad_path() {
+        let root = scratch("plugin-reload");
+        let plugins = root.join("plugins");
+        let good = plugins.join("good");
+        fs::create_dir_all(&good).unwrap();
+        fs::write(
+            good.join("plugin.toml"),
+            format!(
+                "id = \"good\"\napi = {HOST_PLUGIN_API}\n\
+                 [contributes.run.good]\ncommand = \"good run\"\n"
+            ),
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+
+        // A reload picks up the folder and its run configuration.
+        studio.reload_plugins_from(&plugins).unwrap();
+        assert_eq!(studio.plugin_registry.plugins(), &["good".to_string()]);
+        assert_eq!(
+            studio
+                .configs
+                .iter()
+                .filter(|config| config.plugin_run.is_some())
+                .count(),
+            1
+        );
+
+        // A broken manifest is reported but does not drop the good plugin.
+        let broken = plugins.join("broken");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("plugin.toml"), "api = 1\n").unwrap();
+        let error = studio.reload_plugins_from(&plugins).unwrap_err();
+        assert!(error.contains("broken"), "{error}");
+        assert_eq!(studio.plugin_registry.plugins(), &["good".to_string()]);
+
+        // An unreadable folder keeps the working registry.
+        assert!(studio.reload_plugins_from(&root.join("missing")).is_err());
+        assert_eq!(studio.plugin_registry.plugins(), &["good".to_string()]);
+
+        // Removing the folder drops it, and its run configuration, on reload.
+        fs::remove_dir_all(&good).unwrap();
+        fs::remove_dir_all(&broken).unwrap();
+        let later = plugins.join("later");
+        fs::create_dir_all(&later).unwrap();
+        fs::write(
+            later.join("plugin.toml"),
+            format!(
+                "id = \"later\"\napi = {HOST_PLUGIN_API}\n\
+                 [contributes.run.later]\ncommand = \"later run\"\n"
+            ),
+        )
+        .unwrap();
+        studio.reload_plugins_from(&plugins).unwrap();
+        assert_eq!(studio.plugin_registry.plugins(), &["later".to_string()]);
+        let plugin_runs: Vec<_> = studio
+            .configs
+            .iter()
+            .filter_map(|config| config.plugin_run.as_ref())
+            .collect();
+        assert_eq!(plugin_runs.len(), 1);
+        assert_eq!(plugin_runs[0].label, "later");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn dart_file_routes_to_the_plugin_server() {
         let root = scratch("plugin-lsp-route");
         let mut studio = studio_for(&root);
@@ -30738,10 +30893,7 @@ while ($true) {
             .expect("the fake command starts");
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while studio
-            .run
-            .as_ref()
-            .is_some_and(|run| run.is_running())
+        while studio.run.as_ref().is_some_and(|run| run.is_running())
             && std::time::Instant::now() < deadline
         {
             studio.run.as_mut().unwrap().poll();
@@ -30758,6 +30910,65 @@ while ($true) {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn run_stdin_reaches_the_child() {
+        if !cfg!(windows) {
+            return;
+        }
+        let root = scratch("run-stdin");
+        let mut studio = studio_for(&root);
+        // A batch reader echoes each stdin line as it arrives; findstr-style
+        // tools buffer their stdout when piped, so the line never flushes.
+        let reader = root.join("read-stdin.bat");
+        fs::write(&reader, "@echo off\r\nset /p line=\r\necho GOT:%line%\r\n").unwrap();
+        let command = format!("cmd.exe /c {}", reader.display());
+        let run = crate::pluginrun::RunConfig {
+            plugin: "stdin-plugin".to_string(),
+            key: "echo-stdin".to_string(),
+            label: "Echo stdin".to_string(),
+            command: command.clone(),
+            requires: Vec::new(),
+        };
+        studio.start_plugin_run(&run, &command, &root).unwrap();
+        studio.send_run_input("hot-reload-ok").unwrap();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let seen = studio
+                .run
+                .as_mut()
+                .map(|run| {
+                    run.poll();
+                    run.log.text().contains("GOT:hot-reload-ok")
+                })
+                .unwrap_or(false);
+            if seen || std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let run = studio.run.as_mut().unwrap();
+        assert!(
+            run.log.text().contains("GOT:hot-reload-ok"),
+            "stdin line missing from output: {}",
+            run.log.text()
+        );
+        run.cancel();
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn send_run_input_without_a_running_build_is_an_error() {
+        let root = scratch("run-stdin-empty");
+        let mut studio = studio_for(&root);
+        assert_eq!(
+            studio.send_run_input("r").unwrap_err(),
+            "Nothing is running."
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// Real-environment check: the Dart Analysis Server starts for a `.dart`
     /// file when `dart` is on PATH. Run with:
     /// `cargo test --locked --lib real_dart_analysis_server -- --ignored`
@@ -30768,7 +30979,10 @@ while ($true) {
         use std::time::{Duration, Instant};
         let root = scratch("real-dart-lsp");
         let appdata = root.join("appdata");
-        let plugin = appdata.join("RustStudio").join("plugins").join("dart-flutter");
+        let plugin = appdata
+            .join("RustStudio")
+            .join("plugins")
+            .join("dart-flutter");
         fs::create_dir_all(&plugin).unwrap();
         fs::write(
             plugin.join("plugin.toml"),
@@ -38526,6 +38740,51 @@ fun main() {
 
     #[cfg(windows)]
     #[test]
+    fn closing_a_project_stops_the_dart_adapter() {
+        let root = scratch("close-stops-dap");
+        let mut studio = studio_for(&root);
+
+        // A real child process standing in for the Dart adapter: the client
+        // only needs a spawned process with piped stdio.
+        let mut command = Command::new("ping");
+        command.args(["-n", "30", "127.0.0.1"]);
+        studio.dap_client = Some(crate::dapclient::DapClient::start(command).unwrap());
+        let (_events_tx, events_rx) = std::sync::mpsc::channel();
+        studio.dap_events = Some(events_rx);
+        let summary = studio.dap_client.as_ref().unwrap().summary();
+        let pid: u32 = summary
+            .split("pid ")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .and_then(|pid| pid.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no pid in adapter summary: {summary}"));
+        assert!(process_alive(pid), "adapter process {pid} is running");
+
+        studio.request_close_project();
+
+        assert!(studio.project.is_none(), "the project should close");
+        assert!(
+            studio.dap_client.is_none(),
+            "the Dart adapter client should be dropped"
+        );
+        assert!(
+            studio.dap_events.is_none(),
+            "the DAP event receiver should be dropped"
+        );
+        assert!(
+            !process_alive(pid),
+            "adapter process {pid} survived closing its project"
+        );
+        assert_eq!(
+            studio.dap_request("threads", "{}").unwrap_err(),
+            "No Dart debug adapter is running."
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn cancel_stops_only_the_build_process_tree() {
         let (_tx, rx) = channel();
         let child = spawn_sleeper();
@@ -42534,6 +42793,128 @@ R100\told/Old.kt\tnew/New.kt
         fs::write(&secret, "{\"api_key\": \"abc123\"}").unwrap();
         let error = receiver.import_portable_settings(&secret).unwrap_err();
         assert!(error.contains("api_key"), "{error}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_portable_reports_only_the_keys_the_file_named() {
+        let root = scratch("portable-applied");
+        let mut studio = studio_for(&root);
+        let before_mode = studio.performance_mode;
+        let before_theme = studio.preview_theme.clone();
+        let path = root.join("two.json");
+        fs::write(
+            &path,
+            "{\n  \"editor.fontSize\": \"16\",\n  \"editor.tabSize\": \"3\"\n}\n",
+        )
+        .unwrap();
+
+        let applied = studio.import_portable_settings(&path).unwrap();
+
+        assert_eq!(
+            applied,
+            vec!["editor.fontSize".to_string(), "editor.tabSize".to_string(),]
+        );
+        assert_eq!(studio.editor_settings.font_size, 16.0);
+        assert_eq!(studio.editor_settings.tab_size, 3);
+        // Keys the file never mentioned keep their value and stay unreported.
+        assert_eq!(studio.performance_mode, before_mode);
+        assert_eq!(studio.preview_theme, before_theme);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_portable_skips_unknown_keys() {
+        let root = scratch("portable-unknown");
+        let mut studio = studio_for(&root);
+        let before_soft_wrap = studio.editor_settings.soft_wrap;
+        let before_theme = studio.preview_theme.clone();
+        let path = root.join("mixed.json");
+        fs::write(
+            &path,
+            "{\n  \"editor.fontSize\": \"15\",\n  \"editor.wordWrap\": \"on\",\n  \"workbench.colorTheme\": \"Dark\"\n}\n",
+        )
+        .unwrap();
+
+        let applied = studio.import_portable_settings(&path).unwrap();
+
+        assert_eq!(applied, vec!["editor.fontSize".to_string()]);
+        assert_eq!(studio.editor_settings.font_size, 15.0);
+        // Unknown keys are skipped: no error, no value change, no report entry.
+        assert_eq!(studio.editor_settings.soft_wrap, before_soft_wrap);
+        assert_eq!(studio.preview_theme, before_theme);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_portable_settings_round_trip_restores_every_whitelisted_key() {
+        let root = scratch("portable-round-trip-all");
+        let mut source = studio_for(&root);
+        source.editor_settings.font_size = 17.0;
+        source.editor_settings.tab_size = 2;
+        source.editor_settings.soft_wrap = true;
+        source.editor_settings.format_on_save = true;
+        source.editor_settings.show_line_numbers = false;
+        source.editor_settings.highlight_current_line = false;
+        source.keymap.name = "custom".to_string();
+        source
+            .keymap
+            .bind("save", crate::keymap::parse_chord("Ctrl+S").unwrap());
+        source.editor_light_theme = true;
+        source.preview_theme = "dark".to_string();
+        source.set_performance_mode(crate::perfmode::Mode::Lite);
+        source.project_width = 321.0;
+        source.build_height = 222.0;
+        source.structure_height = 111.0;
+        source.excluded_folders = vec!["build".to_string(), "generated".to_string()];
+
+        let path = root.join("all.json");
+        source.export_portable_settings(&path).unwrap();
+
+        let mut expected: Vec<String> = source
+            .portable_settings()
+            .into_iter()
+            .map(|setting| setting.key)
+            .collect();
+        assert_eq!(expected.len(), 15, "every whitelisted key is exercised");
+        expected.sort();
+
+        let mut receiver = studio_for(&root);
+        let applied = receiver.import_portable_settings(&path).unwrap();
+
+        assert_eq!(applied, expected);
+        // Full round trip: the receiver's portable state is the sender's.
+        assert_eq!(receiver.portable_settings(), source.portable_settings());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_portable_rejects_non_string_values_and_arrays() {
+        let root = scratch("portable-invalid");
+        let mut studio = studio_for(&root);
+        let before = studio.portable_settings();
+
+        let number = root.join("number.json");
+        fs::write(&number, "{\"editor.fontSize\": 16}").unwrap();
+        let error = studio.import_portable_settings(&number).unwrap_err();
+        assert_eq!(error, "editor.fontSize must be a string value.");
+
+        let nested = root.join("nested.json");
+        fs::write(&nested, "{\"editor.tabSize\": [\"2\"]}").unwrap();
+        let error = studio.import_portable_settings(&nested).unwrap_err();
+        assert_eq!(error, "editor.tabSize must be a string value.");
+
+        let array = root.join("array.json");
+        fs::write(&array, "[\"editor.fontSize=16\"]").unwrap();
+        let error = studio.import_portable_settings(&array).unwrap_err();
+        assert_eq!(error, "Expected a JSON object of settings.");
+
+        // A refused file applies nothing.
+        assert_eq!(studio.portable_settings(), before);
 
         let _ = fs::remove_dir_all(&root);
     }

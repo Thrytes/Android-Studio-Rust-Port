@@ -74,6 +74,11 @@ impl Studio {
         program: &std::path::Path,
         device: Option<&str>,
     ) -> Result<String, String> {
+        // Without an attached JDWP client there is no byte transport, so the
+        // adapter itself is started as a real DAP process instead.
+        if self.debug_client.is_none() {
+            return self.start_dart_debug_process(program, device);
+        }
         let adapter =
             crate::dartdebug::adapter_for("dart", &self.plugin_registry).ok_or_else(|| {
                 "No Dart debug adapter is registered (contributes.dap.dart).".to_string()
@@ -97,6 +102,120 @@ impl Studio {
             "Dart debug launch sent via {}: {request}",
             crate::dartdebug::dap_command(&adapter)
         ))
+    }
+
+    /// Start the Dart adapter as a real DAP child process and handshake.
+    ///
+    /// Shorthand for [`Self::start_plugin_debug`] with `"dart"`; see it for
+    /// the adapter resolution and handshake details.
+    pub fn start_dart_debug_process(
+        &mut self,
+        program: &std::path::Path,
+        device: Option<&str>,
+    ) -> Result<String, String> {
+        self.start_plugin_debug("dart", program, device)
+    }
+
+    /// Start any plugin-declared DAP adapter as a child process and handshake.
+    ///
+    /// The adapter comes from `contributes.dap.<language>` in the plugin
+    /// registry and is started through [`crate::pluginlsp::command_for`] with
+    /// stdin/stdout/stderr piped. Adapter output is streamed by the background
+    /// reader of [`crate::dapclient::DapClient::start_with_events`]; its
+    /// receiver is kept in `dap_events`, so [`Self::dap_next_event`] never
+    /// blocks on the pipe. The `initialize` request is answered (read from the
+    /// event channel) before `launch` is sent, matching the DAP order adapters
+    /// expect. The live client is kept in the `dap_client` field (an old
+    /// adapter is killed first) so later requests ([`Self::dap_request`]) can
+    /// use it.
+    pub fn start_plugin_debug(
+        &mut self,
+        language: &str,
+        program: &std::path::Path,
+        device: Option<&str>,
+    ) -> Result<String, String> {
+        let adapter =
+            crate::dartdebug::adapter_for(language, &self.plugin_registry).ok_or_else(|| {
+                format!("No {language} debug adapter is registered (contributes.dap.{language}).")
+            })?;
+        let cwd = self
+            .project
+            .clone()
+            .or_else(|| program.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let command = crate::pluginlsp::command_for(&adapter.command, &adapter.args);
+        let (mut client, events) = crate::dapclient::DapClient::start_with_events(command)?;
+        client.send(
+            "initialize",
+            &crate::dapclient::initialize_arguments(language),
+        )?;
+        let response = events
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .map_err(|error| format!("read DAP initialize response: {error}"))?;
+        let request = crate::dartdebug::launch_request_for(language, program, device, &cwd);
+        let launch = client.send("launch", &request)?;
+        let summary = client.summary();
+        if let Some(mut old) = self.dap_client.take() {
+            // Drop the old receiver before kill joins the old reader.
+            self.dap_events = None;
+            old.kill();
+        }
+        self.dap_client = Some(client);
+        self.dap_events = Some(events);
+        Ok(format!(
+            "{language} debug adapter started via {}: {response} (launch seq {launch}, {summary})",
+            crate::dartdebug::dap_command(&adapter)
+        ))
+    }
+
+    /// Send one request to the live Dart adapter.
+    pub fn dap_request(&mut self, command: &str, arguments_json: &str) -> Result<u32, String> {
+        let client = self
+            .dap_client
+            .as_mut()
+            .ok_or("No Dart debug adapter is running.")?;
+        client.send(command, arguments_json)
+    }
+
+    /// Read one message from the live Dart adapter.
+    pub fn dap_read_message(&mut self) -> Result<(String, String), String> {
+        let client = self
+            .dap_client
+            .as_mut()
+            .ok_or("No Dart debug adapter is running.")?;
+        client.read_adapter_message()
+    }
+
+    /// Read the next message from the live Dart adapter without blocking.
+    ///
+    /// When the session was started through the event reader (`dap_events`),
+    /// this waits at most 250 ms for the next adapter message and returns it
+    /// as `(Content-Length, body)`; the length is recomputed from the body. An
+    /// idle adapter reports a timeout error instead of parking the caller, so
+    /// the debugger UI can poll it every frame. Sessions without an event
+    /// reader (a client from [`crate::dapclient::DapClient::start`]) fall back
+    /// to the blocking read-one on the adapter's stdout.
+    pub fn dap_next_event(&mut self) -> Result<(String, String), String> {
+        if self.dap_client.is_none() {
+            return Err("No Dart debug adapter is running.".to_string());
+        }
+        if let Some(events) = self.dap_events.as_ref() {
+            let body = events
+                .recv_timeout(std::time::Duration::from_millis(250))
+                .map_err(|error| format!("No DAP event within 250 ms: {error}"))?;
+            return Ok((body.len().to_string(), body));
+        }
+        self.dap_read_message()
+    }
+
+    /// Stop the Dart adapter and drop the kept client and event channel.
+    pub fn stop_dap_session(&mut self) {
+        // Drop the receiver first: the reader thread has nobody left to
+        // deliver to, and kill() joins it after terminating the child.
+        self.dap_events = None;
+        if let Some(mut client) = self.dap_client.take() {
+            client.kill();
+        }
     }
 
     /// Read one event from the attached VM and apply it to the session.
@@ -218,6 +337,7 @@ impl Studio {
 
     /// Detach: dispose the VM, drop the client and remove the adb forward.
     pub fn stop_debug_session(&mut self) {
+        self.stop_dap_session();
         if let Some(mut client) = self.debug_client.take() {
             let dispose = crate::debugger::dispose_vm();
             // Best effort: the VM may already be gone.
@@ -712,6 +832,25 @@ mod tests {
         root
     }
 
+    /// Wait for the next DAP message on the bounded event pump.
+    ///
+    /// `dap_next_event` only waits 250 ms per call, so a slow PowerShell
+    /// adapter is retried until `deadline` instead of turning a scheduling
+    /// delay into a failure.
+    #[cfg(windows)]
+    fn next_dap_message(studio: &mut Studio, deadline: std::time::Duration) -> (String, String) {
+        let started = std::time::Instant::now();
+        loop {
+            match studio.dap_next_event() {
+                Ok(message) => return message,
+                Err(error) => assert!(
+                    started.elapsed() < deadline,
+                    "no DAP message within {deadline:?}: {error}"
+                ),
+            }
+        }
+    }
+
     fn register_dart_adapter(studio: &mut Studio) {
         studio
             .plugin_registry
@@ -753,6 +892,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn start_plugin_debug_launches_a_non_dart_adapter() {
+        let root = scratch("plugin-debug-go");
+        let mut studio = studio_for(&root);
+        let script = root.join("fake_adapter.ps1");
+        let log = root.join("adapter.log");
+        std::fs::write(&script, FAKE_ADAPTER).unwrap();
+        studio
+            .plugin_registry
+            .dap
+            .push(crate::pluginregistry::ServerSpec {
+                language: "go".to_string(),
+                command: "powershell".to_string(),
+                args: vec![
+                    "-NoProfile".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                    "-File".to_string(),
+                    script.display().to_string(),
+                    "-Log".to_string(),
+                    log.display().to_string(),
+                ],
+                plugin: "go-debug".to_string(),
+            });
+
+        let summary = studio
+            .start_plugin_debug("go", Path::new("cmd/server/main.go"), Some("device-1"))
+            .unwrap();
+        assert!(summary.contains("go debug adapter started"), "{summary}");
+        assert!(summary.contains("launch seq"), "{summary}");
+        assert!(studio.dap_client.is_some(), "the adapter client is kept");
+        assert!(studio.dap_events.is_some(), "the event receiver is kept");
+
+        // The kept client answers the queued launch reply, so the launch frame
+        // really reached the adapter.
+        let (_, response) = next_dap_message(&mut studio, std::time::Duration::from_secs(10));
+        assert!(response.contains("\"command\":\"launch\""), "{response}");
+        studio.stop_dap_session();
+        assert!(studio.dap_client.is_none(), "stop drops the client");
+        assert!(studio.dap_events.is_none(), "stop drops the receiver");
+
+        let log_text = std::fs::read_to_string(&log).unwrap();
+        assert!(log_text.contains("\"adapterID\":\"go\""), "{log_text}");
+        assert!(log_text.contains("\"type\":\"go\""), "{log_text}");
+        assert!(log_text.contains("main.go"), "{log_text}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn start_dart_debug_without_an_adapter_names_dart() {
         let root = scratch("dart-debug-missing");
@@ -762,6 +951,294 @@ mod tests {
             .start_dart_debug(Path::new("lib/main.dart"), None)
             .expect_err("a missing Dart adapter must not start a session");
         assert!(error.contains("dart"), "{error}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Fake Dart debug adapter: logs every framed request it reads and answers
+    /// `initialize` and `launch`. PowerShell because the adapter is a Windows
+    /// child here, like the real `flutter debug-adapter`.
+    #[cfg(windows)]
+    const FAKE_ADAPTER: &str = r#"
+param([string]$Log)
+$stdin = [Console]::In
+$stdout = [Console]::Out
+while ($true) {
+    $length = -1
+    while (($line = $stdin.ReadLine()) -ne $null) {
+        if ($line -eq '') { break }
+        if ($line -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] }
+    }
+    if ($length -lt 0) { break }
+    $buffer = New-Object char[] $length
+    $read = 0
+    while ($read -lt $length) {
+        $count = $stdin.Read($buffer, $read, $length - $read)
+        if ($count -le 0) { break }
+        $read += $count
+    }
+    if ($read -gt 0) { $body = -join $buffer[0..($read - 1)] } else { $body = '' }
+    Add-Content -Path $Log -Value $body
+    if ($body -match '"command":"initialize"') {
+        $reply = '{"seq":1,"type":"response","request_seq":1,"success":true,"command":"initialize"}'
+    } elseif ($body -match '"command":"launch"') {
+        $reply = '{"seq":2,"type":"response","request_seq":2,"success":true,"command":"launch"}'
+    } else {
+        continue
+    }
+    $bytes = [Text.Encoding]::UTF8.GetByteCount($reply)
+    $stdout.Write("Content-Length: $bytes`r`n`r`n$reply")
+    $stdout.Flush()
+}
+"#;
+
+    #[cfg(windows)]
+    #[test]
+    fn start_dart_debug_runs_a_real_adapter_process() {
+        let root = scratch("dart-debug-process");
+        let mut studio = studio_for(&root);
+        let script = root.join("fake_adapter.ps1");
+        let log = root.join("adapter.log");
+        std::fs::write(&script, FAKE_ADAPTER).unwrap();
+        studio
+            .plugin_registry
+            .dap
+            .push(crate::pluginregistry::ServerSpec {
+                language: "dart".to_string(),
+                command: "powershell".to_string(),
+                args: vec![
+                    "-NoProfile".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                    "-File".to_string(),
+                    script.display().to_string(),
+                    "-Log".to_string(),
+                    log.display().to_string(),
+                ],
+                plugin: "dart-flutter".to_string(),
+            });
+
+        // No attached JDWP client: start_dart_debug takes the real DAP path.
+        let summary = studio
+            .start_dart_debug(Path::new("lib/main.dart"), Some("emulator-5554"))
+            .unwrap();
+        assert!(summary.contains("\"command\":\"initialize\""), "{summary}");
+        assert!(summary.contains("launch seq"), "{summary}");
+
+        // The kept client answers later requests: the launch reply proves the
+        // launch frame reached the adapter.
+        let (_, response) = next_dap_message(&mut studio, std::time::Duration::from_secs(10));
+        assert!(response.contains("\"command\":\"launch\""), "{response}");
+        studio.stop_dap_session();
+
+        let log_text = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            log_text.contains("\"command\":\"initialize\""),
+            "{log_text}"
+        );
+        assert!(log_text.contains("\"command\":\"launch\""), "{log_text}");
+        assert!(log_text.contains("main.dart"), "{log_text}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Fake Dart debug adapter that emits an `initialized` event right after
+    /// answering `initialize`, like a real adapter announcing it is ready.
+    /// PowerShell for the same reason as [`FAKE_ADAPTER`]: the adapter is a
+    /// Windows child process here.
+    #[cfg(windows)]
+    const FAKE_EVENT_ADAPTER: &str = r#"
+param([string]$Log)
+$stdin = [Console]::In
+$stdout = [Console]::Out
+while ($true) {
+    $length = -1
+    while (($line = $stdin.ReadLine()) -ne $null) {
+        if ($line -eq '') { break }
+        if ($line -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] }
+    }
+    if ($length -lt 0) { break }
+    $buffer = New-Object char[] $length
+    $read = 0
+    while ($read -lt $length) {
+        $count = $stdin.Read($buffer, $read, $length - $read)
+        if ($count -le 0) { break }
+        $read += $count
+    }
+    if ($read -gt 0) { $body = -join $buffer[0..($read - 1)] } else { $body = '' }
+    Add-Content -Path $Log -Value $body
+    if ($body -match '"command":"initialize"') {
+        $reply = '{"seq":1,"type":"response","request_seq":1,"success":true,"command":"initialize"}'
+        $event = '{"seq":2,"type":"event","event":"initialized","body":{}}'
+        $bytes = [Text.Encoding]::UTF8.GetByteCount($reply)
+        $stdout.Write("Content-Length: $bytes`r`n`r`n$reply")
+        $bytes = [Text.Encoding]::UTF8.GetByteCount($event)
+        $stdout.Write("Content-Length: $bytes`r`n`r`n$event")
+        $stdout.Flush()
+    } elseif ($body -match '"command":"launch"') {
+        $reply = '{"seq":3,"type":"response","request_seq":2,"success":true,"command":"launch"}'
+        $bytes = [Text.Encoding]::UTF8.GetByteCount($reply)
+        $stdout.Write("Content-Length: $bytes`r`n`r`n$reply")
+        $stdout.Flush()
+    }
+}
+"#;
+
+    #[cfg(windows)]
+    #[test]
+    fn dap_next_event_pumps_the_initialized_event() {
+        let root = scratch("dart-debug-events");
+        let mut studio = studio_for(&root);
+        let script = root.join("fake_event_adapter.ps1");
+        let log = root.join("adapter.log");
+        std::fs::write(&script, FAKE_EVENT_ADAPTER).unwrap();
+        studio
+            .plugin_registry
+            .dap
+            .push(crate::pluginregistry::ServerSpec {
+                language: "dart".to_string(),
+                command: "powershell".to_string(),
+                args: vec![
+                    "-NoProfile".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                    "-File".to_string(),
+                    script.display().to_string(),
+                    "-Log".to_string(),
+                    log.display().to_string(),
+                ],
+                plugin: "dart-flutter".to_string(),
+            });
+
+        // The session start consumes the initialize response; the adapter has
+        // already queued the initialized event behind it on its stdout.
+        studio
+            .start_dart_debug(Path::new("lib/main.dart"), Some("emulator-5554"))
+            .unwrap();
+        assert!(studio.dap_events.is_some(), "the event receiver is kept");
+
+        let (length, body) = next_dap_message(&mut studio, std::time::Duration::from_secs(10));
+        assert_eq!(length, body.len().to_string(), "length is the body bytes");
+        let event: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(event["type"], "event", "{body}");
+        assert_eq!(event["event"], "initialized", "{body}");
+
+        // The launch reply follows the initialized event.
+        let (_, body) = next_dap_message(&mut studio, std::time::Duration::from_secs(10));
+        assert!(body.contains("\"command\":\"launch\""), "{body}");
+
+        // Idle adapter: the bounded call returns a timeout quickly instead of
+        // parking on the pipe.
+        let started = std::time::Instant::now();
+        let error = studio.dap_next_event().unwrap_err();
+        assert!(error.contains("No DAP event"), "{error}");
+        assert!(error.contains("timed out"), "{error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "idle dap_next_event took {:?}",
+            started.elapsed()
+        );
+
+        // Stop clears the client and the event channel.
+        studio.stop_dap_session();
+        assert!(studio.dap_client.is_none(), "stop drops the client");
+        assert!(studio.dap_events.is_none(), "stop drops the receiver");
+        assert_eq!(
+            studio.dap_next_event().unwrap_err(),
+            "No Dart debug adapter is running."
+        );
+
+        let log_text = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            log_text.contains("\"command\":\"initialize\""),
+            "{log_text}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Windows liveness probe for a child pid, same pattern as the studio.rs
+    /// tests: `tasklist` filtered to the pid, window hidden.
+    #[cfg(windows)]
+    fn process_alive(pid: u32) -> bool {
+        let mut command = std::process::Command::new("tasklist");
+        command.args(["/FI", &format!("PID eq {pid}"), "/NH"]);
+        crate::processext::hide_window(&mut command);
+        let output = command.output().expect("tasklist");
+        String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stop_debug_session_kills_the_dart_adapter_process() {
+        let root = scratch("dart-debug-stop");
+        let mut studio = studio_for(&root);
+        let script = root.join("fake_adapter.ps1");
+        let log = root.join("adapter.log");
+        std::fs::write(&script, FAKE_ADAPTER).unwrap();
+        studio
+            .plugin_registry
+            .dap
+            .push(crate::pluginregistry::ServerSpec {
+                language: "dart".to_string(),
+                command: "powershell".to_string(),
+                args: vec![
+                    "-NoProfile".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                    "-File".to_string(),
+                    script.display().to_string(),
+                    "-Log".to_string(),
+                    log.display().to_string(),
+                ],
+                plugin: "dart-flutter".to_string(),
+            });
+
+        // No attached JDWP client: start_dart_debug takes the real DAP path and
+        // keeps the adapter in `dap_client`.
+        studio
+            .start_dart_debug(Path::new("lib/main.dart"), Some("emulator-5554"))
+            .unwrap();
+        assert!(studio.dap_client.is_some(), "the adapter client is kept");
+        assert!(studio.dap_events.is_some(), "the event receiver is kept");
+
+        // The summary carries the child pid; the adapter is alive before the
+        // teardown so the liveness check below is meaningful.
+        let summary = studio.dap_client.as_ref().unwrap().summary();
+        let pid: u32 = summary
+            .split("pid ")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .and_then(|pid| pid.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no pid in adapter summary: {summary}"));
+        assert!(process_alive(pid), "adapter process {pid} is running");
+
+        studio.stop_debug_session();
+
+        assert!(
+            studio.dap_client.is_none(),
+            "stop_debug_session drops the adapter client"
+        );
+        assert!(
+            studio.dap_events.is_none(),
+            "stop_debug_session drops the event receiver"
+        );
+        assert!(
+            !process_alive(pid),
+            "adapter process {pid} survived stop_debug_session"
+        );
+        assert_eq!(
+            studio.dap_request("threads", "{}").unwrap_err(),
+            "No Dart debug adapter is running."
+        );
+        assert_eq!(
+            studio.dap_read_message().unwrap_err(),
+            "No Dart debug adapter is running."
+        );
+        assert_eq!(
+            studio.dap_next_event().unwrap_err(),
+            "No Dart debug adapter is running."
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

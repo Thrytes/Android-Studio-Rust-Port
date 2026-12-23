@@ -585,6 +585,27 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     }) {
         studio.open_symbol_search();
     }
+    // Line commands: whole document or selection.
+    // Registered before Ctrl+S: `consume_key` ignores extra Alt/Shift, so the
+    // generic Save handler would swallow both chords below.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::S,
+        )
+    }) {
+        studio.apply_line_operation(crate::studio::LineOperation::Sort);
+    }
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+            egui::Key::S,
+        )
+    }) {
+        studio.open_settings();
+    }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
         save(studio);
     }
@@ -640,25 +661,6 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         )
     }) {
         studio.open_recent_locations();
-    }
-    // Line commands: whole document or selection.
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND
-                .plus(egui::Modifiers::ALT)
-                .plus(egui::Modifiers::SHIFT),
-            egui::Key::S,
-        )
-    }) {
-        studio.apply_line_operation(crate::studio::LineOperation::Sort);
-    }
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
-            egui::Key::S,
-        )
-    }) {
-        studio.open_settings();
     }
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -3101,6 +3103,30 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                             },
                         };
                         ui.label(RichText::new(status).size(11.0).color(color));
+                        // Hot reload/restart keys for a running plugin (Flutter)
+                        // process: the run keeps its stdin open for `r`/`R`.
+                        let plugin_run = studio.run.as_ref().is_some_and(|run| run.is_running())
+                            && studio.active_config_is_plugin();
+                        if plugin_run {
+                            if ui
+                                .small_button("Hot Reload")
+                                .on_hover_text("Send r to the running process (hot reload)")
+                                .clicked()
+                            {
+                                if let Err(message) = studio.send_run_input("r") {
+                                    studio.banner = Some(Banner::Error(message));
+                                }
+                            }
+                            if ui
+                                .small_button("Hot Restart")
+                                .on_hover_text("Send R to the running process (hot restart)")
+                                .clicked()
+                            {
+                                if let Err(message) = studio.send_run_input("R") {
+                                    studio.banner = Some(Banner::Error(message));
+                                }
+                            }
+                        }
                         if ui
                             .small_button("Sign")
                             .on_hover_text("Signed release artifact")
@@ -5025,7 +5051,7 @@ fn merge_editor_window(ui: &mut egui::Ui, studio: &mut Studio) {
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(session.summary()).size(10.5).color(MUTED));
-                    let prev = ui.small_button("◀");
+                    let prev = ui.small_button("«");
                     prev.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::accesskit::Role::Button,
@@ -5036,7 +5062,7 @@ fn merge_editor_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     if prev.clicked() {
                         session.prev_pending();
                     }
-                    let next = ui.small_button("▶");
+                    let next = ui.small_button("»");
                     next.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::accesskit::Role::Button,
@@ -5947,14 +5973,14 @@ fn rebase_window(ui: &mut egui::Ui, studio: &mut Studio) {
             };
             ui.horizontal(|ui| {
                 ui.label(RichText::new(plan.summary()).size(10.5).color(MUTED));
-                let up = ui.small_button("▲").on_hover_text("Move up");
+                let up = ui.small_button("^").on_hover_text("Move up");
                 up.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Move up")
                 });
                 if up.clicked() {
                     plan.move_up();
                 }
-                let down = ui.small_button("▼").on_hover_text("Move down");
+                let down = ui.small_button("v").on_hover_text("Move down");
                 down.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Move down")
                 });
@@ -8134,10 +8160,46 @@ fn welcome_nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Res
     response
 }
 
-/// Product mark: a white disc with an original blue glyph, painted rather than
-/// bundled so there is no icon licensing question.
+/// The bundled product mark as raw 64x64 RGBA, row-major, for the Welcome
+/// sidebar texture.
+const WELCOME_MARK_RGBA: &[u8] = include_bytes!("../assets/branding/rust-studio-64.rgba");
+const WELCOME_MARK_SIDE: usize = 64;
+
+/// Upload the product mark once per context and reuse the texture afterwards.
+///
+/// Returns `None` when the embedded bytes are not a complete 64x64 RGBA image,
+/// so the caller can fall back to the painted mark.
+fn welcome_mark_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    if WELCOME_MARK_RGBA.len() != WELCOME_MARK_SIDE * WELCOME_MARK_SIDE * 4 {
+        return None;
+    }
+    let id = egui::Id::unique("rust-studio-welcome-mark");
+    if let Some(handle) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return Some(handle);
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [WELCOME_MARK_SIDE, WELCOME_MARK_SIDE],
+        WELCOME_MARK_RGBA,
+    );
+    let handle = ctx.load_texture("rust-studio-logo", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, handle.clone()));
+    Some(handle)
+}
+
+/// Product mark: the bundled Rust Studio logo (a white R with the Android
+/// mascot) drawn as a texture. Falls back to the original painted disc and
+/// glyph when the embedded image cannot be used.
 fn welcome_mark(ui: &mut egui::Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    if let Some(texture) = welcome_mark_texture(ui.ctx()) {
+        ui.painter().image(
+            texture.id(),
+            rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        return;
+    }
     let painter = ui.painter();
     let centre = rect.center();
     painter.circle_filled(centre, size * 0.5, Color32::from_rgb(0xF1, 0xF1, 0xF1));
@@ -14460,6 +14522,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
     let mut close = false;
+    let mut reload = false;
     egui::Window::new("Plugins")
         .collapsible(false)
         .resizable(true)
@@ -14492,10 +14555,28 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             for error in studio.plugin_registry.errors() {
                 ui.label(RichText::new(error).size(10.0).color(ERROR));
             }
-            if ui.button("Close").clicked() {
-                close = true;
-            }
+            ui.label(
+                RichText::new(
+                    "New plugin folders appear after Reload. A folder with a disabled marker stays skipped.",
+                )
+                .size(10.0)
+                .color(MUTED),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Reload").clicked() {
+                    reload = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
         });
+    if reload {
+        match studio.reload_plugins() {
+            Ok(()) => studio.banner = Some(Banner::Info("Plugins reloaded.".to_string())),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
     if close {
         studio.plugins_open = false;
     }
@@ -14961,8 +15042,7 @@ fn rerun_proof_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .desired_width(f32::INFINITY),
                     )
                     .labelled_by(before_label.id);
-                let after_label =
-                    columns[1].label(RichText::new("After").size(11.0).color(MUTED));
+                let after_label = columns[1].label(RichText::new("After").size(11.0).color(MUTED));
                 columns[1]
                     .add(
                         egui::TextEdit::multiline(&mut studio.rerun_after)
@@ -17367,8 +17447,10 @@ fn rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .default_width(360.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
-            ui.label(RichText::new("New name").size(11.0).color(MUTED));
-            let response = ui.text_edit_singleline(&mut studio.rename_query);
+            let a11y_label_213 = ui.label(RichText::new("New name").size(11.0).color(MUTED));
+            let response = ui
+                .text_edit_singleline(&mut studio.rename_query)
+                .labelled_by(a11y_label_213.id);
             if studio.rename_focus {
                 response.request_focus();
                 studio.rename_focus = false;
@@ -18666,7 +18748,7 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             crate::markdown::BlockKind::Quote => {
                                 ui.label(
                                     RichText::new(format!(
-                                        "▏ {}",
+                                        "| {}",
                                         crate::htmlentities::decode(&block.text)
                                     ))
                                     .size(11.5)
@@ -25167,7 +25249,8 @@ fn type_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     for (index, node) in studio.type_hierarchy_nodes.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.add_space((node.depth.saturating_sub(1)) as f32 * 14.0);
-                            let arrow = if node.depth == 0 { "•" } else { "↳" };
+                            // U+21B3 has no glyph in the bundled fonts; » is drawn.
+                            let arrow = if node.depth == 0 { "•" } else { "»" };
                             let label = format!("{arrow} {}", node.name);
                             if ui
                                 .selectable_label(false, RichText::new(label).size(11.5))
@@ -25256,7 +25339,8 @@ fn call_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     for (index, node) in studio.call_hierarchy_nodes.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.add_space((node.depth.saturating_sub(1)) as f32 * 14.0);
-                            let arrow = if node.depth <= 1 { "•" } else { "→" };
+                            // U+2192 has no glyph in the bundled fonts; » is drawn.
+                            let arrow = if node.depth <= 1 { "•" } else { "»" };
                             let label = format!("{arrow} {}", node.name);
                             if ui
                                 .selectable_label(false, RichText::new(label).size(11.5))
@@ -25363,7 +25447,7 @@ fn project_intelligence_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         match header {
                             Some(group) => {
                                 let collapsed = studio.project_intel_collapsed.contains(group);
-                                let arrow = if collapsed { "▶" } else { "▼" };
+                                let arrow = if collapsed { ">" } else { "v" };
                                 let label = format!("{arrow} {} ({value})", group.label());
                                 if ui
                                     .add(
@@ -25698,7 +25782,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     });
                                     ui.label(
                                         RichText::new(format!(
-                                            "   → {}",
+                                            "   » {}",
                                             replace_line.new.trim_end()
                                         ))
                                         .size(9.5)
@@ -26017,8 +26101,7 @@ fn ninepatch_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .resizable(true)
         .default_width(460.0)
         .show(ui.ctx(), |ui| {
-            let original =
-                ui.label("Original: WxH then black border pixels, e.g. 9x9 2,0 3,0 0,3");
+            let original = ui.label("Original: WxH then black border pixels, e.g. 9x9 2,0 3,0 0,3");
             ui.add(egui::TextEdit::singleline(&mut studio.ninepatch_border))
                 .labelled_by(original.id);
             let enlarged = ui.label("Enlarged fixture (same format)");

@@ -56,14 +56,20 @@ pub fn launch_args(program: &Path, device: Option<&str>) -> Vec<String> {
     args
 }
 
-/// The DAP `launch` request for `program` as a JSON object.
+/// The DAP `launch` request for `program` as a JSON object, for `language`.
 ///
-/// `program` is made absolute against `cwd` when it is relative and is always
-/// written with forward slashes, which the Dart adapter accepts on every
-/// platform. `deviceId` is only present when a device is given, and `cwd` is
-/// sent as the caller provided it. The object is built by hand so this module
-/// stays serde-free.
-pub fn launch_request(program: &Path, device: Option<&str>, cwd: &Path) -> String {
+/// `language` becomes the DAP `type` field, so any adapter (dart, go, python,
+/// ...) gets its own launch request. `program` is made absolute against `cwd`
+/// when it is relative and is always written with forward slashes, which the
+/// Dart adapter accepts on every platform. `deviceId` is only present when a
+/// device is given, and `cwd` is sent as the caller provided it. The object is
+/// built by hand so this module stays serde-free.
+pub fn launch_request_for(
+    language: &str,
+    program: &Path,
+    device: Option<&str>,
+    cwd: &Path,
+) -> String {
     let program = if program.is_absolute() {
         program.to_path_buf()
     } else {
@@ -71,7 +77,8 @@ pub fn launch_request(program: &Path, device: Option<&str>, cwd: &Path) -> Strin
     };
     let program = program.to_string_lossy().replace('\\', "/");
     let mut request = format!(
-        "{{\"command\":\"launch\",\"type\":\"dart\",\"request\":\"launch\",\"program\":\"{}\"",
+        "{{\"command\":\"launch\",\"type\":\"{}\",\"request\":\"launch\",\"program\":\"{}\"",
+        escape_json(language),
         escape_json(&program)
     );
     if let Some(device) = device {
@@ -83,6 +90,13 @@ pub fn launch_request(program: &Path, device: Option<&str>, cwd: &Path) -> Strin
     request.push_str(&escape_json(&cwd.to_string_lossy()));
     request.push_str("\"}");
     request
+}
+
+/// The DAP `launch` request for a Dart/Flutter adapter.
+///
+/// Shorthand for [`launch_request_for`] with `"dart"`.
+pub fn launch_request(program: &Path, device: Option<&str>, cwd: &Path) -> String {
+    launch_request_for("dart", program, device, cwd)
 }
 
 /// A complete DAP wire frame for `request`.
@@ -109,7 +123,7 @@ fn with_seq(seq: u32, request: &str) -> String {
 }
 
 /// Escape `text` for a JSON string literal.
-fn escape_json(text: &str) -> String {
+pub(crate) fn escape_json(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -141,7 +155,7 @@ pub fn dap_command(spec: &AdapterSpec) -> String {
 }
 
 /// Quote one command part when a shell would otherwise split it.
-fn quote(part: &str) -> String {
+pub(crate) fn quote(part: &str) -> String {
     if part.is_empty() || part.chars().any(char::is_whitespace) {
         format!("\"{}\"", part.replace('"', "\\\""))
     } else {
@@ -378,6 +392,112 @@ mod tests {
     }
 
     #[test]
+    fn parse_extracts_content_length_beside_extra_headers() {
+        // Each header line is parsed on its own; a DAP frame usually carries
+        // Content-Type before Content-Length.
+        let frame = "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n\
+                     Content-Length: 16\r\n\r\n\
+                     {\"type\":\"event\"}";
+        let (head, body) = frame.split_once("\r\n\r\n").unwrap();
+        let headers: Vec<_> = head.lines().map(parse_adapter_output).collect();
+        assert_eq!(
+            headers,
+            vec![
+                Some((
+                    "Content-Type".to_string(),
+                    "application/vscode-jsonrpc; charset=utf-8".to_string()
+                )),
+                Some(("Content-Length".to_string(), "16".to_string())),
+            ]
+        );
+        assert_eq!(body.len(), 16, "{body}");
+    }
+
+    #[test]
+    fn parse_accepts_any_header_case_but_preserves_it() {
+        // Header names are not normalized: callers must compare
+        // case-insensitively themselves.
+        assert_eq!(
+            parse_adapter_output("content-length: 42"),
+            Some(("content-length".to_string(), "42".to_string()))
+        );
+        assert_eq!(
+            parse_adapter_output("CoNtEnT-LeNgTh: 7"),
+            Some(("CoNtEnT-LeNgTh".to_string(), "7".to_string()))
+        );
+    }
+
+    #[test]
+    fn parse_accepts_bare_lf_line_endings() {
+        assert_eq!(
+            parse_adapter_output("Content-Length: 42\n"),
+            Some(("Content-Length".to_string(), "42".to_string()))
+        );
+        let head = "Content-Length: 2\nContent-Type: application/json\n";
+        let headers: Vec<_> = head.lines().filter_map(parse_adapter_output).collect();
+        assert_eq!(
+            headers,
+            vec![
+                ("Content-Length".to_string(), "2".to_string()),
+                ("Content-Type".to_string(), "application/json".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_does_not_require_content_length() {
+        assert_eq!(
+            parse_adapter_output("Content-Type: application/json"),
+            Some(("Content-Type".to_string(), "application/json".to_string()))
+        );
+    }
+
+    #[test]
+    fn parse_does_not_validate_the_length() {
+        // Parsing is syntactic only; the number is checked by the caller.
+        assert_eq!(
+            parse_adapter_output("Content-Length: abc"),
+            Some(("Content-Length".to_string(), "abc".to_string()))
+        );
+        assert_eq!(
+            parse_adapter_output("Content-Length: -1"),
+            Some(("Content-Length".to_string(), "-1".to_string()))
+        );
+    }
+
+    #[test]
+    fn parse_is_independent_of_the_body() {
+        // A truncated frame still yields its header; the declared length is
+        // not compared with the body here.
+        let frame = "Content-Length: 42\r\n\r\n{\"type\":";
+        let (head, body) = frame.split_once("\r\n\r\n").unwrap();
+        assert_eq!(
+            parse_adapter_output(head),
+            Some(("Content-Length".to_string(), "42".to_string()))
+        );
+        assert!(body.len() < 42, "{body:?}");
+        assert!(parse_adapter_output(body).is_none());
+    }
+
+    #[test]
+    fn parse_rejects_empty_input() {
+        for line in ["", " ", "\r", "\n", "\r\n"] {
+            assert!(parse_adapter_output(line).is_none(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn parse_handles_multibyte_text() {
+        // Multibyte values are kept as-is; keys must stay ASCII.
+        assert_eq!(
+            parse_adapter_output("X-Note: über 日本語"),
+            Some(("X-Note".to_string(), "über 日本語".to_string()))
+        );
+        assert!(parse_adapter_output("Contént-Length: 42").is_none());
+        assert!(parse_adapter_output("{\"body\":\"日本語\"}").is_none());
+    }
+
+    #[test]
     fn launch_request_writes_the_program_absolute_with_forward_slashes() {
         let cwd = Path::new("C:\\work\\app");
         let relative = launch_request(Path::new("lib\\main.dart"), None, cwd);
@@ -439,6 +559,123 @@ mod tests {
     }
 
     #[test]
+    fn launch_request_writes_the_exact_json_object() {
+        let request = launch_request(Path::new("lib/main.dart"), None, Path::new("C:\\work\\app"));
+        assert_eq!(
+            request,
+            r#"{"command":"launch","type":"dart","request":"launch","program":"C:/work/app/lib/main.dart","cwd":"C:\\work\\app"}"#
+        );
+    }
+
+    #[test]
+    fn launch_request_writes_the_exact_json_object_with_a_device() {
+        let request = launch_request(
+            Path::new("main.dart"),
+            Some("emulator-5554"),
+            Path::new("C:\\work"),
+        );
+        assert_eq!(
+            request,
+            r#"{"command":"launch","type":"dart","request":"launch","program":"C:/work/main.dart","deviceId":"emulator-5554","cwd":"C:\\work"}"#
+        );
+    }
+
+    #[test]
+    fn launch_request_for_writes_the_exact_go_json_object() {
+        let request = launch_request_for(
+            "go",
+            Path::new("cmd/server/main.go"),
+            None,
+            Path::new("C:\\work\\app"),
+        );
+        assert_eq!(
+            request,
+            r#"{"command":"launch","type":"go","request":"launch","program":"C:/work/app/cmd/server/main.go","cwd":"C:\\work\\app"}"#
+        );
+    }
+
+    #[test]
+    fn launch_request_for_writes_the_exact_python_json_object_with_a_device() {
+        let request = launch_request_for(
+            "python",
+            Path::new("app.py"),
+            Some("pixel-7"),
+            Path::new("C:\\work"),
+        );
+        assert_eq!(
+            request,
+            r#"{"command":"launch","type":"python","request":"launch","program":"C:/work/app.py","deviceId":"pixel-7","cwd":"C:\\work"}"#
+        );
+    }
+
+    #[test]
+    fn launch_request_for_escapes_the_language_and_unicode_paths() {
+        let request = launch_request_for(
+            "my \"lang\"",
+            Path::new("日本語/main.go"),
+            Some("pixel-über"),
+            Path::new("C:\\work\\über"),
+        );
+        assert_eq!(
+            request,
+            r#"{"command":"launch","type":"my \"lang\"","request":"launch","program":"C:/work/über/日本語/main.go","deviceId":"pixel-über","cwd":"C:\\work\\über"}"#
+        );
+    }
+
+    #[test]
+    fn launch_request_is_the_dart_form_of_launch_request_for() {
+        let program = Path::new("lib/main.dart");
+        let device = Some("emulator-5554");
+        let cwd = Path::new("C:\\work\\app");
+        assert_eq!(
+            launch_request(program, device, cwd),
+            launch_request_for("dart", program, device, cwd)
+        );
+        assert_eq!(
+            launch_request(program, None, cwd),
+            launch_request_for("dart", program, None, cwd)
+        );
+        assert!(launch_request(program, None, cwd).contains("\"type\":\"dart\""));
+    }
+
+    #[test]
+    fn launch_request_escapes_quotes_and_backslashes_everywhere() {
+        let request = launch_request(
+            Path::new("my \"app\"\\main.dart"),
+            Some("phone \"1\""),
+            Path::new("C:\\work"),
+        );
+        assert_eq!(
+            request,
+            r#"{"command":"launch","type":"dart","request":"launch","program":"C:/work/my \"app\"/main.dart","deviceId":"phone \"1\"","cwd":"C:\\work"}"#
+        );
+    }
+
+    #[test]
+    fn launch_request_keeps_unicode_paths_unescaped() {
+        let request = launch_request(
+            Path::new("日本語/main.dart"),
+            Some("pixel-über"),
+            Path::new("C:\\work\\über"),
+        );
+        assert_eq!(
+            request,
+            r#"{"command":"launch","type":"dart","request":"launch","program":"C:/work/über/日本語/main.dart","deviceId":"pixel-über","cwd":"C:\\work\\über"}"#
+        );
+    }
+
+    #[test]
+    fn launch_request_sends_cwd_as_provided() {
+        // Only `program` is slash-normalized; `cwd` keeps forward slashes.
+        let request = launch_request(
+            Path::new("C:\\work\\app\\main.dart"),
+            None,
+            Path::new("C:/work/app"),
+        );
+        assert!(request.contains("\"cwd\":\"C:/work/app\""), "{request}");
+    }
+
+    #[test]
     fn launch_frame_content_length_counts_ascii_bytes() {
         let frame = launch_frame(1, "{\"command\":\"launch\"}");
         let (header, body) = frame.split_once("\r\n\r\n").unwrap();
@@ -452,7 +689,6 @@ mod tests {
         let frame = launch_frame(2, request);
         let (header, body) = frame.split_once("\r\n\r\n").unwrap();
         assert_eq!(header, format!("Content-Length: {}", body.len()));
-        assert_eq!(body.len(), body.as_bytes().len());
         assert!(body.len() > body.chars().count());
         assert!(body.contains("C:/über/日本語/main.dart"), "{body}");
     }
