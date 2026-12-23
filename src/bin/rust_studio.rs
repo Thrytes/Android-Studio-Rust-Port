@@ -91,7 +91,12 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([960.0, 600.0])
-            .with_title("Rust Studio"),
+            .with_title("Rust Studio")
+            .with_icon(eframe::egui::IconData {
+                rgba: include_bytes!("../../assets/branding/rust-studio-64.rgba").to_vec(),
+                width: 64,
+                height: 64,
+            }),
         ..Default::default()
     };
 
