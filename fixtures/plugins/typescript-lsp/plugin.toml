@@ -1,0 +1,23 @@
+# TypeScript plugin manifest (development fixture).
+# Third language on the same schema as the Dart & Flutter and Python
+# fixtures: a plugin is only a manifest, so nothing in the plugin system is
+# tied to Android or Dart. The host reads this at startup from the plugins
+# directory; "disabled" as a marker file next to it turns the plugin off
+# without deleting it.
+id = "typescript-lsp"
+name = "TypeScript"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.typescript]
+command = "typescript-language-server"
+args = ["--stdio"]
+
+[contributes.run.typescript]
+label = "TypeScript (Node)"
+command = "node {project}/index.js"
+
+[contributes.filetypes]
+ts = "typescript"
+tsx = "typescript"

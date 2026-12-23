@@ -1,0 +1,21 @@
+# Go plugin manifest (development fixture).
+# Same schema as the Dart & Flutter, Python and TypeScript fixtures: a plugin
+# is only a manifest, so nothing in the plugin system is tied to Android or
+# Dart. The host reads this at startup from the plugins directory; "disabled"
+# as a marker file next to it turns the plugin off without deleting it.
+id = "gopls"
+name = "Go"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.go]
+command = "gopls"
+args = []
+
+[contributes.run.go]
+label = "Go Run"
+command = "go run {project}"
+
+[contributes.filetypes]
+go = "go"

@@ -1,0 +1,26 @@
+# C/C++ plugin manifest (development fixture).
+# Same schema as the Dart & Flutter, Python, TypeScript and Go fixtures: a
+# plugin is only a manifest. The host reads this at startup from the plugins
+# directory; "disabled" as a marker file next to it turns the plugin off
+# without deleting it.
+id = "clangd"
+name = "C/C++"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.cpp]
+command = "clangd"
+args = []
+
+[contributes.run.cmake]
+label = "CMake Build"
+command = "cmake --build {project}"
+
+[contributes.filetypes]
+cpp = "cpp"
+cc = "cpp"
+hpp = "cpp"
+hh = "cpp"
+# clangd uses the "cpp" language id for C sources too, so `.c` maps to "cpp".
+c = "cpp"

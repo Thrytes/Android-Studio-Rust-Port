@@ -217,7 +217,6 @@ mod tests {
             label: label.to_string(),
             command: command.to_string(),
             requires: requires.iter().map(|value| value.to_string()).collect(),
-            ..Default::default()
         }
     }
 
@@ -230,7 +229,6 @@ mod tests {
             key: key.to_string(),
             label: label.to_string(),
             command: command.to_string(),
-            ..Default::default()
         }
     }
 
@@ -257,16 +255,22 @@ mod tests {
         }
     }
 
-    /// Parse the checked-in Dart & Flutter manifest fixture.
-    fn dart_flutter_fixture() -> crate::pluginmanifest::Manifest {
+    /// Parse a checked-in plugin manifest fixture by directory name.
+    fn plugin_fixture(name: &str) -> crate::pluginmanifest::Manifest {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("fixtures")
             .join("plugins")
-            .join("dart-flutter")
+            .join(name)
             .join("plugin.toml");
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-        crate::pluginmanifest::parse(&text).expect("dart-flutter fixture parses")
+        crate::pluginmanifest::parse(&text)
+            .unwrap_or_else(|error| panic!("{name} fixture parses: {error}"))
+    }
+
+    /// Parse the checked-in Dart & Flutter manifest fixture.
+    fn dart_flutter_fixture() -> crate::pluginmanifest::Manifest {
+        plugin_fixture("dart-flutter")
     }
 
     #[test]
@@ -301,6 +305,66 @@ mod tests {
     #[test]
     fn expand_does_not_re_expand_values() {
         assert_eq!(expand("{a}", &[("a", "{b}"), ("b", "x")]).unwrap(), "{b}");
+    }
+
+    #[test]
+    fn expand_replaces_repeated_device_and_project() {
+        assert_eq!(
+            expand(
+                "{project}/build/{device}/{project}-{device}.apk",
+                &[("device", "emulator-5554"), ("project", "app")]
+            )
+            .unwrap(),
+            "app/build/emulator-5554/app-emulator-5554.apk"
+        );
+    }
+
+    #[test]
+    fn expand_unknown_placeholder_among_known_is_error() {
+        let error = expand("{device} {bogus}", &[("device", "emulator-5554")]).unwrap_err();
+        assert_eq!(error, "unknown placeholder '{bogus}'");
+    }
+
+    #[test]
+    fn expand_empty_value() {
+        assert_eq!(expand("{device}", &[("device", "")]).unwrap(), "");
+        assert_eq!(
+            expand("flutter run -d {device}", &[("device", "")]).unwrap(),
+            "flutter run -d "
+        );
+    }
+
+    #[test]
+    fn expand_windows_path_value_verbatim() {
+        let sdk = r"C:\Program Files\Android\Sdk";
+        assert_eq!(
+            expand("--sdk {sdk}", &[("sdk", sdk)]).unwrap(),
+            format!("--sdk {sdk}")
+        );
+    }
+
+    #[test]
+    fn expand_device_value_with_project_placeholder_is_not_re_expanded() {
+        // Documented: values are inserted verbatim and never expanded again, so
+        // the order of the values does not matter.
+        let device = ("device", "{project}-5554");
+        let project = ("project", "app");
+        assert_eq!(
+            expand("{device}", &[device, project]).unwrap(),
+            "{project}-5554"
+        );
+        assert_eq!(
+            expand("{device}", &[project, device]).unwrap(),
+            "{project}-5554"
+        );
+    }
+
+    #[test]
+    fn expand_braced_placeholder_is_literal() {
+        assert_eq!(
+            expand("{{device}} {device}", &[("device", "x")]).unwrap(),
+            "{device} x"
+        );
     }
 
     #[test]
@@ -348,6 +412,21 @@ mod tests {
         assert_eq!(program, "flutter");
         assert_eq!(args, vec!["run", "-d", "Pixel 7"]);
         assert!(parts("", &[]).unwrap_err().contains("empty"));
+    }
+
+    #[test]
+    fn parts_keeps_empty_value_argument() {
+        let (program, args) = parts("flutter run -d {device}", &[("device", "")]).unwrap();
+        assert_eq!(program, "flutter");
+        assert_eq!(args, vec!["run", "-d", ""]);
+    }
+
+    #[test]
+    fn parts_keeps_windows_path_with_spaces_whole() {
+        let sdk = r"C:\Program Files\Android\Sdk";
+        let (program, args) = parts("run --sdk {sdk}", &[("sdk", sdk)]).unwrap();
+        assert_eq!(program, "run");
+        assert_eq!(args, vec!["--sdk", sdk]);
     }
 
     #[test]
@@ -484,5 +563,88 @@ mod tests {
             placeholders(&template.command),
             vec!["name".to_string(), "org".to_string()]
         );
+    }
+
+    #[test]
+    fn language_fixture_run_commands_expand_windows_project_path() {
+        let project = r"C:\work dir\app";
+        let cases: [(&str, &str, Vec<String>); 3] = [
+            ("gopls", "go", vec!["run".to_string(), project.to_string()]),
+            (
+                "clangd",
+                "cmake",
+                vec!["--build".to_string(), project.to_string()],
+            ),
+            (
+                "rust-analyzer",
+                "cargo",
+                vec![
+                    "run".to_string(),
+                    "--manifest-path".to_string(),
+                    format!("{project}/Cargo.toml"),
+                ],
+            ),
+        ];
+
+        for (name, program, args) in cases {
+            let (configs, _) = from_manifest(&plugin_fixture(name));
+            assert_eq!(configs.len(), 1, "{name}");
+            let run = &configs[0];
+
+            assert_eq!(
+                placeholders(&run.command),
+                vec!["project".to_string()],
+                "{name}"
+            );
+            assert_eq!(
+                expand(&run.command, &[("project", project)]).unwrap(),
+                format!("{program} {}", args.join(" ")),
+                "{name}"
+            );
+            let (got_program, got_args) = parts(&run.command, &[("project", project)]).unwrap();
+            assert_eq!(got_program, program, "{name}");
+            assert_eq!(got_args, args, "{name}");
+        }
+    }
+
+    #[test]
+    fn device_expands_in_non_dart_config() {
+        // `{device}` is a generic placeholder: any plugin can use it, not only
+        // the Dart & Flutter manifest.
+        let run = RunConfig {
+            plugin: "android-tools".to_string(),
+            key: "install".to_string(),
+            label: "Install on Device".to_string(),
+            command: "adb -s {device} install {project}/app.apk".to_string(),
+            requires: vec!["device".to_string()],
+        };
+        let values = [("device", "emulator-5554"), ("project", r"C:\work dir\app")];
+
+        assert!(device_required(&run));
+        assert_eq!(
+            expand(&run.command, &values).unwrap(),
+            r"adb -s emulator-5554 install C:\work dir\app/app.apk"
+        );
+        let (program, args) = parts(&run.command, &values).unwrap();
+        assert_eq!(program, "adb");
+        assert_eq!(
+            args,
+            vec!["-s", "emulator-5554", "install", r"C:\work dir\app/app.apk"]
+        );
+    }
+
+    #[test]
+    fn missing_project_value_errors_name_placeholder() {
+        for name in ["gopls", "clangd", "rust-analyzer"] {
+            let (configs, _) = from_manifest(&plugin_fixture(name));
+            let run = &configs[0];
+
+            let error = expand(&run.command, &[]).unwrap_err();
+            assert!(error.contains("project"), "{name}: {error}");
+            assert_eq!(error, "unknown placeholder '{project}'", "{name}");
+
+            let error = parts(&run.command, &[]).unwrap_err();
+            assert_eq!(error, "unknown placeholder '{project}'", "{name}");
+        }
     }
 }

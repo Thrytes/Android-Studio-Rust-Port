@@ -383,6 +383,21 @@ mod tests {
     }
 
     #[test]
+    fn removing_the_directory_removes_the_install() {
+        let scratch = Scratch::new("remove");
+        let plugins = scratch.path().join("plugins");
+        let source = write_plugin(scratch.path(), "gone.plugin", "1.0.0");
+        install_from(&plugins, &source).unwrap();
+        assert_eq!(list(&plugins).len(), 1);
+
+        fs::remove_dir_all(plugins.join("gone.plugin")).unwrap();
+
+        assert!(list(&plugins).is_empty());
+        let error = set_enabled(&plugins, "gone.plugin", false).unwrap_err();
+        assert!(error.contains("not installed"), "{error}");
+    }
+
+    #[test]
     fn install_copies_the_plugin_directory() {
         let scratch = Scratch::new("install");
         let plugins = scratch.path().join("plugins");
@@ -446,6 +461,41 @@ mod tests {
     }
 
     #[test]
+    fn update_over_an_enabled_copy_keeps_it_enabled() {
+        let scratch = Scratch::new("update-enabled");
+        let plugins = scratch.path().join("plugins");
+        let first = write_plugin(scratch.path(), "live.plugin", "1.0.0");
+        install_from(&plugins, &first).unwrap();
+        assert!(list(&plugins)[0].enabled);
+
+        let second = write_plugin(&scratch.path().join("v2"), "live.plugin", "1.1.0");
+        install_from(&plugins, &second).unwrap();
+
+        let items = list(&plugins);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].version, "1.1.0");
+        assert!(
+            items[0].enabled,
+            "an update keeps an enabled plugin enabled"
+        );
+        assert_eq!(items[0].dir, plugins.join("live.plugin"));
+    }
+
+    #[test]
+    fn update_compares_versions_numerically() {
+        let scratch = Scratch::new("numeric-update");
+        let plugins = scratch.path().join("plugins");
+        let old = write_plugin(scratch.path(), "count.plugin", "1.9.0");
+        install_from(&plugins, &old).unwrap();
+
+        // Text order would put 1.10.0 before 1.9.0; numeric order must not.
+        let newer = write_plugin(&scratch.path().join("new"), "count.plugin", "1.10.0");
+        install_from(&plugins, &newer).unwrap();
+
+        assert_eq!(list(&plugins)[0].version, "1.10.0");
+    }
+
+    #[test]
     fn install_rejects_an_invalid_source() {
         let scratch = Scratch::new("bad-source");
         let plugins = scratch.path().join("plugins");
@@ -458,6 +508,18 @@ mod tests {
         fs::create_dir_all(&broken).unwrap();
         fs::write(broken.join("plugin.toml"), "id = \"x\"\n").unwrap();
         assert!(install_from(&plugins, &broken).is_err());
+    }
+
+    #[test]
+    fn install_from_a_missing_source_directory_is_an_error() {
+        let scratch = Scratch::new("missing-source");
+        let plugins = scratch.path().join("plugins");
+        let missing = scratch.path().join("not-downloaded");
+
+        let error = install_from(&plugins, &missing).unwrap_err();
+        assert!(error.contains("not a valid plugin manifest"), "{error}");
+        assert!(list(&plugins).is_empty());
+        assert!(!plugins.exists(), "a failed install creates nothing");
     }
 
     #[test]
@@ -526,6 +588,113 @@ mod tests {
         assert_eq!(upgraded[0].version, "0.2.0");
         assert!(!upgraded[0].enabled, "an update keeps the plugin disabled");
         assert_eq!(summary(&upgraded), "1 plugin(s): 0 enabled, 1 disabled");
+    }
+
+    /// Every checked-in plugin fixture directory, read from disk so a new
+    /// fixture is covered without editing this test.
+    fn fixture_plugins() -> Vec<PathBuf> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join("plugins");
+        let Ok(entries) = fs::read_dir(&root) else {
+            return Vec::new();
+        };
+        let mut fixtures: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        fixtures.sort();
+        fixtures
+    }
+
+    #[test]
+    fn every_fixture_plugin_installs_and_lists_into_one_home() {
+        let scratch = Scratch::new("fixtures");
+        let home = scratch.path();
+        let plugins = plugins_dir(home);
+        let fixtures = fixture_plugins();
+        if fixtures.is_empty() {
+            return;
+        }
+
+        // Install every fixture into the same home.
+        let mut expected: Vec<(String, String)> = Vec::new();
+        for fixture in &fixtures {
+            let (id, version) = read_manifest(fixture)
+                .unwrap_or_else(|| panic!("{} has no valid manifest", fixture.display()));
+            assert_eq!(
+                install_from(&plugins, fixture).unwrap(),
+                id,
+                "install_from returns the manifest id for {}",
+                fixture.display()
+            );
+            expected.push((id, version));
+        }
+        expected.sort();
+
+        // 1. Every plugin is listed with its manifest id, version, state and dir.
+        let installed = list(&plugins);
+        assert_eq!(installed.len(), expected.len());
+        for (item, (id, version)) in installed.iter().zip(&expected) {
+            assert_eq!(&item.id, id);
+            assert_eq!(&item.version, version);
+            assert!(item.enabled, "{id} starts enabled");
+            assert_eq!(item.dir, plugins.join(id));
+        }
+        assert_eq!(
+            summary(&installed),
+            format!(
+                "{} plugin(s): {} enabled, 0 disabled",
+                expected.len(),
+                expected.len()
+            )
+        );
+
+        // 2. Each install contains its manifest byte-identical to the source.
+        for fixture in &fixtures {
+            let (id, _) = read_manifest(fixture).unwrap();
+            let source = fs::read(fixture.join(MANIFEST)).unwrap();
+            let installed_manifest = fs::read(plugins.join(&id).join(MANIFEST)).unwrap();
+            assert_eq!(
+                installed_manifest,
+                source,
+                "{id}/plugin.toml is not byte-identical to {}",
+                fixture.display()
+            );
+        }
+
+        // 3. Disabling one plugin disables exactly that one.
+        let (disabled_id, version) = expected[0].clone();
+        set_enabled(&plugins, &disabled_id, false).unwrap();
+        let after = list(&plugins);
+        assert_eq!(after.len(), expected.len());
+        let disabled: Vec<&str> = after
+            .iter()
+            .filter(|item| !item.enabled)
+            .map(|item| item.id.as_str())
+            .collect();
+        assert_eq!(disabled, vec![disabled_id.as_str()]);
+
+        // 4. Installing the same fixture again is the documented refusal.
+        let duplicate = fixtures
+            .iter()
+            .find(|fixture| read_manifest(fixture).map(|(id, _)| id) == Some(disabled_id.clone()))
+            .unwrap();
+        let error = install_from(&plugins, duplicate).unwrap_err();
+        assert!(error.contains("already installed"), "{error}");
+        assert!(error.contains(&disabled_id), "{error}");
+        assert!(error.contains(&version), "{error}");
+        // The refusal did not touch the install or its disabled marker.
+        let unchanged = list(&plugins);
+        assert_eq!(unchanged.len(), expected.len());
+        assert!(
+            !unchanged
+                .iter()
+                .find(|item| item.id == disabled_id)
+                .unwrap()
+                .enabled
+        );
     }
 
     #[test]

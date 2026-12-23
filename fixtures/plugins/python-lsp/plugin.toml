@@ -15,8 +15,8 @@ args = ["--stdio"]
 
 [contributes.run.python]
 label = "Python File"
-command = "python {file}"
-requires = ["file"]
+command = "python {project}/main.py"
 
 [contributes.filetypes]
-python = "python"
+py = "python"
+pyi = "python"

@@ -37,6 +37,8 @@ pub struct Registry {
     pub runs: Vec<crate::pluginrun::RunConfig>,
     /// Project templates contributed by accepted plugins.
     pub templates: Vec<crate::pluginrun::Template>,
+    /// File extension to language id pairs contributed by accepted plugins.
+    pub filetypes: Vec<(String, String)>,
     /// Ids of the plugins whose manifests were accepted.
     pub plugins: Vec<String>,
     /// Problems met while loading; they never abort the scan.
@@ -122,6 +124,48 @@ impl Registry {
         loaded
     }
 
+    /// Reload every plugin folder directly under `dir`, replacing the
+    /// contributions loaded before.
+    ///
+    /// Manifest-derived state - language servers, debug adapters, run
+    /// configurations, templates, filetypes, plugin ids and errors - is
+    /// cleared first, then [`Registry::load_dir`] scans the folder again.
+    /// Debug adapters registered through [`Registry::add_dap`] carry the
+    /// `host` plugin id and are kept across the reload, so a host adapter
+    /// still wins its language over a plugin contributing the same one.
+    /// Filetypes have no host entries, so they are always rebuilt.
+    ///
+    /// A manifest that fails to parse behaves as documented on
+    /// [`Registry::load_dir`]: the problem goes to [`Registry::errors`] and
+    /// the reload continues. Only an unreadable `dir` returns `Err` (also
+    /// recorded in `errors`); in that case the previous contributions are
+    /// kept, so a bad path cannot empty a working registry.
+    pub fn reload_from_dir(&mut self, dir: &Path) -> Result<(), String> {
+        if let Err(error) = fs::read_dir(dir) {
+            let message = format!("{}: {}", dir.display(), error);
+            self.errors.push(message.clone());
+            return Err(message);
+        }
+
+        let host_adapters: Vec<ServerSpec> = self
+            .dap
+            .iter()
+            .filter(|adapter| adapter.plugin == "host")
+            .cloned()
+            .collect();
+
+        self.servers.clear();
+        self.dap = host_adapters;
+        self.runs.clear();
+        self.templates.clear();
+        self.filetypes.clear();
+        self.plugins.clear();
+        self.errors.clear();
+
+        self.load_dir(dir);
+        Ok(())
+    }
+
     /// Register a manifest's contributions.
     ///
     /// The first plugin to claim a language keeps its server: a later plugin
@@ -153,6 +197,7 @@ impl Registry {
         let (runs, templates) = crate::pluginrun::from_manifest(manifest);
         self.runs.extend(runs);
         self.templates.extend(templates);
+        self.filetypes.extend(manifest.filetypes.iter().cloned());
     }
 
     /// The debug adapter registered for `language`, if any.
@@ -524,6 +569,544 @@ mod tests {
         assert!(
             registry.dap_for("dart").is_none(),
             "disabled plugin must not load"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn first_plugin_wins_each_kind_but_later_plugins_still_contribute_others() {
+        let first = crate::pluginmanifest::parse(
+            "id = \"first\"\n\
+             api = 305\n\
+             [contributes.lsp.dart]\n\
+             command = \"dart-first\"\n\
+             [contributes.dap.dart]\n\
+             command = \"flutter-first\"\n\
+             [contributes.run.flutter]\n\
+             command = \"first run\"\n",
+        )
+        .unwrap();
+        let second = crate::pluginmanifest::parse(
+            "id = \"second\"\n\
+             api = 305\n\
+             [contributes.lsp.dart]\n\
+             command = \"dart-second\"\n\
+             [contributes.dap.dart]\n\
+             command = \"flutter-second\"\n\
+             [contributes.run.flutter]\n\
+             command = \"second run\"\n\
+             [contributes.templates.flutter_app]\n\
+             command = \"flutter create\"\n",
+        )
+        .unwrap();
+
+        let mut registry = Registry::new();
+        registry.add_manifest(&first);
+        registry.add_manifest(&second);
+
+        assert_eq!(
+            registry.plugins(),
+            &["first".to_string(), "second".to_string()]
+        );
+        // One contribution per kind and language: the first plugin keeps dart.
+        assert_eq!(registry.servers().len(), 1);
+        assert_eq!(registry.lsp_for("dart").unwrap().command, "dart-first");
+        assert_eq!(registry.lsp_for("dart").unwrap().plugin, "first");
+        assert_eq!(registry.dap_for("dart").unwrap().command, "flutter-first");
+        assert_eq!(registry.dap_for("dart").unwrap().plugin, "first");
+        // Kinds without a conflict are still collected from every plugin.
+        assert_eq!(registry.runs.len(), 2);
+        assert_eq!(registry.runs[0].plugin, "first");
+        assert_eq!(registry.runs[1].plugin, "second");
+        assert_eq!(registry.templates.len(), 1);
+        assert_eq!(registry.templates[0].plugin, "second");
+    }
+
+    #[test]
+    fn disabled_plugin_loses_the_language_to_an_enabled_one() {
+        let root = scratch("disabled-competition");
+        // `a-disabled` sorts first, so it would claim dart if the marker were
+        // ignored.
+        let disabled = write_plugin(
+            &root,
+            "a-disabled",
+            &format!(
+                "id = \"a-disabled\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 [contributes.lsp.dart]\n\
+                 command = \"disabled-dart\"\n\
+                 [contributes.run.disabled]\n\
+                 command = \"disabled run\"\n\
+                 [contributes.templates.disabled]\n\
+                 command = \"disabled create\"\n"
+            ),
+        );
+        fs::write(disabled.join("disabled"), "").unwrap();
+        write_plugin(
+            &root,
+            "b-enabled",
+            &manifest_text("b-enabled", HOST_PLUGIN_API, "dart", "enabled-dart"),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 1);
+        assert_eq!(registry.plugins(), &["b-enabled".to_string()]);
+        let server = registry
+            .lsp_for("dart")
+            .expect("enabled plugin serves dart");
+        assert_eq!(server.command, "enabled-dart");
+        assert_eq!(server.plugin, "b-enabled");
+        // Nothing of the disabled plugin is resolved, not even run entries.
+        assert!(registry.runs.is_empty());
+        assert!(registry.templates.is_empty());
+        assert_eq!(registry.summary(), "1 plugin(s), 1 server(s), 0 error(s)");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_contributions_look_up_empty() {
+        let registry = Registry::new();
+        assert!(registry.lsp_for("dart").is_none());
+        assert!(registry.dap_for("dart").is_none());
+        assert!(registry.servers().is_empty());
+        assert!(registry.plugins().is_empty());
+        assert!(registry.errors().is_empty());
+        assert_eq!(registry.summary(), "0 plugin(s), 0 server(s), 0 error(s)");
+
+        let mut registry = Registry::new();
+        registry.add_manifest(&lsp_manifest("dart-flutter", "dart", "dart"));
+        // A server is not a debug adapter: each kind is looked up on its own.
+        assert!(registry.dap_for("dart").is_none());
+        assert!(registry.lsp_for("kotlin").is_none());
+        assert!(registry.dap_for("kotlin").is_none());
+    }
+
+    #[test]
+    fn language_ids_route_to_their_own_plugin() {
+        let mut registry = Registry::new();
+        registry.add_manifest(&lsp_manifest("python-lsp", "python", "pyright-langserver"));
+        registry.add_manifest(&lsp_manifest("dart-flutter", "dart", "dart"));
+        registry.add_manifest(&lsp_manifest("kotlin-tools", "kotlin.script", "kotlin-ls"));
+
+        assert_eq!(registry.lsp_for("dart").unwrap().plugin, "dart-flutter");
+        assert_eq!(registry.lsp_for("python").unwrap().plugin, "python-lsp");
+        // A language id may itself contain dots; it must match exactly.
+        assert_eq!(
+            registry.lsp_for("kotlin.script").unwrap().command,
+            "kotlin-ls"
+        );
+        assert_eq!(
+            registry.lsp_for("kotlin.script").unwrap().plugin,
+            "kotlin-tools"
+        );
+        assert!(registry.lsp_for("kotlin").is_none());
+        assert_eq!(registry.servers().len(), 3);
+    }
+
+    #[test]
+    fn resolved_lists_are_ordered_and_deterministic() {
+        let root = scratch("ordering");
+        // Written in reverse order on purpose: folders are sorted before
+        // loading, so the result must not depend on directory order.
+        write_plugin(
+            &root,
+            "z-dart",
+            &manifest_text("z-dart", HOST_PLUGIN_API, "dart", "dart"),
+        );
+        write_plugin(
+            &root,
+            "a-python",
+            &manifest_text("a-python", HOST_PLUGIN_API, "python", "pylsp"),
+        );
+
+        let mut first = Registry::new();
+        assert_eq!(first.load_dir(&root), 2);
+        let mut second = Registry::new();
+        assert_eq!(second.load_dir(&root), 2);
+
+        assert_eq!(
+            first.plugins(),
+            &["a-python".to_string(), "z-dart".to_string()]
+        );
+        let commands: Vec<&str> = first
+            .servers()
+            .iter()
+            .map(|server| server.command.as_str())
+            .collect();
+        assert_eq!(commands, vec!["pylsp", "dart"]);
+        assert_eq!(first.servers(), second.servers());
+        assert_eq!(first.plugins(), second.plugins());
+
+        // Loading the same folder again is a no-op.
+        assert_eq!(first.load_dir(&root), 0);
+        assert_eq!(first.plugins().len(), 2);
+        assert_eq!(first.servers().len(), 2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reload_picks_up_a_newly_added_plugin_folder() {
+        let root = scratch("reload-added");
+        write_plugin(
+            &root,
+            "dart-flutter",
+            &manifest_text("dart-flutter", HOST_PLUGIN_API, "dart", "dart"),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 1);
+        assert_eq!(registry.plugins(), &["dart-flutter".to_string()]);
+        assert!(registry.lsp_for("python").is_none());
+
+        write_plugin(
+            &root,
+            "python-lsp",
+            &manifest_text("python-lsp", HOST_PLUGIN_API, "python", "pylsp"),
+        );
+        registry.reload_from_dir(&root).unwrap();
+
+        assert_eq!(
+            registry.plugins(),
+            &["dart-flutter".to_string(), "python-lsp".to_string()]
+        );
+        assert_eq!(registry.lsp_for("python").unwrap().command, "pylsp");
+        assert!(registry.errors().is_empty(), "{:?}", registry.errors());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reload_drops_a_removed_plugin_folder() {
+        let root = scratch("reload-removed");
+        write_plugin(
+            &root,
+            "a-dart",
+            &manifest_text("a-dart", HOST_PLUGIN_API, "dart", "dart"),
+        );
+        write_plugin(
+            &root,
+            "b-python",
+            &manifest_text("b-python", HOST_PLUGIN_API, "python", "pylsp"),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 2);
+        assert!(registry.lsp_for("python").is_some());
+
+        fs::remove_dir_all(root.join("b-python")).unwrap();
+        registry.reload_from_dir(&root).unwrap();
+
+        assert_eq!(registry.plugins(), &["a-dart".to_string()]);
+        assert!(registry.lsp_for("python").is_none());
+        assert_eq!(registry.lsp_for("dart").unwrap().plugin, "a-dart");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reload_keeps_a_host_added_dap_adapter() {
+        let root = scratch("reload-host-dap");
+        // The plugin also contributes a kotlin adapter: the host one was
+        // registered first, so it must keep winning after the reload.
+        write_plugin(
+            &root,
+            "kotlin-tools",
+            "id = \"kotlin-tools\"\n\
+             api = 305\n\
+             [contributes.dap.kotlin]\n\
+             command = \"plugin-kotlin-dap\"\n",
+        );
+
+        let mut registry = Registry::new();
+        registry.add_dap("kotlin", "kotlin-dap", &["--port", "{port}"]);
+        assert_eq!(registry.load_dir(&root), 1);
+        registry.reload_from_dir(&root).unwrap();
+
+        let hosted = registry.dap_for("kotlin").expect("host adapter kept");
+        assert_eq!(hosted.command, "kotlin-dap");
+        assert_eq!(
+            hosted.args,
+            vec!["--port".to_string(), "{port}".to_string()]
+        );
+        assert_eq!(hosted.plugin, "host");
+        assert_eq!(registry.plugins(), &["kotlin-tools".to_string()]);
+        // Manifest-derived adapters are still reloaded for other languages.
+        assert_eq!(registry.dap.len(), 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reload_removes_a_plugin_that_gained_a_disabled_marker() {
+        let root = scratch("reload-disabled");
+        let dir = write_plugin(
+            &root,
+            "dart-flutter",
+            &manifest_text("dart-flutter", HOST_PLUGIN_API, "dart", "dart"),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 1);
+        assert!(registry.lsp_for("dart").is_some());
+
+        fs::write(dir.join("disabled"), "").unwrap();
+        registry.reload_from_dir(&root).unwrap();
+
+        assert!(registry.plugins().is_empty());
+        assert!(registry.servers().is_empty());
+        assert!(registry.errors().is_empty(), "{:?}", registry.errors());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reload_of_a_missing_dir_returns_err_and_keeps_the_previous_plugins() {
+        let root = scratch("reload-missing");
+        write_plugin(
+            &root,
+            "dart-flutter",
+            &manifest_text("dart-flutter", HOST_PLUGIN_API, "dart", "dart"),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 1);
+
+        let missing = root.join("does-not-exist");
+        assert!(registry.reload_from_dir(&missing).is_err());
+        // The bad path is reported but the working registry is untouched.
+        assert_eq!(registry.plugins(), &["dart-flutter".to_string()]);
+        assert_eq!(registry.lsp_for("dart").unwrap().command, "dart");
+        assert_eq!(registry.errors().len(), 1);
+        assert!(registry.errors()[0].contains("does-not-exist"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn add_manifest_preserves_manifest_and_plugin_order() {
+        let multi = crate::pluginmanifest::parse(
+            "id = \"multi\"\n\
+             api = 305\n\
+             [contributes.lsp.dart]\n\
+             command = \"dart\"\n\
+             [contributes.lsp.kotlin]\n\
+             command = \"kotlin-ls\"\n\
+             [contributes.run.flutter]\n\
+             command = \"flutter run\"\n\
+             [contributes.templates.flutter_app]\n\
+             command = \"flutter create\"\n",
+        )
+        .unwrap();
+        let python = crate::pluginmanifest::parse(
+            "id = \"python\"\n\
+             api = 305\n\
+             [contributes.lsp.python]\n\
+             command = \"pylsp\"\n\
+             [contributes.run.python]\n\
+             command = \"python {project}/main.py\"\n",
+        )
+        .unwrap();
+
+        let mut registry = Registry::new();
+        registry.add_manifest(&multi);
+        registry.add_manifest(&python);
+
+        let languages: Vec<&str> = registry
+            .servers()
+            .iter()
+            .map(|server| server.language.as_str())
+            .collect();
+        assert_eq!(languages, vec!["dart", "kotlin", "python"]);
+        let run_keys: Vec<&str> = registry.runs.iter().map(|run| run.key.as_str()).collect();
+        assert_eq!(run_keys, vec!["flutter", "python"]);
+        let template_keys: Vec<&str> = registry
+            .templates
+            .iter()
+            .map(|template| template.key.as_str())
+            .collect();
+        assert_eq!(template_keys, vec!["flutter_app"]);
+    }
+
+    #[test]
+    fn dap_resolution_first_wins_and_add_dap_registers_a_host_adapter() {
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"dart-flutter\"\n\
+             api = 305\n\
+             [contributes.dap.dart]\n\
+             command = \"flutter\"\n\
+             args = [\"debug-adapter\"]\n",
+        )
+        .unwrap();
+        let later = crate::pluginmanifest::parse(
+            "id = \"other\"\n\
+             api = 305\n\
+             [contributes.dap.dart]\n\
+             command = \"other-debugger\"\n",
+        )
+        .unwrap();
+
+        let mut registry = Registry::new();
+        registry.add_manifest(&manifest);
+        registry.add_manifest(&later);
+        assert_eq!(registry.dap.len(), 1);
+        assert_eq!(registry.dap_for("dart").unwrap().command, "flutter");
+        assert_eq!(registry.dap_for("dart").unwrap().plugin, "dart-flutter");
+
+        registry.add_dap("kotlin", "kotlin-dap", &["--port", "{port}"]);
+        let hosted = registry.dap_for("kotlin").expect("host adapter");
+        assert_eq!(hosted.command, "kotlin-dap");
+        assert_eq!(
+            hosted.args,
+            vec!["--port".to_string(), "{port}".to_string()]
+        );
+        assert_eq!(hosted.plugin, "host");
+
+        // The first adapter for a language is kept.
+        registry.add_dap("kotlin", "replacement", &[]);
+        assert_eq!(registry.dap_for("kotlin").unwrap().command, "kotlin-dap");
+        assert_eq!(registry.dap.len(), 2);
+    }
+
+    #[test]
+    fn same_major_line_is_accepted() {
+        let root = scratch("same-major");
+        write_plugin(
+            &root,
+            "newer-minor",
+            &manifest_text("newer-minor", HOST_PLUGIN_API + 1, "dart", "dart"),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 1);
+        assert_eq!(registry.lsp_for("dart").unwrap().plugin, "newer-minor");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn filetypes_from_every_accepted_plugin_are_registered() {
+        let root = scratch("filetypes-two");
+        write_plugin(
+            &root,
+            "a-dart",
+            &format!(
+                "id = \"a-dart\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 [contributes.filetypes]\n\
+                 dart = \"dart\"\n"
+            ),
+        );
+        write_plugin(
+            &root,
+            "b-python",
+            &format!(
+                "id = \"b-python\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 [contributes.filetypes]\n\
+                 py = \"python\"\n"
+            ),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 2);
+        assert_eq!(
+            registry.filetypes,
+            vec![
+                ("dart".to_string(), "dart".to_string()),
+                ("py".to_string(), "python".to_string()),
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn disabled_plugin_filetypes_are_absent() {
+        let root = scratch("filetypes-disabled");
+        let disabled = write_plugin(
+            &root,
+            "a-disabled",
+            &format!(
+                "id = \"a-disabled\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 [contributes.filetypes]\n\
+                 dart = \"dart\"\n"
+            ),
+        );
+        fs::write(disabled.join("disabled"), "").unwrap();
+        write_plugin(
+            &root,
+            "b-enabled",
+            &format!(
+                "id = \"b-enabled\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 [contributes.filetypes]\n\
+                 py = \"python\"\n"
+            ),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 1);
+        assert_eq!(
+            registry.filetypes,
+            vec![("py".to_string(), "python".to_string())]
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reload_rebuilds_filetypes() {
+        let root = scratch("filetypes-reload");
+        let dart = write_plugin(
+            &root,
+            "a-dart",
+            &format!(
+                "id = \"a-dart\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 [contributes.filetypes]\n\
+                 dart = \"dart\"\n"
+            ),
+        );
+        write_plugin(
+            &root,
+            "b-python",
+            &format!(
+                "id = \"b-python\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 [contributes.filetypes]\n\
+                 py = \"python\"\n"
+            ),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 2);
+        assert_eq!(registry.filetypes.len(), 2);
+
+        // The python plugin goes away; dart gains an extension.
+        fs::remove_dir_all(root.join("b-python")).unwrap();
+        fs::write(
+            dart.join("plugin.toml"),
+            format!(
+                "id = \"a-dart\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 [contributes.filetypes]\n\
+                 dart = \"dart\"\n\
+                 kt = \"kotlin\"\n"
+            ),
+        )
+        .unwrap();
+        registry.reload_from_dir(&root).unwrap();
+
+        assert_eq!(
+            registry.filetypes,
+            vec![
+                ("dart".to_string(), "dart".to_string()),
+                ("kt".to_string(), "kotlin".to_string()),
+            ]
         );
 
         let _ = fs::remove_dir_all(&root);

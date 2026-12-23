@@ -4,7 +4,8 @@
 //! ([`crate::pluginregistry::ServerSpec`]); this module turns that declaration
 //! into a printable command line, a [`Command`] and a running
 //! [`crate::lsp::LspClient`]. Only [`start`] touches a process: [`command_line`],
-//! [`command`], [`language_matches`] and [`summary`] are pure model code.
+//! [`command`], [`language_matches`], [`language_matches_with_filetypes`] and
+//! [`summary`] are pure model code.
 //!
 //! The file is written to compile on its own with
 //! `rustc --test src/pluginlsp.rs`: the `#[cfg(test)]` shims below stand in for
@@ -41,18 +42,9 @@ pub enum Value {
 pub fn command_line(spec: &ServerSpec) -> String {
     std::iter::once(&spec.command)
         .chain(&spec.args)
-        .map(|part| quote(part))
+        .map(|part| crate::dartdebug::quote(part))
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Quote one command part when a shell would otherwise split it.
-fn quote(part: &str) -> String {
-    if part.is_empty() || part.chars().any(char::is_whitespace) {
-        format!("\"{}\"", part.replace('"', "\\\""))
-    } else {
-        part.to_string()
-    }
 }
 
 /// The process for `spec`'s language server, not started yet.
@@ -146,6 +138,30 @@ pub fn start(spec: &ServerSpec, project: &Path) -> Result<crate::lsp::LspClient,
 
 /// Whether `path` is a file the server declared for its language handles.
 pub fn language_matches(spec: &ServerSpec, path: &Path) -> bool {
+    language_matches_with_filetypes(spec, path, &[])
+}
+
+/// Like [`language_matches`], but the plugin's `[contributes.filetypes]`
+/// table (`extension`, `language` pairs) is consulted first.
+///
+/// When the table has an entry for the path's extension, only that entry
+/// decides: an extension claimed by another language does not fall back to
+/// the built-in table. Without an entry, [`crate::lsp::language_id`] decides,
+/// exactly as in [`language_matches`]. Extension comparison ignores case.
+pub fn language_matches_with_filetypes(
+    spec: &ServerSpec,
+    path: &Path,
+    filetypes: &[(String, String)],
+) -> bool {
+    if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
+        let mut declared = filetypes
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(extension))
+            .peekable();
+        if declared.peek().is_some() {
+            return declared.any(|(_, language)| language == &spec.language);
+        }
+    }
     crate::lsp::language_id(path) == Some(spec.language.as_str())
 }
 
@@ -223,6 +239,7 @@ mod lsp {
             "xml" => Some("xml"),
             "gradle" => Some("groovy"),
             "dart" => Some("dart"),
+            "py" => Some("python"),
             _ => None,
         }
     }
@@ -251,10 +268,8 @@ mod tests {
             let lock = PATH_LOCK
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let dir = std::env::temp_dir().join(format!(
-                "rstudio-pluginlsp-{}-{label}",
-                std::process::id()
-            ));
+            let dir = std::env::temp_dir()
+                .join(format!("rstudio-pluginlsp-{}-{label}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let previous = std::env::var_os("PATH");
@@ -352,6 +367,73 @@ mod tests {
     }
 
     #[test]
+    fn command_for_keeps_program_and_arguments_separate() {
+        // No shell parsing: the program stays one field and each argument
+        // stays its own argv entry, even when it contains spaces.
+        let args = vec![
+            "language-server".to_string(),
+            "--sdk=C:\\Program Files\\dart".to_string(),
+        ];
+        let command = command_for("rstudio-no-such-language-server-xyz", &args);
+
+        assert_eq!(
+            command.get_program().to_string_lossy(),
+            "rstudio-no-such-language-server-xyz"
+        );
+        let actual: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(actual, args);
+    }
+
+    /// A resolved `.exe` runs directly: no `cmd.exe` wrapper, arguments intact.
+    #[cfg(windows)]
+    #[test]
+    fn command_for_runs_a_resolved_exe_without_a_shell() {
+        let scratch = ScratchPath::new("exe");
+        let exe = scratch.dir.join("rstudio-fake-language-server.exe");
+        std::fs::write(&exe, "").unwrap();
+
+        let args = vec!["language-server".to_string(), "--protocol=lsp".to_string()];
+        let command = command_for("rstudio-fake-language-server", &args);
+
+        let program = command.get_program().to_string_lossy().to_string();
+        assert_eq!(program, exe.to_string_lossy().to_string());
+        assert_ne!(program, "cmd.exe");
+        let actual: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(actual, args);
+    }
+
+    /// `.cmd` shims take the same `cmd.exe /c` path as `.bat`.
+    #[cfg(windows)]
+    #[test]
+    fn command_wraps_the_resolved_cmd_shim_in_cmd_exe() {
+        let scratch = ScratchPath::new("cmd");
+        std::fs::write(scratch.dir.join("dart.cmd"), "@echo off\r\n").unwrap();
+
+        let spec = spec("dart", "dart", &["language-server"], "dart-flutter");
+        let command = command(&spec);
+
+        assert_eq!(command.get_program().to_string_lossy(), "cmd.exe");
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "/c".to_string(),
+                scratch.dir.join("dart.cmd").to_string_lossy().to_string(),
+                "language-server".to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn summary_names_plugin_language_and_command() {
         let spec = spec("dart", "dart", &["language-server"], "dart-flutter");
         assert_eq!(
@@ -387,6 +469,96 @@ mod tests {
         assert!(!language_matches(&spec, Path::new("no-extension")));
     }
 
+    fn filetypes(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(extension, language)| (extension.to_string(), language.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn filetypes_route_a_ts_file_to_a_typescript_server() {
+        let spec = spec("typescript", "tsserver", &[], "typescript-lsp");
+        let filetypes = filetypes(&[("ts", "typescript")]);
+        assert!(language_matches_with_filetypes(
+            &spec,
+            Path::new("src/app.ts"),
+            &filetypes
+        ));
+    }
+
+    #[test]
+    fn filetypes_for_another_extension_do_not_match_a_dart_file() {
+        let spec = spec("typescript", "tsserver", &[], "typescript-lsp");
+        let filetypes = filetypes(&[("ts", "typescript")]);
+        assert!(!language_matches_with_filetypes(
+            &spec,
+            Path::new("lib/main.dart"),
+            &filetypes
+        ));
+    }
+
+    #[test]
+    fn empty_filetypes_fall_back_to_language_id() {
+        let spec = spec("dart", "dart", &[], "dart-flutter");
+        assert!(language_matches_with_filetypes(
+            &spec,
+            Path::new("lib/main.dart"),
+            &[]
+        ));
+        assert!(!language_matches_with_filetypes(
+            &spec,
+            Path::new("app/src/main/Main.kt"),
+            &[]
+        ));
+    }
+
+    #[test]
+    fn a_filetype_entry_for_another_language_blocks_the_builtin_match() {
+        // .dart is "dart" in the built-in table, but the plugin claims it for
+        // "flutter"; the declared table wins, so a dart server must not match.
+        let spec = spec("dart", "dart", &[], "dart-flutter");
+        let filetypes = filetypes(&[("dart", "flutter")]);
+        assert!(!language_matches_with_filetypes(
+            &spec,
+            Path::new("lib/main.dart"),
+            &filetypes
+        ));
+    }
+
+    #[test]
+    fn filetypes_match_the_extension_case_insensitively() {
+        let spec = spec("typescript", "tsserver", &[], "typescript-lsp");
+        let filetypes = filetypes(&[("ts", "typescript")]);
+        assert!(language_matches_with_filetypes(
+            &spec,
+            Path::new("SRC/APP.TS"),
+            &filetypes
+        ));
+    }
+
+    #[test]
+    fn language_matches_maps_dart_and_python() {
+        // The core client's language table maps .dart to "dart" and .py to
+        // "python"; a server spec matches only files of its own language.
+        let dart = spec("dart", "dart", &[], "dart-flutter");
+        assert!(language_matches(&dart, Path::new("tool/bin/main.dart")));
+        assert!(!language_matches(&dart, Path::new("scripts/build.py")));
+
+        let python = spec("python", "pylsp", &[], "python");
+        assert!(language_matches(&python, Path::new("scripts/build.py")));
+        assert!(!language_matches(&python, Path::new("tool/bin/main.dart")));
+
+        let unknown = spec("xyz", "server", &[], "plugin");
+        assert!(!language_matches(&unknown, Path::new("data.xyz")));
+    }
+
+    #[test]
+    fn language_matches_does_not_treat_an_unknown_extension_as_a_language() {
+        let spec = spec("xyz", "server", &[], "plugin");
+        assert!(!language_matches(&spec, Path::new("data.xyz")));
+    }
+
     #[test]
     fn start_with_a_missing_binary_reports_plugin_and_command() {
         let spec = spec(
@@ -406,6 +578,25 @@ mod tests {
             "{error}"
         );
         assert!(error.contains("failed:"), "{error}");
+    }
+
+    #[test]
+    fn start_error_text_names_the_plugin_and_command_before_the_cause() {
+        let spec = spec(
+            "dart",
+            "rstudio-no-such-language-server-xyz",
+            &["language-server"],
+            "dart-flutter",
+        );
+        let error = match start(&spec, &std::env::temp_dir()) {
+            Ok(_) => panic!("a missing binary must not start a server"),
+            Err(error) => error,
+        };
+        assert!(
+            error.starts_with("dart-flutter (rstudio-no-such-language-server-xyz) failed: "),
+            "{error}"
+        );
+        assert!(error.contains("could not start language server"), "{error}");
     }
 
     /// The Flutter SDK ships an extensionless `dart` bash script next to
@@ -455,5 +646,28 @@ mod tests {
                 "--protocol=lsp".to_string(),
             ]
         );
+    }
+
+    /// The pure decision that routes `.bat`/`.cmd` through `cmd.exe`.
+    #[test]
+    fn is_script_recognizes_bat_and_cmd_case_insensitively() {
+        assert!(is_script(Path::new("dart.bat")));
+        assert!(is_script(Path::new("flutter.BAT")));
+        assert!(is_script(Path::new("gradlew.cmd")));
+        assert!(is_script(Path::new("gradlew.CMD")));
+        assert!(!is_script(Path::new("dart.exe")));
+        assert!(!is_script(Path::new("dart")));
+    }
+
+    /// PATHEXT forms are tried first, but an extensionless executable on PATH
+    /// is still found when no suffixed form exists.
+    #[cfg(windows)]
+    #[test]
+    fn resolve_falls_back_to_an_extensionless_file() {
+        let scratch = ScratchPath::new("direct");
+        let direct = scratch.dir.join("dart");
+        std::fs::write(&direct, "#!/bin/sh\necho dart\n").unwrap();
+
+        assert_eq!(resolve("dart"), Some(direct));
     }
 }

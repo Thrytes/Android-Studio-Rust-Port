@@ -353,4 +353,120 @@ com.app.default 0.1.0 api=3
         assert_eq!(summary(&plugins), "2 plugin(s), 1 enabled");
         assert_eq!(summary(&[]), "0 plugin(s), 0 enabled");
     }
+
+    #[test]
+    fn host_plugin_api_packs_major_and_minor() {
+        // The host is API 3.5, packed as major * 100 + minor.
+        assert_eq!(HOST_PLUGIN_API, 3 * 100 + 5);
+        assert_eq!(HOST_PLUGIN_API / 100, 3, "major line is the hundreds");
+        assert_eq!(HOST_PLUGIN_API % 100, 5, "minor is the remainder");
+    }
+
+    #[test]
+    fn compatibility_accepts_the_same_major_line_only() {
+        // Any minor on the 3.x line is compatible, in either direction.
+        assert!(compatible(
+            &plugin("a", "1.0.0", 300, true),
+            HOST_PLUGIN_API
+        ));
+        assert!(compatible(
+            &plugin("a", "1.0.0", 399, true),
+            HOST_PLUGIN_API
+        ));
+        assert!(compatible(
+            &plugin("a", "1.0.0", HOST_PLUGIN_API, true),
+            300
+        ));
+        // Crossing the major line is rejected in both directions.
+        assert!(!compatible(
+            &plugin("a", "1.0.0", 400, true),
+            HOST_PLUGIN_API
+        ));
+        assert!(!compatible(
+            &plugin("a", "1.0.0", 299, true),
+            HOST_PLUGIN_API
+        ));
+        assert!(!compatible(
+            &plugin("a", "1.0.0", HOST_PLUGIN_API, true),
+            400
+        ));
+    }
+
+    #[test]
+    fn listing_lines_keep_the_enabled_flag() {
+        let text = "\
+com.app.default 1.0.0 api=305
+com.app.on 1.0.0 api=305 enabled
+com.app.off 1.0.0 api=305 disabled";
+        let plugins = parse(text);
+
+        assert_eq!(plugins.len(), 3);
+        assert!(plugins[0].enabled, "no flag defaults to enabled");
+        assert!(plugins[1].enabled);
+        assert!(!plugins[2].enabled);
+
+        // to_text writes the flag out explicitly and parse reads it back.
+        let text = to_text(&plugins);
+        assert!(text.contains("com.app.on 1.0.0 api=305 enabled"), "{text}");
+        assert!(
+            text.contains("com.app.off 1.0.0 api=305 disabled"),
+            "{text}"
+        );
+        assert_eq!(parse(&text), plugins);
+    }
+
+    #[test]
+    fn install_accepts_another_minor_on_the_same_major_line() {
+        let installed = vec![plugin("a", "1.0.0", 300, true)];
+        let next = install(&installed, plugin("b", "1.0.0", 399, true)).unwrap();
+
+        assert_eq!(next.len(), 2);
+        assert_eq!(next[1].api, 399);
+    }
+
+    #[test]
+    fn install_errors_keep_the_set_unchanged() {
+        let installed = vec![plugin("a", "1.0.0", 300, true)];
+
+        let duplicate = install(&installed, plugin("a", "2.0.0", 300, false)).unwrap_err();
+        assert!(duplicate.contains("'a'"), "{duplicate}");
+        assert!(duplicate.contains("already installed"), "{duplicate}");
+
+        let mismatch = install(&installed, plugin("b", "1.0.0", 400, true)).unwrap_err();
+        assert!(mismatch.contains("'b'"), "{mismatch}");
+        assert!(mismatch.contains("400"), "{mismatch}");
+        assert!(mismatch.contains("'a'"), "{mismatch}");
+        assert!(mismatch.contains("300"), "{mismatch}");
+
+        assert_eq!(
+            installed.len(),
+            1,
+            "a failed install does not mutate the set"
+        );
+    }
+
+    #[test]
+    fn discover_keeps_every_minor_on_the_host_major_line() {
+        let listing = vec![
+            "com.app.old 1.0.0 api=299".to_string(),
+            "com.app.base 1.0.0 api=300".to_string(),
+            "com.app.new 1.0.0 api=399".to_string(),
+            "com.app.next 1.0.0 api=400".to_string(),
+        ];
+        assert_eq!(
+            discover(&listing, HOST_PLUGIN_API),
+            vec!["com.app.base".to_string(), "com.app.new".to_string()]
+        );
+    }
+
+    #[test]
+    fn update_keeps_the_disabled_marker() {
+        let plugins = vec![plugin("a", "1.0.0", HOST_PLUGIN_API, false)];
+        let updated = update(&plugins, "a", "2.0.0").unwrap();
+
+        assert_eq!(updated[0], plugin("a", "2.0.0", HOST_PLUGIN_API, false));
+        let text = to_text(&updated);
+        assert!(text.contains("disabled"), "{text}");
+        assert_eq!(parse(&text), updated);
+    }
 }

@@ -864,7 +864,7 @@ dart = "dart"
             ),
             (
                 "python-lsp",
-                "python-lsp 0.1.0 (api 305): 1 lsp, 0 dap, 1 run, 0 template, 1 filetype",
+                "python-lsp 0.1.0 (api 305): 1 lsp, 0 dap, 1 run, 0 template, 2 filetype",
             ),
         ] {
             let manifest = parse(&fixture(name)).unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -910,5 +910,528 @@ dart = "dart"
         assert_eq!(manifest.lsp.len(), 1);
         assert_eq!(manifest.lsp[0].command, "dart");
         assert_eq!(manifest.lsp[0].args, vec!["--lsp"]);
+    }
+
+    #[test]
+    fn empty_input_is_an_error() {
+        for text in ["", "   ", "\r\n\r\n", "# only a comment\n", "\u{feff}"] {
+            let error = parse(text).expect_err("a manifest without an id is rejected");
+            assert!(error.contains("`id`"), "{text:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn blank_id_is_rejected() {
+        for id in ["", "   "] {
+            let error = parse(&format!("id = \"{id}\"\napi = 1\n"))
+                .expect_err("a blank id is as bad as a missing one");
+            assert!(error.contains("`id`"), "{id:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn missing_name_and_version_use_defaults_but_empty_name_is_kept() {
+        let manifest = parse("id = \"plain\"\napi = 1\n").expect("name and version are optional");
+        assert_eq!(manifest.name, "plain", "name falls back to the id");
+        assert_eq!(manifest.version, "", "version falls back to empty");
+
+        let explicit = parse("id = \"plain\"\nname = \"\"\nversion = \"\"\napi = 1\n")
+            .expect("explicit empty name parses");
+        assert_eq!(explicit.name, "", "an explicit empty name is kept");
+    }
+
+    #[test]
+    fn api_accepts_an_integer_and_rejects_a_string() {
+        let manifest = parse("id = \"p\"\napi = 305\n").expect("integer api parses");
+        assert_eq!(manifest.api, 305);
+
+        let error = parse("id = \"p\"\napi = \"305\"\n").expect_err("api must be a number");
+        assert!(error.contains("line 2"), "{error}");
+        assert!(error.contains("`api` must be a number"), "{error}");
+    }
+
+    #[test]
+    fn api_rejects_values_that_are_not_unsigned_integers() {
+        for value in ["1.5", "-1", "99999999999999", "0x10", "true"] {
+            let error = parse(&format!("id = \"p\"\napi = {value}\n"))
+                .expect_err("api must be an unsigned integer");
+            assert!(
+                error.contains("could not read the value of `api`"),
+                "{value}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_root_keys_with_unreadable_values_are_ignored() {
+        let text = "id = \"p\"\napi = 1\nfuture = { nested = true }\nreadme = \"x\"\n[contributes.future]\nanything = true\n";
+        let manifest = parse(text).expect("forward compatible manifest parses");
+        assert_eq!(manifest.id, "p");
+        assert_eq!(manifest.api, 1);
+        assert!(manifest.capabilities.is_empty());
+        assert!(manifest.lsp.is_empty());
+    }
+
+    #[test]
+    fn duplicate_root_keys_keep_the_last_value() {
+        let text = "id = \"first\"\nid = \"second\"\nname = \"A\"\nname = \"B\"\nversion = \"1\"\nversion = \"2\"\napi = 1\napi = 2\ncapabilities = [\"a\"]\ncapabilities = [\"b\"]\n";
+        let manifest = parse(text).expect("duplicate keys parse");
+        assert_eq!(manifest.id, "second");
+        assert_eq!(manifest.name, "B");
+        assert_eq!(manifest.version, "2");
+        assert_eq!(manifest.api, 2);
+        assert_eq!(manifest.capabilities, vec!["b"]);
+    }
+
+    #[test]
+    fn duplicate_contribution_tables_merge_per_key() {
+        let text = "id = \"p\"\napi = 1\n[contributes.lsp.dart]\ncommand = \"dart\"\n[contributes.dap.dart]\ncommand = \"flutter\"\n[contributes.run.flutter]\ncommand = \"flutter run\"\n[contributes.templates.app]\ncommand = \"make app\"\n[contributes.lsp.dart]\nargs = [\"--lsp\"]\n[contributes.dap.dart]\nargs = [\"--dap\"]\n[contributes.run.flutter]\nrequires = [\"device\"]\n[contributes.templates.app]\nlabel = \"App\"\n";
+        let manifest = parse(text).expect("duplicate tables parse");
+        assert_eq!(manifest.lsp.len(), 1);
+        assert_eq!(manifest.lsp[0].command, "dart");
+        assert_eq!(manifest.lsp[0].args, vec!["--lsp"]);
+        assert_eq!(manifest.dap.len(), 1);
+        assert_eq!(manifest.dap[0].command, "flutter");
+        assert_eq!(manifest.dap[0].args, vec!["--dap"]);
+        assert_eq!(manifest.runs.len(), 1);
+        assert_eq!(manifest.runs[0].command, "flutter run");
+        assert_eq!(manifest.runs[0].requires, vec!["device"]);
+        assert_eq!(manifest.templates.len(), 1);
+        assert_eq!(manifest.templates[0].command, "make app");
+        assert_eq!(manifest.templates[0].label, "App");
+    }
+
+    #[test]
+    fn duplicate_filetype_keys_are_all_kept() {
+        let manifest = parse(
+            "id = \"p\"\napi = 1\n[contributes.filetypes]\ndart = \"dart\"\ndart = \"flutter\"\n",
+        )
+        .expect("duplicate filetypes parse");
+        assert_eq!(
+            manifest.filetypes,
+            vec![
+                ("dart".to_string(), "dart".to_string()),
+                ("dart".to_string(), "flutter".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_contribution_values_are_errors() {
+        let error = parse("id = \"p\"\napi = 1\n[contributes.lsp.dart]\ncommand = 1\n")
+            .expect_err("command must be a string");
+        assert!(error.contains("line 4"), "{error}");
+        assert!(
+            error.contains("`command` must be a quoted string"),
+            "{error}"
+        );
+
+        let error = parse(
+            "id = \"p\"\napi = 1\n[contributes.lsp.dart]\ncommand = \"dart\"\nargs = \"--lsp\"\n",
+        )
+        .expect_err("args must be an array");
+        assert!(error.contains("`args` must be an array"), "{error}");
+
+        let error =
+            parse("id = \"p\"\napi = 1\n[contributes.lsp.dart]\ncommand = \"dart\"\nargs = [\"a\", \"b\"\n")
+                .expect_err("unterminated array is rejected");
+        assert!(
+            error.contains("could not read the value of `args`"),
+            "{error}"
+        );
+
+        let error =
+            parse("id = \"p\"\napi = 1\n[contributes.lsp.dart]\ncommand = \"dart\" extra\n")
+                .expect_err("trailing garbage after a string is rejected");
+        assert!(
+            error.contains("could not read the value of `command`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn contribution_table_without_language_is_ignored() {
+        let manifest = parse("id = \"p\"\napi = 1\n[contributes.lsp]\ncommand = \"dart\"\n")
+            .expect("a header without a language is an unknown table");
+        assert!(manifest.lsp.is_empty());
+    }
+
+    #[test]
+    fn missing_run_and_template_command_is_an_error() {
+        for (table, kind) in [("run.flutter", "run"), ("templates.app", "template")] {
+            let error = parse(&format!(
+                "id = \"p\"\napi = 1\n[contributes.{table}]\nlabel = \"x\"\n"
+            ))
+            .expect_err("command is required");
+            assert!(error.contains(kind), "{table}: {error}");
+            assert!(error.contains("`command`"), "{table}: {error}");
+        }
+    }
+
+    #[test]
+    fn malformed_table_headers_are_errors() {
+        let error = parse("id = \"p\"\napi = 1\n[contributes.lsp.dart\ncommand = \"dart\"\n")
+            .expect_err("header needs a closing bracket");
+        assert!(error.contains("line 3"), "{error}");
+        assert!(error.contains("closing `]`"), "{error}");
+
+        let error = parse("id = \"p\"\napi = 1\n[]\n").expect_err("header needs a name");
+        assert!(error.contains("table header is empty"), "{error}");
+    }
+
+    #[test]
+    fn malformed_key_value_lines_are_errors() {
+        let error = parse("id = \"p\"\napi = 1\n= 1\n").expect_err("key is empty");
+        assert!(error.contains("key before `=` is empty"), "{error}");
+
+        let error = parse("id = \"p\"\napi =\n").expect_err("value is missing");
+        assert!(error.contains("`api` has no value"), "{error}");
+    }
+
+    #[test]
+    fn windows_style_paths_in_contribution_fields() {
+        let text = r#"id = "p"
+api = 1
+[contributes.lsp.dart]
+command = "C:\\Tools\\dart.exe"
+args = ["--sdk=C:\\sdk"]
+[contributes.run.flutter]
+command = "C:\\flutter\\bin\\flutter.bat run"
+[contributes.filetypes]
+exe = "C:\\bin\\tool.exe"
+"#;
+        let manifest = parse(text).expect("windows path manifest parses");
+        assert_eq!(manifest.lsp[0].command, "C:\\Tools\\dart.exe");
+        assert_eq!(manifest.lsp[0].args, vec!["--sdk=C:\\sdk"]);
+        assert_eq!(
+            manifest.runs[0].command,
+            "C:\\flutter\\bin\\flutter.bat run"
+        );
+        assert_eq!(
+            manifest.filetypes,
+            vec![("exe".to_string(), "C:\\bin\\tool.exe".to_string())]
+        );
+        assert_eq!(
+            parse(&to_text(&manifest)).expect("written manifest parses"),
+            manifest,
+            "paths survive the round trip"
+        );
+    }
+
+    #[test]
+    fn whitespace_around_tokens_is_ignored() {
+        let text = "  id   =   \"p\"  \n\tapi\t=\t1\t\n[ contributes.lsp.dart ]\n  command = \"dart\"  \n  args = [ \"--lsp\" , \"--verbose\" ]  \n";
+        let manifest = parse(text).expect("padded manifest parses");
+        assert_eq!(manifest.id, "p");
+        assert_eq!(manifest.api, 1);
+        assert_eq!(manifest.lsp[0].language, "dart");
+        assert_eq!(manifest.lsp[0].command, "dart");
+        assert_eq!(manifest.lsp[0].args, vec!["--lsp", "--verbose"]);
+    }
+
+    #[test]
+    fn crlf_with_comments_and_contributions_parses() {
+        let text = "id = \"p\" # trailing\r\napi = 1\r\n\r\n[contributes.lsp.dart]\r\ncommand = \"dart\"\r\nargs = [\"--lsp\", \"--verbose\"]\r\n";
+        let manifest = parse(text).expect("CRLF manifest parses");
+        assert_eq!(manifest.id, "p");
+        assert_eq!(manifest.api, 1);
+        assert_eq!(manifest.lsp.len(), 1);
+        assert_eq!(manifest.lsp[0].command, "dart");
+        assert_eq!(manifest.lsp[0].args, vec!["--lsp", "--verbose"]);
+    }
+
+    /// One manifest per language family. The schema is language-agnostic:
+    /// every language is just a table key, so none of these may need a
+    /// Dart/Flutter-shaped special case to parse and round-trip.
+    #[test]
+    fn parses_one_manifest_per_language_family() {
+        struct Family {
+            language: &'static str,
+            lsp: &'static str,
+            dap: Option<&'static str>,
+            run: &'static str,
+            template: &'static str,
+            filetypes: &'static [(&'static str, &'static str)],
+        }
+
+        let families = [
+            Family {
+                language: "java",
+                lsp: "jdtls",
+                dap: Some("java-debug"),
+                run: "gradle run {task}",
+                template: "gradle init --type java-application",
+                filetypes: &[("java", "java")],
+            },
+            Family {
+                language: "kotlin",
+                lsp: "kotlin-language-server",
+                dap: None,
+                run: "gradle run {task}",
+                template: "gradle init --type kotlin-application",
+                filetypes: &[("kt", "kotlin"), ("kts", "kotlin")],
+            },
+            Family {
+                language: "go",
+                lsp: "gopls",
+                dap: Some("dlv"),
+                run: "go run {file}",
+                template: "go mod init {module}",
+                filetypes: &[("go", "go")],
+            },
+            Family {
+                language: "rust",
+                lsp: "rust-analyzer",
+                dap: Some("lldb-dap"),
+                run: "cargo run",
+                template: "cargo new {name}",
+                filetypes: &[("rs", "rust")],
+            },
+            Family {
+                language: "cpp",
+                lsp: "clangd",
+                dap: Some("lldb-dap"),
+                run: "cmake --build build",
+                template: "cmake -S . -B build",
+                filetypes: &[("cpp", "cpp"), ("h", "cpp"), ("hpp", "cpp")],
+            },
+            Family {
+                language: "python",
+                lsp: "pylsp",
+                dap: Some("debugpy"),
+                run: "python {file}",
+                template: "python -m venv {name}",
+                filetypes: &[("py", "python"), ("pyi", "python")],
+            },
+            Family {
+                language: "typescript",
+                lsp: "typescript-language-server",
+                dap: Some("js-debug"),
+                run: "npm run {script}",
+                template: "npm create vite@latest {name} -- --template ts",
+                filetypes: &[("ts", "typescript"), ("tsx", "typescript")],
+            },
+            Family {
+                language: "javascript",
+                lsp: "typescript-language-server",
+                dap: Some("js-debug"),
+                run: "node {file}",
+                template: "npm create vite@latest {name}",
+                filetypes: &[
+                    ("js", "javascript"),
+                    ("mjs", "javascript"),
+                    ("cjs", "javascript"),
+                ],
+            },
+            Family {
+                language: "json",
+                lsp: "vscode-json-language-server",
+                dap: None,
+                run: "jq . {file}",
+                template: "npm init -y",
+                filetypes: &[("json", "json"), ("jsonc", "json")],
+            },
+            Family {
+                language: "yaml",
+                lsp: "yaml-language-server",
+                dap: None,
+                run: "yamllint {file}",
+                template: "mkdir -p .github/workflows",
+                filetypes: &[("yaml", "yaml"), ("yml", "yaml")],
+            },
+            Family {
+                language: "html",
+                lsp: "vscode-html-language-server",
+                dap: None,
+                run: "python -m http.server",
+                template: "mkdir {name} && cd {name}",
+                filetypes: &[("html", "html"), ("htm", "html")],
+            },
+            Family {
+                language: "css",
+                lsp: "vscode-css-language-server",
+                dap: None,
+                run: "sass {file}",
+                template: "npm create vite@latest {name} -- --template vanilla",
+                filetypes: &[("css", "css"), ("scss", "css")],
+            },
+            Family {
+                language: "shellscript",
+                lsp: "bash-language-server",
+                dap: Some("bash-debug"),
+                run: "bash {file}",
+                template: "mkdir -p {name}/bin",
+                filetypes: &[("sh", "shellscript"), ("bash", "shellscript")],
+            },
+            Family {
+                language: "ruby",
+                lsp: "solargraph",
+                dap: Some("rdbg"),
+                run: "ruby {file}",
+                template: "bundle gem {name}",
+                filetypes: &[("rb", "ruby"), ("rake", "ruby")],
+            },
+            Family {
+                language: "php",
+                lsp: "intelephense",
+                dap: Some("php-debug"),
+                run: "php {file}",
+                template: "composer create-project {name}",
+                filetypes: &[("php", "php")],
+            },
+            Family {
+                language: "swift",
+                lsp: "sourcekit-lsp",
+                dap: Some("lldb-dap"),
+                run: "swift run",
+                template: "swift package init --name {name}",
+                filetypes: &[("swift", "swift")],
+            },
+            Family {
+                language: "csharp",
+                lsp: "omnisharp",
+                dap: Some("netcoredbg"),
+                run: "dotnet run",
+                template: "dotnet new console -n {name}",
+                filetypes: &[("cs", "csharp")],
+            },
+        ];
+
+        for family in families {
+            let language = family.language;
+            let mut text = format!(
+                "id = \"{language}-toolchain\"\nname = \"{language} toolchain\"\nversion = \"0.1.0\"\napi = 1\ncapabilities = [\"spawn\"]\n\n[contributes.lsp.{language}]\ncommand = \"{}\"\nargs = [\"--stdio\"]\n",
+                family.lsp
+            );
+            if let Some(dap) = family.dap {
+                text.push_str(&format!(
+                    "\n[contributes.dap.{language}]\ncommand = \"{dap}\"\nargs = [\"--dap\"]\n"
+                ));
+            }
+            text.push_str(&format!(
+                "\n[contributes.run.{language}]\nlabel = \"{language} run\"\ncommand = \"{}\"\nrequires = [\"toolchain\"]\n",
+                family.run
+            ));
+            text.push_str(&format!(
+                "\n[contributes.templates.{language}_app]\nlabel = \"{language} app\"\ncommand = \"{}\"\n",
+                family.template
+            ));
+            text.push_str("\n[contributes.filetypes]\n");
+            for (extension, language_id) in family.filetypes {
+                text.push_str(&format!("{extension} = \"{language_id}\"\n"));
+            }
+
+            let manifest = parse(&text)
+                .unwrap_or_else(|error| panic!("{language} manifest: {error}"));
+
+            assert_eq!(manifest.id, format!("{language}-toolchain"));
+            assert_eq!(manifest.name, format!("{language} toolchain"));
+            assert_eq!(manifest.version, "0.1.0");
+            assert_eq!(manifest.api, 1);
+            assert_eq!(manifest.capabilities, vec!["spawn"]);
+
+            assert_eq!(manifest.lsp.len(), 1, "{language}");
+            assert_eq!(manifest.lsp[0].language, language);
+            assert_eq!(manifest.lsp[0].command, family.lsp);
+            assert_eq!(manifest.lsp[0].args, vec!["--stdio"]);
+
+            if let Some(dap) = family.dap {
+                assert_eq!(manifest.dap.len(), 1, "{language}");
+                assert_eq!(manifest.dap[0].language, language);
+                assert_eq!(manifest.dap[0].command, dap);
+                assert_eq!(manifest.dap[0].args, vec!["--dap"]);
+            } else {
+                assert!(manifest.dap.is_empty(), "{language} has no dap section");
+            }
+
+            assert_eq!(manifest.runs.len(), 1, "{language}");
+            assert_eq!(manifest.runs[0].key, language);
+            assert_eq!(manifest.runs[0].label, format!("{language} run"));
+            assert_eq!(manifest.runs[0].command, family.run);
+            assert_eq!(manifest.runs[0].requires, vec!["toolchain"]);
+
+            assert_eq!(manifest.templates.len(), 1, "{language}");
+            assert_eq!(manifest.templates[0].key, format!("{language}_app"));
+            assert_eq!(manifest.templates[0].label, format!("{language} app"));
+            assert_eq!(manifest.templates[0].command, family.template);
+
+            let expected: Vec<(String, String)> = family
+                .filetypes
+                .iter()
+                .map(|(extension, language_id)| {
+                    (extension.to_string(), language_id.to_string())
+                })
+                .collect();
+            assert_eq!(manifest.filetypes, expected, "{language}");
+
+            let written = to_text(&manifest);
+            assert_eq!(
+                parse(&written)
+                    .unwrap_or_else(|error| panic!("{language} round trip: {error}")),
+                manifest,
+                "{language} must round-trip through to_text/parse"
+            );
+        }
+    }
+
+    #[test]
+    fn dotted_language_keys_are_kept_whole() {
+        let text = "id = \"p\"\napi = 1\n[contributes.lsp.kotlin.script]\ncommand = \"kotlin-language-server\"\n[contributes.lsp.typescript.react]\ncommand = \"typescript-language-server\"\nargs = [\"--stdio\"]\n[contributes.dap.kotlin.script]\ncommand = \"kotlin-debug\"\n[contributes.run.kotlin.script]\ncommand = \"kotlinc -script {file}\"\n[contributes.templates.kotlin.script_app]\ncommand = \"kotlinc {name}.kts\"\n";
+        let manifest = parse(text).expect("dotted language keys parse");
+        assert_eq!(manifest.lsp.len(), 2);
+        assert_eq!(manifest.lsp[0].language, "kotlin.script");
+        assert_eq!(manifest.lsp[1].language, "typescript.react");
+        assert_eq!(manifest.dap[0].language, "kotlin.script");
+        assert_eq!(manifest.runs[0].key, "kotlin.script");
+        assert_eq!(manifest.templates[0].key, "kotlin.script_app");
+        assert_eq!(
+            parse(&to_text(&manifest)).expect("written manifest parses"),
+            manifest
+        );
+    }
+
+    #[test]
+    fn dap_for_a_non_dart_language_parses_like_dart() {
+        let dart = parse(
+            "id = \"p\"\napi = 1\n[contributes.dap.dart]\ncommand = \"flutter\"\nargs = [\"debug-adapter\"]\n",
+        )
+        .expect("dart dap parses");
+        let go = parse(
+            "id = \"p\"\napi = 1\n[contributes.dap.go]\ncommand = \"dlv\"\nargs = [\"dap\"]\n",
+        )
+        .expect("go dap parses");
+
+        for manifest in [&dart, &go] {
+            assert_eq!(manifest.dap.len(), 1);
+            assert!(!manifest.dap[0].command.is_empty());
+            assert_eq!(manifest.dap[0].args.len(), 1);
+            assert_eq!(
+                parse(&to_text(manifest)).expect("written manifest parses"),
+                *manifest
+            );
+        }
+        assert_eq!(go.dap[0].language, "go");
+        assert_eq!(go.dap[0].command, "dlv");
+        assert_eq!(go.dap[0].args, vec!["dap"]);
+    }
+
+    #[test]
+    fn unknown_contribution_sections_are_ignored_for_any_language() {
+        let text = "id = \"p\"\napi = 1\n[contributes.snippets.go]\ncommand = \"snippet\"\n[contributes.formatters.python]\ncommand = \"black\"\n[contributes.lsp.go]\ncommand = \"gopls\"\n[contributes.filetypes]\ngo = \"go\"\n";
+        let manifest = parse(text).expect("unknown contribution sections are skipped");
+        assert_eq!(manifest.lsp.len(), 1);
+        assert_eq!(manifest.lsp[0].language, "go");
+        assert_eq!(manifest.lsp[0].command, "gopls");
+        assert!(manifest.dap.is_empty());
+        assert!(manifest.runs.is_empty());
+        assert!(manifest.templates.is_empty());
+        assert_eq!(
+            manifest.filetypes,
+            vec![("go".to_string(), "go".to_string())]
+        );
+        assert_eq!(
+            parse(&to_text(&manifest)).expect("written manifest parses"),
+            manifest
+        );
     }
 }

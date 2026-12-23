@@ -1,0 +1,21 @@
+# Rust plugin manifest (development fixture).
+# Same schema as the Dart & Flutter, Python, TypeScript, Go and C/C++ fixtures:
+# a plugin is only a manifest. The host reads this at startup from the plugins
+# directory; "disabled" as a marker file next to it turns the plugin off
+# without deleting it.
+id = "rust-analyzer"
+name = "Rust"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.rust]
+command = "rust-analyzer"
+args = []
+
+[contributes.run.cargo]
+label = "Cargo Run"
+command = "cargo run --manifest-path {project}/Cargo.toml"
+
+[contributes.filetypes]
+rs = "rust"
