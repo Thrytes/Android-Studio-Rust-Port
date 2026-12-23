@@ -770,12 +770,42 @@ impl Drop for LspClient {
 
 /// Language id for a file the client is willing to sync.
 pub fn language_id(path: &Path) -> Option<&'static str> {
+    // Dockerfile has no extension, so it is matched by its conventional name.
+    if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+        if name.eq_ignore_ascii_case("Dockerfile") {
+            return Some("dockerfile");
+        }
+    }
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "kt" | "kts" => Some("kotlin"),
         "java" => Some("java"),
         "xml" => Some("xml"),
         "gradle" => Some("groovy"),
         "dart" => Some("dart"),
+        "py" => Some("python"),
+        "ts" | "tsx" => Some("typescript"),
+        "js" | "jsx" | "mjs" | "cjs" => Some("javascript"),
+        "json" | "jsonc" => Some("json"),
+        "yaml" | "yml" => Some("yaml"),
+        "html" | "htm" => Some("html"),
+        "css" => Some("css"),
+        "md" | "markdown" => Some("markdown"),
+        "rs" => Some("rust"),
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" => Some("cpp"),
+        "c" => Some("c"),
+        "sh" => Some("shellscript"),
+        "toml" => Some("toml"),
+        "go" => Some("go"),
+        "rb" => Some("ruby"),
+        "php" => Some("php"),
+        "swift" => Some("swift"),
+        "cs" => Some("csharp"),
+        "lua" => Some("lua"),
+        "sql" => Some("sql"),
+        "vue" => Some("vue"),
+        "svelte" => Some("svelte"),
+        "scss" => Some("scss"),
+        "less" => Some("less"),
         _ => None,
     }
 }
@@ -1923,5 +1953,172 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].line, 0);
         assert_eq!(merged[1], server[0]);
+    }
+
+    #[test]
+    fn language_id_maps_python_files() {
+        assert_eq!(language_id(Path::new("scripts/build.py")), Some("python"));
+    }
+
+    #[test]
+    fn language_id_maps_typescript_files() {
+        assert_eq!(language_id(Path::new("src/app.ts")), Some("typescript"));
+        assert_eq!(language_id(Path::new("src/App.tsx")), Some("typescript"));
+    }
+
+    #[test]
+    fn language_id_keeps_the_dart_mapping() {
+        assert_eq!(language_id(Path::new("lib/main.dart")), Some("dart"));
+    }
+
+    #[test]
+    fn language_id_is_none_for_unknown_extensions() {
+        assert_eq!(language_id(Path::new("data.xyz")), None);
+        assert_eq!(language_id(Path::new("no-extension")), None);
+    }
+
+    #[test]
+    fn language_id_maps_javascript_files() {
+        for file in ["src/app.js", "src/App.jsx", "src/mod.mjs", "src/lib.cjs"] {
+            assert_eq!(language_id(Path::new(file)), Some("javascript"), "{file}");
+        }
+    }
+
+    #[test]
+    fn language_id_maps_json_files() {
+        assert_eq!(language_id(Path::new("config/settings.json")), Some("json"));
+        assert_eq!(language_id(Path::new("tsconfig.jsonc")), Some("json"));
+    }
+
+    #[test]
+    fn language_id_maps_yaml_files() {
+        assert_eq!(language_id(Path::new("ci/build.yaml")), Some("yaml"));
+        assert_eq!(language_id(Path::new("ci/build.yml")), Some("yaml"));
+    }
+
+    #[test]
+    fn language_id_maps_html_files() {
+        assert_eq!(language_id(Path::new("web/index.html")), Some("html"));
+        assert_eq!(language_id(Path::new("web/legacy.htm")), Some("html"));
+    }
+
+    #[test]
+    fn language_id_maps_css_files() {
+        assert_eq!(language_id(Path::new("web/style.css")), Some("css"));
+    }
+
+    #[test]
+    fn language_id_maps_markdown_files() {
+        assert_eq!(language_id(Path::new("README.md")), Some("markdown"));
+        assert_eq!(language_id(Path::new("docs/guide.markdown")), Some("markdown"));
+    }
+
+    #[test]
+    fn language_id_maps_rust_files() {
+        assert_eq!(language_id(Path::new("src/main.rs")), Some("rust"));
+    }
+
+    #[test]
+    fn language_id_maps_cpp_files() {
+        for file in [
+            "src/main.cpp",
+            "src/a.cc",
+            "src/b.cxx",
+            "include/a.hpp",
+            "include/b.hh",
+        ] {
+            assert_eq!(language_id(Path::new(file)), Some("cpp"), "{file}");
+        }
+    }
+
+    #[test]
+    fn language_id_maps_c_files() {
+        assert_eq!(language_id(Path::new("native/main.c")), Some("c"));
+    }
+
+    #[test]
+    fn language_id_maps_shell_files() {
+        assert_eq!(language_id(Path::new("scripts/build.sh")), Some("shellscript"));
+    }
+
+    #[test]
+    fn language_id_maps_toml_files() {
+        assert_eq!(language_id(Path::new("Cargo.toml")), Some("toml"));
+    }
+
+    #[test]
+    fn language_id_ignores_extension_case() {
+        assert_eq!(language_id(Path::new("data.JSON")), Some("json"));
+        assert_eq!(language_id(Path::new("config.YAML")), Some("yaml"));
+        assert_eq!(language_id(Path::new("notes.unknownext")), None);
+    }
+
+    #[test]
+    fn language_id_maps_go_files() {
+        assert_eq!(language_id(Path::new("cmd/server.go")), Some("go"));
+    }
+
+    #[test]
+    fn language_id_maps_ruby_files() {
+        assert_eq!(language_id(Path::new("script.rb")), Some("ruby"));
+    }
+
+    #[test]
+    fn language_id_maps_php_files() {
+        assert_eq!(language_id(Path::new("public/index.php")), Some("php"));
+    }
+
+    #[test]
+    fn language_id_maps_swift_files() {
+        assert_eq!(language_id(Path::new("Sources/App.swift")), Some("swift"));
+    }
+
+    #[test]
+    fn language_id_maps_csharp_files() {
+        assert_eq!(language_id(Path::new("src/Program.cs")), Some("csharp"));
+    }
+
+    #[test]
+    fn language_id_maps_lua_files() {
+        assert_eq!(language_id(Path::new("init.lua")), Some("lua"));
+    }
+
+    #[test]
+    fn language_id_maps_sql_files() {
+        assert_eq!(language_id(Path::new("migrations/001.sql")), Some("sql"));
+    }
+
+    #[test]
+    fn language_id_maps_dockerfile_by_name() {
+        assert_eq!(language_id(Path::new("Dockerfile")), Some("dockerfile"));
+        assert_eq!(language_id(Path::new("docker/Dockerfile")), Some("dockerfile"));
+        // A name that only starts with Dockerfile is not extensionless.
+        assert_eq!(language_id(Path::new("Dockerfile.dev")), None);
+    }
+
+    #[test]
+    fn language_id_maps_vue_files() {
+        assert_eq!(language_id(Path::new("src/App.vue")), Some("vue"));
+    }
+
+    #[test]
+    fn language_id_maps_svelte_files() {
+        assert_eq!(language_id(Path::new("src/App.svelte")), Some("svelte"));
+    }
+
+    #[test]
+    fn language_id_maps_scss_files() {
+        assert_eq!(language_id(Path::new("styles/main.scss")), Some("scss"));
+    }
+
+    #[test]
+    fn language_id_maps_less_files() {
+        assert_eq!(language_id(Path::new("styles/main.less")), Some("less"));
+    }
+
+    #[test]
+    fn language_id_ignores_extension_case_for_go() {
+        assert_eq!(language_id(Path::new("main.GO")), Some("go"));
+        assert_eq!(language_id(Path::new("main.unknown")), None);
     }
 }
