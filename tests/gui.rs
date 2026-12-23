@@ -5480,10 +5480,7 @@ fn cache_button_opens_the_configuration_cache_report() {
     h.run();
     h.get_by_label("Cache").click_accesskit();
     h.run();
-    assert!(
-        h.state().studio.config_cache_open,
-        "Cache did not open"
-    );
+    assert!(h.state().studio.config_cache_open, "Cache did not open");
     assert!(
         h.query_by_label("Configuration Cache Report").is_some(),
         "Configuration Cache Report window missing"
@@ -5610,10 +5607,7 @@ fn variants_button_opens_the_variant_matching_dialog() {
     h.run();
     h.get_by_label("Variants").click_accesskit();
     h.run();
-    assert!(
-        h.state().studio.variantmatch_open,
-        "Variants did not open"
-    );
+    assert!(h.state().studio.variantmatch_open, "Variants did not open");
     assert!(
         h.query_by_label("Variant Matching").is_some(),
         "Variant Matching window missing"
@@ -5630,7 +5624,8 @@ fn variants_button_opens_the_variant_matching_dialog() {
     h.get_by_label("Explain").click();
     h.run();
     assert!(
-        h.query_by_label_contains("1 of 2 variant(s) match").is_some(),
+        h.query_by_label_contains("1 of 2 variant(s) match")
+            .is_some(),
         "variant summary row missing: {:?}",
         h.state().studio.variantmatch_error
     );
@@ -5663,8 +5658,7 @@ fn rerun_button_opens_the_forced_rerun_dialog() {
     h.run();
 
     h.state_mut().studio.rerun_tasks = "assembleDebug".to_string();
-    h.state_mut().studio.rerun_before =
-        "> Task :app:compileDebugKotlin UP-TO-DATE\n".to_string();
+    h.state_mut().studio.rerun_before = "> Task :app:compileDebugKotlin UP-TO-DATE\n".to_string();
     h.state_mut().studio.rerun_after =
         "> Task :app:compileDebugKotlin\nOutput marker: run-42\n".to_string();
     // The proof rows grow the window: settle the layout before clicking.
@@ -5673,7 +5667,8 @@ fn rerun_button_opens_the_forced_rerun_dialog() {
     h.get_by_label("Check logs").click();
     h.run();
     assert!(
-        h.query_by_label_contains("1 task(s) executed, 0 up-to-date").is_some(),
+        h.query_by_label_contains("1 task(s) executed, 0 up-to-date")
+            .is_some(),
         "rerun summary row missing: {:?}",
         h.state().studio.rerun_error
     );
@@ -5701,10 +5696,7 @@ fn dexpkg_button_opens_the_dex_packages_dialog() {
     h.run();
     h.get_by_label("DexPkg").click_accesskit();
     h.run();
-    assert!(
-        h.state().studio.dex_filter_open,
-        "DexPkg did not open"
-    );
+    assert!(h.state().studio.dex_filter_open, "DexPkg did not open");
     assert!(
         h.query_by_label("DEX Packages").is_some(),
         "DEX Packages window missing"
@@ -5725,7 +5717,8 @@ net.other.Thing 2
     h.get_by_label("Filter").click();
     h.run();
     assert!(
-        h.query_by_label_contains("2 class(es), 8 method(s) in com.example.app").is_some(),
+        h.query_by_label_contains("2 class(es), 8 method(s) in com.example.app")
+            .is_some(),
         "dex filter summary row missing: {:?}",
         h.state().studio.dex_filter_error
     );
@@ -5769,7 +5762,8 @@ fn sdk_button_opens_the_final_sdk_declarations_dialog() {
     h.get_by_label("Read declarations").click();
     h.run();
     assert!(
-        h.query_by_label_contains("min 24, target 34, compile 35 - effective target 34").is_some(),
+        h.query_by_label_contains("min 24, target 34, compile 35 - effective target 34")
+            .is_some(),
         "sdk declarations row missing: {:?}",
         h.state().studio.sdkdecls_error
     );
@@ -5884,10 +5878,7 @@ fn publish_button_opens_the_maven_publication_dialog() {
     h.run();
     h.get_by_label("Publish").click_accesskit();
     h.run();
-    assert!(
-        h.state().studio.maven_publish_open,
-        "Publish did not open"
-    );
+    assert!(h.state().studio.maven_publish_open, "Publish did not open");
     assert!(
         h.query_by_label("Maven Publication").is_some(),
         "Maven Publication window missing"
@@ -6212,10 +6203,7 @@ fn version_button_opens_the_installed_package_version_dialog() {
     h.run();
     h.get_by_label("Version").click();
     h.run();
-    assert!(
-        h.state().studio.pkgversion_open,
-        "Version did not open"
-    );
+    assert!(h.state().studio.pkgversion_open, "Version did not open");
     assert!(
         h.query_by_label("Installed Package Version").is_some(),
         "Installed Package Version window missing"
@@ -6229,7 +6217,8 @@ fn version_button_opens_the_installed_package_version_dialog() {
     h.get_by_label("Compare").click();
     h.run();
     assert!(
-        h.query_by_label_contains("1.4.2 (42): match - same").is_some(),
+        h.query_by_label_contains("1.4.2 (42): match - same")
+            .is_some(),
         "package version row missing: {:?}",
         h.state().studio.pkgversion_message
     );
@@ -6267,7 +6256,8 @@ fn density_button_opens_the_display_density_dialog() {
     h.get_by_label("Read and plan").click();
     h.run();
     assert!(
-        h.query_by_label_contains("Select a device first.").is_some(),
+        h.query_by_label_contains("Select a device first.")
+            .is_some(),
         "density refusal row missing: {:?}",
         h.state().studio.density_message
     );
@@ -6335,7 +6325,10 @@ fn temperature_button_opens_the_ambient_temperature_dialog() {
     h.run();
     h.get_by_label("Temperature").click_accesskit();
     h.run();
-    assert!(h.state().studio.temperature_open, "Temperature did not open");
+    assert!(
+        h.state().studio.temperature_open,
+        "Temperature did not open"
+    );
     assert!(
         h.query_by_label("Ambient Temperature").is_some(),
         "Ambient Temperature window missing"
@@ -6385,8 +6378,7 @@ fn call_button_opens_the_incoming_call_dialog() {
     h.run();
 
     // Read a telephony registry dump: the parsed state becomes a row.
-    h.state_mut().studio.call_dump_text =
-        "mCallState=1 mCallIncomingNumber=12345".to_string();
+    h.state_mut().studio.call_dump_text = "mCallState=1 mCallIncomingNumber=12345".to_string();
     h.run();
     h.run();
     h.get_by_label("Read state").click();
@@ -6463,10 +6455,7 @@ fn compare_apk_button_opens_the_apk_compare_dialog() {
     h.run();
     h.get_by_label("CompareAPK").click_accesskit();
     h.run();
-    assert!(
-        h.state().studio.apk_compare_open,
-        "CompareAPK did not open"
-    );
+    assert!(h.state().studio.apk_compare_open, "CompareAPK did not open");
     assert!(
         h.query_by_label("Compare APKs").is_some(),
         "Compare APKs window missing"
@@ -6567,7 +6556,10 @@ fn compare_dirs_button_opens_the_directory_compare_window() {
     h.run_steps(8);
     h.get_by_label("Compare Dirs").click_accesskit();
     h.run();
-    assert!(h.state().studio.dircompare_open, "Compare Dirs did not open");
+    assert!(
+        h.state().studio.dircompare_open,
+        "Compare Dirs did not open"
+    );
     h.get_by_label("Hide Build panel").click_accesskit();
     h.run();
     assert!(
@@ -6576,10 +6568,8 @@ fn compare_dirs_button_opens_the_directory_compare_window() {
     );
 
     // One identical file and one changed: both classified rows appear.
-    h.state_mut().studio.dircompare_left =
-        "a.txt 3 abc\nb.txt 4 def".to_string();
-    h.state_mut().studio.dircompare_right =
-        "a.txt 3 abc\nb.txt 5 xyz".to_string();
+    h.state_mut().studio.dircompare_left = "a.txt 3 abc\nb.txt 4 def".to_string();
+    h.state_mut().studio.dircompare_right = "a.txt 3 abc\nb.txt 5 xyz".to_string();
     h.run();
     assert!(
         h.query_by_label_contains("1 changed").is_some(),
@@ -6676,8 +6666,7 @@ fn unified_button_opens_the_unified_diff_toggle_window() {
     );
 
     // One changed row and one unchanged row: the summary counts both views.
-    h.state_mut().studio.unified_text =
-        "12 old | 12 new\n13 same | 13 same".to_string();
+    h.state_mut().studio.unified_text = "12 old | 12 new\n13 same | 13 same".to_string();
     h.state_mut().studio.unified_view = false;
     h.run();
     assert!(
@@ -6722,7 +6711,8 @@ fn packages_button_opens_the_packages_dialog() {
         "Packages window missing"
     );
     assert!(
-        h.query_by_label_contains("adb shell pm list packages").is_some(),
+        h.query_by_label_contains("adb shell pm list packages")
+            .is_some(),
         "package listing command row missing"
     );
 
@@ -6834,10 +6824,9 @@ fn string_array_shortcut_opens_the_array_reorder_dialog() {
 
     h.get_by_label("Build").click();
     h.run();
-    h.state_mut().studio.open_at_line(
-        &root.join("app/src/main/res/values/strings.xml"),
-        1,
-    );
+    h.state_mut()
+        .studio
+        .open_at_line(&root.join("app/src/main/res/values/strings.xml"), 1);
     h.run();
     h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::R);
     h.run();
@@ -6904,10 +6893,7 @@ fn emoji_shortcut_opens_the_emoji_picker() {
         h.query_all_by_label("Emoji").count() >= 1,
         "Emoji window missing"
     );
-    assert!(
-        h.query_by_label("😀").is_some(),
-        "emoji row missing"
-    );
+    assert!(h.query_by_label("😀").is_some(), "emoji row missing");
 
     h.get_by_label("Close window").click();
     h.run();
@@ -7107,7 +7093,10 @@ fn surround_shortcut_wraps_the_caret() {
     h.get_by_label("if").click();
     h.run();
     let text = editor_text(&h);
-    assert!(text.contains("if () {"), "surround was not applied: {text:?}");
+    assert!(
+        text.contains("if () {"),
+        "surround was not applied: {text:?}"
+    );
     assert!(!h.state().studio.surround_open);
     let _ = fs::remove_dir_all(&root);
 }
@@ -7183,17 +7172,16 @@ fn overlay_shortcut_opens_the_provenance_dialog() {
 
 #[test]
 fn go_to_line_shortcut_moves_the_caret() {
-    let root = project_with(
-        "dialog-goto-line",
-        &[("notes.txt", "one\ntwo\nthree\n")],
-    );
+    let root = project_with("dialog-goto-line", &[("notes.txt", "one\ntwo\nthree\n")]);
     let mut h = wide_harness(&root);
     h.run();
     assert!(!h.state().studio.goto_line_open);
 
     h.get_by_label("Build").click();
     h.run();
-    h.state_mut().studio.open_at_line(&root.join("notes.txt"), 1);
+    h.state_mut()
+        .studio
+        .open_at_line(&root.join("notes.txt"), 1);
     h.run();
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::G);
     h.run();
@@ -7211,7 +7199,10 @@ fn go_to_line_shortcut_moves_the_caret() {
     h.get_by_label("Go").click();
     h.run();
     assert_eq!(h.state().studio.cursor.0, 3, "caret did not move to line 3");
-    assert!(!h.state().studio.goto_line_open, "Go did not close the dialog");
+    assert!(
+        !h.state().studio.goto_line_open,
+        "Go did not close the dialog"
+    );
     assert_eq!(h.query_all_by_label("Go to Line").count(), 0);
     let _ = fs::remove_dir_all(&root);
 }
@@ -7353,7 +7344,8 @@ fn new_file_shortcut_creates_the_typed_path() {
         "New File window missing"
     );
     assert!(
-        h.query_by_label("Path relative to the project root").is_some(),
+        h.query_by_label("Path relative to the project root")
+            .is_some(),
         "path row missing"
     );
 
@@ -7505,4 +7497,1622 @@ fn gui_source_has_no_mojibake_labels() {
             "src/gui.rs contains the mojibake sequence {bad:?}"
         );
     }
+}
+
+#[test]
+fn recent_locations_shortcut_lists_the_last_jumps() {
+    let root = project_with(
+        "dialog-recent-locations",
+        &[("a.txt", "alpha"), ("b.txt", "beta")],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    // open_at_line is the jump that records a location; a plain tree click does not.
+    h.state_mut().studio.open_at_line(&root.join("a.txt"), 1);
+    h.run();
+    h.state_mut().studio.open_at_line(&root.join("b.txt"), 1);
+    h.run();
+    assert!(!h.state().studio.recent_locations_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+        egui::Key::E,
+    );
+    h.run();
+    assert!(
+        h.state().studio.recent_locations_open,
+        "Ctrl+Shift+E did not open Recent Locations"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Recent Locations").count() >= 1,
+        "Recent Locations window missing"
+    );
+    // Newest jump first: b.txt was opened after a.txt.
+    assert!(
+        h.query_by_label("b.txt:1").is_some(),
+        "recent location row missing: {:?}",
+        h.state().studio.recent_locations.entries()
+    );
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.recent_locations_open);
+    assert_eq!(h.query_all_by_label("Recent Locations").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn type_hierarchy_shortcut_lists_supertypes_and_subtypes() {
+    let root = project_with(
+        "dialog-type-hierarchy",
+        &[(
+            "Types.kt",
+            "open class Root\nopen class Base : Root()\nclass Child : Base()\nclass GrandChild : Child()\n",
+        )],
+    );
+    let path = root.join("Types.kt");
+    let mut h = wide_harness(&root);
+    h.run();
+    h.state_mut().studio.open_at_line(&path, 2);
+    h.run();
+    // Put the caret inside the word Child, which names the hierarchy root.
+    let text = h.state().studio.doc().unwrap().text.clone();
+    let byte = text.find("Child").unwrap();
+    let caret = text[..byte].chars().count();
+    h.state_mut().studio.restore_editor = Some((path, caret, caret));
+    h.run();
+    h.run();
+    assert!(!h.state().studio.type_hierarchy_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::H);
+    h.run();
+    assert!(
+        h.state().studio.type_hierarchy_open,
+        "Ctrl+H did not open Type Hierarchy: {:?}",
+        h.state().studio.banner
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Type Hierarchy - Child").count() >= 1,
+        "Type Hierarchy window missing"
+    );
+    assert!(
+        h.query_by_label("» Base").is_some(),
+        "supertype row missing: {:?}",
+        h.state().studio.type_hierarchy_nodes
+    );
+    assert!(
+        h.query_by_label("» Root").is_some(),
+        "transitive supertype row missing"
+    );
+    assert!(
+        h.query_by_label("» GrandChild").is_some(),
+        "subtype row missing"
+    );
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.type_hierarchy_open);
+    assert_eq!(h.query_all_by_label("Type Hierarchy - Child").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn call_hierarchy_shortcut_lists_callers() {
+    let root = project_with(
+        "dialog-call-hierarchy",
+        &[(
+            "Calls.kt",
+            "fun target() {}\nfun middle() { target() }\nfun outer() { middle() }\n",
+        )],
+    );
+    let path = root.join("Calls.kt");
+    let mut h = wide_harness(&root);
+    h.run();
+    h.state_mut().studio.open_at_line(&path, 1);
+    h.run();
+    // The word under the caret names the function whose callers are listed.
+    let text = h.state().studio.doc().unwrap().text.clone();
+    let byte = text.find("target").unwrap();
+    let caret = text[..byte].chars().count();
+    h.state_mut().studio.restore_editor = Some((path, caret, caret));
+    h.run();
+    h.run();
+    assert!(!h.state().studio.call_hierarchy_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+        egui::Key::C,
+    );
+    h.run();
+    assert!(
+        h.state().studio.call_hierarchy_open,
+        "Ctrl+Alt+C did not open Call Hierarchy: {:?}",
+        h.state().studio.banner
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Call Hierarchy - target").count() >= 1,
+        "Call Hierarchy window missing"
+    );
+    assert!(
+        h.query_by_label("• middle").is_some(),
+        "caller row missing: {:?}",
+        h.state().studio.call_hierarchy_nodes
+    );
+    assert!(
+        h.query_by_label("» outer").is_some(),
+        "transitive caller row missing"
+    );
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.call_hierarchy_open);
+    assert_eq!(h.query_all_by_label("Call Hierarchy - target").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cpu_profile_palette_action_attributes_folded_stacks() {
+    let root = project_with("dialog-cpu-profile", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.cpu_profile_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.command_palette_open = true;
+    h.state_mut().studio.command_palette_query = "CPU Profile".to_string();
+    h.run();
+    h.get_by_label("CPU Profile").click();
+    h.run();
+    assert!(
+        h.state().studio.cpu_profile_open,
+        "the CPU Profile action did not open the window"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("CPU Profile").count() >= 1,
+        "CPU Profile window missing"
+    );
+
+    // Two folded stacks: the leaf Work owns 12 self samples, Main 4.
+    h.state_mut().studio.cpu_sample_text =
+        "com.app.Main;com.app.Work 12\ncom.app.Main 4\n".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Attribute samples").click();
+    h.run();
+    assert!(
+        h.query_by_label("Self time by method").is_some(),
+        "self-time header missing"
+    );
+    assert!(
+        h.query_by_label("    12  com.app.Work").is_some(),
+        "leaf self-time row missing: {:?}",
+        h.state().studio.cpu_sample_rows
+    );
+    assert!(
+        h.query_by_label("Flame tree (inclusive)").is_some(),
+        "flame tree missing"
+    );
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.cpu_profile_open);
+    assert_eq!(h.query_all_by_label("CPU Profile").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn task_output_palette_action_opens_the_build_output_window() {
+    let root = project_with("dialog-task-output", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.task_output_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.command_palette_open = true;
+    h.state_mut().studio.command_palette_query = "Task Output".to_string();
+    h.run();
+    h.get_by_label("Task Output").click();
+    h.run();
+    assert!(
+        h.state().studio.task_output_open,
+        "the Task Output action did not open the window"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Task Output").count() >= 1,
+        "Task Output window missing"
+    );
+    assert!(
+        h.query_by_label("No build output yet. Run a build first.")
+            .is_some(),
+        "empty-state row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.task_output_open);
+    assert_eq!(h.query_all_by_label("Task Output").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn foreground_service_button_verifies_notification_and_service_dumps() {
+    let root = project_with("dialog-fgservice", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.fgservice_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    // A pre-set SDK error keeps Device Manager's refresh off the machine.
+    h.state_mut().studio.sdk_error = Some("no sdk in test".to_string());
+    h.state_mut().studio.device_manager_open = true;
+    h.run();
+    h.get_by_label("Foreground service…").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.fgservice_open,
+        "Foreground service did not open"
+    );
+    assert!(
+        h.query_all_by_label("Foreground Service Fixture").count() >= 1,
+        "Foreground Service Fixture window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // The dumps that a healthy fixture posts and the system reports.
+    h.state_mut().studio.fgservice_notification_dump =
+        "android.title=CharSequence (Fixture running)\n\
+         android.text=CharSequence (Foreground service active)\n"
+            .to_string();
+    h.state_mut().studio.fgservice_service_dump =
+        "ServiceRecord{1a2b u0 com.example.fixture/.FixtureService}\n\
+         \x20 isForeground=true foregroundId=42\n"
+            .to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Verify dumps").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Verified: notification and foreground state.")
+            .is_some(),
+        "verified row missing: {:?}",
+        h.state().studio.fgservice_message
+    );
+
+    // The message grows the window: settle before clicking.
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.fgservice_open);
+    assert_eq!(
+        h.query_all_by_label("Foreground Service Fixture").count(),
+        0
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn bundle_targeting_button_explains_splits_for_two_devices() {
+    let root = project_with("dialog-bundle-targeting", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.bundle_targeting_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    // A pre-set SDK error keeps Device Manager's refresh off the machine.
+    h.state_mut().studio.sdk_error = Some("no sdk in test".to_string());
+    h.state_mut().studio.device_manager_open = true;
+    h.run();
+    h.get_by_label("Bundle targeting...").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.bundle_targeting_open,
+        "Bundle targeting did not open"
+    );
+    assert!(
+        h.query_all_by_label("Bundle Targeting").count() >= 1,
+        "Bundle Targeting window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.bundle_target_splits =
+        "base:\narm64: abi=arm64-v8a\nx86: abi=x86\n".to_string();
+    h.state_mut().studio.bundle_target_spec_a =
+        "api=34 abi=arm64-v8a density=xxhdpi languages=en".to_string();
+    h.state_mut().studio.bundle_target_spec_b =
+        "api=30 abi=x86 density=hdpi languages=de".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Explain").click();
+    h.run();
+    assert!(
+        h.query_by_label("device 1: api 34 arm64-v8a xxhdpi en")
+            .is_some(),
+        "device header row missing: {:?}",
+        h.state().studio.bundle_target_report
+    );
+    assert!(
+        h.query_by_label("arm64: delivered (abi arm64-v8a)")
+            .is_some(),
+        "delivered split row missing"
+    );
+
+    // The report rows grow the window: settle before clicking.
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.bundle_targeting_open);
+    assert_eq!(h.query_all_by_label("Bundle Targeting").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn inspect_manifest_button_opens_the_binary_manifest_window() {
+    let root = project_with("dialog-manifest-inspector", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.manifest_inspect_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.apk_analyzer_open = true;
+    h.run();
+    h.get_by_label("Inspect manifest").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.manifest_inspect_open,
+        "Inspect manifest did not open the window"
+    );
+    // Leave only the inspector, so its Close is unambiguous.
+    h.state_mut().studio.apk_analyzer_open = false;
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Binary Manifest").count() >= 1,
+        "Binary Manifest window missing"
+    );
+    assert!(
+        h.query_by_label("Manifest path").is_some(),
+        "manifest path row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.manifest_inspect_open);
+    assert_eq!(h.query_all_by_label("Binary Manifest").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn settings_shortcut_opens_the_settings_window() {
+    let root = project_with("dialog-settings", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.settings_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+        egui::Key::S,
+    );
+    h.run();
+    assert!(
+        h.state().studio.settings_open,
+        "Ctrl+Alt+S did not open Settings"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Settings").count() >= 1,
+        "Settings window missing"
+    );
+    assert!(
+        h.query_all_by_label("Font size").count() >= 1,
+        "Font size row missing"
+    );
+
+    // Escape dismisses the window without applying settings, so the test
+    // never writes the user's real workspace.json.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.settings_open);
+    assert_eq!(h.query_all_by_label("Settings").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn local_history_shortcut_opens_the_history_window() {
+    let root = project_with("dialog-local-history", &[("Main.kt", "fun main() {}\n")]);
+    let mut h = wide_harness(&root);
+    h.state_mut().studio.open_at_line(&root.join("Main.kt"), 1);
+    h.run();
+    assert!(!h.state().studio.local_history_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+        egui::Key::H,
+    );
+    h.run();
+    assert!(
+        h.state().studio.local_history_open,
+        "Ctrl+Alt+H did not open Local History"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Local History").count() >= 1,
+        "Local History window missing"
+    );
+    assert!(
+        h.query_by_label("No saved revisions for this file")
+            .is_some(),
+        "empty-history row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.local_history_open);
+    assert_eq!(h.query_all_by_label("Local History").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn source_roots_palette_action_opens_the_source_roots_window() {
+    let root = project_with(
+        "dialog-source-roots",
+        &[(
+            "app/src/main/java/dev/rstudio/MainActivity.java",
+            "class A {}\n",
+        )],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.source_roots_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.command_palette_open = true;
+    h.state_mut().studio.command_palette_query = "Source Roots".to_string();
+    h.run();
+    h.get_by_label("Source Roots").click();
+    h.run();
+    assert!(
+        h.state().studio.source_roots_open,
+        "Source Roots palette action did not open the window"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Source Roots").count() >= 1,
+        "Source Roots window missing"
+    );
+    assert!(
+        h.query_by_label_contains("[handwritten] java").is_some(),
+        "handwritten java root row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.source_roots_open);
+    assert_eq!(h.query_all_by_label("Source Roots").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn build_analyzer_palette_action_opens_the_analyzer_window() {
+    let root = project_with("dialog-build-analyzer", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.build_analyzer_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.command_palette_open = true;
+    h.state_mut().studio.command_palette_query = "Build Analyzer".to_string();
+    h.run();
+    h.get_by_label("Build Analyzer").click();
+    h.run();
+    assert!(
+        h.state().studio.build_analyzer_open,
+        "Build Analyzer palette action did not open the window"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Build Analyzer").count() >= 1,
+        "Build Analyzer window missing"
+    );
+    assert!(
+        h.query_by_label("Load a Gradle profile or build log to see where time goes.")
+            .is_some(),
+        "empty-analyzer row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.build_analyzer_open);
+    assert_eq!(h.query_all_by_label("Build Analyzer").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn portable_settings_import_names_only_the_transferred_keys() {
+    let root = project_with("dialog-portable-import", &[("a.txt", "alpha")]);
+    let settings_file = root.join("portable-settings.json");
+    // Two keys whose values differ from the defaults, so an import that only
+    // reports changed keys still reports both.
+    fs::write(
+        &settings_file,
+        "{\n  \"editor.fontSize\": \"15\",\n  \"editor.softWrap\": \"true\"\n}\n",
+    )
+    .unwrap();
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.settings_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+        egui::Key::S,
+    );
+    h.run();
+    assert!(
+        h.state().studio.settings_open,
+        "Ctrl+Alt+S did not open Settings"
+    );
+
+    // Narrow the window to the portable section so the path field and Import
+    // button are laid out together.
+    let search = h.get_by(|node| {
+        node.role() == egui::accesskit::Role::TextInput
+            && node.placeholder() == Some("font size, zoom, wrap...")
+    });
+    search.set_text_value_accesskit("Portable settings");
+    h.run();
+
+    // The portable path is a plain text field (no native file dialog), so the
+    // test injects the temp file path exactly like a user typing it.
+    let path_field = h.get_by(|node| {
+        node.role() == egui::accesskit::Role::TextInput
+            && node.placeholder() == Some("settings.txt")
+    });
+    path_field.set_text_value_accesskit(&settings_file.display().to_string());
+    h.run();
+    h.get_by_label("Import").click_accesskit();
+    h.run();
+    h.run();
+
+    assert_eq!(h.state().studio.editor_settings.font_size, 15.0);
+    assert!(h.state().studio.editor_settings.soft_wrap);
+
+    let report = h
+        .query_by_label_contains("Imported 2 setting(s):")
+        .expect("import report missing");
+    let report_text = report.value().unwrap_or_default();
+    let mut names: Vec<&str> = report_text
+        .split_once(": ")
+        .map(|(_, rest)| rest.split(", ").collect())
+        .unwrap_or_default();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        vec!["editor.fontSize", "editor.softWrap"],
+        "import report must name only the transferred settings, not the catalog: {report_text:?}"
+    );
+
+    // Escape dismisses the window without applying settings, so the test
+    // never writes the user's real workspace.json.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        !h.state().studio.settings_open,
+        "Escape did not close Settings"
+    );
+    assert_eq!(
+        h.query_all_by_label_contains("Imported 2 setting(s):")
+            .count(),
+        0,
+        "import report survived closing Settings"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn commit_button_opens_the_commit_changes_window() {
+    let root = project_with("dialog-commit", &[("a.txt", "alpha")]);
+    git_in(&root, &["init", "-q"]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.commit_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    h.run_steps(8);
+    // The Git panel lists changed files asynchronously after a refresh.
+    h.get_by_label("Refresh").click_accesskit();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !h
+        .state()
+        .studio
+        .git_files
+        .iter()
+        .any(|file| file.path == "a.txt")
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run();
+    }
+    assert!(
+        h.state()
+            .studio
+            .git_files
+            .iter()
+            .any(|file| file.path == "a.txt"),
+        "git status did not list the changed file"
+    );
+    h.get_by_label("Commit…").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.commit_open,
+        "Commit… did not open: {:?}",
+        h.state().studio.banner
+    );
+    // The Commit window is hosted by the Git view, so the panel stays open.
+    assert!(
+        h.query_by_label("Commit Changes").is_some(),
+        "Commit Changes window missing"
+    );
+    // One row per changed file; nothing is selected yet, so the plan says why.
+    let checkbox = h.get_by(|node| {
+        node.role() == egui::accesskit::Role::CheckBox && node.label().as_deref() == Some("a.txt")
+    });
+    assert!(
+        h.query_by_label("no files selected").is_some(),
+        "empty-selection warning missing"
+    );
+
+    checkbox.click_accesskit();
+    h.run();
+    assert!(
+        h.query_by_label("commit message is empty").is_some(),
+        "empty-message warning missing"
+    );
+
+    let message = h.get_by(|node| {
+        node.role() == egui::accesskit::Role::MultilineTextInput
+            && node.placeholder() == Some("Commit message")
+    });
+    message.set_text_value_accesskit("Add a.txt");
+    h.run();
+    // The window grows with the plan line: settle before the next click.
+    h.run();
+    assert!(
+        h.query_by_label_contains("git commit --only -m \"Add a.txt\" -- \"a.txt\"")
+            .is_some(),
+        "planned commit command missing"
+    );
+
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(!h.state().studio.commit_open);
+    assert!(h.query_by_label("Commit Changes").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn push_button_opens_the_push_preview_window() {
+    let root = project_with("dialog-push", &[("a.txt", "alpha")]);
+    git_in(&root, &["init", "-q"]);
+    git_in(&root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "base commit",
+        ],
+    );
+    // A remote-tracking ref without a real remote: the preview only reads refs.
+    git_in(
+        &root,
+        &["remote", "add", "origin", "https://example.invalid/x.git"],
+    );
+    git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git_in(&root, &["config", "branch.main.remote", "origin"]);
+    git_in(&root, &["config", "branch.main.merge", "refs/heads/main"]);
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "outgoing commit",
+        ],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.push_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    h.run_steps(8);
+    h.get_by_label("Push…").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.push_open,
+        "Push… did not open: {:?}",
+        h.state().studio.banner
+    );
+    // The Push window is hosted by the Git view, so the panel stays open.
+    assert!(
+        h.query_by_label("Push Preview").is_some(),
+        "Push Preview window missing"
+    );
+    // The branch header row: one outgoing commit, nothing behind.
+    assert!(
+        h.query_by_label_contains("main -> origin/main: 1 commit(s) to push, 0 behind")
+            .is_some(),
+        "push summary row missing"
+    );
+    assert!(
+        h.query_by_label_contains("outgoing commit").is_some(),
+        "outgoing commit row missing"
+    );
+
+    h.run();
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.push_open);
+    assert!(h.query_by_label("Push Preview").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rebase_button_opens_the_interactive_rebase_window() {
+    let root = project_with("dialog-rebase", &[("a.txt", "alpha")]);
+    git_in(&root, &["init", "-q"]);
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "base commit",
+        ],
+    );
+    git_in(&root, &["branch", "base"]);
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "tip commit",
+        ],
+    );
+    // One commit above the upstream: the plan has exactly one step.
+    git_in(&root, &["branch", "--set-upstream-to=base"]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.rebase_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    h.run_steps(8);
+    // The Move up/down buttons draw "▲"/"▼", which the bundled fonts lack: the
+    // app draws tofu (the epaint default), while kittest turns that into a
+    // panic, so restore the app policy for this dialog test.
+    h.ctx
+        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    h.get_by_label("Rebase…").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.rebase_open,
+        "Rebase… did not open: {:?}",
+        h.state().studio.banner
+    );
+    // The Rebase window is hosted by the Git view, so the panel stays open.
+    assert!(
+        h.query_by_label("Interactive Rebase").is_some(),
+        "Interactive Rebase window missing"
+    );
+    // One row: the tip commit, picked.
+    assert!(
+        h.query_by_label_contains("1 step(s): 1 pick").is_some(),
+        "plan summary row missing"
+    );
+    assert!(
+        h.query_by_label_contains("tip commit").is_some(),
+        "tip commit row missing"
+    );
+
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.rebase_open);
+    assert!(h.state().studio.rebase_plan.is_none());
+    assert!(h.query_by_label("Interactive Rebase").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn shelves_button_opens_the_shelves_window() {
+    let root = project_with("dialog-shelves", &[("a.txt", "alpha")]);
+    git_in(&root, &["init", "-q"]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.shelves_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    h.run_steps(8);
+    h.get_by_label("Shelves…").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.shelves_open,
+        "Shelves… did not open: {:?}",
+        h.state().studio.banner
+    );
+    // The Shelves window is hosted by the Git view, so the panel stays open.
+    // "Shelves" is the window title; the panel button keeps its ellipsis.
+    assert!(
+        h.query_all_by_label("Shelves").count() >= 1,
+        "Shelves window missing"
+    );
+    // A fresh project has no saved shelves.
+    assert!(
+        h.query_by_label("No shelves yet.").is_some(),
+        "empty-shelves row missing"
+    );
+
+    h.run();
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.shelves_open);
+    assert_eq!(h.query_all_by_label("Shelves").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cherry_pick_button_opens_the_cherry_pick_window() {
+    let root = project_with("dialog-cherry", &[("a.txt", "alpha")]);
+    git_in(&root, &["init", "-q"]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.cherry_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    h.run_steps(8);
+    h.get_by_label("Cherry-pick…").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.cherry_open,
+        "Cherry-pick… did not open: {:?}",
+        h.state().studio.banner
+    );
+    // The Cherry-pick window is hosted by the Git view, so the panel stays open.
+    assert!(
+        h.query_all_by_label("Cherry-pick").count() >= 1,
+        "Cherry-pick window missing"
+    );
+    // Nothing is selected in history: the status row names no revision.
+    assert!(
+        h.query_by_label_contains("ready - cherry-pick (no commit): no conflicts")
+            .is_some(),
+        "ready status row missing"
+    );
+
+    // Typing a revision updates the row in place.
+    h.get_by(|node| node.placeholder() == Some("abc1234 or HEAD~1"))
+        .set_text_value_accesskit("HEAD~1");
+    h.run();
+    assert!(
+        h.query_by_label_contains("ready - cherry-pick HEAD~1: no conflicts")
+            .is_some(),
+        "typed revision missing from the status row"
+    );
+
+    // The status text changed: settle before the pointer click.
+    h.run();
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.cherry_open);
+    assert_eq!(h.query_all_by_label("Cherry-pick").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn stage_button_opens_the_stage_lines_window() {
+    let root = project_with(
+        "dialog-stage",
+        &[("a.txt", "alpha\n"), (".gitignore", ".idea/\n")],
+    );
+    git_in(&root, &["init", "-q"]);
+    git_in(&root, &["add", "a.txt", ".gitignore"]);
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    // An unstaged edit: one hunk with one added line.
+    fs::write(root.join("a.txt"), "alpha\nbeta\n").unwrap();
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.stage_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    h.run_steps(8);
+    h.get_by_label("Refresh").click_accesskit();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !h
+        .state()
+        .studio
+        .git_files
+        .iter()
+        .any(|file| file.path == "a.txt")
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run();
+    }
+    assert!(
+        h.state()
+            .studio
+            .git_files
+            .iter()
+            .any(|file| file.path == "a.txt"),
+        "git status did not list the changed file"
+    );
+    h.get_by_label("Stage…").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.stage_open,
+        "Stage… did not open: {:?}",
+        h.state().studio.banner
+    );
+    // The Stage Lines window is hosted by the Git view, so the panel stays open.
+    assert!(
+        h.query_by_label_contains("Stage Lines - a.txt").is_some(),
+        "Stage Lines window missing"
+    );
+    assert!(
+        h.query_by_label_contains("0 line(s) in 0 of 1 hunk(s) selected")
+            .is_some(),
+        "empty-selection summary row missing"
+    );
+
+    // Selecting the added line stages exactly that line.
+    h.get_by_label("Stage line: +beta").click_accesskit();
+    h.run();
+    assert!(
+        h.query_by_label_contains("1 line(s) in 1 of 1 hunk(s) selected")
+            .is_some(),
+        "selected-line summary row missing"
+    );
+
+    // The summary changed: settle before the pointer click.
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(!h.state().studio.stage_open);
+    assert!(h.state().studio.stage_session.is_none());
+    assert!(h.state().studio.stage_path.is_none());
+    assert_eq!(
+        h.query_all_by_label_contains("Stage Lines - a.txt").count(),
+        0
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn diff_revert_lines_button_opens_the_revert_window() {
+    let root = project_with(
+        "dialog-revert",
+        &[("a.txt", "alpha\n"), (".gitignore", ".idea/\n")],
+    );
+    git_in(&root, &["init", "-q"]);
+    git_in(&root, &["add", "a.txt", ".gitignore"]);
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    fs::write(root.join("a.txt"), "alpha\nbeta\n").unwrap();
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(h.state().studio.revert_session.is_none());
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    h.run_steps(8);
+    h.get_by_label("Refresh").click_accesskit();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !h
+        .state()
+        .studio
+        .git_files
+        .iter()
+        .any(|file| file.path == "a.txt")
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run();
+    }
+    assert!(
+        h.state()
+            .studio
+            .git_files
+            .iter()
+            .any(|file| file.path == "a.txt"),
+        "git status did not list the changed file"
+    );
+
+    h.get_by_label("Diff").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.diff_view.is_some(),
+        "Diff did not open: {:?}",
+        h.state().studio.banner
+    );
+    assert!(
+        h.query_by_label_contains("git diff - a.txt").is_some(),
+        "Diff window missing its title row"
+    );
+
+    h.get_by_label("Revert Lines…").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.revert_session.is_some(),
+        "Revert Lines… did not open: {:?}",
+        h.state().studio.banner
+    );
+    assert!(
+        h.query_by_label_contains("Revert Lines - a.txt").is_some(),
+        "Revert Lines window missing"
+    );
+    assert!(
+        h.query_by_label_contains("1 hunk(s), 0 reverted - 0 selected")
+            .is_some(),
+        "revert summary row missing"
+    );
+
+    // Selecting the added line previews reverting just it. The Diff window
+    // still shows the same line text, so close it first: the revert row must
+    // be the only "+ beta" in the tree.
+    h.state_mut().studio.diff_view = None;
+    h.run();
+    h.get_by_label("+ beta").click_accesskit();
+    h.run();
+    assert!(
+        h.query_by_label_contains("1 hunk(s), 1 reverted - 1 selected")
+            .is_some(),
+        "revert selection row missing"
+    );
+
+    // The summary changed: settle before the pointer click.
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(h.state().studio.revert_session.is_none());
+    assert_eq!(
+        h.query_all_by_label_contains("Revert Lines - a.txt")
+            .count(),
+        0
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn saving_a_file_changed_on_disk_opens_the_conflict_window() {
+    let root = project_with("dialog-save-conflict", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(h.state().studio.save_conflict.is_none());
+
+    h.get_by_label("a.txt").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .set_text_value_accesskit("edited in the editor");
+    h.run();
+    // Another process rewrites the file after the editor opened it.
+    fs::write(root.join("a.txt"), "changed on disk").unwrap();
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run();
+    assert!(
+        h.state().studio.save_conflict.is_some(),
+        "save did not raise the conflict: {:?}",
+        h.state().studio.banner
+    );
+    assert!(
+        h.query_all_by_label("File changed on disk").count() >= 1,
+        "conflict window missing"
+    );
+    assert!(
+        h.query_by_label_contains("a.txt changed on disk after it was opened here.")
+            .is_some(),
+        "conflict message row missing"
+    );
+    assert!(h.query_by_label("Overwrite disk").is_some());
+    assert!(h.query_by_label("Reload from disk").is_some());
+
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(h.state().studio.save_conflict.is_none());
+    assert_eq!(h.query_all_by_label("File changed on disk").count(), 0);
+    // Cancel keeps both versions: the buffer and the disk file are untouched.
+    assert_eq!(editor_text(&h), "edited in the editor");
+    assert_eq!(
+        fs::read_to_string(root.join("a.txt")).unwrap(),
+        "changed on disk"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn delete_file_palette_action_opens_the_confirmation_window() {
+    let root = project_with("dialog-delete-file", &[("Notes.kt", "fun main() {}\n")]);
+    let path = root.join("Notes.kt");
+    let mut h = harness(&root);
+    h.run();
+    h.state_mut().studio.request_file(&path);
+    h.run();
+    assert!(!h.state().studio.delete_file_open);
+
+    // Alt+Delete is Safe Delete, so Delete File opens from its command
+    // palette action, the documented trigger.
+    h.state_mut().studio.command_palette_open = true;
+    h.state_mut().studio.command_palette_query = "Delete File".to_string();
+    h.run();
+    // Settle the row layout before pointer-clicking it.
+    h.run();
+    h.get_by_label("Delete File").click();
+    h.run();
+
+    assert!(
+        h.state().studio.delete_file_open,
+        "Delete File did not open"
+    );
+    assert!(
+        h.query_by_label("Delete File").is_some(),
+        "Delete File window missing"
+    );
+    assert!(
+        h.query_by_label_contains("Delete Notes.kt?").is_some(),
+        "confirmation message row missing"
+    );
+
+    // The window rect follows its content one frame behind: settle it before
+    // pointer-clicking the button row.
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(!h.state().studio.delete_file_open);
+    assert!(h.query_by_label("Delete File").is_none());
+    assert!(path.exists(), "Cancel must keep the file on disk");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Fake Gradle wrapper shared by the two Build-pane dialog tests.
+///
+/// `tasks --all` prints a task list; every other invocation prints a
+/// dependency tree. Both dialogs shell out through `cmd.exe /C
+/// <project>\gradlew.bat ...`, so a plain batch file is enough - no Gradle
+/// install is involved (the same way other GUI tests fake adb/git).
+const FAKE_GRADLEW_BAT: &str = concat!(
+    "@echo off\r\n",
+    "if \"%~1\"==\"tasks\" goto tasks\r\n",
+    "echo debugCompileClasspath - Compile classpath for the debug variant.\r\n",
+    "echo +--- androidx.core:core:1.12.0\r\n",
+    "echo \\--- com.example:alpha:1.0.0\r\n",
+    "exit /b 0\r\n",
+    ":tasks\r\n",
+    "echo Build tasks\r\n",
+    "echo -----------\r\n",
+    "echo assembleDebug - Assembles the debug APK.\r\n",
+    "echo testDebugUnitTest - Runs the unit tests.\r\n",
+    "exit /b 0\r\n",
+);
+
+#[test]
+fn deps_button_opens_the_dependencies_window() {
+    let root = project_with(
+        "dialog-dependencies",
+        &[("gradlew.bat", FAKE_GRADLEW_BAT), ("a.txt", "alpha")],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.dependencies_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Deps").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.dependencies_open,
+        "Deps did not open: {:?}",
+        h.state().studio.banner
+    );
+    // The list arrives from a worker thread that runs the wrapper.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.state().studio.dependencies_loading() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run();
+    }
+    h.run();
+    assert!(
+        h.query_by_label_contains("androidx.core:core:1.12.0")
+            .is_some(),
+        "dependency row missing: banner {:?}, lines {:?}",
+        h.state().studio.banner,
+        h.state().studio.dependency_lines
+    );
+
+    // The window is drawn by the app shell at top level, not inside the Build
+    // panel, so hiding the panel keeps it open; Escape is the registered
+    // dismiss path for every dialog.
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.dependencies_open);
+    assert!(h.query_by_label("Dependencies").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn gradle_button_opens_the_gradle_tasks_window() {
+    let root = project_with(
+        "dialog-gradle-tasks",
+        &[("gradlew.bat", FAKE_GRADLEW_BAT), ("a.txt", "alpha")],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.gradle_tasks_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Gradle").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.gradle_tasks_open,
+        "Gradle did not open: {:?}",
+        h.state().studio.banner
+    );
+    // The task list arrives from a worker thread that runs the wrapper.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.state().studio.gradle_tasks_loading() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run();
+    }
+    h.run();
+    assert!(
+        h.query_by_label_contains("assembleDebug").is_some(),
+        "task row missing: banner {:?}, tasks {:?}",
+        h.state().studio.banner,
+        h.state().studio.gradle_tasks
+    );
+
+    // Top-level window, not a child of the Build panel (see the deps test).
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.gradle_tasks_open);
+    assert!(h.query_by_label("Gradle Tasks").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn carry_button_opens_the_carry_to_branch_form() {
+    let root = project_with("dialog-carry", &[("a.txt", "alpha")]);
+    git_in(&root, &["init", "-q"]);
+    git_in(&root, &["add", "a.txt"]);
+    git_in(
+        &root,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "base commit",
+        ],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.carry_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    // The Git panel keeps animating its scrollbars for a few frames.
+    h.run_steps(8);
+    h.get_by_label("Branches").click_accesskit();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.state().studio.git_branches.is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run();
+    }
+    assert!(
+        !h.state().studio.git_branches.is_empty(),
+        "branch list did not load: {:?}",
+        h.state().studio.git_error
+    );
+
+    h.get_by_label("Carry").click_accesskit();
+    h.run();
+    assert!(h.state().studio.carry_open, "Carry did not open the form");
+    assert!(
+        h.query_by_label("Carry to").is_some(),
+        "Carry to row missing"
+    );
+    // The target field is reachable by its placeholder and the form's Carry
+    // button stays disabled until a branch is typed.
+    h.get_by(|node| {
+        node.role() == egui::accesskit::Role::TextInput && node.placeholder() == Some("branch")
+    });
+
+    h.get_by_label("Cancel").click_accesskit();
+    h.run();
+    assert!(!h.state().studio.carry_open);
+    assert!(h.query_by_label("Carry to").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rename_symbol_dialog_opens_accepts_a_name_and_cancels() {
+    let root = project_with("dialog-rename", &[("src/Main.kt", "val alpha = 1\n")]);
+    let mut h = harness(&root);
+    h.run();
+    assert!(!h.state().studio.rename_open);
+
+    // Shift+F6 opens Rename Symbol for the symbol at the caret.
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F6);
+    h.run();
+    assert!(
+        h.state().studio.rename_open,
+        "Shift+F6 did not open Rename Symbol"
+    );
+    assert!(
+        h.query_by_label("New name").is_some(),
+        "New name row missing"
+    );
+
+    // The text input carries the "New name" label as its accessible name.
+    let input = h.get_by(|node| {
+        node.role() == egui::accesskit::Role::TextInput
+            && node.label().as_deref() == Some("New name")
+    });
+    input.click();
+    input.type_text("beta");
+    h.run();
+    assert_eq!(h.state().studio.rename_query, "beta");
+
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(
+        !h.state().studio.rename_open,
+        "Cancel did not close Rename Symbol"
+    );
+    assert!(h.query_by_label("New name").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------------------
+// Hot Reload (r) / Hot Restart (R) buttons of a running plugin run.
+//
+// The Build panel shows the two buttons only while a plugin configuration's
+// process is running; both call `Studio::send_run_input`, which appends one
+// newline and writes the key to the child's stdin pipe. A batch reader echoes
+// every stdin line back as `GOT:<line>`, so the run log proves the key reached
+// the child's stdin with its case preserved (`GOT:r` vs `GOT:R`). The line
+// terminator itself is not echoed: `set /p` consumes it, and `send_run_input`
+// is the only writer, appending exactly one `\n`.
+
+/// Batch reader for the hot-key test: echoes each stdin line and exits on `q`
+/// (or when stdin closes).
+const FAKE_HOTKEY_READER_BAT: &str = concat!(
+    "@echo off\r\n",
+    ":loop\r\n",
+    "set \"line=\"\r\n",
+    "set /p line=\r\n",
+    "if not defined line exit /b 0\r\n",
+    "if \"%line%\"==\"q\" exit /b 0\r\n",
+    "echo GOT:%line%\r\n",
+    "goto loop\r\n",
+);
+
+fn wide_harness_for(studio: Studio) -> Harness<'static, StudioApp> {
+    Harness::builder()
+        .with_size(egui::Vec2::new(2600.0, 900.0))
+        .build_eframe(move |cc| {
+            apply_theme(&cc.egui_ctx);
+            StudioApp::new(studio)
+        })
+}
+
+/// One plugin run configuration whose command is `command`.
+fn plugin_hotkey_config(command: &str) -> RunConfig {
+    RunConfig::from_plugin(&rstudio::pluginrun::RunConfig {
+        plugin: "dart-flutter".to_string(),
+        key: "run".to_string(),
+        label: "flutter · hot keys".to_string(),
+        command: command.to_string(),
+        requires: Vec::new(),
+    })
+}
+
+/// Run frames until the run log contains `needle`.
+fn wait_for_run_log(h: &mut Harness<'static, StudioApp>, needle: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let log = h
+            .state()
+            .studio
+            .run
+            .as_ref()
+            .map(|run| run.log.text())
+            .unwrap_or_default();
+        if log.contains(needle) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {needle:?} in the run log: {log:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.step();
+    }
+}
+
+/// Run frames until the plugin process has exited.
+fn wait_for_run_end(h: &mut Harness<'static, StudioApp>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.state().studio.is_running() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.step();
+    }
+    assert!(
+        !h.state().studio.is_running(),
+        "the fake plugin run did not end after q"
+    );
+}
+
+#[test]
+fn hot_reload_and_hot_restart_buttons_write_to_a_running_plugin_run() {
+    let root = project_with(
+        "hot-keys",
+        &[
+            ("read-stdin.bat", FAKE_HOTKEY_READER_BAT),
+            ("a.txt", "alpha"),
+        ],
+    );
+    let reader = root.join("read-stdin.bat");
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.save_actions.ensure_final_newline = false;
+    studio.load_project(&root);
+    studio.configs = vec![plugin_hotkey_config(&format!(
+        "cmd.exe /c {}",
+        reader.display()
+    ))];
+    studio.selected_config = 0;
+    let mut h = wide_harness_for(studio);
+    h.run();
+
+    // Open Build first: with no run the header renders but the plugin keys do not.
+    h.get_by_label("Build").click();
+    h.run();
+    assert!(h.state().studio.show_build);
+    assert!(
+        h.query_by_label("Hot Reload").is_none() && h.query_by_label("Hot Restart").is_none(),
+        "hot-key buttons must be absent when nothing runs"
+    );
+
+    h.state_mut()
+        .studio
+        .run_active()
+        .expect("the fake plugin run starts");
+    // A running build paints an animated spinner, so frames never settle:
+    // step one frame at a time instead of Harness::run.
+    h.step();
+    assert!(
+        h.state().studio.is_running(),
+        "the fake plugin run exited early: {:?}",
+        h.state().studio.run.as_ref().map(|run| run.log.text())
+    );
+    assert!(
+        h.query_by_label("Hot Reload").is_some(),
+        "Hot Reload missing for a running plugin run"
+    );
+    assert!(
+        h.query_by_label("Hot Restart").is_some(),
+        "Hot Restart missing for a running plugin run"
+    );
+
+    h.get_by_label("Hot Reload").click_accesskit();
+    h.step();
+    wait_for_run_log(&mut h, "GOT:r");
+
+    h.get_by_label("Hot Restart").click_accesskit();
+    h.step();
+    wait_for_run_log(&mut h, "GOT:R");
+
+    // Both keys reached the child's stdin in click order, case preserved.
+    let log = h.state().studio.run.as_ref().unwrap().log.text();
+    let reload = log.find("GOT:r").expect("hot reload key echoed");
+    let restart = log.find("GOT:R").expect("hot restart key echoed");
+    assert!(reload < restart, "keys arrived out of order: {log:?}");
+
+    // Quit the helper so the test leaves no child process behind.
+    h.state_mut().studio.send_run_input("q").unwrap();
+    wait_for_run_end(&mut h);
+    let _ = fs::remove_dir_all(&root);
 }
