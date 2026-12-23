@@ -1143,13 +1143,23 @@ impl Run {
         Run::spawn(command, task)
     }
 
-    /// Start an already-built command with the same log plumbing.
-    ///
-    /// Plugin run configurations (`flutter run`) are not Gradle tasks but
-    /// stream into the same Build panel, so Stop and Rerun keep working.
-    pub fn spawn(mut command: Command, task: &str) -> std::io::Result<Self> {
+    /// Start an already-built non-interactive command with the same log
+    /// plumbing. Stdin is closed so a child that reads it gets immediate EOF
+    /// instead of blocking until Stop.
+    pub fn spawn(command: Command, task: &str) -> std::io::Result<Self> {
+        Self::spawn_with_stdin(command, task, Stdio::null())
+    }
+
+    /// Start an interactive plugin run configuration (`flutter run`); those
+    /// are not Gradle tasks but stream into the same Build panel, so Stop and
+    /// Rerun keep working. Stdin stays open for `Studio::send_run_input`.
+    pub fn spawn_interactive(command: Command, task: &str) -> std::io::Result<Self> {
+        Self::spawn_with_stdin(command, task, Stdio::piped())
+    }
+
+    fn spawn_with_stdin(mut command: Command, task: &str, stdin: Stdio) -> std::io::Result<Self> {
         command
-            .stdin(Stdio::piped())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(windows)]
@@ -9230,7 +9240,7 @@ impl Studio {
             device: self.selected_device.clone(),
             extra: Vec::new(),
         });
-        match Run::spawn(command, expanded) {
+        match Run::spawn_interactive(command, expanded) {
             Ok(session) => {
                 self.banner = None;
                 self.run = Some(session);
@@ -30908,6 +30918,36 @@ while ($true) {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn non_plugin_spawn_closes_stdin_so_a_reader_gets_eof() {
+        if !cfg!(windows) {
+            return;
+        }
+        let mut command = Command::new("powershell");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$x = [Console]::In.ReadLine(); if ($null -eq $x) { exit 7 } else { exit 8 }",
+        ]);
+        let mut run = Run::spawn(command, "stdin-eof").expect("powershell starts");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while run.is_running() && std::time::Instant::now() < deadline {
+            run.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let exited = !run.is_running();
+        if !exited {
+            run.cancel();
+        }
+        assert!(
+            exited,
+            "child reading stdin blocked instead of getting EOF: {}",
+            run.log.text()
+        );
+        assert_eq!(run.exit_code, Some(7), "log: {}", run.log.text());
     }
 
     #[test]
