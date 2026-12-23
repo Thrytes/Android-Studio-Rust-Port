@@ -1071,6 +1071,11 @@ impl LogBuffer {
         self.lines.iter()
     }
 
+    /// Line at `index` counted from the oldest kept line.
+    pub fn get(&self, index: usize) -> Option<&String> {
+        self.lines.get(index)
+    }
+
     pub fn text(&self) -> String {
         self.lines.iter().cloned().collect::<Vec<_>>().join("\n")
     }
@@ -1125,6 +1130,9 @@ pub struct Run {
     /// PID of the build child, kept so cancellation can target its tree.
     pid: u32,
     rx: Receiver<String>,
+    /// A `flutter run` session reported its VM service URI: the app is up
+    /// and the process waits for hot-reload keys instead of building.
+    attached: bool,
 }
 
 impl Run {
@@ -1232,11 +1240,17 @@ impl Run {
             child: Some(child),
             pid,
             rx,
+            attached: false,
         })
     }
 
     pub fn is_running(&self) -> bool {
         self.phase == RunPhase::Running
+    }
+
+    /// True once the log carried the Dart VM service URI.
+    pub fn is_attached(&self) -> bool {
+        self.attached
     }
 
     /// Write to the child's stdin, e.g. hot reload keys for `flutter run`.
@@ -1297,6 +1311,9 @@ impl Run {
 
     pub fn poll(&mut self) {
         while let Ok(line) = self.rx.try_recv() {
+            if !self.attached && crate::pluginrun::vm_service_from_log(&line).is_some() {
+                self.attached = true;
+            }
             self.log.push(line);
         }
 
@@ -2936,6 +2953,8 @@ pub struct Studio {
     pub highlight_tokens: std::sync::Arc<Vec<String>>,
     highlight_text: String,
     highlight_path: Option<PathBuf>,
+    /// Document revision the highlight cache was built from.
+    highlight_version: u64,
     /// A file/line to reveal in the editor after the next frame (set by
     /// clicking a build error).
     pub goto: Option<(PathBuf, usize)>,
@@ -4731,6 +4750,7 @@ impl Studio {
             highlight_tokens: std::sync::Arc::new(Vec::new()),
             highlight_text: String::new(),
             highlight_path: None,
+            highlight_version: 0,
             goto: None,
 
             project_width,
@@ -6170,9 +6190,16 @@ impl Studio {
             self.highlight_tokens = std::sync::Arc::new(Vec::new());
             self.highlight_text.clear();
             self.highlight_path = None;
+            self.highlight_version = 0;
             return;
         };
         let path = doc.path.clone();
+        let version = doc.version;
+        // Called on every frame of the editor: an unchanged document must not
+        // copy or compare the whole buffer.
+        if self.highlight_path.as_ref() == Some(&path) && self.highlight_version == version {
+            return;
+        }
         let text = doc.text.clone();
         if self.highlight_path.as_ref() != Some(&path) {
             let line_count = text.split('\n').count();
@@ -6185,6 +6212,7 @@ impl Studio {
         }
         self.highlight_text = text;
         self.highlight_path = Some(path);
+        self.highlight_version = version;
     }
 
     /// 1-based lines that get a method separator, empty when disabled (RS-458).
@@ -10442,12 +10470,39 @@ impl Studio {
         std::mem::take(&mut self.logcat_needs_redraw)
     }
 
-    /// Whether the shell must keep repainting so streamed work is polled.
+    /// Whether the active run is an attached interactive plugin session
+    /// (`flutter run` printed its VM service line). Nothing is building then,
+    /// so the toolbar stops animating its progress indicator.
+    pub fn run_is_attached(&self) -> bool {
+        self.active_config_is_plugin()
+            && self
+                .run
+                .as_ref()
+                .is_some_and(|run| run.is_running() && run.is_attached())
+    }
+
+    /// How often the shell must keep repainting so streamed work is polled.
     ///
     /// A logcat stream delivers lines from a reader thread; without a periodic
-    /// frame the lines wait until the next user input event.
+    /// frame the lines wait until the next user input event. An attached
+    /// interactive run is idle between hot-reload commands, so it only needs
+    /// a slow poll for output lines and exit.
+    pub fn periodic_repaint_interval(&self) -> Option<std::time::Duration> {
+        if self.sync.is_running() || self.logcat.is_some() {
+            return Some(std::time::Duration::from_millis(120));
+        }
+        if self.is_running() {
+            if self.run_is_attached() {
+                return Some(std::time::Duration::from_millis(250));
+            }
+            return Some(std::time::Duration::from_millis(120));
+        }
+        None
+    }
+
+    /// Whether the shell must keep repainting so streamed work is polled.
     pub fn needs_periodic_repaint(&self) -> bool {
-        self.is_running() || self.sync.is_running() || self.logcat.is_some()
+        self.periodic_repaint_interval().is_some()
     }
 
     /// Whether a logcat line passes the priority and text filters.
@@ -33732,7 +33787,10 @@ View#partial x=25 y=25 w=50 h=50 z=2 elevation=8dp";
 
         // One edited line: the result still equals a full tokenisation.
         let edited = text.replacen("val v3 = 3", "val v3 = 300", 1);
-        studio.doc_mut().unwrap().text = edited.clone();
+        let doc = studio.doc_mut().unwrap();
+        let caret = doc.caret_state();
+        doc.text = edited.clone();
+        doc.record_typed_change(caret, caret);
         studio.refresh_highlight();
         assert_eq!(
             *studio.highlight_tokens,
@@ -37721,6 +37779,7 @@ val url = \"https://example.com/XXX\"
             child: Some(child),
             pid,
             rx,
+            attached: false,
         });
 
         studio.load_project(&second);
@@ -39301,6 +39360,7 @@ fun main() {
             child: Some(child),
             pid,
             rx,
+            attached: false,
         });
 
         studio.request_close_project();
@@ -39379,6 +39439,7 @@ fun main() {
             child: Some(child),
             pid,
             rx,
+            attached: false,
         };
         run.cancel();
 
@@ -40156,6 +40217,7 @@ Binary XML file line #5: Couldn't resolve resource @string/app_name
             child: None,
             pid: 0,
             rx,
+            attached: false,
         });
         studio.open_render_failures();
         assert_eq!(studio.render_failures.len(), 2);
@@ -40375,6 +40437,7 @@ annotation class MyPreviews {
             child: None,
             pid: 0,
             rx,
+            attached: false,
         });
 
         studio.open_recomposition();
@@ -43174,6 +43237,7 @@ R100\told/Old.kt\tnew/New.kt
             child: None,
             pid: 0,
             rx,
+            attached: false,
         });
         for mode in Mode::ALL {
             studio.set_performance_mode(mode);
@@ -44113,6 +44177,7 @@ R100\told/Old.kt\tnew/New.kt
             child: Some(child),
             pid,
             rx,
+            attached: false,
         });
 
         let usage = studio.resource_usage();

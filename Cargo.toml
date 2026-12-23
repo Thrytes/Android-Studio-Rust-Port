@@ -14,6 +14,16 @@ build = "build.rs"
 name = "rstudio"
 path = "src/lib.rs"
 
+# Unoptimized debug builds redraw the egui window slowly (the IDE spends most
+# of a frame in egui layout and tessellation), which shows up as stutter while
+# the editor animates. Optimize the workspace a little and the GUI stack fully
+# in dev builds; release builds keep their own profile.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
 # The tested build-and-deploy CLI. Kept as-is; the GUI drives it as a child.
 [[bin]]
 name = "rstudio"

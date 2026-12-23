@@ -200,6 +200,97 @@ fn trap_focus_in_top_window(ctx: &egui::Context) {
     }
 }
 
+/// Small activity indicator that caps its redraw rate at 30 Hz.
+///
+/// `egui::Spinner` calls `request_repaint()` on every frame, so a visible
+/// spinner pins the window to back-to-back redraws of the whole UI. That is
+/// what made the window stutter and burn CPU while a run streamed. This
+/// paints the same arc and asks for the next frame 33 ms later instead; input
+/// still repaints immediately, so the editor stays responsive.
+fn busy_spinner(ui: &mut egui::Ui) {
+    let size = 16.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let seconds = ui.input(|input| input.time);
+    let start = (seconds.fract() as f32) * std::f32::consts::TAU;
+    let radius = size * 0.36;
+    let sweep = std::f32::consts::PI * 1.4;
+    let points: Vec<egui::Pos2> = (0..=24)
+        .map(|step| {
+            let angle = start + step as f32 / 24.0 * sweep;
+            rect.center() + egui::vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    ui.painter().add(egui::Shape::line(
+        points,
+        egui::Stroke::new(2.0, ui.visuals().strong_text_color()),
+    ));
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(33));
+}
+
+/// Per-document text facts shown in the status bar.
+///
+/// They scan the whole buffer, so the shell caches them per revision: a
+/// repaint while nothing changed (a running build, a spinner) must not rescan
+/// the document.
+#[derive(Clone, PartialEq)]
+struct StatusFacts {
+    key: (std::path::PathBuf, u64, usize, usize),
+    words_label: String,
+    occurrences: usize,
+    indent_label: String,
+    eol: &'static str,
+    mime: String,
+    extension: String,
+}
+
+impl StatusFacts {
+    fn for_doc(doc: &crate::studio::Document) -> Self {
+        let selection = if doc.caret != doc.anchor {
+            Some((doc.caret.min(doc.anchor), doc.caret.max(doc.anchor)))
+        } else {
+            None
+        };
+        let stats = crate::wordstats::stats(&doc.text, selection);
+        let words_label = if stats.selected_chars > 0 {
+            format!("{} selected", stats.selected_chars)
+        } else {
+            format!("{} words, {} chars", stats.words, stats.chars)
+        };
+        let occurrences = if doc.text.len() < 200_000 {
+            crate::selectionhighlight::symbol_usages(&doc.text, doc.caret).len()
+        } else {
+            0
+        };
+        let facts = crate::filefacts::detect(&doc.text);
+        Self {
+            key: (doc.path.clone(), doc.version, doc.caret, doc.anchor),
+            words_label,
+            occurrences,
+            indent_label: format!("{}: {}", facts.indent, facts.indent_size),
+            eol: facts.eol,
+            mime: crate::mime::for_path(&doc.path.to_string_lossy()).to_string(),
+            extension: doc.extension().to_uppercase(),
+        }
+    }
+}
+
+/// Cached status-bar facts for the active document, recomputed only when the
+/// revision or the selection changes.
+fn status_facts(ui: &egui::Ui, doc: &crate::studio::Document) -> StatusFacts {
+    let key = (doc.path.clone(), doc.version, doc.caret, doc.anchor);
+    let cache_id = ui.make_persistent_id("status-facts");
+    if let Some(cached) = ui.ctx().data(|data| data.get_temp::<StatusFacts>(cache_id)) {
+        if cached.key == key {
+            return cached;
+        }
+    }
+    let fresh = StatusFacts::for_doc(doc);
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(cache_id, fresh.clone()));
+    fresh
+}
+
 fn icon_for(name: &str, is_dir: bool) -> (&'static str, Color32) {
     if is_dir {
         return ("", MUTED);
@@ -2019,7 +2110,7 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                     studio.start_sync();
                 }
                 if syncing {
-                    ui.spinner();
+                    busy_spinner(ui);
                 }
                 let stale = studio.sync_is_stale();
                 if stale
@@ -2171,8 +2262,13 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                         studio.banner = Some(Banner::Error(message));
                     }
                 }
-                if running {
-                    ui.spinner();
+                if running && studio.run_is_attached() {
+                    // The app is up and waiting for hot reload: a static dot is
+                    // enough, no continuous animation is needed.
+                    ui.label(RichText::new("●").size(11.0).color(RUN_GREEN))
+                        .on_hover_text("Running; attached for hot reload");
+                } else if running {
+                    busy_spinner(ui);
                 }
                 if ui
                     .add_enabled(
@@ -3643,114 +3739,127 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.add_space(3.0);
             }
 
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .stick_to_bottom(studio.autoscroll)
-                .show(ui, |ui| {
-                    let Some(run) = studio.run.as_ref() else {
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("Run the app to see build output here.")
-                                .size(11.0)
-                                .color(MUTED),
-                        );
-                        return;
-                    };
-                    let total = run.log.len();
-                    let skip = total.saturating_sub(2_000);
-                    let lines: Vec<String> = run.log.iter().skip(skip).cloned().collect();
-                    let selection_id = ui.make_persistent_id("build-output-selection");
-                    let mut selection: std::collections::BTreeSet<usize> = ui
-                        .ctx()
-                        .data(|data| data.get_temp(selection_id))
-                        .unwrap_or_default();
-                    // Rows removed by Clear or by the log cap cannot stay selected.
-                    selection.retain(|row| *row < total);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .small_button("Copy diagnostics")
-                            .on_hover_text("Copy error/warning lines with their paths")
-                            .clicked()
-                        {
+            let mut jump: Option<(PathBuf, usize)> = None;
+            if studio.run.is_none() {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Run the app to see build output here.")
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            } else {
+                let total = studio.run.as_ref().map(|run| run.log.len()).unwrap_or(0);
+                let skip = total.saturating_sub(2_000);
+                let selection_id = ui.make_persistent_id("build-output-selection");
+                let mut selection: std::collections::BTreeSet<usize> = ui
+                    .ctx()
+                    .data(|data| data.get_temp(selection_id))
+                    .unwrap_or_default();
+                // Rows removed by Clear or by the log cap cannot stay selected.
+                selection.retain(|row| *row < total);
+                ui.horizontal(|ui| {
+                    if ui
+                        .small_button("Copy diagnostics")
+                        .on_hover_text("Copy error/warning lines with their paths")
+                        .clicked()
+                    {
+                        if let Some(run) = studio.run.as_ref() {
                             let text = crate::buildoutput::copy_text(&run.log.text());
                             ui.ctx().copy_text(text);
                         }
-                        if ui
-                            .small_button("Copy selected")
-                            .on_hover_text("Copy the checked lines with their paths")
-                            .clicked()
-                        {
+                    }
+                    if ui
+                        .small_button("Copy selected")
+                        .on_hover_text("Copy the checked lines with their paths")
+                        .clicked()
+                    {
+                        if let Some(run) = studio.run.as_ref() {
                             let rows: Vec<&String> = run.log.iter().collect();
                             ui.ctx().copy_text(copy_selected_rows(&rows, &selection));
                         }
-                    });
-                    let project = studio.project.clone();
-                    let mut jump: Option<(PathBuf, usize)> = None;
-                    for (index, line) in lines.iter().enumerate() {
-                        let absolute = skip + index;
-                        ui.horizontal(|ui| {
-                            let mut checked = selection.contains(&absolute);
-                            let response = ui.checkbox(&mut checked, "");
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::accesskit::Role::CheckBox,
-                                    true,
-                                    format!("line {}", absolute + 1),
-                                )
-                            });
-                            if response
-                                .on_hover_text("Select this line for Copy selected")
-                                .changed()
-                            {
-                                toggle_row(&mut selection, absolute);
-                            }
-                            // Any log line that names a source file and line becomes a
-                            // link into the editor.
-                            if let Some((path, number)) =
-                                crate::studio::error_location(line, project.as_deref())
-                            {
-                                let response = ui.add(
-                                    egui::Label::new(
-                                        RichText::new(line)
-                                            .monospace()
-                                            .size(11.5)
-                                            .color(ERROR)
-                                            .underline(),
-                                    )
-                                    .sense(egui::Sense::click())
-                                    .wrap_mode(egui::TextWrapMode::Extend),
-                                );
-                                let hint = format!("Open {} at line {number}", path.display());
-                                response.clone().on_hover_text(hint);
-                                if response.hovered() {
-                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                }
-                                if response.clicked() {
-                                    jump = Some((path, number));
-                                }
-                            } else {
-                                let is_error = line.contains("error:")
-                                    || line.contains("FAILED")
-                                    || line.contains("error[")
-                                    || line.starts_with("rstudio:");
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(line)
-                                            .monospace()
-                                            .size(11.5)
-                                            .color(if is_error { ERROR } else { TEXT }),
-                                    )
-                                    .wrap_mode(egui::TextWrapMode::Extend),
-                                );
-                            }
-                        });
-                    }
-                    ui.ctx()
-                        .data_mut(|data| data.insert_temp(selection_id, selection));
-                    if let Some((path, number)) = jump {
-                        studio.open_at_line(&path, number);
                     }
                 });
+                let project = studio.project.clone();
+                // Only the visible rows are built: a long `flutter run` log
+                // streams for the whole session, and laying out two thousand
+                // rows on every frame is what kept the window busy.
+                let row_height = ui.spacing().interact_size.y;
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(studio.autoscroll)
+                    .show_rows(ui, row_height, total.saturating_sub(skip), |ui, range| {
+                        let Some(run) = studio.run.as_ref() else {
+                            return;
+                        };
+                        for index in range {
+                            let absolute = skip + index;
+                            let Some(line) = run.log.get(absolute) else {
+                                continue;
+                            };
+                            ui.horizontal(|ui| {
+                                let mut checked = selection.contains(&absolute);
+                                let response = ui.checkbox(&mut checked, "");
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::accesskit::Role::CheckBox,
+                                        true,
+                                        format!("line {}", absolute + 1),
+                                    )
+                                });
+                                if response
+                                    .on_hover_text("Select this line for Copy selected")
+                                    .changed()
+                                {
+                                    toggle_row(&mut selection, absolute);
+                                }
+                                // Any log line that names a source file and line becomes a
+                                // link into the editor.
+                                if let Some((path, number)) =
+                                    crate::studio::error_location(line, project.as_deref())
+                                {
+                                    let response = ui.add(
+                                        egui::Label::new(
+                                            RichText::new(line)
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(ERROR)
+                                                .underline(),
+                                        )
+                                        .sense(egui::Sense::click())
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                    );
+                                    let hint = format!("Open {} at line {number}", path.display());
+                                    response.clone().on_hover_text(hint);
+                                    if response.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if response.clicked() {
+                                        jump = Some((path, number));
+                                    }
+                                } else {
+                                    let is_error = line.contains("error:")
+                                        || line.contains("FAILED")
+                                        || line.contains("error[")
+                                        || line.starts_with("rstudio:");
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(line)
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(if is_error { ERROR } else { TEXT }),
+                                        )
+                                        .wrap_mode(egui::TextWrapMode::Extend),
+                                    );
+                                }
+                            });
+                        }
+                    });
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(selection_id, selection));
+            }
+            if let Some((path, number)) = jump {
+                studio.open_at_line(&path, number);
+            }
         });
     remember_build_height(ui, studio, &shown);
 }
@@ -7594,6 +7703,7 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                     });
                 }
 
+                let facts = studio.doc().map(|doc| status_facts(ui, doc));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (line, column) = studio.cursor;
                     ui.label(
@@ -7601,29 +7711,18 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                             .size(10.5)
                             .color(MUTED),
                     );
-                    if let Some(doc) = studio.doc() {
-                        let selection = if doc.caret != doc.anchor {
-                            Some((doc.caret.min(doc.anchor), doc.caret.max(doc.anchor)))
-                        } else {
-                            None
-                        };
-                        let stats = crate::wordstats::stats(&doc.text, selection);
-                        let label = if stats.selected_chars > 0 {
-                            format!("{} selected", stats.selected_chars)
-                        } else {
-                            format!("{} words, {} chars", stats.words, stats.chars)
-                        };
-                        ui.label(RichText::new(label).size(10.5).color(MUTED));
-                        if doc.text.len() < 200_000 {
-                            let hits =
-                                crate::selectionhighlight::symbol_usages(&doc.text, doc.caret);
-                            if hits.len() > 1 {
-                                ui.label(
-                                    RichText::new(format!("{} occurrences", hits.len()))
-                                        .size(10.5)
-                                        .color(MUTED),
-                                );
-                            }
+                    if let Some(facts) = &facts {
+                        ui.label(
+                            RichText::new(facts.words_label.clone())
+                                .size(10.5)
+                                .color(MUTED),
+                        );
+                        if facts.occurrences > 1 {
+                            ui.label(
+                                RichText::new(format!("{} occurrences", facts.occurrences))
+                                    .size(10.5)
+                                    .color(MUTED),
+                            );
                         }
                     }
                     if let Some(doc) = studio.doc() {
@@ -7656,28 +7755,25 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                         );
                     }
                     if let Some(doc) = studio.doc() {
-                        let facts = crate::filefacts::detect(&doc.text);
                         ui.label(
                             RichText::new(crate::encoding::label(doc.encoding))
                                 .size(10.5)
                                 .color(MUTED),
                         );
-                        ui.label(
-                            RichText::new(crate::mime::for_path(&doc.path.to_string_lossy()))
-                                .size(10.5)
-                                .color(MUTED),
-                        );
-                        ui.label(
-                            RichText::new(format!("{}: {}", facts.indent, facts.indent_size))
-                                .size(10.5)
-                                .color(MUTED),
-                        );
-                        ui.label(RichText::new(facts.eol).size(10.5).color(MUTED));
-                        ui.label(
-                            RichText::new(doc.extension().to_uppercase())
-                                .size(10.5)
-                                .color(MUTED),
-                        );
+                        if let Some(facts) = &facts {
+                            ui.label(RichText::new(facts.mime.clone()).size(10.5).color(MUTED));
+                            ui.label(
+                                RichText::new(facts.indent_label.clone())
+                                    .size(10.5)
+                                    .color(MUTED),
+                            );
+                            ui.label(RichText::new(facts.eol).size(10.5).color(MUTED));
+                            ui.label(
+                                RichText::new(facts.extension.clone())
+                                    .size(10.5)
+                                    .color(MUTED),
+                            );
+                        }
                         if doc.dirty() {
                             ui.label(RichText::new("Modified").size(10.5).color(ACCENT));
                         }
@@ -8701,7 +8797,36 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
         .map(|doc| gutter_run_rows(&doc.text))
         .unwrap_or_default();
     // RS-458: method boundaries drawn above each declaration after the first.
-    let method_separators: Vec<usize> = studio.method_separator_lines();
+    // Cached per document revision: the scan covers the whole buffer.
+    let method_separators: Vec<usize> = {
+        let key = studio.doc().map(|doc| {
+            (
+                doc.path.clone(),
+                doc.version,
+                studio.editor_settings.show_method_separators,
+            )
+        });
+        let cache_id = ui.make_persistent_id("method-separator-lines");
+        let cached = key.as_ref().and_then(|key| {
+            ui.ctx()
+                .data(|data| {
+                    data.get_temp::<((std::path::PathBuf, u64, bool), Vec<usize>)>(cache_id)
+                })
+                .filter(|(cached_key, _)| cached_key == key)
+                .map(|(_, lines)| lines)
+        });
+        match cached {
+            Some(lines) => lines,
+            None => {
+                let lines = studio.method_separator_lines();
+                if let Some(key) = key {
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(cache_id, (key, lines.clone())));
+                }
+                lines
+            }
+        }
+    };
     let run_path = active_path.display().to_string();
     let doc_is_test = crate::testpair::is_test(&run_path);
 
@@ -26151,14 +26276,75 @@ fn goto_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Optional frame-time trace enabled with `RUSTUDIO_FRAME_TRACE=<file>`.
+///
+/// Every two seconds one line records the frame count, the effective frame
+/// rate and the time spent inside `ui()` (poll + layout + paint recording).
+/// Used to check redraw cost without a profiler.
+struct FrameTrace {
+    path: std::path::PathBuf,
+    frames: u32,
+    work: Duration,
+    max_work: Duration,
+    since: std::time::Instant,
+}
+
+impl FrameTrace {
+    fn from_env() -> Option<Self> {
+        let path = std::env::var_os("RUSTUDIO_FRAME_TRACE")?;
+        Some(Self {
+            path: std::path::PathBuf::from(path),
+            frames: 0,
+            work: Duration::ZERO,
+            max_work: Duration::ZERO,
+            since: std::time::Instant::now(),
+        })
+    }
+
+    fn record(&mut self, work: Duration) {
+        self.frames += 1;
+        self.work += work;
+        if work > self.max_work {
+            self.max_work = work;
+        }
+        let elapsed = self.since.elapsed();
+        if elapsed >= Duration::from_secs(2) {
+            let line = format!(
+                "frames={} wall_ms={:.0} fps={:.1} avg_work_ms={:.2} max_work_ms={:.2}\n",
+                self.frames,
+                elapsed.as_secs_f64() * 1000.0,
+                self.frames as f64 / elapsed.as_secs_f64(),
+                self.work.as_secs_f64() * 1000.0 / self.frames as f64,
+                self.max_work.as_secs_f64() * 1000.0,
+            );
+            use std::io::Write as _;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+            {
+                let _ = file.write_all(line.as_bytes());
+            }
+            self.frames = 0;
+            self.work = Duration::ZERO;
+            self.max_work = Duration::ZERO;
+            self.since = std::time::Instant::now();
+        }
+    }
+}
+
 /// eframe application shell around the model.
 pub struct StudioApp {
     pub studio: Studio,
+    frame_trace: Option<FrameTrace>,
 }
 
 impl StudioApp {
     pub fn new(studio: Studio) -> Self {
-        Self { studio }
+        Self {
+            studio,
+            frame_trace: FrameTrace::from_env(),
+        }
     }
 }
 
@@ -26179,6 +26365,7 @@ fn dropped_paths(files: &[egui::DroppedFileHandle]) -> Vec<String> {
 
 impl eframe::App for StudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let frame_start = std::time::Instant::now();
         // Closing the window must not drop unsaved buffers: cancel the close
         // and answer the prompt first. Once confirmed, the viewport closes.
         if self.studio.quit_confirmed {
@@ -26226,13 +26413,16 @@ impl eframe::App for StudioApp {
             apply_motion(ui.ctx(), &self.studio.motion);
             self.studio.motion_dirty = false;
         }
-        if self.studio.needs_periodic_repaint() {
-            ui.ctx().request_repaint_after(Duration::from_millis(120));
+        if let Some(interval) = self.studio.periodic_repaint_interval() {
+            ui.ctx().request_repaint_after(interval);
         }
         draw(ui, &mut self.studio);
         // KBD-focus-trap: after every dialog has been shown, make the topmost
         // open window modal for keyboard focus (Tab cycles inside it).
         trap_focus_in_top_window(ui.ctx());
+        if let Some(trace) = self.frame_trace.as_mut() {
+            trace.record(frame_start.elapsed());
+        }
     }
 }
 
