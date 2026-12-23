@@ -13,10 +13,19 @@
 use std::io::{BufRead, Write};
 use std::process::{Child, Command, Stdio};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// Largest DAP message body accepted from an adapter; the length is supplied
 /// by the child process, so it is capped before allocating.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+
+/// How long [`DapClient::kill`] waits for the adapter's root child to be
+/// reaped after terminating its process tree.
+const CHILD_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long [`DapClient::kill`] waits for the event reader to observe EOF
+/// after the adapter's process tree has been terminated.
+const READER_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A running debug adapter and the sequence number of the last request sent.
 pub struct DapClient {
@@ -64,9 +73,10 @@ impl DapClient {
     /// stdout" error, so callers consume events from the channel instead.
     ///
     /// The reader thread ends when the adapter closes its output or the
-    /// receiver is dropped. [`DapClient::kill`] joins it, so the channel is
-    /// already closed when `kill` returns; dropping an event-mode client
-    /// kills the adapter and joins the thread as well.
+    /// receiver is dropped. [`DapClient::kill`] terminates the adapter's whole
+    /// process tree and waits (bounded) for the reader, so in the normal case
+    /// the channel is already closed when `kill` returns; dropping an
+    /// event-mode client kills the adapter and waits for the thread as well.
     pub fn start_with_events(
         mut command: Command,
     ) -> Result<(DapClient, std::sync::mpsc::Receiver<String>), String> {
@@ -160,17 +170,66 @@ impl DapClient {
         read_message(output)
     }
 
-    /// Stop the adapter. Best effort: errors are ignored but the child is
-    /// always reaped. An event reader started by
-    /// [`DapClient::start_with_events`] is joined, so its channel is closed
-    /// when this returns.
+    /// Stop the adapter and its descendants. Best effort: errors are ignored
+    /// but the child is always reaped.
+    ///
+    /// Adapters such as `flutter.bat` run under `cmd.exe`, which spawns the
+    /// real adapter (`dart.exe`) as a grandchild that inherits stdout. Killing
+    /// only the direct child would leave that grandchild alive and holding the
+    /// pipe, so on Windows the tree is terminated with `taskkill /T /F /PID`
+    /// (the same approach as the run launcher's `cancel`); only this adapter's
+    /// PID tree is targeted.
+    ///
+    /// The event reader started by [`DapClient::start_with_events`] is waited
+    /// for at most [`READER_JOIN_TIMEOUT`]. Normally the tree kill closes
+    /// stdout, the reader hits EOF and is joined, and the channel is closed
+    /// when this returns. If the reader is still blocked after the timeout
+    /// (for example because some surviving process still holds the pipe), its
+    /// handle is detached and `kill` returns anyway so the UI cannot hang; the
+    /// detached thread exits on its own once the pipe closes, and until then
+    /// the event channel may stay open.
     pub fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let pid = self.child.id();
+        #[cfg(windows)]
+        let tree_stopped = kill_process_tree(pid);
+        #[cfg(not(windows))]
+        let tree_stopped = {
+            let _ = pid;
+            false
+        };
+        if !tree_stopped {
+            let _ = self.child.kill();
+        }
+        let deadline = Instant::now() + CHILD_WAIT_TIMEOUT;
+        let mut exited = false;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => {
+                    exited = true;
+                    break;
+                }
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                _ => break,
+            }
+        }
+        if !exited {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
         // Take the handle: a second kill, or the Drop that follows it, has
         // nothing left to join.
         if let Some(events) = self.events.take() {
-            let _ = events.join();
+            let deadline = Instant::now() + READER_JOIN_TIMEOUT;
+            while !events.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if events.is_finished() {
+                let _ = events.join();
+            }
+            // Otherwise drop the handle: the reader is detached instead of
+            // blocking kill forever on a pipe that never reaches EOF.
         }
     }
 
@@ -287,6 +346,34 @@ fn build_frame(command: &str, arguments_json: &str, seq: u32) -> (String, u32) {
         crate::dartdebug::escape_json(command)
     );
     (format!("Content-Length: {}\r\n\r\n{body}", body.len()), seq)
+}
+
+/// Terminate `pid` and its descendants on Windows, never other processes.
+///
+/// Same approach as the run launcher's tree kill: `taskkill /T /F` targets
+/// exactly this adapter's PID tree, so `flutter.bat`'s `cmd.exe` and the
+/// `dart.exe` grandchild it started are both stopped without touching other
+/// processes. Returns whether the OS reported the tree as stopped. Off
+/// Windows the caller falls back to killing the direct child.
+fn kill_process_tree(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("taskkill");
+        command.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        crate::processext::hide_window(&mut command);
+        command
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
+    }
 }
 
 /// One-line adapter description; split from [`DapClient::summary`] so it can
@@ -641,6 +728,110 @@ Start-Sleep -Seconds 120
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
         ));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Batch adapter shaped like `flutter.bat`: `cmd.exe /c` runs the batch,
+    /// which starts a PowerShell grandchild that inherits stdout (holding the
+    /// event pipe open) and publishes its own PID before sleeping.
+    #[cfg(windows)]
+    const TREE_EVENT_ADAPTER: &str = "@echo off\r\npowershell -NoProfile -NonInteractive -Command \"$PID | Set-Content -Encoding ascii grandchild.pid; Start-Sleep -Seconds 120\"\r\n";
+
+    /// Whether `pid` is currently listed by Windows.
+    #[cfg(windows)]
+    fn process_exists(pid: u32) -> bool {
+        let mut command = Command::new("tasklist");
+        command.args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]);
+        crate::processext::hide_window(&mut command);
+        command
+            .output()
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .any(|line| line.contains(&format!("\"{pid}\"")))
+            })
+            .unwrap_or(false)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kill_stops_grandchild_holding_stdout_and_returns_bounded() {
+        let root = scratch("kill-tree");
+        let adapter = root.join("tree_adapter.bat");
+        std::fs::write(&adapter, TREE_EVENT_ADAPTER).unwrap();
+        let mut command = Command::new("cmd");
+        // Full path: `cmd /c relative.bat` fails when
+        // `NoDefaultCurrentDirectoryInExePath` is set in the environment.
+        command
+            .current_dir(&root)
+            .args(["/c", &adapter.display().to_string()]);
+        let (client, receiver) =
+            DapClient::start_with_events(command).expect("batch adapter starts");
+        // Wait until the grandchild is running and has published its PID.
+        let pid_path = root.join("grandchild.pid");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let grandchild_pid = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_path)
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+            {
+                break pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "grandchild did not publish its pid"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        assert!(
+            process_exists(grandchild_pid),
+            "grandchild {grandchild_pid} should be running before kill"
+        );
+
+        // Kill from another thread: without the process-tree kill, the
+        // grandchild keeps stdout open, the reader never sees EOF and the
+        // old unbounded join() never returns.
+        let (done, finished) = std::sync::mpsc::channel();
+        let killer = std::thread::spawn(move || {
+            let mut client = client;
+            let started = Instant::now();
+            client.kill();
+            let _ = done.send(started.elapsed());
+        });
+        let elapsed = match finished.recv_timeout(Duration::from_secs(15)) {
+            Ok(elapsed) => elapsed,
+            Err(error) => {
+                // Clean up so a failed run does not leak the sleeping
+                // grandchild for two minutes.
+                let mut cleanup = Command::new("taskkill");
+                cleanup.args(["/PID", &grandchild_pid.to_string(), "/T", "/F"]);
+                crate::processext::hide_window(&mut cleanup);
+                let _ = cleanup.output();
+                panic!("kill hung on a grandchild holding stdout: {error}");
+            }
+        };
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "kill took {elapsed:?} with a grandchild holding stdout"
+        );
+        killer.join().unwrap();
+
+        // The tree kill closed stdout, so the reader finished and the event
+        // channel is already closed when kill returns.
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(10)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process_exists(grandchild_pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            !process_exists(grandchild_pid),
+            "grandchild {grandchild_pid} survived kill"
+        );
+        drop(receiver);
         let _ = std::fs::remove_dir_all(&root);
     }
 
