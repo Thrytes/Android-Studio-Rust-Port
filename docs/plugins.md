@@ -218,17 +218,18 @@ What the IDE does with it:
 3. The run configuration appears in the run picker; `{device}` is filled from
    the device selected in the device menu (the same adb/emulator list). A
    `requires = ["device"]` entry refuses to run with `Select a device first.`,
-   and Run streams the command into the Build panel (M2, in progress - the
-   picker, expansion and start path are wired and unit-tested; a real
-   `flutter run` on a device is not recorded yet).
-   Runs started this way now get piped stdin: `Studio::send_run_input(line)`
+   and Run streams the command into the Build panel. `tests/flutter_device_acceptance.rs`
+   records `flutter run -d dea7de7b7d29` on the Redmi 6A building, installing
+   and launching the probe app and printing its Dart VM service URI.
+   Runs started this way get piped stdin: `Studio::send_run_input(line)`
    writes one line (the newline is appended) to the running child - the
    plumbing `flutter run` needs for `r` (hot reload), `R` (hot restart) and
    `q` (quit). A unit test echoes a line back from the child. The Build panel
-   now has Hot Reload (`r`) and Hot Restart (`R`) buttons while a plugin run
-   is running, so those keys can be sent from the UI; this is not proven end
-   to end on a device (no device attached). Stop (Ctrl+F2) still cancels the
-   process instead of sending `q`.
+   has Hot Reload (`r`) and Hot Restart (`R`) buttons while a plugin run is
+   running; the device acceptance confirms Hot Reload, the DevTools tool window
+   and `q` quitting the run and the app process. Hot Restart is not recorded on
+   a device yet. Stop (Ctrl+F2) still cancels the process instead of sending
+   `q`.
 4. The Dart debug launch is built by `dartdebug::launch_request` /
    `launch_frame` and written through the existing debugger transport
    (`start_dart_debug`) (M2, in progress - the frame is unit-tested, but no UI
@@ -245,9 +246,10 @@ What the IDE does with it:
    {vm_service}` once `flutter run` has printed the Dart VM service URI, and
    shows the DevTools server output (including its URL) in the dialog. This is
    the M3 declarative tool-window path; the Flutter Widget Inspector lives
-   inside DevTools. Not yet proven against a running on-device app (device
-   install was blocked by the phone's MIUI setting), and Dart grammar
-   highlighting and a per-plugin settings page are still planned.
+   inside DevTools. Proven on the Redmi 6A: the tool window expanded the VM
+   service URI of a running app and DevTools answered `server.started` on
+   `127.0.0.1:9100`; the DevTools page itself was not opened in a browser.
+   Dart grammar highlighting and a per-plugin settings page are still planned.
 
 ### Flutter toolchain evidence (M2)
 

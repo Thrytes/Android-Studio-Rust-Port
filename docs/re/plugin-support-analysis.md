@@ -63,23 +63,30 @@ carried over is the process behind the plugin:
    hover, completion, document symbols, definition and the status line for a
    Dart file.
 
-## Real device attempt (Redmi 6A, API 28, `dea7de7b7d29`)
+## Real device acceptance (Redmi 6A, API 28, `dea7de7b7d29`)
 
 - `adb devices` lists the phone; Flutter 3.50.1 / Dart 3.14.0 are installed.
 - A probe project was created with `flutter create --org com.example
   --project-name probe_app probe_app` under the temp folder.
-- `flutter run -d dea7de7b7d29` built `app-debug.apk` in 51.5 s, then failed
-  at install: `INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`.
-  Direct `adb install -r` fails with the same error (the screen was off/locked).
-  MIUI needs the phone unlocked and "Install via USB" enabled, with the
-  on-phone confirmation accepted.
-- So no on-device `flutter run`, hot reload or DevTools session is recorded yet.
-  This is the next check once the phone allows the install.
+- The first install failed with `INSTALL_FAILED_USER_RESTRICTED: Install
+  canceled by user`. After **Developer options > Install via USB** and **USB
+  debugging (Security settings)** were enabled on the phone, `adb install -r`
+  returned `Success`.
+- `tests/flutter_device_acceptance.rs` (ignored, env-gated) then passed in
+  43.17 s through `Studio::run_active`: `flutter run -d dea7de7b7d29` built,
+  installed and launched the app, the run log gave the VM service URI
+  `http://127.0.0.1:51708/0SnPLrUEK3M=/`, `send_run_input("r")` produced a
+  confirmed `Reloaded`, the `Flutter DevTools` tool window ran
+  `dart devtools --no-launch-browser --machine <uri>` and reported
+  `server.started` on `127.0.0.1:9100`, and `q` ended both `flutter run` and
+  the app process.
+- Not yet observed: Hot Restart (`R`) on the device, the DevTools page in a
+  browser, and a Dart debug session with breakpoints on the device.
 
 ## What can be done next
 
-1. Finish the device acceptance: Flutter Run, VM service line, Hot Reload via
-   `r`, DevTools tool window, then the Dart debug adapter on the device.
+1. Extend the device acceptance to Hot Restart and the Dart debug adapter
+   (breakpoint round trip) on the Redmi 6A.
 2. DAP UI for plugin adapters: event pump in `Studio::poll`, breakpoint sync
    (`setBreakpoints`), Debugger window stack frames/variables for the DAP path.
 3. Consume `[contributes.commands]` in the command palette.

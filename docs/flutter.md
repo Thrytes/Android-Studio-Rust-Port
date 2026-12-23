@@ -91,12 +91,27 @@ valid Dart package name before any process starts.
 While a plugin run is running, the Build panel shows **Hot Reload** (`r`) and
 **Hot Restart** (`R`) buttons that write the key to the process stdin
 (`Studio::send_run_input`). They are hidden for non-plugin configurations and
-when nothing runs, and no device run is proven end to end yet.
+when nothing runs.
 
 Without a selected device the run is refused with `Select a device first.`
-**Rebuild** is not available for plugin configurations - use Run. A real
-`flutter run` on a device is not recorded in the evidence yet: no device was
-attached when M2 was probed.
+**Rebuild** is not available for plugin configurations - use Run.
+
+**Real-device acceptance (recorded 2026-12-23, Redmi 6A API 28
+`dea7de7b7d29`).** `tests/flutter_device_acceptance.rs` drives the shipped
+fixture through `Studio::run_active`: `flutter run -d dea7de7b7d29` built,
+installed and launched the probe app, its output printed the Dart VM service
+URI (`http://127.0.0.1:51708/0SnPLrUEK3M=/`), `send_run_input("r")` produced a
+confirmed reload (`Reloaded` in the run log), the DevTools tool window started
+`dart devtools --no-launch-browser --machine <uri>` and reported
+`server.started` on `127.0.0.1:9100`, and `q` ended both the run and the app
+process. The test is ignored by default; set `RUSTUDIO_FLUTTER_DEVICE`, and
+`RUSTUDIO_FLUTTER_PROJECT` (a Flutter project folder) plus optionally
+`RUSTUDIO_FLUTTER_PACKAGE` (default `com.example.probe_app`).
+
+On the Redmi 6A the first install failed with
+`INSTALL_FAILED_USER_RESTRICTED: Install canceled by user` until **Developer
+options > Install via USB** and **USB debugging (Security settings)** were
+enabled on the phone. Hot Restart (`R`) is not recorded on a device yet.
 
 ## Editor features
 
@@ -120,9 +135,10 @@ server URL) and Stop/Close buttons. The Flutter Widget Inspector is inside
 DevTools. A required input that is missing is refused with a message; the
 command never starts with an empty value.
 
-Not yet proven against an on-device app: the Redmi 6A refused the debug APK
-install (`INSTALL_FAILED_USER_RESTRICTED`, a MIUI USB-install setting), so no
-VM service URI was produced by a real `flutter run` on this machine.
+Proven on the Redmi 6A: the acceptance test opened the tool window with the
+VM service URI from the running app, and DevTools answered `server.started` on
+`127.0.0.1:9100`. The DevTools page itself (and the Widget Inspector inside
+it) was not opened in a browser here.
 
 ## Debugging: what works today
 
@@ -149,28 +165,25 @@ Does not work yet:
 - No breakpoint UI.
 - No stack or variables UI.
 - No DAP event pump loop in the UI.
-- Hot reload/restart is unproven end to end: the Build panel has **Hot
-  Reload** (`r`) and **Hot Restart** (`R`) buttons for a running plugin run,
-  but the Redmi 6A refused the APK install, so no on-device run was observed.
-  DevTools is available from **Plugin Tools** once a run prints its VM service
-  URI.
+- Hot Restart (`R`) is not yet recorded on a device (Hot Reload is).
 
 Until then, use `flutter run` from a terminal for a real Flutter debug session;
-Rust Studio can still edit the project and run the configured target.
+Rust Studio can edit the project, run the configured target, hot reload, and
+open DevTools from **Plugin Tools** once a run prints its VM service URI.
 
 ## How this compares to Android Studio
 
 The official Flutter and Dart plugins in Android Studio are the reference; the
 full matrix is `.coding-progress/DART-FLUTTER-AS-PARITY.md`. Of 19 documented
-behaviors, 1 is proven, 9 are partial, 8 are not implemented and 1 is blocked.
+behaviors, 5 are proven, 8 are partial, 6 are not implemented and 0 are
+blocked.
 
-- Proven: analysis on the fly - the real Dart Analysis Server reports and clears
-  `.dart` problems.
+- Proven: analysis on the fly, running on the Redmi 6A, Hot Reload, sending app
+  output back to the IDE, and launching DevTools.
 - Gap 1: debugging with breakpoints - no Dart session UI; Debug still starts JDWP.
-- Gap 2: hot reload / hot restart - the Build panel buttons (`r`/`R`) exist for
-  plugin runs, and DevTools opens from **Plugin Tools**, but a device run is
-  unproven (the Redmi 6A refused the APK install with a MIUI user-restriction
-  error).
+- Gap 2: hot reload / hot restart - the Build panel buttons (`r`/`R`) exist
+  for plugin runs, Hot Reload and DevTools are proven on the Redmi 6A (Hot
+  Restart is not yet), and the Widget Inspector page itself was not opened.
 - Gap 3: Dart editor intelligence - completion, hover, definition, format,
   code actions, rename, signature help and outline now go to the plugin
   server; proven with a fake server, and the real server answers the same
@@ -205,7 +218,8 @@ The Widget Inspector is reached through the DevTools tool window (M3).
 - **`INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`** - the phone
   refused the debug APK (seen on the Redmi 6A, MIUI). Unlock the phone, turn on
   Developer options > Install via USB (and USB debugging security settings),
-  then run again and accept the install prompt on the phone.
+  then run again and accept the install prompt on the phone; the install then
+  succeeds (verified on the Redmi 6A).
 
 More detail: [`plugins.md`](plugins.md) for the manifest reference, the
 registry rules and the security model; `.coding-progress/PLUGIN-M2-EVIDENCE.md`
