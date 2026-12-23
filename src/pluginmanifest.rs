@@ -2,7 +2,7 @@
 //!
 //! A plugin is a folder with a `plugin.toml` that declares what it adds to the
 //! IDE: language servers, debug adapters, run configurations, project
-//! templates and file types. This module owns that shape plus a small TOML
+//! templates, file types and named commands. This module owns that shape plus a small TOML
 //! reader and writer for the subset a manifest uses, kept to `std` so a
 //! manifest can be read anywhere without pulling in a TOML crate.
 //!
@@ -31,6 +31,8 @@ pub struct Manifest {
     pub runs: Vec<RunContribution>,
     /// Project templates offered by the new-project wizard.
     pub templates: Vec<TemplateContribution>,
+    /// Named commands offered in the command palette.
+    pub commands: Vec<CommandContribution>,
     /// File extension to language id pairs.
     pub filetypes: Vec<(String, String)>,
 }
@@ -76,6 +78,17 @@ pub struct TemplateContribution {
     /// Key from the table header; also the default label.
     pub key: String,
     /// Label shown in the new-project wizard.
+    pub label: String,
+    /// Command template, may contain `{placeholders}`.
+    pub command: String,
+}
+
+/// A named command: `[contributes.commands.<id>]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandContribution {
+    /// Key from the table header; also the default label.
+    pub key: String,
+    /// Label shown in the command palette.
     pub label: String,
     /// Command template, may contain `{placeholders}`.
     pub command: String,
@@ -181,6 +194,14 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
                     _ => {}
                 }
             }
+            Section::Commands(table_key) => {
+                let contribution = command_entry(&mut manifest, table_key);
+                match key {
+                    "label" => contribution.label = string_value(value, key, line)?,
+                    "command" => contribution.command = string_value(value, key, line)?,
+                    _ => {}
+                }
+            }
             Section::Filetypes => {
                 let language = string_value(value, key, line)?;
                 manifest.filetypes.push((key.to_string(), language));
@@ -229,6 +250,14 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         if contribution.command.trim().is_empty() {
             return Err(format!(
                 "template contribution `contributes.templates.{}` is missing the required `command` field",
+                contribution.key
+            ));
+        }
+    }
+    for contribution in &manifest.commands {
+        if contribution.command.trim().is_empty() {
+            return Err(format!(
+                "command contribution `contributes.commands.{}` is missing the required `command` field",
                 contribution.key
             ));
         }
@@ -283,6 +312,11 @@ pub fn to_text(manifest: &Manifest) -> String {
         out.push_str(&format!("label = {}\n", quote(&contribution.label)));
         out.push_str(&format!("command = {}\n", quote(&contribution.command)));
     }
+    for contribution in &manifest.commands {
+        out.push_str(&format!("\n[contributes.commands.{}]\n", contribution.key));
+        out.push_str(&format!("label = {}\n", quote(&contribution.label)));
+        out.push_str(&format!("command = {}\n", quote(&contribution.command)));
+    }
     if !manifest.filetypes.is_empty() {
         out.push_str("\n[contributes.filetypes]\n");
         for (key, language) in &manifest.filetypes {
@@ -326,6 +360,7 @@ enum Section {
     Dap(String),
     Run(String),
     Template(String),
+    Commands(String),
     Filetypes,
     /// A table this host does not know; its lines are skipped.
     Other,
@@ -345,6 +380,9 @@ impl Section {
             ["contributes", "run", rest @ ..] if !rest.is_empty() => Section::Run(rest.join(".")),
             ["contributes", "templates", rest @ ..] if !rest.is_empty() => {
                 Section::Template(rest.join("."))
+            }
+            ["contributes", "commands", rest @ ..] if !rest.is_empty() => {
+                Section::Commands(rest.join("."))
             }
             ["contributes", "filetypes"] => Section::Filetypes,
             _ => Section::Other,
@@ -369,7 +407,7 @@ fn is_known(section: &Section, key: &str) -> bool {
         Section::Root => matches!(key, "id" | "name" | "version" | "api" | "capabilities"),
         Section::Lsp(_) | Section::Dap(_) => matches!(key, "command" | "args"),
         Section::Run(_) => matches!(key, "label" | "command" | "requires"),
-        Section::Template(_) => matches!(key, "label" | "command"),
+        Section::Template(_) | Section::Commands(_) => matches!(key, "label" | "command"),
         Section::Filetypes => true,
         Section::Other => false,
     }
@@ -581,6 +619,19 @@ fn template_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut Template
         .expect("entry was just pushed")
 }
 
+/// Find or create the command entry for `key`.
+fn command_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut CommandContribution {
+    if let Some(index) = manifest.commands.iter().position(|entry| entry.key == key) {
+        return &mut manifest.commands[index];
+    }
+    manifest.commands.push(CommandContribution {
+        key: key.to_string(),
+        label: key.to_string(),
+        ..CommandContribution::default()
+    });
+    manifest.commands.last_mut().expect("entry was just pushed")
+}
+
 /// Quote a string so [`parse_string`] reads it back unchanged.
 fn quote(value: &str) -> String {
     let mut out = String::from("\"");
@@ -737,6 +788,43 @@ dart = "dart"
         assert_eq!(manifest.templates[0].key, "flutter_app");
         assert_eq!(manifest.templates[0].label, "Flutter App");
         assert_eq!(manifest.templates[0].command, "flutter create {name}");
+    }
+
+    #[test]
+    fn parses_command_contribution_and_defaults_its_label() {
+        let manifest = parse(
+            "id = \"p\"\napi = 1\n[contributes.commands.flutter_hot_reload]\ncommand = \"flutter hot-reload\"\n",
+        )
+        .expect("commands manifest parses");
+        assert_eq!(manifest.commands.len(), 1);
+        assert_eq!(manifest.commands[0].key, "flutter_hot_reload");
+        assert_eq!(
+            manifest.commands[0].label, "flutter_hot_reload",
+            "label falls back to the key"
+        );
+        assert_eq!(manifest.commands[0].command, "flutter hot-reload");
+        assert_eq!(
+            parse(&to_text(&manifest)).expect("written manifest parses"),
+            manifest
+        );
+    }
+
+    #[test]
+    fn parses_command_label_and_merges_repeated_tables() {
+        let text = "id = \"p\"\napi = 1\n[contributes.commands.restart]\nlabel = \"Restart Server\"\n[contributes.commands.restart]\ncommand = \"dart restart\"\n";
+        let manifest = parse(text).expect("repeated commands table parses");
+        assert_eq!(manifest.commands.len(), 1);
+        assert_eq!(manifest.commands[0].label, "Restart Server");
+        assert_eq!(manifest.commands[0].command, "dart restart");
+    }
+
+    #[test]
+    fn missing_command_contribution_command_is_an_error() {
+        let error =
+            parse("id = \"p\"\napi = 1\n[contributes.commands.restart]\nlabel = \"Restart\"\n")
+                .expect_err("command is required");
+        assert!(error.contains("contributes.commands.restart"), "{error}");
+        assert!(error.contains("`command`"), "{error}");
     }
 
     #[test]
@@ -1321,8 +1409,8 @@ exe = "C:\\bin\\tool.exe"
                 text.push_str(&format!("{extension} = \"{language_id}\"\n"));
             }
 
-            let manifest = parse(&text)
-                .unwrap_or_else(|error| panic!("{language} manifest: {error}"));
+            let manifest =
+                parse(&text).unwrap_or_else(|error| panic!("{language} manifest: {error}"));
 
             assert_eq!(manifest.id, format!("{language}-toolchain"));
             assert_eq!(manifest.name, format!("{language} toolchain"));
@@ -1358,16 +1446,13 @@ exe = "C:\\bin\\tool.exe"
             let expected: Vec<(String, String)> = family
                 .filetypes
                 .iter()
-                .map(|(extension, language_id)| {
-                    (extension.to_string(), language_id.to_string())
-                })
+                .map(|(extension, language_id)| (extension.to_string(), language_id.to_string()))
                 .collect();
             assert_eq!(manifest.filetypes, expected, "{language}");
 
             let written = to_text(&manifest);
             assert_eq!(
-                parse(&written)
-                    .unwrap_or_else(|error| panic!("{language} round trip: {error}")),
+                parse(&written).unwrap_or_else(|error| panic!("{language} round trip: {error}")),
                 manifest,
                 "{language} must round-trip through to_text/parse"
             );
