@@ -7,11 +7,14 @@ and Compose support stays built-in; everything else is a plugin.
 > **Status.** M1 is **implemented**: `plugin.toml` manifests
 > (`pluginmanifest`), the folder registry (`pluginregistry`), per-language
 > LSP routing in the studio (`pluginlsp`) and the Plugins dialog. M2
-> (Flutter run/debug) is **in progress**: the run-configuration and template
-> model (`pluginrun`) and the debug-adapter model (`dartdebug`) exist, but
-> the studio does not consume them yet. M3 (tool windows, grammar, settings
-> surface) and M4 (capability enforcement, install UX, marketplace prep) are
-> **planned**. Each section below says which milestone a feature belongs to.
+> (Flutter run/debug) is **in progress**: plugin run configurations join the
+> run picker with `{device}` expansion, the `Flutter App` template is in the
+> New Project wizard, and the Dart DAP launch request is written through the
+> debugger transport. Running the app on a device, a breakpoint UI for DAP
+> sessions and the Widget Inspector are not done. M3 (tool windows, grammar,
+> settings surface) and M4 (capability enforcement, install UX, marketplace
+> prep) are **planned**. Each section below says which milestone a feature
+> belongs to.
 
 ## What a plugin is
 
@@ -167,15 +170,43 @@ What the IDE does with it:
    are not yet available to Dart, and the status bar still labels a running
    server "Kotlin LSP".
 3. The run configuration appears in the run picker; `{device}` is filled from
-   the existing adb/emulator discovery (M2, in progress - `pluginrun` has the
-   model, the studio does not consume it yet).
-4. The debug adapter is launched for Dart debug sessions and wired to the
-   existing debugger client (M2, in progress - `dartdebug` resolves an adapter
-   from the registry, but no debug session calls it yet).
-5. The wizard offers `Flutter App`, runs `flutter create`, and opens the new
-   project (M2, in progress - templates parse, the wizard is not wired).
+   the device selected in the device menu (the same adb/emulator list). A
+   `requires = ["device"]` entry refuses to run with `Select a device first.`,
+   and Run streams the command into the Build panel (M2, in progress - the
+   picker, expansion and start path are wired and unit-tested; a real
+   `flutter run` on a device is not recorded yet).
+4. The Dart debug launch is built by `dartdebug::launch_request` /
+   `launch_frame` and written through the existing debugger transport
+   (`start_dart_debug`) (M2, in progress - the frame is unit-tested, but no UI
+   path calls it yet: the studio does not spawn the adapter, there is no DAP
+   event pump or breakpoint UI, and the Debug button still only attaches
+   JDWP).
+5. The wizard offers `Flutter App`, runs `flutter create` as a hidden
+   background child (`TemplateJob`), and opens the new project with
+   `lib/main.dart` (M2, in progress - wired and covered by a GUI test; the
+   created app still needs a device to run).
 6. Later: Dart grammar highlighting, a Flutter Widget Inspector tool window
    fed by the VM service, and a per-plugin settings page (M3, planned).
+
+### Flutter toolchain evidence (M2)
+
+Recorded on 2026-12-23 on this machine with Flutter 3.50.1 (stable, Dart
+3.14.0, DevTools 2.61.0) - full output in
+`.coding-progress/PLUGIN-M2-EVIDENCE.md`:
+
+- `flutter create --org com.example --project-name probe_app probe_app`
+  wrote 131 files with a working `pubspec.yaml`, `lib/main.dart`,
+  `android/` and the expected `applicationId` (`com.example.probe_app`).
+- `flutter build apk --debug` built
+  `build\app\outputs\flutter-apk\app-debug.apk` (150.79 MB) in 299.4 s with
+  the real Android SDK/Gradle - no device needed.
+- `flutter debug-adapter` exists and answered a DAP `initialize` request
+  (`clientID "rstudio"`, `adapterID "dart"`) with a 611-byte response that
+  advertises exception breakpoint filters, conditional breakpoints and
+  ANSI/clipboard styling - the adapter the plugin declares is real.
+
+`adb devices` listed no device, so running on a device and stopping at a
+breakpoint are not evidenced yet.
 
 No Rust code in the IDE understands Dart - it only starts processes and reads
 their output.

@@ -8,7 +8,7 @@ tree (git status -sb); last 5 commits 1377479, 779d0db, 08f14f2, f1d371f, bebdd3
 
 - Full workspace (GATE-REPORT-12.md, 2026-12-23, HEAD 1377479, dirty shared tree): 23 targets, **11389 passed / 0 failed / 7 ignored**, exit 0; lib **11184**, GUI **135**; 11396 ran, no failing names.
 - The 7 ignored are real-environment checks needing SDK + JDK + warm Gradle cache and/or a device, plus the real Dart Analysis Server check (GATE-REPORT-12.md; PLUGIN-M1-EVIDENCE.md).
-- Plugin system M1 (PLUGIN-M1-EVIDENCE.md): six plugin modules (`pluginmanifest`, `pluginregistry`, `pluginrun`, `plugininstall`, `pluginlsp`, `pluginlifecycle`) plus `dartdebug`; `.dart` routed to the plugin LSP with restart on language switch; Plugins dialog; real Dart Analysis Server acceptance 1 passed (Dart 3.14) - M2 (run configs/templates/DAP) in progress.
+- Plugin system M1 (PLUGIN-M1-EVIDENCE.md): six plugin modules (`pluginmanifest`, `pluginregistry`, `pluginrun`, `plugininstall`, `pluginlsp`, `pluginlifecycle`) plus `dartdebug`; `.dart` routed to the plugin LSP with restart on language switch; Plugins dialog; real Dart Analysis Server acceptance 1 passed (Dart 3.14) - M2 in progress: run configurations, the Flutter App wizard template and the Dart DAP launch framing are in; run-on-device, breakpoint UI and Widget Inspector are outstanding (PLUGIN-M2-EVIDENCE.md, PLUGIN-M2-WIRING.md).
 
 ## Clippy and fmt
 

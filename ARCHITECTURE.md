@@ -75,6 +75,22 @@ The grouping below is by name and by the layer table; the complete list is
 | GUI | `gui`, `device_tools_panel`, `themeinspector`, `uihierarchy`, `multiwindow`, `zoomfit` | egui widgets and panels |
 | CLI / automation | `main`, `startup`, `generictasks`, `orchestrator`, `repoaudit` | The `rstudio` binary and tooling |
 
+### Plugin system
+
+Plugins add toolchains without linking foreign code: every contribution is a process description, and the host only spawns child processes.
+
+| Module | Role |
+|---|---|
+| `pluginlifecycle` | Manifest/extension model: `HOST_PLUGIN_API` (305), the enabled/disabled listing and the pure install, disable, update and discover decisions. |
+| `pluginmanifest` | `plugin.toml` shape and a std-only reader/writer for the manifest subset (tables, arrays, comments; unknown keys ignored). |
+| `pluginregistry` | Scans the installed folders, keeps enabled plugins on the host's API line and resolves contributions - language servers, DAP adapters, run configurations, templates - first plugin wins per language. |
+| `pluginrun` | Run configurations and project templates as host values; `{placeholder}` expansion (`{device}`, `{org}`, `{name}`). Pure, never spawns. |
+| `plugininstall` | On-disk management under `<home>/RustStudio/plugins/<id>`: list installed, toggle the `disabled` marker, copy or replace a plugin. |
+| `pluginlsp` | Turns a `ServerSpec` into a command line and a `Command`, and starts the `LspClient` for it. |
+| `dartdebug`, `dapclient` | Dart/Flutter DAP: `dartdebug` is the pure adapter spec, launch request/frame and header parsing; `dapclient` owns the adapter child and the framed DAP conversation. |
+
+Studio holds one `Registry` in its `plugin_registry` field (`src/studio.rs`), loaded from `%APPDATA%\RustStudio\plugins` at startup by `load_default_plugins`. Opening a file resolves its language with `lsp::language_id`: Kotlin keeps the built-in client, any other language starts the plugin's server, and `lsp_serving` records which language the running client serves so a language switch restarts it. Plugin run entries join the run picker, templates feed the new-project wizard, and `start_dart_debug` builds the Dart launch frame. User-facing details are in [`docs/plugins.md`](docs/plugins.md).
+
 ## Layers
 
 | Layer | Where | Rule |

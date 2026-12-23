@@ -100,13 +100,16 @@ parameter info and document/workspace symbols are wired through `lsp.rs` and
 
 ### Plugins
 
-State: M1 done, M2 in progress - manifest model, registry, Dart language routing and the Plugins dialog are in; Flutter run/debug wiring is being built. Android and Compose stay built-in; other toolchains are plugins (`docs/plugins.md`).
+State: M1 done, M2 in progress - manifest model, registry, Dart language routing and the Plugins dialog are in; plugin run configurations and the Flutter App wizard template are wired, Dart DAP launch is partially wired. Android and Compose stay built-in; other toolchains are plugins (`docs/plugins.md`).
 
 - **M1** Manifest (`plugin.toml` parse/install/disable/update, `HOST_PLUGIN_API = 305` in `src/pluginlifecycle.rs`), the contribution registry (`pluginregistry`) and the install directory under `%APPDATA%\RustStudio\plugins\`, with a `disabled` marker file to switch a plugin off - done.
 - **M1** `.dart` files routed to the plugin's `dart language-server` through `LspClient`, restarting the client on a language switch (`lsp_serving`); Plugins dialog in the Build panel - done.
 - **M1** Real Dart Analysis Server acceptance passed (Dart 3.14, `cargo test --locked --lib real_dart_analysis_server -- --ignored`) - done.
-- **M2** Run configurations and project templates from manifest entries with `{device}`/`{org}`/`{name}` substitution - in progress.
-- **M2** Flutter run/debug: DAP adapter launched and connected to the existing debugger client; Dart debug spec - in progress.
+- **M2** Run configurations from manifest entries join the run picker; `{device}` expands from the selected device, `requires = ["device"]` is enforced (`Select a device first.`) and plugin runs stream into the Build panel (`refresh_plugin_configs`, `start_plugin_run`; tests `plugin_run_configs_join_the_synced_variants`, `plugin_run_expands_the_selected_device`, `start_plugin_run_streams_a_fake_command_into_the_build_panel`) - in progress, no device run recorded.
+- **M2** Project templates in the New Project wizard: `Flutter App` runs `flutter create` as a hidden background child and opens the new project (`start_plugin_template`, `TemplateJob`; GUI test `welcome_wizard_lists_a_plugin_template`) - in progress.
+- **M2** Flutter run/debug: `flutter debug-adapter` resolves from the registry and the DAP launch frame is written through the debugger transport (`start_dart_debug`; unit-tested) - in progress, no UI path or DAP event pump yet.
+- **M2 evidence** Flutter 3.50.1 stable on the machine: `flutter create` works, `flutter build apk --debug` succeeds (150.79 MB APK, 299.4 s), `flutter debug-adapter` answers a DAP `initialize` (611-byte response) - `.coding-progress/PLUGIN-M2-EVIDENCE.md`.
+- **M2 remaining** Run on a device (`adb devices` lists none), breakpoint UI for Dart DAP sessions, Widget Inspector tool window (grouped with the M3 tool windows).
 - **M3** Declarative tool windows (e.g. Widget Inspector), grammar highlighting, per-plugin settings page - planned.
 - **M4** Host capability enforcement (`spawn`, `project-read`/`project-write`, `network`), install UX, marketplace prep - planned.
 
