@@ -980,6 +980,18 @@ impl SyncState {
     }
 }
 
+/// One plugin tool window that is running its manifest command.
+pub struct ToolWindowSession {
+    /// Contribution key (`[contributes.toolwindows.<key>]`).
+    pub key: String,
+    /// Label shown in the window title.
+    pub label: String,
+    /// The command after placeholder expansion, shown for reference.
+    pub command: String,
+    /// The hidden child process and its captured output.
+    pub run: Run,
+}
+
 /// The rule the CLI enforces, applied before a wrapper can start.
 pub fn validate_task(task: &str) -> Result<(), String> {
     let task = task.trim();
@@ -2758,6 +2770,10 @@ pub struct Studio {
     pub plugins_error: Option<String>,
     /// Resolved plugin contributions: language servers from plugin folders.
     pub plugin_registry: crate::pluginregistry::Registry,
+    /// Open plugin tool window (M3): a running command and its output.
+    pub tool_window: Option<ToolWindowSession>,
+    /// Whether the Plugin Tools window is shown.
+    pub tool_window_open: bool,
     /// Tool windows.
     pub show_project: bool,
     pub show_build: bool,
@@ -4604,6 +4620,8 @@ impl Studio {
             plugins_listing: String::new(),
             plugins_error: None,
             plugin_registry: crate::pluginregistry::Registry::new(),
+            tool_window: None,
+            tool_window_open: false,
             show_project: true,
             show_build: false,
             show_structure: false,
@@ -6818,7 +6836,10 @@ impl Studio {
         if self.lsp.is_none() {
             return;
         }
-        if self.lsp_serving.as_deref() != crate::lsp::language_id(path) {
+        let Some(language) = self.lsp_language_for(path) else {
+            return;
+        };
+        if self.lsp_serving.as_deref() != Some(language.as_str()) {
             return;
         }
         if self.lsp_sent.get(path).map(String::as_str) == Some(text.as_str()) {
@@ -7057,20 +7078,47 @@ impl Studio {
     /// Short status for the status bar.
     pub fn lsp_status(&self) -> Option<String> {
         if let Some(client) = self.lsp.as_ref() {
+            let name = self.lsp_server_name();
             let capabilities = client.capability_summary();
             if capabilities.is_empty() {
-                Some("Kotlin LSP".to_string())
+                Some(format!("{name} LSP"))
             } else {
-                Some(format!("Kotlin LSP: {capabilities}"))
+                Some(format!("{name} LSP: {capabilities}"))
             }
         } else {
             self.lsp_error.clone()
         }
     }
 
+    /// Display name of the language the running client serves.
+    fn lsp_server_name(&self) -> String {
+        let language = self.lsp_serving.as_deref().unwrap_or("kotlin");
+        let mut chars = language.chars();
+        match chars.next() {
+            Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+            None => "Kotlin".to_string(),
+        }
+    }
+
+    /// Whether the running language server owns `path`.
+    ///
+    /// Kotlin keeps the built-in server; every other file needs a plugin
+    /// server whose language the running client is actually serving. Editor
+    /// commands use this instead of a Kotlin-only check, so plugin languages
+    /// get completion, hover, definition and the rest from their own server.
+    fn lsp_language_for(&self, path: &Path) -> Option<String> {
+        self.lsp.as_ref()?;
+        if crate::lsp::language_id(path) == Some("kotlin") {
+            return Some("kotlin".to_string());
+        }
+        let server = self.plugin_lsp_for(path)?;
+        (self.lsp_serving.as_deref() == Some(server.language.as_str()))
+            .then(|| server.language.clone())
+    }
+
     /// Language-server go-to-definition at a character offset.
     fn lsp_goto_definition(&mut self, path: &Path, offset: usize) -> Result<(), String> {
-        if crate::lsp::language_id(path) != Some("kotlin") {
+        if self.lsp_language_for(path).is_none() {
             return Ok(());
         }
         let Some(client) = self.lsp.as_ref() else {
@@ -7099,7 +7147,7 @@ impl Studio {
             let Some(doc) = self.doc() else {
                 return Ok(());
             };
-            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+            if self.lsp_language_for(&doc.path).is_none() {
                 return Ok(());
             }
             let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
@@ -7111,13 +7159,13 @@ impl Studio {
 
     /// Find Usages for the symbol at the caret (Alt+F7).
     pub fn lsp_find_usages_at_caret(&mut self) -> Result<(), String> {
-        // Without a Kotlin server, fall back to the local scope-aware search.
-        let kotlin_with_server = self.lsp.is_some()
-            && self
-                .doc()
-                .map(|doc| crate::lsp::language_id(&doc.path) == Some("kotlin"))
-                .unwrap_or(false);
-        if !kotlin_with_server {
+        // Without a server that owns this file, fall back to the local
+        // scope-aware search.
+        let server_owns_file = self
+            .doc()
+            .map(|doc| self.lsp_language_for(&doc.path).is_some())
+            .unwrap_or(false);
+        if !server_owns_file {
             return self.find_usages_locally();
         }
         let locations = {
@@ -7127,7 +7175,7 @@ impl Studio {
             let Some(doc) = self.doc() else {
                 return Ok(());
             };
-            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+            if self.lsp_language_for(&doc.path).is_none() {
                 return Ok(());
             }
             let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
@@ -7455,6 +7503,7 @@ impl Studio {
             return self.format_kotlin_active();
         }
         let mut range_failed = false;
+        let language;
         let edits = {
             let Some(client) = self.lsp.as_ref() else {
                 return Ok(());
@@ -7462,9 +7511,10 @@ impl Studio {
             let Some(doc) = self.doc() else {
                 return Ok(());
             };
-            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+            let Some(owned) = self.lsp_language_for(&doc.path) else {
                 return Ok(());
-            }
+            };
+            language = owned;
             let (start, end) = (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor));
             if start != end {
                 match client.range_formatting(&doc.path, &doc.text, start, end) {
@@ -7481,7 +7531,13 @@ impl Studio {
             }
         };
         if range_failed {
-            return self.format_kotlin_active();
+            // Only Kotlin has a local selection formatter; for other
+            // servers a missing rangeFormatting means no formatting.
+            return if language == "kotlin" {
+                self.format_kotlin_active()
+            } else {
+                Ok(())
+            };
         }
         if edits.is_empty() {
             return Ok(());
@@ -7638,7 +7694,7 @@ impl Studio {
             let Some(doc) = self.doc() else {
                 return Ok(());
             };
-            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+            if self.lsp_language_for(&doc.path).is_none() {
                 return Ok(());
             }
             let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
@@ -7863,7 +7919,7 @@ impl Studio {
             let Some(doc) = self.doc() else {
                 return Ok(());
             };
-            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+            if self.lsp_language_for(&doc.path).is_none() {
                 return Ok(());
             }
             let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
@@ -7981,10 +8037,8 @@ impl Studio {
             let Some(doc) = self.doc() else {
                 return Ok(());
             };
-            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
-                return Err(
-                    "Rename currently supports Kotlin files with a language server.".to_string(),
-                );
+            if self.lsp_language_for(&doc.path).is_none() {
+                return Err("Rename needs a language server that serves this file.".to_string());
             }
             let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
             client.rename(&doc.path, line, character, &new_name)?
@@ -8085,7 +8139,7 @@ impl Studio {
             let Some(doc) = self.doc() else {
                 return Ok(());
             };
-            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
+            if self.lsp_language_for(&doc.path).is_none() {
                 return Ok(());
             }
             let (line, character) = crate::lsp::position_at(&doc.text, doc.caret);
@@ -9270,6 +9324,117 @@ impl Studio {
             .map_err(|error| format!("Could not write to the running process: {error}"))
     }
 
+    /// Tool windows contributed by the loaded plugins.
+    pub fn tool_windows(&self) -> &[crate::pluginrun::ToolWindow] {
+        &self.plugin_registry.toolwindows
+    }
+
+    /// Values a tool window command is expanded with.
+    ///
+    /// `{project}` is the open project root, `{device}` the selected device
+    /// serial, and `{vm_service}` the Dart VM service URI printed by the
+    /// active run. A `requires` entry that is missing is an error, not an
+    /// empty value.
+    fn tool_window_values(
+        &self,
+        window: &crate::pluginrun::ToolWindow,
+    ) -> Result<Vec<(String, String)>, String> {
+        let requires = |name: &str| crate::pluginrun::tool_window_requires(window, name);
+        if requires("device") && self.selected_device.is_none() {
+            return Err("Select a device first.".to_string());
+        }
+        let project = self
+            .project
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        if requires("project") && project.is_empty() {
+            return Err("Open a project first.".to_string());
+        }
+        let vm_service = self
+            .run
+            .as_ref()
+            .and_then(|run| crate::pluginrun::vm_service_from_log(&run.log.text()));
+        if requires("vm_service") && vm_service.is_none() {
+            return Err(
+                "Start the app with Run first: no Dart VM service URI is in the run output."
+                    .to_string(),
+            );
+        }
+        Ok(vec![
+            ("project".to_string(), project),
+            (
+                "device".to_string(),
+                self.selected_device.clone().unwrap_or_default(),
+            ),
+            ("vm_service".to_string(), vm_service.unwrap_or_default()),
+        ])
+    }
+
+    /// Start a plugin tool window command and show its output.
+    ///
+    /// The command runs hidden like every other plugin child. Starting a new
+    /// tool window stops the previous one, so one window owns one child.
+    pub fn open_tool_window(&mut self, key: &str) -> Result<(), String> {
+        let window = self
+            .plugin_registry
+            .tool_window(key)
+            .cloned()
+            .ok_or_else(|| format!("Unknown tool window '{key}'."))?;
+        let values = self.tool_window_values(&window)?;
+        let borrowed: Vec<(&str, &str)> = values
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let expanded = crate::pluginrun::expand(&window.command, &borrowed)?;
+        let (program, args) = crate::pluginrun::parts(&window.command, &borrowed)?;
+        if let Some(previous) = self.tool_window.take() {
+            let mut previous = previous;
+            if previous.run.is_running() {
+                previous.run.cancel();
+            }
+        }
+        let mut command = crate::pluginlsp::command_for(&program, &args);
+        if let Some(project) = &self.project {
+            command.current_dir(project);
+        }
+        crate::processext::hide_window(&mut command);
+        match Run::spawn(command, &window.label) {
+            Ok(run) => {
+                self.banner = None;
+                self.tool_window = Some(ToolWindowSession {
+                    key: window.key,
+                    label: window.label,
+                    command: expanded,
+                    run,
+                });
+                self.tool_window_open = true;
+                Ok(())
+            }
+            Err(error) => {
+                let message = format!("Could not start {}: {error}", window.label);
+                self.banner = Some(Banner::Error(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
+    /// Stop the running tool window command, keeping its output visible.
+    pub fn stop_tool_window(&mut self) {
+        if let Some(window) = self.tool_window.as_mut() {
+            if window.run.is_running() {
+                window.run.cancel();
+            }
+        }
+    }
+
+    /// Stop and drop the tool window session.
+    pub fn close_tool_window(&mut self) {
+        self.stop_tool_window();
+        self.tool_window = None;
+        self.tool_window_open = false;
+    }
+
     /// Rebuild the active variant without deploying (RS-095): the assemble
     /// task reruns every action but nothing is installed or launched.
     pub fn rebuild_active(&mut self) -> Result<(), String> {
@@ -9350,6 +9515,9 @@ impl Studio {
         self.snapshot_recovery_if_due();
         if let Some(run) = self.run.as_mut() {
             run.poll();
+        }
+        if let Some(window) = self.tool_window.as_mut() {
+            window.run.poll();
         }
         self.poll_template_job();
         self.poll_find_in_files();
@@ -20625,9 +20793,7 @@ impl Studio {
         let symbols = {
             let client = self.lsp.as_ref()?;
             let doc = self.doc()?;
-            if crate::lsp::language_id(&doc.path) != Some("kotlin") {
-                return None;
-            }
+            self.lsp_language_for(&doc.path)?;
             client.document_symbols(&doc.path).ok()?
         };
         Some(crate::structure::from_lsp_symbols(&symbols))
@@ -30831,6 +30997,179 @@ while ($true) {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Editor commands must ask the plugin server that owns the file, not
+    /// stop at a Kotlin-only check. A PowerShell fake server answers hover,
+    /// completion, definition and document symbols for a Dart document.
+    #[cfg(windows)]
+    #[test]
+    fn dart_editor_commands_ask_the_plugin_server() {
+        const FAKE_LSP: &str = r#"$ErrorActionPreference = 'Stop'
+$stdin = [Console]::OpenStandardInput()
+$stdout = [Console]::OpenStandardOutput()
+$script:docUri = ''
+
+function Read-Line([System.IO.Stream]$stream) {
+    $line = ''
+    while ($true) {
+        $b = $stream.ReadByte()
+        if ($b -lt 0) { return $null }
+        if ($b -eq 10) { break }
+        if ($b -ne 13) { $line += [char]$b }
+    }
+    return $line
+}
+
+function Read-Body([System.IO.Stream]$stream, [int]$length) {
+    $buffer = New-Object byte[] $length
+    $read = 0
+    while ($read -lt $length) {
+        $n = $stream.Read($buffer, $read, $length - $read)
+        if ($n -le 0) { return $null }
+        $read += $n
+    }
+    return [System.Text.Encoding]::UTF8.GetString($buffer)
+}
+
+function Send([hashtable]$message) {
+    $json = $message | ConvertTo-Json -Compress -Depth 20
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    $header = [System.Text.Encoding]::ASCII.GetBytes("Content-Length: $($bytes.Length)`r`n`r`n")
+    $stdout.Write($header, 0, $header.Length)
+    $stdout.Write($bytes, 0, $bytes.Length)
+    $stdout.Flush()
+}
+
+while ($true) {
+    $length = 0
+    while ($true) {
+        $line = Read-Line $stdin
+        if ($null -eq $line) { exit 0 }
+        if ($line -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] }
+        if ($line -eq '') { break }
+    }
+    if ($length -le 0) { continue }
+    $body = Read-Body $stdin $length
+    if ($null -eq $body) { exit 0 }
+    $message = $body | ConvertFrom-Json
+    $method = $message.method
+    $id = $message.id
+    switch ($method) {
+        'initialize' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = @{ capabilities = @{ textDocumentSync = 1; hoverProvider = $true; completionProvider = @{}; definitionProvider = $true; documentSymbolProvider = $true } } })
+        }
+        'initialized' { }
+        'textDocument/didOpen' {
+            $script:docUri = $message.params.textDocument.uri
+        }
+        'textDocument/hover' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = @{ contents = @{ kind = 'markdown'; value = 'plugin hover: int add(int a, int b)' } } })
+        }
+        'textDocument/completion' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = @{ isIncomplete = $false; items = @(@{ label = 'pluginCompletionItem'; kind = 3 }) } })
+        }
+        'textDocument/definition' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = @(@{ uri = $script:docUri; range = @{ start = @{ line = 0; character = 4 }; end = @{ line = 0; character = 7 } } }) })
+        }
+        'textDocument/documentSymbol' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = @(@{ name = 'pluginMain'; kind = 12; range = @{ start = @{ line = 0; character = 0 }; end = @{ line = 0; character = 3 } }; selectionRange = @{ start = @{ line = 0; character = 0 }; end = @{ line = 0; character = 3 } } }) })
+        }
+        'shutdown' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = $null })
+        }
+        'exit' { exit 0 }
+        default {
+            if ($null -ne $id) {
+                Send (@{ jsonrpc = '2.0'; id = $id; result = $null })
+            }
+        }
+    }
+}
+"#;
+
+        let root = scratch("dart-editor-commands");
+        let script = root.join("fake-lsp.ps1");
+        fs::write(&script, FAKE_LSP).unwrap();
+        let mut studio = studio_for(&root);
+        studio.lsp_enabled = false;
+        let script_arg = script.display().to_string().replace('\\', "/");
+        let manifest = crate::pluginmanifest::parse(&format!(
+            "id = \"dart-flutter\"\napi = 305\n\
+             [contributes.lsp.dart]\n\
+             command = \"powershell\"\n\
+             args = [\"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{script_arg}\"]\n"
+        ))
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+
+        let dart = root.join("main.dart");
+        let text = "int add(int a, int b) { return a + b; }\nvoid main() { add(1, 2); }\n";
+        fs::write(&dart, text).unwrap();
+        studio.request_file(&dart);
+        assert!(
+            studio.lsp.is_some(),
+            "plugin server did not start: {:?}",
+            studio.lsp_error
+        );
+        assert_eq!(studio.lsp_serving.as_deref(), Some("dart"));
+        let call_offset = text.find("add(1").unwrap() + 1;
+        studio.tabs[studio.active_tab].set_caret(call_offset, call_offset);
+
+        // Hover comes from the plugin server.
+        studio.lsp_hover_at_caret().unwrap();
+        assert_eq!(
+            studio.hover_text.as_deref(),
+            Some("plugin hover: int add(int a, int b)")
+        );
+
+        // Completion comes from the plugin server.
+        studio.lsp_complete_at_caret().unwrap();
+        assert!(
+            studio
+                .completions
+                .iter()
+                .any(|item| item.label == "pluginCompletionItem"),
+            "plugin completions missing: {:?}",
+            studio
+                .completions
+                .iter()
+                .map(|item| &item.label)
+                .collect::<Vec<_>>()
+        );
+        studio.close_completion();
+
+        // Document symbols come from the plugin server.
+        let symbols = studio.lsp_document_symbols().expect("plugin outline");
+        assert!(
+            symbols.iter().any(|item| item.label == "pluginMain"),
+            "plugin symbols missing: {:?}",
+            symbols.iter().map(|item| &item.label).collect::<Vec<_>>()
+        );
+
+        // Go to definition moves the caret to the server's location (line 0).
+        studio.lsp_goto_definition(&dart, call_offset).unwrap();
+        assert!(
+            studio.tabs[studio.active_tab].caret < 10,
+            "definition did not move the caret: {}",
+            studio.tabs[studio.active_tab].caret
+        );
+
+        // The status bar names the running server, not always Kotlin.
+        let status = studio.lsp_status().expect("status line");
+        assert!(status.starts_with("Dart LSP"), "status: {status}");
+
+        // Another language without its own running server is not sent.
+        let python = root.join("main.py");
+        fs::write(&python, "print('hi')\n").unwrap();
+        studio.request_file(&python);
+        assert!(
+            !studio.lsp_sent.contains_key(&python),
+            "a python file was sent to the dart server"
+        );
+
+        studio.stop_lsp();
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn plugin_run_configs_join_the_synced_variants() {
         let root = scratch("plugin-run-configs");
@@ -31006,6 +31345,126 @@ while ($true) {
             studio.send_run_input("r").unwrap_err(),
             "Nothing is running."
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_tool_window_runs_a_fake_command_and_needs_known_key() {
+        if !cfg!(windows) {
+            return;
+        }
+        let root = scratch("tool-window-echo");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"tools\"\napi = 305\n\
+             [contributes.toolwindows.echo]\nlabel = \"Echo\"\n\
+             command = \"cmd.exe /c echo tool-window-ok\"\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+        assert_eq!(studio.tool_windows().len(), 1);
+        assert_eq!(
+            studio.open_tool_window("missing").unwrap_err(),
+            "Unknown tool window 'missing'."
+        );
+
+        studio.open_tool_window("echo").unwrap();
+        assert!(studio.tool_window_open, "starting a tool window opens it");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio
+            .tool_window
+            .as_ref()
+            .is_some_and(|w| w.run.is_running())
+            && std::time::Instant::now() < deadline
+        {
+            studio.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let session = studio.tool_window.as_ref().unwrap();
+        assert!(!session.run.is_running(), "the fake tool window exited");
+        assert_eq!(session.label, "Echo");
+        assert!(
+            session.run.log.text().contains("tool-window-ok"),
+            "output missing: {}",
+            session.run.log.text()
+        );
+        studio.close_tool_window();
+        assert!(studio.tool_window.is_none());
+        assert!(!studio.tool_window_open);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_tool_window_requires_and_expands_the_vm_service() {
+        if !cfg!(windows) {
+            return;
+        }
+        let root = scratch("tool-window-vm");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"tools\"\napi = 305\n\
+             [contributes.toolwindows.show]\nlabel = \"Show VM\"\n\
+             command = \"cmd.exe /c echo vm={vm_service}\"\nrequires = [\"vm_service\"]\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+        assert_eq!(
+            studio.open_tool_window("show").unwrap_err(),
+            "Start the app with Run first: no Dart VM service URI is in the run output."
+        );
+
+        // A fake plugin run prints the VM service line `flutter run` prints.
+        let command = "cmd.exe /c echo A Dart VM Service on Redmi is available at: http://127.0.0.1:51234/AbC=/"
+            .to_string();
+        let run = crate::pluginrun::RunConfig {
+            plugin: "dart-flutter".to_string(),
+            key: "flutter".to_string(),
+            label: "Flutter Run".to_string(),
+            command: command.clone(),
+            requires: Vec::new(),
+        };
+        studio.start_plugin_run(&run, &command, &root).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            studio.poll();
+            let seen = studio.run.as_ref().is_some_and(|run| {
+                crate::pluginrun::vm_service_from_log(&run.log.text()).is_some()
+            });
+            if seen || std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        studio.open_tool_window("show").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio
+            .tool_window
+            .as_ref()
+            .is_some_and(|w| w.run.is_running())
+            && std::time::Instant::now() < deadline
+        {
+            studio.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let session = studio.tool_window.as_ref().unwrap();
+        assert_eq!(
+            session.command,
+            "cmd.exe /c echo vm=http://127.0.0.1:51234/AbC=/"
+        );
+        assert!(
+            session
+                .run
+                .log
+                .text()
+                .contains("vm=http://127.0.0.1:51234/AbC=/"),
+            "output missing: {}",
+            session.run.log.text()
+        );
+        studio.close_tool_window();
+        studio.cancel_run();
+
         let _ = fs::remove_dir_all(&root);
     }
 

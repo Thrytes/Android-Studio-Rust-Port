@@ -24,5 +24,10 @@ requires = ["device"]
 label = "Flutter App"
 command = "flutter create --org {org} {name}"
 
+[contributes.toolwindows.devtools]
+label = "Flutter DevTools"
+command = "dart devtools --no-launch-browser --machine {vm_service}"
+requires = ["vm_service"]
+
 [contributes.filetypes]
 dart = "dart"

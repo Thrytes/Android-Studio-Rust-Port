@@ -9116,3 +9116,79 @@ fn hot_reload_and_hot_restart_buttons_write_to_a_running_plugin_run() {
     wait_for_run_end(&mut h);
     let _ = fs::remove_dir_all(&root);
 }
+
+// ---------------------------------------------------------------------------
+// M3 plugin tool windows: the Build panel's Plugin Tools button opens the
+// dialog, a contributed tool window starts its command hidden and its output
+// shows in the dialog, and Close stops the session.
+
+#[test]
+fn plugin_tools_dialog_starts_a_contributed_tool_window_and_shows_its_output() {
+    if !cfg!(windows) {
+        return;
+    }
+    let root = project_with("plugin-tools", &[("a.txt", "alpha")]);
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.save_actions.ensure_final_newline = false;
+    studio.load_project(&root);
+    let manifest = rstudio::pluginmanifest::parse(
+        "id = \"tools\"\napi = 305\n\
+         [contributes.toolwindows.echo]\nlabel = \"Echo Tool\"\n\
+         command = \"cmd.exe /c echo gui-tool-window-ok\"\n",
+    )
+    .expect("tool window manifest parses");
+    studio.plugin_registry.add_manifest(&manifest);
+    let mut h = wide_harness_for(studio);
+    h.run();
+
+    h.get_by_label("Build").click_accesskit();
+    h.run();
+    assert!(h.state().studio.show_build, "Build panel did not open");
+    h.get_by_label("Plugin Tools").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.tool_window_open,
+        "Plugin Tools did not open the tool window dialog"
+    );
+    assert!(
+        h.query_by_label("Echo Tool").is_some(),
+        "contributed tool window is not listed"
+    );
+
+    h.get_by_label("Echo Tool").click_accesskit();
+    h.step();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h
+        .state()
+        .studio
+        .tool_window
+        .as_ref()
+        .is_some_and(|window| window.run.is_running())
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.step();
+    }
+    let session = h
+        .state()
+        .studio
+        .tool_window
+        .as_ref()
+        .expect("the tool window session was not stored");
+    assert!(
+        session.run.log.text().contains("gui-tool-window-ok"),
+        "tool window output missing: {}",
+        session.run.log.text()
+    );
+    h.step();
+
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.tool_window.is_none(),
+        "Close did not drop the tool window session"
+    );
+    assert!(!h.state().studio.tool_window_open);
+    let _ = fs::remove_dir_all(&root);
+}

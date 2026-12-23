@@ -33,8 +33,27 @@ pub struct Manifest {
     pub templates: Vec<TemplateContribution>,
     /// Named commands offered in the command palette.
     pub commands: Vec<CommandContribution>,
+    /// Tool windows offered by the plugin, e.g. a DevTools launcher.
+    pub toolwindows: Vec<ToolWindowContribution>,
     /// File extension to language id pairs.
     pub filetypes: Vec<(String, String)>,
+}
+
+/// A tool window backed by a command: `[contributes.toolwindows.devtools]`.
+///
+/// Starting the tool window runs `command` as a hidden child process and
+/// shows its output in the tool window. `requires` names inputs that must be
+/// present first (`device`, `vm_service`, `project`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolWindowContribution {
+    /// Key from the table header; also the default label.
+    pub key: String,
+    /// Label shown in the tool window menu.
+    pub label: String,
+    /// Command template, may contain `{placeholders}`.
+    pub command: String,
+    /// Inputs that must exist before the window can start.
+    pub requires: Vec<String>,
 }
 
 /// A language server for one language: `[contributes.lsp.dart]`.
@@ -202,6 +221,15 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
                     _ => {}
                 }
             }
+            Section::ToolWindow(table_key) => {
+                let contribution = tool_window_entry(&mut manifest, table_key);
+                match key {
+                    "label" => contribution.label = string_value(value, key, line)?,
+                    "command" => contribution.command = string_value(value, key, line)?,
+                    "requires" => contribution.requires = array_value(value, key, line)?,
+                    _ => {}
+                }
+            }
             Section::Filetypes => {
                 let language = string_value(value, key, line)?;
                 manifest.filetypes.push((key.to_string(), language));
@@ -262,6 +290,14 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             ));
         }
     }
+    for contribution in &manifest.toolwindows {
+        if contribution.command.trim().is_empty() {
+            return Err(format!(
+                "tool window contribution `contributes.toolwindows.{}` is missing the required `command` field",
+                contribution.key
+            ));
+        }
+    }
 
     Ok(manifest)
 }
@@ -317,6 +353,20 @@ pub fn to_text(manifest: &Manifest) -> String {
         out.push_str(&format!("label = {}\n", quote(&contribution.label)));
         out.push_str(&format!("command = {}\n", quote(&contribution.command)));
     }
+    for contribution in &manifest.toolwindows {
+        out.push_str(&format!(
+            "\n[contributes.toolwindows.{}]\n",
+            contribution.key
+        ));
+        out.push_str(&format!("label = {}\n", quote(&contribution.label)));
+        out.push_str(&format!("command = {}\n", quote(&contribution.command)));
+        if !contribution.requires.is_empty() {
+            out.push_str(&format!(
+                "requires = {}\n",
+                quote_array(&contribution.requires)
+            ));
+        }
+    }
     if !manifest.filetypes.is_empty() {
         out.push_str("\n[contributes.filetypes]\n");
         for (key, language) in &manifest.filetypes {
@@ -361,6 +411,7 @@ enum Section {
     Run(String),
     Template(String),
     Commands(String),
+    ToolWindow(String),
     Filetypes,
     /// A table this host does not know; its lines are skipped.
     Other,
@@ -383,6 +434,9 @@ impl Section {
             }
             ["contributes", "commands", rest @ ..] if !rest.is_empty() => {
                 Section::Commands(rest.join("."))
+            }
+            ["contributes", "toolwindows", rest @ ..] if !rest.is_empty() => {
+                Section::ToolWindow(rest.join("."))
             }
             ["contributes", "filetypes"] => Section::Filetypes,
             _ => Section::Other,
@@ -408,6 +462,7 @@ fn is_known(section: &Section, key: &str) -> bool {
         Section::Lsp(_) | Section::Dap(_) => matches!(key, "command" | "args"),
         Section::Run(_) => matches!(key, "label" | "command" | "requires"),
         Section::Template(_) | Section::Commands(_) => matches!(key, "label" | "command"),
+        Section::ToolWindow(_) => matches!(key, "label" | "command" | "requires"),
         Section::Filetypes => true,
         Section::Other => false,
     }
@@ -630,6 +685,26 @@ fn command_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut CommandCo
         ..CommandContribution::default()
     });
     manifest.commands.last_mut().expect("entry was just pushed")
+}
+
+/// Find or create the tool window entry for `key`.
+fn tool_window_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut ToolWindowContribution {
+    if let Some(index) = manifest
+        .toolwindows
+        .iter()
+        .position(|entry| entry.key == key)
+    {
+        return &mut manifest.toolwindows[index];
+    }
+    manifest.toolwindows.push(ToolWindowContribution {
+        key: key.to_string(),
+        label: key.to_string(),
+        ..ToolWindowContribution::default()
+    });
+    manifest
+        .toolwindows
+        .last_mut()
+        .expect("entry was just pushed")
 }
 
 /// Quote a string so [`parse_string`] reads it back unchanged.
@@ -921,6 +996,32 @@ dart = "dart"
         let manifest = parse(text).expect("forward compatible manifest parses");
         assert_eq!(manifest.lsp.len(), 1);
         assert_eq!(manifest.lsp[0].command, "dart");
+    }
+
+    #[test]
+    fn tool_window_contributions_parse_round_trip_and_need_a_command() {
+        let text = "id = \"p\"\napi = 305\n\
+                    [contributes.toolwindows.devtools]\nlabel = \"DevTools\"\n\
+                    command = \"dart devtools {vm_service}\"\nrequires = [\"vm_service\"]\n";
+        let manifest = parse(text).expect("tool window manifest parses");
+        assert_eq!(manifest.toolwindows.len(), 1);
+        assert_eq!(manifest.toolwindows[0].key, "devtools");
+        assert_eq!(manifest.toolwindows[0].label, "DevTools");
+        assert_eq!(
+            manifest.toolwindows[0].command,
+            "dart devtools {vm_service}"
+        );
+        assert_eq!(manifest.toolwindows[0].requires, vec!["vm_service"]);
+        assert_eq!(parse(&to_text(&manifest)).unwrap(), manifest);
+
+        let missing = parse(
+            "id = \"p\"\napi = 305\n[contributes.toolwindows.devtools]\nlabel = \"DevTools\"\n",
+        );
+        let error = missing.expect_err("a tool window without a command is rejected");
+        assert!(
+            error.contains("contributes.toolwindows.devtools") && error.contains("command"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]

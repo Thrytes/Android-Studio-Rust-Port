@@ -37,6 +37,8 @@ pub struct Registry {
     pub runs: Vec<crate::pluginrun::RunConfig>,
     /// Project templates contributed by accepted plugins.
     pub templates: Vec<crate::pluginrun::Template>,
+    /// Tool windows contributed by accepted plugins.
+    pub toolwindows: Vec<crate::pluginrun::ToolWindow>,
     /// File extension to language id pairs contributed by accepted plugins.
     pub filetypes: Vec<(String, String)>,
     /// Ids of the plugins whose manifests were accepted.
@@ -128,7 +130,7 @@ impl Registry {
     /// contributions loaded before.
     ///
     /// Manifest-derived state - language servers, debug adapters, run
-    /// configurations, templates, filetypes, plugin ids and errors - is
+    /// configurations, templates, tool windows, filetypes, plugin ids and errors - is
     /// cleared first, then [`Registry::load_dir`] scans the folder again.
     /// Debug adapters registered through [`Registry::add_dap`] carry the
     /// `host` plugin id and are kept across the reload, so a host adapter
@@ -158,6 +160,7 @@ impl Registry {
         self.dap = host_adapters;
         self.runs.clear();
         self.templates.clear();
+        self.toolwindows.clear();
         self.filetypes.clear();
         self.plugins.clear();
         self.errors.clear();
@@ -197,7 +200,14 @@ impl Registry {
         let (runs, templates) = crate::pluginrun::from_manifest(manifest);
         self.runs.extend(runs);
         self.templates.extend(templates);
+        self.toolwindows
+            .extend(crate::pluginrun::tool_windows(manifest));
         self.filetypes.extend(manifest.filetypes.iter().cloned());
+    }
+
+    /// The tool window contributed under `key`, if any.
+    pub fn tool_window(&self, key: &str) -> Option<&crate::pluginrun::ToolWindow> {
+        self.toolwindows.iter().find(|window| window.key == key)
     }
 
     /// The debug adapter registered for `language`, if any.

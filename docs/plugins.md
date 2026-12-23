@@ -13,10 +13,14 @@ and Compose support stays built-in; everything else is a plugin.
 > run picker with `{device}` expansion, the `Flutter App` template is in the
 > New Project wizard, and the Dart DAP launch request is written through the
 > debugger transport. Running the app on a device, a breakpoint UI for DAP
-> sessions and the Widget Inspector are not done. M3 (tool windows, grammar,
-> settings surface) and M4 (capability enforcement, install UX, marketplace
-> prep) are **planned**. Each section below says which milestone a feature
-> belongs to.
+> sessions and the Widget Inspector are not done. M3 has started: declarative
+> tool windows (`[contributes.toolwindows.<key>]`) run a plugin command and
+> show its output in the **Plugin Tools** dialog, and editor commands
+> (completion, hover, definition, format, code actions, rename, signature help,
+> outline) ask the plugin server that owns the file. Grammar highlighting and
+> a per-plugin settings page are still planned; M4 (capability enforcement,
+> install UX, marketplace prep) is **planned**. Each section below says which
+> milestone a feature belongs to.
 
 ## What a plugin is
 
@@ -70,11 +74,14 @@ breaking older plugins silently.
 | `[contributes.run.<id>]` | run config id | `label`, `command` template, `requires` (e.g. `device`). |
 | `[contributes.templates.<id>]` | template id | `label`, `command` template for the project wizard. |
 | `[contributes.commands.<id>]` | command id | `label` (defaults to the id) and `command` template. Parsed only - no host consumer yet. |
+| `[contributes.toolwindows.<key>]` | tool window key | `label` (defaults to the key), `command` template and optional `requires` (`device`, `project`, `vm_service`). The **Plugin Tools** dialog in the Build panel starts the command hidden and shows its output (M3). |
 | `[contributes.filetypes]` | file extension | Language id (grammar mapping is planned for M3). |
 
 Command templates support `{name}` substitution - `{device}`, `{project}`, `{org}`,
-`{name}` - filled in by the IDE from the device list, the open project or
-wizard fields.
+`{name}`, and for tool windows `{vm_service}` (the Dart VM service URI printed by
+the active run) - filled in by the IDE from the device list, the open project or
+wizard fields. A `requires` entry that is missing is an error: the command is
+not started with an empty value.
 
 `contributes.commands` tables are parsed and kept on the manifest: `command` is
 required (a table without it is a parse error naming
@@ -113,6 +120,11 @@ requires = ["device"]
 [contributes.templates.flutter_app]
 label = "Flutter App"
 command = "flutter create --org {org} {name}"
+
+[contributes.toolwindows.devtools]
+label = "Flutter DevTools"
+command = "dart devtools --no-launch-browser --machine {vm_service}"
+requires = ["vm_service"]
 
 [contributes.filetypes]
 dart = "dart"
@@ -198,11 +210,11 @@ What the IDE does with it:
    `LspClient` and sends `didOpen`/`didChange` to it; diagnostics come back
    from the Dart Analysis Server (M1, done). One client is shared: opening a
    file that needs a different server restarts it, and edits are only sent
-   while the running server owns the file's language. The editor commands (completion,
-   hover, go-to-definition, format, code actions, signature help, document
-   symbols) still check for a Kotlin file before calling the client, so they
-   are not yet available to Dart, and the status bar still labels a running
-   server "Kotlin LSP".
+   while the running server owns    the file's language. Editor commands (completion, hover,
+   go-to-definition, format, code actions, rename, signature help, document
+   symbols) ask the client when it is serving the file's language, so a plugin
+   language gets them from its own server, and the status bar names that server
+   (e.g. `Dart LSP`). Kotlin keeps the built-in server.
 3. The run configuration appears in the run picker; `{device}` is filled from
    the device selected in the device menu (the same adb/emulator list). A
    `requires = ["device"]` entry refuses to run with `Select a device first.`,
@@ -228,8 +240,14 @@ What the IDE does with it:
    background child (`TemplateJob`), and opens the new project with
    `lib/main.dart` (M2, in progress - wired and covered by a GUI test; the
    created app still needs a device to run).
-6. Later: Dart grammar highlighting, a Flutter Widget Inspector tool window
-   fed by the VM service, and a per-plugin settings page (M3, planned).
+6. A tool window starts from the Build panel's **Plugin Tools** button: the
+   `Flutter DevTools` entry runs `dart devtools --no-launch-browser --machine
+   {vm_service}` once `flutter run` has printed the Dart VM service URI, and
+   shows the DevTools server output (including its URL) in the dialog. This is
+   the M3 declarative tool-window path; the Flutter Widget Inspector lives
+   inside DevTools. Not yet proven against a running on-device app (device
+   install was blocked by the phone's MIUI setting), and Dart grammar
+   highlighting and a per-plugin settings page are still planned.
 
 ### Flutter toolchain evidence (M2)
 

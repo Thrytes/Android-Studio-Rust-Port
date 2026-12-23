@@ -47,6 +47,9 @@ The manifest contributes:
   `flutter run -d {device}`, requires a device;
 - `[contributes.templates.flutter_app]` - the wizard template `Flutter App`,
   command `flutter create --org {org} {name}`;
+- `[contributes.toolwindows.devtools]` - the tool window `Flutter DevTools`,
+  command `dart devtools --no-launch-browser --machine {vm_service}`, needs a
+  running app's VM service URI;
 - `[contributes.filetypes]` - `.dart` maps to language `dart`.
 
 To check it loaded, open the Build panel's **Plugin Registry** button: the
@@ -95,6 +98,32 @@ Without a selected device the run is refused with `Select a device first.`
 `flutter run` on a device is not recorded in the evidence yet: no device was
 attached when M2 was probed.
 
+## Editor features
+
+Because the editor commands now ask the plugin server that serves the file,
+a `.dart` file gets server completions (Ctrl+Space), hover (F1), go to
+definition, format, code actions, rename, signature help and the server
+outline. The status bar names the running server (`Dart LSP`). This is proven
+with a fake Dart server in `dart_editor_commands_ask_the_plugin_server`; the
+real Dart Analysis Server answers the same requests in the opt-in
+`tests/dart_flutter_acceptance.rs`.
+
+## DevTools and the Widget Inspector
+
+The Build panel's **Plugin Tools** button opens the tool windows contributed by
+loaded plugins. **Flutter DevTools** runs
+`dart devtools --no-launch-browser --machine {vm_service}`: start the app with
+`Flutter Run` first so the run output contains the Dart VM service URI
+(`http://127.0.0.1:<port>/<token>/`), then pick the tool window. The dialog
+shows the command, its state (`running`/`exited`), its output (the DevTools
+server URL) and Stop/Close buttons. The Flutter Widget Inspector is inside
+DevTools. A required input that is missing is refused with a message; the
+command never starts with an empty value.
+
+Not yet proven against an on-device app: the Redmi 6A refused the debug APK
+install (`INSTALL_FAILED_USER_RESTRICTED`, a MIUI USB-install setting), so no
+VM service URI was produced by a real `flutter run` on this machine.
+
 ## Debugging: what works today
 
 Honest split, backed by `src/studio_debug.rs`, `src/dartdebug.rs`,
@@ -120,10 +149,11 @@ Does not work yet:
 - No breakpoint UI.
 - No stack or variables UI.
 - No DAP event pump loop in the UI.
-- No Widget Inspector.
 - Hot reload/restart is unproven end to end: the Build panel has **Hot
   Reload** (`r`) and **Hot Restart** (`R`) buttons for a running plugin run,
-  but no device was attached, and there is no Widget Inspector or DevTools.
+  but the Redmi 6A refused the APK install, so no on-device run was observed.
+  DevTools is available from **Plugin Tools** once a run prints its VM service
+  URI.
 
 Until then, use `flutter run` from a terminal for a real Flutter debug session;
 Rust Studio can still edit the project and run the configured target.
@@ -138,11 +168,16 @@ behaviors, 1 is proven, 9 are partial, 8 are not implemented and 1 is blocked.
   `.dart` problems.
 - Gap 1: debugging with breakpoints - no Dart session UI; Debug still starts JDWP.
 - Gap 2: hot reload / hot restart - the Build panel buttons (`r`/`R`) exist for
-  plugin runs, but a device run is unproven; no Widget Inspector or DevTools.
-- Gap 3: Dart editor intelligence - completion, navigation and quick fixes are
-  Kotlin-only, so most of the running server's features are unreachable.
+  plugin runs, and DevTools opens from **Plugin Tools**, but a device run is
+  unproven (the Redmi 6A refused the APK install with a MIUI user-restriction
+  error).
+- Gap 3: Dart editor intelligence - completion, hover, definition, format,
+  code actions, rename, signature help and outline now go to the plugin
+  server; proven with a fake server, and the real server answers the same
+  requests in the opt-in acceptance test. Editing-only assists such as
+  Flutter-specific quick fixes and live templates are still missing.
 
-The Widget Inspector and DevTools launch are also missing (both M3-planned).
+The Widget Inspector is reached through the DevTools tool window (M3).
 
 ## Troubleshooting
 
@@ -167,6 +202,10 @@ The Widget Inspector and DevTools launch are also missing (both M3-planned).
   page.
 - **Run/Debug looks Android-only** - the Debug button is JDWP; only the Java
   debugger is attached today.
+- **`INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`** - the phone
+  refused the debug APK (seen on the Redmi 6A, MIUI). Unlock the phone, turn on
+  Developer options > Install via USB (and USB debugging security settings),
+  then run again and accept the install prompt on the phone.
 
 More detail: [`plugins.md`](plugins.md) for the manifest reference, the
 registry rules and the security model; `.coding-progress/PLUGIN-M2-EVIDENCE.md`

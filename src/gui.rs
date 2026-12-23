@@ -300,6 +300,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     variant_matching_dialog(ui, studio);
     convention_plugins_dialog(ui, studio);
     plugins_registry_dialog(ui, studio);
+    tool_windows_dialog(ui, studio);
     manifest_placeholder_dialog(ui, studio);
     file_history_dialog(ui, studio);
     gradle_jdk_dialog(ui, studio);
@@ -1698,6 +1699,7 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.pkglist_open = false;
         studio.pkgversion_open = false;
         studio.plugins_open = false;
+        studio.close_tool_window();
         studio.plural_open = false;
         studio.portforward_open = false;
         studio.pressure_open = false;
@@ -3328,6 +3330,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .clicked()
                             {
                                 studio.plugins_open = true;
+                            }
+                            if ui
+                                .small_button("Plugin Tools")
+                                .on_hover_text("Tool windows contributed by plugins")
+                                .clicked()
+                            {
+                                studio.tool_window_open = true;
                             }
                             if ui
                                 .small_button("Variants")
@@ -14579,6 +14588,108 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if close {
         studio.plugins_open = false;
+    }
+}
+
+/// Plugin tool windows (M3): run a contributed command and show its output.
+fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.tool_window_open {
+        return;
+    }
+    let mut start: Option<String> = None;
+    let mut stop = false;
+    let mut close = false;
+    egui::Window::new("Plugin Tools")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            let windows = studio.tool_windows().to_vec();
+            if windows.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "No plugin tool windows are loaded. Add a [contributes.toolwindows.<key>] table to a plugin.toml and reload the registry.",
+                    )
+                    .size(10.0)
+                    .color(MUTED),
+                );
+            }
+            for window in &windows {
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(&window.label)
+                        .on_hover_text(&window.command)
+                        .clicked()
+                    {
+                        start = Some(window.key.clone());
+                    }
+                    if !window.requires.is_empty() {
+                        ui.label(
+                            RichText::new(format!(
+                                "requires {}",
+                                window.requires.join(", ")
+                            ))
+                            .size(10.0)
+                            .color(MUTED),
+                        );
+                    }
+                });
+            }
+            ui.separator();
+            if let Some(active) = &studio.tool_window {
+                let state = if active.run.is_running() {
+                    "running"
+                } else {
+                    "exited"
+                };
+                ui.label(
+                    RichText::new(format!("{} · {}", active.label, state))
+                        .size(11.0)
+                        .strong(),
+                );
+                ui.label(
+                    RichText::new(&active.command)
+                        .monospace()
+                        .size(10.0)
+                        .color(MUTED),
+                );
+                let mut output = active.run.log.text();
+                egui::ScrollArea::vertical()
+                    .max_height(280.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut output)
+                                .desired_width(f32::INFINITY)
+                                .font(egui::TextStyle::Monospace),
+                        );
+                    });
+            } else {
+                ui.label(
+                    RichText::new("Pick a tool window to start it.")
+                        .size(10.0)
+                        .color(MUTED),
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Stop").clicked() {
+                    stop = true;
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if let Some(key) = start {
+        if let Err(message) = studio.open_tool_window(&key) {
+            studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if stop {
+        studio.stop_tool_window();
+    }
+    if close {
+        studio.close_tool_window();
     }
 }
 

@@ -38,6 +38,61 @@ pub struct Template {
     pub command: String,
 }
 
+/// One tool window contributed by a plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolWindow {
+    /// Manifest id of the contributing plugin.
+    pub plugin: String,
+    /// Contribution key (`[contributes.toolwindows.<key>]`).
+    pub key: String,
+    /// Label shown in the tool window menu.
+    pub label: String,
+    /// Command template, may contain `{placeholder}` arguments.
+    pub command: String,
+    /// Resources the command needs before it can start (e.g. `vm_service`).
+    pub requires: Vec<String>,
+}
+
+/// Collect the tool windows declared by `manifest`.
+pub fn tool_windows(manifest: &Manifest) -> Vec<ToolWindow> {
+    manifest
+        .toolwindows
+        .iter()
+        .map(|window| ToolWindow {
+            plugin: manifest.id.clone(),
+            key: window.key.clone(),
+            label: window.label.clone(),
+            command: window.command.clone(),
+            requires: window.requires.clone(),
+        })
+        .collect()
+}
+
+/// Find a Dart VM service URI in tool output, e.g. the line `flutter run`
+/// prints: `A Dart VM Service on ... is available at: http://127.0.0.1:1/x/`.
+///
+/// Only loopback `http://` URIs are returned, and the trailing `/` is kept
+/// because the service expects it. The first match in `text` wins.
+pub fn vm_service_from_log(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        if !lower.contains("vm service") && !lower.contains("observatory") {
+            continue;
+        }
+        if let Some(start) = line.find("http://") {
+            let rest = &line[start..];
+            let end = rest
+                .find(|ch: char| ch.is_whitespace() || ch == '\"' || ch == '\'')
+                .unwrap_or(rest.len());
+            let uri = &rest[..end];
+            if uri.starts_with("http://127.0.0.1:") || uri.starts_with("http://localhost:") {
+                return Some(uri.to_string());
+            }
+        }
+    }
+    None
+}
+
 /// Collect the run configurations and templates declared by `manifest`.
 ///
 /// The manifest id is prefixed into every entry's `plugin` field so two
@@ -172,6 +227,11 @@ pub fn placeholders(command: &str) -> Vec<String> {
     names.sort();
     names.dedup();
     names
+}
+
+/// Whether `window` needs `requirement` before it can start.
+pub fn tool_window_requires(window: &ToolWindow, requirement: &str) -> bool {
+    window.requires.iter().any(|item| item == requirement)
 }
 
 /// Whether `config` needs a connected device before it can run.
@@ -646,5 +706,36 @@ mod tests {
             let error = parts(&run.command, &[]).unwrap_err();
             assert_eq!(error, "unknown placeholder '{project}'", "{name}");
         }
+    }
+
+    #[test]
+    fn vm_service_uri_is_taken_from_the_run_log() {
+        let log = "Launching lib\\main.dart on Redmi 6A in debug mode...\r\n\
+                   A Dart VM Service on Redmi 6A is available at: http://127.0.0.1:51234/AbCdef=/\r\n\
+                   The Flutter DevTools debugger is available at: http://127.0.0.1:51234/AbCdef=/devtools/?uri=ws\r\n";
+        assert_eq!(
+            vm_service_from_log(log).as_deref(),
+            Some("http://127.0.0.1:51234/AbCdef=/")
+        );
+        assert_eq!(vm_service_from_log("no service here"), None);
+        // A non-loopback service URI is refused: it is not reachable locally.
+        let remote = "A Dart VM Service is available at: http://10.0.0.5:51234/AbC=/\n";
+        assert_eq!(vm_service_from_log(remote), None);
+    }
+
+    #[test]
+    fn tool_windows_are_collected_from_the_manifest() {
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"p\"\napi = 305\n\
+             [contributes.toolwindows.devtools]\nlabel = \"DevTools\"\n\
+             command = \"dart devtools {vm_service}\"\nrequires = [\"vm_service\"]\n",
+        )
+        .unwrap();
+        let windows = tool_windows(&manifest);
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].plugin, "p");
+        assert_eq!(windows[0].key, "devtools");
+        assert!(tool_window_requires(&windows[0], "vm_service"));
+        assert!(!tool_window_requires(&windows[0], "device"));
     }
 }
