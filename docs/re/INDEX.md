@@ -43,6 +43,7 @@ These are historical reverse-engineering notes from the Android Studio compariso
 - [Editor & code-intelligence feature gap](feature-gap-editor.md)
 - [Feature gap: Tools & UI (Android Studio vs Rust Studio)](feature-gap-tools-ui.md)
 - [Parity ledger - RS-001..RS-400](parity-ledger.md)
+- [Plugin support: how Rust Studio handles plugins and what can be done](plugin-support-analysis.md)
 - [Rust Connect - device development and streaming backend](rust-connect.md)
 
 ## Screenshots
