@@ -10,8 +10,21 @@ use std::time::Instant;
 
 use rstudio::{
     bracketmatch, diff, findinfiles, fuzzy, highlight, jsonformat, lineindex, livetemplates,
-    project_index, studio, workspacesession,
+    pluginlsp, pluginmanifest, pluginregistry::Registry, pluginrun, project_index, studio,
+    workspacesession,
 };
+
+/// Name filters from the command line (`cargo bench --bench ide -- plugins`).
+/// Empty means every case runs. Kept in a global so [`measure`] can skip a
+/// case's work without every call site threading the filter through.
+static FILTERS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Whether `name` matches the command-line filters, criterion-style.
+fn selected(name: &str) -> bool {
+    FILTERS.get().is_none_or(|filters| {
+        filters.is_empty() || filters.iter().any(|filter| name.contains(filter.as_str()))
+    })
+}
 
 /// One measured case: sample count and the raw millisecond samples.
 struct Row {
@@ -54,6 +67,13 @@ impl Row {
 }
 
 fn measure(name: &'static str, runs: usize, mut f: impl FnMut()) -> Row {
+    if !selected(name) {
+        // Filtered out: skip the work. The empty row is never printed.
+        return Row {
+            name,
+            samples: Vec::new(),
+        };
+    }
     f(); // warm up caches and allocator
     let mut samples = Vec::with_capacity(runs);
     for _ in 0..runs {
@@ -72,6 +92,13 @@ fn measure_with_setup<T>(
     mut setup: impl FnMut() -> T,
     mut f: impl FnMut(&mut T),
 ) -> Row {
+    if !selected(name) {
+        // Filtered out: neither setup nor the timed work runs.
+        return Row {
+            name,
+            samples: Vec::new(),
+        };
+    }
     let mut state = setup();
     f(&mut state); // warm up caches and allocator
     let mut samples = Vec::with_capacity(runs);
@@ -182,9 +209,32 @@ fn write_large_kotlin_file() -> std::path::PathBuf {
     path
 }
 
+/// Copy the checked-in plugin fixtures into a temp plugins directory, as if
+/// the user had installed them.
+///
+/// The directory is recreated from scratch and returned; the caller removes it
+/// once the cases are done (never between samples).
+fn write_plugin_fixtures() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("rstudio-bench-plugins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for name in ["dart-flutter", "python-lsp"] {
+        let plugin = dir.join(name);
+        std::fs::create_dir_all(&plugin).expect("plugin fixture directory");
+        std::fs::copy(
+            std::path::Path::new("fixtures/plugins")
+                .join(name)
+                .join("plugin.toml"),
+            plugin.join("plugin.toml"),
+        )
+        .expect("plugin manifest copy");
+    }
+    dir
+}
+
 fn main() {
     let mut runs = 5usize;
     let mut json = false;
+    let mut filters: Vec<String> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -193,12 +243,16 @@ fn main() {
             // Cargo passes the harness mode through; this executable is the
             // harness, so the flag carries no extra meaning.
             "--bench" | "--test" => {}
+            // A bare word is a name filter, like criterion's: only cases whose
+            // name contains it run.
+            other if !other.starts_with('-') => filters.push(other.to_string()),
             other => {
                 eprintln!("unknown argument `{other}`");
                 std::process::exit(2);
             }
         }
     }
+    let _ = FILTERS.set(filters);
 
     let source = big_source(1000); // 2000 lines, ~110 KB
     let line_count = source.split('\n').count();
@@ -322,6 +376,88 @@ fn main() {
     rows.push(measure("json_format_large", runs, || {
         std::hint::black_box(jsonformat::format(&large_json).unwrap_or_default());
     }));
+
+    // --- plugin operations --------------------------------------------------
+
+    // The two checked-in plugin manifests, read once at setup; only parsing
+    // runs inside the samples.
+    let plugin_fixtures = std::path::Path::new("fixtures/plugins");
+    let plugin_manifest_texts: Vec<String> = ["dart-flutter", "python-lsp"]
+        .iter()
+        .map(|name| {
+            std::fs::read_to_string(plugin_fixtures.join(name).join("plugin.toml"))
+                .expect("plugin manifest fixture")
+        })
+        .collect();
+    rows.push(measure("plugins_manifest_parse", runs, || {
+        for text in &plugin_manifest_texts {
+            std::hint::black_box(pluginmanifest::parse(text).expect("fixture manifest parses"));
+        }
+    }));
+
+    // The same fixtures copied into a scratch plugins dir, as if installed, so
+    // the sample is the real directory scan, parse and contribution resolve.
+    let plugins_dir = write_plugin_fixtures();
+    rows.push(measure("plugins_registry_load_dir", runs, || {
+        let mut registry = Registry::new();
+        let loaded = registry.load_dir(&plugins_dir);
+        std::hint::black_box((loaded, registry.plugins().len(), registry.servers().len()));
+    }));
+
+    // Expand every run configuration the fixtures contribute. `device` and
+    // `project` are the values the IDE discovers at run time, and together
+    // they cover every placeholder the fixture run commands use.
+    let run_values = [("device", "emulator-5554"), ("project", "C:/work/app")];
+    let fixture_runs: Vec<pluginrun::RunConfig> = plugin_manifest_texts
+        .iter()
+        .flat_map(|text| {
+            let manifest = pluginmanifest::parse(text).expect("fixture manifest parses");
+            pluginrun::from_manifest(&manifest).0
+        })
+        .collect();
+    rows.push(measure("plugins_run_config_expand_x100", runs, || {
+        let mut expanded = 0usize;
+        // Repeated like `line_index_lookup_x1000` so one sample stays above
+        // the harness's timer resolution.
+        for _ in 0..100 {
+            for run in &fixture_runs {
+                let command =
+                    pluginrun::expand(&run.command, &run_values).expect("fixture run expands");
+                expanded += command.len();
+            }
+        }
+        std::hint::black_box(expanded);
+    }));
+
+    // The routing hot path behind `Studio::plugin_lsp_for`: a registry built
+    // from the fixture plugins, then 1000 file-to-server lookups cycling a
+    // Dart file (claimed by a fixture), a TypeScript file (no fixture server)
+    // and an unknown extension (no language at all).
+    let mut routing_registry = Registry::new();
+    routing_registry.load_dir(&plugins_dir);
+    let routing_paths = ["lib/main.dart", "src/app.ts", "data/blob.xyz"];
+    rows.push(measure("plugins_route_file_x1000", runs, || {
+        let mut routed = 0usize;
+        for i in 0..1000 {
+            let path = std::path::Path::new(routing_paths[i % routing_paths.len()]);
+            if routing_registry
+                .servers()
+                .iter()
+                .find(|server| {
+                    pluginlsp::language_matches_with_filetypes(
+                        server,
+                        path,
+                        &routing_registry.filetypes,
+                    )
+                })
+                .is_some()
+            {
+                routed += 1;
+            }
+        }
+        std::hint::black_box(routed);
+    }));
+    let _ = std::fs::remove_dir_all(&plugins_dir);
 
     // --- startup-oriented cases (headless, no window) -----------------------
 
@@ -463,8 +599,11 @@ fn main() {
         ));
     }
 
+    // Filtered cases leave empty rows behind; print only what was measured.
+    let measured: Vec<&Row> = rows.iter().filter(|row| !row.samples.is_empty()).collect();
+
     if json {
-        for row in &rows {
+        for row in &measured {
             println!(
                 "{}",
                 serde_json::json!({
@@ -484,7 +623,7 @@ fn main() {
         "{:<34} {:>9} {:>9} {:>9} {:>9}",
         "bench", "runs", "median", "p95", "max"
     );
-    for row in &rows {
+    for row in &measured {
         println!(
             "{:<34} {:>9} {:>9.3} {:>9.3} {:>9.3}",
             row.name,
