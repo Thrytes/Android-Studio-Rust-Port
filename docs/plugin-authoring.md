@@ -55,7 +55,12 @@ id = "hello-lsp"
 api = 305
 ```
 
-Here `name` becomes `hello-lsp` and `version` is empty.
+Here `name` becomes `hello-lsp` and `version` is empty. The parser and the
+registry accept that, but `src/plugininstall.rs` (`list`, `set_enabled` and
+`install_from`) needs a non-empty `id` **and** `version`: `list` skips a
+manifest with an empty version, and `install_from` refuses it with
+`<path> is not a valid plugin manifest`. Give an installed plugin a version
+such as `0.1.0`.
 
 ## API version
 
@@ -79,10 +84,11 @@ line.
 
 ## Contribution tables
 
-Each contribution is a table whose header key becomes the contribution's
-language or id. A key may itself contain dots - everything after the table
-prefix is joined back, so `[contributes.lsp.foo.bar]` is language `foo.bar`.
-Repeating the same table merges into one contribution.
+Except for the single `[contributes.filetypes]` table, each contribution is a
+table whose header key becomes the contribution's language or id. A key may
+itself contain dots - everything after the table prefix is joined back, so
+`[contributes.lsp.foo.bar]` is language `foo.bar`. Repeating the same table
+merges into one contribution.
 
 ### `[contributes.lsp.<language>]` - language server
 
@@ -115,8 +121,8 @@ args = ["debug-adapter"]
 | Key | Required | Type | Meaning |
 | --- | --- | --- | --- |
 | `label` | no | string | Label in the run menu. Defaults to the table key. |
-| `command` | yes | string | Command template; may contain `{placeholders}`. |
-| `requires` | no | array | Inputs that must exist before the run, e.g. `device`. |
+| `command` | yes | string | Command template; expands `{device}` and `{project}` only. |
+| `requires` | no | array | Inputs that must exist before the run. Only `device` is enforced today. |
 
 ```toml
 [contributes.run.flutter]
@@ -125,18 +131,50 @@ command = "flutter run -d {device}"
 requires = ["device"]
 ```
 
+Run commands expand only `{device}` (the selected device serial, or empty when
+none is selected) and `{project}` (the project root). `requires = ["device"]`
+refuses a run with `Select a device first.` while no device is selected. Any
+other placeholder - for example `{file}` - is an error:
+`unknown placeholder '{file}'`. Doubled braces `{{` and `}}` are literal braces.
+
 ### `[contributes.templates.<id>]` - project template
 
 | Key | Required | Type | Meaning |
 | --- | --- | --- | --- |
 | `label` | no | string | Label in the new-project wizard. Defaults to the table key. |
-| `command` | yes | string | Command template; may contain `{placeholders}`. |
+| `command` | yes | string | Command template; expands `{org}`, `{name}`, `{project}` and `{device}`. |
 
 ```toml
 [contributes.templates.flutter_app]
 label = "Flutter App"
 command = "flutter create --org {org} {name}"
 ```
+
+Template commands expand `{org}` (the package name without its last segment),
+`{name}` (the app name, which must be a valid lowercase Dart package name),
+`{project}` (the destination folder) and `{device}` (always empty: a template
+creates a project rather than deploying one). Any other placeholder is rejected
+with `unknown placeholder '{name}'`.
+
+### `[contributes.commands.<id>]` - named command
+
+| Key | Required | Type | Meaning |
+| --- | --- | --- | --- |
+| `label` | no | string | Display label. Defaults to the table key. |
+| `command` | yes | string | Command text. Stored as written; not executed yet. |
+
+```toml
+[contributes.commands.flutter_hot_reload]
+label = "Flutter Hot Reload"
+command = "flutter hot-reload"
+```
+
+A contribution without `command` is rejected with
+``command contribution `contributes.commands.<id>` is missing the required `command` field``;
+repeating the table merges. Commands are parsed, validated and written back by
+`to_text`, but they are not registered in `Registry`, not expanded, and not
+listed in any UI (no command palette or run-picker entry yet). The manifest
+`summary` does not count commands either.
 
 ### `[contributes.filetypes]` - extension to language
 
@@ -156,7 +194,8 @@ under [Supported language ids](#supported-language-ids).
 `[contributes.toolwindows.*]`, `[contributes.grammars.*]` and a settings
 surface are **not** parsed. They fall into the unknown-table bucket and are
 ignored; grammar, tool-window and settings support is planned for M3 in
-[`plugins.md`](plugins.md).
+[`plugins.md`](plugins.md). The parsed `[contributes.commands.*]` table (above)
+is only stored in the manifest model and is not wired to any UI yet.
 
 ## Supported language ids
 
@@ -240,8 +279,10 @@ The folder is scanned at startup (`load_default_plugins` in
 `src/studio.rs`, called from `src/bin/rust_studio.rs`). The Plugins dialog's
 Reload button rescans it without a restart (`Studio::reload_plugins` ->
 `Registry::reload_from_dir`): host adapters survive, a `disabled` folder stays
-skipped, and a bad path or manifest error is reported in the dialog banner
-(a bad path keeps the old registry).
+skipped, and Reload reports in the main studio banner (`Plugins reloaded.` on
+success, or the error text on failure), not inside the Plugins window. A
+manifest parse error is recorded in the registry error list and returned as the
+error; an unreadable path returns `Err` and keeps the old registry.
 
 ### The `disabled` marker
 
@@ -295,6 +336,7 @@ hello = "hello"
   same manifest.
 - `summary(&Manifest) -> String` - e.g.
   `dart-flutter 0.1.0 (api 305): 1 lsp, 1 dap, 1 run, 1 template, 1 filetype`.
+  Commands are not included in the counts.
 - `compatible(&Manifest, host_api) -> bool`.
 
 The loaded registry summarises as
