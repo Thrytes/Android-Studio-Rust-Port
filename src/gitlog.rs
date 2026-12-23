@@ -120,7 +120,10 @@ pub fn parse_name_status(text: &str) -> Vec<ChangedFile> {
             if status.is_empty() {
                 return None;
             }
-            let paths: Vec<&str> = fields.map(str::trim).filter(|path| !path.is_empty()).collect();
+            let paths: Vec<&str> = fields
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .collect();
             let path = paths.last()?;
             Some(ChangedFile {
                 status: status.to_string(),
@@ -169,12 +172,20 @@ impl Filter {
             }
         }
         if let Some(branch) = non_empty(&self.branch) {
-            if !entry.refs.iter().any(|reference| same_branch(reference, branch)) {
+            if !entry
+                .refs
+                .iter()
+                .any(|reference| same_branch(reference, branch))
+            {
                 return false;
             }
         }
         if let Some(path) = non_empty(&self.path) {
-            if !entry.files.iter().any(|file| path_matches(&file.path, path)) {
+            if !entry
+                .files
+                .iter()
+                .any(|file| path_matches(&file.path, path))
+            {
                 return false;
             }
         }
@@ -191,7 +202,10 @@ pub fn filter<'a>(entries: &'a [CommitEntry], filter: &Filter) -> Vec<&'a Commit
 }
 
 fn non_empty(value: &Option<String>) -> Option<&str> {
-    value.as_deref().map(str::trim).filter(|text| !text.is_empty())
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
 }
 
 fn same_branch(reference: &str, branch: &str) -> bool {
@@ -278,18 +292,28 @@ eeeeeeee|eeeeeee|Eve|2026-01-06|Valid
         let matches = by_author(&commits, "ALICE");
 
         assert_eq!(
-            matches.iter().map(|entry| entry.hash.as_str()).collect::<Vec<_>>(),
+            matches
+                .iter()
+                .map(|entry| entry.hash.as_str())
+                .collect::<Vec<_>>(),
             ["a", "b"]
         );
     }
 
     #[test]
     fn recent_caps_without_reordering() {
-        let commits = [commit("a", "Alice"), commit("b", "Bob"), commit("c", "Carol")];
+        let commits = [
+            commit("a", "Alice"),
+            commit("b", "Bob"),
+            commit("c", "Carol"),
+        ];
 
         let first_two = recent(&commits, 2);
         assert_eq!(
-            first_two.iter().map(|entry| entry.hash.as_str()).collect::<Vec<_>>(),
+            first_two
+                .iter()
+                .map(|entry| entry.hash.as_str())
+                .collect::<Vec<_>>(),
             ["a", "b"]
         );
 

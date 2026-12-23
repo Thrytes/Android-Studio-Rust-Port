@@ -306,7 +306,10 @@ mod tests {
     #[test]
     fn attached_filters_detached() {
         let displays = vec![display(0, true), display(1, false), display(2, true)];
-        let ids: Vec<u32> = attached(&displays).iter().map(|display| display.id).collect();
+        let ids: Vec<u32> = attached(&displays)
+            .iter()
+            .map(|display| display.id)
+            .collect();
         assert_eq!(ids, vec![0, 2]);
         assert!(attached(&[]).is_empty());
     }
@@ -315,23 +318,50 @@ mod tests {
     fn launch_target_requires_an_attached_display() {
         let displays = vec![display(0, true), display(2, false)];
         assert_eq!(launch_target(&displays, 0).map(|d| d.id), Ok(0));
-        assert!(launch_target(&displays, 2).unwrap_err().contains("not attached"));
+        assert!(launch_target(&displays, 2)
+            .unwrap_err()
+            .contains("not attached"));
         assert!(launch_target(&displays, 9).is_err());
     }
 
     #[test]
     fn cycle_attaches_launches_and_detaches() {
         let displays = vec![display(0, true)];
-        let cycle = cycle(&displays, "emulator-5554", "com.example/.MainActivity", "Second", 800, 480)
-            .unwrap();
+        let cycle = cycle(
+            &displays,
+            "emulator-5554",
+            "com.example/.MainActivity",
+            "Second",
+            800,
+            480,
+        )
+        .unwrap();
         assert_eq!(cycle.attached.len(), 2);
-        let second = cycle.attached.iter().find(|display| display.id == 1).unwrap();
+        let second = cycle
+            .attached
+            .iter()
+            .find(|display| display.id == 1)
+            .unwrap();
         assert!(second.attached);
         assert_eq!((second.width, second.height), (800, 480));
         assert!(cycle.launch.contains("--display 1"));
         assert!(cycle.launch.contains("com.example/.MainActivity"));
-        assert!(!cycle.detached.iter().find(|display| display.id == 1).unwrap().attached);
-        assert!(cycle.detached.iter().find(|display| display.id == 0).unwrap().attached);
+        assert!(
+            !cycle
+                .detached
+                .iter()
+                .find(|display| display.id == 1)
+                .unwrap()
+                .attached
+        );
+        assert!(
+            cycle
+                .detached
+                .iter()
+                .find(|display| display.id == 0)
+                .unwrap()
+                .attached
+        );
     }
 
     #[test]

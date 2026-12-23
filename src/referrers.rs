@@ -89,7 +89,10 @@ pub fn parse_objects(text: &str) -> Vec<Object> {
 ///
 /// Sorted by source object so the list is stable regardless of transcript order.
 pub fn immediate(refs: &[Reference], target: u64) -> Vec<&Reference> {
-    let mut found: Vec<&Reference> = refs.iter().filter(|reference| reference.to == target).collect();
+    let mut found: Vec<&Reference> = refs
+        .iter()
+        .filter(|reference| reference.to == target)
+        .collect();
     found.sort_by(|left, right| {
         (left.from, left.to, &left.field).cmp(&(right.from, right.to, &right.field))
     });
@@ -129,7 +132,10 @@ pub fn path_to(root: u64, target: u64, refs: &[Reference]) -> Option<Vec<u64>> {
     }
     let mut edges: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
     for reference in refs {
-        edges.entry(reference.from).or_default().insert(reference.to);
+        edges
+            .entry(reference.from)
+            .or_default()
+            .insert(reference.to);
     }
     let mut parent: BTreeMap<u64, u64> = BTreeMap::new();
     let mut visited = BTreeSet::new();

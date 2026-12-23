@@ -92,10 +92,7 @@ pub fn summary(features: &[String]) -> String {
         // No trailing colon when there is nothing to list.
         return "0 required feature(s)".to_string();
     }
-    let mut names: Vec<&str> = features
-        .iter()
-        .map(|feature| short_name(feature))
-        .collect();
+    let mut names: Vec<&str> = features.iter().map(|feature| short_name(feature)).collect();
     names.sort();
     format!(
         "{} required feature(s): {}",

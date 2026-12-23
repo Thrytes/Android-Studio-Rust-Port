@@ -97,7 +97,9 @@ pub fn amend(commit: &Commit, new_tree: Option<&str>, new_message: Option<&str>)
     Commit {
         hash: format!("{}+amended", commit.hash),
         parent: commit.parent.clone(),
-        tree: new_tree.map(str::to_string).unwrap_or_else(|| commit.tree.clone()),
+        tree: new_tree
+            .map(str::to_string)
+            .unwrap_or_else(|| commit.tree.clone()),
         message: new_message
             .map(str::to_string)
             .unwrap_or_else(|| commit.message.clone()),
@@ -239,10 +241,7 @@ mod tests {
         assert_eq!(parse(""), None);
         assert_eq!(parse("   \n\t "), None);
         // A bare hash is a commit with no recorded fields yet.
-        assert_eq!(
-            parse("abc123"),
-            Some(commit("abc123", "", "", ""))
-        );
+        assert_eq!(parse("abc123"), Some(commit("abc123", "", "", "")));
     }
 
     #[test]
@@ -311,10 +310,7 @@ mod tests {
 
     #[test]
     fn command_is_amend_with_message() {
-        assert_eq!(
-            command("Fix bug"),
-            "git commit --amend -m \"Fix bug\""
-        );
+        assert_eq!(command("Fix bug"), "git commit --amend -m \"Fix bug\"");
         assert_eq!(
             command("say \"hi\""),
             "git commit --amend -m \"say \\\"hi\\\"\""

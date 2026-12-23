@@ -48,7 +48,10 @@ pub fn generate(name: &str, package: &str, ndk: Option<&str>) -> Result<NativePr
             jni_source(name),
         ),
         (
-            format!("app/src/main/java/{}/MainActivity.kt", package_path(package)),
+            format!(
+                "app/src/main/java/{}/MainActivity.kt",
+                package_path(package)
+            ),
             main_activity(package, name),
         ),
         (

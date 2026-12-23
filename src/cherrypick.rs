@@ -327,10 +327,7 @@ Unmerged paths:
 
     #[test]
     fn parse_conflict_from_status_labels() {
-        assert_eq!(
-            parse_conflict(STATUS),
-            files(&["src/a.rs", "src/c.rs"])
-        );
+        assert_eq!(parse_conflict(STATUS), files(&["src/a.rs", "src/c.rs"]));
     }
 
     #[test]
@@ -353,10 +350,9 @@ Unmerged paths:
     #[test]
     fn parse_conflict_ignores_non_conflict_lines() {
         assert!(parse_conflict("").is_empty());
-        assert!(parse_conflict(
-            " M src/a.rs\n?? new.rs\nerror: could not apply abc1234\n"
-        )
-        .is_empty());
+        assert!(
+            parse_conflict(" M src/a.rs\n?? new.rs\nerror: could not apply abc1234\n").is_empty()
+        );
     }
 
     #[test]

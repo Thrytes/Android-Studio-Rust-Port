@@ -72,7 +72,13 @@ fn frame_from_line(raw: &str) -> Option<Frame> {
         Some(location) => parse_location(location),
         None => (None, None, false),
     };
-    Some(Frame { class, method, file, line, native })
+    Some(Frame {
+        class,
+        method,
+        file,
+        line,
+        native,
+    })
 }
 
 /// Split `com.example.Foo.bar` at the last dot: the method is what follows it.

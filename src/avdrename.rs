@@ -22,7 +22,10 @@ pub fn validate_name(name: &str) -> Result<(), String> {
     if name.eq_ignore_ascii_case("default") {
         return Err("AVD name 'default' is reserved".to_string());
     }
-    if let Some(bad) = name.chars().find(|character| !is_name_character(*character)) {
+    if let Some(bad) = name
+        .chars()
+        .find(|character| !is_name_character(*character))
+    {
         return Err(format!(
             "AVD name contains unsupported character {bad:?}; use letters, digits, spaces, '.', '_' or '-'"
         ));
@@ -163,7 +166,14 @@ pub fn apply(avd_home: &str, old: &str, new: &str) -> Result<RenameOutcome, Stri
 
     let rewritten = update_ini(&ini_text, old, new);
     if let Err(error) = fs::write(new_ini, &rewritten) {
-        rollback(old_ini, new_ini, old_avd, new_avd, &ini_text, restore_config);
+        rollback(
+            old_ini,
+            new_ini,
+            old_avd,
+            new_avd,
+            &ini_text,
+            restore_config,
+        );
         return Err(format!("write {new_ini}: {error}"));
     }
     updated.push(new_ini.clone());
@@ -172,7 +182,14 @@ pub fn apply(avd_home: &str, old: &str, new: &str) -> Result<RenameOutcome, Stri
         let new_config = join_path(new_avd, "config.ini");
         let rewritten = update_config(text, new);
         if let Err(error) = fs::write(&new_config, rewritten) {
-            rollback(old_ini, new_ini, old_avd, new_avd, &ini_text, restore_config);
+            rollback(
+                old_ini,
+                new_ini,
+                old_avd,
+                new_avd,
+                &ini_text,
+                restore_config,
+            );
             return Err(format!("write {new_config}: {error}"));
         }
         updated.push(new_config);
@@ -266,9 +283,7 @@ fn replace_path_segment(path: &str, old: &str, new: &str) -> String {
     let mut rest = path;
     while let Some(index) = rest.find(old) {
         let (before, after) = rest.split_at(index);
-        let at_segment_start = before.is_empty()
-            || before.ends_with('/')
-            || before.ends_with('\\');
+        let at_segment_start = before.is_empty() || before.ends_with('/') || before.ends_with('\\');
         out.push_str(before);
         if at_segment_start {
             out.push_str(new);
@@ -304,8 +319,14 @@ mod tests {
         assert_eq!(
             plan,
             vec![
-                ("/avd/Pixel_7.ini".to_string(), "/avd/Pixel 8.ini".to_string()),
-                ("/avd/Pixel_7.avd".to_string(), "/avd/Pixel 8.avd".to_string()),
+                (
+                    "/avd/Pixel_7.ini".to_string(),
+                    "/avd/Pixel 8.ini".to_string()
+                ),
+                (
+                    "/avd/Pixel_7.avd".to_string(),
+                    "/avd/Pixel 8.avd".to_string()
+                ),
             ]
         );
     }
@@ -376,7 +397,11 @@ mod tests {
         let old_avd = home_path.join("Pixel_7.avd");
         let old_ini = home_path.join("Pixel_7.ini");
         fs::create_dir_all(old_avd.join("snapshots")).unwrap();
-        fs::write(old_avd.join("snapshots").join("default_boot.pb"), b"snapshot-data").unwrap();
+        fs::write(
+            old_avd.join("snapshots").join("default_boot.pb"),
+            b"snapshot-data",
+        )
+        .unwrap();
         fs::write(
             old_avd.join("config.ini"),
             "AvdId=Pixel_7\navd.ini.displayname=Pixel_7\nhw.ramSize=2048\n",

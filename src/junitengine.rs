@@ -81,7 +81,10 @@ pub fn select<'a>(discovered: &'a [Discovered], engine: &str) -> Vec<&'a Discove
 
 /// Engine names present in the list, unique and sorted.
 pub fn engines(discovered: &[Discovered]) -> Vec<String> {
-    let mut names: Vec<String> = discovered.iter().map(|entry| entry.engine.clone()).collect();
+    let mut names: Vec<String> = discovered
+        .iter()
+        .map(|entry| entry.engine.clone())
+        .collect();
     names.sort();
     names.dedup();
     names
@@ -168,9 +171,8 @@ jupiter com.app.OtherTest
 
     #[test]
     fn parse_sorts_and_dedupes() {
-        let parsed = parse(
-            "vintage com.app.B\njupiter com.app.B\njupiter com.app.A\njupiter com.app.B",
-        );
+        let parsed =
+            parse("vintage com.app.B\njupiter com.app.B\njupiter com.app.A\njupiter com.app.B");
         assert_eq!(
             parsed,
             vec![

@@ -432,10 +432,7 @@ mod tests {
         let dir = scratch("restart");
         let mut store = WorkingSetStore::new();
         store
-            .create(
-                "UI and data",
-                &["com.example.app.ui", "com.example.data"],
-            )
+            .create("UI and data", &["com.example.app.ui", "com.example.data"])
             .unwrap();
         store.save(&dir).unwrap();
 
@@ -464,8 +461,16 @@ mod tests {
         assert_eq!(store.sets().len(), 1);
         assert_eq!(store.sets()[0].name, "good");
         assert_eq!(store.errors().len(), 1);
-        assert!(store.errors()[0].contains("b-bad.ws"), "{:?}", store.errors()[0]);
-        assert!(store.errors()[0].contains("no name"), "{:?}", store.errors()[0]);
+        assert!(
+            store.errors()[0].contains("b-bad.ws"),
+            "{:?}",
+            store.errors()[0]
+        );
+        assert!(
+            store.errors()[0].contains("no name"),
+            "{:?}",
+            store.errors()[0]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -478,7 +483,11 @@ mod tests {
         let store = WorkingSetStore::load(&dir);
         assert_eq!(store.sets().len(), 1);
         assert_eq!(store.errors().len(), 1);
-        assert!(store.errors()[0].contains("duplicate"), "{:?}", store.errors()[0]);
+        assert!(
+            store.errors()[0].contains("duplicate"),
+            "{:?}",
+            store.errors()[0]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

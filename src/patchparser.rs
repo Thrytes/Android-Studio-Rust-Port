@@ -232,10 +232,7 @@ fn strip_ab_prefix(path: &str) -> String {
     if path == "/dev/null" {
         return path.to_string();
     }
-    if let Some(rest) = path
-        .strip_prefix("a/")
-        .or_else(|| path.strip_prefix("b/"))
-    {
+    if let Some(rest) = path.strip_prefix("a/").or_else(|| path.strip_prefix("b/")) {
         return rest.to_string();
     }
     path.to_string()
@@ -262,7 +259,10 @@ fn parse_range(text: &str) -> Option<(u32, u32, &str)> {
 }
 
 fn take_number(text: &str) -> Option<(u32, &str)> {
-    let len = text.bytes().take_while(|byte| byte.is_ascii_digit()).count();
+    let len = text
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
     if len == 0 {
         return None;
     }

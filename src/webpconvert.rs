@@ -247,7 +247,10 @@ mod tests {
 
     #[test]
     fn compare_sums_both_sides() {
-        let conversions = vec![conversion("a.png", 1000, 600), conversion("b.jpg", 2000, 1200)];
+        let conversions = vec![
+            conversion("a.png", 1000, 600),
+            conversion("b.jpg", 2000, 1200),
+        ];
         assert_eq!(compare(&conversions), (3000, 1800));
     }
 

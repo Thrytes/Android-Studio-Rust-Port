@@ -120,7 +120,11 @@ pub fn summary(libraries: &[Library]) -> String {
         .iter()
         .filter(|library| library.sources.is_some())
         .count();
-    format!("{} librar(ies), {} with sources", libraries.len(), with_sources)
+    format!(
+        "{} librar(ies), {} with sources",
+        libraries.len(),
+        with_sources
+    )
 }
 
 #[cfg(test)]
@@ -177,7 +181,10 @@ mod tests {
 
     #[test]
     fn attach_missing_name_leaves_list_unchanged() {
-        let libraries = vec![library("core", None), library("guava", Some("guava-sources.jar"))];
+        let libraries = vec![
+            library("core", None),
+            library("guava", Some("guava-sources.jar")),
+        ];
 
         assert_eq!(attach(&libraries, "missing", "ignored.jar"), libraries);
     }

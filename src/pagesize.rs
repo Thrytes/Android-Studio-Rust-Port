@@ -154,8 +154,16 @@ pub fn apk_aligned(entries: &[ZipEntry], page_size: u64) -> bool {
 /// One line for the compatibility report: `ELF aligned, APK aligned` and its
 /// three other combinations.
 pub fn summary(elf_ok: bool, apk_ok: bool) -> String {
-    let elf = if elf_ok { "ELF aligned" } else { "ELF not aligned" };
-    let apk = if apk_ok { "APK aligned" } else { "APK not aligned" };
+    let elf = if elf_ok {
+        "ELF aligned"
+    } else {
+        "ELF not aligned"
+    };
+    let apk = if apk_ok {
+        "APK aligned"
+    } else {
+        "APK not aligned"
+    };
     format!("{elf}, {apk}")
 }
 

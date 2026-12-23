@@ -600,12 +600,10 @@ fn quoted_after(text: &str, key: &str) -> Option<String> {
 
 /// First single- or double-quoted string in `text`, unescaped.
 fn quoted(text: &str) -> Option<String> {
-    let (start, quote) = text
-        .char_indices()
-        .find_map(|(index, ch)| match ch {
-            '\'' | '"' => Some((index, ch)),
-            _ => None,
-        })?;
+    let (start, quote) = text.char_indices().find_map(|(index, ch)| match ch {
+        '\'' | '"' => Some((index, ch)),
+        _ => None,
+    })?;
 
     let mut out = String::new();
     let mut escaped = false;
@@ -747,7 +745,10 @@ fn assignment(statement: &str) -> Option<(String, String)> {
     if key.is_empty() {
         return None;
     }
-    Some((key.to_string(), parts.next().unwrap_or("").trim().to_string()))
+    Some((
+        key.to_string(),
+        parts.next().unwrap_or("").trim().to_string(),
+    ))
 }
 
 /// Index of the assignment `=` (not `==`, `!=`, `<=`, `>=`).
@@ -968,7 +969,10 @@ dependencies {
             model.dependencies[1],
             dep("implementation", "androidx.core:core-ktx:1.10.0")
         );
-        assert_eq!(model.dependencies[2], dep("implementation", "project(:core)"));
+        assert_eq!(
+            model.dependencies[2],
+            dep("implementation", "project(:core)")
+        );
     }
 
     #[test]
@@ -1071,7 +1075,10 @@ dependencies {
         assert_eq!(model.application_id, None);
         assert_eq!(model.compile_sdk.as_deref(), Some("34"));
         assert!(model.flavors.is_empty());
-        assert_eq!(model.dependencies, vec![dep("implementation", "com.real:lib:1.0")]);
+        assert_eq!(
+            model.dependencies,
+            vec![dep("implementation", "com.real:lib:1.0")]
+        );
     }
 
     #[test]

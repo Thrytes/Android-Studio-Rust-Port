@@ -147,10 +147,7 @@ mod tests {
                 vec!["network".to_string(), "slow".to_string()]
             )
         );
-        assert_eq!(
-            parsed[1],
-            ("testB".to_string(), vec!["slow".to_string()])
-        );
+        assert_eq!(parsed[1], ("testB".to_string(), vec!["slow".to_string()]));
     }
 
     #[test]
@@ -192,9 +189,8 @@ mod tests {
 
     #[test]
     fn summary_is_sorted_by_count() {
-        let mixed = parse_tags(
-            "testA @Tag(\"slow\")\ntestB @Tag(\"slow\")\ntestC @Tag(\"network\")\n",
-        );
+        let mixed =
+            parse_tags("testA @Tag(\"slow\")\ntestB @Tag(\"slow\")\ntestC @Tag(\"network\")\n");
         assert_eq!(summary(&mixed), "3 case(s): slow 2, network 1");
     }
 

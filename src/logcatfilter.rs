@@ -89,8 +89,9 @@ impl ProcessTable {
                 continue;
             }
             if columns.is_none() {
-                if let Some(pid_column) =
-                    fields.iter().position(|field| field.eq_ignore_ascii_case("PID"))
+                if let Some(pid_column) = fields
+                    .iter()
+                    .position(|field| field.eq_ignore_ascii_case("PID"))
                 {
                     let name_column = fields
                         .iter()
@@ -102,7 +103,9 @@ impl ProcessTable {
             }
             let (pid, name) = match columns {
                 Some((pid_column, name_column)) => (
-                    fields.get(pid_column).and_then(|field| field.parse::<u32>().ok()),
+                    fields
+                        .get(pid_column)
+                        .and_then(|field| field.parse::<u32>().ok()),
                     fields.get(name_column).copied(),
                 ),
                 None => (
@@ -441,9 +444,7 @@ fn take_field<'a>(rest: &mut &'a str) -> Option<&'a str> {
         *rest = trimmed;
         return None;
     }
-    let end = trimmed
-        .find(char::is_whitespace)
-        .unwrap_or(trimmed.len());
+    let end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
     let field = &trimmed[..end];
     *rest = &trimmed[end..];
     Some(field)
@@ -615,7 +616,7 @@ mod tests {
         let entries = sample_entries();
         let kept = filter(&entries, Level::Verbose, None, "TIMEOUT");
         assert_eq!(kept.len(), 2); // Info "timeout started", Error "Timeout failed"
-        // The query only looks at the message, never the tag.
+                                   // The query only looks at the message, never the tag.
         assert!(filter(&entries, Level::Verbose, None, "verb").is_empty());
     }
 
@@ -674,19 +675,24 @@ mod tests {
     fn query_matches_all_condition_kinds_together() {
         let entries = sample_entries();
         let table = process_table();
-        let kept = Query::parse("tag:Net pid:200 app:com.example.net level:I request").apply(&entries, &table);
+        let kept = Query::parse("tag:Net pid:200 app:com.example.net level:I request")
+            .apply(&entries, &table);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].tag, "Net");
         // Every condition is required, not just one of them.
         assert!(Query::parse("tag:Net pid:200 app:other level:I request")
             .apply(&entries, &table)
             .is_empty());
-        assert!(Query::parse("tag:Net pid:200 app:com.example.net level:E request")
-            .apply(&entries, &table)
-            .is_empty());
-        assert!(Query::parse("tag:Net pid:200 app:com.example.net level:I missing")
-            .apply(&entries, &table)
-            .is_empty());
+        assert!(
+            Query::parse("tag:Net pid:200 app:com.example.net level:E request")
+                .apply(&entries, &table)
+                .is_empty()
+        );
+        assert!(
+            Query::parse("tag:Net pid:200 app:com.example.net level:I missing")
+                .apply(&entries, &table)
+                .is_empty()
+        );
     }
 
     #[test]

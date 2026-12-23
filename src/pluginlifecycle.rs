@@ -90,10 +90,7 @@ pub fn install(plugins: &[Plugin], plugin: Plugin) -> Result<Vec<Plugin>, String
     if plugins.iter().any(|known| known.id == plugin.id) {
         return Err(format!("plugin '{}' is already installed", plugin.id));
     }
-    if let Some(other) = plugins
-        .iter()
-        .find(|known| !compatible(known, plugin.api))
-    {
+    if let Some(other) = plugins.iter().find(|known| !compatible(known, plugin.api)) {
         return Err(format!(
             "plugin '{}' targets API {}, installed '{}' targets API {}",
             plugin.id, plugin.api, other.id, other.api
@@ -186,7 +183,11 @@ pub fn to_text(plugins: &[Plugin]) -> String {
                 plugin.id,
                 plugin.version,
                 plugin.api,
-                if plugin.enabled { " enabled" } else { " disabled" }
+                if plugin.enabled {
+                    " enabled"
+                } else {
+                    " disabled"
+                }
             )
         })
         .collect::<Vec<_>>()

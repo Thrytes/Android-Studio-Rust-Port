@@ -214,12 +214,18 @@ mod tests {
 
         assert_eq!(requests[0].method, "GET");
         assert_eq!(requests[0].url, "https://example.com/users");
-        assert_eq!(requests[0].headers, vec![header("Accept", "application/json")]);
+        assert_eq!(
+            requests[0].headers,
+            vec![header("Accept", "application/json")]
+        );
         assert_eq!(requests[0].body, None);
         assert_eq!(requests[0].line, 1);
 
         assert_eq!(requests[1].method, "POST");
-        assert_eq!(requests[1].headers, vec![header("Content-Type", "application/json")]);
+        assert_eq!(
+            requests[1].headers,
+            vec![header("Content-Type", "application/json")]
+        );
         assert_eq!(requests[1].body.as_deref(), Some("{\"name\": \"Ada\"}"));
         assert_eq!(requests[1].line, 5);
     }

@@ -171,10 +171,7 @@ pub fn dedupe(edits: &[CellEdit]) -> Vec<CellEdit> {
 /// one stale cell writes nothing. The edits run in one transaction; an edit
 /// whose old and new values are equal is skipped because it cannot change
 /// anything. An all-skipped batch is an error, not an empty transaction.
-pub fn plan(
-    edits: &[CellEdit],
-    schema: &[(String, Vec<String>)],
-) -> Result<Vec<String>, String> {
+pub fn plan(edits: &[CellEdit], schema: &[(String, Vec<String>)]) -> Result<Vec<String>, String> {
     let mut statements = Vec::new();
     for edit in dedupe(edits) {
         validate(&edit, schema)?;
@@ -334,7 +331,10 @@ mod tests {
     #[test]
     fn plan_skips_no_ops_and_empty_batches() {
         let same = vec![edit("notes", 1, "title", "a", "a")];
-        assert_eq!(plan(&same, &schema()), Err("no changes to apply".to_string()));
+        assert_eq!(
+            plan(&same, &schema()),
+            Err("no changes to apply".to_string())
+        );
         assert!(plan(&[], &schema()).is_err());
 
         let mixed = vec![

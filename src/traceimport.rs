@@ -54,7 +54,9 @@ pub fn extension(format: &str) -> &'static str {
 /// Format suggested by `name`'s extension, if any.
 fn extension_hint(name: &str) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".perfetto-trace") || lower.ends_with(".perfetto") || lower.ends_with(".pftrace")
+    if lower.ends_with(".perfetto-trace")
+        || lower.ends_with(".perfetto")
+        || lower.ends_with(".pftrace")
     {
         Some("perfetto")
     } else if lower.ends_with(".systrace") {
@@ -127,8 +129,8 @@ pub fn detect_format(name: &str, bytes: &[u8]) -> Option<&'static str> {
 
 /// Import a saved capture, describing it for the viewer.
 pub fn import(name: &str, bytes: &[u8]) -> Result<Capture, String> {
-    let format = detect_format(name, bytes)
-        .ok_or_else(|| "unsupported capture format".to_string())?;
+    let format =
+        detect_format(name, bytes).ok_or_else(|| "unsupported capture format".to_string())?;
     Ok(Capture {
         path: name.to_string(),
         format: format.to_string(),
@@ -205,10 +207,7 @@ mod tests {
 
     #[test]
     fn detects_zip() {
-        assert_eq!(
-            detect_format("capture.zip", b"PK\x03\x04rest"),
-            Some("zip")
-        );
+        assert_eq!(detect_format("capture.zip", b"PK\x03\x04rest"), Some("zip"));
     }
 
     #[test]
@@ -265,6 +264,9 @@ mod tests {
             format: "perfetto".to_string(),
             size: 1_200_000,
         };
-        assert_eq!(summary(&capture), "capture.perfetto-trace: perfetto, 1.2 MB");
+        assert_eq!(
+            summary(&capture),
+            "capture.perfetto-trace: perfetto, 1.2 MB"
+        );
     }
 }

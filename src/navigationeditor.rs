@@ -179,8 +179,7 @@ pub fn reachable(graph: &NavGraph) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
 
     for dest in &graph.destinations {
-        let is_start =
-            dest.start || graph.start_destination.as_deref() == Some(dest.id.as_str());
+        let is_start = dest.start || graph.start_destination.as_deref() == Some(dest.id.as_str());
         if is_start && !seen.contains(&dest.id) {
             seen.push(dest.id.clone());
             queue.push_back(dest.id.clone());
@@ -222,9 +221,7 @@ pub fn validate(graph: &NavGraph) -> Vec<String> {
         .iter()
         .map(|dest| dest.id.as_str())
         .collect();
-    let known_id = |id: &str| {
-        destination_ids.contains(&id) || graph.id.as_deref() == Some(id)
-    };
+    let known_id = |id: &str| destination_ids.contains(&id) || graph.id.as_deref() == Some(id);
 
     match graph.start_destination.as_deref() {
         Some(start) if !destination_ids.contains(&start) => {
@@ -286,9 +283,10 @@ pub fn validate(graph: &NavGraph) -> Vec<String> {
         }
     }
 
-    let has_start = graph.destinations.iter().any(|dest| {
-        dest.start || graph.start_destination.as_deref() == Some(dest.id.as_str())
-    });
+    let has_start = graph
+        .destinations
+        .iter()
+        .any(|dest| dest.start || graph.start_destination.as_deref() == Some(dest.id.as_str()));
     if has_start {
         let reachable_ids = reachable(graph);
         let mut reported: Vec<&str> = Vec::new();
@@ -335,10 +333,7 @@ fn check_deep_link(uri: &str) -> Result<(), String> {
     {
         return Err(format!("invalid scheme: {scheme}"));
     }
-    let host = rest
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("");
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     if host.is_empty() {
         return Err("missing host".to_string());
     }
@@ -900,14 +895,10 @@ mod tests {
             ..NavGraph::default()
         };
         let problems = validate(&graph);
-        assert!(problems
-            .iter()
-            .any(|problem| problem.contains("to_ghost")
-                && problem.contains("target destination not found: ghost")));
-        assert!(problems
-            .iter()
-            .any(|problem| problem.contains("from_ghost")
-                && problem.contains("source destination not found: ghost")));
+        assert!(problems.iter().any(|problem| problem.contains("to_ghost")
+            && problem.contains("target destination not found: ghost")));
+        assert!(problems.iter().any(|problem| problem.contains("from_ghost")
+            && problem.contains("source destination not found: ghost")));
     }
 
     #[test]

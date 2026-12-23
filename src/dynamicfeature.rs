@@ -277,7 +277,9 @@ mod tests {
 
     #[test]
     fn edges_keep_source_direction_and_missing_state() {
-        let modules = parse(":app base -> :feature-a, :core\n:feature-a feature -> :app, :gone\n:core library");
+        let modules = parse(
+            ":app base -> :feature-a, :core\n:feature-a feature -> :app, :gone\n:core library",
+        );
         let all = edges(&modules, None);
         assert_eq!(all.len(), 4);
         let app_to_feature = all
@@ -349,6 +351,9 @@ mod tests {
         assert!(graph(&modules).is_empty());
         assert!(invalid_edges(&modules).is_empty());
         assert_eq!(direction(":app", ":feature-a", &modules), None);
-        assert_eq!(summary(&modules), "0 module(s): 0 base, 0 feature, 0 library");
+        assert_eq!(
+            summary(&modules),
+            "0 module(s): 0 base, 0 feature, 0 library"
+        );
     }
 }

@@ -68,11 +68,7 @@ pub fn gradle_files<'a>(files: &'a [String], module: &str) -> Vec<&'a String> {
 /// One-line status for the modules panel, e.g.
 /// `3 module(s), 2 loaded, 40 indexed file(s)`.
 pub fn summary(files: &[String], index: &ModuleIndex) -> String {
-    let loaded = index
-        .modules
-        .iter()
-        .filter(|(_, loaded)| *loaded)
-        .count();
+    let loaded = index.modules.iter().filter(|(_, loaded)| *loaded).count();
     format!(
         "{} module(s), {} loaded, {} indexed file(s)",
         index.modules.len(),
@@ -209,11 +205,7 @@ mod tests {
 
     #[test]
     fn indexed_files_exclude_unloaded_module() {
-        let files = files(&[
-            "app/src/Main.kt",
-            "app/build.gradle",
-            "lib/src/Lib.kt",
-        ]);
+        let files = files(&["app/src/Main.kt", "app/build.gradle", "lib/src/Lib.kt"]);
         let index = unload(&sample_index(&[("app", true), ("lib", true)]), "app");
         let indexed = indexed_files(&files, &index);
         assert_eq!(
@@ -225,16 +217,15 @@ mod tests {
 
     #[test]
     fn disk_files_still_list_unloaded_module() {
-        let files = files(&[
-            "app/src/Main.kt",
-            "app/build.gradle",
-            "lib/src/Lib.kt",
-        ]);
+        let files = files(&["app/src/Main.kt", "app/build.gradle", "lib/src/Lib.kt"]);
         // Unload first: the disk view must not care about the index state.
         let _ = unload(&sample_index(&[("app", true), ("lib", true)]), "app");
         assert_eq!(
             disk_files(&files, "app"),
-            vec![&"app/src/Main.kt".to_string(), &"app/build.gradle".to_string()],
+            vec![
+                &"app/src/Main.kt".to_string(),
+                &"app/build.gradle".to_string()
+            ],
             "unloading only affects the index, not the disk view"
         );
         // A prefix that is not a whole segment must not match.
@@ -315,13 +306,18 @@ mod tests {
 
     #[test]
     fn empty_inputs() {
-        let index = ModuleIndex { modules: Vec::new() };
+        let index = ModuleIndex {
+            modules: Vec::new(),
+        };
         let files: Vec<String> = Vec::new();
         assert!(indexed_files(&files, &index).is_empty());
         assert!(disk_files(&files, "app").is_empty());
         assert!(gradle_files(&files, "app").is_empty());
         assert_eq!(unload(&index, "app"), index);
-        assert_eq!(summary(&files, &index), "0 module(s), 0 loaded, 0 indexed file(s)");
+        assert_eq!(
+            summary(&files, &index),
+            "0 module(s), 0 loaded, 0 indexed file(s)"
+        );
     }
 
     #[test]
@@ -329,7 +325,10 @@ mod tests {
         let files = files(&[r"app\src\Main.kt", r"app\build.gradle"]);
         let index = sample_index(&[("app", true)]);
         assert_eq!(indexed_files(&files, &index).len(), 2);
-        assert_eq!(gradle_files(&files, "app"), vec![&r"app\build.gradle".to_string()]);
+        assert_eq!(
+            gradle_files(&files, "app"),
+            vec![&r"app\build.gradle".to_string()]
+        );
     }
 
     #[test]
@@ -340,7 +339,12 @@ mod tests {
         assert!(!is_indexed(&index, r"lib\src\Lib.kt"));
         // Unknown modules and an empty index must not hide the project.
         assert!(is_indexed(&index, "feature/src/Feature.kt"));
-        assert!(is_indexed(&ModuleIndex { modules: Vec::new() }, "app/src/Main.kt"));
+        assert!(is_indexed(
+            &ModuleIndex {
+                modules: Vec::new()
+            },
+            "app/src/Main.kt"
+        ));
         assert_eq!(module_of(r"lib\src\Lib.kt"), "lib");
     }
 

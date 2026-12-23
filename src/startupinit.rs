@@ -223,8 +223,8 @@ fn parse_entries(text: &str) -> Vec<Initializer> {
                     .or_else(|| attribute(tag, "value"))
                     .unwrap_or_default();
                 if value.trim() == "androidx.startup" {
-                    if let Some(class) = attribute(tag, "android:name")
-                        .or_else(|| attribute(tag, "name"))
+                    if let Some(class) =
+                        attribute(tag, "android:name").or_else(|| attribute(tag, "name"))
                     {
                         found.push(Initializer {
                             class: class.to_owned(),
@@ -235,8 +235,8 @@ fn parse_entries(text: &str) -> Vec<Initializer> {
                 }
             }
             "initializer" => {
-                if let Some(class) = attribute(tag, "value")
-                    .or_else(|| attribute(tag, "android:value"))
+                if let Some(class) =
+                    attribute(tag, "value").or_else(|| attribute(tag, "android:value"))
                 {
                     found.push(Initializer {
                         class: class.to_owned(),
@@ -607,7 +607,10 @@ mod tests {
             implementations(source),
             vec![(
                 "FirstInitializer".to_owned(),
-                vec!["SecondInitializer".to_owned(), "ThirdInitializer".to_owned()],
+                vec![
+                    "SecondInitializer".to_owned(),
+                    "ThirdInitializer".to_owned()
+                ],
             )]
         );
     }

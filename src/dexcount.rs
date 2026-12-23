@@ -74,14 +74,12 @@ pub fn headroom(count: &DexCount, limit: u32) -> u32 {
 
 /// Sum of defined and referenced methods across all DEX files.
 pub fn total(counts: &[DexCount]) -> (u32, u32) {
-    counts
-        .iter()
-        .fold((0, 0), |(defined, referenced), count| {
-            (
-                defined.saturating_add(count.defined),
-                referenced.saturating_add(count.referenced),
-            )
-        })
+    counts.iter().fold((0, 0), |(defined, referenced), count| {
+        (
+            defined.saturating_add(count.defined),
+            referenced.saturating_add(count.referenced),
+        )
+    })
 }
 
 /// Whether any DEX is over `limit`, i.e. the app must be multidex.
@@ -164,7 +162,13 @@ mod tests {
     #[test]
     fn parses_two_lines() {
         let counts = parse("classes.dex 1200 4500\nclasses2.dex 800 2300");
-        assert_eq!(counts, vec![dex("classes.dex", 1200, 4500), dex("classes2.dex", 800, 2300)]);
+        assert_eq!(
+            counts,
+            vec![
+                dex("classes.dex", 1200, 4500),
+                dex("classes2.dex", 800, 2300)
+            ]
+        );
     }
 
     #[test]
@@ -202,13 +206,22 @@ mod tests {
 
     #[test]
     fn exceeds_limit_is_strictly_over() {
-        assert!(exceeds_limit(&dex("classes.dex", 60_000, 6_000), DEFAULT_LIMIT));
-        assert!(!exceeds_limit(&dex("classes.dex", 60_000, 5_536), DEFAULT_LIMIT));
+        assert!(exceeds_limit(
+            &dex("classes.dex", 60_000, 6_000),
+            DEFAULT_LIMIT
+        ));
+        assert!(!exceeds_limit(
+            &dex("classes.dex", 60_000, 5_536),
+            DEFAULT_LIMIT
+        ));
     }
 
     #[test]
     fn headroom_counts_down_to_zero() {
-        assert_eq!(headroom(&dex("classes.dex", 1000, 4536), DEFAULT_LIMIT), 60_000);
+        assert_eq!(
+            headroom(&dex("classes.dex", 1000, 4536), DEFAULT_LIMIT),
+            60_000
+        );
         assert_eq!(headroom(&dex("classes.dex", 65_536, 0), DEFAULT_LIMIT), 0);
         // Over the limit clamps at zero rather than wrapping.
         assert_eq!(headroom(&dex("classes.dex", 65_536, 1), DEFAULT_LIMIT), 0);
@@ -216,7 +229,10 @@ mod tests {
 
     #[test]
     fn total_sums_each_column_with_saturation() {
-        let counts = [dex("classes.dex", 1000, 2000), dex("classes2.dex", 500, 700)];
+        let counts = [
+            dex("classes.dex", 1000, 2000),
+            dex("classes2.dex", 500, 700),
+        ];
         assert_eq!(total(&counts), (1500, 2700));
         let huge = [dex("a.dex", u32::MAX, 1), dex("b.dex", 5, u32::MAX)];
         assert_eq!(total(&huge), (u32::MAX, u32::MAX));
@@ -224,19 +240,28 @@ mod tests {
 
     #[test]
     fn needs_multidex_when_any_dex_exceeds() {
-        let over = [dex("classes.dex", 1000, 1000), dex("classes2.dex", 60_000, 6_000)];
+        let over = [
+            dex("classes.dex", 1000, 1000),
+            dex("classes2.dex", 60_000, 6_000),
+        ];
         assert!(needs_multidex(&over, DEFAULT_LIMIT));
     }
 
     #[test]
     fn needs_multidex_false_when_all_fit() {
-        let fits = [dex("classes.dex", 1000, 1000), dex("classes2.dex", 60_000, 5_536)];
+        let fits = [
+            dex("classes.dex", 1000, 1000),
+            dex("classes2.dex", 60_000, 5_536),
+        ];
         assert!(!needs_multidex(&fits, DEFAULT_LIMIT));
     }
 
     #[test]
     fn summary_shows_totals_and_limit() {
-        let counts = [dex("classes.dex", 5000, 20_000), dex("classes2.dex", 10_000, 40_000)];
+        let counts = [
+            dex("classes.dex", 5000, 20_000),
+            dex("classes2.dex", 10_000, 40_000),
+        ];
         assert_eq!(
             summary(&counts),
             "2 dex, 15000 defined, 60000 referenced (75000 / 65536 per dex limit)"
@@ -256,7 +281,10 @@ mod tests {
 
     #[test]
     fn report_fills_each_row_and_the_totals() {
-        let counts = [dex("classes.dex", 1000, 2000), dex("classes2.dex", 40_000, 30_000)];
+        let counts = [
+            dex("classes.dex", 1000, 2000),
+            dex("classes2.dex", 40_000, 30_000),
+        ];
         let report = report(&counts, DEFAULT_LIMIT);
         assert_eq!(report.rows.len(), 2);
         assert_eq!(report.rows[0].combined, 3000);

@@ -405,14 +405,8 @@ mod tests {
     #[test]
     fn apply_reindents_one_line_and_preserves_crlf() {
         let text = "if (x) {\r\nbody()\r\n}\r\n";
-        assert_eq!(
-            apply(text, 2),
-            "if (x) {\r\n    body()\r\n}\r\n"
-        );
-        assert_eq!(
-            apply(text, 3),
-            "if (x) {\r\nbody()\r\n}\r\n"
-        );
+        assert_eq!(apply(text, 2), "if (x) {\r\n    body()\r\n}\r\n");
+        assert_eq!(apply(text, 3), "if (x) {\r\nbody()\r\n}\r\n");
     }
 
     #[test]

@@ -110,9 +110,7 @@ pub fn matches(conditions: &[String], device: &[(String, String)]) -> bool {
         }
         if key.eq_ignore_ascii_case("deviceFeature") {
             return device_value(device, "features").is_some_and(|features| {
-                features
-                    .split(',')
-                    .any(|feature| feature.trim() == value)
+                features.split(',').any(|feature| feature.trim() == value)
             });
         }
         true
@@ -271,10 +269,7 @@ fn parse_conditions(text: &str) -> Vec<String> {
 
         let key_start = index;
         while index < bytes.len()
-            && !matches!(
-                bytes[index],
-                b'=' | b',' | b';' | b'{' | b'}'
-            )
+            && !matches!(bytes[index], b'=' | b',' | b';' | b'{' | b'}')
             && !bytes[index].is_ascii_whitespace()
         {
             index += 1;

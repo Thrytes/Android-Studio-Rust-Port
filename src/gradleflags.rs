@@ -243,7 +243,8 @@ mod tests {
 
     #[test]
     fn ignores_could_not_resolve_without_offline_context() {
-        let output = "> Could not resolve com.example:demo:1.0.\n> Could not find other:thing:2.0.\n";
+        let output =
+            "> Could not resolve com.example:demo:1.0.\n> Could not find other:thing:2.0.\n";
         assert!(missing_cached_artifacts(output).is_empty());
     }
 
@@ -285,7 +286,9 @@ Offline mode is enabled.
     #[test]
     fn unrelated_output_is_not_an_offline_failure() {
         assert!(!is_offline_failure("BUILD SUCCESSFUL in 3s\n"));
-        assert!(!is_offline_failure("> Could not resolve com.example:demo:1.0.\n"));
+        assert!(!is_offline_failure(
+            "> Could not resolve com.example:demo:1.0.\n"
+        ));
     }
 
     #[test]

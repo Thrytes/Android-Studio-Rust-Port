@@ -413,8 +413,7 @@ mod tests {
 
     #[test]
     fn ignores_braces_in_strings_chars_and_comments() {
-        let input =
-            "class A {\nString s = \"{\";\nchar c = '}';\n// }\n/* { */\nint x;\n}\n";
+        let input = "class A {\nString s = \"{\";\nchar c = '}';\n// }\n/* { */\nint x;\n}\n";
         let expected = "class A {\n    String s = \"{\";\n    char c = '}';\n    // }\n    /* { */\n    int x;\n}\n";
         assert_eq!(format_java(input), expected);
     }
@@ -458,8 +457,7 @@ mod tests {
         let input = "class A {\nvoid f() {\nint x = 1;\n}\nvoid g() {  }\n}\n";
         let start = input.find("void f").unwrap();
         let end = input.find("void g").unwrap();
-        let expected =
-            "class A {\n    void f() {\n        int x = 1;\n    }\nvoid g() {  }\n}\n";
+        let expected = "class A {\n    void f() {\n        int x = 1;\n    }\nvoid g() {  }\n}\n";
         assert_eq!(format_selection(input, start, end), expected);
     }
 
@@ -479,7 +477,8 @@ mod tests {
         let input = "class A {\nclass B {\nvoid f() {\nint x;\n}\n}\n}\n";
         let start = input.find("void f").unwrap();
         let end = input.find("}\n}\n").unwrap() + 2;
-        let expected = "class A {\nclass B {\n        void f() {\n            int x;\n        }\n}\n}\n";
+        let expected =
+            "class A {\nclass B {\n        void f() {\n            int x;\n        }\n}\n}\n";
         assert_eq!(format_selection(input, start, end), expected);
     }
 
@@ -498,7 +497,10 @@ mod tests {
     fn empty_range_formats_the_current_line() {
         let input = "class A {\nint x;\n}\n";
         let offset = input.find("int x").unwrap();
-        assert_eq!(format_selection(input, offset, offset), "class A {\n    int x;\n}\n");
+        assert_eq!(
+            format_selection(input, offset, offset),
+            "class A {\n    int x;\n}\n"
+        );
     }
 
     #[test]
@@ -533,7 +535,8 @@ mod tests {
 
     #[test]
     fn kotlin_reindents_when_blocks_and_lambdas() {
-        let input = "fun f(x: Int) {\nwhen (x) {\n1 -> {\na()\n}\nelse -> b()\n}\nlist.map { it }\n}\n";
+        let input =
+            "fun f(x: Int) {\nwhen (x) {\n1 -> {\na()\n}\nelse -> b()\n}\nlist.map { it }\n}\n";
         let expected = "fun f(x: Int) {\n    when (x) {\n        1 -> {\n            a()\n        }\n        else -> b()\n    }\n    list.map { it }\n}\n";
         assert_eq!(format_kotlin(input), expected);
     }
@@ -566,10 +569,7 @@ mod tests {
         let start = input.find("val x").unwrap();
         let end = input.find("fun g").unwrap();
         let out = format_kotlin_selection(input, start, end);
-        assert_eq!(
-            out,
-            "fun f() {\n    val x = 1\n}\nfun g() {  }\n"
-        );
+        assert_eq!(out, "fun f() {\n    val x = 1\n}\nfun g() {  }\n");
     }
 
     #[test]

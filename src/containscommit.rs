@@ -139,10 +139,7 @@ origin/release/1.4: abc1234def
     #[test]
     fn parse_dedupes_commits_and_skips_noise() {
         let branches = parse(" b: x, x, y \n\n no colon here \n a: \n");
-        assert_eq!(
-            branches,
-            vec![branch("a", &[]), branch("b", &["x", "y"])]
-        );
+        assert_eq!(branches, vec![branch("a", &[]), branch("b", &["x", "y"])]);
     }
 
     #[test]

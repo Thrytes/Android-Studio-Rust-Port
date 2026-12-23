@@ -161,7 +161,12 @@ impl<T: Transport> DebuggerClient<T> {
     ///
     /// Event packets that arrive before the reply are queued for
     /// `next_event` instead of being lost.
-    pub fn execute(&mut self, command_set: u8, command: u8, data: &[u8]) -> Result<Vec<u8>, String> {
+    pub fn execute(
+        &mut self,
+        command_set: u8,
+        command: u8,
+        data: &[u8],
+    ) -> Result<Vec<u8>, String> {
         self.next_id = self.next_id.wrapping_add(1);
         let id = self.next_id;
         let outgoing = encode_command(id, command_set, command, data)?;
@@ -239,7 +244,10 @@ impl<T: Transport> DebuggerClient<T> {
     /// `class_pattern` optionally filters by class name; the pattern is a
     /// simple name or a fully qualified name, with `*` as a wildcard, exactly
     /// as the JDWP `ClassMatch` modifier defines it.
-    pub fn set_class_prepare_request(&mut self, class_pattern: Option<&str>) -> Result<u32, String> {
+    pub fn set_class_prepare_request(
+        &mut self,
+        class_pattern: Option<&str>,
+    ) -> Result<u32, String> {
         let mut writer = Writer::new();
         writer.u1(EVENT_CLASS_PREPARE).u1(SUSPEND_ALL);
         match class_pattern {
@@ -832,7 +840,15 @@ mod tests {
         );
 
         let pattern = "com.example.*";
-        let mut expected = vec![EVENT_CLASS_PREPARE, SUSPEND_ALL, 0, 0, 0, 1, MODIFIER_CLASS_MATCH];
+        let mut expected = vec![
+            EVENT_CLASS_PREPARE,
+            SUSPEND_ALL,
+            0,
+            0,
+            0,
+            1,
+            MODIFIER_CLASS_MATCH,
+        ];
         expected.extend_from_slice(&(pattern.len() as u32).to_be_bytes());
         expected.extend_from_slice(pattern.as_bytes());
         assert_eq!(&client.transport.sent[11..], expected.as_slice());
@@ -869,7 +885,8 @@ mod tests {
 
     #[test]
     fn evaluate_sends_the_expression_to_the_selected_frame() {
-        let mut client = DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &[b'I', 0, 0, 0, 42])]));
+        let mut client =
+            DebuggerClient::new(FakeTransport::new(&[reply(1, 0, &[b'I', 0, 0, 0, 42])]));
         let reply = client
             .evaluate(0x0102_0304, 0x1122_3344, "count + 1", 4)
             .expect("reply");
@@ -952,7 +969,11 @@ mod tests {
 
     #[test]
     fn decodes_vm_start_and_death() {
-        let start = composite(&[event_entry(EVENT_VM_START, 0, &0x0102_0304u32.to_be_bytes())]);
+        let start = composite(&[event_entry(
+            EVENT_VM_START,
+            0,
+            &0x0102_0304u32.to_be_bytes(),
+        )]);
         assert_eq!(decode_event(&start, 4), DebugEvent::VmStarted);
 
         let death = composite(&[event_entry(EVENT_VM_DEATH, 0, &[])]);
@@ -1024,7 +1045,10 @@ mod tests {
     fn next_debug_event_reads_through_the_client() {
         let payload = composite(&[event_entry(EVENT_VM_DEATH, 0, &[])]);
         let mut client = DebuggerClient::new(FakeTransport::new(&[event(0, 64, 100, &payload)]));
-        assert_eq!(client.next_debug_event(4).expect("event"), DebugEvent::VmDeath);
+        assert_eq!(
+            client.next_debug_event(4).expect("event"),
+            DebugEvent::VmDeath
+        );
     }
 
     #[test]

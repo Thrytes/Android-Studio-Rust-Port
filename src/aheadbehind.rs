@@ -155,10 +155,7 @@ mod tests {
     #[test]
     fn parse_log_reads_one_hash_per_line() {
         let text = "c3 fix crash\n\nc2 add feature\nc1 initial\n";
-        assert_eq!(
-            parse_log(text),
-            hashes(&["c3", "c2", "c1"])
-        );
+        assert_eq!(parse_log(text), hashes(&["c3", "c2", "c1"]));
     }
 
     #[test]

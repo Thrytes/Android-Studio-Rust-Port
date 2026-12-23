@@ -40,10 +40,7 @@ pub fn convert(expression: &str) -> Option<String> {
         } else {
             // A comment inside `${...}` could swallow the closing brace, so
             // commented operands are refused instead of guessed.
-            if index == 0
-                || !balanced(operand)
-                || operand.contains("//")
-                || operand.contains("/*")
+            if index == 0 || !balanced(operand) || operand.contains("//") || operand.contains("/*")
             {
                 return None;
             }
@@ -296,10 +293,7 @@ mod tests {
             convert(r#""$name: " + value"#).unwrap(),
             r#""$name: ${value}""#
         );
-        assert_eq!(
-            convert(r#""${a.b}" + c"#).unwrap(),
-            r#""${a.b}${c}""#
-        );
+        assert_eq!(convert(r#""${a.b}" + c"#).unwrap(), r#""${a.b}${c}""#);
     }
 
     #[test]

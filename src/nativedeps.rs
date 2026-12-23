@@ -173,9 +173,7 @@ pub fn parse_cmake_import(text: &str) -> Vec<String> {
 
 /// First path component of `path` when it is a directory.
 fn top_dir(path: &str) -> Option<&str> {
-    let mut parts = path
-        .split(['/', '\\'])
-        .filter(|part| !part.is_empty());
+    let mut parts = path.split(['/', '\\']).filter(|part| !part.is_empty());
     match (parts.next(), parts.next()) {
         (Some(directory), Some(_)) => Some(directory),
         _ => None,
@@ -184,9 +182,7 @@ fn top_dir(path: &str) -> Option<&str> {
 
 /// Final path component of `path`.
 fn file_name(path: &str) -> &str {
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Include directories an editor should index for `package`.
@@ -323,11 +319,7 @@ mod tests {
 
     #[test]
     fn header_dirs_dedupe() {
-        let package = package(
-            "mylib",
-            &["mylib.h", "detail/a.h", "detail/b.hpp"],
-            &[],
-        );
+        let package = package("mylib", &["mylib.h", "detail/a.h", "detail/b.hpp"], &[]);
         let directories = header_dirs(&package, "app", "arm64-v8a");
         let include =
             "app/build/intermediates/prefab_package/arm64-v8a/mylib/modules/mylib/include";
@@ -372,7 +364,11 @@ mod tests {
         let package = package(
             "mylib",
             &["mylib.h", "detail/a.h"],
-            &["arm64-v8a/libmylib.so", "arm64-v8a/libmylib.a", "libextra.so"],
+            &[
+                "arm64-v8a/libmylib.so",
+                "arm64-v8a/libmylib.a",
+                "libextra.so",
+            ],
         );
         let config = link_config(&package, "app", "arm64-v8a");
         let include =
@@ -382,6 +378,9 @@ mod tests {
             vec![include.to_string(), format!("{}/detail", include)]
         );
         assert_eq!(config.libraries, vec!["extra", "mylib"]);
-        assert_eq!(link_config(&PrefabPackage::default(), "", ""), LinkConfig::default());
+        assert_eq!(
+            link_config(&PrefabPackage::default(), "", ""),
+            LinkConfig::default()
+        );
     }
 }

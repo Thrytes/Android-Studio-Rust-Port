@@ -97,10 +97,7 @@ pub fn receipt(log: &str, action: &str) -> bool {
 
 /// One-line UI summary: `2 handoff action(s): Play, Stop`.
 pub fn summary(actions: &[Action]) -> String {
-    let names: Vec<&str> = actions
-        .iter()
-        .map(|action| action.name.as_str())
-        .collect();
+    let names: Vec<&str> = actions.iter().map(|action| action.name.as_str()).collect();
     if names.is_empty() {
         // No dangling ": " when there is nothing to list.
         return "0 handoff action(s):".to_string();
@@ -126,7 +123,10 @@ mod tests {
                     handoff action=Play to=phone from=tablet\n";
         assert_eq!(
             parse(text),
-            vec![action("Play", "tablet", "phone"), action("Stop", "phone", "watch")]
+            vec![
+                action("Play", "tablet", "phone"),
+                action("Stop", "phone", "watch")
+            ]
         );
     }
 
@@ -166,7 +166,10 @@ mod tests {
 
     #[test]
     fn summary_lists_action_names() {
-        let actions = [action("Play", "phone", "watch"), action("Stop", "watch", "phone")];
+        let actions = [
+            action("Play", "phone", "watch"),
+            action("Stop", "watch", "phone"),
+        ];
         assert_eq!(summary(&actions), "2 handoff action(s): Play, Stop");
     }
 

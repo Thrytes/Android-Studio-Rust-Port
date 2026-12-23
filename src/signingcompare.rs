@@ -83,10 +83,7 @@ pub fn compare(certs: &[Certificate], other: &Certificate) -> Vec<(String, bool)
 
 /// One-line tally: `2 of 3 release(s) match`.
 pub fn summary(certs: &[Certificate], other: &Certificate) -> String {
-    let matching = certs
-        .iter()
-        .filter(|cert| matches(cert, other))
-        .count();
+    let matching = certs.iter().filter(|cert| matches(cert, other)).count();
     format!("{matching} of {} release(s) match", certs.len())
 }
 
@@ -161,7 +158,10 @@ mod tests {
     fn summarizes_matching_releases() {
         let certs = [cert("1.0", "AA"), cert("2.0", "BB"), cert("3.0", "aa")];
 
-        assert_eq!(summary(&certs, &cert("current", "AA")), "2 of 3 release(s) match");
+        assert_eq!(
+            summary(&certs, &cert("current", "AA")),
+            "2 of 3 release(s) match"
+        );
     }
 
     #[test]
@@ -191,7 +191,10 @@ Signer #1 certificate SHA-1 digest: 12:34:56
     fn empty_input_has_no_certificates() {
         assert!(parse("").is_empty());
         assert_eq!(compare(&[], &cert("current", "AA")), []);
-        assert_eq!(summary(&[], &cert("current", "AA")), "0 of 0 release(s) match");
+        assert_eq!(
+            summary(&[], &cert("current", "AA")),
+            "0 of 0 release(s) match"
+        );
         assert_eq!(parse_apksigner(""), None);
     }
 }

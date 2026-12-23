@@ -99,13 +99,12 @@ pub fn convert_with(text: &str, parent_text: &str) -> Option<String> {
             let indent = body_indent(text, open, header.body_close.unwrap_or(open));
             // Keep the existing newline after `{`; only add one when the body
             // starts on the same line as the brace.
-            let insertion = if text[open + 1..].starts_with('\n')
-                || text[open + 1..].starts_with("\r\n")
-            {
-                format!("\n{indent}private val parent = {parent}()")
-            } else {
-                format!("\n{indent}private val parent = {parent}()\n")
-            };
+            let insertion =
+                if text[open + 1..].starts_with('\n') || text[open + 1..].starts_with("\r\n") {
+                    format!("\n{indent}private val parent = {parent}()")
+                } else {
+                    format!("\n{indent}private val parent = {parent}()\n")
+                };
             edits.push((open + 1, open + 1, insertion));
         }
         None => {
@@ -349,13 +348,7 @@ fn skip_balanced(bytes: &[u8], open: usize, o: u8, c: u8) -> Option<usize> {
     skip_balanced_until(bytes, open, o, c, bytes.len())
 }
 
-fn skip_balanced_until(
-    bytes: &[u8],
-    open: usize,
-    o: u8,
-    c: u8,
-    limit: usize,
-) -> Option<usize> {
+fn skip_balanced_until(bytes: &[u8], open: usize, o: u8, c: u8, limit: usize) -> Option<usize> {
     let mut depth = 0i32;
     let mut i = open;
     while i < limit {
@@ -717,12 +710,7 @@ fn has_fun_at_top(bytes: &[u8], open: usize, close: usize) -> bool {
     false
 }
 
-fn kotlin_method(
-    text: &str,
-    masked: &str,
-    fun_pos: usize,
-    limit: usize,
-) -> Option<MethodSpan> {
+fn kotlin_method(text: &str, masked: &str, fun_pos: usize, limit: usize) -> Option<MethodSpan> {
     let bytes = masked.as_bytes();
     let mut j = skip_ws_until(bytes, fun_pos + 3, limit);
     if j < limit && bytes[j] == b'<' {
@@ -1112,7 +1100,8 @@ mod tests {
     use super::*;
 
     const KOTLIN_CHILD: &str = "class Child : Parent() {\n    override fun greet(): String {\n        return \"hi\"\n    }\n\n    fun helper() {}\n}\n";
-    const KOTLIN_PARENT: &str = "open class Parent {\n    open fun greet(): String {\n        return \"hi\"\n    }\n}\n";
+    const KOTLIN_PARENT: &str =
+        "open class Parent {\n    open fun greet(): String {\n        return \"hi\"\n    }\n}\n";
 
     #[test]
     fn parse_kotlin_class() {

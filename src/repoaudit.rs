@@ -66,7 +66,8 @@ fn mentions_module(text: &str, module: &str) -> bool {
 }
 
 /// Collect module names from `pub mod <name>;` declarations.
-fn declared_modules(lib_rs: &str) -> BTreeSet<String> {    let mut declared = BTreeSet::new();
+fn declared_modules(lib_rs: &str) -> BTreeSet<String> {
+    let mut declared = BTreeSet::new();
     for line in lib_rs.lines() {
         // A trailing comment may mention "pub mod"; only code counts.
         let code = line.split("//").next().unwrap_or("");
@@ -144,9 +145,7 @@ fn references(entry: &str, handler: &str) -> bool {
     while let Some(index) = rest.find(handler) {
         let before = rest[..index].chars().next_back();
         let after = rest[index + handler.len()..].chars().next();
-        let bounded = |ch: Option<char>| {
-            ch.is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_'))
-        };
+        let bounded = |ch: Option<char>| ch.is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_'));
         if bounded(before) && bounded(after) {
             return true;
         }
@@ -336,10 +335,16 @@ mod tests {
     fn unreferenced_modules_reports_no_caller() {
         let lib = "pub mod used;\npub mod orphan;\n";
         let sources = vec![
-            ("src/lib.rs".to_string(), "pub mod used;\npub mod orphan;\n".to_string()),
+            (
+                "src/lib.rs".to_string(),
+                "pub mod used;\npub mod orphan;\n".to_string(),
+            ),
             ("src/used.rs".to_string(), "pub fn f() {}\n".to_string()),
             ("src/orphan.rs".to_string(), "pub fn g() {}\n".to_string()),
-            ("src/studio.rs".to_string(), "use crate::used::f;\n".to_string()),
+            (
+                "src/studio.rs".to_string(),
+                "use crate::used::f;\n".to_string(),
+            ),
         ];
         assert_eq!(unreferenced_modules(lib, &sources), strings(&["orphan"]));
     }
@@ -393,10 +398,7 @@ mod tests {
     fn missing_catalog_ids_lists_ids_absent_from_ledger() {
         let catalog = strings(&["a", "b", "c"]);
         let ledger = strings(&["b"]);
-        assert_eq!(
-            missing_catalog_ids(&catalog, &ledger),
-            strings(&["a", "c"])
-        );
+        assert_eq!(missing_catalog_ids(&catalog, &ledger), strings(&["a", "c"]));
     }
 
     #[test]
@@ -456,7 +458,10 @@ mod tests {
     #[test]
     fn mock_only_false_when_any_evidence_is_real() {
         let features = vec![
-            ("adb".to_string(), strings(&["mock server", "real device test"])),
+            (
+                "adb".to_string(),
+                strings(&["mock server", "real device test"]),
+            ),
             ("empty".to_string(), Vec::new()),
         ];
         assert!(mock_only(&features).is_empty());

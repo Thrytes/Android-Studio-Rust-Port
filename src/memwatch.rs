@@ -224,13 +224,19 @@ mod tests {
         let watch = new(0x7ffd_1234, &[0u8; 16]);
         let watch = refresh(&watch, &[0u8; 16]);
         let watch = refresh(&watch, &[0u8; 16]);
-        assert_eq!(summary(&watch), "0x7ffd1234: 16 byte(s), 0 changed, 2 refresh(es)");
+        assert_eq!(
+            summary(&watch),
+            "0x7ffd1234: 16 byte(s), 0 changed, 2 refresh(es)"
+        );
 
         let mut dump = vec![0u8; 16];
         dump[0] = 1;
         dump[1] = 2;
         let watch = refresh(&watch, &dump);
-        assert_eq!(summary(&watch), "0x7ffd1234: 16 byte(s), 2 changed, 3 refresh(es)");
+        assert_eq!(
+            summary(&watch),
+            "0x7ffd1234: 16 byte(s), 2 changed, 3 refresh(es)"
+        );
     }
 
     #[test]
@@ -239,7 +245,10 @@ mod tests {
         assert!(watch.bytes.is_empty());
         assert!(watch.original.is_empty());
         assert!(changed(&watch).is_empty());
-        assert_eq!(summary(&watch), "0x1000: 0 byte(s), 0 changed, 0 refresh(es)");
+        assert_eq!(
+            summary(&watch),
+            "0x1000: 0 byte(s), 0 changed, 0 refresh(es)"
+        );
         assert_eq!(parse_dump(""), Vec::<u8>::new());
     }
 }

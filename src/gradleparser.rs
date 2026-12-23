@@ -119,8 +119,7 @@ impl ScanState {
             }
 
             if current == '"' || current == '\'' {
-                if chars.get(index + 1) == Some(&current)
-                    && chars.get(index + 2) == Some(&current)
+                if chars.get(index + 1) == Some(&current) && chars.get(index + 2) == Some(&current)
                 {
                     out.push(current);
                     out.push(current);
@@ -198,9 +197,7 @@ fn parse_assignment_line(mut line: &str, number: usize) -> Option<Assignment> {
         let starts_literal = rest
             .chars()
             .next()
-            .map(|character| {
-                character == '"' || character == '\'' || character.is_ascii_digit()
-            })
+            .map(|character| character == '"' || character == '\'' || character.is_ascii_digit())
             .unwrap_or(false);
         if starts_literal {
             let value = parse_value(rest)?;
@@ -538,6 +535,9 @@ android {
         let text = "plugins {\n    id \"com.android.application\"\n}\n";
         assert!(android_block(text).is_empty());
         // The generic parser still sees assignments outside android.
-        assert_eq!(value(&assignments(text), "id"), Some("com.android.application"));
+        assert_eq!(
+            value(&assignments(text), "id"),
+            Some("com.android.application")
+        );
     }
 }

@@ -139,7 +139,9 @@ pub fn parse_getprop(output: &str) -> (String, Option<u32>) {
             match rest.find("]: [") {
                 Some(close) => (
                     &rest[..close],
-                    rest[close + 4..].strip_suffix(']').unwrap_or(&rest[close + 4..]),
+                    rest[close + 4..]
+                        .strip_suffix(']')
+                        .unwrap_or(&rest[close + 4..]),
                 ),
                 None => continue,
             }
@@ -241,9 +243,8 @@ mod tests {
 
     #[test]
     fn model_underscores_become_spaces() {
-        let devices = parse_devices(
-            "SERIAL1 device model:SM_G991B\nSERIAL2 device model:Pixel_10_Pro\n",
-        );
+        let devices =
+            parse_devices("SERIAL1 device model:SM_G991B\nSERIAL2 device model:Pixel_10_Pro\n");
 
         assert_eq!(devices[0].model, "SM G991B");
         assert_eq!(devices[1].model, "Pixel 10 Pro");
@@ -312,9 +313,8 @@ mod device_output_tests {
     /// A real phone prints `[key]: [value]`, not `key=value`.
     #[test]
     fn awaiting_approval_names_unauthorized_serials() {
-        let devices = parse_devices(
-            "R58M1 unauthorized\nemulator-5554 device\nR58M2 unauthorized\n",
-        );
+        let devices =
+            parse_devices("R58M1 unauthorized\nemulator-5554 device\nR58M2 unauthorized\n");
         assert_eq!(awaiting_approval(&devices), vec!["R58M1", "R58M2"]);
         let hint = approval_hint(&devices).unwrap();
         assert!(hint.starts_with("R58M1"), "{hint}");

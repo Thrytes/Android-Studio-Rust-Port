@@ -49,7 +49,11 @@ pub fn add(message: &str, signer: &str) -> String {
         // Why: a message ending in one newline has no blank line yet; a
         // message without any newline needs both the line break and the
         // blank separator.
-        let newline = if message.contains("\r\n") { "\r\n" } else { "\n" };
+        let newline = if message.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         if let Some(without_last) = message.strip_suffix('\n') {
             let before_last = without_last.trim_end_matches('\r');
             if !before_last.ends_with('\n') {
@@ -184,7 +188,10 @@ mod tests {
     fn has_trailer_true_and_false() {
         assert!(has_trailer("Fix\n\nSIGNED-OFF-BY: Alice\n", "Alice"));
         assert!(!has_trailer("Fix\n\nSigned-off-by: Bob\n", "Alice"));
-        assert!(!has_trailer("Fix\n\nbody says Signed-off-by: Alice\n", "Alice"));
+        assert!(!has_trailer(
+            "Fix\n\nbody says Signed-off-by: Alice\n",
+            "Alice"
+        ));
     }
 
     #[test]
@@ -207,18 +214,17 @@ mod tests {
 
     #[test]
     fn remove_drops_every_matching_trailer() {
-        let message =
-            "Fix\n\nSigned-off-by: Alice\nReviewed-by: Bob\nSigned-off-by: Carol\n";
-        assert_eq!(remove(message, "signed-off-by"), "Fix\n\nReviewed-by: Bob\n");
+        let message = "Fix\n\nSigned-off-by: Alice\nReviewed-by: Bob\nSigned-off-by: Carol\n";
+        assert_eq!(
+            remove(message, "signed-off-by"),
+            "Fix\n\nReviewed-by: Bob\n"
+        );
     }
 
     #[test]
     fn summary_lists_keys() {
         let message = "Fix\n\nSigned-off-by: Alice\nReviewed-by: Bob\n";
-        assert_eq!(
-            summary(message),
-            "2 trailer(s): Signed-off-by, Reviewed-by"
-        );
+        assert_eq!(summary(message), "2 trailer(s): Signed-off-by, Reviewed-by");
     }
 
     #[test]

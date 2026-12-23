@@ -207,9 +207,7 @@ pub fn repeated_calls(text: &str, expression: &str) -> usize {
 /// matching close; a nested block inside it still counts as the branch.
 pub fn inside_branch(text: &str, offset: usize) -> bool {
     let chars: Vec<char> = text.chars().collect();
-    open_blocks(&chars, offset)
-        .iter()
-        .any(|block| block.branch)
+    open_blocks(&chars, offset).iter().any(|block| block.branch)
 }
 
 /// Whether `start..end` stays inside one block, so the introduced variable can
@@ -536,7 +534,8 @@ fn protected_ranges(chars: &[char]) -> Vec<(usize, usize)> {
                 if chars[index] == '/' && index + 1 < chars.len() && chars[index + 1] == '*' {
                     depth += 1;
                     index += 2;
-                } else if chars[index] == '*' && index + 1 < chars.len() && chars[index + 1] == '/' {
+                } else if chars[index] == '*' && index + 1 < chars.len() && chars[index + 1] == '/'
+                {
                     depth -= 1;
                     index += 2;
                 } else {
@@ -788,9 +787,7 @@ fn writes_or_binds(chars: &[char], after: usize) -> bool {
     let following = chars.get(index + 1).copied();
     match next {
         Some('+') => following == Some('+') || following == Some('='),
-        Some('-') => {
-            following == Some('-') || following == Some('=') || following == Some('>')
-        }
+        Some('-') => following == Some('-') || following == Some('=') || following == Some('>'),
         Some('*') | Some('/') | Some('%') => following == Some('='),
         Some('=') => {
             let previous = if index > 0 { chars[index - 1] } else { ' ' };
@@ -878,7 +875,10 @@ mod tests {
         let intro = introduce(text, start, end, "word").expect("introduction should succeed");
         assert_eq!(intro.expression, "\"hello\"");
         assert_eq!(intro.replaced, 2);
-        assert_eq!(intro.text, "val word = \"hello\"\nval greeting = word + word");
+        assert_eq!(
+            intro.text,
+            "val word = \"hello\"\nval greeting = word + word"
+        );
     }
 
     #[test]
@@ -906,7 +906,10 @@ mod tests {
         let text = "        val x = foo + foo;";
         let (start, end) = span(text, "foo");
         let intro = introduce(text, start, end, "bar").expect("introduction should succeed");
-        assert_eq!(intro.text, "        val bar = foo\n        val x = bar + bar;");
+        assert_eq!(
+            intro.text,
+            "        val bar = foo\n        val x = bar + bar;"
+        );
     }
 
     #[test]

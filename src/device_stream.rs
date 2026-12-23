@@ -32,12 +32,7 @@ impl MirrorStream {
             .parent()
             .map(|dir| dir.join("scrcpy-server"))
             .filter(|path| path.is_file())
-            .ok_or_else(|| {
-                format!(
-                    "scrcpy-server not found next to {}",
-                    scrcpy_exe.display()
-                )
-            })?;
+            .ok_or_else(|| format!("scrcpy-server not found next to {}", scrcpy_exe.display()))?;
         let version = full_version(scrcpy_exe)?;
         let port = free_port()?;
 

@@ -77,10 +77,7 @@ pub fn validate_path(entry: &str) -> Result<(), String> {
     if absolute {
         return Err(format!("`{entry}` is an absolute path"));
     }
-    if entry
-        .split(['/', '\\'])
-        .any(|part| part == "..")
-    {
+    if entry.split(['/', '\\']).any(|part| part == "..") {
         return Err(format!("`{entry}` contains a `..` component"));
     }
     Ok(())
@@ -93,10 +90,7 @@ pub fn validate_path(entry: &str) -> Result<(), String> {
 /// separators; a `/` is inserted when it does not already end with one.
 pub fn save_name(entry: &str, dir: &str) -> String {
     // APK names use '/', but entries built by hand may carry a backslash.
-    let base = entry
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(entry);
+    let base = entry.rsplit(['/', '\\']).next().unwrap_or(entry);
     let mut name = String::with_capacity(base.len());
     for ch in base.chars() {
         if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
@@ -385,12 +379,18 @@ mod tests {
 
     #[test]
     fn save_name_keeps_basename_and_sanitizes() {
-        assert_eq!(save_name("res/values/strings.xml", "out"), "out/strings.xml");
+        assert_eq!(
+            save_name("res/values/strings.xml", "out"),
+            "out/strings.xml"
+        );
         assert_eq!(
             save_name("res/weird:name?.txt", "out"),
             "out/weird_name_.txt"
         );
-        assert_eq!(save_name("res/values/strings.xml", "out/"), "out/strings.xml");
+        assert_eq!(
+            save_name("res/values/strings.xml", "out/"),
+            "out/strings.xml"
+        );
         assert_eq!(save_name("classes.dex", ""), "classes.dex");
     }
 

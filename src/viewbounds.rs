@@ -290,7 +290,10 @@ mod tests {
     #[test]
     fn parse_accepts_bare_comma_list() {
         assert_eq!(parse("0,0,1080,2400"), Some(bounds(0, 0, 1080, 2400)));
-        assert_eq!(parse(" 0 , 0 , 1080 , 2400 "), Some(bounds(0, 0, 1080, 2400)));
+        assert_eq!(
+            parse(" 0 , 0 , 1080 , 2400 "),
+            Some(bounds(0, 0, 1080, 2400))
+        );
     }
 
     #[test]
@@ -411,7 +414,10 @@ mod tests {
         assert_eq!(insets(&bounds(10, 20, 90, 180), &parent), (10, 20, 10, 20));
         assert_eq!(insets(&parent, &parent), (0, 0, 0, 0));
         // Outside the parent reports the overshoot as negative.
-        assert_eq!(insets(&bounds(-5, 10, 110, 190), &parent), (-5, 10, -10, 10));
+        assert_eq!(
+            insets(&bounds(-5, 10, 110, 190), &parent),
+            (-5, 10, -10, 10)
+        );
     }
 
     #[test]

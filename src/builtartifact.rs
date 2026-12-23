@@ -152,9 +152,7 @@ pub fn resolve_path(outputs_dir: &str, artifact: &Artifact) -> String {
     if is_absolute(&artifact.path) {
         return artifact.path.clone();
     }
-    let dir = outputs_dir
-        .trim_end_matches(['/', '\\'])
-        .replace('\\', "/");
+    let dir = outputs_dir.trim_end_matches(['/', '\\']).replace('\\', "/");
     let file = artifact.path.replace('\\', "/");
     let file = file.trim_start_matches('/');
     if dir.is_empty() {
@@ -334,7 +332,10 @@ fn parse_unicode_escape(chars: &mut std::str::CharIndices<'_>) -> char {
 
 fn skip_ws(text: &str, mut index: usize) -> usize {
     let bytes = text.as_bytes();
-    while bytes.get(index).is_some_and(|byte| byte.is_ascii_whitespace()) {
+    while bytes
+        .get(index)
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+    {
         index += 1;
     }
     index
@@ -429,7 +430,10 @@ mod tests {
             {"outputFile":"app-debug.apk","size":10},
             {"outputFile":"app-debug.apk","size":20}
         ]}"#;
-        assert_eq!(parse_metadata(text), vec![artifact("app-debug.apk", "debug", 20)]);
+        assert_eq!(
+            parse_metadata(text),
+            vec![artifact("app-debug.apk", "debug", 20)]
+        );
     }
 
     #[test]
@@ -482,7 +486,10 @@ mod tests {
         );
         // Trailing separators are dropped; a nested relative path is kept.
         let nested = artifact(r"debug\app-debug.apk", "debug", 1);
-        assert_eq!(resolve_path("out/apk/", &nested), "out/apk/debug/app-debug.apk");
+        assert_eq!(
+            resolve_path("out/apk/", &nested),
+            "out/apk/debug/app-debug.apk"
+        );
     }
 
     #[test]
@@ -523,6 +530,9 @@ mod tests {
         assert_eq!(newest(&[]), None);
         // Equal sizes: the name breaks the tie deterministically.
         let tied = vec![artifact("a.apk", "debug", 5), artifact("b.apk", "debug", 5)];
-        assert_eq!(newest(&tied).map(|found| found.path.as_str()), Some("b.apk"));
+        assert_eq!(
+            newest(&tied).map(|found| found.path.as_str()),
+            Some("b.apk")
+        );
     }
 }

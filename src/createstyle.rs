@@ -234,10 +234,7 @@ fn opening_tag(text: &str) -> Option<(&str, &str, bool)> {
     let start = text.find('<')?;
     let rest = &text[start + 1..];
 
-    let name_len = rest
-        .bytes()
-        .take_while(|&byte| is_name_char(byte))
-        .count();
+    let name_len = rest.bytes().take_while(|&byte| is_name_char(byte)).count();
     if name_len == 0 {
         return None;
     }
@@ -347,8 +344,9 @@ mod tests {
 
     #[test]
     fn parse_quoted_values() {
-        let parsed =
-            parse_attributes(r#"<TextView android:text="hello world" android:hint='single quoted' />"#);
+        let parsed = parse_attributes(
+            r#"<TextView android:text="hello world" android:hint='single quoted' />"#,
+        );
 
         assert_eq!(
             parsed,
@@ -364,10 +362,7 @@ mod tests {
         let xml = style_xml(
             "Widget.App.Button",
             Some("Widget.Material.Button"),
-            &attrs(&[
-                ("android:textColor", "#FFFFFF"),
-                ("android:padding", "8dp"),
-            ]),
+            &attrs(&[("android:textColor", "#FFFFFF"), ("android:padding", "8dp")]),
         );
 
         assert_eq!(
@@ -378,7 +373,11 @@ mod tests {
 
     #[test]
     fn style_xml_without_parent() {
-        let xml = style_xml("Widget.App.Card", None, &attrs(&[("android:padding", "4dp")]));
+        let xml = style_xml(
+            "Widget.App.Card",
+            None,
+            &attrs(&[("android:padding", "4dp")]),
+        );
 
         assert_eq!(
             xml,

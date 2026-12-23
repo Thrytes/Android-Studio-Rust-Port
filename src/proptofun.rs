@@ -621,10 +621,7 @@ mod tests {
 
     #[test]
     fn builds_getter() {
-        assert_eq!(
-            to_getter(&name_property()),
-            "fun getName(): String = \"x\""
-        );
+        assert_eq!(to_getter(&name_property()), "fun getName(): String = \"x\"");
     }
 
     #[test]

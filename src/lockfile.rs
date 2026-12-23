@@ -117,11 +117,7 @@ pub fn diff(old: &[LockEntry], new: &[LockEntry]) -> Vec<String> {
         }
     }
 
-    changes.sort_by(|a, b| {
-        kind_rank(a)
-            .cmp(&kind_rank(b))
-            .then_with(|| a.cmp(b))
-    });
+    changes.sort_by(|a, b| kind_rank(a).cmp(&kind_rank(b)).then_with(|| a.cmp(b)));
     changes
 }
 
@@ -220,7 +216,9 @@ pub fn apply_upgrade(text: &str, module: &str, version: &str) -> Result<String, 
         if line_module == module {
             found = true;
             let indent = &line[..line.len() - line.trim_start().len()];
-            out.push_str(&format!("{indent}{module}:{version}={configurations}{ending}"));
+            out.push_str(&format!(
+                "{indent}{module}:{version}={configurations}{ending}"
+            ));
         } else {
             out.push_str(raw);
         }
@@ -373,10 +371,16 @@ com.example:lib:1.0.0=compileClasspath
 
     #[test]
     fn upgrade_replaces_existing_module() {
-        let entries = vec![entry("com.example:alpha", "1.0.0"), entry("com.example:beta", "1.0.0")];
+        let entries = vec![
+            entry("com.example:alpha", "1.0.0"),
+            entry("com.example:beta", "1.0.0"),
+        ];
         assert_eq!(
             upgrade(&entries, "com.example:alpha", "1.1.0"),
-            vec![entry("com.example:alpha", "1.1.0"), entry("com.example:beta", "1.0.0")]
+            vec![
+                entry("com.example:alpha", "1.1.0"),
+                entry("com.example:beta", "1.0.0")
+            ]
         );
     }
 
@@ -385,7 +389,10 @@ com.example:lib:1.0.0=compileClasspath
         let entries = vec![entry("com.example:beta", "1.0.0")];
         assert_eq!(
             upgrade(&entries, "com.example:alpha", "2.0.0"),
-            vec![entry("com.example:alpha", "2.0.0"), entry("com.example:beta", "1.0.0")]
+            vec![
+                entry("com.example:alpha", "2.0.0"),
+                entry("com.example:beta", "1.0.0")
+            ]
         );
     }
 
@@ -433,7 +440,10 @@ com.example:lib:1.0.0=compileClasspath
     #[test]
     fn lock_commands() {
         assert_eq!(lock_command("all"), "./gradlew dependencies --write-locks");
-        assert_eq!(lock_command("update"), "./gradlew dependencies --update-locks");
+        assert_eq!(
+            lock_command("update"),
+            "./gradlew dependencies --update-locks"
+        );
         assert_eq!(lock_command("unknown"), "");
     }
 
@@ -449,7 +459,10 @@ com.example:lib:1.0.0=compileClasspath
         assert_eq!(parse(""), Vec::new());
         assert_eq!(diff(&[], &[]), Vec::<String>::new());
         assert_eq!(summary(&[]), "+0 -0 ~0");
-        assert_eq!(upgrade(&[], "com.example:alpha", "1.0.0"), vec![entry("com.example:alpha", "1.0.0")]);
+        assert_eq!(
+            upgrade(&[], "com.example:alpha", "1.0.0"),
+            vec![entry("com.example:alpha", "1.0.0")]
+        );
     }
 
     const LOCK: &str = "\
@@ -478,7 +491,10 @@ empty=annotationProcessor
             "a:b:2.0=compile\r\nc:d:1.0=compile\r\n"
         );
         let no_final_newline = "a:b:1.0=compile";
-        assert_eq!(apply_upgrade(no_final_newline, "a:b", "2.0").unwrap(), "a:b:2.0=compile");
+        assert_eq!(
+            apply_upgrade(no_final_newline, "a:b", "2.0").unwrap(),
+            "a:b:2.0=compile"
+        );
     }
 
     #[test]
@@ -493,9 +509,15 @@ empty=annotationProcessor
         let plan = plan_upgrade(LOCK, "com.example:alpha", "2.0.0").unwrap();
         assert_eq!(plan.from, "1.0.0");
         assert_eq!(plan.to, "2.0.0");
-        assert_eq!(plan.diff, vec!["~ com.example:alpha: 1.0.0 -> 2.0.0".to_string()]);
+        assert_eq!(
+            plan.diff,
+            vec!["~ com.example:alpha: 1.0.0 -> 2.0.0".to_string()]
+        );
         assert_eq!(plan.summary, "+0 -0 ~1");
-        assert_eq!(plan.command, "./gradlew dependencies --update-locks com.example:alpha");
+        assert_eq!(
+            plan.command,
+            "./gradlew dependencies --update-locks com.example:alpha"
+        );
         assert_eq!(parse(&plan.text), plan.entries);
         assert_eq!(plan.entries.len(), 2);
         assert!(plan_upgrade(LOCK, "missing:module", "1.0").is_err());

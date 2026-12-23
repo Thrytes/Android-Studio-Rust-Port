@@ -62,7 +62,9 @@ fn split_location(line: &str) -> Option<(&str, usize, &str)> {
     for (index, _) in line.match_indices(':') {
         let path = &line[..index];
         let rest = &line[index + 1..];
-        let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
         if path.is_empty() || digits == 0 {
             continue;
         }
@@ -173,7 +175,13 @@ mod tests {
         let fixes = parse("src/A.kt:12 [Remove cast] (value as Int) => value");
         assert_eq!(
             fixes,
-            vec![fix("Remove cast", "src/A.kt", 12, "(value as Int)", "value")]
+            vec![fix(
+                "Remove cast",
+                "src/A.kt",
+                12,
+                "(value as Int)",
+                "value"
+            )]
         );
     }
 
@@ -238,7 +246,10 @@ mod tests {
             fix("Drop", "B.kt", 2, "c", "d"),
             fix("Drop", "C.kt", 3, "e", "f"),
         ];
-        assert_eq!(reject(&fixes, "Drop"), vec![fix("Keep", "A.kt", 1, "a", "b")]);
+        assert_eq!(
+            reject(&fixes, "Drop"),
+            vec![fix("Keep", "A.kt", 1, "a", "b")]
+        );
     }
 
     #[test]

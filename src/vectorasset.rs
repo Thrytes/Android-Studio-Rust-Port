@@ -219,8 +219,7 @@ pub fn to_vector_drawable(
 /// A viewport and at least one supported path are required. The returned text
 /// starts with a comment naming the source file.
 pub fn import(name: &str, svg: &str) -> Result<String, String> {
-    let (width, height) =
-        viewport(svg).ok_or_else(|| "SVG has no usable viewport".to_string())?;
+    let (width, height) = viewport(svg).ok_or_else(|| "SVG has no usable viewport".to_string())?;
     let shapes = parse_svg(svg);
     if shapes.is_empty() {
         return Err("SVG contains no supported <path> elements".to_string());
@@ -323,10 +322,7 @@ fn attr_value(attrs: &str, wanted: &str) -> Option<String> {
         }
 
         let name_start = index;
-        while index < bytes.len()
-            && !bytes[index].is_ascii_whitespace()
-            && bytes[index] != b'='
-        {
+        while index < bytes.len() && !bytes[index].is_ascii_whitespace() && bytes[index] != b'=' {
             index += 1;
         }
         let name = &attrs[name_start..index];

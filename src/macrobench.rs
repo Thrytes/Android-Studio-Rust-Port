@@ -328,10 +328,7 @@ mod tests {
 
     #[test]
     fn startup_summary_with_startup_and_p90() {
-        let metrics = vec![
-            metric("startupMs", 420.5, "ms"),
-            metric("p90", 500.0, "ms"),
-        ];
+        let metrics = vec![metric("startupMs", 420.5, "ms"), metric("p90", 500.0, "ms")];
         assert_eq!(
             startup_summary(&metrics),
             "startup 420.5 ms (median), 500.0 ms (p90)"

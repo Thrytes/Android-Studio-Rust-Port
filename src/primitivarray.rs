@@ -132,10 +132,7 @@ mod tests {
         assert_eq!(dump.header, "int[1000]");
         assert_eq!(
             dump.pages,
-            vec![
-                vec!["1", "2", "3", "4"],
-                vec!["5", "6", "7", "8"],
-            ]
+            vec![vec!["1", "2", "3", "4"], vec!["5", "6", "7", "8"],]
         );
     }
 

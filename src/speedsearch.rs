@@ -49,11 +49,13 @@ pub fn entries(paths: &[String]) -> Vec<TreeEntry> {
             row.is_dir = true;
         }
 
-        let row = rows.entry(trimmed.to_string()).or_insert_with(|| TreeEntry {
-            path: trimmed.to_string(),
-            depth: depth_of(trimmed),
-            is_dir: trailing_separator,
-        });
+        let row = rows
+            .entry(trimmed.to_string())
+            .or_insert_with(|| TreeEntry {
+                path: trimmed.to_string(),
+                depth: depth_of(trimmed),
+                is_dir: trailing_separator,
+            });
         row.is_dir |= trailing_separator;
     }
 
@@ -252,11 +254,7 @@ mod tests {
 
     #[test]
     fn visible_needs_every_ancestor_expanded() {
-        let rows = entries(&paths(&[
-            "README.md",
-            "src/main.rs",
-            "src/ui/button.rs",
-        ]));
+        let rows = entries(&paths(&["README.md", "src/main.rs", "src/ui/button.rs"]));
 
         assert_eq!(
             visible(&rows, &paths(&["src"])),
@@ -273,10 +271,7 @@ mod tests {
         let shown = visible(&rows, &paths(&["src"]));
         assert!(!shown.iter().any(|entry| entry.path == "src/ui/button.rs"));
 
-        assert_eq!(
-            visible(&rows, &paths(&["src", "src/ui"])).len(),
-            rows.len()
-        );
+        assert_eq!(visible(&rows, &paths(&["src", "src/ui"])).len(), rows.len());
         assert_eq!(
             visible(&rows, &[]),
             vec![row("README.md", 0, false), row("src", 0, true)]
@@ -285,14 +280,10 @@ mod tests {
 
     #[test]
     fn search_starts_after_current_and_wraps() {
-        let rows: Vec<TreeEntry> = entries(&paths(&[
-            "a/Alpha.kt",
-            "b/beta.kt",
-            "c/ALPHABET.kt",
-        ]))
-        .into_iter()
-        .filter(|entry| !entry.is_dir)
-        .collect();
+        let rows: Vec<TreeEntry> = entries(&paths(&["a/Alpha.kt", "b/beta.kt", "c/ALPHABET.kt"]))
+            .into_iter()
+            .filter(|entry| !entry.is_dir)
+            .collect();
 
         assert_eq!(search(&rows, "alpha", None), Some(0));
         assert_eq!(search(&rows, "alpha", Some(0)), Some(2));
@@ -317,11 +308,7 @@ mod tests {
 
     #[test]
     fn select_by_typing_prefers_best_then_earliest() {
-        let rows = entries(&paths(&[
-            "Main.kt",
-            "MainViewModel.kt",
-            "Other.kt",
-        ]));
+        let rows = entries(&paths(&["Main.kt", "MainViewModel.kt", "Other.kt"]));
 
         // Both names are prefixes of `Main`; the earlier row wins the tie.
         assert_eq!(select_by_typing(&rows, "Main"), Some(0));

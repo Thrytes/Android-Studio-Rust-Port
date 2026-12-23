@@ -342,7 +342,6 @@ impl StepPopup {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

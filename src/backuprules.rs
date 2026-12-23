@@ -288,7 +288,10 @@ mod tests {
 
     #[test]
     fn rules_for_missing_file_is_empty() {
-        let files = vec![pair("fullBackupContent", "<include domain=\"file\" path=\"x\"/>")];
+        let files = vec![pair(
+            "fullBackupContent",
+            "<include domain=\"file\" path=\"x\"/>",
+        )];
         assert!(rules_for(&files, 33).is_empty());
         assert!(rules_for(&[], 30).is_empty());
     }

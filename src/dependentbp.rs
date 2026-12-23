@@ -121,10 +121,7 @@ mod tests {
     #[test]
     fn parses_two_with_dependency() {
         let parsed = parse("3\n1 depends on 2\n");
-        assert_eq!(
-            parsed,
-            vec![bp(1, false, Some(2)), bp(3, true, None)]
-        );
+        assert_eq!(parsed, vec![bp(1, false, Some(2)), bp(3, true, None)]);
     }
 
     #[test]

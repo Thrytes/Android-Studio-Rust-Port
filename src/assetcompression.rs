@@ -102,10 +102,7 @@ pub fn parse_no_compress(text: &str) -> Vec<String> {
         };
         // Quoted values only: the rest of the line may hold commas or `+=`.
         for quoted in rest.split('"').skip(1).step_by(2) {
-            let extension = quoted
-                .trim()
-                .trim_start_matches('.')
-                .to_ascii_lowercase();
+            let extension = quoted.trim().trim_start_matches('.').to_ascii_lowercase();
             if !extension.is_empty() && !extensions.contains(&extension) {
                 extensions.push(extension);
             }
@@ -195,9 +192,8 @@ mod tests {
 
     #[test]
     fn mismatch_lists_deflated_no_compress_assets() {
-        let assets = parse(
-            "assets/data.json deflated\nassets/blob.bin deflated\nres/raw/keep.txt stored",
-        );
+        let assets =
+            parse("assets/data.json deflated\nassets/blob.bin deflated\nres/raw/keep.txt stored");
         let no_compress = vec!["json".to_string(), "bin".to_string(), "txt".to_string()];
         assert_eq!(
             mismatch(&assets, &no_compress),

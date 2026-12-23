@@ -160,10 +160,7 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn leading_u32(text: &str) -> Option<u32> {
-    let digits: String = text
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect();
+    let digits: String = text.chars().take_while(|ch| ch.is_ascii_digit()).collect();
     digits.parse().ok()
 }
 
@@ -240,7 +237,10 @@ pub fn summary(spec: &DeviceSpec) -> String {
     // the spec that gets saved.
     let abi = spec.abis.first().map(String::as_str).unwrap_or("-");
     let locale = spec.locales.first().map(String::as_str).unwrap_or("-");
-    format!("api {}, {}, {} dpi, {}", spec.sdk, abi, spec.density, locale)
+    format!(
+        "api {}, {}, {} dpi, {}",
+        spec.sdk, abi, spec.density, locale
+    )
 }
 
 #[cfg(test)]

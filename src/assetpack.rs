@@ -65,7 +65,10 @@ pub fn validate(pack: &AssetPack) -> Result<(), String> {
 
 /// Validation errors for every pack, empty when the whole set is usable.
 pub fn validate_all(packs: &[AssetPack]) -> Vec<String> {
-    packs.iter().filter_map(|pack| validate(pack).err()).collect()
+    packs
+        .iter()
+        .filter_map(|pack| validate(pack).err())
+        .collect()
 }
 
 /// Numeric rank of a delivery mode: install-time 0, fast-follow 1,
@@ -329,7 +332,10 @@ mod tests {
     #[test]
     fn delivery_of_finds_named_pack() {
         assert_eq!(delivery_of(COLON, "sample"), Some("on-demand".to_string()));
-        assert_eq!(delivery_of(BLOCK, "sample"), Some("fast-follow".to_string()));
+        assert_eq!(
+            delivery_of(BLOCK, "sample"),
+            Some("fast-follow".to_string())
+        );
         assert_eq!(delivery_of(COLON, "missing"), None);
     }
 

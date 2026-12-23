@@ -401,9 +401,8 @@ mod tests {
 
     #[test]
     fn dotted_name_gives_implicit_parent() {
-        let styles = parse_styles(
-            r#"<style name="Theme.AppCompat.Light"><item name="a">b</item></style>"#,
-        );
+        let styles =
+            parse_styles(r#"<style name="Theme.AppCompat.Light"><item name="a">b</item></style>"#);
         assert_eq!(styles.len(), 1);
         assert_eq!(styles[0].parent.as_deref(), Some("Theme.AppCompat"));
     }

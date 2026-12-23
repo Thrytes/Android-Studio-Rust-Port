@@ -53,7 +53,10 @@ pub fn parse(text: &str) -> Profile {
         if line.is_empty() || is_comment(line) {
             continue;
         }
-        if let Some(header) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        if let Some(header) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
             section = header.trim().to_ascii_lowercase();
             continue;
         }
@@ -239,15 +242,24 @@ HardcodedText = warning
         assert_eq!(added.project_level[0].id, "HardcodedText");
         assert_eq!(added.project_level[1].id, "UnusedResources");
         // The project setting now wins over the IDE "off".
-        assert_eq!(effective(&added, "UnusedResources").unwrap().severity, "info");
+        assert_eq!(
+            effective(&added, "UnusedResources").unwrap().severity,
+            "info"
+        );
 
         // An existing rule is replaced rather than duplicated.
         let replaced = set_project(&profile, "HardcodedText", "warning");
         assert_eq!(replaced.project_level.len(), 1);
-        assert_eq!(effective(&replaced, "HardcodedText").unwrap().severity, "warning");
+        assert_eq!(
+            effective(&replaced, "HardcodedText").unwrap().severity,
+            "warning"
+        );
 
         // The input profile is left untouched.
-        assert_eq!(effective(&profile, "HardcodedText").unwrap().severity, "error");
+        assert_eq!(
+            effective(&profile, "HardcodedText").unwrap().severity,
+            "error"
+        );
     }
 
     #[test]
@@ -262,11 +274,17 @@ HardcodedText = warning
             .unwrap();
         assert_eq!(setting.severity, "info");
         // The project override still wins over the changed IDE value.
-        assert_eq!(effective(&replaced, "HardcodedText").unwrap().severity, "error");
+        assert_eq!(
+            effective(&replaced, "HardcodedText").unwrap().severity,
+            "error"
+        );
 
         let added = set_ide(&profile, "MissingResource", "warning");
         assert_eq!(added.ide_level.len(), 3);
-        assert_eq!(effective(&added, "MissingResource").unwrap().severity, "warning");
+        assert_eq!(
+            effective(&added, "MissingResource").unwrap().severity,
+            "warning"
+        );
     }
 
     #[test]

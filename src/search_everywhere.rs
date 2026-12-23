@@ -281,10 +281,18 @@ mod tests {
 
     #[test]
     fn exact_beats_prefix_beats_word_boundary_substring() {
-        let files = vec![file("save"), file("save_all"), file("auto_save"), file("xsave")];
+        let files = vec![
+            file("save"),
+            file("save_all"),
+            file("auto_save"),
+            file("xsave"),
+        ];
         let hits = search("save", &files, &[], &[]);
 
-        assert_eq!(labels(&hits), vec!["save", "save_all", "auto_save", "xsave"]);
+        assert_eq!(
+            labels(&hits),
+            vec!["save", "save_all", "auto_save", "xsave"]
+        );
         assert_eq!(
             scores(&hits),
             vec![
@@ -331,11 +339,7 @@ mod tests {
         );
         assert_eq!(
             scores(&hits),
-            vec![
-                EXACT + FILE_BASE,
-                EXACT + SYMBOL_BASE,
-                EXACT + ACTION_BASE,
-            ]
+            vec![EXACT + FILE_BASE, EXACT + SYMBOL_BASE, EXACT + ACTION_BASE,]
         );
     }
 
@@ -345,9 +349,14 @@ mod tests {
         let symbols = vec![pair("main", "fn main"), pair("main", "mod main")];
         let hits = search("main", &files, &symbols, &[]);
 
-        assert_eq!(hits.iter().filter(|hit| hit.kind == HitKind::File).count(), 1);
         assert_eq!(
-            hits.iter().filter(|hit| hit.kind == HitKind::Symbol).count(),
+            hits.iter().filter(|hit| hit.kind == HitKind::File).count(),
+            1
+        );
+        assert_eq!(
+            hits.iter()
+                .filter(|hit| hit.kind == HitKind::Symbol)
+                .count(),
             1
         );
         // Same label in a different kind is a different hit.
@@ -403,11 +412,15 @@ mod tests {
             EMPTY_FILE_LIMIT
         );
         assert_eq!(
-            hits.iter().filter(|hit| hit.kind == HitKind::Symbol).count(),
+            hits.iter()
+                .filter(|hit| hit.kind == HitKind::Symbol)
+                .count(),
             EMPTY_SYMBOL_LIMIT
         );
         assert_eq!(
-            hits.iter().filter(|hit| hit.kind == HitKind::Action).count(),
+            hits.iter()
+                .filter(|hit| hit.kind == HitKind::Action)
+                .count(),
             EMPTY_ACTION_LIMIT
         );
         // Preview order is files, symbols, actions.

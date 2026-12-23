@@ -423,7 +423,9 @@ mod tests {
         assert!(text.starts_with("| Class | Test | Outcome | Time |"));
 
         // A writer error is propagated, and an empty path is refused first.
-        let error = export_to(&options, "run", &sample(), |_, _| Err("disk full".to_string()));
+        let error = export_to(&options, "run", &sample(), |_, _| {
+            Err("disk full".to_string())
+        });
         assert_eq!(error, Err("disk full".to_string()));
         let no_path = ExportOptions {
             path: String::new(),

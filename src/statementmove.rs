@@ -27,8 +27,8 @@ pub struct Moved {
 
 /// Line suffixes that mean the statement continues on the next line.
 const CONTINUATION_SUFFIXES: &[&str] = &[
-    ",", "+", "-", "*", "/", "%", "=", "==", "!=", "<=", ">=", "&&", "||", "&", "|", "^",
-    "<<", ">>", ".", "::", "=>", "->", "(", "[", "{", ":", "?", "\\",
+    ",", "+", "-", "*", "/", "%", "=", "==", "!=", "<=", ">=", "&&", "||", "&", "|", "^", "<<",
+    ">>", ".", "::", "=>", "->", "(", "[", "{", ":", "?", "\\",
 ];
 
 /// Cross-line scanner state: only block comments can span lines here.
@@ -225,8 +225,8 @@ fn next_starts_continuation(lines: &[&str], index: usize, limit: usize) -> bool 
 /// A line that introduces a block may put its `{` on the following line.
 fn opens_block(line: &str) -> bool {
     const KEYWORDS: &[&str] = &[
-        "if", "else", "for", "while", "loop", "match", "fn", "impl", "trait", "struct",
-        "enum", "union", "mod", "unsafe", "extern",
+        "if", "else", "for", "while", "loop", "match", "fn", "impl", "trait", "struct", "enum",
+        "union", "mod", "unsafe", "extern",
     ];
     line.split_whitespace()
         .any(|word| KEYWORDS.contains(&word.trim_end_matches('(')))
@@ -547,7 +547,10 @@ mod tests {
     #[test]
     fn move_down_reports_the_new_caret_line() {
         let moved = move_down_with_caret(TWO, 2).expect("first statement has a successor");
-        assert_eq!(moved.text, "fn main() {\n    let b = 2;\n    let a = 1;\n}\n");
+        assert_eq!(
+            moved.text,
+            "fn main() {\n    let b = 2;\n    let a = 1;\n}\n"
+        );
         assert_eq!(moved.caret_line, 3);
     }
 

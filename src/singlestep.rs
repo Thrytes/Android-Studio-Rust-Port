@@ -133,18 +133,27 @@ mod tests {
 
     #[test]
     fn validate_accepts_the_expected_size() {
-        assert!(validate(&step(0x1000, 0x1004, "nop"), ARM64_INSTRUCTION_SIZE));
+        assert!(validate(
+            &step(0x1000, 0x1004, "nop"),
+            ARM64_INSTRUCTION_SIZE
+        ));
     }
 
     #[test]
     fn validate_rejects_a_wrong_size() {
-        assert!(!validate(&step(0x1000, 0x1008, "b #8"), ARM64_INSTRUCTION_SIZE));
+        assert!(!validate(
+            &step(0x1000, 0x1008, "b #8"),
+            ARM64_INSTRUCTION_SIZE
+        ));
     }
 
     #[test]
     fn validate_rejects_a_backwards_pc() {
         // Saturating subtraction: a backwards step can never equal a size.
-        assert!(!validate(&step(0x1004, 0x1000, "b #-4"), ARM64_INSTRUCTION_SIZE));
+        assert!(!validate(
+            &step(0x1004, 0x1000, "b #-4"),
+            ARM64_INSTRUCTION_SIZE
+        ));
     }
 
     #[test]

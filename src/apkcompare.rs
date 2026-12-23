@@ -350,9 +350,8 @@ mod tests {
 
     #[test]
     fn parses_path_first_listing() {
-        let entries = parse_listing(
-            "res/drawable/icon.png  1.2 MB  900 KB\nclasses.dex  12 KB  8 KB\n",
-        );
+        let entries =
+            parse_listing("res/drawable/icon.png  1.2 MB  900 KB\nclasses.dex  12 KB  8 KB\n");
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].path, "res/drawable/icon.png");
         assert_eq!(entries[0].size, 1_258_291);
@@ -377,9 +376,7 @@ mod tests {
 
     #[test]
     fn listing_dedupes_by_path_keeping_the_last_values() {
-        let entries = parse_listing(
-            "a.dex  1 KB  1 KB\nb.dex  2 KB  2 KB\na.dex  3 KB  3 KB\n",
-        );
+        let entries = parse_listing("a.dex  1 KB  1 KB\nb.dex  2 KB  2 KB\na.dex  3 KB  3 KB\n");
         assert_eq!(entries.len(), 2);
         // The first position is kept, but the later row wins.
         assert_eq!(entries[0], entry("a.dex", 3 * KB, 3 * KB));
@@ -468,8 +465,16 @@ mod tests {
 
     #[test]
     fn report_counts_added_removed_and_changed() {
-        let old = vec![entry("keep", 100, 10), entry("gone", 50, 5), entry("grow", 10, 1)];
-        let new = vec![entry("keep", 100, 10), entry("new", 70, 7), entry("grow", 90, 9)];
+        let old = vec![
+            entry("keep", 100, 10),
+            entry("gone", 50, 5),
+            entry("grow", 10, 1),
+        ];
+        let new = vec![
+            entry("keep", 100, 10),
+            entry("new", 70, 7),
+            entry("grow", 90, 9),
+        ];
         let report = report(&old, &new);
         assert_eq!(report.added, 1);
         assert_eq!(report.removed, 1);

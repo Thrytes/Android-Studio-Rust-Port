@@ -209,12 +209,24 @@ fn import_regions(lines: &[&str]) -> Vec<FoldRegion> {
                 run_start = line_no;
             }
         } else if run_start != 0 {
-            push_run(&mut regions, run_start, line_no - 1, FoldKind::ImportBlock, 2);
+            push_run(
+                &mut regions,
+                run_start,
+                line_no - 1,
+                FoldKind::ImportBlock,
+                2,
+            );
             run_start = 0;
         }
     }
     if run_start != 0 {
-        push_run(&mut regions, run_start, lines.len(), FoldKind::ImportBlock, 2);
+        push_run(
+            &mut regions,
+            run_start,
+            lines.len(),
+            FoldKind::ImportBlock,
+            2,
+        );
     }
     regions
 }
@@ -422,7 +434,10 @@ mod tests {
 
         // A brace inside a string must not fake an extra open block either.
         let text = "fn main() {\n    let s = \"{\";\n}\n";
-        assert_eq!(regions(text, "rs"), vec![region(1, 3, FoldKind::BraceBlock)]);
+        assert_eq!(
+            regions(text, "rs"),
+            vec![region(1, 3, FoldKind::BraceBlock)]
+        );
     }
 
     #[test]

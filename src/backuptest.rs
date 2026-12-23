@@ -287,8 +287,14 @@ mod tests {
         let sets = "1 : com.other (backup)\n7 : com.example.app (backup)\n";
         let before = vec![pair("theme", "dark"), pair("n", "1")];
         let after = vec![pair("n", "1"), pair("theme", "dark")];
-        let plan = restore_plan(sets, "com.example.app", b"ANDROID BACKUP\n5\n", &before, &after)
-            .unwrap();
+        let plan = restore_plan(
+            sets,
+            "com.example.app",
+            b"ANDROID BACKUP\n5\n",
+            &before,
+            &after,
+        )
+        .unwrap();
         assert_eq!(plan.token, 7);
         assert_eq!(plan.command, "adb shell bmgr restore 7 com.example.app");
         assert!(plan.restored);
@@ -299,8 +305,14 @@ mod tests {
     #[test]
     fn restore_plan_refuses_a_bad_header_or_missing_set() {
         assert!(restore_plan("", "com.example.app", b"PK\x03\x04", &[], &[]).is_err());
-        assert!(restore_plan("1 : com.other", "com.example.app", b"ANDROID BACKUP", &[], &[])
-            .is_err());
+        assert!(restore_plan(
+            "1 : com.other",
+            "com.example.app",
+            b"ANDROID BACKUP",
+            &[],
+            &[]
+        )
+        .is_err());
     }
 
     #[test]
@@ -316,6 +328,8 @@ mod tests {
         assert!(!plan.restored);
         assert_eq!(plan.summary, "2 preference(s): 0 restored, 2 changed");
         assert!(plan.differences.contains(&"a: 1 -> 9".to_string()));
-        assert!(plan.differences.contains(&"b: missing after restore".to_string()));
+        assert!(plan
+            .differences
+            .contains(&"b: missing after restore".to_string()));
     }
 }

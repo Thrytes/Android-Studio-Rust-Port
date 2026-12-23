@@ -261,7 +261,9 @@ pub fn validate_typed(name: &str, value: &str, ty: &ValueType) -> Result<(), Str
             } else if is_any_reference(value) {
                 Ok(())
             } else {
-                Err(format!("reference must look like @type/name, got {value:?}"))
+                Err(format!(
+                    "reference must look like @type/name, got {value:?}"
+                ))
             }
         }
     }
@@ -600,7 +602,10 @@ mod tests {
     #[test]
     fn display_value_keeps_unknown_reference() {
         let strings = vec![("greeting".to_string(), "Hello".to_string())];
-        assert_eq!(display_value("@string/missing", &strings), "@string/missing");
+        assert_eq!(
+            display_value("@string/missing", &strings),
+            "@string/missing"
+        );
         assert_eq!(display_value("@string/", &strings), "@string/");
         assert_eq!(display_value("@string/greeting", &[]), "@string/greeting");
     }
@@ -684,10 +689,7 @@ mod tests {
             ty_of("View", "android:layout_width"),
             Some(ValueType::Dimension)
         );
-        assert_eq!(
-            ty_of("View", "android:padding"),
-            Some(ValueType::Dimension)
-        );
+        assert_eq!(ty_of("View", "android:padding"), Some(ValueType::Dimension));
         assert_eq!(ty_of("View", "android:textColor"), Some(ValueType::Color));
         assert_eq!(
             ty_of("View", "android:visibility"),
@@ -726,19 +728,22 @@ mod tests {
             );
         }
         assert_eq!(
-            validate_typed("android:layout_width", "match_parent", &ValueType::Dimension),
+            validate_typed(
+                "android:layout_width",
+                "match_parent",
+                &ValueType::Dimension
+            ),
             Ok(())
         );
         assert_eq!(
-            validate_typed("android:layout_height", "wrap_content", &ValueType::Dimension),
+            validate_typed(
+                "android:layout_height",
+                "wrap_content",
+                &ValueType::Dimension
+            ),
             Ok(())
         );
-        assert!(validate_typed(
-            "android:layout_width",
-            "wide",
-            &ValueType::Dimension
-        )
-        .is_err());
+        assert!(validate_typed("android:layout_width", "wide", &ValueType::Dimension).is_err());
     }
 
     #[test]
@@ -768,10 +773,7 @@ mod tests {
 
     #[test]
     fn validate_typed_enums_and_bools() {
-        let orientation = ValueType::Enum(vec![
-            "vertical".to_string(),
-            "horizontal".to_string(),
-        ]);
+        let orientation = ValueType::Enum(vec!["vertical".to_string(), "horizontal".to_string()]);
         assert_eq!(
             validate_typed("android:orientation", "vertical", &orientation),
             Ok(())

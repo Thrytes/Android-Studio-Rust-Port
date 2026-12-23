@@ -139,9 +139,8 @@ mod tests {
 
     #[test]
     fn parse_two_sorted() {
-        let entries = parse(
-            "CMAKE_CXX_COMPILER:FILEPATH=C:/sdk/clang++.exe\nBUILD_TESTING:BOOL=ON\n",
-        );
+        let entries =
+            parse("CMAKE_CXX_COMPILER:FILEPATH=C:/sdk/clang++.exe\nBUILD_TESTING:BOOL=ON\n");
         assert_eq!(
             entries,
             [
@@ -223,9 +222,8 @@ CMAKE_BUILD_TYPE:STRING=Debug
 
     #[test]
     fn summary_counts_types() {
-        let entries = parse(
-            "A:STRING=1\nB:STRING=2\nCMAKE_CXX_COMPILER:FILEPATH=C:/sdk/clang++.exe\n",
-        );
+        let entries =
+            parse("A:STRING=1\nB:STRING=2\nCMAKE_CXX_COMPILER:FILEPATH=C:/sdk/clang++.exe\n");
         assert_eq!(summary(&entries), "3 cache entr(ies): 2 string, 1 filepath");
     }
 

@@ -280,11 +280,7 @@ mod tests {
         ];
         assert_eq!(
             record(&actions),
-            vec![
-                insert("ab"),
-                MacroAction::MoveCaret(1),
-                insert("cd"),
-            ]
+            vec![insert("ab"), MacroAction::MoveCaret(1), insert("cd"),]
         );
     }
 
@@ -302,7 +298,10 @@ mod tests {
             vec![insert("a"), MacroAction::Delete { from: 0, len: 1 }]
         );
         // An empty insert between two runs must not split the merge.
-        assert_eq!(record(&[insert("a"), insert(""), insert("b")]), vec![insert("ab")]);
+        assert_eq!(
+            record(&[insert("a"), insert(""), insert("b")]),
+            vec![insert("ab")]
+        );
         assert_eq!(record(&[]), Vec::<MacroAction>::new());
     }
 
@@ -323,12 +322,19 @@ mod tests {
     #[test]
     fn replay_caret() {
         let actions = vec![MacroAction::MoveCaret(2), insert("X")];
-        assert_eq!(replay_with_caret("abcd", &actions), ("abXcd".to_string(), 3));
+        assert_eq!(
+            replay_with_caret("abcd", &actions),
+            ("abXcd".to_string(), 3)
+        );
     }
 
     #[test]
     fn replay_newline() {
-        let actions = vec![MacroAction::MoveCaret(2), MacroAction::Newline, insert("> ")];
+        let actions = vec![
+            MacroAction::MoveCaret(2),
+            MacroAction::Newline,
+            insert("> "),
+        ];
         assert_eq!(
             replay_with_caret("abcd", &actions),
             ("ab\n> cd".to_string(), 5)
@@ -340,22 +346,25 @@ mod tests {
         // Stale caret and delete offsets are clamped, never panics.
         let actions = vec![
             MacroAction::MoveCaret(999),
-            MacroAction::Delete { from: 999, len: 999 },
+            MacroAction::Delete {
+                from: 999,
+                len: 999,
+            },
             insert("!"),
         ];
         assert_eq!(replay("abc", &actions), "abc!");
 
         // Delete past the end removes the rest of the text.
         assert_eq!(
-            replay(
-                "hello",
-                &[MacroAction::Delete { from: 2, len: 999 }]
-            ),
+            replay("hello", &[MacroAction::Delete { from: 2, len: 999 }]),
             "he"
         );
 
         // Character offsets, not bytes: "é" is two bytes but one character.
-        let actions = vec![MacroAction::MoveCaret(2), MacroAction::Delete { from: 1, len: 2 }];
+        let actions = vec![
+            MacroAction::MoveCaret(2),
+            MacroAction::Delete { from: 1, len: 2 },
+        ];
         assert_eq!(replay("héllo", &actions), "hlo");
     }
 
@@ -395,11 +404,11 @@ mod tests {
             MacroAction::Delete { from: 0, len: 1 },
             MacroAction::MoveCaret(1),
         ];
-        assert_eq!(summary(&actions), "4 action(s): 2 insert, 1 delete, 1 caret");
         assert_eq!(
-            summary(&[MacroAction::Newline]),
-            "1 action(s): 1 newline"
+            summary(&actions),
+            "4 action(s): 2 insert, 1 delete, 1 caret"
         );
+        assert_eq!(summary(&[MacroAction::Newline]), "1 action(s): 1 newline");
         assert_eq!(summary(&[]), "0 action(s)");
     }
 
@@ -480,7 +489,11 @@ mod tests {
                 insert("x"),
                 MacroAction::MoveCaret(3),
             ]),
-            vec![MacroAction::MoveCaret(2), insert("x"), MacroAction::MoveCaret(3)]
+            vec![
+                MacroAction::MoveCaret(2),
+                insert("x"),
+                MacroAction::MoveCaret(3)
+            ]
         );
     }
 }

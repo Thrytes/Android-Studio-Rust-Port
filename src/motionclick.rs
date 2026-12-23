@@ -76,8 +76,7 @@ pub fn verify(
     before: &str,
     after: &str,
 ) -> Result<String, String> {
-    let bound =
-        action_for(bindings, view).ok_or_else(|| format!("{view} has no click trigger"))?;
+    let bound = action_for(bindings, view).ok_or_else(|| format!("{view} has no click trigger"))?;
     if !advances(before, after) {
         return Err(format!("click on {view} did not change the transition"));
     }
@@ -170,7 +169,8 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
         let index = rest.find(name)?;
         let before = &rest[..index];
         let after = &rest[index + name.len()..];
-        let boundary = before.is_empty() || before.ends_with(|c: char| c.is_whitespace() || c == ':');
+        let boundary =
+            before.is_empty() || before.ends_with(|c: char| c.is_whitespace() || c == ':');
         let after = after.trim_start();
         if boundary && after.starts_with('=') {
             let value = after[1..].trim_start();

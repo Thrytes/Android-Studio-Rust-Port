@@ -298,7 +298,10 @@ mod tests {
     #[test]
     fn expand_keeps_unknown_variables_literal() {
         let entries = parse("A=1");
-        assert_eq!(expand("$A-$MISSING-${NOPE}-${}", &entries), "1-$MISSING-${NOPE}-${}");
+        assert_eq!(
+            expand("$A-$MISSING-${NOPE}-${}", &entries),
+            "1-$MISSING-${NOPE}-${}"
+        );
     }
 
     #[test]

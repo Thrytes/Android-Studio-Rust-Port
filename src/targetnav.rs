@@ -103,11 +103,7 @@ fn declaration_name(line: &str, command: &str) -> Option<String> {
         let end = start + command.len();
         search = end;
         // `not_add_library` must not match `add_library`.
-        if line[..start]
-            .chars()
-            .next_back()
-            .is_some_and(is_word_char)
-        {
+        if line[..start].chars().next_back().is_some_and(is_word_char) {
             continue;
         }
         let rest = line[end..].trim_start();
@@ -230,7 +226,8 @@ mod tests {
 
     #[test]
     fn ignores_commented_out_declarations() {
-        let defs = parse("  # add_library(ghost STATIC ghost.cpp)\n  add_executable(app main.cpp)\n");
+        let defs =
+            parse("  # add_library(ghost STATIC ghost.cpp)\n  add_executable(app main.cpp)\n");
         assert_eq!(defs.len(), 1);
         assert_eq!(defs[0].name, "app");
         assert_eq!(defs[0].line, 2);

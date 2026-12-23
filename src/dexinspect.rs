@@ -57,10 +57,7 @@ fn element_name(descriptor: &str) -> Option<String> {
 /// as a descriptor is returned unchanged so odd dump text stays visible.
 pub fn demangle(descriptor: &str) -> String {
     // Array dimensions are `[` prefixes; the element descriptor follows.
-    let dimensions = descriptor
-        .bytes()
-        .take_while(|&byte| byte == b'[')
-        .count();
+    let dimensions = descriptor.bytes().take_while(|&byte| byte == b'[').count();
     let Some(mut name) = element_name(&descriptor[dimensions..]) else {
         return descriptor.to_string();
     };
@@ -299,7 +296,12 @@ pub fn referencing<'a>(classes: &'a [DexClass], type_name: &str) -> Vec<&'a DexC
     let wanted = demangle(type_name);
     classes
         .iter()
-        .filter(|class| class.references.iter().any(|reference| reference == &wanted))
+        .filter(|class| {
+            class
+                .references
+                .iter()
+                .any(|reference| reference == &wanted)
+        })
         .collect()
 }
 
@@ -513,7 +515,10 @@ com.app.Util -> c.d:
                 references: vec!["x.Y".into(), "z.Z".into()],
             },
         ];
-        assert_eq!(summary(&classes), "2 class(es), 3 method(s), 3 reference(s)");
+        assert_eq!(
+            summary(&classes),
+            "2 class(es), 3 method(s), 3 reference(s)"
+        );
         assert_eq!(summary(&[]), "0 class(es), 0 method(s), 0 reference(s)");
     }
 
@@ -585,8 +590,12 @@ Class #9 -
         assert_eq!(renamed.len(), 1);
         assert_eq!(renamed[0].name, "com.app.Main");
         assert_eq!(renamed[0].methods, ["run"]);
-        assert!(renamed[0].references.contains(&"com.app.Logger".to_string()));
-        assert!(renamed[0].references.contains(&"java.lang.String".to_string()));
+        assert!(renamed[0]
+            .references
+            .contains(&"com.app.Logger".to_string()));
+        assert!(renamed[0]
+            .references
+            .contains(&"java.lang.String".to_string()));
         // An already-original name is never mapped back to the obfuscated one.
         assert_eq!(apply_mapping(&renamed, mapping)[0].name, "com.app.Main");
         // Unmapped names survive.

@@ -181,10 +181,7 @@ mod tests {
                     ts=300 value=oops\n";
         assert_eq!(
             parse(text),
-            vec![
-                Sample { ts: 100, value: 7 },
-                Sample { ts: 200, value: -3 },
-            ]
+            vec![Sample { ts: 100, value: 7 }, Sample { ts: 200, value: -3 },]
         );
     }
 

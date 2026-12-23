@@ -187,9 +187,9 @@ fn is_identifier(token: &str) -> bool {
 /// Whether the token can be part of a Java type (`List<String>[]`).
 fn is_type_token(token: &str) -> bool {
     !token.is_empty()
-        && token
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '<' | '>' | ',' | '.' | '[' | ']' | '?'))
+        && token.chars().all(|c| {
+            c.is_alphanumeric() || matches!(c, '_' | '<' | '>' | ',' | '.' | '[' | ']' | '?')
+        })
 }
 
 /// Whether the token looks like a return type on its own.
@@ -197,10 +197,7 @@ fn is_type_name(token: &str) -> bool {
     matches!(
         token,
         "void" | "int" | "long" | "short" | "byte" | "char" | "boolean" | "float" | "double"
-    ) || token
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_uppercase())
+    ) || token.chars().next().is_some_and(|c| c.is_uppercase())
 }
 
 /// Kotlin declaration: optional modifiers, `fun`, a name and `(`.

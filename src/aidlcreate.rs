@@ -171,7 +171,10 @@ fn count_declarations(text: &str) -> (usize, usize) {
         parcelables += 1;
         match braced_body(text, after_name) {
             Some((body, after_body)) => {
-                fields += body.split(';').filter(|field| !field.trim().is_empty()).count();
+                fields += body
+                    .split(';')
+                    .filter(|field| !field.trim().is_empty())
+                    .count();
                 from = after_body;
             }
             // `parcelable User;` is opaque: no body, no fields.
@@ -191,10 +194,7 @@ fn find_word(text: &str, word: &str) -> Option<usize> {
             .chars()
             .next_back()
             .is_none_or(|c| !is_ident_char(c));
-        let after_ok = text[end..]
-            .chars()
-            .next()
-            .is_none_or(|c| !is_ident_char(c));
+        let after_ok = text[end..].chars().next().is_none_or(|c| !is_ident_char(c));
         if before_ok && after_ok {
             return Some(start);
         }

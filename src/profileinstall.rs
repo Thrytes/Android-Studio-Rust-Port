@@ -117,11 +117,7 @@ pub fn summary(failures: &[Failure]) -> String {
         .iter()
         .map(|failure| failure.package.as_str())
         .collect();
-    format!(
-        "{} failure(s): {}",
-        failures.len(),
-        packages.join(", ")
-    )
+    format!("{} failure(s): {}", failures.len(), packages.join(", "))
 }
 
 #[cfg(test)]

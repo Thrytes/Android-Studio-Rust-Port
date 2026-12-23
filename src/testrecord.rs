@@ -342,7 +342,9 @@ mod tests {
 
     #[test]
     fn editable_checks_balance() {
-        assert!(editable("@Test\npublic void t() {\n    onView(withText(\"A\")).perform(click());\n}"));
+        assert!(editable(
+            "@Test\npublic void t() {\n    onView(withText(\"A\")).perform(click());\n}"
+        ));
         assert!(!editable(""));
         assert!(!editable("   "));
         assert!(!editable("void t() {"));
@@ -355,7 +357,10 @@ mod tests {
         let actions = parse_recording(
             "click \"A\"\nclick \"B\"\ntype \"x\" into \"C\"\nassert visible \"D\"",
         );
-        assert_eq!(summary(&actions), "4 recorded action(s): 2 click, 1 type, 1 assert");
+        assert_eq!(
+            summary(&actions),
+            "4 recorded action(s): 2 click, 1 type, 1 assert"
+        );
         assert_eq!(summary(&[]), "0 recorded action(s)");
     }
 

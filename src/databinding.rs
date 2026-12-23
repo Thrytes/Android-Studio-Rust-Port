@@ -327,8 +327,16 @@ mod tests {
 
     fn properties() -> Vec<(String, String, String)> {
         vec![
-            ("com.app.User".to_string(), "name".to_string(), "String".to_string()),
-            ("com.app.User".to_string(), "admin".to_string(), "boolean".to_string()),
+            (
+                "com.app.User".to_string(),
+                "name".to_string(),
+                "String".to_string(),
+            ),
+            (
+                "com.app.User".to_string(),
+                "admin".to_string(),
+                "boolean".to_string(),
+            ),
         ]
     }
 
@@ -349,10 +357,7 @@ mod tests {
         let layout = parse(BINDING_LAYOUT);
         assert_eq!(
             layout.expressions,
-            vec![
-                (6, "user.name".to_string()),
-                (7, "user.admin".to_string()),
-            ]
+            vec![(6, "user.name".to_string()), (7, "user.admin".to_string()),]
         );
     }
 

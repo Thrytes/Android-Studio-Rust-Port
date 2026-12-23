@@ -11,9 +11,7 @@
 const PAGE: usize = 10;
 
 /// Extensions the editor knows how to open.
-const SOURCE_EXTENSIONS: &[&str] = &[
-    ".kt", ".java", ".xml", ".gradle", ".kts", ".md", ".json",
-];
+const SOURCE_EXTENSIONS: &[&str] = &[".kt", ".java", ".xml", ".gradle", ".kts", ".md", ".json"];
 
 /// Selection after `key` is pressed over `count` rows.
 ///

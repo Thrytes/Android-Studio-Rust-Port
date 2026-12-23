@@ -406,7 +406,10 @@ mod tests {
             ("count".to_string(), "5".to_string()),
             ("name".to_string(), "Ada".to_string()),
         ];
-        assert_eq!(log_text("count={count} name={name}", &vars), "count=5 name=Ada");
+        assert_eq!(
+            log_text("count={count} name={name}", &vars),
+            "count=5 name=Ada"
+        );
         assert_eq!(log_text("missing={other}", &vars), "missing={other}");
         assert_eq!(log_text("plain", &vars), "plain");
         assert_eq!(log_text("open {brace", &vars), "open {brace");

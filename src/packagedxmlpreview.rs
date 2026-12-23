@@ -283,10 +283,7 @@ E: LinearLayout (line=1)
                     "TextView".to_string(),
                     "android:text=Hello = world".to_string()
                 ),
-                (
-                    "TextView".to_string(),
-                    "android:enabled=false".to_string()
-                ),
+                ("TextView".to_string(), "android:enabled=false".to_string()),
                 ("requestFocus".to_string(), String::new()),
             ]
         );
@@ -347,10 +344,7 @@ E: LinearLayout (line=1)
         let dump = "E: View\n  A: no separator\n  A: (0x1)=value\n  A: android:id(0x2)=@+id/root\n";
         assert_eq!(
             parse_axml_text(dump),
-            vec![(
-                "View".to_string(),
-                "android:id=@+id/root".to_string()
-            )]
+            vec![("View".to_string(), "android:id=@+id/root".to_string())]
         );
     }
 

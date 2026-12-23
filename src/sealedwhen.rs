@@ -54,7 +54,11 @@ fn code_mask(text: &str) -> Vec<bool> {
                     {
                         i += 1;
                     }
-                    i = if i + 2 < bytes.len() { i + 3 } else { bytes.len() };
+                    i = if i + 2 < bytes.len() {
+                        i + 3
+                    } else {
+                        bytes.len()
+                    };
                 } else {
                     i += 1;
                     while i < bytes.len() {
@@ -367,9 +371,7 @@ fn branch_label(segment: &str) -> Option<String> {
         Some(rest) => rest.trim(),
         None => {
             // Ranges and negated checks are conditions, not labels.
-            if segment.starts_with('!')
-                || segment.starts_with("in ")
-                || segment.starts_with("!in ")
+            if segment.starts_with('!') || segment.starts_with("in ") || segment.starts_with("!in ")
             {
                 return None;
             }
@@ -410,7 +412,11 @@ pub fn missing_branches(subtypes: &[String], existing: &[String]) -> Vec<String>
 /// Existing lines are never rewritten. A `when` that already has an `else`
 /// branch is returned unchanged: branches after `else` would be unreachable.
 pub fn add_branches(when_text: &str, missing: &[String]) -> String {
-    if missing.is_empty() || existing_branches(when_text).iter().any(|label| label == "else") {
+    if missing.is_empty()
+        || existing_branches(when_text)
+            .iter()
+            .any(|label| label == "else")
+    {
         return when_text.to_string();
     }
     // Deduplicate while preserving the caller's order.
@@ -420,7 +426,11 @@ pub fn add_branches(when_text: &str, missing: &[String]) -> String {
             names.push(name.as_str());
         }
     }
-    let newline = if when_text.contains("\r\n") { "\r\n" } else { "\n" };
+    let newline = if when_text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let Some(close) = when_text.rfind('}') else {
         // No `when` body to extend: append the branches at the end.
         let mut out = when_text.to_string();
@@ -436,10 +446,7 @@ pub fn add_branches(when_text: &str, missing: &[String]) -> String {
         return out;
     };
 
-    let line_start = when_text[..close]
-        .rfind('\n')
-        .map(|at| at + 1)
-        .unwrap_or(0);
+    let line_start = when_text[..close].rfind('\n').map(|at| at + 1).unwrap_or(0);
     let before_brace = &when_text[line_start..close];
     let brace_on_own_line = before_brace.chars().all(|c| c == ' ' || c == '\t');
     let brace_indent: String = before_brace
@@ -522,9 +529,7 @@ pub fn is_exhaustive(subtypes: &[String], existing: &[String]) -> bool {
     if existing.iter().any(|label| label == "else") {
         return true;
     }
-    subtypes
-        .iter()
-        .all(|subtype| existing.contains(subtype))
+    subtypes.iter().all(|subtype| existing.contains(subtype))
 }
 
 /// Human-readable result of a completion, e.g. `2 branch(es) added`.
@@ -551,7 +556,10 @@ class Holder(val shape: Shape) : Base()
 class Weird : Base(Shape())
 // class Fake : Shape()
 ";
-        assert_eq!(sealed_subtypes(source, "Shape"), names(&["Circle", "Square"]));
+        assert_eq!(
+            sealed_subtypes(source, "Shape"),
+            names(&["Circle", "Square"])
+        );
     }
 
     #[test]
@@ -641,7 +649,10 @@ when (shape) {
 
     #[test]
     fn exhaustive_with_else() {
-        assert!(is_exhaustive(&names(&["Circle", "Square"]), &names(&["else"])));
+        assert!(is_exhaustive(
+            &names(&["Circle", "Square"]),
+            &names(&["else"])
+        ));
         assert!(is_exhaustive(
             &names(&["Circle"]),
             &names(&["Circle", "else"])

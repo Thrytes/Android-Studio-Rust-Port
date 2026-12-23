@@ -234,8 +234,7 @@ mod tests {
 
     #[test]
     fn parse_dedupes_by_kind_keeping_the_last() {
-        let sessions =
-            parse_ports("java 5005 suspended\nnative 5039 running\njava 5006 running\n");
+        let sessions = parse_ports("java 5005 suspended\nnative 5039 running\njava 5006 running\n");
         assert_eq!(sessions.len(), 2);
         // First position is kept, but the later line wins.
         assert_eq!(sessions[0], session(SessionKind::Java, 5006, false));
@@ -274,7 +273,10 @@ mod tests {
         ];
         assert_eq!(
             resume_plan(&sessions),
-            vec!["resume java".to_string(), "keep native attached".to_string()]
+            vec![
+                "resume java".to_string(),
+                "keep native attached".to_string()
+            ]
         );
     }
 

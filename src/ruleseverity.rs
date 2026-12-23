@@ -102,7 +102,12 @@ pub fn enabled(rules: &[RuleSeverity]) -> Vec<&RuleSeverity> {
 /// Only non-zero buckets are shown, which keeps the line short for the common
 /// case where most severities are unused.
 pub fn summary(rules: &[RuleSeverity]) -> String {
-    let count = |severity: &str| rules.iter().filter(|rule| rule.severity == severity).count();
+    let count = |severity: &str| {
+        rules
+            .iter()
+            .filter(|rule| rule.severity == severity)
+            .count()
+    };
     let parts: Vec<String> = SEVERITIES
         .iter()
         .filter_map(|severity| {
@@ -169,7 +174,12 @@ mod tests {
         let ids: Vec<&str> = rules.iter().map(|rule| rule.id.as_str()).collect();
         assert_eq!(
             ids,
-            vec!["ContentDescription", "HardcodedText", "NewApi", "UnusedResources"]
+            vec![
+                "ContentDescription",
+                "HardcodedText",
+                "NewApi",
+                "UnusedResources"
+            ]
         );
     }
 
@@ -243,12 +253,11 @@ NewApi = ERROR
 
     #[test]
     fn enabled_filters_off_rules() {
-        let rules = vec![
-            rule("A", "error"),
-            rule("B", "off"),
-            rule("C", "warning"),
-        ];
-        let ids: Vec<&str> = enabled(&rules).iter().map(|rule| rule.id.as_str()).collect();
+        let rules = vec![rule("A", "error"), rule("B", "off"), rule("C", "warning")];
+        let ids: Vec<&str> = enabled(&rules)
+            .iter()
+            .map(|rule| rule.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["A", "C"]);
     }
 

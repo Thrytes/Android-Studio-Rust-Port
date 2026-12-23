@@ -178,10 +178,7 @@ mod tests {
             summary(&entries),
             "3 branch(es): 1 covered, 1 partial, 1 missed"
         );
-        assert_eq!(
-            summary(&[]),
-            "0 branch(es): 0 covered, 0 partial, 0 missed"
-        );
+        assert_eq!(summary(&[]), "0 branch(es): 0 covered, 0 partial, 0 missed");
     }
 
     #[test]

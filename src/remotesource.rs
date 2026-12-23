@@ -48,9 +48,8 @@ pub fn validate_commit(commit: &str) -> Result<(), String> {
 /// Parse one whitespace-separated token as a remote.
 fn parse_remote_token(token: &str) -> Option<String> {
     // `git remote -v` wraps the URL in the fetch/push marker; prose may quote it.
-    let token = token.trim_matches(|ch: char| {
-        matches!(ch, '"' | '\'' | '(' | ')' | '<' | '>' | ',' | ';')
-    });
+    let token =
+        token.trim_matches(|ch: char| matches!(ch, '"' | '\'' | '(' | ')' | '<' | '>' | ',' | ';'));
     if token.is_empty() {
         return None;
     }

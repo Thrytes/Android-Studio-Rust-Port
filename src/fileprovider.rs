@@ -142,7 +142,9 @@ pub fn roots(xml: &str) -> Vec<String> {
 /// would reject the URI anyway. Slashes are normalized to `/` and empty or `.`
 /// segments are dropped.
 pub fn resolve(xml: &str, authority: &str, name: &str, relative: &str) -> Option<String> {
-    let mapping = parse(xml).into_iter().find(|mapping| mapping.name == name)?;
+    let mapping = parse(xml)
+        .into_iter()
+        .find(|mapping| mapping.name == name)?;
     let authority = authority.trim().trim_matches('/');
     let relative = normalize_relative(relative);
     let mut uri = format!("content://{authority}/{}", mapping.name);
@@ -443,7 +445,12 @@ mod tests {
     #[test]
     fn resolve_found_and_missing() {
         assert_eq!(
-            resolve(PATHS, "com.example.app.fileprovider", "files", r"images\photo.jpg"),
+            resolve(
+                PATHS,
+                "com.example.app.fileprovider",
+                "files",
+                r"images\photo.jpg"
+            ),
             Some("content://com.example.app.fileprovider/files/images/photo.jpg".to_string())
         );
         assert_eq!(

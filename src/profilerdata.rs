@@ -70,10 +70,7 @@ fn process_name(after_pid: &str) -> &str {
 /// A leading `12.3%` token as a finite number.
 fn parse_percent(token: &str) -> Option<f32> {
     let number = token.strip_suffix('%').unwrap_or(token).trim();
-    number
-        .parse::<f32>()
-        .ok()
-        .filter(|value| value.is_finite())
+    number.parse::<f32>().ok().filter(|value| value.is_finite())
 }
 
 /// Memory breakdown (in kilobytes) from the `dumpsys meminfo <pkg>` summary.
@@ -195,7 +192,10 @@ pub fn parse_framestats(text: &str) -> Vec<Frame> {
         let duration_ms = (duration_ns as f64 / 1_000_000.0) as f32;
         let janky = match columns.janky_frame {
             Some(index) => {
-                fields.get(index).and_then(|value| value.parse::<i64>().ok()) == Some(1)
+                fields
+                    .get(index)
+                    .and_then(|value| value.parse::<i64>().ok())
+                    == Some(1)
             }
             None => duration_ms > 16.7,
         };
@@ -249,7 +249,9 @@ TOTAL: 42.0% user + 17.2% kernel + 0.8% iowait + 0.4% softirq
         assert!((rows[1].percent - 12.3).abs() < 0.001);
         assert_eq!(rows[2].name, "com.example.app:remote");
         assert_eq!(rows[3].name, "logd");
-        assert!(rows.windows(2).all(|pair| pair[0].percent >= pair[1].percent));
+        assert!(rows
+            .windows(2)
+            .all(|pair| pair[0].percent >= pair[1].percent));
         assert!(rows.iter().all(|row| row.name != "TOTAL"));
     }
 

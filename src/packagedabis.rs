@@ -64,10 +64,7 @@ pub fn expected(text: &str) -> Vec<String> {
 
         // Stop at the end of the block/argument list so unrelated quoted
         // strings later on the line stay out of the result.
-        let rest = rest
-            .split(['}', ')'])
-            .next()
-            .unwrap_or(rest.as_str());
+        let rest = rest.split(['}', ')']).next().unwrap_or(rest.as_str());
         filters.extend(quoted_strings(rest));
     }
 
@@ -163,14 +160,20 @@ mod tests {
     fn expected_merges_multiple_filter_lists() {
         let text = "abiFilters += listOf(\"armeabi-v7a\")\n\
                     abiFilters += listOf(\n    \"x86_64\",\n    \"arm64-v8a\"\n)\n";
-        assert_eq!(expected(text), abis(&["arm64-v8a", "armeabi-v7a", "x86_64"]));
+        assert_eq!(
+            expected(text),
+            abis(&["arm64-v8a", "armeabi-v7a", "x86_64"])
+        );
     }
 
     #[test]
     fn missing_lists_expected_but_not_packaged() {
         let packaged = abis(&["arm64-v8a"]);
         let wanted = abis(&["x86_64", "arm64-v8a", "armeabi-v7a"]);
-        assert_eq!(missing(&packaged, &wanted), abis(&["armeabi-v7a", "x86_64"]));
+        assert_eq!(
+            missing(&packaged, &wanted),
+            abis(&["armeabi-v7a", "x86_64"])
+        );
     }
 
     #[test]

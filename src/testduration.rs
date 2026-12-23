@@ -130,7 +130,10 @@ testSlow 3000
     #[test]
     fn sorted_is_descending() {
         let cases = parse(REPORT);
-        let names: Vec<&str> = sorted(&cases).iter().map(|case| case.name.as_str()).collect();
+        let names: Vec<&str> = sorted(&cases)
+            .iter()
+            .map(|case| case.name.as_str())
+            .collect();
 
         assert_eq!(names, vec!["testSlow", "testSlow", "testMid", "testFast"]);
     }

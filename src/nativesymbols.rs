@@ -340,8 +340,11 @@ mod buildid_tests {
     #[test]
     fn same_build_requires_both_ids() {
         assert!(same_build(LIB, SYMBOLS));
-        assert!(!same_build(LIB, "    Build ID: 9999
-"));
+        assert!(!same_build(
+            LIB,
+            "    Build ID: 9999
+"
+        ));
         assert!(!same_build(LIB, ""));
     }
 }

@@ -275,9 +275,8 @@ mod tests {
 
     #[test]
     fn parse_keeps_pairs_in_order() {
-        let attributes = parse(
-            r#"<node android:id="@+id/title" android:text="Hello" app:visible="true" />"#,
-        );
+        let attributes =
+            parse(r#"<node android:id="@+id/title" android:text="Hello" app:visible="true" />"#);
 
         assert_eq!(attributes.len(), 3);
         assert_eq!(attributes[0].name, "android:id");

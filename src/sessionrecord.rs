@@ -81,10 +81,18 @@ pub fn stop_command(serial: &str) -> String {
 
 /// [`stop_command`] as arguments, for callers that spawn without a shell.
 pub fn stop_args(serial: &str) -> Vec<String> {
-    ["adb", "-s", serial, "shell", "pkill", "-SIGINT", "screenrecord"]
-        .iter()
-        .map(|part| part.to_string())
-        .collect()
+    [
+        "adb",
+        "-s",
+        serial,
+        "shell",
+        "pkill",
+        "-SIGINT",
+        "screenrecord",
+    ]
+    .iter()
+    .map(|part| part.to_string())
+    .collect()
 }
 
 /// Build the command that copies the finished recording to the host.
@@ -143,13 +151,7 @@ pub fn playable_bytes(data: &[u8]) -> Result<(), String> {
 pub fn local_name(stamp: &str) -> String {
     let sanitized: String = stamp
         .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch
-            } else {
-                '-'
-            }
-        })
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
         .collect();
     format!("session-{sanitized}.mp4")
 }
@@ -443,7 +445,10 @@ mod tests {
 
     #[test]
     fn playable_check_rejects_only_empty_files() {
-        assert_eq!(playable_check(0), Err("The recording is empty.".to_string()));
+        assert_eq!(
+            playable_check(0),
+            Err("The recording is empty.".to_string())
+        );
         assert!(playable_check(1).is_ok());
         assert!(playable_check(1024).is_ok());
     }
@@ -573,8 +578,15 @@ mod tests {
             "{}",
             ran[0]
         );
-        assert_eq!(ran[1], "adb -s emulator-5554 shell pkill -SIGINT screenrecord");
-        assert!(ran[2].starts_with("adb -s emulator-5554 pull"), "{}", ran[2]);
+        assert_eq!(
+            ran[1],
+            "adb -s emulator-5554 shell pkill -SIGINT screenrecord"
+        );
+        assert!(
+            ran[2].starts_with("adb -s emulator-5554 pull"),
+            "{}",
+            ran[2]
+        );
     }
 
     #[test]

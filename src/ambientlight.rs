@@ -156,10 +156,7 @@ mod tests {
 
     #[test]
     fn parse_reads_two_values_in_order() {
-        assert_eq!(
-            parse("sensor light=10 then light=400"),
-            vec![10.0, 400.0]
-        );
+        assert_eq!(parse("sensor light=10 then light=400"), vec![10.0, 400.0]);
         assert_eq!(parse("light=10,light=400\n"), vec![10.0, 400.0]);
     }
 
@@ -184,10 +181,7 @@ mod tests {
     fn observe_pairs_values_with_descriptions() {
         assert_eq!(
             observe(&[9.0, 400.0]),
-            vec![
-                (9.0, "dark".to_string()),
-                (400.0, "indoor".to_string()),
-            ]
+            vec![(9.0, "dark".to_string()), (400.0, "indoor".to_string()),]
         );
     }
 
@@ -217,10 +211,7 @@ mod tests {
 
     #[test]
     fn summary_lists_readings_with_their_bands() {
-        assert_eq!(
-            summary(&[9.0, 400.0]),
-            "2 value(s): 9 dark, 400 indoor"
-        );
+        assert_eq!(summary(&[9.0, 400.0]), "2 value(s): 9 dark, 400 indoor");
     }
 
     #[test]

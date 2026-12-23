@@ -55,8 +55,7 @@ pub fn parse(text: &str) -> Vec<Swipe> {
         let Some(anchor) = attribute(line, "motion:touchAnchorId") else {
             continue;
         };
-        let Some(direction) =
-            attribute(line, "motion:dragDirection").and_then(direction_name)
+        let Some(direction) = attribute(line, "motion:dragDirection").and_then(direction_name)
         else {
             continue;
         };

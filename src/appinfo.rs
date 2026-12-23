@@ -205,7 +205,9 @@ Packages:
 
     #[test]
     fn is_system_is_false_for_user_packages() {
-        assert!(!is_system("    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]"));
+        assert!(!is_system(
+            "    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]"
+        ));
     }
 
     #[test]
@@ -219,10 +221,7 @@ Packages:
     #[test]
     fn open_plan_names_the_installed_version() {
         let plan = open_plan("emulator-5554", "com.example.app", DUMP).unwrap();
-        assert_eq!(
-            plan.command,
-            command("emulator-5554", "com.example.app")
-        );
+        assert_eq!(plan.command, command("emulator-5554", "com.example.app"));
         assert_eq!(
             plan.installed,
             Some(("com.example.app".to_string(), "1.4.2".to_string()))

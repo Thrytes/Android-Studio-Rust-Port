@@ -430,8 +430,7 @@ mod tests {
 
     #[test]
     fn crlf_input() {
-        let text =
-            "class A {\r\n    void f() {\r\n    }\r\n}\r\nimport a;\r\nimport b;\r\n";
+        let text = "class A {\r\n    void f() {\r\n    }\r\n}\r\nimport a;\r\nimport b;\r\n";
         assert_eq!(
             regions(text, "java"),
             vec![region(1, 4), region(2, 3), region(5, 6)]

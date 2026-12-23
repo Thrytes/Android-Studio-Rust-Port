@@ -62,18 +62,28 @@ fn browser_groups_resources_and_opens_the_active_source_file() {
 
     // The selected qualifier opens its own file; a missing one falls back to
     // the default resource.
-    let night =
-        rstudio::resourcebrowser::open_target(&studio.browser_resources, "string", "title", "night")
-            .unwrap();
+    let night = rstudio::resourcebrowser::open_target(
+        &studio.browser_resources,
+        "string",
+        "title",
+        "night",
+    )
+    .unwrap();
     assert!(
-        night.path.replace('\\', "/").ends_with("values-night/strings.xml"),
+        night
+            .path
+            .replace('\\', "/")
+            .ends_with("values-night/strings.xml"),
         "{night:?}"
     );
     let fallback =
         rstudio::resourcebrowser::open_target(&studio.browser_resources, "string", "title", "land")
             .unwrap();
     assert!(
-        fallback.path.replace('\\', "/").ends_with("values/strings.xml"),
+        fallback
+            .path
+            .replace('\\', "/")
+            .ends_with("values/strings.xml"),
         "{fallback:?}"
     );
 

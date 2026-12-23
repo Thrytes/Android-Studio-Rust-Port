@@ -205,14 +205,8 @@ mod tests {
 
     #[test]
     fn summary_reports_a_match() {
-        assert_eq!(
-            summary(36.5, 36.5),
-            "set 36.5 C, delivered 36.5 C (match)"
-        );
-        assert_eq!(
-            summary(20.0, 20.05),
-            "set 20 C, delivered 20.05 C (match)"
-        );
+        assert_eq!(summary(36.5, 36.5), "set 36.5 C, delivered 36.5 C (match)");
+        assert_eq!(summary(20.0, 20.05), "set 20 C, delivered 20.05 C (match)");
     }
 
     #[test]

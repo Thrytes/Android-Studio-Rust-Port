@@ -61,9 +61,7 @@ pub fn remove_monochrome(xml: &str) -> String {
     let mut start = range.start;
     let mut end = range.end;
     let line_start = xml[..start].rfind('\n').map_or(0, |idx| idx + 1);
-    let line_end = xml[end..]
-        .find('\n')
-        .map_or(xml.len(), |idx| end + idx + 1);
+    let line_end = xml[end..].find('\n').map_or(xml.len(), |idx| end + idx + 1);
     if xml[line_start..start].trim().is_empty() && xml[end..line_end].trim().is_empty() {
         start = line_start;
         end = line_end;
@@ -203,9 +201,7 @@ mod tests {
     #[test]
     fn add_monochrome_inserts_the_layer_before_the_close_tag() {
         let xml = add_monochrome(ICON, "ic_launcher_monochrome");
-        assert!(xml.contains(
-            "<monochrome android:drawable=\"@drawable/ic_launcher_monochrome\"/>"
-        ));
+        assert!(xml.contains("<monochrome android:drawable=\"@drawable/ic_launcher_monochrome\"/>"));
         assert!(xml.find("<monochrome").unwrap() < xml.find("</adaptive-icon>").unwrap());
         assert!(validate(&xml).is_ok());
     }
@@ -251,8 +247,7 @@ mod tests {
 
     #[test]
     fn validate_rejects_a_missing_foreground() {
-        let xml =
-            "<adaptive-icon><background android:drawable=\"@color/bg\"/></adaptive-icon>";
+        let xml = "<adaptive-icon><background android:drawable=\"@color/bg\"/></adaptive-icon>";
         let err = validate(xml).unwrap_err();
         assert!(err.contains("foreground"), "{err}");
     }

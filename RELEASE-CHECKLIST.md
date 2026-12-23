@@ -132,11 +132,15 @@ committed ([`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/RELEASE
 - [ ] **Tiers 2-5 (25 / 50 / 100 / 250+ projects)**
   - Open: not started.
 
-- [ ] **Real Gradle build and sync on a real project**
-  - Open: the 2026-12-21 environment has a JDK, Android SDK, Gradle cache
-    and an attached device, but `realProjects` is empty and the real tests are
-    `#[ignore]`d. Next: pin a project, then run the commands below.
-  - Re-prove when the environment exists:
+- [x] **Real Gradle build and sync on a real project**
+  - Evidence: the 2026-12-21 real-toolchain run
+    ([`.coding-progress/REAL-TOOLCHAIN-REPORT.md`](.coding-progress/REAL-TOOLCHAIN-REPORT.md)):
+    `real_build` 1/1 PASS (2963.07 s), `real_sync` 2/2 PASS (52.89 s),
+    `real_variants` 1/1 PASS (9.86 s) and `real_new_project` 1/1 PASS (39.91 s,
+    deployed to `dea7de7b7d29`); 0 failures. `realProjects` is still empty (no
+    pinned public project - see tier 1). The Redmi 6A (`dea7de7b7d29`, API 28)
+    is disconnected now.
+  - Re-prove:
     ```powershell
     cargo test --test real_build -- --ignored --nocapture
     cargo test --test real_sync -- --ignored --nocapture
@@ -147,10 +151,14 @@ committed ([`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/RELEASE
 ## Devices, Compose and platforms
 
 - [ ] **Device/emulator rows** (deployment, debugging, logcat, profiling, ...)
-  - Open: an authorized device is attached (`adb`: `dea7de7b7d29`, Redmi 6A,
-    API 28), but the 38 device rows have no recorded run and several need a
-    specific AVD profile ([`ROADMAP.md`](ROADMAP.md)). Next: execute and record
-    them on the attached device.
+  - Open: the recorded device run
+    ([`DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md)) has 40 PASS,
+    0 FAIL, 1 SKIPPED-API28 (RS-164, needs Android 11+) and 9 BLOCKED: RS-144,
+    RS-148, RS-166, RS-569, RS-598, RS-750, RS-751, RS-753, RS-789 (missing
+    Compose fixtures, hosted-device account, Wear devices, companion device,
+    foreground-service fixture or host audio capture). The Redmi 6A
+    (`dea7de7b7d29`, API 28) dropped off USB and is disconnected. Next:
+    reconnect a device and close the blocked rows that only need hardware.
 
 - [ ] **Compose preview rendering**
   - Open: needs an external Kotlin/Compose compiler and runtime host. Without
@@ -206,8 +214,11 @@ No candidate is met. Every box is unchecked, with the current status.
 
 - [ ] **v0.1** - Safe everyday editing, real project sync, build, tests and
   deployment - **partial**. Edit/sync/build/deploy paths exist and are tested on
-  fixtures; real Gradle and device rows are untested (environment present, no
-  recorded run).
+  fixtures; real Gradle suites 4/4 PASS and device rows are recorded
+  (40 PASS, 0 FAIL, 1 SKIPPED-API28, 9 BLOCKED -
+  [`.coding-progress/DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md)).
+  A debug session is not recorded. The Redmi 6A (`dea7de7b7d29`, API 28) is
+  disconnected now.
 - [ ] **v0.2** - Shared production services, catalog reconciliation and working
   subsystem integration - **partial**. 800-row ledger reconciled in part: 231
   rows `partial`, 173 `helper`, 39 shared-file rows still queued in
@@ -224,8 +235,8 @@ No candidate is met. Every box is unchecked, with the current status.
   **partial**. Refactorings and Kotlin LSP integration exist; compiler-output
   comparisons incomplete.
 - [ ] **v0.7** - Real preview, debugging and profiling workflows - **partial**.
-  Compose rendering blocked without a host; JDWP/profiler have no recorded
-  device session (a device is attached).
+  Compose rendering blocked without a host; the JDWP/profiler device session is
+  not recorded. The Redmi 6A (`dea7de7b7d29`, API 28) is disconnected now.
 - [ ] **v0.8** - Working extension SDK and verified macOS workflows -
   **not met**. Not started.
 - [ ] **v0.9** - Compatibility expansion, long-running stability and documented
@@ -242,7 +253,11 @@ No candidate is met. Every box is unchecked, with the current status.
 - [ ] Ten distinct real projects pass the declared core workflow - **not met**:
   tier 1 not started, no pinned projects.
 - [ ] At least one genuine device/emulator deployment and debug session -
-  **not met**: a device is attached, but no deployment/debug session is recorded.
+  **partial**: deployment is recorded (RS-181 install+launch, the `gui_real_run`
+  deploy phase, compatibility tier 0 deployments -
+  [`.coding-progress/DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md)),
+  but a debug session is not recorded. The Redmi 6A (`dea7de7b7d29`, API 28) is
+  disconnected now.
 - [ ] Usable Java and Kotlin editing - **partial**: editing and Kotlin LSP exist;
   provider comparisons against compiler output incomplete.
 - [ ] Basic XML and Compose support - **partial**: XML editing exists; Compose

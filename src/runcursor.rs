@@ -146,11 +146,7 @@ pub struct RunToCursor {
 /// Clicking a blank, brace-only or comment line is common, so the IDE picks
 /// the nearest statement instead of refusing. `Err` when the file has no
 /// executable line at all.
-pub fn plan_nearest(
-    path: &str,
-    text: &str,
-    cursor_line: usize,
-) -> Result<RunToCursor, String> {
+pub fn plan_nearest(path: &str, text: &str, cursor_line: usize) -> Result<RunToCursor, String> {
     let line = nearest_executable(text, cursor_line.max(1))
         .ok_or_else(|| format!("no executable line near {cursor_line}"))?;
     Ok(RunToCursor {

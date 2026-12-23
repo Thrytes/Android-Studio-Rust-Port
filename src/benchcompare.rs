@@ -46,8 +46,7 @@ pub fn parse(text: &str) -> Vec<Measurement> {
             continue;
         }
         let mut fields = head.split_whitespace();
-        let (Some(metric), Some(value), Some(unit)) =
-            (fields.next(), fields.next(), fields.next())
+        let (Some(metric), Some(value), Some(unit)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
@@ -272,8 +271,14 @@ mod tests {
     fn same_device_is_true_only_when_all_devices_agree() {
         let pixel7 = measurement("a", 1.0, "ms", "Pixel_7");
         let other = measurement("a", 1.0, "ms", "Pixel_8");
-        assert!(same_device(std::slice::from_ref(&pixel7), std::slice::from_ref(&pixel7)));
-        assert!(!same_device(std::slice::from_ref(&pixel7), std::slice::from_ref(&other)));
+        assert!(same_device(
+            std::slice::from_ref(&pixel7),
+            std::slice::from_ref(&pixel7)
+        ));
+        assert!(!same_device(
+            std::slice::from_ref(&pixel7),
+            std::slice::from_ref(&other)
+        ));
         assert!(same_device(&[], &[]));
     }
 
@@ -320,7 +325,10 @@ mod tests {
             measurement("b", 45.0, "ms", "Pixel_7"),
             measurement("c", 10.0, "ms", "Pixel_7"),
         ];
-        assert_eq!(summary(&before, &after), "3 metric(s) compared, 1 regression(s)");
+        assert_eq!(
+            summary(&before, &after),
+            "3 metric(s) compared, 1 regression(s)"
+        );
     }
 
     #[test]

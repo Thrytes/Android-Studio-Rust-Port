@@ -119,10 +119,7 @@ pub fn summary(states: &[WorkerState]) -> String {
     let parts: Vec<String> = SUMMARY_ORDER
         .iter()
         .filter_map(|kind| {
-            let count = states
-                .iter()
-                .filter(|state| bucket(state) == *kind)
-                .count();
+            let count = states.iter().filter(|state| bucket(state) == *kind).count();
             (count > 0).then(|| format!("{count} {kind}"))
         })
         .collect();
@@ -143,13 +140,10 @@ pub fn attempts(states: &[WorkerState]) -> u32 {
 /// The suffix rule lets the panel select `com.app.SyncWorker` from `SyncWorker`
 /// when only the short class name is shown.
 pub fn find<'a>(states: &'a [WorkerState], id: &str) -> Option<&'a WorkerState> {
-    states
-        .iter()
-        .find(|state| state.id == id)
-        .or_else(|| {
-            let suffix = format!(".{id}");
-            states.iter().find(|state| state.worker.ends_with(&suffix))
-        })
+    states.iter().find(|state| state.id == id).or_else(|| {
+        let suffix = format!(".{id}");
+        states.iter().find(|state| state.worker.ends_with(&suffix))
+    })
 }
 
 /// Rows of the worker details panel, in display order.
@@ -265,10 +259,7 @@ fn parse_line(line: &str) -> Option<WorkerState> {
 
 /// Whether a token looks like a lifecycle status: an uppercase word.
 fn is_status(word: &str) -> bool {
-    !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_uppercase() || c == '_')
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_uppercase() || c == '_')
 }
 
 #[cfg(test)]
@@ -381,10 +372,7 @@ mod tests {
             scheduling(&state("1", "FAILED", 3, Some(120_000), &[])),
             "retry in 120s (attempt 3)"
         );
-        assert_eq!(
-            scheduling(&state("2", "ENQUEUED", 0, None, &[])),
-            "ready"
-        );
+        assert_eq!(scheduling(&state("2", "ENQUEUED", 0, None, &[])), "ready");
         assert_eq!(scheduling(&state("3", "RUNNING", 0, None, &[])), "running");
         assert_eq!(
             scheduling(&state("4", "SUCCEEDED", 1, None, &[])),
@@ -398,13 +386,7 @@ mod tests {
 
     #[test]
     fn unsatisfied_lists_missing_constraints() {
-        let worker = state(
-            "1",
-            "ENQUEUED",
-            0,
-            None,
-            &["battery", "network", "wifi"],
-        );
+        let worker = state("1", "ENQUEUED", 0, None, &["battery", "network", "wifi"]);
 
         assert_eq!(unsatisfied(&worker, &["wifi", "network"]), vec!["battery"]);
         assert!(unsatisfied(&worker, &["battery", "network", "wifi"]).is_empty());
@@ -468,13 +450,7 @@ mod tests {
 
     #[test]
     fn detail_rows_explain_a_waiting_worker() {
-        let worker = state(
-            "1",
-            "ENQUEUED",
-            0,
-            Some(120_000),
-            &["battery", "network"],
-        );
+        let worker = state("1", "ENQUEUED", 0, Some(120_000), &["battery", "network"]);
         assert_eq!(
             detail_rows(&worker, &["network"]),
             vec![

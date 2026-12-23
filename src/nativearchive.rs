@@ -47,7 +47,10 @@ fn library_name(line: &str) -> Option<&str> {
 fn record_library(libraries: &mut Vec<Library>, name: &str, build_id: String) {
     // A name identifies a single binary; a later line for it corrects the
     // build ID instead of adding a duplicate.
-    if let Some(existing) = libraries.iter_mut().find(|entry| entry.name.as_str() == name) {
+    if let Some(existing) = libraries
+        .iter_mut()
+        .find(|entry| entry.name.as_str() == name)
+    {
         if !build_id.is_empty() {
             existing.build_id = build_id;
         }

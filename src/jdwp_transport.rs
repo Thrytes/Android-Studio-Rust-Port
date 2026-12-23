@@ -71,7 +71,10 @@ mod tests {
 
         let mut transport = TcpTransport::connect(&address).unwrap();
         let packet = transport.recv().unwrap();
-        assert_eq!(packet, vec![0, 0, 0, 13, 0, 0, 0, 1, 0x80, 0, 0, 0xAA, 0xBB]);
+        assert_eq!(
+            packet,
+            vec![0, 0, 0, 13, 0, 0, 0, 1, 0x80, 0, 0, 0xAA, 0xBB]
+        );
         server.join().unwrap();
     }
 

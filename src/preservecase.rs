@@ -133,9 +133,10 @@ pub fn replace_preserving(
 /// letters without changing the original character offsets.
 fn equal_ignore_case(left: &[char], right: &[char]) -> bool {
     left.len() == right.len()
-        && left.iter().zip(right).all(|(&a, &b)| {
-            a == b || a.to_lowercase().eq(b.to_lowercase())
-        })
+        && left
+            .iter()
+            .zip(right)
+            .all(|(&a, &b)| a == b || a.to_lowercase().eq(b.to_lowercase()))
 }
 
 /// Both neighbouring characters must be non-word characters (or absent).

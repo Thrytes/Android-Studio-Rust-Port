@@ -179,10 +179,7 @@ fn find_word(text: &str, word: &str) -> Option<usize> {
             .chars()
             .next_back()
             .is_none_or(|c| !is_ident_char(c));
-        let after_ok = text[end..]
-            .chars()
-            .next()
-            .is_none_or(|c| !is_ident_char(c));
+        let after_ok = text[end..].chars().next().is_none_or(|c| !is_ident_char(c));
         if before_ok && after_ok {
             return Some(start);
         }
@@ -273,8 +270,7 @@ fn parse_methods(body: &str, methods: &mut Vec<(String, String)>) {
 mod tests {
     use super::*;
 
-    const USER: &str =
-        "package com.app;\n\nparcelable User {\n    String name;\n    int age;\n}\n";
+    const USER: &str = "package com.app;\n\nparcelable User {\n    String name;\n    int age;\n}\n";
 
     #[test]
     fn parses_a_parcelable_with_package_and_fields() {

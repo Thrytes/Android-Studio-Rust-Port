@@ -18,10 +18,7 @@ pub struct Broadcast {
 /// The extras come from [`extra_flags`], so an integer value reaches the
 /// receiver as an int and a spaced value stays one shell word.
 pub fn command(serial: &str, broadcast: &Broadcast) -> String {
-    let mut command = format!(
-        "adb -s {serial} shell am broadcast -a {}",
-        broadcast.action
-    );
+    let mut command = format!("adb -s {serial} shell am broadcast -a {}", broadcast.action);
     let flags = extra_flags(&broadcast.extras);
     if !flags.is_empty() {
         command.push(' ');
@@ -132,7 +129,10 @@ pub fn mismatches(sent: &Broadcast, logged: &str) -> Vec<String> {
         out.push(format!("action: sent {}, received {action}", sent.action));
     }
     for (key, value) in &sent.extras {
-        match received.iter().find(|(received_key, _)| received_key == key) {
+        match received
+            .iter()
+            .find(|(received_key, _)| received_key == key)
+        {
             Some((_, got)) if got == value => {}
             Some((_, got)) => out.push(format!("{key}: sent {value}, received {got}")),
             None => out.push(format!("{key}: missing in the receiver log")),
@@ -223,8 +223,12 @@ mod tests {
     fn parse_receiver_log_malformed_is_none() {
         assert!(parse_receiver_log("unrelated log line").is_none());
         assert!(parse_receiver_log("BroadcastReceiver: extras={count=3}").is_none());
-        assert!(parse_receiver_log("BroadcastReceiver: action=com.app.TEST extras={count}").is_none());
-        assert!(parse_receiver_log("BroadcastReceiver: action=com.app.TEST extras={count=3").is_none());
+        assert!(
+            parse_receiver_log("BroadcastReceiver: action=com.app.TEST extras={count}").is_none()
+        );
+        assert!(
+            parse_receiver_log("BroadcastReceiver: action=com.app.TEST extras={count=3").is_none()
+        );
     }
 
     #[test]

@@ -75,15 +75,12 @@ fn rerun_reason(path: &str, patch_supported: bool) -> Option<String> {
 /// pushing or hot-swapping anything else on top of a stale manifest would be
 /// misleading. Otherwise resources are pushed before code is swapped.
 pub fn apply_plan(changes: &[(String, bool)]) -> Vec<String> {
-    if let Some((path, _)) = changes
-        .iter()
-        .find(|(path, patch_supported)| {
-            matches!(
-                classify(path, *patch_supported),
-                ChangeKind::Manifest | ChangeKind::Unsupported
-            )
-        })
-    {
+    if let Some((path, _)) = changes.iter().find(|(path, patch_supported)| {
+        matches!(
+            classify(path, *patch_supported),
+            ChangeKind::Manifest | ChangeKind::Unsupported
+        )
+    }) {
         return vec![format!("Full rerun required: {path}")];
     }
 
@@ -262,7 +259,10 @@ mod tests {
             ChangeKind::Resource
         );
         // XML outside res/ is not a resource.
-        assert_eq!(classify("config/settings.xml", false), ChangeKind::Unsupported);
+        assert_eq!(
+            classify("config/settings.xml", false),
+            ChangeKind::Unsupported
+        );
         // Non-XML under res/ is not a resource either.
         assert_eq!(
             classify("app/src/main/res/raw/sound.ogg", false),
@@ -276,7 +276,9 @@ mod tests {
         let list = changes(&[("app/src/main/AndroidManifest.xml", true)]);
         assert_eq!(
             requires_rerun(&list),
-            Some("app/src/main/AndroidManifest.xml: manifest changes need a full rerun".to_string())
+            Some(
+                "app/src/main/AndroidManifest.xml: manifest changes need a full rerun".to_string()
+            )
         );
         assert_eq!(
             apply_plan(&list),

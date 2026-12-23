@@ -37,7 +37,8 @@ impl LogBuffer {
     fn push(&mut self, line: String) {
         self.bytes += line.len() + 1;
         self.lines.push_back(line);
-        while self.lines.len() > MAX_LOG_LINES || (self.bytes > MAX_LOG_BYTES && self.lines.len() > 1)
+        while self.lines.len() > MAX_LOG_LINES
+            || (self.bytes > MAX_LOG_BYTES && self.lines.len() > 1)
         {
             if let Some(old) = self.lines.pop_front() {
                 self.bytes = self.bytes.saturating_sub(old.len() + 1);
@@ -185,7 +186,10 @@ fn pump(stream: impl std::io::Read, tx: Sender<String>) {
                 if buffer.last() == Some(&b'\r') {
                     buffer.pop();
                 }
-                if tx.send(String::from_utf8_lossy(&buffer).into_owned()).is_err() {
+                if tx
+                    .send(String::from_utf8_lossy(&buffer).into_owned())
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -243,7 +247,9 @@ mod tests {
     #[test]
     fn stop_on_a_finished_child_is_ok_and_idempotent() {
         let mut terminal = finished_terminal();
-        terminal.stop().expect("stopping a finished child is a no-op");
+        terminal
+            .stop()
+            .expect("stopping a finished child is a no-op");
         terminal.stop().expect("stopping twice stays a no-op");
         assert!(!terminal.is_running());
     }

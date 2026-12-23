@@ -109,7 +109,10 @@ mod tests {
         let instances = parse_instances(text);
         assert_eq!(
             instances,
-            vec![instance(100, "com.app.Main"), instance(200, "com.app.Second")]
+            vec![
+                instance(100, "com.app.Main"),
+                instance(200, "com.app.Second")
+            ]
         );
     }
 
@@ -177,7 +180,10 @@ mod tests {
     #[test]
     fn summarises_binding_state() {
         let instances = vec![instance(1, "a.Main"), instance(2, "b.Main")];
-        assert_eq!(summary(&instances, Some(123)), "2 instance(s), bound to 123");
+        assert_eq!(
+            summary(&instances, Some(123)),
+            "2 instance(s), bound to 123"
+        );
         assert_eq!(summary(&instances, None), "2 instance(s), not bound");
     }
 

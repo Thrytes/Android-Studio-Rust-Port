@@ -324,10 +324,7 @@ impl<'a> JsonParser<'a> {
         let start = self.pos;
         // The preset subset never reads numbers, so consume the JSON alphabet
         // without building a numeric value.
-        while matches!(
-            self.peek(),
-            Some('-' | '+' | '.' | 'e' | 'E' | '0'..='9')
-        ) {
+        while matches!(self.peek(), Some('-' | '+' | '.' | 'e' | 'E' | '0'..='9')) {
             self.bump();
         }
         (self.pos > start).then_some(Json::Number)
@@ -405,10 +402,7 @@ mod tests {
             name: name.to_string(),
             inherits: inherits.map(str::to_string),
             binary_dir: binary_dir.map(str::to_string),
-            cache: cache
-                .iter()
-                .map(|(key, value)| pair(key, value))
-                .collect(),
+            cache: cache.iter().map(|(key, value)| pair(key, value)).collect(),
         }
     }
 
@@ -424,7 +418,10 @@ mod tests {
             }"#,
         );
         assert_eq!(
-            presets.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(),
+            presets
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
             ["base", "dev"]
         );
     }
@@ -441,9 +438,7 @@ mod tests {
 
     #[test]
     fn inherits_parsed() {
-        let presets = parse(
-            r#"{"configurePresets":[{"name":"dev","inherits":"base"}]}"#,
-        );
+        let presets = parse(r#"{"configurePresets":[{"name":"dev","inherits":"base"}]}"#);
         assert_eq!(presets[0].inherits.as_deref(), Some("base"));
     }
 
@@ -455,10 +450,7 @@ mod tests {
         ];
         let dev = resolve(&presets, "dev").expect("dev resolves");
         assert_eq!(dev.binary_dir.as_deref(), Some("${sourceDir}/build"));
-        assert_eq!(
-            effective_cache(&dev),
-            [pair("A", "1"), pair("B", "2")]
-        );
+        assert_eq!(effective_cache(&dev), [pair("A", "1"), pair("B", "2")]);
     }
 
     #[test]
@@ -479,10 +471,7 @@ mod tests {
         ];
         let dev = resolve(&presets, "dev").expect("dev resolves");
         assert_eq!(dev.binary_dir.as_deref(), Some("${sourceDir}/build/dev"));
-        assert_eq!(
-            effective_cache(&dev),
-            [pair("A", "1"), pair("B", "3")]
-        );
+        assert_eq!(effective_cache(&dev), [pair("A", "1"), pair("B", "3")]);
     }
 
     #[test]
@@ -498,20 +487,14 @@ mod tests {
     #[test]
     fn effective_binary_dir_substitution() {
         let dev = preset("dev", None, Some("${sourceDir}/build/dev"), &[]);
-        assert_eq!(
-            effective_binary_dir(&dev),
-            Some("./build/dev".to_string())
-        );
+        assert_eq!(effective_binary_dir(&dev), Some("./build/dev".to_string()));
         assert_eq!(effective_binary_dir(&Preset::default()), None);
     }
 
     #[test]
     fn effective_cache_sorted() {
         let dev = preset("dev", None, None, &[("B", "2"), ("A", "1")]);
-        assert_eq!(
-            effective_cache(&dev),
-            [pair("A", "1"), pair("B", "2")]
-        );
+        assert_eq!(effective_cache(&dev), [pair("A", "1"), pair("B", "2")]);
     }
 
     #[test]

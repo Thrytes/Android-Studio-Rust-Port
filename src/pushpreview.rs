@@ -154,7 +154,10 @@ pub fn from_status(status: &str, log: &str) -> Option<Outgoing> {
     }
     let upstream = upstream.unwrap_or("");
     let upstream = upstream.split(" [").next().unwrap_or("").trim();
-    let remote = upstream.split_once('/').map(|(remote, _)| remote).unwrap_or("");
+    let remote = upstream
+        .split_once('/')
+        .map(|(remote, _)| remote)
+        .unwrap_or("");
     let (ahead, behind) = parse_ahead_behind(line).unwrap_or((0, 0));
     Some(outgoing(
         branch,
@@ -204,9 +207,10 @@ pub fn parse_push(output: &str, success: bool) -> PushOutcome {
         return PushOutcome::Pushed(line);
     }
 
-    let rejected = output.lines().map(str::trim).find(|line| {
-        line.contains("[rejected]") || line.contains("non-fast-forward")
-    });
+    let rejected = output
+        .lines()
+        .map(str::trim)
+        .find(|line| line.contains("[rejected]") || line.contains("non-fast-forward"));
     if let Some(line) = rejected {
         return PushOutcome::Rejected(line.to_string());
     }

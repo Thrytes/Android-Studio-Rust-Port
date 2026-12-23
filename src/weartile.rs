@@ -95,9 +95,7 @@ fn number_after(text: &str, key: &str) -> Option<u32> {
         let after = search + relative + key.len();
         let rest = text[after..].trim_start();
         if let Some(rest) = rest.strip_prefix('=') {
-            let rest = rest
-                .trim_start()
-                .trim_start_matches(['"', '\'']);
+            let rest = rest.trim_start().trim_start_matches(['"', '\'']);
             let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             if let Ok(value) = digits.parse() {
                 return Some(value);

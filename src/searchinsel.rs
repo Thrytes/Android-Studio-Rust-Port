@@ -175,11 +175,11 @@ mod tests {
     #[test]
     fn find_handles_multiple_words() {
         let text = "foo bar foo bar foo";
+        assert_eq!(find_in_selection(text, 0, 15, "foo"), vec![(0, 3), (8, 11)]);
         assert_eq!(
-            find_in_selection(text, 0, 15, "foo"),
-            vec![(0, 3), (8, 11)]
+            find_in_selection(text, 0, 15, "bar"),
+            vec![(4, 7), (12, 15)]
         );
-        assert_eq!(find_in_selection(text, 0, 15, "bar"), vec![(4, 7), (12, 15)]);
     }
 
     #[test]

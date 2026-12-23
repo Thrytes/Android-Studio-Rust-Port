@@ -225,10 +225,7 @@ com.example.alpha.First -> a.a:
         assert_eq!(mappings[0].original, "com.example.alpha.First");
         assert_eq!(mappings[0].obfuscated, "a.a");
         assert_eq!(mappings[0].members.len(), 2);
-        assert_eq!(
-            mappings[0].members[0].0,
-            "void onClick(android.view.View)"
-        );
+        assert_eq!(mappings[0].members[0].0, "void onClick(android.view.View)");
         assert_eq!(mappings[0].members[0].1, "b");
         assert_eq!(mappings[1].original, "com.example.beta.Second");
         assert_eq!(mappings[1].members.len(), 2);

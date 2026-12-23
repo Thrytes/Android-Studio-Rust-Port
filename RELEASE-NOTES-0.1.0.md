@@ -92,32 +92,44 @@ Evidence sources: [`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/
   0 failures.
 - **Device integration** ([`.coding-progress/DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md)):
   `gui_real_run::edit_save_and_run_through_the_window` PASS (1 passed, 45.47 s)
-  and 31 device rows PASS / 0 FAIL / 1 SKIPPED-API28 / 18 BLOCKED on a Redmi 6A
+  and 40 device rows PASS / 0 FAIL / 1 SKIPPED-API28 / 9 BLOCKED on a Redmi 6A
   (Android 9, API 28).
 
 ## Known limitations / not verified
 
-- **Device and emulator rows** - the device integration test and 31 device rows
-  PASS on a Redmi 6A (Android 9 / API 28, serial `dea7de7b7d29`), 0 FAIL, 1
-  SKIPPED-API28 and 18 BLOCKED
+- **Device rows (phone disconnected)** - latest recorded run on a Redmi 6A
+  (Android 9 / API 28, serial `dea7de7b7d29`): **40 device rows PASS** plus the
+  `gui_real_run` integration test, **0 FAIL**, **1 SKIPPED-API28** and
+  **9 BLOCKED**
   ([`.coding-progress/DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md)).
-  Remaining blocked work is emulator/AVD-only rows (snapshots, virtual sensors,
-  virtual microphone, network shaping, AVD creation/wipe), Wear and TV rows,
-  Compose-only rows (live edit, preview, semantics), multi-device and
-  remote-device rows, and rows missing fixture/test dependencies. Wireless
-  pairing is skipped on API 28 (needs Android 11+); newer-API checks are
-  skipped, never passed ([`compatibility/README.md`](compatibility/README.md)).
-  First installs were refused by MIUI's "Install via USB" gate; after consent
-  the runs above passed, and consent does not survive uninstall. The checked-in
-  `compatibility/results.json` snapshot still shows the pre-consent run (exit
-  1, 3 deployment failures, gui 69 tests); the post-consent run in
-  `DEVICE-EVIDENCE.md` is exit 0 with gui 81 tests.
-- **Compose rendering** - the Compose preview needs an external Kotlin/Compose
-  host; without it the preview features report a blocked state instead of
-  rendering ([`COMPATIBILITY.md`](COMPATIBILITY.md)).
-- **Unsigned binary** - the executables are not code-signed; no certificate,
-  keystore or signing step exists ([`packaging/README.md`](packaging/README.md)).
-- **Windows only** - Linux and macOS workflows are untested; CI runs on
+  The 9 blocked rows are RS-144, RS-148, RS-166, RS-569, RS-598, RS-750,
+  RS-751, RS-753 and RS-789: Compose-only rows (144, 148, 789 - the fixture is
+  Java/View-based), no hosted-device provider (166), no host audio capture
+  (569), no foreground-service fixture (598), no paired companion (750) and no
+  Wear image/device (751, 753). The phone dropped off USB during the fourth
+  pass and is still disconnected; cleanup of the leftover packages and APKs is
+  pending when it reconnects (same file, "Phone state after the run";
+  [`REMAINING-WORK.md`](REMAINING-WORK.md)).
+- **MIUI install consent** - first installs were refused by MIUI's "Install via
+  USB" gate; after consent the runs above passed, and consent does not survive
+  uninstall. The checked-in `compatibility/results.json` snapshot still shows
+  the pre-consent run (exit 1, 3 deployment failures, gui 69 tests); the
+  post-consent tier-0 run in `DEVICE-EVIDENCE.md` is exit 0 with gui 81 tests.
+- **API 28 skips newer checks** - wireless pairing (RS-164) is SKIPPED-API28:
+  `adb pair` / wireless debugging needs Android 11+ (API 30). API-gated steps
+  are recorded as skipped, never passed
+  ([`compatibility/README.md`](compatibility/README.md)).
+- **Compose host** - the Compose preview needs an external Kotlin/Compose host;
+  without it the preview features report a blocked state instead of rendering
+  ([`COMPATIBILITY.md`](COMPATIBILITY.md)). Compose-only device rows (144, 148,
+  789) are blocked for the same reason plus the Java/View fixture
+  ([`.coding-progress/DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md)).
+- **Signing credentials** - the executables are not code-signed; no
+  certificate, keystore or signing step exists, `VERSION` records
+  `signed=false`, and the checksum proves integrity against corruption, not
+  authenticity or publisher identity
+  ([`packaging/README.md`](packaging/README.md)).
+- **Linux / macOS** - Linux and macOS workflows are untested; CI runs on
   `windows-latest` only ([`COMPATIBILITY.md`](COMPATIBILITY.md),
   [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)).
 - **GUI binary not smoke-tested** - only `rstudio.exe --help` was executed from
@@ -129,9 +141,13 @@ Evidence sources: [`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/
 - **No installer, no published release** - no MSIX/Inno Setup/WiX project
   exists, and there is no GitHub release, feed or download page
   ([`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)).
-- **Not a fully gated release** - the full `-Full` verification gate is not
-  recorded, and `cargo fmt --check` still reports pre-existing debt
-  ([`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)).
+- **Not a fully gated release** - the latest gate report is green on tests and
+  clippy (lib **11061** passed, GUI **89** passed, 0 failed; **0** clippy
+  warning blocks, HEAD `d49dbd96` with CONSOLIDATED-studio-7 applied to a
+  dirty tree), but the full `-Full` verification gate is not recorded and
+  `cargo fmt --check` still reports pre-existing debt
+  ([`.coding-progress/GATE-REPORT-8.md`](.coding-progress/GATE-REPORT-8.md),
+  [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)).
 - **Performance** - no performance numbers are claimed in these notes.
   Measured micro-benchmarks live in [`BENCHMARKS.md`](BENCHMARKS.md); GUI
   latency and memory targets are unmeasured

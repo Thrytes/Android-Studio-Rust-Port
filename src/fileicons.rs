@@ -74,10 +74,7 @@ pub fn for_path(path: &str) -> Icon {
 /// A leading dot marks a hidden file (`.gitignore`), not an extension, and a
 /// trailing dot is ignored rather than yielding an empty extension.
 fn last_extension(path: &str) -> Option<&str> {
-    let name = path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let dot = name.rfind('.')?;
     if dot == 0 || dot + 1 == name.len() {
         return None;
@@ -125,7 +122,11 @@ mod tests {
         ];
         for (extension, badge, label) in cases {
             let icon = for_extension(extension);
-            assert_eq!((icon.badge, icon.label), (badge, label), "extension {extension}");
+            assert_eq!(
+                (icon.badge, icon.label),
+                (badge, label),
+                "extension {extension}"
+            );
         }
     }
 
@@ -154,7 +155,10 @@ mod tests {
 
     #[test]
     fn uses_only_the_last_segment() {
-        assert_eq!(icon("app/src/main/java/com/example/Main.kt"), ("K", "Kotlin"));
+        assert_eq!(
+            icon("app/src/main/java/com/example/Main.kt"),
+            ("K", "Kotlin")
+        );
         assert_eq!(
             icon("C:\\Users\\me\\res\\layout\\activity_main.xml"),
             ("X", "XML")

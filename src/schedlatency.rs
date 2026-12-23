@@ -216,19 +216,26 @@ mod tests {
 
     #[test]
     fn parse_skips_malformed_lines() {
-        let parsed = parse("audio runnable ts=x dur=5\naudio sleeping ts=1 dur=2\naudio running dur=3\n\n");
+        let parsed =
+            parse("audio runnable ts=x dur=5\naudio sleeping ts=1 dur=2\naudio running dur=3\n\n");
         assert!(parsed.is_empty());
     }
 
     #[test]
     fn latency_measures_wait_until_running() {
         assert_eq!(
-            latency(&slice("audio", "runnable", 100, 50), &slice("audio", "running", 220, 30)),
+            latency(
+                &slice("audio", "runnable", 100, 50),
+                &slice("audio", "running", 220, 30)
+            ),
             Some(120)
         );
         // Same timestamp still pairs: the CPU was granted immediately.
         assert_eq!(
-            latency(&slice("audio", "runnable", 100, 50), &slice("audio", "running", 100, 30)),
+            latency(
+                &slice("audio", "runnable", 100, 50),
+                &slice("audio", "running", 100, 30)
+            ),
             Some(0)
         );
     }
@@ -236,7 +243,10 @@ mod tests {
     #[test]
     fn latency_is_none_when_running_comes_first() {
         assert_eq!(
-            latency(&slice("audio", "runnable", 220, 50), &slice("audio", "running", 100, 30)),
+            latency(
+                &slice("audio", "runnable", 220, 50),
+                &slice("audio", "running", 100, 30)
+            ),
             None
         );
     }
@@ -244,7 +254,10 @@ mod tests {
     #[test]
     fn latency_is_none_across_threads() {
         assert_eq!(
-            latency(&slice("audio", "runnable", 100, 50), &slice("binder", "running", 220, 30)),
+            latency(
+                &slice("audio", "runnable", 100, 50),
+                &slice("binder", "running", 220, 30)
+            ),
             None
         );
     }

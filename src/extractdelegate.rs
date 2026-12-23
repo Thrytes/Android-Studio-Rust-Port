@@ -106,9 +106,7 @@ pub fn extract(
     if !rest.starts_with('\n') && !rest.starts_with("\r\n") {
         insertion.push('\n');
     }
-    insertion.push_str(&format!(
-        "    private val delegate = {delegate_name}()\n"
-    ));
+    insertion.push_str(&format!("    private val delegate = {delegate_name}()\n"));
     if !forwarders.is_empty() {
         insertion.push('\n');
         for forwarder in &forwarders {
@@ -213,12 +211,7 @@ fn parse_spans(text: &str) -> Vec<ParsedMethod> {
 ///
 /// The parameter list must start on the same line: that rejects `fun interface`
 /// and anonymous `fun(...)` expressions without swallowing a later member.
-fn parse_method_at(
-    text: &str,
-    mask: &[u8],
-    start: usize,
-    limit: usize,
-) -> Option<ParsedMethod> {
+fn parse_method_at(text: &str, mask: &[u8], start: usize, limit: usize) -> Option<ParsedMethod> {
     let mut name_start = start + b"fun".len();
     while name_start < limit && (mask[name_start] as char).is_whitespace() {
         name_start += 1;
@@ -360,10 +353,7 @@ fn mask_non_code(text: &str) -> Vec<u8> {
 fn quoted_end(bytes: &[u8], start: usize) -> Option<usize> {
     let quote = bytes[start];
     // Kotlin raw strings are triple quoted and do not process escapes.
-    if quote == b'"'
-        && bytes.get(start + 1) == Some(&b'"')
-        && bytes.get(start + 2) == Some(&b'"')
-    {
+    if quote == b'"' && bytes.get(start + 1) == Some(&b'"') && bytes.get(start + 2) == Some(&b'"') {
         let mut i = start + 3;
         while i + 2 < bytes.len() {
             if bytes[i] == b'"' && bytes[i + 1] == b'"' && bytes[i + 2] == b'"' {
@@ -813,7 +803,8 @@ mod tests {
 
     #[test]
     fn summary_counts_delegate_methods_and_forwarders() {
-        let result = extract(SAMPLE, &[0, 1], "GreeterDelegate").expect("extraction should succeed");
+        let result =
+            extract(SAMPLE, &[0, 1], "GreeterDelegate").expect("extraction should succeed");
         assert_eq!(summary(&result), "Delegate: 2 method(s), 2 forwarder(s)");
     }
 

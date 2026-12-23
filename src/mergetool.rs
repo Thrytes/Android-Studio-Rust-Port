@@ -284,7 +284,13 @@ mod tests {
             tool,
             config(
                 "kdiff3",
-                &["\"$BASE\"", "\"$LOCAL\"", "\"$REMOTE\"", "-o", "\"$MERGED\""]
+                &[
+                    "\"$BASE\"",
+                    "\"$LOCAL\"",
+                    "\"$REMOTE\"",
+                    "-o",
+                    "\"$MERGED\""
+                ]
             )
         );
     }
@@ -310,7 +316,13 @@ mod tests {
             "mergetool.kdiff3.cmd = kdiff3 \"$BASE\" \"$LOCAL\" \"$REMOTE\" -o \"$MERGED\"",
         );
         assert_eq!(
-            build_command(&tool, "/tmp/base", "/tmp/local", "/tmp/remote", "/tmp/merged"),
+            build_command(
+                &tool,
+                "/tmp/base",
+                "/tmp/local",
+                "/tmp/remote",
+                "/tmp/merged"
+            ),
             "kdiff3 \"/tmp/base\" \"/tmp/local\" \"/tmp/remote\" -o \"/tmp/merged\""
         );
     }
@@ -348,8 +360,7 @@ mod tests {
 
     #[test]
     fn consume_err() {
-        let err = consume("<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature\n")
-            .unwrap_err();
+        let err = consume("<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature\n").unwrap_err();
         assert_eq!(err, "3 conflict markers remain");
     }
 
@@ -376,8 +387,20 @@ mod tests {
             "mergetool.kdiff3.cmd = kdiff3 \"$BASE\" \"$LOCAL\" \"$REMOTE\" -o \"$MERGED\"",
         );
         assert_eq!(
-            command_args(&tool, "/tmp/base", "/tmp/local", "/tmp/remote", "/tmp/merged"),
-            vec!["/tmp/base", "/tmp/local", "/tmp/remote", "-o", "/tmp/merged"]
+            command_args(
+                &tool,
+                "/tmp/base",
+                "/tmp/local",
+                "/tmp/remote",
+                "/tmp/merged"
+            ),
+            vec![
+                "/tmp/base",
+                "/tmp/local",
+                "/tmp/remote",
+                "-o",
+                "/tmp/merged"
+            ]
         );
     }
 
@@ -408,8 +431,8 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("rstudio-mergetool-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rstudio-mergetool-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -453,8 +476,13 @@ mod tests {
 
     #[test]
     fn resolution_read_missing_file_is_err() {
-        let resolution =
-            Resolution::new(config("meld", &[]), "b", "l", "r", "does-not-exist-mergetool.txt");
+        let resolution = Resolution::new(
+            config("meld", &[]),
+            "b",
+            "l",
+            "r",
+            "does-not-exist-mergetool.txt",
+        );
         assert!(resolution.read().is_err());
     }
 }

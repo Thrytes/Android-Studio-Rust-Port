@@ -124,10 +124,7 @@ pub fn persists(states: &[ReviewState], account: &str, pr: u32, path: &str) -> b
 pub fn summary(states: &[ReviewState]) -> String {
     let viewed = states.iter().filter(|state| state.viewed).count();
     // Why: the set dedupes accounts that review several files.
-    let accounts: BTreeSet<&str> = states
-        .iter()
-        .map(|state| state.account.as_str())
-        .collect();
+    let accounts: BTreeSet<&str> = states.iter().map(|state| state.account.as_str()).collect();
     format!(
         "{} state(s): {} viewed, {} accounts",
         states.len(),

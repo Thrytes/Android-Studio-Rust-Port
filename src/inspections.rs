@@ -49,7 +49,12 @@ pub struct Finding {
 }
 
 impl Finding {
-    fn new(severity: Severity, line: usize, message: impl Into<String>, rule: &'static str) -> Self {
+    fn new(
+        severity: Severity,
+        line: usize,
+        message: impl Into<String>,
+        rule: &'static str,
+    ) -> Self {
         Self {
             severity,
             line,
@@ -366,7 +371,10 @@ fn last_word_position(text: &str, word: &str) -> Option<usize> {
     while let Some(offset) = text[from..].find(word) {
         let start = from + offset;
         let end = start + word.len();
-        let before_ok = text[..start].chars().next_back().is_none_or(|c| !is_word_char(c));
+        let before_ok = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_word_char(c));
         let after_ok = text[end..].chars().next().is_none_or(|c| !is_word_char(c));
         if before_ok && after_ok {
             position = Some(start);
@@ -394,10 +402,7 @@ fn inspect_string_equality(
         if marks % 2 == 1 {
             in_text_block = !in_text_block;
         }
-        if block_comment.get(index).copied().unwrap_or(false)
-            || starts_in_text_block
-            || marks > 0
-        {
+        if block_comment.get(index).copied().unwrap_or(false) || starts_in_text_block || marks > 0 {
             continue;
         }
         if !has_suspicious_equality(line, kotlin) {
@@ -627,7 +632,10 @@ fn inspect_xml(text: &str, findings: &mut Vec<Finding>) {
             if name.is_empty() {
                 continue;
             }
-            match stack.last().map(|&(open_name, open_line)| (open_name, open_line)) {
+            match stack
+                .last()
+                .map(|&(open_name, open_line)| (open_name, open_line))
+            {
                 Some((open_name, _)) if open_name == name => {
                     stack.pop();
                 }
@@ -825,7 +833,10 @@ mod tests {
 
     fn clean(text: &str, extension: &str) {
         let findings = inspect(text, extension);
-        assert!(findings.is_empty(), "expected no findings, got {findings:?}");
+        assert!(
+            findings.is_empty(),
+            "expected no findings, got {findings:?}"
+        );
     }
 
     // -- clean fixtures -----------------------------------------------------
@@ -912,7 +923,10 @@ mod tests {
     #[test]
     fn trailing_whitespace_handles_crlf() {
         clean("int x = 1;\r\nint y = 2;\r\n", "java");
-        assert_eq!(count_rule("int x = 1;  \r\n", "java", "trailing-whitespace"), 1);
+        assert_eq!(
+            count_rule("int x = 1;  \r\n", "java", "trailing-whitespace"),
+            1
+        );
     }
 
     #[test]
@@ -925,7 +939,10 @@ mod tests {
 
     #[test]
     fn spaces_in_code_after_tab_indent_are_not_mixed_indentation() {
-        assert_eq!(count_rule("\tint x = f(a, b);\n", "java", "mixed-indent"), 0);
+        assert_eq!(
+            count_rule("\tint x = f(a, b);\n", "java", "mixed-indent"),
+            0
+        );
         assert_eq!(count_rule("\tval s = \"a b\"\n", "kt", "mixed-indent"), 0);
     }
 
@@ -946,13 +963,19 @@ mod tests {
         assert_eq!(count_rule("if (ready) {}\n", "java", "empty-block"), 1);
         assert_eq!(count_rule("while (x) { }\n", "kt", "empty-block"), 1);
         assert_eq!(count_rule("if x {}\n", "rs", "empty-block"), 1);
-        assert_eq!(count_rule("try { }\ncatch (Exception e) {}\n", "java", "empty-block"), 2);
+        assert_eq!(
+            count_rule("try { }\ncatch (Exception e) {}\n", "java", "empty-block"),
+            2
+        );
     }
 
     #[test]
     fn empty_block_message_names_the_construct() {
         let findings = inspect("if (a) { b(); } else {}\n", "java");
-        let empty: Vec<&Finding> = findings.iter().filter(|f| f.rule == "empty-block").collect();
+        let empty: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| f.rule == "empty-block")
+            .collect();
         assert_eq!(empty.len(), 1);
         assert!(empty[0].message.contains("else"));
         assert_eq!(empty[0].severity, Severity::Warning);
@@ -962,8 +985,14 @@ mod tests {
     fn non_statement_empty_blocks_are_allowed() {
         assert_eq!(count_rule("void run() {}\n", "java", "empty-block"), 0);
         assert_eq!(count_rule("class Empty {}\n", "java", "empty-block"), 0);
-        assert_eq!(count_rule("if (ready) { work(); }\n", "java", "empty-block"), 0);
-        assert_eq!(count_rule("if (ready) { /* later */ }\n", "java", "empty-block"), 0);
+        assert_eq!(
+            count_rule("if (ready) { work(); }\n", "java", "empty-block"),
+            0
+        );
+        assert_eq!(
+            count_rule("if (ready) { /* later */ }\n", "java", "empty-block"),
+            0
+        );
         assert_eq!(count_rule("items.forEach { }\n", "kt", "empty-block"), 0);
         assert_eq!(count_rule("loop {}\n", "rs", "empty-block"), 0);
         assert_eq!(count_rule("struct Unit {}\n", "rs", "empty-block"), 0);
@@ -979,17 +1008,35 @@ mod tests {
         assert_eq!(findings[0].rule, "todo-comment");
         assert_eq!(findings[0].line, 1);
 
-        assert_eq!(count_rule("/* FIXME broken */\n", "java", "todo-comment"), 1);
-        assert_eq!(count_rule("<!-- TODO layout -->\n", "xml", "todo-comment"), 1);
-        assert_eq!(count_rule("int x = 1; // FIXME off by one\n", "java", "todo-comment"), 1);
+        assert_eq!(
+            count_rule("/* FIXME broken */\n", "java", "todo-comment"),
+            1
+        );
+        assert_eq!(
+            count_rule("<!-- TODO layout -->\n", "xml", "todo-comment"),
+            1
+        );
+        assert_eq!(
+            count_rule("int x = 1; // FIXME off by one\n", "java", "todo-comment"),
+            1
+        );
     }
 
     #[test]
     fn todo_markers_need_a_comment_context() {
         assert_eq!(count_rule("// TODOs are fine\n", "rs", "todo-comment"), 0);
-        assert_eq!(count_rule("// todos are lowercase\n", "rs", "todo-comment"), 0);
-        assert_eq!(count_rule("let marker = \"TODO\";\n", "rs", "todo-comment"), 0);
-        assert_eq!(count_rule("let marker = \"// TODO\";\n", "rs", "todo-comment"), 0);
+        assert_eq!(
+            count_rule("// todos are lowercase\n", "rs", "todo-comment"),
+            0
+        );
+        assert_eq!(
+            count_rule("let marker = \"TODO\";\n", "rs", "todo-comment"),
+            0
+        );
+        assert_eq!(
+            count_rule("let marker = \"// TODO\";\n", "rs", "todo-comment"),
+            0
+        );
     }
 
     // -- final newline ------------------------------------------------------
@@ -998,11 +1045,17 @@ mod tests {
     fn missing_final_newline() {
         assert_eq!(count_rule("val x = 1", "kt", "missing-final-newline"), 1);
         assert_eq!(count_rule("val x = 1\n", "kt", "missing-final-newline"), 0);
-        assert_eq!(count_rule("val x = 1\r\n", "kt", "missing-final-newline"), 0);
+        assert_eq!(
+            count_rule("val x = 1\r\n", "kt", "missing-final-newline"),
+            0
+        );
         assert_eq!(count_rule("", "kt", "missing-final-newline"), 0);
 
         let findings = inspect("val a = 1\nval b = 2", "kt");
-        let finding = findings.iter().find(|f| f.rule == "missing-final-newline").unwrap();
+        let finding = findings
+            .iter()
+            .find(|f| f.rule == "missing-final-newline")
+            .unwrap();
         assert_eq!(finding.line, 2);
     }
 
@@ -1010,7 +1063,10 @@ mod tests {
 
     #[test]
     fn more_than_two_blank_lines() {
-        assert_eq!(count_rule("a\n\n\n\nb\n", "rs", "consecutive-blank-lines"), 1);
+        assert_eq!(
+            count_rule("a\n\n\n\nb\n", "rs", "consecutive-blank-lines"),
+            1
+        );
         assert_eq!(count_rule("a\n\n\nb\n", "rs", "consecutive-blank-lines"), 0);
 
         let findings = inspect("a\n\n\n\nb\n", "rs");
@@ -1049,14 +1105,24 @@ mod tests {
     fn xml_comments_and_cdata_are_ignored() {
         clean("<!-- <a> -->\n<root/>\n", "xml");
         clean("<![CDATA[ <b> unclosed ]]>\n", "xml");
-        clean("<?xml version=\"1.0\"?>\n<root>\n    <a/>\n</root>\n", "xml");
+        clean(
+            "<?xml version=\"1.0\"?>\n<root>\n    <a/>\n</root>\n",
+            "xml",
+        );
     }
 
     #[test]
     fn xml_attribute_without_value() {
-        assert_eq!(count_rule("<Button text />\n", "xml", "xml-attribute-without-value"), 1);
         assert_eq!(
-            count_rule("<Button android:text=\"Ok\" />\n", "xml", "xml-attribute-without-value"),
+            count_rule("<Button text />\n", "xml", "xml-attribute-without-value"),
+            1
+        );
+        assert_eq!(
+            count_rule(
+                "<Button android:text=\"Ok\" />\n",
+                "xml",
+                "xml-attribute-without-value"
+            ),
             0
         );
     }
@@ -1076,13 +1142,38 @@ mod tests {
 
     #[test]
     fn java_string_equality_warns() {
-        assert_eq!(count_rule("if (s == \"x\") { go(); }\n", "java", "string-equality"), 1);
-        assert_eq!(count_rule("if (\"x\" == s) { go(); }\n", "java", "string-equality"), 1);
-        assert_eq!(count_rule("if (s == other) { go(); }\n", "java", "string-equality"), 0);
-        assert_eq!(count_rule("if (s.equals(\"x\")) { go(); }\n", "java", "string-equality"), 0);
-        assert_eq!(count_rule("// if (s == \"x\") {}\n", "java", "string-equality"), 0);
-        assert_eq!(count_rule("String t = \"a == b\";\n", "java", "string-equality"), 0);
-        assert_eq!(count_rule("/* s == \"x\" */\n", "java", "string-equality"), 0);
+        assert_eq!(
+            count_rule("if (s == \"x\") { go(); }\n", "java", "string-equality"),
+            1
+        );
+        assert_eq!(
+            count_rule("if (\"x\" == s) { go(); }\n", "java", "string-equality"),
+            1
+        );
+        assert_eq!(
+            count_rule("if (s == other) { go(); }\n", "java", "string-equality"),
+            0
+        );
+        assert_eq!(
+            count_rule(
+                "if (s.equals(\"x\")) { go(); }\n",
+                "java",
+                "string-equality"
+            ),
+            0
+        );
+        assert_eq!(
+            count_rule("// if (s == \"x\") {}\n", "java", "string-equality"),
+            0
+        );
+        assert_eq!(
+            count_rule("String t = \"a == b\";\n", "java", "string-equality"),
+            0
+        );
+        assert_eq!(
+            count_rule("/* s == \"x\" */\n", "java", "string-equality"),
+            0
+        );
     }
 
     #[test]
@@ -1091,21 +1182,37 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule, "string-equality");
         assert_eq!(findings[0].severity, Severity::Warning);
-        assert_eq!(count_rule("val ok = name === \"root\"\n", "kts", "string-equality"), 1);
+        assert_eq!(
+            count_rule("val ok = name === \"root\"\n", "kts", "string-equality"),
+            1
+        );
     }
 
     #[test]
     fn kotlin_structural_equality_is_clean() {
         // In Kotlin `==` compares strings structurally, so it is correct.
-        assert_eq!(count_rule("if (s == \"x\") { go() }\n", "kt", "string-equality"), 0);
+        assert_eq!(
+            count_rule("if (s == \"x\") { go() }\n", "kt", "string-equality"),
+            0
+        );
     }
 
     // -- routing and shape --------------------------------------------------
 
     #[test]
     fn extension_is_normalized() {
-        assert_eq!(count_rule("if (s == \"x\") { go(); }\n", ".JAVA", "string-equality"), 1);
-        assert_eq!(count_rule("if (s == \"x\") { go(); }\n", "Main.java", "string-equality"), 1);
+        assert_eq!(
+            count_rule("if (s == \"x\") { go(); }\n", ".JAVA", "string-equality"),
+            1
+        );
+        assert_eq!(
+            count_rule(
+                "if (s == \"x\") { go(); }\n",
+                "Main.java",
+                "string-equality"
+            ),
+            1
+        );
         assert_eq!(count_rule("if x {}\n", "RS", "empty-block"), 1);
     }
 

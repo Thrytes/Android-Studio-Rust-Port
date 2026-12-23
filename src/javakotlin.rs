@@ -103,12 +103,7 @@ pub fn java_names(kotlin: &str) -> Vec<String> {
 
 /// The member name of a call shape: everything before the first `(`.
 fn member_name(member: &str) -> &str {
-    member
-        .trim()
-        .split('(')
-        .next()
-        .unwrap_or("")
-        .trim()
+    member.trim().split('(').next().unwrap_or("").trim()
 }
 
 /// The text between the first `(` and the final `)`, trimmed.
@@ -410,7 +405,10 @@ pub enum Resolution {
     /// Exactly one declaration was chosen.
     Found { resolved: String, decl: Decl },
     /// Several declarations match and the paths cannot decide between them.
-    Ambiguous { resolved: String, candidates: Vec<Decl> },
+    Ambiguous {
+        resolved: String,
+        candidates: Vec<Decl>,
+    },
     /// No candidate name is declared.
     NotFound,
 }
@@ -437,10 +435,7 @@ where
             if decl.name != *name {
                 continue;
             }
-            if !matches
-                .iter()
-                .any(|(_, known)| same_location(known, &decl))
-            {
+            if !matches.iter().any(|(_, known)| same_location(known, &decl)) {
                 matches.push((rank, decl));
             }
         }
@@ -499,10 +494,7 @@ fn same_location(a: &Decl, b: &Decl) -> bool {
 /// Only the final path component is inspected so a dotted directory cannot
 /// masquerade as a source file. `.kts` is a Kotlin script, still Kotlin.
 pub fn source_language(path: &str) -> Option<&'static str> {
-    let file = path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path);
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
     if file.ends_with(".kts") || file.ends_with(".kt") {
         Some("kotlin")
     } else if file.ends_with(".java") {
@@ -752,7 +744,11 @@ mod tests {
     fn java_candidates_map_back_to_accessors() {
         assert_eq!(
             java_candidates("foo"),
-            vec!["foo".to_string(), "getFoo".to_string(), "setFoo".to_string()]
+            vec![
+                "foo".to_string(),
+                "getFoo".to_string(),
+                "setFoo".to_string()
+            ]
         );
         assert_eq!(
             java_candidates("foo(x)"),
@@ -778,15 +774,18 @@ mod tests {
         );
         assert_eq!(
             interop_candidates("foo", "Bar.kt"),
-            vec!["foo".to_string(), "getFoo".to_string(), "setFoo".to_string()]
+            vec![
+                "foo".to_string(),
+                "getFoo".to_string(),
+                "setFoo".to_string()
+            ]
         );
     }
 
     #[test]
     fn java_caller_follows_into_a_kotlin_callee() {
         let decls = vec![decl_at("foo", "app/src/main/kotlin/Foo.kt", 10)];
-        let resolution =
-            resolve_interop("getFoo()", "app/src/main/java/Bar.java", lookup(&decls));
+        let resolution = resolve_interop("getFoo()", "app/src/main/java/Bar.java", lookup(&decls));
         assert_eq!(
             resolution,
             Resolution::Found {
@@ -866,8 +865,11 @@ mod tests {
             decl_at("Foo", "feature/src/main/kotlin/com/example/Foo.kt", 5),
             decl_at("Foo", "app/src/main/kotlin/com/example/Foo.kt", 7),
         ];
-        let resolution =
-            resolve_interop("Foo", "app/src/main/java/com/example/Bar.java", lookup(&decls));
+        let resolution = resolve_interop(
+            "Foo",
+            "app/src/main/java/com/example/Bar.java",
+            lookup(&decls),
+        );
         assert_eq!(
             resolution,
             Resolution::Found {
@@ -883,8 +885,11 @@ mod tests {
             decl_at("Foo", "app/src/main/kotlin/com/example/Foo.kt", 5),
             decl_at("Foo", "feature/src/main/kotlin/com/example/Foo.kt", 7),
         ];
-        let resolution =
-            resolve_interop("Foo", "other/src/main/java/com/example/Bar.java", lookup(&decls));
+        let resolution = resolve_interop(
+            "Foo",
+            "other/src/main/java/com/example/Bar.java",
+            lookup(&decls),
+        );
         assert_eq!(
             resolution,
             Resolution::Ambiguous {

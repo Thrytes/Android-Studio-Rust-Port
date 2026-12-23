@@ -141,12 +141,8 @@ mod tests {
     fn configs_cover_both_orientations_and_sizes() {
         let configs = configs();
         assert_eq!(configs.len(), 4);
-        assert!(configs
-            .iter()
-            .any(|config| config.width > config.height));
-        assert!(configs
-            .iter()
-            .any(|config| config.width < config.height));
+        assert!(configs.iter().any(|config| config.width > config.height));
+        assert!(configs.iter().any(|config| config.width < config.height));
         assert!(configs
             .iter()
             .all(|config| config.width > 0 && config.height > 0));
@@ -217,10 +213,7 @@ mod tests {
     fn summary_marks_clean_and_clipped_configurations() {
         let results = vec![
             ("phone portrait".to_string(), Vec::new()),
-            (
-                "tablet".to_string(),
-                vec!["header: right 900".to_string()],
-            ),
+            ("tablet".to_string(), vec!["header: right 900".to_string()]),
         ];
         assert_eq!(
             summarize(&results),

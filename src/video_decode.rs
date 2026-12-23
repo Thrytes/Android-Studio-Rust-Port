@@ -20,8 +20,7 @@ pub struct VideoDecoder {
 
 impl VideoDecoder {
     pub fn new() -> Result<Self, String> {
-        let decoder =
-            Decoder::new().map_err(|e| format!("could not start H.264 decoder: {e}"))?;
+        let decoder = Decoder::new().map_err(|e| format!("could not start H.264 decoder: {e}"))?;
         Ok(Self { decoder })
     }
 

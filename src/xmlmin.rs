@@ -279,10 +279,7 @@ mod tests {
 
     #[test]
     fn minify_keeps_meaningful_spaces_inside_text() {
-        assert_eq!(
-            minify("<p>  Hello   world  </p>"),
-            "<p>Hello   world</p>"
-        );
+        assert_eq!(minify("<p>  Hello   world  </p>"), "<p>Hello   world</p>");
     }
 
     #[test]
@@ -317,8 +314,7 @@ mod tests {
 
     #[test]
     fn strip_comments_leaves_cdata_and_attribute_text_alone() {
-        let input =
-            "<root attr=\"<!-- not a comment -->\"><![CDATA[<!-- raw -->]]></root>";
+        let input = "<root attr=\"<!-- not a comment -->\"><![CDATA[<!-- raw -->]]></root>";
         assert_eq!(strip_comments(input), input);
     }
 

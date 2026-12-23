@@ -133,10 +133,7 @@ mod tests {
     #[test]
     fn crlf_lines_keep_their_terminators_and_match_without_the_cr() {
         let text = "first\r\nsecond\r\nthird\r\n";
-        assert_eq!(
-            keep_lines_containing(text, "second", true),
-            "second\r\n"
-        );
+        assert_eq!(keep_lines_containing(text, "second", true), "second\r\n");
         assert_eq!(
             remove_lines_containing(text, "second", true),
             "first\r\nthird\r\n"
@@ -156,10 +153,7 @@ mod tests {
     fn unicode_is_matched_as_text_not_bytes() {
         let text = "café\nCAFÉ\nnaïve\n";
         assert_eq!(keep_lines_containing(text, "é", true), "café\n");
-        assert_eq!(
-            keep_lines_containing(text, "é", false),
-            "café\nCAFÉ\n"
-        );
+        assert_eq!(keep_lines_containing(text, "é", false), "café\nCAFÉ\n");
         assert_eq!(keep_lines_containing(text, "ï", true), "naïve\n");
     }
 

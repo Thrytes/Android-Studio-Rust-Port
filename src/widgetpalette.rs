@@ -77,7 +77,11 @@ pub fn catalog() -> Vec<Widget> {
         ),
         entry("EditText", "Text", "Editable text input field."),
         entry("Switch", "Text", "Two-state toggle switch."),
-        entry("CheckBox", "Text", "Option that can be checked independently."),
+        entry(
+            "CheckBox",
+            "Text",
+            "Option that can be checked independently.",
+        ),
         entry(
             "RadioButton",
             "Text",
@@ -88,22 +92,46 @@ pub fn catalog() -> Vec<Widget> {
             "Text",
             "Shows task progress or an indeterminate spinner.",
         ),
-        entry("SeekBar", "Text", "Slider for choosing a value from a range."),
-        entry("Spinner", "Text", "Drop-down selector for one of several values."),
+        entry(
+            "SeekBar",
+            "Text",
+            "Slider for choosing a value from a range.",
+        ),
+        entry(
+            "Spinner",
+            "Text",
+            "Drop-down selector for one of several values.",
+        ),
         entry(
             "SearchView",
             "Text",
             "Search field with an optional suggestions list.",
         ),
-        entry("Chip", "Text", "Compact element for an input, filter or action."),
+        entry(
+            "Chip",
+            "Text",
+            "Compact element for an input, filter or action.",
+        ),
         entry(
             "LinearLayout",
             "Layouts",
             "Arranges children in a single row or column.",
         ),
-        entry("FrameLayout", "Layouts", "Stacks children on top of each other."),
-        entry("TabLayout", "Layouts", "Row of tabs for switching between pages."),
-        entry("ScrollView", "Containers", "Scrolls a single child vertically."),
+        entry(
+            "FrameLayout",
+            "Layouts",
+            "Stacks children on top of each other.",
+        ),
+        entry(
+            "TabLayout",
+            "Layouts",
+            "Row of tabs for switching between pages.",
+        ),
+        entry(
+            "ScrollView",
+            "Containers",
+            "Scrolls a single child vertically.",
+        ),
         entry(
             "ViewPager2",
             "Containers",
@@ -383,12 +411,8 @@ fn snake_case(tag: &str) -> String {
 /// Whether an uppercase character at `index` starts a new word.
 fn needs_underscore(chars: &[char], index: usize) -> bool {
     let previous = chars[index - 1];
-    let next_is_lower = chars
-        .get(index + 1)
-        .is_some_and(|next| next.is_lowercase());
-    previous.is_lowercase()
-        || previous.is_numeric()
-        || (previous.is_uppercase() && next_is_lower)
+    let next_is_lower = chars.get(index + 1).is_some_and(|next| next.is_lowercase());
+    previous.is_lowercase() || previous.is_numeric() || (previous.is_uppercase() && next_is_lower)
 }
 
 #[cfg(test)]
@@ -462,7 +486,10 @@ mod tests {
 
     #[test]
     fn filter_dedupes_by_tag() {
-        let widgets = [entry("TextView", "Text", ""), entry("TextView", "Common", "")];
+        let widgets = [
+            entry("TextView", "Text", ""),
+            entry("TextView", "Common", ""),
+        ];
         let hits = filter(&widgets, "text");
         assert_eq!(hits.len(), 1);
     }

@@ -288,7 +288,10 @@ mod tests {
 
     #[test]
     fn class_name_with_supertype() {
-        assert_eq!(class_name("class FooTest : Bar()"), Some("FooTest".to_string()));
+        assert_eq!(
+            class_name("class FooTest : Bar()"),
+            Some("FooTest".to_string())
+        );
         assert_eq!(
             class_name("open class FooTest<T> : Bar<T>() {"),
             Some("FooTest".to_string())

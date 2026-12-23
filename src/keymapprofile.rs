@@ -62,7 +62,12 @@ fn normalize_chord(text: &str) -> String {
     }
     let mut chord = String::new();
     // Fixed order keeps equivalent chords byte-identical.
-    for (held, name) in [(ctrl, "Ctrl"), (alt, "Alt"), (shift, "Shift"), (meta, "Meta")] {
+    for (held, name) in [
+        (ctrl, "Ctrl"),
+        (alt, "Alt"),
+        (shift, "Shift"),
+        (meta, "Meta"),
+    ] {
         if held {
             chord.push_str(name);
             chord.push('+');
@@ -139,9 +144,7 @@ pub fn action_for<'a>(bindings: &'a [Binding], chord: &str) -> Option<&'a str> {
 pub fn conflicts(bindings: &[Binding]) -> Vec<String> {
     let mut by_chord: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for binding in bindings {
-        let actions = by_chord
-            .entry(normalize_chord(&binding.chord))
-            .or_default();
+        let actions = by_chord.entry(normalize_chord(&binding.chord)).or_default();
         if !actions.contains(&binding.action) {
             actions.push(binding.action.clone());
         }
@@ -155,10 +158,7 @@ pub fn conflicts(bindings: &[Binding]) -> Vec<String> {
 
 /// One-line overview such as `2 profile(s), 6 binding(s)`.
 pub fn summary(profiles: &[(String, Vec<Binding>)]) -> String {
-    let bindings: usize = profiles
-        .iter()
-        .map(|(_, bindings)| bindings.len())
-        .sum();
+    let bindings: usize = profiles.iter().map(|(_, bindings)| bindings.len()).sum();
     format!("{} profile(s), {} binding(s)", profiles.len(), bindings)
 }
 
@@ -216,7 +216,11 @@ impl Library {
     /// Returns `false` and leaves the current profile active when no profile
     /// matches, so a typo in a settings field cannot clear the keymap.
     pub fn switch(&mut self, name: &str) -> bool {
-        match self.profiles.iter().position(|(profile, _)| profile == name) {
+        match self
+            .profiles
+            .iter()
+            .position(|(profile, _)| profile == name)
+        {
             Some(index) => {
                 self.active = index;
                 true
@@ -231,11 +235,18 @@ impl Library {
     /// square bracket (which the persisted format reserves) is rejected.
     pub fn save(&mut self, name: &str, bindings: Vec<Binding>) -> bool {
         let name = name.trim();
-        if name.is_empty() || name.chars().any(|ch| ch == '\n' || ch == '\r' || ch == '[' || ch == ']')
+        if name.is_empty()
+            || name
+                .chars()
+                .any(|ch| ch == '\n' || ch == '\r' || ch == '[' || ch == ']')
         {
             return false;
         }
-        match self.profiles.iter().position(|(profile, _)| profile == name) {
+        match self
+            .profiles
+            .iter()
+            .position(|(profile, _)| profile == name)
+        {
             Some(index) => {
                 self.profiles[index].1 = bindings;
                 self.active = index;
@@ -253,7 +264,11 @@ impl Library {
     /// The active profile is never removed - switch first - so the dialog can
     /// keep editing the bindings it shows.
     pub fn remove(&mut self, name: &str) -> bool {
-        let Some(index) = self.profiles.iter().position(|(profile, _)| profile == name) else {
+        let Some(index) = self
+            .profiles
+            .iter()
+            .position(|(profile, _)| profile == name)
+        else {
             return false;
         };
         if index == self.active {
@@ -342,7 +357,11 @@ impl Library {
             return;
         }
         sort_bindings(&mut bindings);
-        match self.profiles.iter().position(|(profile, _)| *profile == name) {
+        match self
+            .profiles
+            .iter()
+            .position(|(profile, _)| *profile == name)
+        {
             Some(index) => self.profiles[index].1 = bindings,
             None => self.profiles.push((name, bindings)),
         }
@@ -501,7 +520,8 @@ mod tests {
         assert_eq!(decoded.action_for("Ctrl+W"), Some("close-tab"));
 
         // Unknown active name falls back to the first profile.
-        let fallback = Library::decode("active=Missing\n[One]\nCtrl+S save\n[Two]\nCtrl+S search\n");
+        let fallback =
+            Library::decode("active=Missing\n[One]\nCtrl+S save\n[Two]\nCtrl+S search\n");
         assert_eq!(fallback.active_name(), Some("One"));
         assert!(Library::decode("").names().is_empty());
     }

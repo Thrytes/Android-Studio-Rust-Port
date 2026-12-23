@@ -36,7 +36,9 @@ pub fn choose(runners: &[String], wanted: &str) -> Result<String, String> {
     } else {
         runners.join(", ")
     };
-    Err(format!("runner not found: {wanted}; available: {available}"))
+    Err(format!(
+        "runner not found: {wanted}; available: {available}"
+    ))
 }
 
 /// Build the `package/runner` component that `am instrument` expects.
@@ -80,7 +82,10 @@ mod tests {
     #[test]
     fn parse_keeps_two_runners_sorted() {
         let text = "com.example.EspressoRunner\nandroidx.test.runner.AndroidJUnitRunner\n";
-        assert_eq!(parse(text), vec![ANDROIDX.to_string(), ESPRESSO.to_string()]);
+        assert_eq!(
+            parse(text),
+            vec![ANDROIDX.to_string(), ESPRESSO.to_string()]
+        );
     }
 
     #[test]
@@ -88,15 +93,15 @@ mod tests {
         let text = "\n  androidx.test.runner.AndroidJUnitRunner  \r\n\
                     com.example.EspressoRunner\n\
                     androidx.test.runner.AndroidJUnitRunner\n\n";
-        assert_eq!(parse(text), vec![ANDROIDX.to_string(), ESPRESSO.to_string()]);
+        assert_eq!(
+            parse(text),
+            vec![ANDROIDX.to_string(), ESPRESSO.to_string()]
+        );
     }
 
     #[test]
     fn choose_returns_an_installed_runner() {
-        assert_eq!(
-            choose(&runners(), ANDROIDX),
-            Ok(ANDROIDX.to_string())
-        );
+        assert_eq!(choose(&runners(), ANDROIDX), Ok(ANDROIDX.to_string()));
     }
 
     #[test]
@@ -138,9 +143,7 @@ mod tests {
         assert_eq!(summary(&[]), "0 runner(s):");
         assert_eq!(
             choose(&[], ANDROIDX),
-            Err(format!(
-                "runner not found: {ANDROIDX}; available: (none)"
-            ))
+            Err(format!("runner not found: {ANDROIDX}; available: (none)"))
         );
     }
 }

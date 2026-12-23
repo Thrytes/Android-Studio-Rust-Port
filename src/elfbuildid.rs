@@ -52,8 +52,7 @@ pub fn parse_elf_notes(bytes: &[u8]) -> Option<String> {
         };
         // The build-id note has a 4-byte owner name and an 8..=64 byte id; the
         // range rejects unrelated notes whose descriptor is a different size.
-        if namesz != GNU_NAME_LEN as u32 || kind != NT_GNU_BUILD_ID || !(8..=64).contains(&descsz)
-        {
+        if namesz != GNU_NAME_LEN as u32 || kind != NT_GNU_BUILD_ID || !(8..=64).contains(&descsz) {
             continue;
         }
 

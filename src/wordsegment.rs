@@ -155,10 +155,7 @@ mod tests {
     #[test]
     fn segments_pascal_with_acronym_run() {
         assert_eq!(segments("HTTPServer"), vec![(0, 4), (4, 10)]);
-        assert_eq!(
-            segments("XMLHttpRequest"),
-            vec![(0, 3), (3, 7), (7, 14)]
-        );
+        assert_eq!(segments("XMLHttpRequest"), vec![(0, 3), (3, 7), (7, 14)]);
     }
 
     #[test]

@@ -144,9 +144,7 @@ pub fn validate_name(name: &str) -> Result<(), String> {
         _ => return Err(format!("`{name}` must start with an uppercase letter")),
     }
     if name.ends_with('_') || name.contains("__") {
-        return Err(format!(
-            "`{name}` must not end with `_` or contain `__`"
-        ));
+        return Err(format!("`{name}` must not end with `_` or contain `__`"));
     }
     for c in name.chars() {
         if !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {

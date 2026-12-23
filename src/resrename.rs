@@ -71,10 +71,7 @@ pub fn find_references(
             }
         }
         if let Some((file_kind, stem, suffix)) = resource_file(path) {
-            if file_kind == kind_of_resource
-                && stem == old_name
-                && is_resource_extension(suffix)
-            {
+            if file_kind == kind_of_resource && stem == old_name && is_resource_extension(suffix) {
                 references.push(Reference {
                     path: path.clone(),
                     line: 0,
@@ -128,9 +125,7 @@ pub fn rename_file(path: &str, kind: &str, old: &str, new: &str) -> Option<Strin
     if file_kind != kind || stem != old {
         return None;
     }
-    let file_start = path
-        .rfind(['/', '\\'])
-        .map_or(0, |index| index + 1);
+    let file_start = path.rfind(['/', '\\']).map_or(0, |index| index + 1);
     Some(format!("{}{}{}", &path[..file_start], new, suffix))
 }
 
@@ -182,12 +177,7 @@ pub fn plan(files: &[(String, &str)], kind: &str, old: &str, new: &str) -> Vec<E
 /// rename ever sees it. This entry point imposes no cap: it plans over exactly
 /// the files the caller hands over, so a caller that already collected the
 /// full set gets edits for all of it.
-pub fn plan_unbounded(
-    files: &[(String, String)],
-    kind: &str,
-    old: &str,
-    new: &str,
-) -> Vec<Edit> {
+pub fn plan_unbounded(files: &[(String, String)], kind: &str, old: &str, new: &str) -> Vec<Edit> {
     let borrowed: Vec<(String, &str)> = files
         .iter()
         .map(|(path, text)| (path.clone(), text.as_str()))
@@ -249,12 +239,9 @@ pub fn rollback(edited: &[(String, String)], undo: &[Undo]) -> Vec<(String, Stri
     let mut used = vec![false; undo.len()];
     let mut restored = Vec::with_capacity(edited.len());
     for (path, text) in edited {
-        let exact = undo
-            .iter()
-            .enumerate()
-            .position(|(index, record)| {
-                !used[index] && record.path == *path && record.after == *text
-            });
+        let exact = undo.iter().enumerate().position(|(index, record)| {
+            !used[index] && record.path == *path && record.after == *text
+        });
         let index = exact.or_else(|| {
             undo.iter()
                 .enumerate()
@@ -277,11 +264,7 @@ pub fn rollback(edited: &[(String, String)], undo: &[Undo]) -> Vec<(String, Stri
 /// `name="old"`, or is the `res/<kind>/old.<ext>` file itself. Clean buffers
 /// and dirty buffers with no match stay silent; a path handed over twice is
 /// reported once.
-pub fn dirty_warnings(
-    files: &[(String, String, bool)],
-    kind: &str,
-    old: &str,
-) -> Vec<String> {
+pub fn dirty_warnings(files: &[(String, String, bool)], kind: &str, old: &str) -> Vec<String> {
     let mut warnings: Vec<String> = Vec::new();
     for (path, text, dirty) in files {
         if !*dirty || !would_rename(path, text, kind, old) {
@@ -394,8 +377,8 @@ fn name_attribute_ranges(text: &str, kind: &str, old: &str) -> Vec<(usize, usize
         let value_start = attribute + pattern.len();
         let value_end = value_start + old.len();
         let separated = attribute > 0 && text.as_bytes()[attribute - 1].is_ascii_whitespace();
-        let exact_value = text[value_start..].starts_with(old)
-            && text.as_bytes().get(value_end) == Some(&b'"');
+        let exact_value =
+            text[value_start..].starts_with(old) && text.as_bytes().get(value_end) == Some(&b'"');
         if separated
             && exact_value
             && inside_start_tag(text, attribute)
@@ -650,7 +633,8 @@ mod tests {
 
     #[test]
     fn code_longer_name_untouched() {
-        let (renamed, count) = rename_in_code("R.string.older R.string.old", "string", "old", "new");
+        let (renamed, count) =
+            rename_in_code("R.string.older R.string.old", "string", "old", "new");
         assert_eq!(renamed, "R.string.older R.string.new");
         assert_eq!(count, 1);
     }
@@ -675,7 +659,12 @@ mod tests {
         assert_eq!(references[0].line, 0);
 
         assert_eq!(
-            rename_file("app/src/main/res/drawable/old.png", "drawable", "old", "new"),
+            rename_file(
+                "app/src/main/res/drawable/old.png",
+                "drawable",
+                "old",
+                "new"
+            ),
             Some("app/src/main/res/drawable/new.png".to_string())
         );
         // Wrong type folder or a longer name must not rename the file.
@@ -684,7 +673,12 @@ mod tests {
             None
         );
         assert_eq!(
-            rename_file("app/src/main/res/drawable/old.png", "drawable", "older", "new"),
+            rename_file(
+                "app/src/main/res/drawable/old.png",
+                "drawable",
+                "older",
+                "new"
+            ),
             None
         );
     }

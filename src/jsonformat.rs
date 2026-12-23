@@ -146,7 +146,11 @@ fn tokenize(text: &str) -> Result<Vec<Token<'_>>, String> {
                 Kind::Number
             }
             other => {
-                return Err(error_at(line, column, format!("unexpected character {other:?}")));
+                return Err(error_at(
+                    line,
+                    column,
+                    format!("unexpected character {other:?}"),
+                ));
             }
         };
         tokens.push(Token {
@@ -183,7 +187,11 @@ fn scan_string(cursor: &mut Cursor<'_>) -> Result<(), String> {
                     | Some('r') | Some('t') => {}
                     Some('u') => scan_unicode_escape(cursor)?,
                     Some(other) => {
-                        return Err(error_at(line, column, format!("invalid escape '\\{other}'")));
+                        return Err(error_at(
+                            line,
+                            column,
+                            format!("invalid escape '\\{other}'"),
+                        ));
                     }
                     None => return Err(error_at(start_line, start_column, "unterminated string")),
                 }

@@ -149,7 +149,10 @@ impl EditHistory {
             kind,
         };
 
-        let fresh = self.last_at.map(|at| at.elapsed() <= self.window).unwrap_or(false);
+        let fresh = self
+            .last_at
+            .map(|at| at.elapsed() <= self.window)
+            .unwrap_or(false);
         if fresh && kind == EditKind::Typing {
             if let Some(last) = self.undo.back_mut() {
                 if let Some(merged) = merge(last, &edit) {
@@ -292,7 +295,13 @@ mod tests {
         let before = Caret::at(at);
         let mut new = text.clone();
         new.insert_str(at, value);
-        h.record(text, &new, EditKind::Typing, before, Caret::at(at + value.chars().count()));
+        h.record(
+            text,
+            &new,
+            EditKind::Typing,
+            before,
+            Caret::at(at + value.chars().count()),
+        );
         *text = new;
     }
 

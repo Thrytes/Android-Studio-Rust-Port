@@ -233,11 +233,7 @@ mod tests {
     fn differs_from_linear_is_false_for_straight_curve() {
         assert!(!differs_from_linear(0.0, 100.0, &[]));
         // Keyframes on the straight line do not change the midpoint.
-        assert!(!differs_from_linear(
-            0.0,
-            100.0,
-            &[(25, 25.0), (75, 75.0)]
-        ));
+        assert!(!differs_from_linear(0.0, 100.0, &[(25, 25.0), (75, 75.0)]));
     }
 
     #[test]

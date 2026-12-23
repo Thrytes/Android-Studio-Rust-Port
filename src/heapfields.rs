@@ -50,11 +50,7 @@ pub fn parse(text: &str) -> Vec<Instance> {
         // Sorted here so field lookup and later views never re-sort, and so the
         // order in the dump does not leak into output.
         fields.sort_by(|left, right| left.0.cmp(&right.0));
-        instances.push(Instance {
-            id,
-            class,
-            fields,
-        });
+        instances.push(Instance { id, class, fields });
     }
     // Ids are the primary key used for every lookup below.
     instances.sort_by_key(|instance| instance.id);

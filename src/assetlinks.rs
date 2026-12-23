@@ -52,10 +52,7 @@ pub fn generate(package: &str, fingerprints: &[String]) -> String {
         "[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{",
     );
     out.push_str("\"namespace\":\"android_app\",");
-    out.push_str(&format!(
-        "\"package_name\":\"{}\",",
-        escape_json(package)
-    ));
+    out.push_str(&format!("\"package_name\":\"{}\",", escape_json(package)));
     out.push_str("\"sha256_cert_fingerprints\":[");
     for (index, fingerprint) in fingerprints.iter().enumerate() {
         if index > 0 {
@@ -558,7 +555,10 @@ mod tests {
                 fingerprint: FINGERPRINT.to_string(),
             },
         ];
-        assert_eq!(summary(&statements), "2 statement(s) for com.app, com.other");
+        assert_eq!(
+            summary(&statements),
+            "2 statement(s) for com.app, com.other"
+        );
     }
 
     #[test]

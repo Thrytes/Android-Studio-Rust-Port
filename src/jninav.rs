@@ -105,7 +105,8 @@ pub fn declaration_of<'a>(symbol: &str, decls: &'a [NativeDecl]) -> Option<&'a N
 /// Hashes a JNI signature with FNV-1a (32-bit), as lowercase hex.
 ///
 /// At least two digits are produced so short hashes stay readable.
-pub fn signature_hash(signature: &str) -> String {    const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;
+pub fn signature_hash(signature: &str) -> String {
+    const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;
     const FNV_PRIME: u32 = 0x0100_0193;
 
     let mut hash = FNV_OFFSET_BASIS;
@@ -152,10 +153,7 @@ fn find_word(line: &str, word: &str) -> Option<usize> {
             .chars()
             .next_back()
             .is_none_or(|c| !is_ident_char(c));
-        let after_ok = line[end..]
-            .chars()
-            .next()
-            .is_none_or(|c| !is_ident_char(c));
+        let after_ok = line[end..].chars().next().is_none_or(|c| !is_ident_char(c));
         if before_ok && after_ok {
             return Some(pos);
         }
@@ -179,10 +177,7 @@ fn class_name(line: &str) -> Option<String> {
                 continue;
             }
             let rest = line[from..].trim_start();
-            let name: String = rest
-                .chars()
-                .take_while(|c| is_ident_char(*c))
-                .collect();
+            let name: String = rest.chars().take_while(|c| is_ident_char(*c)).collect();
             // `Foo::class` and `object : Foo` have no declared name.
             if name
                 .chars()
@@ -525,7 +520,10 @@ fn implementation_symbol(line: &str) -> Option<String> {
         if !before_ok {
             continue;
         }
-        let symbol: String = line[start..].chars().take_while(|c| is_ident_char(*c)).collect();
+        let symbol: String = line[start..]
+            .chars()
+            .take_while(|c| is_ident_char(*c))
+            .collect();
         let rest = &line[start + symbol.len()..];
         if rest.starts_with("(JNIEnv") {
             return Some(symbol);
@@ -646,10 +644,7 @@ Java_com_app_Main_baz(JNIEnv *env, jobject thiz) {
             method: "foo".to_string(),
             signature: "ILjava/lang/String;".to_string(),
         };
-        let symbol = format!(
-            "Java_com_app_Main_foo__{}",
-            signature_hash(&decl.signature)
-        );
+        let symbol = format!("Java_com_app_Main_foo__{}", signature_hash(&decl.signature));
         let implementations = vec![(symbol.clone(), 34)];
         let found = resolve(&decl, &implementations).expect("overloaded implementation");
         assert_eq!(found.0, symbol);

@@ -202,9 +202,7 @@ mod tests {
 
         assert_eq!(
             kinds(&collapsed),
-            vec![
-                "added", "context", "context", "fold", "context", "context", "added"
-            ]
+            vec!["added", "context", "context", "fold", "context", "context", "added"]
         );
         assert_eq!(collapsed[3].text, "... 6 unchanged lines ...");
     }
@@ -255,9 +253,7 @@ mod tests {
 
         assert_eq!(
             kinds(&collapsed),
-            vec![
-                "fold", "context", "context", "added", "context", "context", "fold"
-            ]
+            vec!["fold", "context", "context", "added", "context", "context", "fold"]
         );
         // The leading fold drops toward the file start, the trailing one toward
         // the file end; context stays beside the change.
@@ -392,9 +388,9 @@ mod tests {
         assert_eq!(
             kinds(&collapsed),
             vec![
-                "added", "context", "context", "context", "context", "context",
-                "context", "context", "context", "context", "context", "added",
-                "context", "context", "fold", "context", "context", "added"
+                "added", "context", "context", "context", "context", "context", "context",
+                "context", "context", "context", "context", "added", "context", "context", "fold",
+                "context", "context", "added"
             ]
         );
         // The second run still folds to its context plus one fold.

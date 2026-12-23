@@ -109,7 +109,8 @@ fn sync_discovers_module_in_non_matching_folder_and_its_variants() {
     assert_eq!(demo.application_id, "com.example.mobile.demo");
     assert_eq!(demo.task(), ":mobile:assembleDemoDebug");
     assert!(
-        demo.module_dir.ends_with(Path::new("products").join("android-client")),
+        demo.module_dir
+            .ends_with(Path::new("products").join("android-client")),
         "module dir was {}",
         demo.module_dir.display()
     );
@@ -163,13 +164,11 @@ fn builds_each_flavor_and_resolves_the_apk_from_its_real_module_dir() {
         use std::os::windows::process::CommandExt;
         let gradlew = project.join("gradlew.bat");
         let mut command = std::process::Command::new("cmd.exe");
-        command
-            .arg("/C")
-            .raw_arg(format!(
-                "\"\"{}\" --console=plain {}\"",
-                gradlew.display(),
-                task
-            ));
+        command.arg("/C").raw_arg(format!(
+            "\"\"{}\" --console=plain {}\"",
+            gradlew.display(),
+            task
+        ));
         let status = command
             .current_dir(&project)
             .status()

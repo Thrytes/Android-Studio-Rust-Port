@@ -207,8 +207,14 @@ mod tests {
     #[test]
     fn detects_merge_commits() {
         let commits = sample();
-        let merge = commits.iter().find(|commit| commit.hash == "abc123").unwrap();
-        let plain = commits.iter().find(|commit| commit.hash == "def456").unwrap();
+        let merge = commits
+            .iter()
+            .find(|commit| commit.hash == "abc123")
+            .unwrap();
+        let plain = commits
+            .iter()
+            .find(|commit| commit.hash == "def456")
+            .unwrap();
 
         assert!(is_merge(merge));
         assert!(!is_merge(plain));
@@ -269,7 +275,10 @@ mod tests {
     #[test]
     fn parent_summary_marks_the_same_tree() {
         let commits = sample();
-        let merge = commits.iter().find(|commit| commit.hash == "abc123").unwrap();
+        let merge = commits
+            .iter()
+            .find(|commit| commit.hash == "abc123")
+            .unwrap();
         let same = Commit {
             hash: "zzz999".to_string(),
             parents: Vec::new(),

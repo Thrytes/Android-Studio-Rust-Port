@@ -86,10 +86,8 @@ pub fn replace(line: &str, module: &str) -> String {
 /// separate tokens. Whole-token comparison is what keeps `1.1` from matching
 /// `1.12.0`.
 fn has_token(text: &str, token: &str) -> bool {
-    text.split(|ch: char| {
-        ch.is_whitespace() || matches!(ch, ',' | '=' | '{' | '}' | '"' | '\'')
-    })
-    .any(|part| part == token)
+    text.split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '=' | '{' | '}' | '"' | '\''))
+        .any(|part| part == token)
 }
 
 /// True when the version declared for the coordinate still appears in the
@@ -125,8 +123,7 @@ fn existing_entry(catalog: &str, alias: &str) -> Option<String> {
         .lines()
         .find(|line| {
             let trimmed = line.trim();
-            !trimmed.starts_with('#')
-                && trimmed.split('=').next().map(str::trim) == Some(alias)
+            !trimmed.starts_with('#') && trimmed.split('=').next().map(str::trim) == Some(alias)
         })
         .map(str::to_string)
 }
@@ -174,7 +171,10 @@ pub fn extract(line: &str, catalog: &str) -> Result<Extraction, String> {
 
 /// Count catalog entries and describe the extraction.
 pub fn summary(catalog: &str) -> String {
-    let count = catalog.lines().filter(|line| is_catalog_entry(line)).count();
+    let count = catalog
+        .lines()
+        .filter(|line| is_catalog_entry(line))
+        .count();
     format!("{count} catalog entr(ies) extracted")
 }
 
@@ -363,7 +363,8 @@ mod tests {
         assert_eq!(replace("", "androidx.core:core-ktx"), "");
     }
 
-    const BUILD: &str = "dependencies {\n    implementation(\"androidx.core:core-ktx:1.12.0\")\n}\n";
+    const BUILD: &str =
+        "dependencies {\n    implementation(\"androidx.core:core-ktx:1.12.0\")\n}\n";
     const CATALOG: &str = "[versions]\n\n[libraries]\n";
 
     #[test]
@@ -378,9 +379,9 @@ mod tests {
             result.line,
             "    implementation(libs.androidx.core.core.ktx)"
         );
-        assert!(result.catalog.contains(
-            "core-ktx = { module = \"androidx.core:core-ktx\", version = \"1.12.0\" }"
-        ));
+        assert!(result
+            .catalog
+            .contains("core-ktx = { module = \"androidx.core:core-ktx\", version = \"1.12.0\" }"));
         assert!(preserves_version(BUILD, &result.catalog));
     }
 
@@ -410,6 +411,9 @@ mod tests {
     #[test]
     fn version_prefix_does_not_count_as_preserved() {
         let before = "implementation(\"g:a:1.1\")";
-        assert!(!preserves_version(before, "[libraries]\nother = \"1.12.0\"\n"));
+        assert!(!preserves_version(
+            before,
+            "[libraries]\nother = \"1.12.0\"\n"
+        ));
     }
 }

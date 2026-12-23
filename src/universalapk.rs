@@ -28,9 +28,7 @@ pub fn validate(mode: &str) -> Result<(), String> {
 /// exact line can be shown in a run configuration or copied to a terminal.
 pub fn command(bundle: &str, output: &str, mode: &str) -> String {
     // Quoted: Windows paths commonly contain spaces.
-    format!(
-        "bundletool build-apks --bundle=\"{bundle}\" --output=\"{output}\" --mode={mode}"
-    )
+    format!("bundletool build-apks --bundle=\"{bundle}\" --output=\"{output}\" --mode={mode}")
 }
 
 /// APK entries from an `.apks` listing, sorted.
@@ -54,7 +52,9 @@ pub fn parse_apks(text: &str) -> Vec<String> {
 /// The universal artifact sits at the root of the APK set, next to the split
 /// directory, so the entry name is matched exactly.
 pub fn universal(entries: &[String]) -> Option<&String> {
-    entries.iter().find(|entry| entry.as_str() == "universal.apk")
+    entries
+        .iter()
+        .find(|entry| entry.as_str() == "universal.apk")
 }
 
 /// Whether `feature` is fused into the universal APK.
@@ -72,7 +72,10 @@ pub fn fused_features(entries: &[String], feature: &str) -> bool {
 
 /// One-line result for the build log: APK count and universal presence.
 pub fn summary(entries: &[String]) -> String {
-    let apks = entries.iter().filter(|entry| entry.ends_with(".apk")).count();
+    let apks = entries
+        .iter()
+        .filter(|entry| entry.ends_with(".apk"))
+        .count();
     let universal = if universal(entries).is_some() {
         "universal present"
     } else {

@@ -166,7 +166,10 @@ mod tests {
     fn a_single_include_is_a_file_name_glob() {
         let masks = parse("*.kt");
         assert!(accepts(&masks, "Main.kt"));
-        assert!(accepts(&masks, "src/ui/deep/Main.kt"), "no slash: any depth");
+        assert!(
+            accepts(&masks, "src/ui/deep/Main.kt"),
+            "no slash: any depth"
+        );
         assert!(!accepts(&masks, "Main.java"));
         assert!(!accepts(&masks, "src/Main.java"));
     }
@@ -198,9 +201,18 @@ mod tests {
     #[test]
     fn directory_patterns_cross_separators_with_double_star() {
         let masks = parse("!build/**");
-        assert!(!accepts(&masks, "build/a/b/Main.kt"), "** spans directories");
-        assert!(!accepts(&masks, "build\\a\\Main.kt"), "backslashes normalize");
-        assert!(accepts(&masks, "src/build/Main.kt"), "anchored at the start");
+        assert!(
+            !accepts(&masks, "build/a/b/Main.kt"),
+            "** spans directories"
+        );
+        assert!(
+            !accepts(&masks, "build\\a\\Main.kt"),
+            "backslashes normalize"
+        );
+        assert!(
+            accepts(&masks, "src/build/Main.kt"),
+            "anchored at the start"
+        );
         assert!(accepts(&masks, "src/Main.kt"));
     }
 

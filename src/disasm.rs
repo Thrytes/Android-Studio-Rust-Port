@@ -165,8 +165,14 @@ pub fn summary(instructions: &[Instruction]) -> String {
     // min/max rather than first/last so the range stays honest if a caller
     // hands us an unsorted slice.
     match (
-        instructions.iter().map(|instruction| instruction.address).min(),
-        instructions.iter().map(|instruction| instruction.address).max(),
+        instructions
+            .iter()
+            .map(|instruction| instruction.address)
+            .min(),
+        instructions
+            .iter()
+            .map(|instruction| instruction.address)
+            .max(),
     ) {
         (Some(first), Some(last)) => format!(
             "{} instruction(s), {} symbol(s), 0x{first:x} - 0x{last:x}",
@@ -174,7 +180,11 @@ pub fn summary(instructions: &[Instruction]) -> String {
             symbols
         ),
         // An empty listing has no address range to report.
-        _ => format!("{} instruction(s), {} symbol(s)", instructions.len(), symbols),
+        _ => format!(
+            "{} instruction(s), {} symbol(s)",
+            instructions.len(),
+            symbols
+        ),
     }
 }
 

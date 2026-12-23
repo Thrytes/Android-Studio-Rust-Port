@@ -264,7 +264,10 @@ impl Session {
     pub fn summary(&self) -> String {
         format!(
             "{} - {} selected",
-            summary(&self.hunks, self.selections.iter().filter(|s| !s.is_empty()).count()),
+            summary(
+                &self.hunks,
+                self.selections.iter().filter(|s| !s.is_empty()).count()
+            ),
             self.selected_count()
         )
     }
@@ -445,7 +448,10 @@ index 1111111..2222222 100644
     #[test]
     fn revert_hunk_reinserts_removed_lines() {
         let hunk = parse("@@ -1,2 +1,1 @@\n keep\n-gone\n").remove(0);
-        assert_eq!(revert_hunk("keep\n", &hunk).as_deref(), Some("keep\ngone\n"));
+        assert_eq!(
+            revert_hunk("keep\n", &hunk).as_deref(),
+            Some("keep\ngone\n")
+        );
     }
 
     #[test]

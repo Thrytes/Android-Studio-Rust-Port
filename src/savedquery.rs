@@ -77,9 +77,7 @@ fn from_table(sql: &str) -> Option<&str> {
             return tokens.next().map(|table| {
                 // Trim punctuation that hugs the table name, e.g. `users;` or
                 // `(users)`.
-                table.trim_matches(|c: char| {
-                    matches!(c, ';' | ',' | '(' | ')' | '"' | '\'' | '`')
-                })
+                table.trim_matches(|c: char| matches!(c, ';' | ',' | '(' | ')' | '"' | '\'' | '`'))
             });
         }
     }
@@ -103,10 +101,7 @@ pub fn run(query: &SavedQuery, database: &str, tables: &[(String, u64)]) -> Resu
         .find(|(name, _)| name.eq_ignore_ascii_case(table))
         .map(|(_, rows)| *rows)
         .ok_or_else(|| format!("unknown table '{}'", table))?;
-    Ok(format!(
-        "{} on {}: {} row(s)",
-        query.name, database, rows
-    ))
+    Ok(format!("{} on {}: {} row(s)", query.name, database, rows))
 }
 
 /// Message shown after reconnecting, e.g. `reconnected to test.db`.
@@ -182,10 +177,7 @@ pub fn summary(queries: &[SavedQuery]) -> String {
     if queries.is_empty() {
         return "0 query(ies)".to_string();
     }
-    let names: Vec<&str> = queries
-        .iter()
-        .map(|query| query.name.as_str())
-        .collect();
+    let names: Vec<&str> = queries.iter().map(|query| query.name.as_str()).collect();
     format!("{} query(ies): {}", names.len(), names.join(", "))
 }
 

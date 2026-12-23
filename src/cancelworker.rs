@@ -141,10 +141,7 @@ fn parse_line(line: &str) -> Option<(String, String)> {
 
 /// Whether a token looks like a WorkManager state: an uppercase word.
 fn is_state(word: &str) -> bool {
-    !word.is_empty()
-        && word
-            .chars()
-            .all(|ch| ch.is_ascii_uppercase() || ch == '_')
+    !word.is_empty() && word.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_')
 }
 
 #[cfg(test)]
@@ -159,10 +156,7 @@ mod tests {
     fn parses_two_lines_sorted_by_id() {
         let items = parse("124 RUNNING\nnot a job line\n123 ENQUEUED");
 
-        assert_eq!(
-            items,
-            vec![item("123", "ENQUEUED"), item("124", "RUNNING")]
-        );
+        assert_eq!(items, vec![item("123", "ENQUEUED"), item("124", "RUNNING")]);
     }
 
     #[test]

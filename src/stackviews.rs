@@ -238,7 +238,10 @@ mod tests {
     use super::*;
 
     fn sample(frames: &[&str], count: u32) -> (Vec<String>, u32) {
-        (frames.iter().map(|frame| frame.to_string()).collect(), count)
+        (
+            frames.iter().map(|frame| frame.to_string()).collect(),
+            count,
+        )
     }
 
     fn edge(parent: &str, child: &str, count: u32) -> Edge {

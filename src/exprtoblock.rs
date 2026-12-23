@@ -276,7 +276,11 @@ fn continues(next: &str, previous: Option<char>) -> bool {
 
 /// One-line description of a conversion, e.g. `2 line(s) -> 4 line(s)`.
 pub fn summary(before: &str, after: &str) -> String {
-    format!("{} line(s) -> {} line(s)", before.lines().count(), after.lines().count())
+    format!(
+        "{} line(s) -> {} line(s)",
+        before.lines().count(),
+        after.lines().count()
+    )
 }
 
 #[cfg(test)]

@@ -189,10 +189,7 @@ pub fn installed(sdk: &Path) -> Vec<InstalledPackage> {
                 push_package(
                     &mut packages,
                     sdk,
-                    Path::new("system-images")
-                        .join(&api)
-                        .join(&tag)
-                        .join(&abi),
+                    Path::new("system-images").join(&api).join(&tag).join(&abi),
                 );
             }
         }
@@ -576,7 +573,10 @@ mod tests {
         assert!(find("emulator").is_some());
         assert!(find("ndk/26.1.10909125").is_some());
 
-        let paths: Vec<&str> = packages.iter().map(|package| package.path.as_str()).collect();
+        let paths: Vec<&str> = packages
+            .iter()
+            .map(|package| package.path.as_str())
+            .collect();
         let mut sorted = paths.clone();
         sorted.sort();
         assert_eq!(paths, sorted);

@@ -54,9 +54,7 @@ pub fn insets(params: &[(String, String)], orientation: &str) -> Insets {
         } else {
             NAV_BAR_PORTRAIT_DP
         },
-        display_cutout: param(params, "cutout")
-            .and_then(parse_dp)
-            .unwrap_or(0.0),
+        display_cutout: param(params, "cutout").and_then(parse_dp).unwrap_or(0.0),
     }
 }
 
@@ -163,10 +161,7 @@ pub fn bars(bounds: (u32, u32), params: &[(String, String)], orientation: &str) 
         });
     }
     if insets.display_cutout > 0.0 {
-        let size = insets
-            .display_cutout
-            .min(screen_width)
-            .min(screen_height);
+        let size = insets.display_cutout.min(screen_width).min(screen_height);
         out.push(Bar {
             kind: BarKind::Cutout,
             x: (screen_width - size) / 2.0,
@@ -204,7 +199,8 @@ pub fn content_area(
             0,
             top,
             bounds.0,
-            bounds.1
+            bounds
+                .1
                 .saturating_sub(top)
                 .saturating_sub(insets.navigation_bar.round() as u32),
         )
@@ -239,7 +235,10 @@ fn is_landscape(orientation: &str) -> bool {
 /// bad cutout parameter must never shift content off screen.
 fn parse_dp(value: &str) -> Option<f32> {
     let trimmed = value.trim();
-    let number = match trimmed.strip_suffix("dp").or_else(|| trimmed.strip_suffix("DP")) {
+    let number = match trimmed
+        .strip_suffix("dp")
+        .or_else(|| trimmed.strip_suffix("DP"))
+    {
         Some(number) => number.trim(),
         None => trimmed,
     };
@@ -310,14 +309,21 @@ mod tests {
         let with_cutout = params(&[("showSystemUi", "true"), ("cutout", "32")]);
         assert_eq!(insets(&with_cutout, "portrait").display_cutout, 32.0);
         assert_eq!(
-            insets(&params(&[("showSystemUi", "true"), ("cutout", "12.5dp")]), "portrait")
-                .display_cutout,
+            insets(
+                &params(&[("showSystemUi", "true"), ("cutout", "12.5dp")]),
+                "portrait"
+            )
+            .display_cutout,
             12.5
         );
         // Bad values fall back to no cutout instead of a negative inset.
         for bad in ["wide", "-8", "0", "NaN"] {
             let list = params(&[("showSystemUi", "true"), ("cutout", bad)]);
-            assert_eq!(insets(&list, "portrait").display_cutout, 0.0, "cutout {bad}");
+            assert_eq!(
+                insets(&list, "portrait").display_cutout,
+                0.0,
+                "cutout {bad}"
+            );
         }
     }
 
@@ -427,6 +433,9 @@ mod tests {
             (0, 0, 1080, 2400)
         );
         // Tiny screens saturate at zero.
-        assert_eq!(content_area((320, 50), &shown(), "portrait"), (0, 24, 320, 0));
+        assert_eq!(
+            content_area((320, 50), &shown(), "portrait"),
+            (0, 24, 320, 0)
+        );
     }
 }

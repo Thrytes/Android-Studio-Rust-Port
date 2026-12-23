@@ -182,15 +182,8 @@ impl ScanResult {
 }
 
 /// Keywords that can introduce a declaration.
-const DECLARATION_KEYWORDS: &[&str] = &[
-    "class",
-    "fun",
-    "val",
-    "var",
-    "interface",
-    "object",
-    "type",
-];
+const DECLARATION_KEYWORDS: &[&str] =
+    &["class", "fun", "val", "var", "interface", "object", "type"];
 
 /// Find whole-word uses of `symbol` outside comments and string literals.
 ///
@@ -200,11 +193,7 @@ const DECLARATION_KEYWORDS: &[&str] = &[
 ///
 /// This only returns usages. Callers deciding whether to delete should use
 /// [`scan_usages`], which also reports incomplete coverage.
-pub fn find_usages(
-    files: &[(String, &str)],
-    symbol: &str,
-    declaring_path: &str,
-) -> Vec<Usage> {
+pub fn find_usages(files: &[(String, &str)], symbol: &str, declaring_path: &str) -> Vec<Usage> {
     if symbol.is_empty() {
         return Vec::new();
     }
@@ -222,11 +211,7 @@ pub fn find_usages(
 /// Unlike [`find_usages`], this never treats a partial scan as proof that the
 /// declaration is unused: unreadable, oversized or unknown-type files and
 /// texts with parse errors are reported in [`ScanResult::incomplete`].
-pub fn scan_usages(
-    files: &[SourceFile<'_>],
-    symbol: &str,
-    declaring_path: &str,
-) -> ScanResult {
+pub fn scan_usages(files: &[SourceFile<'_>], symbol: &str, declaring_path: &str) -> ScanResult {
     let mut result = ScanResult::default();
     if symbol.is_empty() {
         result.incomplete.push(IncompleteScan {
@@ -275,11 +260,7 @@ pub fn scan_usages(
 }
 
 /// [`scan_usages`] for already-borrowed `(path, text)` pairs.
-pub fn scan_texts(
-    files: &[(String, &str)],
-    symbol: &str,
-    declaring_path: &str,
-) -> ScanResult {
+pub fn scan_texts(files: &[(String, &str)], symbol: &str, declaring_path: &str) -> ScanResult {
     let sources: Vec<SourceFile<'_>> = files
         .iter()
         .map(|(path, text)| SourceFile::readable(path.clone(), text))
@@ -526,10 +507,47 @@ fn scan_text(
 
 /// Extensions whose contents a plain-text whole-word scan can read.
 const KNOWN_TEXT_EXTENSIONS: &[&str] = &[
-    "c", "cc", "cfg", "cpp", "cs", "csv", "go", "gradle", "groovy", "h", "hpp",
-    "html", "ini", "java", "js", "json", "jsx", "kt", "kts", "m", "md", "mm",
-    "php", "pro", "properties", "ps1", "py", "rb", "rs", "sbt", "scala", "sh",
-    "sql", "swift", "toml", "ts", "tsx", "txt", "xml", "yaml", "yml",
+    "c",
+    "cc",
+    "cfg",
+    "cpp",
+    "cs",
+    "csv",
+    "go",
+    "gradle",
+    "groovy",
+    "h",
+    "hpp",
+    "html",
+    "ini",
+    "java",
+    "js",
+    "json",
+    "jsx",
+    "kt",
+    "kts",
+    "m",
+    "md",
+    "mm",
+    "php",
+    "pro",
+    "properties",
+    "ps1",
+    "py",
+    "rb",
+    "rs",
+    "sbt",
+    "scala",
+    "sh",
+    "sql",
+    "swift",
+    "toml",
+    "ts",
+    "tsx",
+    "txt",
+    "xml",
+    "yaml",
+    "yml",
 ];
 
 /// File extension of `path`, without the dot, if any.
@@ -717,10 +735,7 @@ mod tests {
 
     #[test]
     fn declaring_line_is_excluded_but_other_reference_counts() {
-        let files = vec![(
-            "Main.kt".to_string(),
-            "class Main\nval other = Main()\n",
-        )];
+        let files = vec![("Main.kt".to_string(), "class Main\nval other = Main()\n")];
         let usages = find_usages(&files, "Main", "Main.kt");
         assert_eq!(usages.len(), 1);
         assert_eq!(usages[0].line, 2);
@@ -758,10 +773,7 @@ mod tests {
                 context: "foo()".to_string(),
             },
         ];
-        assert_eq!(
-            report(&usages),
-            "A.kt:2: val x = foo()\nB.kt:9: foo()"
-        );
+        assert_eq!(report(&usages), "A.kt:2: val x = foo()\nB.kt:9: foo()");
         assert_eq!(report(&[]), "No usages.");
     }
 
@@ -851,9 +863,10 @@ mod tests {
             SourceFile::skipped("Big.kt", Incomplete::Oversized { bytes: 9, limit: 4 }),
         ];
         let scan = scan_usages(&files, "Main", "Main.kt");
-        assert!(scan.incomplete.iter().any(|issue| {
-            issue.reason == Incomplete::Oversized { bytes: 9, limit: 4 }
-        }));
+        assert!(scan
+            .incomplete
+            .iter()
+            .any(|issue| { issue.reason == Incomplete::Oversized { bytes: 9, limit: 4 } }));
         assert!(!scan.allows_delete(false));
         assert!(scan.allows_delete(true));
     }

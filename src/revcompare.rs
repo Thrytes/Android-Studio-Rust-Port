@@ -162,12 +162,7 @@ pub fn changed_paths(files: &[RevisionFile], from: &str, to: &str) -> Vec<String
 ///
 /// `Main.kt abc123 -> def456 (+1 -1):` then the `-`/`+` lines. `None` when the
 /// path is absent from either revision, like [`compare`].
-pub fn compare_report(
-    files: &[RevisionFile],
-    path: &str,
-    from: &str,
-    to: &str,
-) -> Option<String> {
+pub fn compare_report(files: &[RevisionFile], path: &str, from: &str, to: &str) -> Option<String> {
     let diff = compare(files, path, from, to)?;
     Some(format!(
         "{path} {from} -> {to} ({}):\n{}",
@@ -188,7 +183,11 @@ fn parse_header(line: &str) -> Option<(String, String)> {
 }
 
 /// First snapshot for a path/revision pair.
-fn find_file<'a>(files: &'a [RevisionFile], path: &str, revision: &str) -> Option<&'a RevisionFile> {
+fn find_file<'a>(
+    files: &'a [RevisionFile],
+    path: &str,
+    revision: &str,
+) -> Option<&'a RevisionFile> {
     files
         .iter()
         .find(|file| file.path == path && file.revision == revision)
@@ -325,7 +324,10 @@ fun util() = 1
                  +     println(\"bye\")"
             )
         );
-        assert_eq!(compare_report(&files, "Missing.kt", "abc123", "def456"), None);
+        assert_eq!(
+            compare_report(&files, "Missing.kt", "abc123", "def456"),
+            None
+        );
         assert_eq!(compare_report(&files, "Main.kt", "abc123", "nope"), None);
     }
 }

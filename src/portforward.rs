@@ -83,7 +83,11 @@ pub fn conflicts(forwards: &[Forward]) -> Vec<u16> {
 
 /// Drop the mapping bound to `local`, keeping every other mapping in order.
 pub fn remove(forwards: &[Forward], local: u16) -> Vec<Forward> {
-    forwards.iter().filter(|f| f.local != local).cloned().collect()
+    forwards
+        .iter()
+        .filter(|f| f.local != local)
+        .cloned()
+        .collect()
 }
 
 /// Commands that create every requested forward.
@@ -156,9 +160,21 @@ mod tests {
         assert_eq!(
             forwards,
             vec![
-                Forward { serial: "a".into(), local: 8080, remote: 2 },
-                Forward { serial: "b".into(), local: 8080, remote: 3 },
-                Forward { serial: "b".into(), local: 9090, remote: 1 },
+                Forward {
+                    serial: "a".into(),
+                    local: 8080,
+                    remote: 2
+                },
+                Forward {
+                    serial: "b".into(),
+                    local: 8080,
+                    remote: 3
+                },
+                Forward {
+                    serial: "b".into(),
+                    local: 9090,
+                    remote: 1
+                },
             ]
         );
     }
@@ -176,22 +192,46 @@ mod tests {
             abc123 tcp:8080 tcp:9090\n";
         assert_eq!(
             parse(text),
-            vec![Forward { serial: "abc123".into(), local: 8080, remote: 9090 }]
+            vec![Forward {
+                serial: "abc123".into(),
+                local: 8080,
+                remote: 9090
+            }]
         );
     }
 
     #[test]
     fn conflicts_none_and_one() {
         let distinct = vec![
-            Forward { serial: "a".into(), local: 8080, remote: 1 },
-            Forward { serial: "b".into(), local: 9090, remote: 2 },
+            Forward {
+                serial: "a".into(),
+                local: 8080,
+                remote: 1,
+            },
+            Forward {
+                serial: "b".into(),
+                local: 9090,
+                remote: 2,
+            },
         ];
         assert!(conflicts(&distinct).is_empty());
 
         let shared = vec![
-            Forward { serial: "a".into(), local: 8080, remote: 1 },
-            Forward { serial: "b".into(), local: 8080, remote: 2 },
-            Forward { serial: "b".into(), local: 9090, remote: 3 },
+            Forward {
+                serial: "a".into(),
+                local: 8080,
+                remote: 1,
+            },
+            Forward {
+                serial: "b".into(),
+                local: 8080,
+                remote: 2,
+            },
+            Forward {
+                serial: "b".into(),
+                local: 9090,
+                remote: 3,
+            },
         ];
         assert_eq!(conflicts(&shared), vec![8080]);
     }
@@ -199,15 +239,35 @@ mod tests {
     #[test]
     fn remove_keeps_others() {
         let forwards = vec![
-            Forward { serial: "a".into(), local: 8080, remote: 1 },
-            Forward { serial: "b".into(), local: 9090, remote: 2 },
-            Forward { serial: "b".into(), local: 7070, remote: 3 },
+            Forward {
+                serial: "a".into(),
+                local: 8080,
+                remote: 1,
+            },
+            Forward {
+                serial: "b".into(),
+                local: 9090,
+                remote: 2,
+            },
+            Forward {
+                serial: "b".into(),
+                local: 7070,
+                remote: 3,
+            },
         ];
         assert_eq!(
             remove(&forwards, 9090),
             vec![
-                Forward { serial: "a".into(), local: 8080, remote: 1 },
-                Forward { serial: "b".into(), local: 7070, remote: 3 },
+                Forward {
+                    serial: "a".into(),
+                    local: 8080,
+                    remote: 1
+                },
+                Forward {
+                    serial: "b".into(),
+                    local: 7070,
+                    remote: 3
+                },
             ]
         );
         // Removing an absent port changes nothing.
@@ -217,11 +277,26 @@ mod tests {
     #[test]
     fn summary_counts_forwards_devices_conflicts() {
         let forwards = vec![
-            Forward { serial: "a".into(), local: 8080, remote: 1 },
-            Forward { serial: "b".into(), local: 8080, remote: 2 },
-            Forward { serial: "b".into(), local: 9090, remote: 3 },
+            Forward {
+                serial: "a".into(),
+                local: 8080,
+                remote: 1,
+            },
+            Forward {
+                serial: "b".into(),
+                local: 8080,
+                remote: 2,
+            },
+            Forward {
+                serial: "b".into(),
+                local: 9090,
+                remote: 3,
+            },
         ];
-        assert_eq!(summary(&forwards), "3 forward(s) on 2 device(s), 1 conflict(s)");
+        assert_eq!(
+            summary(&forwards),
+            "3 forward(s) on 2 device(s), 1 conflict(s)"
+        );
     }
 
     #[test]
@@ -235,8 +310,16 @@ mod tests {
     #[test]
     fn add_commands_for_two_devices() {
         let targets = vec![
-            Forward { serial: "phone-a".into(), local: 8080, remote: 8080 },
-            Forward { serial: "phone-b".into(), local: 9090, remote: 9090 },
+            Forward {
+                serial: "phone-a".into(),
+                local: 8080,
+                remote: 8080,
+            },
+            Forward {
+                serial: "phone-b".into(),
+                local: 9090,
+                remote: 9090,
+            },
         ];
         assert_eq!(
             add_commands(&targets).unwrap(),
@@ -251,8 +334,16 @@ mod tests {
     #[test]
     fn add_commands_refuses_a_duplicate_local_port() {
         let targets = vec![
-            Forward { serial: "phone-a".into(), local: 8080, remote: 1 },
-            Forward { serial: "phone-b".into(), local: 8080, remote: 2 },
+            Forward {
+                serial: "phone-a".into(),
+                local: 8080,
+                remote: 1,
+            },
+            Forward {
+                serial: "phone-b".into(),
+                local: 8080,
+                remote: 2,
+            },
         ];
         let error = add_commands(&targets).unwrap_err();
         assert!(error.contains("8080"), "{error}");
@@ -261,17 +352,37 @@ mod tests {
     #[test]
     fn plan_remove_drops_exactly_one_mapping() {
         let forwards = vec![
-            Forward { serial: "phone-a".into(), local: 8080, remote: 1 },
-            Forward { serial: "phone-a".into(), local: 9090, remote: 2 },
-            Forward { serial: "phone-b".into(), local: 7070, remote: 3 },
+            Forward {
+                serial: "phone-a".into(),
+                local: 8080,
+                remote: 1,
+            },
+            Forward {
+                serial: "phone-a".into(),
+                local: 9090,
+                remote: 2,
+            },
+            Forward {
+                serial: "phone-b".into(),
+                local: 7070,
+                remote: 3,
+            },
         ];
         let (command, remaining) = plan_remove(&forwards, 9090);
         assert_eq!(command, "adb forward --remove tcp:9090");
         assert_eq!(
             remaining,
             vec![
-                Forward { serial: "phone-a".into(), local: 8080, remote: 1 },
-                Forward { serial: "phone-b".into(), local: 7070, remote: 3 },
+                Forward {
+                    serial: "phone-a".into(),
+                    local: 8080,
+                    remote: 1
+                },
+                Forward {
+                    serial: "phone-b".into(),
+                    local: 7070,
+                    remote: 3
+                },
             ]
         );
     }
@@ -279,8 +390,16 @@ mod tests {
     #[test]
     fn next_local_skips_used_ports() {
         let forwards = vec![
-            Forward { serial: "a".into(), local: 8080, remote: 1 },
-            Forward { serial: "b".into(), local: 8081, remote: 2 },
+            Forward {
+                serial: "a".into(),
+                local: 8080,
+                remote: 1,
+            },
+            Forward {
+                serial: "b".into(),
+                local: 8081,
+                remote: 2,
+            },
         ];
         assert_eq!(next_local(&forwards, 8080), 8082);
         assert_eq!(next_local(&forwards, 9000), 9000);

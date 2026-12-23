@@ -36,10 +36,11 @@ session record `SESSION-SUMMARY.md`.
 
 ## What is left
 
-- **Device/emulator rows** - deployment, debugging, logcat, profiling and live
-  mirror acceptance need an authorized device; A4.058 (RS-166) also needs a
-  hosted remote-device provider. Real Gradle acceptance needs the SDK, JDK and
-  a warm Gradle cache.
+- **Device/emulator rows** - `DEVICE-EVIDENCE.md` records 40 rows PASS, 0
+  FAIL, 1 SKIPPED-API28 and 9 BLOCKED; a debug session is not recorded. The
+  Redmi 6A (`dea7de7b7d29`, API 28) is disconnected now. A4.058 (RS-166) needs
+  a hosted remote-device provider. Real Gradle acceptance passed 4/4 suites
+  (`REAL-TOOLCHAIN-REPORT.md`).
 - **Compose host** - the compiled Compose preview cannot render without the
   external Kotlin/Compose host.
 - **Signing** - the packaging output is unsigned, no signing credentials exist,

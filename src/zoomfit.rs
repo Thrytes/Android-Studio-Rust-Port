@@ -27,7 +27,9 @@ pub fn fit(available: (f32, f32), content: (f32, f32), min: f32, max: f32) -> f3
     if avail_w <= 0.0 || avail_h <= 0.0 || content_w <= 0.0 || content_h <= 0.0 {
         return min;
     }
-    (avail_w / content_w).min(avail_h / content_h).clamp(min, max)
+    (avail_w / content_w)
+        .min(avail_h / content_h)
+        .clamp(min, max)
 }
 
 /// Top-left offset that centres `content` scaled by `scale` in `available`.

@@ -32,7 +32,8 @@ pub fn parse(xml: &str) -> Vec<(String, PopUpTo)> {
         let tag = &rest[start..start + "<action".len() + end + 1];
         rest = &after_name[end + 1..];
 
-        let (Some(id), Some(target)) = (attribute(tag, "android:id"), attribute(tag, "app:popUpTo"))
+        let (Some(id), Some(target)) =
+            (attribute(tag, "android:id"), attribute(tag, "app:popUpTo"))
         else {
             continue;
         };
@@ -89,7 +90,11 @@ pub fn back_stack_after(stack: &[String], pop: &PopUpTo) -> Vec<String> {
         return stack.to_vec();
     };
     // rposition matches the pop direction: the nearest copy from the top wins.
-    let keep = if pop.inclusive { position } else { position + 1 };
+    let keep = if pop.inclusive {
+        position
+    } else {
+        position + 1
+    };
     stack[..keep].to_vec()
 }
 
@@ -161,7 +166,10 @@ fn set_attribute(tag: &str, name: &str, value: &str) -> String {
         }
     }
     // Insert inside the element, just before its closing `/>` or `>`.
-    let close = tag.find("/>").or_else(|| tag.find('>')).unwrap_or(tag.len());
+    let close = tag
+        .find("/>")
+        .or_else(|| tag.find('>'))
+        .unwrap_or(tag.len());
     let mut out = String::with_capacity(tag.len() + name.len() + value.len() + 4);
     out.push_str(tag[..close].trim_end());
     out.push(' ');

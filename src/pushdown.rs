@@ -458,12 +458,10 @@ pub fn push_down(
 fn is_child_receiver(receiver: &str, child_names: &[String]) -> bool {
     let receiver = receiver.trim();
     child_names.iter().any(|child| {
-        receiver
-            .strip_prefix(child.as_str())
-            .is_some_and(|rest| {
-                // Reject `ChildAB` for child `ChildA`, accept `ChildA.foo()`.
-                rest.is_empty() || !is_ident_continue(rest.as_bytes()[0])
-            })
+        receiver.strip_prefix(child.as_str()).is_some_and(|rest| {
+            // Reject `ChildAB` for child `ChildA`, accept `ChildA.foo()`.
+            rest.is_empty() || !is_ident_continue(rest.as_bytes()[0])
+        })
     })
 }
 
@@ -473,10 +471,7 @@ fn is_child_receiver(receiver: &str, child_names: &[String]) -> bool {
 /// (`Parent` or `Parent.foo()`). A caller is invalid unless its receiver
 /// names a child class, because the member no longer exists on the parent.
 /// Results are `path:line` strings, sorted.
-pub fn invalid_callers(
-    callers: &[(String, usize, String)],
-    child_names: &[String],
-) -> Vec<String> {
+pub fn invalid_callers(callers: &[(String, usize, String)], child_names: &[String]) -> Vec<String> {
     let mut invalid: Vec<String> = callers
         .iter()
         .filter(|(_, _, receiver)| !is_child_receiver(receiver, child_names))
@@ -499,10 +494,7 @@ mod tests {
         "class Parent {\n    void greet() {\n        say(\"hi\");\n    }\n    int count = 1;\n}\n";
 
     fn member_names(text: &str) -> Vec<String> {
-        parse(text)
-            .into_iter()
-            .map(|member| member.name)
-            .collect()
+        parse(text).into_iter().map(|member| member.name).collect()
     }
 
     #[test]

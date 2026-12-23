@@ -63,7 +63,11 @@ pub fn parse(text: &str) -> Vec<Warning> {
         };
 
         // Gradle repeats warnings across configuration passes; keep one copy.
-        if seen.insert((warning.message.clone(), warning.origin.clone(), warning.line)) {
+        if seen.insert((
+            warning.message.clone(),
+            warning.origin.clone(),
+            warning.line,
+        )) {
             warnings.push(warning);
         }
     }
@@ -311,7 +315,10 @@ mod tests {
             warning("b", ":app", 1),
             warning("c", ":lib", 0),
         ];
-        assert_eq!(summary(&warnings), "3 deprecation warning(s) in 2 origin(s)");
+        assert_eq!(
+            summary(&warnings),
+            "3 deprecation warning(s) in 2 origin(s)"
+        );
         assert_eq!(summary(&[]), "0 deprecation warning(s) in 0 origin(s)");
     }
 
@@ -343,7 +350,10 @@ mod tests {
         let origin = locate(&warning, &plugins);
         assert_eq!(origin.plugin.as_deref(), Some("com.android.application"));
         assert_eq!(origin.line, 12);
-        assert_eq!(origin.text, "com.android.application (app/build.gradle.kts:12)");
+        assert_eq!(
+            origin.text,
+            "com.android.application (app/build.gradle.kts:12)"
+        );
     }
 
     #[test]
@@ -354,10 +364,7 @@ mod tests {
         assert_eq!(origin.text, ":lib");
         // A project path can be mapped to a plugin too.
         let plugins = vec![("kotlin-android".to_string(), ":lib".to_string())];
-        assert_eq!(
-            locate(&warning, &plugins).text,
-            "kotlin-android (:lib)"
-        );
+        assert_eq!(locate(&warning, &plugins).text, "kotlin-android (:lib)");
     }
 
     #[test]

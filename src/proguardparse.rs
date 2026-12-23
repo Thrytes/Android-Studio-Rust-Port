@@ -154,7 +154,10 @@ fn parse_rules(text: &str) -> Vec<(String, Rule)> {
 
 /// Every directive in `text`, in source order.
 pub fn parse(text: &str) -> Vec<Rule> {
-    parse_rules(text).into_iter().map(|(_, rule)| rule).collect()
+    parse_rules(text)
+        .into_iter()
+        .map(|(_, rule)| rule)
+        .collect()
 }
 
 /// Only the rules that keep code (`-keep`, `-keepclassmembers`, `-keepnames`).

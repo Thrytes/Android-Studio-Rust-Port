@@ -35,7 +35,11 @@ pub fn relative(path: &str, root: &str) -> Option<String> {
     let root = normalize(root);
     if root.is_empty() {
         // Everything is relative to nothing; avoid producing a leading slash.
-        return Some(if path.is_empty() { ".".to_string() } else { path });
+        return Some(if path.is_empty() {
+            ".".to_string()
+        } else {
+            path
+        });
     }
     // `get` instead of slicing: a non-ASCII root could end mid-character.
     let prefix = path.get(..root.len())?;

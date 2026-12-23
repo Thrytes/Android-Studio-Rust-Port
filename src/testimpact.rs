@@ -177,7 +177,10 @@ not a coverage line
         );
         // Two changed files with overlapping coverage still list each test once.
         assert_eq!(
-            affected(&coverage, &changed(&["src/Main.kt", "src/Other.kt", "src/Main.kt"])),
+            affected(
+                &coverage,
+                &changed(&["src/Main.kt", "src/Other.kt", "src/Main.kt"])
+            ),
             vec!["com.app.MainTest", "com.app.OtherTest"]
         );
     }

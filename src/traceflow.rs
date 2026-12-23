@@ -166,7 +166,10 @@ mod tests {
     #[test]
     fn parse_sorts_by_id() {
         let flows = sample();
-        assert_eq!(flows.iter().map(|flow| flow.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert_eq!(
+            flows.iter().map(|flow| flow.id).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
         assert_eq!(flows[0].from_ts, 100);
         assert_eq!(flows[0].from_track, 2);
         assert_eq!(flows[0].to_ts, 150);
@@ -175,16 +178,21 @@ mod tests {
 
     #[test]
     fn parse_skips_malformed_lines() {
-        let flows = parse("id=1 from=100@2 to=150@5\nnonsense\nid=x from=1@1 to=2@2\nid=2 from=3 to=4@4");
+        let flows =
+            parse("id=1 from=100@2 to=150@5\nnonsense\nid=x from=1@1 to=2@2\nid=2 from=3 to=4@4");
         assert_eq!(flows.len(), 1);
         assert_eq!(flows[0].id, 1);
     }
 
     #[test]
     fn outgoing_filters_and_sorts() {
-        let flows = parse("id=9 from=100@2 to=900@1\nid=4 from=100@2 to=400@3\nid=5 from=200@1 to=500@1");
+        let flows =
+            parse("id=9 from=100@2 to=900@1\nid=4 from=100@2 to=400@3\nid=5 from=200@1 to=500@1");
         let out = outgoing(&flows, 100);
-        assert_eq!(out.iter().map(|flow| flow.id).collect::<Vec<_>>(), vec![4, 9]);
+        assert_eq!(
+            out.iter().map(|flow| flow.id).collect::<Vec<_>>(),
+            vec![4, 9]
+        );
         assert!(outgoing(&flows, 999).is_empty());
     }
 

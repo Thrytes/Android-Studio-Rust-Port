@@ -88,11 +88,11 @@ pub fn summary(results: &[MethodResult]) -> String {
     groups.sort_by(|left, right| left.0.cmp(&right.0));
     let mut lines: Vec<String> = Vec::new();
     for (method, cases) in groups {
-        let failed = cases
-            .iter()
-            .filter(|case| case.outcome == FAILED)
-            .count();
-        lines.push(format!("{method}: {} case(s), {failed} failed", cases.len()));
+        let failed = cases.iter().filter(|case| case.outcome == FAILED).count();
+        lines.push(format!(
+            "{method}: {} case(s), {failed} failed",
+            cases.len()
+        ));
     }
     lines.join("\n")
 }
@@ -122,9 +122,7 @@ pub fn distinct_display_names(results: &[MethodResult]) -> bool {
 
 /// Base method: the display name before `[` or `(`.
 fn base_method(display: &str) -> &str {
-    let end = display
-        .find(['[', '('])
-        .unwrap_or(display.len());
+    let end = display.find(['[', '(']).unwrap_or(display.len());
     display[..end].trim_end()
 }
 

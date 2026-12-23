@@ -39,9 +39,7 @@ pub fn normalize(locale: &str) -> String {
         }
         None => locale,
     };
-    let mut parts = locale
-        .split(['-', '_'])
-        .filter(|part| !part.is_empty());
+    let mut parts = locale.split(['-', '_']).filter(|part| !part.is_empty());
     let Some(language) = parts.next() else {
         return String::new();
     };
@@ -171,11 +169,9 @@ pub fn resolve_for_preview(
         .map(|key| {
             let mut resolved: Option<(String, String)> = None;
             for candidate in [tag.as_str(), language.as_str(), ""] {
-                let row = table
-                    .iter()
-                    .find(|(row_locale, row_key, _)| {
-                        row_key == &key && normalize(row_locale) == candidate
-                    });
+                let row = table.iter().find(|(row_locale, row_key, _)| {
+                    row_key == &key && normalize(row_locale) == candidate
+                });
                 if let Some((_, _, text)) = row {
                     let origin = if candidate.is_empty() {
                         "default".to_string()
@@ -262,11 +258,7 @@ pub fn strings_from_values(folder: &str, text: &str) -> Vec<(String, String, Str
             rest = &after[open + 1..];
             continue;
         };
-        rows.push((
-            locale.clone(),
-            name,
-            content[..close].trim().to_string(),
-        ));
+        rows.push((locale.clone(), name, content[..close].trim().to_string()));
         rest = &content[close + "</string>".len()..];
     }
     rows
@@ -449,15 +441,15 @@ mod tests {
     #[test]
     fn strings_from_values_treats_non_locale_qualifiers_as_default() {
         let rows = strings_from_values("values-night", "<string name=\"bg\">#000</string>");
-        assert_eq!(rows, vec![(String::new(), "bg".to_string(), "#000".to_string())]);
+        assert_eq!(
+            rows,
+            vec![(String::new(), "bg".to_string(), "#000".to_string())]
+        );
     }
 
     #[test]
     fn strings_from_values_keeps_markup_as_text() {
-        let rows = strings_from_values(
-            "values",
-            "<string name=\"rich\">Hi <b>there</b></string>",
-        );
+        let rows = strings_from_values("values", "<string name=\"rich\">Hi <b>there</b></string>");
         assert_eq!(rows[0].2, "Hi <b>there</b>");
     }
 
@@ -466,7 +458,11 @@ mod tests {
         let source = "Text(stringResource(R.string.hello))\nText(stringResource(id = R.string.hello))\nandroid:text=\"@string/bye\"\n// R.string.commented";
         assert_eq!(
             string_references(source),
-            vec!["hello".to_string(), "bye".to_string(), "commented".to_string()]
+            vec![
+                "hello".to_string(),
+                "bye".to_string(),
+                "commented".to_string()
+            ]
         );
     }
 
@@ -563,7 +559,9 @@ mod tests {
             ),
         ];
         assert_eq!(
-            resolve_for_preview(&annotation, source, &values)[0].origin.as_deref(),
+            resolve_for_preview(&annotation, source, &values)[0]
+                .origin
+                .as_deref(),
             Some("fr")
         );
         // Without a locale parameter the default resources answer.

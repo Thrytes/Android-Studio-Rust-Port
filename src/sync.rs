@@ -328,10 +328,7 @@ fn temp_script_path(project: &Path) -> PathBuf {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     project.hash(&mut hasher);
     std::process::id().hash(&mut hasher);
-    std::env::temp_dir().join(format!(
-        "rust-studio-sync-{:x}.gradle",
-        hasher.finish()
-    ))
+    std::env::temp_dir().join(format!("rust-studio-sync-{:x}.gradle", hasher.finish()))
 }
 
 fn run_gradle(project: &Path, gradlew: &Path, script: &Path) -> Result<Vec<String>, String> {
@@ -634,9 +631,7 @@ fn parse_model(json: &str) -> Result<ProjectModel, String> {
             "No runnable Android application variants were found in this project.".to_string(),
         );
     }
-    variants.sort_by(|a, b| {
-        (&a.module_path, &a.name).cmp(&(&b.module_path, &b.name))
-    });
+    variants.sort_by(|a, b| (&a.module_path, &a.name).cmp(&(&b.module_path, &b.name)));
     Ok(ProjectModel {
         gradle,
         agp,
@@ -648,7 +643,10 @@ fn parse_model(json: &str) -> Result<ProjectModel, String> {
 fn parse_report(json: &str) -> Result<SyncReport, String> {
     let model = parse_model(json)?;
     let dependencies = parse_dependencies(json)?;
-    Ok(SyncReport { model, dependencies })
+    Ok(SyncReport {
+        model,
+        dependencies,
+    })
 }
 
 /// Declared project and external dependencies, deduped and sorted.
@@ -756,7 +754,8 @@ mod tests {
 
     #[test]
     fn gradle_errors_are_surfaced() {
-        let json = r#"{"schema":1,"gradle":"9.5","errors":[":mobile: broken build file"],"modules":[]}"#;
+        let json =
+            r#"{"schema":1,"gradle":"9.5","errors":[":mobile: broken build file"],"modules":[]}"#;
         let error = parse_model(json).unwrap_err();
         assert!(error.contains(":mobile: broken build file"), "{error}");
     }
@@ -770,10 +769,7 @@ mod tests {
             END.to_string(),
             "more noise".to_string(),
         ];
-        assert_eq!(
-            extract_json(&lines).as_deref(),
-            Some("{\"schema\":1}")
-        );
+        assert_eq!(extract_json(&lines).as_deref(), Some("{\"schema\":1}"));
         assert!(extract_json(&["nothing".to_string()]).is_none());
     }
 
@@ -908,6 +904,8 @@ mod tests {
     fn parse_report_keeps_model_errors() {
         let json = r#"{"schema":99,"modules":[]}"#;
         assert!(parse_report(json).unwrap_err().contains("schema 99"));
-        assert!(parse_report("not json").unwrap_err().contains("Invalid sync JSON"));
+        assert!(parse_report("not json")
+            .unwrap_err()
+            .contains("Invalid sync JSON"));
     }
 }

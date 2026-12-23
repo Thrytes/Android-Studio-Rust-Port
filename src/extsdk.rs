@@ -44,9 +44,8 @@ impl ApiVersion {
         if minor.contains('.') {
             return None;
         }
-        let digits = |part: &str| {
-            !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
-        };
+        let digits =
+            |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
         if !digits(major) || !digits(minor) {
             return None;
         }
@@ -102,8 +101,7 @@ impl Permission {
         if grants.contains(self) {
             return true;
         }
-        matches!(self, Permission::WorkspaceRead)
-            && grants.contains(&Permission::WorkspaceWrite)
+        matches!(self, Permission::WorkspaceRead) && grants.contains(&Permission::WorkspaceWrite)
     }
 }
 
@@ -115,7 +113,10 @@ pub enum ManifestError {
     EmptyVersion,
     EmptyEntry,
     /// The extension needs an API the host does not implement.
-    IncompatibleApi { wanted: ApiVersion, host: ApiVersion },
+    IncompatibleApi {
+        wanted: ApiVersion,
+        host: ApiVersion,
+    },
     /// The same permission is listed twice.
     DuplicatePermission(Permission),
     /// A plugin with this id is already installed (from [`Host::install`]).
@@ -546,10 +547,7 @@ mod tests {
         with_permission.permissions = vec![Permission::ProcessRun];
         host.install(with_permission).unwrap();
 
-        assert_eq!(
-            host.start("needs-process"),
-            Err(PluginError::NotEnabled)
-        );
+        assert_eq!(host.start("needs-process"), Err(PluginError::NotEnabled));
         host.enable("needs-process").unwrap();
         assert_eq!(
             host.start("needs-process"),
@@ -572,10 +570,7 @@ mod tests {
         assert!(host.running().is_empty());
         assert_eq!(host.stop("needs-process"), Err(PluginError::NotRunning));
         host.disable("needs-process").unwrap();
-        assert_eq!(
-            host.plugins["needs-process"].state,
-            Lifecycle::Disabled
-        );
+        assert_eq!(host.plugins["needs-process"].state, Lifecycle::Disabled);
         assert_eq!(host.start("needs-process"), Err(PluginError::NotEnabled));
     }
 

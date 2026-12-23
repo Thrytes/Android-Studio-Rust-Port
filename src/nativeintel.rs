@@ -207,10 +207,7 @@ fn parse_unicode_escape(chars: &[char], start: usize) -> (char, usize) {
             }
         }
     }
-    (
-        char::from_u32(first).unwrap_or('\u{FFFD}'),
-        after_first,
-    )
+    (char::from_u32(first).unwrap_or('\u{FFFD}'), after_first)
 }
 
 /// Read exactly four hex digits as a code unit.
@@ -422,9 +419,7 @@ mod tests {
             includes: strings(&["C:\\project\\inc", "C:/sdk/inc"]),
             ..CompileFlags::default()
         };
-        let found = include_candidates(&flags, "foo/bar.h", |path| {
-            path == "C:/sdk/inc/foo/bar.h"
-        });
+        let found = include_candidates(&flags, "foo/bar.h", |path| path == "C:/sdk/inc/foo/bar.h");
         assert_eq!(found, strings(&["C:/sdk/inc/foo/bar.h"]));
     }
 

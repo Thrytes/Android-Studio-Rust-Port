@@ -30,10 +30,11 @@ pub fn parse(text: &str) -> Vec<String> {
 /// Why: the innermost frame is the helper itself, and matching it would make
 /// every entry stop regardless of who called in.
 pub fn should_stop(callers: &[String], stack: &[String]) -> bool {
-    stack
-        .iter()
-        .skip(1)
-        .any(|frame| callers.iter().any(|caller| frame.starts_with(caller.as_str())))
+    stack.iter().skip(1).any(|frame| {
+        callers
+            .iter()
+            .any(|caller| frame.starts_with(caller.as_str()))
+    })
 }
 
 /// Index of the first frame containing `helper`, or `None` when absent.
@@ -151,7 +152,10 @@ mod tests {
         assert_eq!(parse(""), Vec::<String>::new());
         assert!(!should_stop(&[], &[]));
         assert_eq!(helper_frame(&[], "Helper"), None);
-        assert_eq!(request("com.app.Helper", &[]), "breakpoint caller-filter com.app.Helper from ");
+        assert_eq!(
+            request("com.app.Helper", &[]),
+            "breakpoint caller-filter com.app.Helper from "
+        );
         assert_eq!(summary(&[]), "0 caller filter(s)");
     }
 }

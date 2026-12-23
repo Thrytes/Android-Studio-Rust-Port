@@ -63,7 +63,11 @@ pub fn parse(text: &str) -> Vec<BeforeLaunchTask> {
 
         let name = unique_name(first, &names);
         names.push(name.clone());
-        tasks.push(BeforeLaunchTask { name, kind, command });
+        tasks.push(BeforeLaunchTask {
+            name,
+            kind,
+            command,
+        });
     }
 
     tasks
@@ -285,10 +289,7 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].name, ":app:assembleDebug");
         assert_eq!(tasks[0].kind, TaskKind::Build);
-        assert_eq!(
-            tasks[0].command,
-            vec![":app:assembleDebug".to_string()]
-        );
+        assert_eq!(tasks[0].command, vec![":app:assembleDebug".to_string()]);
     }
 
     #[test]
@@ -344,10 +345,7 @@ mod tests {
 
     #[test]
     fn all_successes_do_not_block_deployment() {
-        let results = vec![
-            ("compile".to_string(), true),
-            ("test".to_string(), true),
-        ];
+        let results = vec![("compile".to_string(), true), ("test".to_string(), true)];
 
         assert_eq!(blocks_deployment(&results), None);
     }

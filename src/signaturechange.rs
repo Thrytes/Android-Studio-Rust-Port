@@ -524,10 +524,7 @@ fn apply_args(args: &[String], change: &Change) -> Vec<String> {
     let mut out = args.to_vec();
     match change {
         Change::Add(param, index) => {
-            let value = param
-                .default
-                .clone()
-                .unwrap_or_else(|| param.name.clone());
+            let value = param.default.clone().unwrap_or_else(|| param.name.clone());
             let at = (*index).min(out.len());
             out.insert(at, value);
         }
@@ -620,11 +617,7 @@ fn apply_args_bound(args: &[String], params: &[Param], change: &Change) -> Vec<S
 /// declaration is skipped, and the arguments between the matching parentheses
 /// are rewritten. Results are sorted by `(path, line)` so the preview list is
 /// stable regardless of the order files were supplied in.
-pub fn preview_calls(
-    files: &[(String, &str)],
-    method: &str,
-    change: &Change,
-) -> Vec<CallPreview> {
+pub fn preview_calls(files: &[(String, &str)], method: &str, change: &Change) -> Vec<CallPreview> {
     preview_matching(files, method, change, "", None)
 }
 
@@ -840,11 +833,7 @@ pub fn preview_calls_safe(
 /// Declaration lines are not reported, and an unparsable declaration is
 /// treated as taking no parameters. Use [`skipped_with_reasons`] when the
 /// preview needs to explain each skip.
-pub fn skipped(
-    files: &[(String, &str)],
-    method: &str,
-    declaration: &str,
-) -> Vec<(String, usize)> {
+pub fn skipped(files: &[(String, &str)], method: &str, declaration: &str) -> Vec<(String, usize)> {
     skipped_with_reasons(files, method, declaration)
         .into_iter()
         .map(|site| (site.path, site.line))
@@ -947,7 +936,8 @@ fn prefix_allows_declaration(prefix: &str) -> bool {
     let trimmed = prefix.trim_end();
     if matches!(
         trimmed.chars().next_back(),
-        Some('.') | Some('=')
+        Some('.')
+            | Some('=')
             | Some('(')
             | Some(',')
             | Some('!')
@@ -1309,8 +1299,7 @@ mod tests {
         assert_eq!(strings.len(), 1);
         assert_eq!(strings[0].line, 2);
 
-        let ints =
-            preview_calls_safe(&files, "ping", "fun ping(value: Int) {", &Change::Remove(0));
+        let ints = preview_calls_safe(&files, "ping", "fun ping(value: Int) {", &Change::Remove(0));
         assert_eq!(ints.len(), 1);
         assert_eq!(ints[0].line, 3);
 
@@ -1343,13 +1332,16 @@ mod tests {
             "public void ping(int n) {\n    ping(1);\n}\n",
         )];
         assert_eq!(
-            preview_calls_safe(&java, "ping", "public void ping(int n) {", &Change::Remove(0)).len(),
+            preview_calls_safe(
+                &java,
+                "ping",
+                "public void ping(int n) {",
+                &Change::Remove(0)
+            )
+            .len(),
             1
         );
-        let kotlin = vec![(
-            "A.kt".to_string(),
-            "fun ping(n: Int) {\n    ping(1)\n}\n",
-        )];
+        let kotlin = vec![("A.kt".to_string(), "fun ping(n: Int) {\n    ping(1)\n}\n")];
         assert_eq!(
             preview_calls_safe(&kotlin, "ping", "fun ping(n: Int) {", &Change::Remove(0)).len(),
             1

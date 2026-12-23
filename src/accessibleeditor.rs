@@ -102,7 +102,11 @@ pub fn summary(lines: &[LineInfo]) -> String {
         .iter()
         .filter(|info| info.diagnostic.is_some())
         .count();
-    format!("{} line(s): {} with diagnostics", lines.len(), with_diagnostics)
+    format!(
+        "{} line(s): {} with diagnostics",
+        lines.len(),
+        with_diagnostics
+    )
 }
 
 #[cfg(test)]

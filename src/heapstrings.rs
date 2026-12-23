@@ -73,7 +73,10 @@ fn unescape(value: &str) -> String {
 pub fn duplicates(objects: &[StringObject]) -> Vec<(String, Vec<u64>)> {
     let mut groups: BTreeMap<&str, BTreeSet<u64>> = BTreeMap::new();
     for object in objects {
-        groups.entry(object.value.as_str()).or_default().insert(object.id);
+        groups
+            .entry(object.value.as_str())
+            .or_default()
+            .insert(object.id);
     }
     groups
         .into_iter()
@@ -149,10 +152,7 @@ mod tests {
         ];
         assert_eq!(
             duplicates(&objects),
-            vec![
-                ("x".to_string(), vec![2, 3]),
-                ("y".to_string(), vec![1, 4]),
-            ]
+            vec![("x".to_string(), vec![2, 3]), ("y".to_string(), vec![1, 4]),]
         );
     }
 
@@ -164,7 +164,12 @@ mod tests {
 
     #[test]
     fn distinct_counts_unique_values() {
-        let objects = vec![object(1, "x"), object(2, "y"), object(3, "y"), object(4, "z")];
+        let objects = vec![
+            object(1, "x"),
+            object(2, "y"),
+            object(3, "y"),
+            object(4, "z"),
+        ];
         assert_eq!(distinct(&objects), 3);
     }
 
@@ -187,7 +192,10 @@ mod tests {
             object(4, "y"),
             object(5, "z"),
         ];
-        assert_eq!(summary(&objects), "5 string(s), 3 distinct, 2 duplicate group(s)");
+        assert_eq!(
+            summary(&objects),
+            "5 string(s), 3 distinct, 2 duplicate group(s)"
+        );
     }
 
     #[test]
@@ -197,6 +205,9 @@ mod tests {
         assert!(duplicates(&objects).is_empty());
         assert_eq!(distinct(&objects), 0);
         assert_eq!(total_bytes_estimate(&objects), 0);
-        assert_eq!(summary(&objects), "0 string(s), 0 distinct, 0 duplicate group(s)");
+        assert_eq!(
+            summary(&objects),
+            "0 string(s), 0 distinct, 0 duplicate group(s)"
+        );
     }
 }

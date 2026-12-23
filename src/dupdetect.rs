@@ -56,7 +56,11 @@ pub fn duplicates(a: &str, b: &str, window: usize) -> Vec<(usize, usize, usize)>
 
     windows(&a_tokens, window)
         .into_iter()
-        .filter_map(|(start, key)| first_in_b.get(&key).map(|&b_start| (start, b_start, window)))
+        .filter_map(|(start, key)| {
+            first_in_b
+                .get(&key)
+                .map(|&b_start| (start, b_start, window))
+        })
         .collect()
 }
 
@@ -64,13 +68,7 @@ pub fn duplicates(a: &str, b: &str, window: usize) -> Vec<(usize, usize, usize)>
 ///
 /// Each side is `path:start-end` using the 1-based line of the first and last
 /// token of the window, so a block spanning lines shows the whole span.
-pub fn paired_ranges(
-    a_path: &str,
-    b_path: &str,
-    a: &str,
-    b: &str,
-    window: usize,
-) -> Vec<String> {
+pub fn paired_ranges(a_path: &str, b_path: &str, a: &str, b: &str, window: usize) -> Vec<String> {
     paired_from_tokens(
         a_path,
         b_path,
@@ -324,8 +322,8 @@ mod tests {
         assert_eq!(
             tokenize("fun add(first: Int, second: Int): Int { return first }"),
             vec![
-                "fun", "$id", "(", "$id", ":", "$id", ",", "$id", ":", "$id", ")", ":", "$id",
-                "{", "return", "$id", "}",
+                "fun", "$id", "(", "$id", ":", "$id", ",", "$id", ":", "$id", ")", ":", "$id", "{",
+                "return", "$id", "}",
             ]
         );
         // Keywords are kept, but any other word becomes the same placeholder.
@@ -340,8 +338,8 @@ mod tests {
         assert_eq!(
             tokenize("val x = 0x1F + 42L; val s = \"hi\\\"there\"; val c = 'z'"),
             vec![
-                "val", "$id", "=", "$num", "+", "$num", ";", "val", "$id", "=", "$str", ";",
-                "val", "$id", "=", "$str",
+                "val", "$id", "=", "$num", "+", "$num", ";", "val", "$id", "=", "$str", ";", "val",
+                "$id", "=", "$str",
             ]
         );
     }
@@ -360,10 +358,7 @@ mod tests {
     #[test]
     fn token_lines_count_from_one() {
         let text = "fun a() {\n  val x = 1\n}\n";
-        assert_eq!(
-            token_lines(text),
-            vec![1, 1, 1, 1, 1, 2, 2, 2, 2, 3]
-        );
+        assert_eq!(token_lines(text), vec![1, 1, 1, 1, 1, 2, 2, 2, 2, 3]);
     }
 
     #[test]
@@ -381,7 +376,8 @@ mod tests {
     #[test]
     fn duplicates_finds_equivalent_blocks() {
         let a = "fun one() {\n    val total = 0\n    return total\n}";
-        let b = "class Box {\n    fun two() {\n        val count = 0\n        return count\n    }\n}";
+        let b =
+            "class Box {\n    fun two() {\n        val count = 0\n        return count\n    }\n}";
         let found = duplicates(a, b, 4);
         assert!(!found.is_empty());
         // First a-window `fun $id ( )` first appears in b at token 3.
@@ -398,7 +394,8 @@ mod tests {
     #[test]
     fn paired_ranges_show_both_sides() {
         let a = "fun first() {\n    val x = 1\n    return x\n}\n";
-        let b = "class Holder {\n    fun second() {\n        val y = 2\n        return y\n    }\n}\n";
+        let b =
+            "class Holder {\n    fun second() {\n        val y = 2\n        return y\n    }\n}\n";
         let ranges = paired_ranges("Main.kt", "Util.kt", a, b, 4);
         // The `{ val $id =` window starts on line 1 in a but line 2 in b.
         assert!(
@@ -431,7 +428,10 @@ mod tests {
             "{found:?}"
         );
         // Only the renamed pair is reported; the unrelated file never appears.
-        assert!(found.iter().all(|range| !range.contains("C.kt")), "{found:?}");
+        assert!(
+            found.iter().all(|range| !range.contains("C.kt")),
+            "{found:?}"
+        );
         assert!(compare_all(&files, 0).is_empty());
         assert!(compare_all(&[], 4).is_empty());
     }

@@ -6,9 +6,7 @@
 
 /// Broadcast one fuel level to the DHU attached to `serial`.
 pub fn command(serial: &str, level: u8) -> String {
-    format!(
-        "adb -s {serial} shell am broadcast -a com.example.FUEL --ei level {level}"
-    )
+    format!("adb -s {serial} shell am broadcast -a com.example.FUEL --ei level {level}")
 }
 
 /// Read every `fuelLevel=<n>` value from `text` in order.

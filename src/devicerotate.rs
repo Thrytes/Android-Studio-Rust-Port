@@ -210,7 +210,11 @@ pub struct GuestReport<'a> {
 /// Check a [`GuestReport`] against the requested `rotation` and the natural
 /// (portrait) `bounds`, so a change that was not accepted is reported instead
 /// of silently keeping the old orientation.
-pub fn applied(report: &GuestReport<'_>, rotation: Rotation, bounds: (u32, u32)) -> Result<(), String> {
+pub fn applied(
+    report: &GuestReport<'_>,
+    rotation: Rotation,
+    bounds: (u32, u32),
+) -> Result<(), String> {
     match sensor_pinned(report.accelerometer) {
         Some(true) => {}
         Some(false) => {
@@ -306,8 +310,14 @@ mod tests {
 
     #[test]
     fn parses_first_bounds_in_text() {
-        assert_eq!(parse_bounds("cur=720x1280 init=1080x1920"), Some((720, 1280)));
-        assert_eq!(parse_bounds("init=1080x1920 cur=720x1280"), Some((1080, 1920)));
+        assert_eq!(
+            parse_bounds("cur=720x1280 init=1080x1920"),
+            Some((720, 1280))
+        );
+        assert_eq!(
+            parse_bounds("init=1080x1920 cur=720x1280"),
+            Some((1080, 1920))
+        );
     }
 
     #[test]
@@ -319,8 +329,14 @@ mod tests {
 
     #[test]
     fn rotated_bounds_swap_only_landscape() {
-        assert_eq!(rotated_bounds((1080, 1920), Rotation::Portrait), (1080, 1920));
-        assert_eq!(rotated_bounds((1080, 1920), Rotation::Landscape), (1920, 1080));
+        assert_eq!(
+            rotated_bounds((1080, 1920), Rotation::Portrait),
+            (1080, 1920)
+        );
+        assert_eq!(
+            rotated_bounds((1080, 1920), Rotation::Landscape),
+            (1920, 1080)
+        );
         assert_eq!(
             rotated_bounds((1080, 1920), Rotation::ReversePortrait),
             (1080, 1920)

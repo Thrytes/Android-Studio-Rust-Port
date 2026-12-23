@@ -85,7 +85,9 @@ pub fn parse_themes(text: &str) -> Vec<Theme> {
                 rest = after;
                 if let Some(theme) = current.as_mut() {
                     if let Some(name) = attr(tag, "name") {
-                        theme.items.push((name.trim().to_string(), value.trim().to_string()));
+                        theme
+                            .items
+                            .push((name.trim().to_string(), value.trim().to_string()));
                     }
                 }
             }
@@ -198,7 +200,10 @@ fn implicit_parent(name: &str) -> Option<String> {
 
 /// True when `text` begins with `<name` followed by a tag boundary.
 fn starts_tag(text: &str, name: &str) -> bool {
-    match text.strip_prefix('<').and_then(|rest| rest.strip_prefix(name)) {
+    match text
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_prefix(name))
+    {
         Some(rest) => rest
             .chars()
             .next()
@@ -356,10 +361,9 @@ pub fn summary(themes: &[Theme], name: &str) -> String {
         .iter()
         .filter(|attribute| {
             chain.iter().any(|theme| {
-                theme
-                    .items
-                    .iter()
-                    .any(|(key, value)| bare_attribute(key) == **attribute && !value.trim().is_empty())
+                theme.items.iter().any(|(key, value)| {
+                    bare_attribute(key) == **attribute && !value.trim().is_empty()
+                })
             })
         })
         .count();
@@ -543,7 +547,10 @@ mod tests {
             item(&themes, "Theme.Child", "windowBackground"),
             Some("#FFFFFF")
         );
-        assert_eq!(item(&themes, "Theme.Child", "colorPrimary"), Some("#123456"));
+        assert_eq!(
+            item(&themes, "Theme.Child", "colorPrimary"),
+            Some("#123456")
+        );
         assert_eq!(item(&themes, "Theme.Child", "missing"), None);
     }
 

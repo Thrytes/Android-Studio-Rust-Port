@@ -105,7 +105,10 @@ pub fn posix(arg: &str) -> String {
 /// be handed to `cmd /c` / `sh -c` or written to a log as-is.
 pub fn command(program: &str, args: &[&str]) -> String {
     let mut out = String::new();
-    for (i, part) in std::iter::once(program).chain(args.iter().copied()).enumerate() {
+    for (i, part) in std::iter::once(program)
+        .chain(args.iter().copied())
+        .enumerate()
+    {
         if i > 0 {
             out.push(' ');
         }

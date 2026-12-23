@@ -183,8 +183,7 @@ fn tokenize(text: &str) -> Vec<Token> {
 }
 
 fn is_delimiter(byte: u8) -> bool {
-    byte.is_ascii_whitespace()
-        || matches!(byte, b'{' | b'}' | b'[' | b']' | b':' | b',' | b'"')
+    byte.is_ascii_whitespace() || matches!(byte, b'{' | b'}' | b'[' | b']' | b':' | b',' | b'"')
 }
 
 /// Read a string body starting just after the opening quote.

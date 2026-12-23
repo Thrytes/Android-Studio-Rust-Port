@@ -119,10 +119,7 @@ fn parse_number(text: &str) -> Option<usize> {
 /// A leading dot marks a hidden file (`.gitignore`) and a trailing dot is not
 /// an extension, matching how the file icons module treats names.
 fn has_extension(name: &str) -> bool {
-    let name = name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(name);
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     match name.rfind('.') {
         Some(dot) => dot > 0 && dot + 1 < name.len(),
         None => false,

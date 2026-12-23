@@ -284,9 +284,8 @@ mod tests {
 
     #[test]
     fn dedupes_and_sorts() {
-        let found = parse(
-            "lib -> gson:2.10\napp -> gson:2.10\napp -> gson:2.10\nlib -> gson:2.10\n",
-        );
+        let found =
+            parse("lib -> gson:2.10\napp -> gson:2.10\napp -> gson:2.10\nlib -> gson:2.10\n");
         assert_eq!(
             found,
             vec![
@@ -317,11 +316,11 @@ mod tests {
         // 10 is numerically greater than 9 even though "1.9" sorts later as text.
         assert_eq!(compare_versions("1.9", "1.10"), Ordering::Less);
         assert_eq!(compare_versions("2.0", "1.99"), Ordering::Greater);
-        let requests = vec![
-            request("app", "m", "1.9"),
-            request("lib", "m", "1.10"),
-        ];
-        assert_eq!(selected(&requests), vec![("m".to_string(), "1.10".to_string())]);
+        let requests = vec![request("app", "m", "1.9"), request("lib", "m", "1.10")];
+        assert_eq!(
+            selected(&requests),
+            vec![("m".to_string(), "1.10".to_string())]
+        );
     }
 
     #[test]

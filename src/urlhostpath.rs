@@ -105,14 +105,19 @@ pub fn insert_into_manifest(
         return Err(format!("activity {activity} not found in manifest"));
     };
     let Some(close_offset) = manifest[name_pos..].find("</activity>") else {
-        return Err(format!("activity {activity} has no closing </activity> tag"));
+        return Err(format!(
+            "activity {activity} has no closing </activity> tag"
+        ));
     };
     let close = name_pos + close_offset;
 
     // Prefer inserting at the start of the closing tag's line so the filter
     // keeps its own 4-space indentation and the closing tag keeps its original
     // one. If the tag is inline, fall back to inserting right before it.
-    let line_start = manifest[..close].rfind('\n').map(|index| index + 1).unwrap_or(0);
+    let line_start = manifest[..close]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
     let filter = intent_filter(entry);
     if manifest[line_start..close].trim().is_empty() {
         Ok(format!(

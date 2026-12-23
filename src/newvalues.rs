@@ -319,9 +319,7 @@ fn closing_end(text: &str, from: usize, tag_name: &str) -> Option<usize> {
         // `</string-array>` also starts with `</string`; require the name to
         // end here before accepting it as the closing tag.
         if matches!(next, Some(c) if c.is_whitespace() || c == '>') {
-            return text[after_name..]
-                .find('>')
-                .map(|end| after_name + end + 1);
+            return text[after_name..].find('>').map(|end| after_name + end + 1);
         }
         cursor = after_name;
     }
@@ -381,13 +379,7 @@ fn indent_of(text: &str, position: usize) -> String {
 /// Inserts a whole line before `position`, keeping the existing indentation
 /// when `position` already sits on its own line. Inline positions stay inline
 /// so the new element cannot escape the surrounding tag.
-fn insert_line(
-    text: &str,
-    position: usize,
-    indent: &str,
-    element: &str,
-    newline: &str,
-) -> String {
+fn insert_line(text: &str, position: usize, indent: &str, element: &str, newline: &str) -> String {
     let start = line_start(text, position);
     let mut out = String::with_capacity(text.len() + indent.len() + element.len() + newline.len());
     if text[start..position].chars().all(char::is_whitespace) {
@@ -407,13 +399,7 @@ fn insert_line(
 /// Inserts after the last entry: on the next line when the rest of the line is
 /// empty, inline when markup follows, and at the end of a file with no final
 /// newline.
-fn insert_after(
-    text: &str,
-    position: usize,
-    indent: &str,
-    element: &str,
-    newline: &str,
-) -> String {
+fn insert_after(text: &str, position: usize, indent: &str, element: &str, newline: &str) -> String {
     let line_end = text[position..]
         .find('\n')
         .map(|offset| position + offset)
@@ -741,8 +727,7 @@ mod tests {
 
     #[test]
     fn insert_after_multiline_entry_and_keeps_crlf() {
-        let text =
-            "<resources>\r\n    <string name=\"a\">one\r\ntwo</string>\r\n</resources>\r\n";
+        let text = "<resources>\r\n    <string name=\"a\">one\r\ntwo</string>\r\n</resources>\r\n";
         let out = insert(text, &entry(ValueKind::String, "b", "B")).unwrap();
         assert_eq!(
             out,

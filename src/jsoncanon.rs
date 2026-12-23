@@ -239,9 +239,7 @@ impl<'a> Parser<'a> {
                     None => return Err(self.error("unterminated escape")),
                 },
                 // Raw control characters are not legal inside JSON strings.
-                Some(ch) if ch <= '\u{1F}' => {
-                    return Err(self.error("control character in string"))
-                }
+                Some(ch) if ch <= '\u{1F}' => return Err(self.error("control character in string")),
                 Some(ch) => out.push(ch),
                 None => return Err(self.error("unterminated string")),
             }
@@ -543,11 +541,7 @@ mod tests {
 
     #[test]
     fn excessive_nesting_is_rejected_without_panicking() {
-        let too_deep = format!(
-            "{}{}",
-            "[".repeat(MAX_DEPTH + 1),
-            "]".repeat(MAX_DEPTH + 1)
-        );
+        let too_deep = format!("{}{}", "[".repeat(MAX_DEPTH + 1), "]".repeat(MAX_DEPTH + 1));
         assert!(canonical(&too_deep).is_err());
 
         let at_limit = format!("{}{}", "[".repeat(MAX_DEPTH), "]".repeat(MAX_DEPTH));

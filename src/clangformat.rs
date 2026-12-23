@@ -269,7 +269,8 @@ mod tests {
 
     #[test]
     fn parses_style_file() {
-        let parsed = style("# native style\n---\nBasedOnStyle: Google\nIndentWidth: 2\nUseTab: false\n");
+        let parsed =
+            style("# native style\n---\nBasedOnStyle: Google\nIndentWidth: 2\nUseTab: false\n");
         assert_eq!(parsed.based_on, "Google");
         assert_eq!(parsed.indent_width, 2);
         assert_eq!(parsed.extra, [("UseTab".to_string(), "false".to_string())]);

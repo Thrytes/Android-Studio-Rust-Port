@@ -70,7 +70,10 @@ impl std::fmt::Display for RestoreError {
         match self {
             RestoreError::UnknownSnapshot(id) => write!(f, "unknown checkpoint {id}"),
             RestoreError::Conflict(path) => {
-                write!(f, "{path} changed since the checkpoint; restore it with force")
+                write!(
+                    f,
+                    "{path} changed since the checkpoint; restore it with force"
+                )
             }
         }
     }
@@ -331,7 +334,10 @@ fn method_body_span(text: &str, method: &str) -> Option<(usize, usize)> {
         if !trimmed.starts_with('(') {
             continue;
         }
-        let line_start = text[..start].rfind('\n').map(|index| index + 1).unwrap_or(0);
+        let line_start = text[..start]
+            .rfind('\n')
+            .map(|index| index + 1)
+            .unwrap_or(0);
         let head = &text[line_start..start];
         if !head.split_whitespace().any(|word| word == "fun") {
             continue;
@@ -408,7 +414,11 @@ mod tests {
             .collect()
     }
 
-    fn preview_map(store: &Store, id: u64, current: &BTreeMap<String, String>) -> BTreeMap<String, (Change, bool)> {
+    fn preview_map(
+        store: &Store,
+        id: u64,
+        current: &BTreeMap<String, String>,
+    ) -> BTreeMap<String, (Change, bool)> {
         store
             .preview(id, current)
             .into_iter()
@@ -457,7 +467,10 @@ mod tests {
     #[test]
     fn preview_labels_each_change() {
         let mut store = Store::new(4);
-        store.record(&files(&[("mod.kt", "old"), ("gone.kt", "x"), ("del.kt", "y")]), "base");
+        store.record(
+            &files(&[("mod.kt", "old"), ("gone.kt", "x"), ("del.kt", "y")]),
+            "base",
+        );
         let second = store.record(&files(&[("mod.kt", "old"), ("gone.kt", "x")]), "del gone");
         let current = files(&[("mod.kt", "external"), ("del.kt", "y again")]);
         let preview = preview_map(&store, second, &current);
@@ -473,7 +486,10 @@ mod tests {
             &files(&[("mod.kt", "old"), ("gone.kt", "x"), ("new.kt", "n")]),
             "new",
         );
-        store.record(&files(&[("mod.kt", "old"), ("gone.kt", "x")]), "new dropped");
+        store.record(
+            &files(&[("mod.kt", "old"), ("gone.kt", "x")]),
+            "new dropped",
+        );
         let preview = preview_map(&store, added, &recorded);
         assert_eq!(preview["new.kt"], (Change::Added, false));
         // Unknown ids preview nothing.
@@ -544,7 +560,9 @@ mod tests {
         assert!(store.undo().is_none(), "history is exhausted");
 
         // A new restore truncates the redo branch.
-        store.restore(base, &current, &["a.kt".to_string()], true).unwrap();
+        store
+            .restore(base, &current, &["a.kt".to_string()], true)
+            .unwrap();
         assert!(store.redo().is_none());
     }
 
@@ -553,15 +571,20 @@ mod tests {
         let mut store = Store::new(1);
         let base = store.record(&files(&[("a.kt", "one")]), "base");
         let current = files(&[("a.kt", "two")]);
-        store.restore(base, &current, &["a.kt".to_string()], true).unwrap();
-        store.restore(base, &current, &["a.kt".to_string()], true).unwrap();
+        store
+            .restore(base, &current, &["a.kt".to_string()], true)
+            .unwrap();
+        store
+            .restore(base, &current, &["a.kt".to_string()], true)
+            .unwrap();
         assert!(store.undo().is_some());
         assert!(store.undo().is_none(), "only one restore is kept");
     }
 
     #[test]
     fn restore_method_replaces_only_the_named_body() {
-        let checkpoint = "class A {\n    fun keep() { old }\n    fun target() {\n        oldCall()\n    }\n}\n";
+        let checkpoint =
+            "class A {\n    fun keep() { old }\n    fun target() {\n        oldCall()\n    }\n}\n";
         let current = "class A {\n    fun keep() { new }\n    fun target() {\n        newCall()\n        more()\n    }\n}\n";
         let mut store = Store::new(2);
         let id = store.record(&files(&[("A.kt", checkpoint)]), "base");
@@ -575,16 +598,21 @@ mod tests {
 
         assert!(store.restore_method(id, "A.kt", "missing", &now).is_none());
         assert!(store.restore_method(999, "A.kt", "target", &now).is_none());
-        assert!(store.restore_method(id, "Other.kt", "target", &now).is_none());
+        assert!(store
+            .restore_method(id, "Other.kt", "target", &now)
+            .is_none());
         // A method present in only one version has nothing to merge with.
         let only_current = files(&[("A.kt", "fun extra() { x }\n")]);
-        assert!(store.restore_method(id, "A.kt", "extra", &only_current).is_none());
+        assert!(store
+            .restore_method(id, "A.kt", "extra", &only_current)
+            .is_none());
     }
 
     #[test]
     fn method_matching_ignores_braces_in_strings_and_comments() {
         let checkpoint = "fun target() {\n    one()\n}\nfun after() { keep() }\n";
-        let current = "fun target() {\n    val s = \"}\"\n    // }\n    two()\n}\nfun after() { keep() }\n";
+        let current =
+            "fun target() {\n    val s = \"}\"\n    // }\n    two()\n}\nfun after() { keep() }\n";
         let mut store = Store::new(2);
         let id = store.record(&files(&[("A.kt", checkpoint)]), "base");
         let merged = store

@@ -51,9 +51,17 @@ pub fn parse_color(value: &str) -> Option<(u8, u8, u8)> {
             let b = hex_nibble(*digits.get(2)?)?;
             Some((r * 17, g * 17, b * 17))
         }
-        6 => Some((hex_pair(digits, 0)?, hex_pair(digits, 2)?, hex_pair(digits, 4)?)),
+        6 => Some((
+            hex_pair(digits, 0)?,
+            hex_pair(digits, 2)?,
+            hex_pair(digits, 4)?,
+        )),
         // #AARRGGBB: the first pair is alpha, so RGB starts at byte 2.
-        8 => Some((hex_pair(digits, 2)?, hex_pair(digits, 4)?, hex_pair(digits, 6)?)),
+        8 => Some((
+            hex_pair(digits, 2)?,
+            hex_pair(digits, 4)?,
+            hex_pair(digits, 6)?,
+        )),
         _ => None,
     }
 }
@@ -369,7 +377,10 @@ fn inherently_clickable(name: &str) -> bool {
 }
 
 fn check_content_description(tag: &Tag, out: &mut Vec<A11yIssue>) {
-    if !matches!(simple_name(&tag.name), "ImageView" | "ImageButton" | "Image") {
+    if !matches!(
+        simple_name(&tag.name),
+        "ImageView" | "ImageButton" | "Image"
+    ) {
         return;
     }
     if has_label(tag, "android:contentDescription") {

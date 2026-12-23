@@ -210,7 +210,7 @@ This is the legacy RS-001..RS-400 view, last updated 2026-12-18. Current per-row
 | RS-200 | S | Open another Logcat tab | todo |
 | RS-201 | B | Java/Kotlin debug attach | partial |
 | RS-202 | B | Source breakpoint binding | partial |
-| RS-203 | B | Expression evaluation | partial |
+| RS-203 | B | Expression evaluation | wired |
 | RS-204 | B | Exception breakpoints | partial |
 | RS-205 | B | Watchpoints | partial |
 | RS-206 | M | Conditional breakpoint | partial |

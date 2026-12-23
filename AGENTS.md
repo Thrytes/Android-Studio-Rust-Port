@@ -64,8 +64,11 @@ Real-Gradle tests stay `#[ignore]`d (need Android SDK, JDK, warm Gradle cache, a
 ## Known blockers
 
 - Kotlin/Compose host absent: the compiled Compose preview cannot render.
-- Real device/emulator acceptance needs an authorized device; real Gradle
-  acceptance needs the Android SDK, JDK and a warm Gradle cache. Packaging output is unsigned.
+- Real device/emulator acceptance is recorded in
+  `.coding-progress/DEVICE-EVIDENCE.md` (40 PASS, 0 FAIL, 1 SKIPPED-API28, 9
+  BLOCKED; the Redmi 6A, API 28, `dea7de7b7d29`, is disconnected now); a debug
+  session is not recorded. Real Gradle acceptance passed 4/4 suites. Packaging
+  output is unsigned.
 - `cargo fmt --check` / `clippy -D warnings` fail on pre-existing files; see
   `.coding-progress/blockers.md`.
 

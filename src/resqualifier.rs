@@ -289,7 +289,10 @@ mod tests {
     fn parses_multi_qualifier_folder() {
         let dir = parse_folder("mipmap-anydpi-v26").expect("mipmap is a known kind");
         assert_eq!(dir.kind, "mipmap");
-        assert_eq!(dir.qualifiers, vec!["anydpi".to_string(), "v26".to_string()]);
+        assert_eq!(
+            dir.qualifiers,
+            vec!["anydpi".to_string(), "v26".to_string()]
+        );
     }
 
     #[test]
@@ -309,8 +312,8 @@ mod tests {
     fn known_qualifiers() {
         for qualifier in [
             "night", "notnight", "land", "port", "hdpi", "mdpi", "xhdpi", "xxhdpi", "xxxhdpi",
-            "anydpi", "de", "en", "te", "rDE", "sw600dp", "w600dp", "h720dp", "v26", "car",
-            "desk", "watch",
+            "anydpi", "de", "en", "te", "rDE", "sw600dp", "w600dp", "h720dp", "v26", "car", "desk",
+            "watch",
         ] {
             assert!(known_qualifier(qualifier), "{qualifier} should be known");
         }

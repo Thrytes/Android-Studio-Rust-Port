@@ -77,7 +77,10 @@ pub enum TreeChange {
     Removed(PathBuf),
     Modified(PathBuf),
     /// A removed path reappeared under a new name with the same stamp.
-    Renamed { from: PathBuf, to: PathBuf },
+    Renamed {
+        from: PathBuf,
+        to: PathBuf,
+    },
 }
 
 /// Snapshot every file under `root`, sorted by path.

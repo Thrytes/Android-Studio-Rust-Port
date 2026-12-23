@@ -90,9 +90,7 @@ pub fn summary(attachments: &[Attachment]) -> String {
 
 /// Last path component, accepting both separators (reports mix `/` and `\`).
 fn file_name(path: &str) -> &str {
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 #[cfg(test)]
@@ -148,7 +146,10 @@ com.app.A.testA log outputs/a.log
             path: "outputs/shot.png".into(),
         };
 
-        assert_eq!(inline(&attachment, 480), "[screenshot] shot.png (max 480 px)");
+        assert_eq!(
+            inline(&attachment, 480),
+            "[screenshot] shot.png (max 480 px)"
+        );
 
         // Windows-style paths must reduce to the same file name.
         let windows = Attachment {
@@ -175,7 +176,10 @@ com.app.A.testA log outputs/a.log
         let parsed = parse(REPORT);
         let existing = vec!["outputs/a.log".to_string(), "outputs/b.log".to_string()];
 
-        assert_eq!(names(&missing(&parsed, &existing)), vec!["outputs/shot.png"]);
+        assert_eq!(
+            names(&missing(&parsed, &existing)),
+            vec!["outputs/shot.png"]
+        );
     }
 
     #[test]

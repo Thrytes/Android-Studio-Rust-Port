@@ -87,16 +87,9 @@ pub fn compare(a: (&str, (u32, u32)), b: (&str, (u32, u32))) -> Vec<String> {
     let size_a = dp_size(a.1, parse_density(a.0).unwrap_or(0.0));
     let size_b = dp_size(b.1, parse_density(b.0).unwrap_or(0.0));
 
-    let mut lines = vec![
-        line(a.0, a.1, size_a),
-        line(b.0, b.1, size_b),
-    ];
+    let mut lines = vec![line(a.0, a.1, size_a), line(b.0, b.1, size_b)];
 
-    let gap = round1(
-        (size_a.0 - size_b.0)
-            .abs()
-            .max((size_a.1 - size_b.1).abs()),
-    );
+    let gap = round1((size_a.0 - size_b.0).abs().max((size_a.1 - size_b.1).abs()));
     if gap > TOLERANCE_DP {
         lines.push(format!("mismatch: {gap:.1} dp"));
     }
@@ -122,7 +115,10 @@ pub fn summary(variants: &[(String, (u32, u32))]) -> String {
 
 /// One comparison line: `hdpi: 48x48 px = 32.0x32.0 dp`.
 fn line(folder: &str, px: (u32, u32), dp: (f32, f32)) -> String {
-    format!("{folder}: {}x{} px = {:.1}x{:.1} dp", px.0, px.1, dp.0, dp.1)
+    format!(
+        "{folder}: {}x{} px = {:.1}x{:.1} dp",
+        px.0, px.1, dp.0, dp.1
+    )
 }
 
 /// Whether two dp sizes agree on both axes within [`TOLERANCE_DP`].
@@ -239,17 +235,11 @@ mod tests {
     #[test]
     fn summary_counts_variants_and_mismatches() {
         assert_eq!(
-            summary(&[
-                variant("hdpi", 48, 48),
-                variant("xhdpi", 64, 64),
-            ]),
+            summary(&[variant("hdpi", 48, 48), variant("xhdpi", 64, 64),]),
             "2 variant(s), 0 mismatch"
         );
         assert_eq!(
-            summary(&[
-                variant("hdpi", 48, 48),
-                variant("xhdpi", 48, 48),
-            ]),
+            summary(&[variant("hdpi", 48, 48), variant("xhdpi", 48, 48),]),
             "2 variant(s), 1 mismatch"
         );
     }

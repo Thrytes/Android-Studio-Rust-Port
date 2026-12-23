@@ -147,7 +147,12 @@ pub fn redact(headers: &[Header]) -> Vec<Header> {
 pub fn content_type(headers: &[Header]) -> Option<String> {
     let value = get(headers, "content-type")?;
     // Only the mime before the first `;` matters; parameters are dropped.
-    let mime = value.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let mime = value
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     if mime.is_empty() {
         None
     } else {
@@ -191,7 +196,10 @@ pub fn diff(a: &[Header], b: &[Header]) -> Vec<String> {
     // Collect each distinct name once, preserving its spelling.
     let mut names: Vec<String> = Vec::new();
     for header in a.iter().chain(b.iter()) {
-        if !names.iter().any(|name| name.eq_ignore_ascii_case(&header.name)) {
+        if !names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&header.name))
+        {
             names.push(header.name.clone());
         }
     }

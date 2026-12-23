@@ -103,7 +103,11 @@ pub fn search<'a>(options: &'a [Option], query: &str) -> Vec<&'a Option> {
         .filter_map(|option| {
             // Every row is a hit for an empty query; the label sort below
             // provides the ordering.
-            let score = if needle.is_empty() { 1 } else { score(option, &needle) };
+            let score = if needle.is_empty() {
+                1
+            } else {
+                score(option, &needle)
+            };
             (score > 0).then_some((score, option))
         })
         .collect();
@@ -136,7 +140,11 @@ pub fn summary(options: &[Option]) -> String {
     // A set keeps the section count correct even when rows for one page are
     // not adjacent in the input.
     let sections: BTreeSet<&str> = options.iter().map(|o| o.section.as_str()).collect();
-    format!("{} setting(s) in {} section(s)", options.len(), sections.len())
+    format!(
+        "{} setting(s) in {} section(s)",
+        options.len(),
+        sections.len()
+    )
 }
 
 #[cfg(test)]
@@ -156,7 +164,10 @@ mod tests {
     fn parse_sorts_by_key() {
         let options = sample();
         let keys: Vec<&str> = options.iter().map(|o| o.key.as_str()).collect();
-        assert_eq!(keys, ["editor.fontSize", "editor.wordWrap", "files.autoSave"]);
+        assert_eq!(
+            keys,
+            ["editor.fontSize", "editor.wordWrap", "files.autoSave"]
+        );
         assert_eq!(options[0].value, "14");
     }
 

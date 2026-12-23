@@ -137,10 +137,7 @@ pub fn validate(density: u32) -> Result<(), String> {
 pub fn summary(override_state: &Override) -> String {
     // Without an override the effective density *is* the physical one.
     let physical = override_state.original.unwrap_or(override_state.density);
-    format!(
-        "density {} (physical {physical})",
-        override_state.density
-    )
+    format!("density {} (physical {physical})", override_state.density)
 }
 
 /// Shell fragment shared by the command builders.

@@ -104,7 +104,10 @@ pub fn run(profile: &Profile, findings: &[(String, String)]) -> Vec<(String, Str
 pub fn group(findings: &[(String, String)]) -> Vec<(String, Vec<&str>)> {
     let mut grouped: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (rule, path) in findings {
-        grouped.entry(rule.as_str()).or_default().push(path.as_str());
+        grouped
+            .entry(rule.as_str())
+            .or_default()
+            .push(path.as_str());
     }
 
     grouped
@@ -119,11 +122,7 @@ pub fn group(findings: &[(String, String)]) -> Vec<(String, Vec<&str>)> {
 /// One-line count for the Problems view header.
 pub fn summary(findings: &[(String, String)]) -> String {
     let rules: BTreeSet<&str> = findings.iter().map(|(rule, _)| rule.as_str()).collect();
-    format!(
-        "{} finding(s) in {} rule(s)",
-        findings.len(),
-        rules.len()
-    )
+    format!("{} finding(s) in {} rule(s)", findings.len(), rules.len())
 }
 
 /// Forward slashes on every platform, so Windows and POSIX paths compare the
@@ -149,7 +148,10 @@ fn strip_comment(line: &str) -> &str {
 /// Remove matching single or double quotes around a profile value.
 fn unquote(value: &str) -> String {
     for quote in ['"', '\''] {
-        if let Some(inner) = value.strip_prefix(quote).and_then(|v| v.strip_suffix(quote)) {
+        if let Some(inner) = value
+            .strip_prefix(quote)
+            .and_then(|v| v.strip_suffix(quote))
+        {
             return inner.to_string();
         }
     }
@@ -258,11 +260,7 @@ mod tests {
 
     #[test]
     fn group_orders_rules_and_paths() {
-        let findings = vec![
-            pair("B", "z.kt"),
-            pair("A", "b.kt"),
-            pair("A", "a.kt"),
-        ];
+        let findings = vec![pair("B", "z.kt"), pair("A", "b.kt"), pair("A", "a.kt")];
 
         let grouped = group(&findings);
 

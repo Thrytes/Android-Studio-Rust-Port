@@ -177,10 +177,7 @@ fn parse_attributes(input: &str) -> Vec<(String, String)> {
             }
             value_end = i;
         }
-        out.push((
-            name.to_string(),
-            input[value_start..value_end].to_string(),
-        ));
+        out.push((name.to_string(), input[value_start..value_end].to_string()));
     }
     out
 }
@@ -275,8 +272,7 @@ pub fn extract(xml: &str, tag_index: usize, layout_name: &str) -> Option<(String
     };
     // The file name is not part of the XML, so record it in a comment; that is
     // what `summary` reads back when it reports the extracted layout.
-    let new_layout =
-        format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- {file} -->\n{text}");
+    let new_layout = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- {file} -->\n{text}");
     let include = include_line(layout_name, &attrs);
     let mut consumer = String::with_capacity(xml.len() - (end - start) + include.len());
     consumer.push_str(&xml[..start]);
@@ -567,7 +563,10 @@ mod tests {
             root_attributes(&text),
             vec![
                 ("android:id".to_string(), "@+id/header".to_string()),
-                ("android:layout_width".to_string(), "match_parent".to_string()),
+                (
+                    "android:layout_width".to_string(),
+                    "match_parent".to_string()
+                ),
                 (
                     "android:layout_height".to_string(),
                     "wrap_content".to_string()
@@ -581,7 +580,10 @@ mod tests {
     fn include_line_copies_id_and_dimensions() {
         let attrs = vec![
             ("android:id".to_string(), "@+id/header".to_string()),
-            ("android:layout_width".to_string(), "match_parent".to_string()),
+            (
+                "android:layout_width".to_string(),
+                "match_parent".to_string(),
+            ),
             (
                 "android:layout_height".to_string(),
                 "wrap_content".to_string(),

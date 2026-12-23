@@ -96,8 +96,7 @@ fn has_extension(path: &str, wanted: &[&str]) -> bool {
 /// Splits on both separators because the IDE runs on Windows but sees
 /// Gradle-style paths with `/`.
 fn has_dir(path: &str, name: &str) -> bool {
-    path.split(['/', '\\'])
-        .any(|segment| segment == name)
+    path.split(['/', '\\']).any(|segment| segment == name)
 }
 
 #[cfg(test)]
@@ -120,7 +119,10 @@ mod tests {
         assert_eq!(kind("libs/support.jar"), FileKind::Compiled);
         assert_eq!(kind("libs/support.aar"), FileKind::Compiled);
 
-        assert_eq!(kind("app/src/main/res/layout/activity_main.xml"), FileKind::Resource);
+        assert_eq!(
+            kind("app/src/main/res/layout/activity_main.xml"),
+            FileKind::Resource
+        );
         assert_eq!(kind("res\\values\\strings.xml"), FileKind::Resource);
 
         assert_eq!(kind("app/src/main/assets/seed.json"), FileKind::Asset);
@@ -136,7 +138,10 @@ mod tests {
     #[test]
     fn res_xml_is_resource_but_plain_xml_is_not() {
         assert_eq!(kind("res/layout/main.xml"), FileKind::Resource);
-        assert_eq!(kind("app/src/main/res/xml/backup_rules.xml"), FileKind::Resource);
+        assert_eq!(
+            kind("app/src/main/res/xml/backup_rules.xml"),
+            FileKind::Resource
+        );
         assert_eq!(kind("AndroidManifest.xml"), FileKind::Other);
         assert_eq!(kind("config/values.xml"), FileKind::Other);
     }
@@ -203,7 +208,10 @@ mod tests {
         ]);
         assert_eq!(hidden_count(&tree, false), 2);
         assert_eq!(hidden_count(&tree, true), 0);
-        assert_eq!(hidden_count(&tree, false), tree.len() - filter(&tree, false).len());
+        assert_eq!(
+            hidden_count(&tree, false),
+            tree.len() - filter(&tree, false).len()
+        );
     }
 
     #[test]

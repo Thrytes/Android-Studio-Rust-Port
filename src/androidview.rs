@@ -238,10 +238,7 @@ mod tests {
             "kotlin"
         );
         assert_eq!(group_of("app/src/main/java/com/example/Main.java"), "java");
-        assert_eq!(
-            group_of("app/src/main/res/layout/activity_main.xml"),
-            "res"
-        );
+        assert_eq!(group_of("app/src/main/res/layout/activity_main.xml"), "res");
         // Location beats extension: a stray source-looking file under res is
         // still a resource.
         assert_eq!(group_of("app/src/main/res/raw/notes.kt"), "res");
@@ -298,7 +295,15 @@ mod tests {
         let groups: Vec<&str> = view.iter().map(|node| node.group.as_str()).collect();
         assert_eq!(
             groups,
-            vec!["manifests", "kotlin", "java", "res", "res", "gradle", "other"]
+            vec![
+                "manifests",
+                "kotlin",
+                "java",
+                "res",
+                "res",
+                "gradle",
+                "other"
+            ]
         );
     }
 
@@ -372,11 +377,7 @@ mod tests {
         ];
         assert_eq!(
             flatten(&nodes),
-            vec![
-                "      AndroidManifest.xml",
-                "  build.gradle.kts",
-                "app",
-            ]
+            vec!["      AndroidManifest.xml", "  build.gradle.kts", "app",]
         );
     }
 

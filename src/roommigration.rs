@@ -439,6 +439,9 @@ mod tests {
         assert!(empty.tables.is_empty());
         assert!(missing_columns(&empty, &empty).is_empty());
         assert!(extra_columns(&empty, &empty).is_empty());
-        assert_eq!(summary(&empty, &empty), "v0 -> v0: 0 table(s), 0 missing column(s)");
+        assert_eq!(
+            summary(&empty, &empty),
+            "v0 -> v0: 0 table(s), 0 missing column(s)"
+        );
     }
 }

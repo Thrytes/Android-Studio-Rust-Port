@@ -421,9 +421,13 @@ public final class ActivityMainBinding implements ViewBinding {
 
     #[test]
     fn field_at_finds_the_declaration_under_the_caret() {
-        let text = "public final class B {\n    public final TextView title;\n    private Button save;\n}";
+        let text =
+            "public final class B {\n    public final TextView title;\n    private Button save;\n}";
         let caret = text.find("save").unwrap();
-        assert_eq!(field_at(text, caret).map(|f| f.name), Some("save".to_string()));
+        assert_eq!(
+            field_at(text, caret).map(|f| f.name),
+            Some("save".to_string())
+        );
         let caret = text.find("class").unwrap();
         assert_eq!(field_at(text, caret), None);
         assert_eq!(field_at(text, text.len()), None);

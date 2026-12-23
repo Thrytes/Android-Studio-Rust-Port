@@ -97,8 +97,8 @@ pub fn blend(
     // Un-premultiply after the weighted sum so translucent inputs keep their
     // hue instead of drifting toward black.
     let channel = |src: u8, dst: u8| -> u8 {
-        let value = (src as f32 * src_alpha + dst as f32 * dst_alpha * (1.0 - src_alpha))
-            / out_alpha;
+        let value =
+            (src as f32 * src_alpha + dst as f32 * dst_alpha * (1.0 - src_alpha)) / out_alpha;
         value.round().clamp(0.0, 255.0) as u8
     };
 
@@ -184,8 +184,16 @@ impl Overlay {
             image: self.image.clone(),
             opacity: clamp_opacity(self.opacity),
             offset: (
-                if self.offset.0.is_finite() { self.offset.0 } else { 0.0 },
-                if self.offset.1.is_finite() { self.offset.1 } else { 0.0 },
+                if self.offset.0.is_finite() {
+                    self.offset.0
+                } else {
+                    0.0
+                },
+                if self.offset.1.is_finite() {
+                    self.offset.1
+                } else {
+                    0.0
+                },
             ),
             scale: if self.scale.is_finite() && self.scale > 0.0 {
                 self.scale

@@ -171,8 +171,14 @@ mod tests {
 
     #[test]
     fn parse_spec_accepts_both_orders_and_spaces() {
-        assert_eq!(parse_spec("spec:width=411dp,height=891dp"), Some((411, 891)));
-        assert_eq!(parse_spec("spec:height=891dp,width=411dp"), Some((411, 891)));
+        assert_eq!(
+            parse_spec("spec:width=411dp,height=891dp"),
+            Some((411, 891))
+        );
+        assert_eq!(
+            parse_spec("spec:height=891dp,width=411dp"),
+            Some((411, 891))
+        );
         assert_eq!(
             parse_spec(" spec: width = 411dp , height = 891dp "),
             Some((411, 891))
@@ -248,10 +254,7 @@ mod tests {
     #[test]
     fn of_falls_back_to_profile() {
         assert_eq!(of(&[], (360, 640)), (360, 640));
-        assert_eq!(
-            of(&params(&[("uiMode", "night")]), (360, 640)),
-            (360, 640)
-        );
+        assert_eq!(of(&params(&[("uiMode", "night")]), (360, 640)), (360, 640));
     }
 
     #[test]
@@ -276,7 +279,10 @@ mod tests {
     fn is_explicit_detects_size_params() {
         assert!(!is_explicit(&[]));
         assert!(!is_explicit(&params(&[("uiMode", "night")])));
-        assert!(is_explicit(&params(&[("device", "spec:width=411dp,height=891dp")])));
+        assert!(is_explicit(&params(&[(
+            "device",
+            "spec:width=411dp,height=891dp"
+        )])));
         assert!(is_explicit(&params(&[("widthDp", "411")])));
         assert!(is_explicit(&params(&[("heightDp", "891")])));
     }

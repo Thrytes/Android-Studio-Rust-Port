@@ -26,7 +26,11 @@ fn split_lines(text: &str) -> (Vec<&str>, bool) {
             b'\r' => {
                 lines.push(&text[start..index]);
                 // CRLF is one break, not two.
-                index += if bytes.get(index + 1) == Some(&b'\n') { 2 } else { 1 };
+                index += if bytes.get(index + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
                 start = index;
             }
             b'\n' => {

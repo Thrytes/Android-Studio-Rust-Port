@@ -244,6 +244,9 @@ mod tests {
         assert_eq!(parse(text), strings(&["a", "b"]));
         let moved = move_item(text, 1, 0).expect("move should succeed");
         assert_eq!(parse(&moved), strings(&["b", "a"]));
-        assert!(moved.contains("<item translatable=\"false\">a</item>"), "{moved}");
+        assert!(
+            moved.contains("<item translatable=\"false\">a</item>"),
+            "{moved}"
+        );
     }
 }

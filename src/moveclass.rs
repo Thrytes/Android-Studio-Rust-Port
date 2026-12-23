@@ -100,7 +100,11 @@ pub fn plan(files: &[(String, &str)], type_name: &str, target_package: &str) -> 
             }
         }
     }
-    Some(MovePlan { source, target, edits })
+    Some(MovePlan {
+        source,
+        target,
+        edits,
+    })
 }
 
 /// Every file that declares `type_name`, in input order.
@@ -118,10 +122,7 @@ pub fn declaring_files(files: &[(String, &str)], type_name: &str) -> Vec<String>
 
 /// The moved file's new path: target package as directories, file name kept.
 pub fn moved_path(path: &str, target_package: &str) -> String {
-    let name = path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     // Follow the input's separator style so Windows paths stay Windows paths.
     let separator = if path.contains('\\') { '\\' } else { '/' };
     let directory = target_package.replace('.', &separator.to_string());
@@ -259,8 +260,7 @@ fn rewrite_package_line(line: &str, target: &str) -> String {
 
 /// Whether `text` declares `type_name` with one of the type keywords.
 fn declares_type(text: &str, type_name: &str) -> bool {
-    text.lines()
-        .any(|line| line_declares_type(line, type_name))
+    text.lines().any(|line| line_declares_type(line, type_name))
 }
 
 /// One line, tokenized on identifier boundaries so `FooBar` is not `Foo`.
@@ -370,9 +370,7 @@ fn import_path_span(line: &str) -> Option<(&str, usize, usize)> {
         Some(tail) if tail.starts_with(char::is_whitespace) => tail.trim_start(),
         _ => rest,
     };
-    let path = rest
-        .split(|c: char| c.is_whitespace() || c == ';')
-        .next()?;
+    let path = rest.split(|c: char| c.is_whitespace() || c == ';').next()?;
     if path.is_empty() {
         return None;
     }
@@ -428,8 +426,14 @@ mod tests {
     #[test]
     fn plan_finds_the_declaring_file() {
         let files = [
-            file("src/main/kotlin/com/a/Other.kt", "package com.a\n\nclass Other\n"),
-            file("src/main/kotlin/com/a/Foo.kt", "package com.a\n\nclass Foo\n"),
+            file(
+                "src/main/kotlin/com/a/Other.kt",
+                "package com.a\n\nclass Other\n",
+            ),
+            file(
+                "src/main/kotlin/com/a/Foo.kt",
+                "package com.a\n\nclass Foo\n",
+            ),
         ];
         let plan = plan(&files, "Foo", "com.b").unwrap();
         assert_eq!(plan.source, "com.a");
@@ -443,7 +447,10 @@ mod tests {
     #[test]
     fn plan_rewrites_explicit_imports_in_two_files() {
         let files = [
-            file("src/main/kotlin/com/a/Foo.kt", "package com.a\n\nclass Foo\n"),
+            file(
+                "src/main/kotlin/com/a/Foo.kt",
+                "package com.a\n\nclass Foo\n",
+            ),
             file(
                 "src/main/kotlin/com/c/One.kt",
                 "package com.c\n\nimport com.a.Foo\n\nfun one() = Foo()\n",
@@ -473,7 +480,10 @@ mod tests {
     fn wildcard_import_becomes_an_explicit_import() {
         let files = [
             file("src/main/kotlin/com/a/Foo.kt", "package com.a\nclass Foo\n"),
-            file("src/main/kotlin/com/c/Use.kt", "package com.c\nimport com.a.*\n"),
+            file(
+                "src/main/kotlin/com/c/Use.kt",
+                "package com.c\nimport com.a.*\n",
+            ),
         ];
         let plan = plan(&files, "Foo", "com.b").unwrap();
         assert_eq!(plan.edits[1].before, "import com.a.*");
@@ -541,7 +551,10 @@ mod tests {
     fn moving_within_the_same_package_changes_nothing() {
         let files = [
             file("src/main/kotlin/com/a/Foo.kt", "package com.a\nclass Foo\n"),
-            file("src/main/kotlin/com/a/Use.kt", "package com.a\nimport com.a.Foo\n"),
+            file(
+                "src/main/kotlin/com/a/Use.kt",
+                "package com.a\nimport com.a.Foo\n",
+            ),
         ];
         let plan = plan(&files, "Foo", "com.a").unwrap();
         assert!(plan.edits.is_empty());
@@ -596,7 +609,10 @@ mod tests {
     #[test]
     fn same_package_caller_gets_an_import() {
         let files = [
-            file("src/main/kotlin/com/a/Foo.kt", "package com.a\n\nclass Foo\n"),
+            file(
+                "src/main/kotlin/com/a/Foo.kt",
+                "package com.a\n\nclass Foo\n",
+            ),
             file(
                 "src/main/kotlin/com/a/Use.kt",
                 "package com.a\n\nfun use() = Foo()\n",
@@ -623,7 +639,10 @@ mod tests {
     fn same_package_caller_without_a_reference_is_untouched() {
         let files = [
             file("src/main/kotlin/com/a/Foo.kt", "package com.a\nclass Foo\n"),
-            file("src/main/kotlin/com/a/Other.kt", "package com.a\nclass Other\n"),
+            file(
+                "src/main/kotlin/com/a/Other.kt",
+                "package com.a\nclass Other\n",
+            ),
         ];
         let plan = plan(&files, "Foo", "com.b").unwrap();
         assert_eq!(plan.edits.len(), 1);

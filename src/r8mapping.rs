@@ -290,7 +290,10 @@ com.app.Helper -> c:
         assert_eq!(members[0], ("int count".to_string(), "a".to_string()));
         assert_eq!(
             members[1],
-            ("void onClick(android.view.View)".to_string(), "b".to_string())
+            (
+                "void onClick(android.view.View)".to_string(),
+                "b".to_string()
+            )
         );
         assert!(members_of(&mappings, "missing").is_empty());
     }

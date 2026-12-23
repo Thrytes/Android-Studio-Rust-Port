@@ -182,8 +182,7 @@ mod tests {
 
     #[test]
     fn parses_primary_and_related() {
-        let inspection =
-            parse("primary: Main.kt:12:5-14\nrelated: usage | Other.kt:30:2-31\n");
+        let inspection = parse("primary: Main.kt:12:5-14\nrelated: usage | Other.kt:30:2-31\n");
 
         assert_eq!(inspection.primary, span("Main.kt", 12, 5, 14));
         assert_eq!(
@@ -202,9 +201,8 @@ mod tests {
 
     #[test]
     fn open_order_starts_with_primary() {
-        let inspection = parse(
-            "primary: A.kt:1:1-2\nrelated: one | B.kt:5:1-6\nrelated: two | C.kt:9:1-10",
-        );
+        let inspection =
+            parse("primary: A.kt:1:1-2\nrelated: one | B.kt:5:1-6\nrelated: two | C.kt:9:1-10");
         let paths: Vec<&str> = open_order(&inspection)
             .iter()
             .map(|span| span.path.as_str())
@@ -244,9 +242,8 @@ mod tests {
 
     #[test]
     fn summary_counts_related_locations() {
-        let inspection = parse(
-            "primary: Main.kt:12:5-14\nrelated: one | A.kt:1:1-2\nrelated: two | B.kt:2:1-3",
-        );
+        let inspection =
+            parse("primary: Main.kt:12:5-14\nrelated: one | A.kt:1:1-2\nrelated: two | B.kt:2:1-3");
 
         assert_eq!(
             summary(&inspection),

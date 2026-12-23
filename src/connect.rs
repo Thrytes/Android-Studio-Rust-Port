@@ -104,9 +104,7 @@ fn is_tcp_address(value: &str) -> bool {
     let Some((host, port)) = value.rsplit_once(':') else {
         return false;
     };
-    !host.is_empty()
-        && port.chars().all(|c| c.is_ascii_digit())
-        && port.parse::<u16>().is_ok()
+    !host.is_empty() && port.chars().all(|c| c.is_ascii_digit()) && port.parse::<u16>().is_ok()
 }
 
 /// One service from `adb mdns services`.
@@ -386,10 +384,7 @@ mod tests {
             target("C", ConnectionState::Unauthorized),
         ];
 
-        assert_eq!(
-            stable_selection(&targets, Some("B")),
-            Some("B".to_string())
-        );
+        assert_eq!(stable_selection(&targets, Some("B")), Some("B".to_string()));
         assert_eq!(stable_selection(&targets, Some("A")), None);
         assert_eq!(stable_selection(&targets, Some("C")), None);
         assert_eq!(stable_selection(&targets, Some("GONE")), None);

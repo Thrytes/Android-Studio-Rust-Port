@@ -30,10 +30,7 @@ pub struct ResourceDecl {
 
 /// Every declared resource, sorted by kind, name, path and line.
 pub fn declarations(files: &[(String, &str)]) -> Vec<ResourceDecl> {
-    entries(files)
-        .into_iter()
-        .map(|entry| entry.decl)
-        .collect()
+    entries(files).into_iter().map(|entry| entry.decl).collect()
 }
 
 /// Every `@kind/name` and `R.kind.name` token, deduplicated and sorted.
@@ -292,9 +289,7 @@ fn at_references(text: &str, out: &mut BTreeSet<String>) {
         if let Some(stripped) = rest.strip_prefix('+') {
             rest = stripped;
         }
-        let kind_len = rest
-            .find(|c: char| !is_kind_char(c))
-            .unwrap_or(rest.len());
+        let kind_len = rest.find(|c: char| !is_kind_char(c)).unwrap_or(rest.len());
         let kind = &rest[..kind_len];
         if !kind.is_empty() {
             if let Some(after_slash) = rest[kind_len..].strip_prefix('/') {
@@ -317,18 +312,12 @@ fn r_references(text: &str, out: &mut BTreeSet<String>) {
     while let Some(offset) = text[from..].find("R.") {
         let start = from + offset;
         // `SomeR.string.x` is a different class, not the generated `R`.
-        if text[..start]
-            .chars()
-            .next_back()
-            .is_some_and(is_name_char)
-        {
+        if text[..start].chars().next_back().is_some_and(is_name_char) {
             from = start + 2;
             continue;
         }
         let rest = &text[start + 2..];
-        let kind_len = rest
-            .find(|c: char| !is_kind_char(c))
-            .unwrap_or(rest.len());
+        let kind_len = rest.find(|c: char| !is_kind_char(c)).unwrap_or(rest.len());
         let kind = &rest[..kind_len];
         if !kind.is_empty() {
             if let Some(after_dot) = rest[kind_len..].strip_prefix('.') {

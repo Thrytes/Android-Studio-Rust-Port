@@ -299,8 +299,8 @@ pub fn rewrite_signature(line: &str, object: &str, grouped: &[Param]) -> Option<
         if part.is_empty() {
             continue;
         }
-        let index = param_name(part)
-            .and_then(|name| grouped.iter().position(|param| param.name == name));
+        let index =
+            param_name(part).and_then(|name| grouped.iter().position(|param| param.name == name));
         match index {
             Some(index) => {
                 found[index] = true;
@@ -541,10 +541,7 @@ mod tests {
     fn rewriting_a_call_with_a_missing_argument_is_none() {
         let all = three();
         let (grouped, _) = group(&all, 2).expect("group");
-        assert_eq!(
-            rewrite_call("foo(1, 2)", "FooParams", &grouped, &all),
-            None
-        );
+        assert_eq!(rewrite_call("foo(1, 2)", "FooParams", &grouped, &all), None);
     }
 
     #[test]

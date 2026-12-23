@@ -42,7 +42,10 @@ pub fn parse(text: &str) -> Config {
     }
 
     buffers.sort();
-    Config { buffers, duration_s }
+    Config {
+        buffers,
+        duration_s,
+    }
 }
 
 /// Return a copy of `config` with `category` enabled.

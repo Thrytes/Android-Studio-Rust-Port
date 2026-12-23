@@ -188,13 +188,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--runs" => {
-                runs = args
-                    .next()
-                    .and_then(|n| n.parse().ok())
-                    .unwrap_or(5)
-                    .max(1)
-            }
+            "--runs" => runs = args.next().and_then(|n| n.parse().ok()).unwrap_or(5).max(1),
             "--json" => json = true,
             // Cargo passes the harness mode through; this executable is the
             // harness, so the flag carries no extra meaning.
@@ -378,10 +372,7 @@ fn main() {
         root: fixture.to_string_lossy().into_owned(),
         tabs: session_tabs,
         active: 3,
-        panes: vec![
-            ("Project".to_string(), true),
-            ("Build".to_string(), false),
-        ],
+        panes: vec![("Project".to_string(), true), ("Build".to_string(), false)],
     });
     rows.push(measure("workspace_restore_fixture", runs, || {
         let session = workspacesession::parse(&saved_session).expect("seeded session parses");
@@ -489,7 +480,10 @@ fn main() {
         return;
     }
 
-    println!("{:<34} {:>9} {:>9} {:>9} {:>9}", "bench", "runs", "median", "p95", "max");
+    println!(
+        "{:<34} {:>9} {:>9} {:>9} {:>9}",
+        "bench", "runs", "median", "p95", "max"
+    );
     for row in &rows {
         println!(
             "{:<34} {:>9} {:>9.3} {:>9.3} {:>9.3}",

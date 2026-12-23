@@ -202,7 +202,10 @@ HSPLcom/app/Repo;->attachBaseContext(Landroid/content/Context;)V
     #[test]
     fn startup_rules_keep_lifecycle_and_main_activity() {
         let rules = parse_rules(PROFILE);
-        let startup: Vec<String> = startup_rules(&rules).iter().map(|rule| to_human(rule)).collect();
+        let startup: Vec<String> = startup_rules(&rules)
+            .iter()
+            .map(|rule| to_human(rule))
+            .collect();
         assert!(startup.contains(&"com.app.MainActivity".to_string()));
         assert!(startup.contains(&"com.app.Main.onCreate()".to_string()));
         assert!(startup.contains(&"com.app.Repo.<init>()".to_string()));

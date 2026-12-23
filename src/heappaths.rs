@@ -301,18 +301,21 @@ mod tests {
     fn summary_counts_graph() {
         let graph = make_graph(&[(1, 2), (2, 3)], &[3, 3]);
         // A duplicated root is still one root.
+        assert_eq!(summary(&graph), "2 edge(s) over 3 object(s) with 1 root(s)");
         assert_eq!(
-            summary(&graph),
-            "2 edge(s) over 3 object(s) with 1 root(s)"
+            summary(&ReferenceGraph::default()),
+            "0 edge(s) over 0 object(s) with 0 root(s)"
         );
-        assert_eq!(summary(&ReferenceGraph::default()), "0 edge(s) over 0 object(s) with 0 root(s)");
     }
 
     #[test]
     fn empty() {
         assert_eq!(path_to_root(&ReferenceGraph::default(), 1, 5), None);
         assert!(describe(&[], &[]).is_empty());
-        assert_eq!(summary(&ReferenceGraph::default()), "0 edge(s) over 0 object(s) with 0 root(s)");
+        assert_eq!(
+            summary(&ReferenceGraph::default()),
+            "0 edge(s) over 0 object(s) with 0 root(s)"
+        );
     }
 
     #[test]

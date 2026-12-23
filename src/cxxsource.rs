@@ -84,7 +84,10 @@ pub fn attach_to_cmake(cmake: &str, target: &str, source: &str) -> String {
         return append_line(cmake, &format!("target_sources({target} PRIVATE {source})"));
     };
     let arguments = &cmake[open + 1..close];
-    if arguments.split_whitespace().any(|argument| argument == source) {
+    if arguments
+        .split_whitespace()
+        .any(|argument| argument == source)
+    {
         return cmake.to_string();
     }
     let (at, inserted) = cmake_insertion(cmake, close, source);
@@ -254,10 +257,7 @@ fn split_line_ending(line: &str) -> (&str, &str) {
 
 /// One-line description of a created source: `native-lib.cpp -> native-lib`.
 pub fn summary(path: &str, target: &str) -> String {
-    let file = path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path);
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
     format!("{file} -> {target}")
 }
 

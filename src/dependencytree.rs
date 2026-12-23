@@ -216,10 +216,7 @@ releaseRuntimeClasspath - Runtime classpath of compilation 'release' (target  (a
             "org.jetbrains.kotlin:kotlin-stdlib:1.9.0"
         );
         assert_eq!(roots[4].name, "androidx.core:core-ktx:1.12.0");
-        assert_eq!(
-            roots[5].name,
-            "androidx.lifecycle:lifecycle-runtime:2.6.2"
-        );
+        assert_eq!(roots[5].name, "androidx.lifecycle:lifecycle-runtime:2.6.2");
     }
 
     #[test]
@@ -260,7 +257,10 @@ releaseRuntimeClasspath - Runtime classpath of compilation 'release' (target  (a
     #[test]
     fn ignores_banners_rules_and_empty_output() {
         assert!(parse("").is_empty());
-        assert!(parse("------------------------------------------------\nProject :app\nNo dependencies\n").is_empty());
+        assert!(parse(
+            "------------------------------------------------\nProject :app\nNo dependencies\n"
+        )
+        .is_empty());
         assert!(flatten(&[]).is_empty());
         assert!(find(&[], "anything").is_none());
     }

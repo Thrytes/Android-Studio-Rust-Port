@@ -65,7 +65,9 @@ pub fn parse_jacoco(xml: &str) -> Report {
             continue;
         }
         if rest.starts_with("<!") {
-            let Some(end) = find_doctype_end(rest) else { break };
+            let Some(end) = find_doctype_end(rest) else {
+                break;
+            };
             pos += end;
             continue;
         }
@@ -211,7 +213,9 @@ pub fn parse_lines(xml: &str) -> Vec<SourceFileCoverage> {
             continue;
         }
         if rest.starts_with("<!") {
-            let Some(end) = find_doctype_end(rest) else { break };
+            let Some(end) = find_doctype_end(rest) else {
+                break;
+            };
             pos += end;
             continue;
         }
@@ -254,9 +258,7 @@ pub fn parse_lines(xml: &str) -> Vec<SourceFileCoverage> {
             }
             "line" => {
                 let Some(index) = current else { continue };
-                let line = attr_value(content, "nr")
-                    .map(parse_count)
-                    .unwrap_or(0) as usize;
+                let line = attr_value(content, "nr").map(parse_count).unwrap_or(0) as usize;
                 if line == 0 {
                     continue;
                 }
@@ -328,9 +330,7 @@ fn tag_name(body: &str) -> &str {
 fn attr_value<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
     let mut rest = tag.trim_start();
     // Skip the element name; it is not an attribute.
-    let name_end = rest
-        .find(|c: char| c.is_whitespace())
-        .unwrap_or(rest.len());
+    let name_end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
     rest = &rest[name_end..];
 
     loop {
@@ -368,9 +368,7 @@ fn attr_value<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
 /// LINE counter attributes, with missing or invalid values defaulting to zero.
 fn counter_from(tag: &str) -> Counter {
     Counter {
-        covered: attr_value(tag, "covered")
-            .map(parse_count)
-            .unwrap_or(0),
+        covered: attr_value(tag, "covered").map(parse_count).unwrap_or(0),
         missed: attr_value(tag, "missed").map(parse_count).unwrap_or(0),
     }
 }

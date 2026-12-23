@@ -195,10 +195,7 @@ mod tests {
             Some(msg("+12345", "Hello world"))
         );
         // A colon inside the body stays part of the body.
-        assert_eq!(
-            parse_delivery("+12345: a: b"),
-            Some(msg("+12345", "a: b"))
-        );
+        assert_eq!(parse_delivery("+12345: a: b"), Some(msg("+12345", "a: b")));
     }
 
     #[test]
@@ -267,11 +264,7 @@ mod tests {
 
     #[test]
     fn summary_counts_messages_and_senders() {
-        let messages = vec![
-            msg("+111", "a1"),
-            msg("+222", "b1"),
-            msg("+111", "a2"),
-        ];
+        let messages = vec![msg("+111", "a1"), msg("+222", "b1"), msg("+111", "a2")];
         assert_eq!(summary(&messages), "3 message(s) from 2 sender(s)");
     }
 

@@ -134,10 +134,7 @@ pub fn focus_after(_action: &str) -> &'static str {
 
 /// One-line overview such as `4 item(s): 3 with mnemonics`.
 pub fn summary(items: &[String]) -> String {
-    let with_mnemonics = items
-        .iter()
-        .filter(|item| mnemonic(item).is_some())
-        .count();
+    let with_mnemonics = items.iter().filter(|item| mnemonic(item).is_some()).count();
     format!("{} item(s): {} with mnemonics", items.len(), with_mnemonics)
 }
 

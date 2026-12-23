@@ -378,12 +378,7 @@ pub fn chain<'a>(themes: &'a [Theme], name: &str) -> Vec<&'a Theme> {
 /// the chain declares the attribute.
 pub fn resolve(themes: &[Theme], name: &str, attribute: &str) -> Option<String> {
     for theme in chain(themes, name) {
-        if let Some((_, value)) = theme
-            .items
-            .iter()
-            .rev()
-            .find(|(key, _)| key == attribute)
-        {
+        if let Some((_, value)) = theme.items.iter().rev().find(|(key, _)| key == attribute) {
             return Some(value.clone());
         }
     }
@@ -501,9 +496,8 @@ mod tests {
 
     #[test]
     fn dotted_name_implies_parent() {
-        let themes = parse(
-            r#"<style name="Theme.App"><item name="colorPrimary">@color/x</item></style>"#,
-        );
+        let themes =
+            parse(r#"<style name="Theme.App"><item name="colorPrimary">@color/x</item></style>"#);
 
         assert_eq!(themes.len(), 1);
         assert_eq!(themes[0].parent.as_deref(), Some("Theme"));

@@ -33,7 +33,9 @@ checks (Android SDK, JDK, warm Gradle cache, authorized device serial).
 
 ## Not verified
 
-- Device and emulator rows (deployment, debugging, logcat, profiling).
+- A device debug/profiling session: device and emulator rows are recorded in
+  [`DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md) (40 PASS, 0 FAIL,
+  1 SKIPPED-API28, 9 BLOCKED), but a debug session is not.
 - Compose preview rendering (needs an external Kotlin/Compose host).
 - Signed packaging (the packaging output is an unsigned candidate; no signing
   credentials exist).
@@ -90,7 +92,8 @@ the reason. Unit tests are `n/a` while a fixture has no Android test sources,
 build is `untested` in the fast tier, and deployment is `blocked` without a
 device.
 
-Real-Gradle proofs are still `#[ignore]`d until the SDK is available:
+Real-Gradle proofs are `#[ignore]`d by default; all four passed on 2026-12-21
+([`.coding-progress/REAL-TOOLCHAIN-REPORT.md`](.coding-progress/REAL-TOOLCHAIN-REPORT.md)):
 
 ```powershell
 cargo test --test real_build -- --ignored --nocapture
@@ -155,4 +158,6 @@ success. The script exits `1` when any check or operation is `failed`.
 - Windows-first: Linux and macOS workflows are untested.
 - Compose preview rendering needs an external Kotlin/Compose host; without it
   the preview features report a blocked state instead of rendering.
-- Debugging, profiling and device rows need a running device session.
+- Debugging and profiling need a running device session; device rows are
+  recorded in [`DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md) but a
+  debug session is not.

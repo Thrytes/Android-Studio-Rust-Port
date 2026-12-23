@@ -453,9 +453,7 @@ impl Parser {
                 self.pos - 1,
                 &format!("expected '{expected}', found '{ch}'"),
             )),
-            None => Err(self.error(&format!(
-                "expected '{expected}', found end of input"
-            ))),
+            None => Err(self.error(&format!("expected '{expected}', found end of input"))),
         }
     }
 }

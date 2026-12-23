@@ -402,7 +402,11 @@ impl Session {
             let conflict = &hunk.conflict;
             // `merge` wrote exactly `markers(&conflict).lines()` here.
             let span = conflict.left.len() + conflict.right.len() + 3;
-            out.extend(lines[cursor..conflict.start].iter().map(|line| line.to_string()));
+            out.extend(
+                lines[cursor..conflict.start]
+                    .iter()
+                    .map(|line| line.to_string()),
+            );
             match &hunk.resolution {
                 Some(resolution) => out.extend(resolution.iter().cloned()),
                 None => out.extend(
@@ -631,11 +635,7 @@ mod tests {
 
     #[test]
     fn independent_changes_combine() {
-        let (merged, conflicts) = merge(
-            "a\nb\nc\nd\ne\n",
-            "a\nB\nc\nd\ne\n",
-            "a\nb\nc\nD\ne\n",
-        );
+        let (merged, conflicts) = merge("a\nb\nc\nd\ne\n", "a\nB\nc\nd\ne\n", "a\nb\nc\nD\ne\n");
         assert_eq!(merged, "a\nB\nc\nD\ne\n");
         assert!(conflicts.is_empty());
     }
@@ -718,11 +718,7 @@ mod tests {
     }
 
     fn two_conflict_session() -> Session {
-        Session::new(
-            "a\nb\nc\nd\ne\n",
-            "a\nL1\nc\nL2\ne\n",
-            "a\nR1\nc\nR2\ne\n",
-        )
+        Session::new("a\nb\nc\nd\ne\n", "a\nL1\nc\nL2\ne\n", "a\nR1\nc\nR2\ne\n")
     }
 
     #[test]

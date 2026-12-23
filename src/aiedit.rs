@@ -87,8 +87,8 @@ fn split_rationale(rest: &str) -> (&str, String) {
         }
         let before = &rest[..index];
         let after = rest[index + 1..].chars().next();
-        let starts_comment = (index == 0 || ends_with_whitespace(before))
-            && after.is_none_or(char::is_whitespace);
+        let starts_comment =
+            (index == 0 || ends_with_whitespace(before)) && after.is_none_or(char::is_whitespace);
         if starts_comment {
             return (before.trim_end(), rest[index + 1..].trim().to_string());
         }
@@ -122,10 +122,7 @@ pub fn validate(proposal: &EditProposal, text_len: usize) -> Result<(), String> 
 ///
 /// Out-of-range and repeated indices are ignored so a UI selection cannot
 /// duplicate an edit or address a proposal that disappeared.
-pub fn accepted<'a>(
-    proposals: &'a [EditProposal],
-    selected: &[usize],
-) -> Vec<&'a EditProposal> {
+pub fn accepted<'a>(proposals: &'a [EditProposal], selected: &[usize]) -> Vec<&'a EditProposal> {
     let mut chosen = vec![false; proposals.len()];
     for &index in selected {
         if let Some(slot) = chosen.get_mut(index) {

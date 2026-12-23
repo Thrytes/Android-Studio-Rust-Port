@@ -240,10 +240,7 @@ RAW := $(LOCAL_PATH)/jni
     #[test]
     fn reads_platform() {
         assert_eq!(parse("APP_PLATFORM := android-24\n").platform, Some(24));
-        assert_eq!(
-            parse("APP_PLATFORM := $(TARGET_PLATFORM)\n").platform,
-            None
-        );
+        assert_eq!(parse("APP_PLATFORM := $(TARGET_PLATFORM)\n").platform, None);
         assert_eq!(parse("").platform, None);
     }
 

@@ -142,9 +142,7 @@ fn pair(events: &[Event], tx: u32) -> Option<(&Event, &Event)> {
         .min_by_key(|event| event.ts)?;
     let server = events
         .iter()
-        .filter(|event| {
-            event.transaction == tx && event.kind == "server" && event.ts >= client.ts
-        })
+        .filter(|event| event.transaction == tx && event.kind == "server" && event.ts >= client.ts)
         .min_by_key(|event| event.ts)?;
     Some((client, server))
 }

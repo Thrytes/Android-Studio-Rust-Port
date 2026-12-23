@@ -44,7 +44,10 @@ pub fn preview(fixes: &[Fix]) -> Vec<String> {
     for fix in fixes {
         // Grouping keeps every change to one file together even when the
         // approved set interleaves paths.
-        match groups.iter_mut().find(|(path, _)| *path == fix.path.as_str()) {
+        match groups
+            .iter_mut()
+            .find(|(path, _)| *path == fix.path.as_str())
+        {
             Some((_, group)) => group.push(fix),
             None => groups.push((&fix.path, vec![fix])),
         }
@@ -79,7 +82,10 @@ pub fn apply(files: &[(String, String)], fixes: &[Fix]) -> Result<Vec<(String, S
             out.push((path.clone(), text.clone()));
             continue;
         }
-        out.push((path.clone(), apply_to_text(text, fixes, &targets, &mut done)?));
+        out.push((
+            path.clone(),
+            apply_to_text(text, fixes, &targets, &mut done)?,
+        ));
     }
     // Anything left over pointed at a missing file or a line past the end.
     if let Some(index) = done.iter().position(|applied| !applied) {
@@ -149,10 +155,12 @@ pub fn rollback(
 ) -> Vec<(String, String)> {
     applied
         .iter()
-        .map(|(path, text)| match originals.iter().find(|(original, _)| original == path) {
-            Some((_, original)) => (path.clone(), original.clone()),
-            None => (path.clone(), text.clone()),
-        })
+        .map(
+            |(path, text)| match originals.iter().find(|(original, _)| original == path) {
+                Some((_, original)) => (path.clone(), original.clone()),
+                None => (path.clone(), text.clone()),
+            },
+        )
         .collect()
 }
 

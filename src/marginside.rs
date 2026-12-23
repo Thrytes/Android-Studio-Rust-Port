@@ -80,7 +80,8 @@ fn parse_start_tag(chars: &[char], element_start: usize) -> Option<StartTag> {
     }
     let mut index = element_start + 1;
     match chars.get(index) {
-        Some(ch) if !ch.is_whitespace() && *ch != '/' && *ch != '!' && *ch != '?' && *ch != '>' => {}
+        Some(ch) if !ch.is_whitespace() && *ch != '/' && *ch != '!' && *ch != '?' && *ch != '>' => {
+        }
         _ => return None,
     }
     while let Some(ch) = chars.get(index) {
@@ -334,14 +335,8 @@ mod tests {
             current(xml, 0),
             vec![
                 ("android:layout_margin".to_string(), "4dp".to_string()),
-                (
-                    "android:layout_marginBottom".to_string(),
-                    "2dp".to_string()
-                ),
-                (
-                    "android:layout_marginStart".to_string(),
-                    "8dp".to_string()
-                ),
+                ("android:layout_marginBottom".to_string(), "2dp".to_string()),
+                ("android:layout_marginStart".to_string(), "8dp".to_string()),
             ]
         );
     }

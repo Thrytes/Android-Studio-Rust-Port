@@ -180,13 +180,8 @@ fn line_pairs(line: &str) -> Vec<(String, u64)> {
 /// LLDB normally prints `0x`-prefixed hex; a plain decimal value is accepted
 /// too because it is unambiguous. A trailing column separator is dropped.
 fn parse_value(text: &str) -> Option<u64> {
-    let text = text
-        .trim()
-        .trim_end_matches([',', ';']);
-    match text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-    {
+    let text = text.trim().trim_end_matches([',', ';']);
+    match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         Some(digits) if !digits.is_empty() => u64::from_str_radix(digits, 16).ok(),
         Some(_) => None,
         None => text.parse::<u64>().ok(),
@@ -239,10 +234,7 @@ mod tests {
             .iter()
             .map(|register| register.name.as_str())
             .collect();
-        assert_eq!(
-            names,
-            vec!["x0", "x2", "x30", "sp", "pc", "lr", "aa", "zz"]
-        );
+        assert_eq!(names, vec!["x0", "x2", "x30", "sp", "pc", "lr", "aa", "zz"]);
     }
 
     #[test]

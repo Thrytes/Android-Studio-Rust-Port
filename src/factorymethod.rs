@@ -507,7 +507,8 @@ mod tests {
     #[test]
     fn call_sites_finds_two_calls() {
         let factory_line = factory("Foo", &pairs(&[("a", "Int")]), "kotlin");
-        let src = format!("fun main() {{\n    val a = Foo(1)\n    val b = Foo(2)\n}}\n{factory_line}\n");
+        let src =
+            format!("fun main() {{\n    val a = Foo(1)\n    val b = Foo(2)\n}}\n{factory_line}\n");
         let sites = call_sites(&src, "Foo");
         assert_eq!(sites.len(), 2);
         assert_eq!(sites[0].0, 2);
@@ -540,6 +541,9 @@ mod tests {
 
     #[test]
     fn summary_line() {
-        assert_eq!(summary("Foo", 3), "Foo: 3 constructor call(s) redirected to create");
+        assert_eq!(
+            summary("Foo", 3),
+            "Foo: 3 constructor call(s) redirected to create"
+        );
     }
 }

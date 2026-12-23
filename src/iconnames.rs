@@ -184,17 +184,14 @@ fn attr_value(line: &str, key: &str) -> Option<String> {
     let mut start = 0;
     while let Some(pos) = lower[start..].find(&needle) {
         let at = start + pos;
-        let boundary = at == 0
-            || (!bytes[at - 1].is_ascii_alphanumeric() && bytes[at - 1] != b'_');
+        let boundary = at == 0 || (!bytes[at - 1].is_ascii_alphanumeric() && bytes[at - 1] != b'_');
         let mut cursor = at + needle.len();
         while cursor < bytes.len() && (bytes[cursor] == b' ' || bytes[cursor] == b'\t') {
             cursor += 1;
         }
         if boundary && cursor < bytes.len() && bytes[cursor] == b'=' {
             let mut value_at = cursor + 1;
-            while value_at < bytes.len()
-                && (bytes[value_at] == b' ' || bytes[value_at] == b'\t')
-            {
+            while value_at < bytes.len() && (bytes[value_at] == b' ' || bytes[value_at] == b'\t') {
                 value_at += 1;
             }
             let value = &line[value_at..];
@@ -203,9 +200,7 @@ fn attr_value(line: &str, key: &str) -> Option<String> {
                     return Some(quoted[..end].to_string());
                 }
             }
-            let end = value
-                .find(char::is_whitespace)
-                .unwrap_or(value.len());
+            let end = value.find(char::is_whitespace).unwrap_or(value.len());
             return Some(value[..end].to_string());
         }
         start = at + needle.len();

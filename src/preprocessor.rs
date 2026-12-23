@@ -243,12 +243,7 @@ fn substitute(body: &str, params: &[String], args: &[String]) -> String {
 }
 
 /// Expand macros in `text`, tracking recursion depth and active names.
-fn expand_text(
-    macros: &[Macro],
-    text: &str,
-    depth: usize,
-    active: &mut Vec<String>,
-) -> String {
+fn expand_text(macros: &[Macro], text: &str, depth: usize, active: &mut Vec<String>) -> String {
     if depth >= MAX_DEPTH {
         return text.to_string();
     }

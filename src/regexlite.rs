@@ -348,9 +348,7 @@ impl Parser {
                             ClassItem::Char(high) if high >= low => {
                                 terms.push(ClassTerm::Range(low as u32, high as u32));
                             }
-                            ClassItem::Char(_) => {
-                                return Err("invalid character range".to_string())
-                            }
+                            ClassItem::Char(_) => return Err("invalid character range".to_string()),
                             ClassItem::Terms(mut extra) => {
                                 // `[a-\d]`: '-' is literal and the escape expands.
                                 terms.push(ClassTerm::Range(low as u32, low as u32));
@@ -668,9 +666,7 @@ mod tests {
             3
         );
         assert_eq!(
-            find_all("hello", "Hello HELLO hello", false)
-                .unwrap()
-                .len(),
+            find_all("hello", "Hello HELLO hello", false).unwrap().len(),
             1
         );
         assert!(ranges("[a-z]+", "ABC").is_empty());

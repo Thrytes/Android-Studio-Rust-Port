@@ -57,7 +57,10 @@ impl std::fmt::Display for Denial {
             Denial::WrongToken => write!(f, "the session token does not match"),
             Denial::Stale => write!(f, "the session snapshot is stale"),
             Denial::OutsideRoot => {
-                write!(f, "the requested path is outside the session's project root")
+                write!(
+                    f,
+                    "the requested path is outside the session's project root"
+                )
             }
         }
     }
@@ -303,7 +306,10 @@ mod tests {
     fn snapshot_round_trips_unsaved_documents() {
         let dir = temp_dir("roundtrip");
         let documents = vec![
-            ("D:/work/app/A.kt".to_string(), "class A { /* unsaved */ }".to_string()),
+            (
+                "D:/work/app/A.kt".to_string(),
+                "class A { /* unsaved */ }".to_string(),
+            ),
             ("D:/work/app/B.kt".to_string(), "line1\nline2".to_string()),
         ];
         write_snapshot(&dir, &info("secret", 1000), &documents).unwrap();

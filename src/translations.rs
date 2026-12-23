@@ -86,7 +86,8 @@ pub fn parse(path: &str, text: &str) -> Vec<Translation> {
         }
         // `<stringfoo` is a different tag: a declaration needs a delimiter
         // right after the tag name.
-        if !tag["<string".len()..].starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/') {
+        if !tag["<string".len()..].starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/')
+        {
             continue;
         }
         let Some(key) = name_attribute(tag) else {
@@ -180,8 +181,7 @@ pub fn visible_locales(table: &[KeyRow], filter: &str) -> Vec<String> {
 
 /// Whether `row` has no value (or an empty one) for `locale`.
 fn is_missing(row: &KeyRow, locale: &str) -> bool {
-    !row
-        .values
+    !row.values
         .iter()
         .any(|(code, value)| code.as_str() == locale && !value.is_empty())
 }
@@ -214,10 +214,7 @@ pub fn missing_rows(table: &[KeyRow], locale: &str) -> Vec<String> {
 /// Unlike [`missing_rows`] this keeps the row itself, so the caller can show
 /// the key together with the locales it does have.
 pub fn filter_missing<'a>(table: &'a [KeyRow], locale: &str) -> Vec<&'a KeyRow> {
-    table
-        .iter()
-        .filter(|row| is_missing(row, locale))
-        .collect()
+    table.iter().filter(|row| is_missing(row, locale)).collect()
 }
 
 /// Missing-key count per locale: `(locale, count)`.
@@ -268,7 +265,11 @@ pub fn set_value(table: &mut [KeyRow], key: &str, locale: &str, value: &str) -> 
     let Some(row) = table.iter_mut().find(|row| row.key == key) else {
         return false;
     };
-    match row.values.iter_mut().find(|(code, _)| code.as_str() == locale) {
+    match row
+        .values
+        .iter_mut()
+        .find(|(code, _)| code.as_str() == locale)
+    {
         Some((_, existing)) => *existing = value.to_string(),
         None => {
             row.values.push((locale.to_string(), value.to_string()));
@@ -352,7 +353,8 @@ fn locale_of(path: &str) -> String {
 fn is_plain_values(path: &str) -> bool {
     path.split(['/', '\\'])
         .rev()
-        .find(|segment| segment.starts_with("values")) == Some("values")
+        .find(|segment| segment.starts_with("values"))
+        == Some("values")
 }
 
 /// The language/region part of a `values-*` qualifier list.
@@ -531,7 +533,10 @@ mod tests {
                 "<string name=\"x\">two</string>",
             ),
         ]);
-        assert_eq!(repeated[0].values, vec![("de".to_string(), "two".to_string())]);
+        assert_eq!(
+            repeated[0].values,
+            vec![("de".to_string(), "two".to_string())]
+        );
     }
 
     #[test]
@@ -574,7 +579,10 @@ mod tests {
         // Unsorted input still comes back sorted.
         let mut shuffled = rows.clone();
         shuffled.reverse();
-        assert_eq!(missing_rows(&shuffled, "fr"), vec!["app_name", "farewell", "greeting"]);
+        assert_eq!(
+            missing_rows(&shuffled, "fr"),
+            vec!["app_name", "farewell", "greeting"]
+        );
     }
 
     #[test]

@@ -288,7 +288,10 @@ mod tests {
     #[test]
     fn active_finds_marked_list_or_none() {
         let lists = parse(TEXT);
-        assert_eq!(active(&lists).map(|entry| entry.name.as_str()), Some("feature"));
+        assert_eq!(
+            active(&lists).map(|entry| entry.name.as_str()),
+            Some("feature")
+        );
         let plain = parse("[default] Main.kt\n");
         assert_eq!(active(&plain), None);
         assert_eq!(active(&[]), None);
@@ -342,10 +345,7 @@ mod tests {
                 active: true,
             },
         ];
-        assert_eq!(
-            serialize(&lists),
-            "[alpha] * A.kt, B.kt\n[zeta] Z.kt\n"
-        );
+        assert_eq!(serialize(&lists), "[alpha] * A.kt, B.kt\n[zeta] Z.kt\n");
     }
 
     #[test]

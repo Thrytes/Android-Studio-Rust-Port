@@ -513,7 +513,8 @@ mod tests {
         assert!(!exists(signing, "staging"));
 
         // create("...") declares one as well.
-        let created = "android {\n    buildTypes {\n        create(\"staging\") {\n        }\n    }\n}\n";
+        let created =
+            "android {\n    buildTypes {\n        create(\"staging\") {\n        }\n    }\n}\n";
         assert!(exists(created, "staging"));
     }
 

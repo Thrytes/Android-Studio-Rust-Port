@@ -74,12 +74,18 @@ pub fn scan(root: &Path) -> Vec<Resource> {
         scan_res_dir(&res_dir, &mut resources);
     }
     resources.sort_by(|a, b| {
-        (a.kind, a.name.as_str(), a.qualifiers.as_str(), a.path.as_path()).cmp(&(
-            b.kind,
-            b.name.as_str(),
-            b.qualifiers.as_str(),
-            b.path.as_path(),
-        ))
+        (
+            a.kind,
+            a.name.as_str(),
+            a.qualifiers.as_str(),
+            a.path.as_path(),
+        )
+            .cmp(&(
+                b.kind,
+                b.name.as_str(),
+                b.qualifiers.as_str(),
+                b.path.as_path(),
+            ))
     });
     resources
 }
@@ -175,7 +181,10 @@ fn collect_res_dirs(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
         if !metadata.is_dir() {
             continue;
         }
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
         if name == "res" {
             out.push(path);
             continue;
@@ -475,12 +484,21 @@ mod tests {
     #[test]
     fn scan_classifies_file_and_value_resources() {
         let tree = TempTree::new("scan");
-        tree.write("app/src/main/res/layout/activity_main.xml", "<LinearLayout/>");
-        tree.write("app/src/main/res/layout-land/activity_main.xml", "<LinearLayout/>");
+        tree.write(
+            "app/src/main/res/layout/activity_main.xml",
+            "<LinearLayout/>",
+        );
+        tree.write(
+            "app/src/main/res/layout-land/activity_main.xml",
+            "<LinearLayout/>",
+        );
         tree.write("app/src/main/res/drawable/icon.xml", "<shape/>");
         tree.write("app/src/main/res/drawable-hdpi/icon.png", "png");
         tree.write("app/src/main/res/drawable/button.9.png", "png");
-        tree.write("app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", "<adaptive-icon/>");
+        tree.write(
+            "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+            "<adaptive-icon/>",
+        );
         tree.write("app/src/main/res/raw/seed.json", "{}");
         tree.write("app/src/main/res/xml/backup_rules.xml", "<rules/>");
         tree.write(
@@ -523,9 +541,9 @@ mod tests {
         assert!(has(ResourceKind::Style, "AppTheme", ""));
         assert!(!has(ResourceKind::Other, "count", ""));
 
-        assert!(resources.windows(2).all(|w| {
-            (w[0].kind, w[0].name.as_str()) <= (w[1].kind, w[1].name.as_str())
-        }));
+        assert!(resources
+            .windows(2)
+            .all(|w| { (w[0].kind, w[0].name.as_str()) <= (w[1].kind, w[1].name.as_str()) }));
     }
 
     #[test]
@@ -535,7 +553,10 @@ mod tests {
             "app/src/main/res/values/strings.xml",
             "<resources><string name=\"kept\">x</string></resources>",
         );
-        tree.write("app/build/intermediates/runtime_symbol_list/debug/R.txt", "");
+        tree.write(
+            "app/build/intermediates/runtime_symbol_list/debug/R.txt",
+            "",
+        );
         tree.write(
             "app/build/generated/res/resValues/debug/values/generated.xml",
             "<resources><string name=\"generated\">x</string></resources>",

@@ -37,7 +37,11 @@ pub fn parse(text: &str) -> Option<Point> {
     if path.is_empty() || line == 0 || column == 0 {
         return None;
     }
-    Some(Point { path: path.to_string(), line, column })
+    Some(Point {
+        path: path.to_string(),
+        line,
+        column,
+    })
 }
 
 /// Render a point as `Main.kt:12:5`.
@@ -73,7 +77,11 @@ mod tests {
     use super::*;
 
     fn point(path: &str, line: usize, column: usize) -> Point {
-        Point { path: path.to_string(), line, column }
+        Point {
+            path: path.to_string(),
+            line,
+            column,
+        }
     }
 
     #[test]
@@ -88,8 +96,14 @@ mod tests {
 
     #[test]
     fn parse_handles_windows_drive_colons() {
-        assert_eq!(parse(r"C:\src\Main.kt:12:5"), Some(point(r"C:\src\Main.kt", 12, 5)));
-        assert_eq!(parse(r"C:\src\Main.kt:12"), Some(point(r"C:\src\Main.kt", 12, 1)));
+        assert_eq!(
+            parse(r"C:\src\Main.kt:12:5"),
+            Some(point(r"C:\src\Main.kt", 12, 5))
+        );
+        assert_eq!(
+            parse(r"C:\src\Main.kt:12"),
+            Some(point(r"C:\src\Main.kt", 12, 1))
+        );
     }
 
     #[test]

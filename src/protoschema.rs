@@ -59,7 +59,10 @@ pub fn parse_generated(text: &str) -> Vec<String> {
         // until the opening brace before deciding what the class implements.
         let mut header = lines[index][position..].to_string();
         let mut end = index;
-        while !header.contains('{') && !header.contains(';') && end + 1 < lines.len() && end - index < 8
+        while !header.contains('{')
+            && !header.contains(';')
+            && end + 1 < lines.len()
+            && end - index < 8
         {
             end += 1;
             header.push(' ');
@@ -122,10 +125,7 @@ fn generated_base(generated: &str) -> &str {
     let name = generated.trim();
     // Nested classes arrive as `Outer$Inner` and package-qualified names as
     // `com.example.Outer`; only the last segment names the message.
-    let simple = name
-        .rsplit(['.', '$'])
-        .next()
-        .unwrap_or(name);
+    let simple = name.rsplit(['.', '$']).next().unwrap_or(name);
     simple.strip_suffix("OuterClass").unwrap_or(simple)
 }
 
@@ -336,10 +336,8 @@ fn join_type(tokens: &[Token]) -> String {
     for token in tokens {
         let text = token.text.as_str();
         let tight_before = matches!(text, "," | ">" | "]" | ")" | "." | "<");
-        let tight_after_previous = out.ends_with('<')
-            || out.ends_with('[')
-            || out.ends_with('(')
-            || out.ends_with('.');
+        let tight_after_previous =
+            out.ends_with('<') || out.ends_with('[') || out.ends_with('(') || out.ends_with('.');
         if !out.is_empty() && !tight_before && !tight_after_previous {
             out.push(' ');
         }
@@ -418,10 +416,7 @@ fn tokenize(text: &str) -> Vec<Token> {
                         break;
                     }
                 }
-                tokens.push(Token {
-                    text: ident,
-                    line,
-                });
+                tokens.push(Token { text: ident, line });
             }
             _ => tokens.push(Token {
                 text: ch.to_string(),
@@ -518,7 +513,10 @@ message Address {\n  string city = 1;\n}\n";
         let messages = parse_proto(PROTO);
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].0, "Address");
-        assert_eq!(messages[0].1, vec![("string".to_string(), "city".to_string())]);
+        assert_eq!(
+            messages[0].1,
+            vec![("string".to_string(), "city".to_string())]
+        );
         assert_eq!(messages[1].0, "User");
     }
 
@@ -541,10 +539,7 @@ message Address {\n  string city = 1;\n}\n";
 
     #[test]
     fn navigates_simple_generated_class() {
-        assert_eq!(
-            navigate("User", PROTO),
-            Some(("User".to_string(), 3))
-        );
+        assert_eq!(navigate("User", PROTO), Some(("User".to_string(), 3)));
     }
 
     #[test]
@@ -591,6 +586,9 @@ public final class Order extends com.google.protobuf.GeneratedMessageV3 implemen
         assert!(parse_generated("").is_empty());
         assert_eq!(navigate("User", ""), None);
         assert!(fields_of("", "User").is_empty());
-        assert_eq!(summary("", ""), "0 message(s), 0 generated class(es), 0 matched");
+        assert_eq!(
+            summary("", ""),
+            "0 message(s), 0 generated class(es), 0 matched"
+        );
     }
 }

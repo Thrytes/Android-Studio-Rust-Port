@@ -60,7 +60,11 @@ pub fn parse(text: &str) -> Vec<Reverse> {
         })
         .collect();
     // Remote port is the primary key; serial breaks ties for a conflicted port.
-    mappings.sort_by(|a, b| a.remote.cmp(&b.remote).then_with(|| a.serial.cmp(&b.serial)));
+    mappings.sort_by(|a, b| {
+        a.remote
+            .cmp(&b.remote)
+            .then_with(|| a.serial.cmp(&b.serial))
+    });
     mappings
 }
 
@@ -163,9 +167,21 @@ mod tests {
         assert_eq!(
             parse(text),
             vec![
-                Reverse { serial: "a".into(), remote: 8080, local: 2 },
-                Reverse { serial: "b".into(), remote: 8080, local: 3 },
-                Reverse { serial: "b".into(), remote: 9090, local: 1 },
+                Reverse {
+                    serial: "a".into(),
+                    remote: 8080,
+                    local: 2
+                },
+                Reverse {
+                    serial: "b".into(),
+                    remote: 8080,
+                    local: 3
+                },
+                Reverse {
+                    serial: "b".into(),
+                    remote: 9090,
+                    local: 1
+                },
             ]
         );
     }
@@ -183,13 +199,21 @@ mod tests {
             abc123 tcp:8080 tcp:3000\n";
         assert_eq!(
             parse(text),
-            vec![Reverse { serial: "abc123".into(), remote: 8080, local: 3000 }]
+            vec![Reverse {
+                serial: "abc123".into(),
+                remote: 8080,
+                local: 3000
+            }]
         );
     }
 
     #[test]
     fn device_url_uses_remote_port() {
-        let mapping = Reverse { serial: "abc123".into(), remote: 8080, local: 3000 };
+        let mapping = Reverse {
+            serial: "abc123".into(),
+            remote: 8080,
+            local: 3000,
+        };
         assert_eq!(device_url(&mapping), "http://127.0.0.1:8080");
     }
 
@@ -208,8 +232,16 @@ mod tests {
     #[test]
     fn summary_counts_mappings_and_devices() {
         let items = vec![
-            Reverse { serial: "a".into(), remote: 8080, local: 1 },
-            Reverse { serial: "b".into(), remote: 9090, local: 2 },
+            Reverse {
+                serial: "a".into(),
+                remote: 8080,
+                local: 1,
+            },
+            Reverse {
+                serial: "b".into(),
+                remote: 9090,
+                local: 2,
+            },
         ];
         assert_eq!(summary(&items), "2 reverse(s) on 2 device(s)");
     }

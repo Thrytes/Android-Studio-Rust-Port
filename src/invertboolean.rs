@@ -230,7 +230,8 @@ fn assignment(text: &str, from: usize) -> Option<usize> {
         }
         let previous = index.checked_sub(1).map(|before| bytes[before]);
         let next = bytes.get(index + 1).copied();
-        if next == Some(b'=') || next == Some(b'>')
+        if next == Some(b'=')
+            || next == Some(b'>')
             || matches!(previous, Some(b'=' | b'!' | b'<' | b'>' | b'-'))
         {
             continue;

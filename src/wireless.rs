@@ -87,10 +87,7 @@ pub fn redact(input: &PairingInput) -> String {
 ///
 /// Callers validate with [`validate_pairing`] first.
 pub fn pair_args(input: &PairingInput) -> Vec<String> {
-    vec![
-        "pair".to_string(),
-        format!("{}:{}", input.host, input.port),
-    ]
+    vec!["pair".to_string(), format!("{}:{}", input.host, input.port)]
 }
 
 /// Validate that `host` is a non-empty IPv4 address or hostname without spaces.

@@ -879,11 +879,7 @@ annotation class ThemePreviews
                 "annotation class ThemePreviews {\n    @Preview(uiMode = \"night\")\n}\n",
             ),
         ];
-        let configs = expand_across(
-            &files,
-            "ThemePreviews",
-            &params(&[("fontScale", "2.0")]),
-        );
+        let configs = expand_across(&files, "ThemePreviews", &params(&[("fontScale", "2.0")]));
         assert_eq!(configs.len(), 1);
         assert_eq!(configs[0].name, "ThemePreviews");
         assert_eq!(
@@ -990,10 +986,7 @@ annotation class ThemePreviews {
         assert_eq!(configs[1].params, params(&[("uiMode", "\"night\"")]));
 
         // The project-wide form deduplicates identical entries.
-        let files = vec![
-            file("Theme.kt", text),
-            file("Copy.kt", text),
-        ];
+        let files = vec![file("Theme.kt", text), file("Copy.kt", text)];
         assert_eq!(collect_variants(&files).len(), 2);
     }
 }

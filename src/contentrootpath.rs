@@ -77,7 +77,11 @@ pub fn relative(path: &str, module_root: &str) -> Option<String> {
     let root = normalize(module_root);
     if root.is_empty() {
         // Everything is relative to nothing; avoid a leading separator.
-        return Some(if path.is_empty() { ".".to_string() } else { path });
+        return Some(if path.is_empty() {
+            ".".to_string()
+        } else {
+            path
+        });
     }
     // `get` instead of slicing: a non-ASCII root could end mid-character.
     let prefix = path.get(..root.len())?;
@@ -286,14 +290,8 @@ mod tests {
     #[test]
     fn copy_text_uses_the_root_or_the_normalized_path() {
         let roots = roots(&[("app", "D:/proj/app")]);
-        assert_eq!(
-            copy_text(r"D:\proj\app\src\Main.kt", &roots),
-            "src/Main.kt"
-        );
-        assert_eq!(
-            copy_text(r"E:\other\..\x\Main.kt", &roots),
-            "E:/x/Main.kt"
-        );
+        assert_eq!(copy_text(r"D:\proj\app\src\Main.kt", &roots), "src/Main.kt");
+        assert_eq!(copy_text(r"E:\other\..\x\Main.kt", &roots), "E:/x/Main.kt");
     }
 
     #[test]
@@ -309,17 +307,20 @@ mod tests {
     fn roots_from_dirs_keeps_remapped_directories() {
         let dirs = vec![
             (":app".to_string(), r"D:\proj\app".to_string()),
-            (":mobile".to_string(), r"D:\proj\products\client".to_string()),
-            (":mobile".to_string(), r"D:\proj\products\client\".to_string()),
+            (
+                ":mobile".to_string(),
+                r"D:\proj\products\client".to_string(),
+            ),
+            (
+                ":mobile".to_string(),
+                r"D:\proj\products\client\".to_string(),
+            ),
         ];
         assert_eq!(
             roots_from_dirs(&dirs),
             vec![
                 ("app".to_string(), "D:/proj/app".to_string()),
-                (
-                    "mobile".to_string(),
-                    "D:/proj/products/client".to_string()
-                ),
+                ("mobile".to_string(), "D:/proj/products/client".to_string()),
             ]
         );
     }
@@ -332,9 +333,6 @@ mod tests {
             copy_text(r"D:\proj\app\..\Main.kt", &roots),
             "D:/proj/Main.kt"
         );
-        assert_eq!(
-            summary("D:/proj/Main.kt", &roots),
-            "D:/proj/Main.kt"
-        );
+        assert_eq!(summary("D:/proj/Main.kt", &roots), "D:/proj/Main.kt");
     }
 }

@@ -57,7 +57,9 @@ pub fn parse_junit_xml(xml: &str) -> Vec<TestSuite> {
     let mut pos = 0;
 
     while pos < xml.len() {
-        let Some(offset) = xml[pos..].find('<') else { break };
+        let Some(offset) = xml[pos..].find('<') else {
+            break;
+        };
         let text = &xml[pos..pos + offset];
         pos += offset;
         if in_message {
@@ -82,7 +84,10 @@ pub fn parse_junit_xml(xml: &str) -> Vec<TestSuite> {
         let raw = &rest[..end];
         pos += end;
 
-        if let Some(body) = raw.strip_prefix("</").and_then(|body| body.strip_suffix('>')) {
+        if let Some(body) = raw
+            .strip_prefix("</")
+            .and_then(|body| body.strip_suffix('>'))
+        {
             match tag_name(body) {
                 "testsuite" => {
                     open_suites.pop();
@@ -94,7 +99,10 @@ pub fn parse_junit_xml(xml: &str) -> Vec<TestSuite> {
             continue;
         }
 
-        let Some(body) = raw.strip_prefix('<').and_then(|body| body.strip_suffix('>')) else {
+        let Some(body) = raw
+            .strip_prefix('<')
+            .and_then(|body| body.strip_suffix('>'))
+        else {
             continue;
         };
         let self_closing = body.trim_end().ends_with('/');
@@ -112,7 +120,9 @@ pub fn parse_junit_xml(xml: &str) -> Vec<TestSuite> {
             "testsuite" => {
                 let index = suites.len();
                 suites.push(TestSuite {
-                    name: attr_value(content, "name").map(decode_entities).unwrap_or_default(),
+                    name: attr_value(content, "name")
+                        .map(decode_entities)
+                        .unwrap_or_default(),
                     cases: Vec::new(),
                 });
                 if !self_closing {
@@ -145,7 +155,9 @@ pub fn parse_junit_xml(xml: &str) -> Vec<TestSuite> {
 pub fn parse_gradle_test_output(text: &str) -> Vec<TestCase> {
     let mut cases = Vec::new();
     for line in text.lines() {
-        let Some((head, status)) = split_status(line.trim()) else { continue };
+        let Some((head, status)) = split_status(line.trim()) else {
+            continue;
+        };
         let (class, name) = match head.split_once(" > ") {
             Some((class, name)) => (class.trim(), name.trim()),
             None => ("", head.trim()),
@@ -239,8 +251,12 @@ pub fn test_filter_args(filter: &TestFilter) -> Vec<String> {
 /// Append a testcase to the innermost open suite and return where it landed.
 fn push_case(suites: &mut Vec<TestSuite>, open_suites: &[usize], tag: &str) -> (usize, usize) {
     let case = TestCase {
-        class: attr_value(tag, "classname").map(decode_entities).unwrap_or_default(),
-        name: attr_value(tag, "name").map(decode_entities).unwrap_or_default(),
+        class: attr_value(tag, "classname")
+            .map(decode_entities)
+            .unwrap_or_default(),
+        name: attr_value(tag, "name")
+            .map(decode_entities)
+            .unwrap_or_default(),
         status: TestStatus::Passed,
         duration_ms: attr_value(tag, "time").and_then(seconds_to_ms),
         message: None,
@@ -264,7 +280,9 @@ fn push_case(suites: &mut Vec<TestSuite>, open_suites: &[usize], tag: &str) -> (
 
 /// Apply a `<failure>`, `<error>` or `<skipped>` child to the open case.
 fn mark_case(suites: &mut [TestSuite], open_case: Option<(usize, usize)>, name: &str, tag: &str) {
-    let Some((suite, case)) = open_case else { return };
+    let Some((suite, case)) = open_case else {
+        return;
+    };
     let Some(target) = suites
         .get_mut(suite)
         .and_then(|suite| suite.cases.get_mut(case))
@@ -286,7 +304,9 @@ fn append_message(suites: &mut [TestSuite], open_case: Option<(usize, usize)>, t
     if text.trim().is_empty() {
         return;
     }
-    let Some((suite, case)) = open_case else { return };
+    let Some((suite, case)) = open_case else {
+        return;
+    };
     let Some(target) = suites
         .get_mut(suite)
         .and_then(|suite| suite.cases.get_mut(case))
@@ -333,9 +353,7 @@ fn tag_name(body: &str) -> &str {
 fn attr_value<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
     let mut rest = tag.trim_start();
     // Skip the element name; it is not an attribute.
-    let name_end = rest
-        .find(|c: char| c.is_whitespace())
-        .unwrap_or(rest.len());
+    let name_end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
     rest = &rest[name_end..];
 
     loop {

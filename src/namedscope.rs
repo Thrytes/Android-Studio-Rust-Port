@@ -87,10 +87,7 @@ pub fn matches(scope: &Scope, path: &str) -> bool {
 pub fn glob_match(pattern: &str, path: &str) -> bool {
     let pattern = normalize(pattern);
     let path = normalize(path);
-    let pattern: Vec<&str> = pattern
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
+    let pattern: Vec<&str> = pattern.split('/').filter(|part| !part.is_empty()).collect();
     let path: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     match_segments(&pattern, &path)
 }
@@ -183,7 +180,10 @@ pub fn merge(a: &Scope, b: &Scope) -> Scope {
 
 /// A one-line hint that the same scope can be handed to another tool.
 pub fn reuse_note(scope: &Scope) -> String {
-    format!("{} can be shared by any tool that takes a scope", scope.name)
+    format!(
+        "{} can be shared by any tool that takes a scope",
+        scope.name
+    )
 }
 
 /// Compact description for a status line or tool tip.
@@ -260,10 +260,7 @@ exclude = build/**
     fn matches_any_include_pattern() {
         let scope = parse(PRODUCTION);
         assert!(matches(&scope, "src/main/kotlin/com/example/Main.kt"));
-        assert!(!matches(
-            &scope,
-            "src/test/kotlin/com/example/MainTest.kt"
-        ));
+        assert!(!matches(&scope, "src/test/kotlin/com/example/MainTest.kt"));
     }
 
     #[test]
@@ -330,9 +327,8 @@ exclude = build/**
 
     #[test]
     fn summary_counts_patterns() {
-        let scope = parse(
-            "name = production\ninclude = src/**\ninclude = test/**\nexclude = build/**\n",
-        );
+        let scope =
+            parse("name = production\ninclude = src/**\ninclude = test/**\nexclude = build/**\n");
         assert_eq!(summary(&scope), "production: 2 include(s), 1 exclude(s)");
     }
 

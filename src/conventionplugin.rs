@@ -69,10 +69,7 @@ pub fn parse(files: &[(String, &str)]) -> Vec<Plugin> {
 /// Both the plugins-block form `id("x")` and the script form
 /// `apply(plugin = "x")` count.
 pub fn apply_sites(files: &[(String, &str)], id: &str) -> Vec<(String, usize)> {
-    let needles = [
-        format!("id(\"{id}\")"),
-        format!("apply(plugin = \"{id}\")"),
-    ];
+    let needles = [format!("id(\"{id}\")"), format!("apply(plugin = \"{id}\")")];
     let mut sites = Vec::new();
     for (path, text) in files {
         for (index, line) in text.lines().enumerate() {
@@ -338,7 +335,10 @@ mod tests {
     #[test]
     fn parse_finds_a_registration_in_build_logic() {
         let files = [
-            file("app/build.gradle.kts", "plugins {\n    id(\"com.app.convention\")\n}\n"),
+            file(
+                "app/build.gradle.kts",
+                "plugins {\n    id(\"com.app.convention\")\n}\n",
+            ),
             file(
                 "build-logic/src/main/kotlin/convention.gradle.kts",
                 "register(\"com.app.convention\") { AppConventionPlugin() }\n",
@@ -451,7 +451,10 @@ mod tests {
     #[test]
     fn implementation_location_finds_the_registration_line() {
         let files = [
-            file("app/build.gradle.kts", "plugins {\n    id(\"com.app.convention\")\n}\n"),
+            file(
+                "app/build.gradle.kts",
+                "plugins {\n    id(\"com.app.convention\")\n}\n",
+            ),
             file(
                 "build-logic/src/main/kotlin/convention.gradle.kts",
                 "// registrations\nregister(\"com.app.convention\") { AppConventionPlugin() }\n",
@@ -509,7 +512,10 @@ mod tests {
         assert!(jump_target(&files, "missing.gradle.kts", 1).is_none());
         let unpaired = [file("app/build.gradle.kts", "id(\"com.app.orphan\")\n")];
         assert!(jump_target(&unpaired, "app/build.gradle.kts", 1).is_none());
-        let commented = [file("app/build.gradle.kts", "// id(\"com.app.convention\")\n")];
+        let commented = [file(
+            "app/build.gradle.kts",
+            "// id(\"com.app.convention\")\n",
+        )];
         assert!(jump_target(&commented, "app/build.gradle.kts", 1).is_none());
     }
 }

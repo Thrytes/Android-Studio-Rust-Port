@@ -159,11 +159,7 @@ impl Session {
     /// `abc1234: 40 line(s), 3 deleted` for the view header.
     pub fn summary(&self) -> String {
         match self.revision() {
-            Some(revision) => format!(
-                "{}, {} deleted",
-                summary(revision),
-                self.deleted().len()
-            ),
+            Some(revision) => format!("{}, {} deleted", summary(revision), self.deleted().len()),
             None => format!("{} revision(s), none selected", self.revisions.len()),
         }
     }
@@ -311,7 +307,11 @@ line two\n";
     fn resolve_rejects_ambiguous_and_missing() {
         let revisions = parse_revisions("=== abc1111\nA\n=== abc2222\nB\n");
         let err = resolve(&revisions, "abc").unwrap_err();
-        assert!(err.contains("abc1111") && err.contains("abc2222"), "{}", err);
+        assert!(
+            err.contains("abc1111") && err.contains("abc2222"),
+            "{}",
+            err
+        );
         assert!(resolve(&revisions, "zzz").is_err());
         assert!(resolve(&revisions, "").is_err());
         assert!(resolve(&[], "abc").is_err());

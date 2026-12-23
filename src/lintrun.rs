@@ -430,10 +430,7 @@ mod tests {
             <issue id="D" severity="Information" message="info"><location file="d.kt" line="4"/></issue>
         </issues>"#;
         let parsed = parse_xml(xml);
-        let severities: Vec<&str> = parsed
-            .iter()
-            .map(|issue| issue.severity.as_str())
-            .collect();
+        let severities: Vec<&str> = parsed.iter().map(|issue| issue.severity.as_str()).collect();
         assert_eq!(severities, vec!["error", "error", "warning", "info"]);
         assert_eq!(
             parse_text("Information: Something [SomeId]")[0].severity,
@@ -459,7 +456,11 @@ mod tests {
 
     #[test]
     fn ids_are_unique_and_sorted() {
-        let issues = vec![issue("B", "error"), issue("A", "warning"), issue("B", "info")];
+        let issues = vec![
+            issue("B", "error"),
+            issue("A", "warning"),
+            issue("B", "info"),
+        ];
         assert_eq!(ids(&issues), vec!["A".to_string(), "B".to_string()]);
     }
 

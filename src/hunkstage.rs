@@ -292,7 +292,10 @@ impl Session {
 
     /// Hunks with at least one selected line.
     pub fn staged_hunks(&self) -> usize {
-        self.selected.iter().filter(|lines| !lines.is_empty()).count()
+        self.selected
+            .iter()
+            .filter(|lines| !lines.is_empty())
+            .count()
     }
 
     /// Whether nothing is selected, so there is no patch to stage.
@@ -422,7 +425,8 @@ index 1111111..2222222 100644
 +add();
 ";
 
-    const ONE_HUNK: &str = "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,3 +1,4 @@\n keep\n-old\n+new\n+extra\n tail\n";
+    const ONE_HUNK: &str =
+        "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,3 +1,4 @@\n keep\n-old\n+new\n+extra\n tail\n";
 
     fn one_hunk() -> Hunk {
         parse(ONE_HUNK).remove(0)
@@ -482,11 +486,7 @@ index 1111111..2222222 100644
         assert_eq!(staged.header, "@@ -1,3 +1,3 @@");
         assert_eq!(
             staged.lines,
-            vec![
-                " keep".to_string(),
-                " old".to_string(),
-                " tail".to_string(),
-            ]
+            vec![" keep".to_string(), " old".to_string(), " tail".to_string(),]
         );
     }
 
@@ -587,7 +587,10 @@ index 1111111..2222222 100644
         let patch = session.patch();
         assert!(patch.starts_with("--- a/src/demo.rs\n+++ b/src/demo.rs\n"));
         assert!(patch.contains("@@ -10,2 +11,2 @@"), "{patch}");
-        assert!(!patch.contains("fn main()"), "unstaged hunk leaked: {patch}");
+        assert!(
+            !patch.contains("fn main()"),
+            "unstaged hunk leaked: {patch}"
+        );
     }
 
     #[test]

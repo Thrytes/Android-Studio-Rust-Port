@@ -154,7 +154,13 @@ pub fn from_build_model(module_dir: &str, variant: &str, extra_dirs: &[String]) 
 
     let mut paths = Vec::new();
     if !variant.is_empty() {
-        for generator in ["kapt", "kaptKotlin", "buildConfig", "apt", "navigation-args"] {
+        for generator in [
+            "kapt",
+            "kaptKotlin",
+            "buildConfig",
+            "apt",
+            "navigation-args",
+        ] {
             paths.push(format!(
                 "{prefix}build/generated/source/{generator}/{variant}"
             ));
@@ -222,11 +228,7 @@ pub fn class_name(root: &SourceRoot, file: &str) -> Option<String> {
 /// ran, the caller passes the files it wrote and they resolve by name even
 /// though `build/` is excluded from scanning. When several roots nest, the
 /// most specific one names the class. The first file for a name wins.
-pub fn class_index(
-    roots: &[SourceRoot],
-    files: &[String],
-    variant: &str,
-) -> Vec<ClassEntry> {
+pub fn class_index(roots: &[SourceRoot], files: &[String], variant: &str) -> Vec<ClassEntry> {
     let navigable_roots = navigable(roots, variant);
     let mut seen = HashSet::new();
     let mut index = Vec::new();
@@ -256,14 +258,11 @@ pub fn class_index(
 
 /// Look a class up by fully qualified name, then by its simple name.
 pub fn find_class<'a>(index: &'a [ClassEntry], name: &str) -> Option<&'a ClassEntry> {
-    index
-        .iter()
-        .find(|entry| entry.name == name)
-        .or_else(|| {
-            index
-                .iter()
-                .find(|entry| entry.name.rsplit('.').next() == Some(name))
-        })
+    index.iter().find(|entry| entry.name == name).or_else(|| {
+        index
+            .iter()
+            .find(|entry| entry.name.rsplit('.').next() == Some(name))
+    })
 }
 
 /// Path segments of `file` after `root`, or `None` when it is not inside it.
@@ -282,7 +281,6 @@ fn relative_segments<'a>(file: &'a str, root: &str) -> Option<Vec<&'a str>> {
     }
     Some(file_parts[root_parts.len()..].to_vec())
 }
-
 
 ///
 /// Input order is kept. The build writes many directories that are not source
@@ -476,10 +474,7 @@ mod tests {
             classified("build/generated/source/buildConfig/debug").kind,
             "buildConfig"
         );
-        assert_eq!(
-            classified("build/generated/source/apt/release").kind,
-            "apt"
-        );
+        assert_eq!(classified("build/generated/source/apt/release").kind, "apt");
         let classes = classified("build/tmp/kotlin-classes/release");
         assert_eq!(classes.kind, "kotlinClasses");
         assert!(classes.generated);
@@ -623,8 +618,7 @@ mod tests {
         ];
         let roots = from_build_model("app", "debug", &extras);
         assert_eq!(roots.iter().filter(|root| root.kind == "kapt").count(), 1);
-        let handwritten: Vec<&SourceRoot> =
-            roots.iter().filter(|root| !root.generated).collect();
+        let handwritten: Vec<&SourceRoot> = roots.iter().filter(|root| !root.generated).collect();
         assert_eq!(handwritten.len(), 1);
         assert_eq!(handwritten[0].path, "app/src/main/kotlin");
         // Unknown extras are dropped, exactly like parse().
@@ -726,10 +720,7 @@ mod tests {
             paths("release"),
             vec!["src/main/kotlin", "build/generated/kotlin"]
         );
-        assert_eq!(
-            paths(""),
-            vec!["src/main/kotlin", "build/generated/kotlin"]
-        );
+        assert_eq!(paths(""), vec!["src/main/kotlin", "build/generated/kotlin"]);
     }
 
     #[test]
@@ -739,9 +730,9 @@ mod tests {
         assert!(roots
             .iter()
             .any(|root| root.path == "app/src/main/kotlin" && !root.generated));
-        assert!(roots.iter().any(|root| root.path
-            == "app/build/generated/source/kapt/debug"
-            && root.generated));
+        assert!(roots
+            .iter()
+            .any(|root| root.path == "app/build/generated/source/kapt/debug" && root.generated));
         assert!(!roots[0].generated);
 
         // A generated dir already in the tree is not listed twice.

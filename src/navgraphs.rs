@@ -377,9 +377,10 @@ fn contains_id(graph: &NavGraph, id: &str) -> bool {
     if find_destination(graph, id).is_some() {
         return true;
     }
-    graph.children.iter().any(|child| {
-        bare_id(&child.id) == wanted || contains_id(child, id)
-    })
+    graph
+        .children
+        .iter()
+        .any(|child| bare_id(&child.id) == wanted || contains_id(child, id))
 }
 
 /// Resolve the entry point of a graph. A start destination that names a nested
@@ -479,11 +480,7 @@ fn graph_at_mut<'a>(graph: &'a mut NavGraph, path: &[usize]) -> &'a mut NavGraph
 /// yet, the moved destination becomes its start. If the parent's start was the
 /// moved destination, the parent now starts at the child graph so the tree stays
 /// valid.
-pub fn move_into(
-    parent: &NavGraph,
-    child_id: &str,
-    destination: &str,
-) -> Result<NavGraph, String> {
+pub fn move_into(parent: &NavGraph, child_id: &str, destination: &str) -> Result<NavGraph, String> {
     let wanted = bare_id(destination);
     if bare_id(child_id).is_empty() {
         return Err("nested graph id is empty".to_string());
@@ -498,10 +495,19 @@ pub fn move_into(
         .destinations
         .iter()
         .position(|candidate| bare_id(&candidate.id) == wanted)
-        .ok_or_else(|| format!("destination '{}' not found in graph '{}'", destination, parent.id))?;
+        .ok_or_else(|| {
+            format!(
+                "destination '{}' not found in graph '{}'",
+                destination, parent.id
+            )
+        })?;
 
-    let child_bare = bare_id(&find_graph(parent, child_id).expect("path came from this graph").id)
-        .to_string();
+    let child_bare = bare_id(
+        &find_graph(parent, child_id)
+            .expect("path came from this graph")
+            .id,
+    )
+    .to_string();
     let mut moved = parent.clone();
     let destination = moved.destinations.remove(index);
     let destination_id = destination.id.clone();

@@ -381,8 +381,7 @@ mod tests {
 
     #[test]
     fn markers_are_sorted_by_line() {
-        let text =
-            "class App {\n    fun main() {\n    }\n\n    @Test\n    fun testX() {\n    }\n}";
+        let text = "class App {\n    fun main() {\n    }\n\n    @Test\n    fun testX() {\n    }\n}";
         let lines: Vec<usize> = markers(text).iter().map(|marker| marker.line).collect();
         assert_eq!(lines, vec![1, 2, 6]);
     }

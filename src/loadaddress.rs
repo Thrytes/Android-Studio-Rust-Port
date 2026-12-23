@@ -211,7 +211,10 @@ mod tests {
 
         assert_eq!(
             parse_debugger(text),
-            vec![lib("libbar.so", 0x7f8abc0000), lib("libfoo.so", 0x7f8abd0000)]
+            vec![
+                lib("libbar.so", 0x7f8abc0000),
+                lib("libfoo.so", 0x7f8abd0000)
+            ]
         );
     }
 
@@ -219,10 +222,7 @@ mod tests {
     fn parses_bracketed_image_list_range() {
         let text = "[ 12] 0x0000007f8abc0000-0x0000007f8abd0000 libfoo.so";
 
-        assert_eq!(
-            parse_debugger(text),
-            vec![lib("libfoo.so", 0x7f8abc0000)]
-        );
+        assert_eq!(parse_debugger(text), vec![lib("libfoo.so", 0x7f8abc0000)]);
     }
 
     #[test]
@@ -234,7 +234,10 @@ mod tests {
 
         assert_eq!(
             parse_maps(text),
-            vec![lib("libbar.so", 0x7f8abe0000), lib("libfoo.so", 0x7f8abc0000)]
+            vec![
+                lib("libbar.so", 0x7f8abe0000),
+                lib("libfoo.so", 0x7f8abc0000)
+            ]
         );
     }
 

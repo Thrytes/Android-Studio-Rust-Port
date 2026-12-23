@@ -27,13 +27,13 @@ helper; groups 29 and 30 are 20/20 partial.
 
 | Candidate | Evidence required | Current state |
 |---|---|---|
-| v0.1 | Safe everyday editing, real project sync, build, tests and deployment | Partial: editing, sync, build and deploy paths exist and are tested on fixtures; real Gradle/device acceptance is unrecorded (JDK, Android SDK and a device are present in the 2026-12-21 environment). |
+| v0.1 | Safe everyday editing, real project sync, build, tests and deployment | Partial: editing, sync, build and deploy paths exist and are tested on fixtures; real Gradle suites 4/4 PASS and device rows are recorded (40 PASS, 0 FAIL, 1 SKIPPED-API28, 9 BLOCKED - `DEVICE-EVIDENCE.md`); a debug session is not recorded. The Redmi 6A (`dea7de7b7d29`, API 28) is disconnected now. |
 | v0.2 | Shared production services, catalog reconciliation and working subsystem integration | Partial: action registry, edit transactions, debug session, task runner, device operations and the 800-row ledger exist; 231 rows are `partial` and 173 `helper`. |
 | v0.3 | Public-alpha candidate: downloadable Windows build, polished UI, reproducible benchmarks, ten-project compatibility report | Not met: no installer yet, GUI benchmark numbers unmeasured, compatibility tier 0 (fixtures) only. |
 | v0.4 | Verified Linux workflows and platform abstractions | Not met: Windows-first; Linux workflows have not been run. |
 | v0.5 | Equivalent GUI, CLI and MCP workflows | Partial: CLI subcommands and the read-only MCP server exist; equivalence replay is not complete. |
 | v0.6 | Validated language providers and safe semantic edits | Partial: refactorings and Kotlin LSP integration exist; provider comparisons against compiler output are not complete. |
-| v0.7 | Real preview, debugging and profiling workflows | Partial: Compose preview compilation is blocked without a Kotlin/Compose host; JDWP and profiler tooling exist, a device is attached, but no device session is recorded. |
+| v0.7 | Real preview, debugging and profiling workflows | Partial: Compose preview compilation is blocked without a Kotlin/Compose host; JDWP and profiler tooling exist, but no device debug session is recorded. The Redmi 6A (`dea7de7b7d29`, API 28) is disconnected now. |
 | v0.8 | Working extension SDK and verified macOS workflows | Not met: the extension SDK and macOS workflows are not started. |
 | v0.9 | Compatibility expansion, long-running stability and documented upgrade recovery | Not met: compatibility expansion, stability soak and upgrade recovery are not started. |
 | v1.0 | Production acceptance of supported workflows with disclosed limitations | Not met: production acceptance is not established. |
@@ -67,14 +67,16 @@ helper; groups 29 and 30 are 20/20 partial.
 
 ### Device rows
 
-- 38 A4 rows (device/emulator tools, sensors, camera, network shaping, test
-  broadcast, permissions, backups, ...) need an authorized Android device or
-  emulator; several also need a specific AVD profile (foldable, automotive, TV,
-  Wear).
+- `DEVICE-EVIDENCE.md` records 40 device rows PASS, 0 FAIL, 1 SKIPPED-API28
+  (RS-164) and 9 BLOCKED (RS-144, RS-148, RS-166, RS-569, RS-598, RS-750,
+  RS-751, RS-753, RS-789) on the Redmi 6A (API 28, `dea7de7b7d29`, disconnected
+  now) and an emulator. The blocked rows need Compose fixtures, a hosted
+  remote-device account, Wear devices, a companion device, a foreground-service
+  fixture or host audio capture; a debug session is not recorded.
 - RS-166 (remote device, A4.058) stays blocked: it needs a hosted
   remote-device provider account/credential, and no provider API client exists.
-- Real Gradle acceptance also needs the Android SDK, JDK and a warm Gradle
-  cache (also for creating or wiping real AVDs).
+- Real Gradle acceptance passed 4/4 suites on 2026-12-21 with the Android SDK,
+  JDK 21 and a warm Gradle cache (`.coding-progress/REAL-TOOLCHAIN-REPORT.md`).
 
 ### Compose host
 
@@ -110,7 +112,9 @@ helper; groups 29 and 30 are 20/20 partial.
    once the JDK, Android SDK, network and Gradle cache are available.
 5. Package the Windows portable archive/installer and keep it labelled unsigned
    until signing is authorized.
-6. Add device deployment and debug rows when a device is authorized.
+6. Device deployment rows are recorded (`DEVICE-EVIDENCE.md`); reconnect the
+   Redmi 6A (`dea7de7b7d29`, API 28, disconnected now) to close the 9 blocked
+   rows and record a debug session.
 7. Continue editor scalability work and the remaining partial rows as their
    owners free up.
 

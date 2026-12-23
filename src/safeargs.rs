@@ -116,7 +116,11 @@ pub fn summary(directions: &[Directions]) -> String {
     if described.is_empty() {
         format!("{} direction(s):", directions.len())
     } else {
-        format!("{} direction(s): {}", directions.len(), described.join(", "))
+        format!(
+            "{} direction(s): {}",
+            directions.len(),
+            described.join(", ")
+        )
     }
 }
 
@@ -337,8 +341,14 @@ class HomeFragmentDirections private constructor() {
             action_id("actionHomeToDetail"),
             Some("home_to_detail".to_string())
         );
-        assert_eq!(action_id("actionHTTPServer"), Some("http_server".to_string()));
-        assert_eq!(action_id("actionDetail2Edit"), Some("detail2_edit".to_string()));
+        assert_eq!(
+            action_id("actionHTTPServer"),
+            Some("http_server".to_string())
+        );
+        assert_eq!(
+            action_id("actionDetail2Edit"),
+            Some("detail2_edit".to_string())
+        );
     }
 
     #[test]

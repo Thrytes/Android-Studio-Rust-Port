@@ -417,7 +417,12 @@ fn is_trailing_call(line: &str) -> bool {
         None => return false,
     };
     let callee = line[..open].trim_end();
-    if !callee.chars().last().map(is_ident_continue).unwrap_or(false) {
+    if !callee
+        .chars()
+        .last()
+        .map(is_ident_continue)
+        .unwrap_or(false)
+    {
         return false;
     }
     matching_delim(line, open, '(', ')') == Some(line.len() - 1)

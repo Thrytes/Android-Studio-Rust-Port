@@ -86,9 +86,8 @@ pub fn parse(xml: &str) -> Vec<DeepLink> {
                 // `<fragment ... />` has no children, so it must not leak its
                 // id into deep links declared later.
                 if !self_closing {
-                    let destination = destination_name(
-                        attr_value(&attrs, "android:id").unwrap_or_default(),
-                    );
+                    let destination =
+                        destination_name(attr_value(&attrs, "android:id").unwrap_or_default());
                     open.push((element, destination));
                 }
             }
@@ -101,8 +100,10 @@ pub fn parse(xml: &str) -> Vec<DeepLink> {
                 }
                 // The nearest enclosing destination owns the link; a link
                 // outside any destination has nothing to resolve to.
-                if let Some((_, destination)) =
-                    open.iter().rev().find(|(_, destination)| !destination.is_empty())
+                if let Some((_, destination)) = open
+                    .iter()
+                    .rev()
+                    .find(|(_, destination)| !destination.is_empty())
                 {
                     links.push(DeepLink {
                         uri_pattern: uri.to_string(),
@@ -194,13 +195,9 @@ pub fn to_xml(destination: &str, pattern: &str) -> String {
 
 /// Resolve `uri` to the first link that matches, returning its destination and
 /// captured parameters.
-pub fn resolve<'a>(
-    links: &'a [DeepLink],
-    uri: &str,
-) -> Option<(&'a str, Vec<(String, String)>)> {
+pub fn resolve<'a>(links: &'a [DeepLink], uri: &str) -> Option<(&'a str, Vec<(String, String)>)> {
     links.iter().find_map(|link| {
-        match_pattern(&link.uri_pattern, uri)
-            .map(|params| (link.destination.as_str(), params))
+        match_pattern(&link.uri_pattern, uri).map(|params| (link.destination.as_str(), params))
     })
 }
 
@@ -210,18 +207,13 @@ pub fn resolve<'a>(
 /// Destinations are sorted and deduplicated so the line is stable regardless
 /// of graph order; the count still reflects every link.
 pub fn summary(links: &[DeepLink]) -> String {
-    let mut destinations: Vec<&str> =
-        links.iter().map(|link| link.destination.as_str()).collect();
+    let mut destinations: Vec<&str> = links.iter().map(|link| link.destination.as_str()).collect();
     destinations.sort_unstable();
     destinations.dedup();
     if destinations.is_empty() {
         return format!("{} deep link(s)", links.len());
     }
-    format!(
-        "{} deep link(s): {}",
-        links.len(),
-        destinations.join(", ")
-    )
+    format!("{} deep link(s): {}", links.len(), destinations.join(", "))
 }
 
 /// Strip the resource prefix from an `android:id` value.
@@ -276,7 +268,9 @@ fn attributes(body: &str) -> Vec<(&str, &str)> {
             .next()
             .unwrap_or("");
         let after = rest[eq + 1..].trim_start();
-        let Some(quote) = after.chars().next() else { break };
+        let Some(quote) = after.chars().next() else {
+            break;
+        };
         if quote == '"' || quote == '\'' {
             let inner = &after[1..];
             if let Some(end) = inner.find(quote) {
@@ -304,9 +298,7 @@ fn attr_value<'a>(attrs: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
 
 /// Split the part after `://` into host and the remaining path/query tail.
 fn split_authority(rest: &str) -> (&str, &str) {
-    let end = rest
-        .find(['/', '?'])
-        .unwrap_or(rest.len());
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
     (&rest[..end], &rest[end..])
 }
 
@@ -454,10 +446,7 @@ mod tests {
     <deepLink app:uri="myapp://host/detail/{id}" />
 </fragment>
 "#;
-        assert_eq!(
-            parse(xml),
-            vec![link("detail", "myapp://host/detail/{id}")]
-        );
+        assert_eq!(parse(xml), vec![link("detail", "myapp://host/detail/{id}")]);
     }
 
     #[test]

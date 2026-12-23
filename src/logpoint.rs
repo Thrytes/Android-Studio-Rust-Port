@@ -523,7 +523,10 @@ mod tests {
 
     #[test]
     fn lists_placeholders_in_order() {
-        assert_eq!(placeholders("count={count} name={name}"), vec!["count", "name"]);
+        assert_eq!(
+            placeholders("count={count} name={name}"),
+            vec!["count", "name"]
+        );
         assert_eq!(placeholders("{b} {a} {b}"), vec!["b", "a"]);
         assert_eq!(placeholders("plain"), Vec::<String>::new());
         assert_eq!(placeholders(""), Vec::<String>::new());
@@ -552,8 +555,14 @@ mod tests {
 
     #[test]
     fn event_request_encodes_a_non_suspending_breakpoint() {
-        let data = event_request(&logpoint("Main.kt", 4, "started"), 0x1122_3344, 0x5566_7788, 7, 4)
-            .unwrap();
+        let data = event_request(
+            &logpoint("Main.kt", 4, "started"),
+            0x1122_3344,
+            0x5566_7788,
+            7,
+            4,
+        )
+        .unwrap();
         assert_eq!(
             data,
             vec![
@@ -569,8 +578,7 @@ mod tests {
 
     #[test]
     fn event_request_suspends_only_the_thread_for_a_template() {
-        let data =
-            event_request(&logpoint("Main.kt", 4, "c={count}"), 1, 2, 3, 4).unwrap();
+        let data = event_request(&logpoint("Main.kt", 4, "c={count}"), 1, 2, 3, 4).unwrap();
         assert_eq!(data[1], 1);
         assert_eq!(data.len(), 2 + 4 + 2 + 4 + 4 + 8);
     }
@@ -598,12 +606,20 @@ mod tests {
     #[test]
     fn matches_path_and_line() {
         let point = logpoint(r"C:\proj\app\src\Main.kt", 12, "x");
-        assert!(matches(&point, std::path::Path::new(r"C:\proj\app\src\Main.kt"), 12));
+        assert!(matches(
+            &point,
+            std::path::Path::new(r"C:\proj\app\src\Main.kt"),
+            12
+        ));
         assert!(matches(&point, std::path::Path::new("app/src/Main.kt"), 12));
         assert!(matches(&point, std::path::Path::new("MAIN.KT"), 12));
         assert!(!matches(&point, std::path::Path::new("Main.kt"), 11));
         assert!(!matches(&point, std::path::Path::new("Other.kt"), 12));
-        assert!(!matches(&logpoint("", 12, "x"), std::path::Path::new("Main.kt"), 12));
+        assert!(!matches(
+            &logpoint("", 12, "x"),
+            std::path::Path::new("Main.kt"),
+            12
+        ));
     }
 
     #[test]
@@ -612,7 +628,10 @@ mod tests {
         buffer.push("one".to_string());
         buffer.push("two".to_string());
         buffer.push("three".to_string());
-        assert_eq!(buffer.lines().cloned().collect::<Vec<_>>(), vec!["two", "three"]);
+        assert_eq!(
+            buffer.lines().cloned().collect::<Vec<_>>(),
+            vec!["two", "three"]
+        );
         assert_eq!(buffer.dropped(), 1);
         buffer.clear();
         assert_eq!(buffer.lines().count(), 0);

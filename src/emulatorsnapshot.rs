@@ -456,7 +456,10 @@ frozen  800 B  0 days
             size_bytes: 512 * MB,
             age_days: 1,
         };
-        assert_eq!(display(&snapshot), "quickboot (Pixel 10a, 512 MB, 1 day old)");
+        assert_eq!(
+            display(&snapshot),
+            "quickboot (Pixel 10a, 512 MB, 1 day old)"
+        );
     }
 
     #[test]
@@ -483,7 +486,11 @@ frozen  800 B  0 days
             2 * 1024 * GB,
         ] {
             let text = format_size(bytes);
-            assert_eq!(parse_size(&text), Some(bytes), "round trip {bytes} as {text}");
+            assert_eq!(
+                parse_size(&text),
+                Some(bytes),
+                "round trip {bytes} as {text}"
+            );
         }
     }
 

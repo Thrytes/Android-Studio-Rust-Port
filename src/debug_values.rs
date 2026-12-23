@@ -164,9 +164,10 @@ impl<'a> Reader<'a> {
     }
 
     fn take(&mut self, count: usize) -> Result<&'a [u8], String> {
-        let end = self.position.checked_add(count).ok_or_else(|| {
-            format!("JDWP payload offset overflow: {} + {count}", self.position)
-        })?;
+        let end = self
+            .position
+            .checked_add(count)
+            .ok_or_else(|| format!("JDWP payload offset overflow: {} + {count}", self.position))?;
         let slice = self.bytes.get(self.position..end).ok_or_else(|| {
             format!(
                 "JDWP payload truncated: need {count}, have {}",
@@ -183,9 +184,7 @@ impl<'a> Reader<'a> {
 
     fn u4(&mut self) -> Result<u32, String> {
         let slice = self.take(4)?;
-        Ok(u32::from_be_bytes([
-            slice[0], slice[1], slice[2], slice[3],
-        ]))
+        Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
     }
 
     fn string(&mut self) -> Result<String, String> {
@@ -302,10 +301,7 @@ mod tests {
 
     #[test]
     fn formats_unknown_tag_as_hex() {
-        assert_eq!(
-            format_value(0xEE, &[0xDE, 0xAD, 0xBE, 0xEF], 4),
-            "deadbeef"
-        );
+        assert_eq!(format_value(0xEE, &[0xDE, 0xAD, 0xBE, 0xEF], 4), "deadbeef");
     }
 
     #[test]

@@ -79,10 +79,7 @@ fn parse_line(line: &str) -> Option<TombstoneFrame> {
 
 /// Keep only the file name: tombstones print `/data/app/.../libfoo.so`.
 fn library_name(path: &str) -> String {
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-        .to_string()
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
 /// Split `(foo::bar()+16)` into a function name and its offset.
@@ -198,10 +195,7 @@ pub fn symbolize(
 /// `index` rows are `(function, file, line)` from debug info. An exact match
 /// wins because it is the only unambiguous one; a simple-name match (after the
 /// last `::`) is the fallback for inlined or namespace-stripped symbols.
-pub fn source_hint(
-    function: &str,
-    index: &[(String, String, usize)],
-) -> Option<(String, usize)> {
+pub fn source_hint(function: &str, index: &[(String, String, usize)]) -> Option<(String, usize)> {
     let function = function.trim();
     if let Some((_, file, line)) = index.iter().find(|(name, _, _)| name == function) {
         return Some((file.clone(), *line));
@@ -222,7 +216,10 @@ fn simple_name(name: &str) -> &str {
 
 /// One-line digest: `3 frame(s), 2 symbolicated, 1 library(ies)`.
 pub fn summary(frames: &[TombstoneFrame]) -> String {
-    let symbolicated = frames.iter().filter(|frame| frame.function.is_some()).count();
+    let symbolicated = frames
+        .iter()
+        .filter(|frame| frame.function.is_some())
+        .count();
     let mut libraries: Vec<&str> = Vec::new();
     for frame in frames {
         if !libraries.contains(&frame.library.as_str()) {

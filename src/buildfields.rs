@@ -137,9 +137,11 @@ pub fn add(text: &str, field: &BuildField) -> Result<String, String> {
         ));
     }
 
-    if let Some((index, line)) = text.lines().enumerate().find(|(_, line)| {
-        line.trim_start().starts_with("defaultConfig") && line.contains('{')
-    }) {
+    if let Some((index, line)) = text
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.trim_start().starts_with("defaultConfig") && line.contains('{'))
+    {
         let indent = format!("{}    ", &line[..line.len() - line.trim_start().len()]);
         return Ok(insert_after_line(
             text,
@@ -309,17 +311,26 @@ mod tests {
             r#"buildConfigField("String", "API_URL", "\"https://x\"")"#
         );
         // Parsing what we generate must give the same field back.
-        assert_eq!(parse(&line), vec![field("API_URL", "String", "\"https://x\"")]);
+        assert_eq!(
+            parse(&line),
+            vec![field("API_URL", "String", "\"https://x\"")]
+        );
     }
 
     #[test]
     fn reference_expression() {
-        assert_eq!(reference(&field("API_URL", "String", "x")), "BuildConfig.API_URL");
+        assert_eq!(
+            reference(&field("API_URL", "String", "x")),
+            "BuildConfig.API_URL"
+        );
     }
 
     #[test]
     fn validate_ok() {
-        assert_eq!(validate(&field("API_URL", "String", "\"https://x\"")), Ok(()));
+        assert_eq!(
+            validate(&field("API_URL", "String", "\"https://x\"")),
+            Ok(())
+        );
         assert_eq!(validate(&field("TIMEOUT", "int", "30")), Ok(()));
         assert_eq!(validate(&field("DEBUG", "boolean", "true")), Ok(()));
     }
@@ -377,7 +388,9 @@ mod tests {
     fn add_keeps_crlf_and_a_missing_final_newline() {
         let text = "android {\r\n    defaultConfig {\r\n    }\r\n}";
         let updated = add(text, &field("FLAG", "boolean", "false")).unwrap();
-        assert!(updated.contains("    defaultConfig {\r\n        buildConfigField(\"boolean\", \"FLAG\", \"false\")\r\n"));
+        assert!(updated.contains(
+            "    defaultConfig {\r\n        buildConfigField(\"boolean\", \"FLAG\", \"false\")\r\n"
+        ));
     }
 
     #[test]

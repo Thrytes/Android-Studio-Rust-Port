@@ -225,15 +225,27 @@ NotificationRecord(0x0f1c pkg=com.example.fixture user=0)
 
     #[test]
     fn start_plan_is_gated_and_ordered() {
-        let plan = start_plan("emulator-5554", "com.example.fixture", ".FixtureService", 33, false)
-            .unwrap();
+        let plan = start_plan(
+            "emulator-5554",
+            "com.example.fixture",
+            ".FixtureService",
+            33,
+            false,
+        )
+        .unwrap();
         assert_eq!(plan.len(), 3);
         assert!(plan[0].contains("start-foreground-service"));
         assert!(plan[1].contains("dumpsys notification"));
         assert!(plan[2].contains("dumpsys activity services"));
         // API 34 without a type is refused before anything starts.
-        assert!(start_plan("emulator-5554", "com.example.fixture", ".FixtureService", 34, false)
-            .is_err());
+        assert!(start_plan(
+            "emulator-5554",
+            "com.example.fixture",
+            ".FixtureService",
+            34,
+            false
+        )
+        .is_err());
     }
 
     #[test]
@@ -251,14 +263,22 @@ NotificationRecord(0x0f1c pkg=com.example.fixture user=0)
 
     #[test]
     fn verify_names_each_failure() {
-        assert!(verify("Fixture running", "Foreground service active", "", SERVICE_DUMP)
-            .unwrap_err()
-            .contains("No fixture notification"));
-        assert!(
-            verify("Other title", "Foreground service active", NOTIFICATION_DUMP, SERVICE_DUMP)
-                .unwrap_err()
-                .contains("Other title")
-        );
+        assert!(verify(
+            "Fixture running",
+            "Foreground service active",
+            "",
+            SERVICE_DUMP
+        )
+        .unwrap_err()
+        .contains("No fixture notification"));
+        assert!(verify(
+            "Other title",
+            "Foreground service active",
+            NOTIFICATION_DUMP,
+            SERVICE_DUMP
+        )
+        .unwrap_err()
+        .contains("Other title"));
         assert!(verify(
             "Fixture running",
             "Foreground service active",

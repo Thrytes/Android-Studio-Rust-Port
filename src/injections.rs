@@ -22,13 +22,74 @@ pub struct Injection {
 
 /// SQL words recognised by the tokenizer and by injection detection.
 static SQL_KEYWORDS: &[&str] = &[
-    "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "CREATE",
-    "ALTER", "DROP", "TABLE", "INDEX", "VIEW", "DATABASE", "AND", "OR", "NOT", "NULL", "IS", "IN",
-    "LIKE", "BETWEEN", "EXISTS", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "CROSS", "ON", "AS",
-    "GROUP", "BY", "ORDER", "HAVING", "LIMIT", "OFFSET", "UNION", "ALL", "DISTINCT", "CASE", "WHEN",
-    "THEN", "ELSE", "END", "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT",
-    "ASC", "DESC", "WITH", "RETURNING", "REPLACE", "TRUNCATE", "GRANT", "REVOKE", "COMMIT",
-    "ROLLBACK", "BEGIN", "TRANSACTION", "TRUE", "FALSE",
+    "SELECT",
+    "FROM",
+    "WHERE",
+    "INSERT",
+    "INTO",
+    "VALUES",
+    "UPDATE",
+    "SET",
+    "DELETE",
+    "CREATE",
+    "ALTER",
+    "DROP",
+    "TABLE",
+    "INDEX",
+    "VIEW",
+    "DATABASE",
+    "AND",
+    "OR",
+    "NOT",
+    "NULL",
+    "IS",
+    "IN",
+    "LIKE",
+    "BETWEEN",
+    "EXISTS",
+    "JOIN",
+    "LEFT",
+    "RIGHT",
+    "INNER",
+    "OUTER",
+    "CROSS",
+    "ON",
+    "AS",
+    "GROUP",
+    "BY",
+    "ORDER",
+    "HAVING",
+    "LIMIT",
+    "OFFSET",
+    "UNION",
+    "ALL",
+    "DISTINCT",
+    "CASE",
+    "WHEN",
+    "THEN",
+    "ELSE",
+    "END",
+    "PRIMARY",
+    "KEY",
+    "FOREIGN",
+    "REFERENCES",
+    "UNIQUE",
+    "CHECK",
+    "DEFAULT",
+    "ASC",
+    "DESC",
+    "WITH",
+    "RETURNING",
+    "REPLACE",
+    "TRUNCATE",
+    "GRANT",
+    "REVOKE",
+    "COMMIT",
+    "ROLLBACK",
+    "BEGIN",
+    "TRANSACTION",
+    "TRUE",
+    "FALSE",
 ];
 
 /// Find language injections in Kotlin source.
@@ -240,9 +301,7 @@ fn contains_sql_keyword(text: &str) -> bool {
     let mut rest = text;
     while let Some(position) = rest.find(|c: char| c.is_alphabetic()) {
         rest = &rest[position..];
-        let end = rest
-            .find(|c: char| !is_word_char(c))
-            .unwrap_or(rest.len());
+        let end = rest.find(|c: char| !is_word_char(c)).unwrap_or(rest.len());
         let word = &rest[..end];
         if is_sql_keyword(word)
             && rest[end..]
@@ -331,9 +390,7 @@ fn tokenize(fragment: &str) -> Vec<Token> {
             "number"
         } else if chars[i].is_alphabetic() || chars[i] == '_' {
             i += 1;
-            while i < chars.len()
-                && (chars[i].is_alphanumeric() || matches!(chars[i], '_' | '$'))
-            {
+            while i < chars.len() && (chars[i].is_alphanumeric() || matches!(chars[i], '_' | '$')) {
                 i += 1;
             }
             let word: String = chars[start..i].iter().collect();
@@ -424,11 +481,17 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].start, 11);
         assert_eq!(fragment(text, &found[0]), "SELECT 1");
-        assert_eq!(fragment(text, &Injection {
-            language: "sql".to_string(),
-            start: 999,
-            end: 1000,
-        }), "");
+        assert_eq!(
+            fragment(
+                text,
+                &Injection {
+                    language: "sql".to_string(),
+                    start: 999,
+                    end: 1000,
+                }
+            ),
+            ""
+        );
     }
 
     #[test]

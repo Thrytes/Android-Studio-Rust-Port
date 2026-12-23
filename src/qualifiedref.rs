@@ -39,7 +39,11 @@ pub fn parse(text: &str) -> Option<Symbol> {
     Some(Symbol {
         package: segments[..class_index].join("."),
         class: segments[class_index].to_string(),
-        member: if member.is_empty() { None } else { Some(member) },
+        member: if member.is_empty() {
+            None
+        } else {
+            Some(member)
+        },
     })
 }
 
@@ -73,7 +77,9 @@ pub fn validate(symbol: &Symbol) -> Result<(), String> {
             return Err(format!("package segment `{segment}` must be lowercase"));
         }
         if !segment.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            return Err(format!("package segment `{segment}` has invalid characters"));
+            return Err(format!(
+                "package segment `{segment}` has invalid characters"
+            ));
         }
     }
     if let Some(member) = &symbol.member {
@@ -199,7 +205,10 @@ mod tests {
 
     #[test]
     fn validate_accepts_good_symbol_and_rejects_bad_class() {
-        assert_eq!(validate(&sample("com.app", "Main", Some("onClick"))), Ok(()));
+        assert_eq!(
+            validate(&sample("com.app", "Main", Some("onClick"))),
+            Ok(())
+        );
         let error = validate(&sample("com.app", "main", None)).unwrap_err();
         assert!(error.contains("uppercase"), "{error}");
     }

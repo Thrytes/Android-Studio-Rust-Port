@@ -248,10 +248,26 @@ pub fn scheme_toggles(agp_version: &str) -> Vec<SchemeToggle> {
         return Vec::new();
     }
     [
-        ("v1", "enableV1Signing", "JAR signing for Android 6 and older"),
-        ("v2", "enableV2Signing", "APK Signature Scheme v2, Android 7+"),
-        ("v3", "enableV3Signing", "APK Signature Scheme v3, supports key rotation"),
-        ("v4", "enableV4Signing", "APK Signature Scheme v4, fast incremental install"),
+        (
+            "v1",
+            "enableV1Signing",
+            "JAR signing for Android 6 and older",
+        ),
+        (
+            "v2",
+            "enableV2Signing",
+            "APK Signature Scheme v2, Android 7+",
+        ),
+        (
+            "v3",
+            "enableV3Signing",
+            "APK Signature Scheme v3, supports key rotation",
+        ),
+        (
+            "v4",
+            "enableV4Signing",
+            "APK Signature Scheme v4, fast incremental install",
+        ),
     ]
     .into_iter()
     .map(|(id, property, purpose)| SchemeToggle {
@@ -703,12 +719,19 @@ Entry type: trustedCertEntry
     #[test]
     fn choose_alias_explains_a_miss() {
         let available = vec!["debug".to_string(), "upload".to_string()];
-        assert_eq!(choose_alias(&available, " upload "), Ok("upload".to_string()));
+        assert_eq!(
+            choose_alias(&available, " upload "),
+            Ok("upload".to_string())
+        );
         let error = choose_alias(&available, "release").unwrap_err();
         assert!(error.contains("release"), "{error}");
         assert!(error.contains("debug"), "{error}");
-        assert!(choose_alias(&[], "x").unwrap_err().contains("No signing aliases"));
-        assert!(choose_alias(&available, "  ").unwrap_err().contains("Choose"));
+        assert!(choose_alias(&[], "x")
+            .unwrap_err()
+            .contains("No signing aliases"));
+        assert!(choose_alias(&available, "  ")
+            .unwrap_err()
+            .contains("Choose"));
     }
 
     #[test]

@@ -56,9 +56,9 @@ pub fn parse_index(text: &str) -> Vec<String> {
 /// The returned slice is the original text, including its trailing newline.
 pub fn section<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let spans = line_spans(text);
-    let header = spans.iter().position(|(_, _, line)| {
-        matches!(header_name(line), Some(found) if found.eq_ignore_ascii_case(name))
-    })?;
+    let header = spans.iter().position(
+        |(_, _, line)| matches!(header_name(line), Some(found) if found.eq_ignore_ascii_case(name)),
+    )?;
     let start = spans[header].1;
     let end = spans[header + 1..]
         .iter()
@@ -88,9 +88,9 @@ pub fn index_with_lines(text: &str) -> Vec<(String, usize)> {
 /// 1-based line of the first header matching `name`, case-insensitively.
 pub fn section_line(text: &str, name: &str) -> Option<usize> {
     text.lines()
-        .position(|line| {
-            matches!(header_name(line), Some(found) if found.eq_ignore_ascii_case(name))
-        })
+        .position(
+            |line| matches!(header_name(line), Some(found) if found.eq_ignore_ascii_case(name)),
+        )
         .map(|index| index + 1)
 }
 
@@ -239,7 +239,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            index.iter().filter(|name| name.as_str() == "SYSTEM LOG").count(),
+            index
+                .iter()
+                .filter(|name| name.as_str() == "SYSTEM LOG")
+                .count(),
             1
         );
     }

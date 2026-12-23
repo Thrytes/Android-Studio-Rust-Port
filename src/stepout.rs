@@ -34,7 +34,10 @@ pub fn returns_to(frames: &[Frame], current: usize) -> Option<String> {
 
 /// One-line frame label: `com.app.Main.onClick (Main.kt:42)`.
 pub fn describe(frame: &Frame) -> String {
-    format!("{}.{} ({}:{})", frame.class, frame.method, frame.path, frame.line)
+    format!(
+        "{}.{} ({}:{})",
+        frame.class, frame.method, frame.path, frame.line
+    )
 }
 
 /// Number of frames on the stack.
@@ -88,7 +91,12 @@ mod tests {
         vec![
             frame("com.app.Main", "onClick", "Main.kt", 42),
             frame("com.app.Main", "onCreate", "Main.kt", 10),
-            frame("android.app.Activity", "performLaunch", "Activity.java", 800),
+            frame(
+                "android.app.Activity",
+                "performLaunch",
+                "Activity.java",
+                800,
+            ),
         ]
     }
 

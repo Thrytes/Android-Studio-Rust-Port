@@ -258,7 +258,10 @@ mod tests {
     #[test]
     fn find_matches_a_profile() {
         let users = parse(TWO_PROFILES);
-        assert_eq!(find(&users, 10).map(|user| user.name.as_str()), Some("Work profile"));
+        assert_eq!(
+            find(&users, 10).map(|user| user.name.as_str()),
+            Some("Work profile")
+        );
         assert_eq!(find(&users, 99), None);
     }
 

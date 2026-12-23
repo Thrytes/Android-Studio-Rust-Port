@@ -131,10 +131,7 @@ mod tests {
             stack(&["Home", "Settings"])
         );
         // Extra steps never go below the root screen.
-        assert_eq!(
-            navigate(&stack(&["Home", "Settings"]), 5),
-            stack(&["Home"])
-        );
+        assert_eq!(navigate(&stack(&["Home", "Settings"]), 5), stack(&["Home"]));
     }
 
     #[test]

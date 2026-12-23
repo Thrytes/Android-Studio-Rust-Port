@@ -151,11 +151,13 @@ pub fn parse(bytes: &[u8]) -> Result<HeapSummary, String> {
 
     let mut classes: Vec<ClassHistogramEntry> = histogram
         .into_iter()
-        .map(|(class_name, (instances, shallow_bytes))| ClassHistogramEntry {
-            class_name,
-            instances,
-            shallow_bytes,
-        })
+        .map(
+            |(class_name, (instances, shallow_bytes))| ClassHistogramEntry {
+                class_name,
+                instances,
+                shallow_bytes,
+            },
+        )
         .collect();
     classes.sort_by(|a, b| {
         b.shallow_bytes
@@ -250,8 +252,9 @@ fn parse_heap(body: &[u8], id_size: usize, tally: &mut Tally) -> Result<(), Stri
                 let _stack_trace = reader.u4()?;
                 let element_count = u64::from(reader.u4()?);
                 let element_type = reader.u1()?;
-                let element_size = primitive_element_size(element_type)
-                    .ok_or_else(|| format!("unknown primitive array element type {element_type}"))?;
+                let element_size = primitive_element_size(element_type).ok_or_else(|| {
+                    format!("unknown primitive array element type {element_type}")
+                })?;
                 let data_bytes = element_count.saturating_mul(element_size as u64);
                 reader.skip(to_usize(data_bytes)?)?;
                 accumulate(
@@ -328,8 +331,8 @@ fn skip_value(reader: &mut Reader<'_>, type_code: u8, id_size: usize) -> Result<
 
 fn primitive_element_size(type_code: u8) -> Option<usize> {
     match type_code {
-        4 | 8 => Some(1), // boolean, byte
-        5 | 9 => Some(2), // char, short
+        4 | 8 => Some(1),  // boolean, byte
+        5 | 9 => Some(2),  // char, short
         6 | 10 => Some(4), // float, int
         7 | 11 => Some(8), // double, long
         _ => None,
@@ -461,7 +464,8 @@ mod tests {
         fn record(&mut self, tag: u8, body: &[u8]) {
             self.bytes.push(tag);
             self.bytes.extend_from_slice(&0u32.to_be_bytes());
-            self.bytes.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            self.bytes
+                .extend_from_slice(&(body.len() as u32).to_be_bytes());
             self.bytes.extend_from_slice(body);
         }
 
@@ -709,10 +713,7 @@ mod tests {
         dump.load_class(7, 1);
         dump.heap_segment(
             TAG_HEAP_DUMP_SEGMENT,
-            &[
-                instance_dump(4, 50, 7, &[0u8; 4]),
-                vec![0xEE, 1, 2, 3],
-            ],
+            &[instance_dump(4, 50, 7, &[0u8; 4]), vec![0xEE, 1, 2, 3]],
         );
 
         let summary = parse(&dump.bytes).unwrap();
@@ -942,9 +943,8 @@ mod tests {
                 TAG_HEAP_DUMP_SEGMENT,
                 &[class, instance_dump(id_size, 9, 1, &[0u8; 4])],
             );
-            let summary = parse(&dump.bytes).unwrap_or_else(|error| {
-                panic!("value types with {id_size}-byte ids: {error}")
-            });
+            let summary = parse(&dump.bytes)
+                .unwrap_or_else(|error| panic!("value types with {id_size}-byte ids: {error}"));
             assert_eq!(summary.total_instances, 1, "{id_size}-byte ids");
         }
     }
@@ -971,7 +971,10 @@ mod tests {
         let mut dump = Dump::new(4);
         dump.load_class(100, 1);
         dump.utf8(1, "Late.Name");
-        dump.heap_segment(TAG_HEAP_DUMP_SEGMENT, &[instance_dump(4, 5, 100, &[0u8; 4])]);
+        dump.heap_segment(
+            TAG_HEAP_DUMP_SEGMENT,
+            &[instance_dump(4, 5, 100, &[0u8; 4])],
+        );
         let summary = parse(&dump.bytes).unwrap();
         assert_eq!(summary.classes.len(), 1);
         assert_eq!(summary.classes[0].class_name, "Late.Name");

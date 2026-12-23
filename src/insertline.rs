@@ -77,7 +77,12 @@ pub fn insert_below(text: &str, caret: usize) -> (String, usize) {
     }
     out.push_str(&text[byte..]);
 
-    let new_start = at + if has_break { 0 } else { newline.chars().count() };
+    let new_start = at
+        + if has_break {
+            0
+        } else {
+            newline.chars().count()
+        };
     (out, new_start + indent_len)
 }
 

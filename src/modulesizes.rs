@@ -160,7 +160,13 @@ pub fn attribute(entries: &[ModuleSize]) -> Vec<(String, u64, f32)> {
     let total = total(entries);
     let mut rows: Vec<(String, u64, f32)> = entries
         .iter()
-        .map(|entry| (entry.name.clone(), entry.bytes, percent_of(entry.bytes, total)))
+        .map(|entry| {
+            (
+                entry.name.clone(),
+                entry.bytes,
+                percent_of(entry.bytes, total),
+            )
+        })
         .collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     rows
@@ -245,7 +251,10 @@ mod tests {
     #[test]
     fn parse_reads_name_and_size_lines() {
         let entries = parse("base 1200000\nfeature-a 300000\n");
-        assert_eq!(entries, vec![module("base", 1_200_000), module("feature-a", 300_000)]);
+        assert_eq!(
+            entries,
+            vec![module("base", 1_200_000), module("feature-a", 300_000)]
+        );
     }
 
     #[test]
@@ -257,7 +266,10 @@ mod tests {
     #[test]
     fn parse_merges_duplicate_modules() {
         let entries = parse("base 100\nmodule 'base' size 1 KB\nfeature-a 50");
-        assert_eq!(entries, vec![module("base", 100 + KB), module("feature-a", 50)]);
+        assert_eq!(
+            entries,
+            vec![module("base", 100 + KB), module("feature-a", 50)]
+        );
     }
 
     #[test]
@@ -291,7 +303,10 @@ mod tests {
     #[test]
     fn largest_picks_the_biggest_and_breaks_ties_by_name() {
         let entries = [module("base", 600), module("feature-a", 400)];
-        assert_eq!(largest(&entries).map(|entry| entry.name.as_str()), Some("base"));
+        assert_eq!(
+            largest(&entries).map(|entry| entry.name.as_str()),
+            Some("base")
+        );
         let tied = [module("z", 10), module("a", 10)];
         assert_eq!(largest(&tied).map(|entry| entry.name.as_str()), Some("a"));
         assert_eq!(largest(&[]), None);
@@ -299,7 +314,10 @@ mod tests {
 
     #[test]
     fn total_sums_every_module() {
-        assert_eq!(total(&[module("base", 600), module("feature-a", 400)]), 1000);
+        assert_eq!(
+            total(&[module("base", 600), module("feature-a", 400)]),
+            1000
+        );
         assert_eq!(total(&[]), 0);
     }
 

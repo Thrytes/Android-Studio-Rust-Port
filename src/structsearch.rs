@@ -238,7 +238,9 @@ fn parse_variable(chars: &[char], start: usize) -> Result<(Variable, usize), Str
         i += 1;
     }
     if i >= chars.len() {
-        return Err(format!("unclosed placeholder starting at character {start}"));
+        return Err(format!(
+            "unclosed placeholder starting at character {start}"
+        ));
     }
     let content: String = chars[start + 1..i].iter().collect();
     let end = i + 1;
@@ -254,13 +256,7 @@ fn parse_variable(chars: &[char], start: usize) -> Result<(Variable, usize), Str
             "invalid placeholder name `{name}` (letters, digits and `_`, not starting with a digit)"
         ));
     }
-    Ok((
-        Variable {
-            name,
-            constraint,
-        },
-        end,
-    ))
+    Ok((Variable { name, constraint }, end))
 }
 
 fn valid_name(name: &str) -> bool {
@@ -367,7 +363,8 @@ impl Pattern {
                             bindings.push((variable.name.clone(), candidate.clone()));
                         }
                     }
-                    if let Some(end) = self.match_from(text, node + 1, pos + len, bindings, budget) {
+                    if let Some(end) = self.match_from(text, node + 1, pos + len, bindings, budget)
+                    {
                         return Some(end);
                     }
                     bindings.truncate(saved);
@@ -479,10 +476,7 @@ fn parse_regex(source: &str) -> Result<Regex, String> {
         }
     }
     if pos != chars.len() {
-        return Err(format!(
-            "unexpected `{}` in regex constraint",
-            chars[pos]
-        ));
+        return Err(format!("unexpected `{}` in regex constraint", chars[pos]));
     }
     Ok(Regex { alternatives })
 }
@@ -734,10 +728,7 @@ mod tests {
         let pattern = compile("let $x:regex=[a-z]+$ = 1;").unwrap();
         let matches = find_all(&pattern, "let a = 1; let b = 1;");
         assert_eq!(
-            matches
-                .iter()
-                .map(|m| (m.start, m.end))
-                .collect::<Vec<_>>(),
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
             vec![(0, 10), (11, 21)]
         );
         assert_eq!(matches[0].bindings, pairs(&[("x", "a")]));
@@ -750,10 +741,7 @@ mod tests {
         let pattern = compile("$a$;").unwrap();
         let matches = find_all(&pattern, "x ; y ;");
         assert_eq!(
-            matches
-                .iter()
-                .map(|m| (m.start, m.end))
-                .collect::<Vec<_>>(),
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
             vec![(0, 7)]
         );
         assert_eq!(matches[0].bindings, pairs(&[("a", "x ; y ")]));
@@ -771,10 +759,7 @@ mod tests {
         let pattern = compile("$x$ == $x$").unwrap();
         let matches = find_all(&pattern, "a == a b == c");
         assert_eq!(
-            matches
-                .iter()
-                .map(|m| (m.start, m.end))
-                .collect::<Vec<_>>(),
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
             vec![(0, 6)]
         );
         assert_eq!(matches[0].bindings, pairs(&[("x", "a")]));
@@ -785,10 +770,7 @@ mod tests {
         let pattern = compile("$kw:text=fn$ $name:regex=[a-z]+$").unwrap();
         let matches = find_all(&pattern, "fn abc let def fn ghi");
         assert_eq!(
-            matches
-                .iter()
-                .map(|m| (m.start, m.end))
-                .collect::<Vec<_>>(),
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
             vec![(0, 6), (15, 21)]
         );
         assert_eq!(matches[1].bindings, pairs(&[("kw", "fn"), ("name", "ghi")]));
@@ -808,10 +790,7 @@ mod tests {
         let pattern = compile("$v:regex=[A-Z][a-z]+|\\d+$").unwrap();
         let matches = find_all(&pattern, "Foo foo 42");
         assert_eq!(
-            matches
-                .iter()
-                .map(|m| (m.start, m.end))
-                .collect::<Vec<_>>(),
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
             vec![(0, 3), (8, 10)]
         );
         assert_eq!(matches[0].bindings, pairs(&[("v", "Foo")]));
@@ -823,21 +802,12 @@ mod tests {
         let pattern = compile("$num:regex=\\d+$, $word:regex=[a-z]+$!").unwrap();
         let matches = find_all(&pattern, "12! ab! !! 7!");
         assert_eq!(
-            matches
-                .iter()
-                .map(|m| (m.start, m.end))
-                .collect::<Vec<_>>(),
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
             vec![(0, 3), (4, 7), (11, 13)]
         );
         // Every member name binds to the same matched text.
-        assert_eq!(
-            matches[0].bindings,
-            pairs(&[("num", "12"), ("word", "12")])
-        );
-        assert_eq!(
-            matches[1].bindings,
-            pairs(&[("num", "ab"), ("word", "ab")])
-        );
+        assert_eq!(matches[0].bindings, pairs(&[("num", "12"), ("word", "12")]));
+        assert_eq!(matches[1].bindings, pairs(&[("num", "ab"), ("word", "ab")]));
     }
 
     #[test]
@@ -845,10 +815,7 @@ mod tests {
         let pattern = compile("«$inner$»").unwrap();
         let matches = find_all(&pattern, "x «héllo» y");
         assert_eq!(
-            matches
-                .iter()
-                .map(|m| (m.start, m.end))
-                .collect::<Vec<_>>(),
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
             vec![(2, 9)]
         );
         assert_eq!(matches[0].bindings, pairs(&[("inner", "héllo")]));
@@ -870,10 +837,7 @@ mod tests {
         let pattern = compile("$price:text=\\$5$").unwrap();
         let matches = find_all(&pattern, "cost $5 or $6");
         assert_eq!(
-            matches
-                .iter()
-                .map(|m| (m.start, m.end))
-                .collect::<Vec<_>>(),
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
             vec![(5, 7)]
         );
     }
@@ -883,10 +847,7 @@ mod tests {
         let pattern = compile("$w:regex=\\w+$").unwrap();
         let matches = find_all(&pattern, "héllo wörld");
         assert_eq!(
-            matches
-                .iter()
-                .map(|m| (m.start, m.end))
-                .collect::<Vec<_>>(),
+            matches.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
             vec![(0, 5), (6, 11)]
         );
         assert_eq!(matches[0].bindings, pairs(&[("w", "héllo")]));
@@ -1029,7 +990,9 @@ mod tests {
     /// and truncation.
     fn mutate(sample: &str, rng: &mut Lcg, rounds: usize) -> String {
         let mut chars: Vec<char> = sample.chars().collect();
-        let alphabet: Vec<char> = "$\\:text=regex[]()*+?|.-^dDsSwW abc123,é«»\t".chars().collect();
+        let alphabet: Vec<char> = "$\\:text=regex[]()*+?|.-^dDsSwW abc123,é«»\t"
+            .chars()
+            .collect();
         for _ in 0..rounds {
             match rng.below(5) {
                 0 if !chars.is_empty() => {
@@ -1081,12 +1044,13 @@ mod tests {
 
     #[test]
     fn fuzz_random_templates_never_panic() {
-        let alphabet: Vec<char> =
-            "$\\:text=regex[]()*+?|.-^dDsSwW abc123,é".chars().collect();
+        let alphabet: Vec<char> = "$\\:text=regex[]()*+?|.-^dDsSwW abc123,é".chars().collect();
         let mut rng = Lcg::new(42);
         for _ in 0..3000 {
             let len = rng.below(24);
-            let template: String = (0..len).map(|_| alphabet[rng.below(alphabet.len())]).collect();
+            let template: String = (0..len)
+                .map(|_| alphabet[rng.below(alphabet.len())])
+                .collect();
             if let Ok(pattern) = compile(&template) {
                 let text_len = rng.below(12);
                 let text: String = (0..text_len)
@@ -1118,9 +1082,6 @@ mod tests {
     #[test]
     fn replace_all_without_matches_keeps_the_text() {
         let pattern = compile("nothing$here$").unwrap();
-        assert_eq!(
-            replace_all(&pattern, "x", "abc"),
-            ("abc".to_string(), 0)
-        );
+        assert_eq!(replace_all(&pattern, "x", "abc"), ("abc".to_string(), 0));
     }
 }

@@ -87,9 +87,7 @@ fn parse_header(line: &str) -> Option<(u64, String)> {
 /// caller used, so a path saved on Windows still compares equal to one
 /// displayed elsewhere.
 pub fn save(snapshot: &Snapshot, dir: &str) -> String {
-    let dir = dir
-        .trim_end_matches(['/', '\\'])
-        .replace('\\', "/");
+    let dir = dir.trim_end_matches(['/', '\\']).replace('\\', "/");
     let name = format!("layout-{}.xml", snapshot.taken_at);
     if dir.is_empty() {
         name
@@ -309,7 +307,10 @@ mod tests {
     #[test]
     fn save_path() {
         let captured = snapshot(1720000000, "Pixel 10a", "<a />");
-        assert_eq!(save(&captured, "captures"), "captures/layout-1720000000.xml");
+        assert_eq!(
+            save(&captured, "captures"),
+            "captures/layout-1720000000.xml"
+        );
         assert_eq!(
             save(&captured, "C:\\captures\\"),
             "C:/captures/layout-1720000000.xml"
@@ -369,8 +370,14 @@ mod tests {
     #[test]
     fn load_matches_whole_names_only() {
         let files = vec![
-            ("C:\\captures\\layout-10.xml".to_string(), "<ten>".to_string()),
-            ("C:\\captures\\layout-1.xml".to_string(), "<one>".to_string()),
+            (
+                "C:\\captures\\layout-10.xml".to_string(),
+                "<ten>".to_string(),
+            ),
+            (
+                "C:\\captures\\layout-1.xml".to_string(),
+                "<one>".to_string(),
+            ),
         ];
         assert_eq!(load(&files, "layout-1.xml").unwrap().xml, "<one>");
         assert_eq!(load(&files, "1").unwrap().xml, "<one>");

@@ -47,7 +47,10 @@ pub fn validate(edits: &[FileEdit], files: &[(String, String)]) -> Result<(), St
 /// the originals, because nothing is ever written back into `files`. Edits of
 /// one file are applied from the end of the text so earlier offsets stay valid
 /// while a replacement changes the text length.
-pub fn apply(edits: &[FileEdit], files: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+pub fn apply(
+    edits: &[FileEdit],
+    files: &[(String, String)],
+) -> Result<Vec<(String, String)>, String> {
     validate(edits, files)?;
     let mut out = Vec::with_capacity(files.len());
     for (path, text) in files {
@@ -114,7 +117,8 @@ impl Transaction {
             return Ok(());
         }
         let applied = apply(edits, &self.current)?;
-        self.undo.push(std::mem::replace(&mut self.current, applied));
+        self.undo
+            .push(std::mem::replace(&mut self.current, applied));
         // A new commit starts a new branch of history.
         self.redo.clear();
         Ok(())
@@ -124,7 +128,8 @@ impl Transaction {
     pub fn undo(&mut self) -> bool {
         match self.undo.pop() {
             Some(previous) => {
-                self.redo.push(std::mem::replace(&mut self.current, previous));
+                self.redo
+                    .push(std::mem::replace(&mut self.current, previous));
                 true
             }
             None => false,
@@ -311,7 +316,9 @@ impl FileTransaction {
         }
 
         for (old, new) in &changes {
-            if let Some(document) = documents.iter_mut().find(|document| document.path == old.path)
+            if let Some(document) = documents
+                .iter_mut()
+                .find(|document| document.path == old.path)
             {
                 *document = new.clone();
             }
@@ -666,7 +673,9 @@ mod tests {
         let edits = vec![edit("A.kt", 0, 1, "A"), edit("B.kt", 0, 1, "B")];
         let mut transaction = FileTransaction::new();
 
-        transaction.commit(&mut documents, &edits, &mut disk).unwrap();
+        transaction
+            .commit(&mut documents, &edits, &mut disk)
+            .unwrap();
         assert_eq!(disk.text("A.kt"), "Aaa");
         assert_eq!(disk.text("B.kt"), "Bbb");
         assert_eq!(documents[0].text, "Aaa");
@@ -676,7 +685,10 @@ mod tests {
         assert!(transaction.undo(&mut documents, &mut disk).unwrap());
         assert_eq!(disk.text("A.kt"), "aaa");
         assert_eq!(disk.text("B.kt"), "bbb");
-        assert_eq!(documents, original, "text, caret and dirty flag must come back");
+        assert_eq!(
+            documents, original,
+            "text, caret and dirty flag must come back"
+        );
         assert!(!transaction.can_undo());
         assert!(transaction.can_redo());
 
@@ -701,10 +713,20 @@ mod tests {
             .commit(&mut documents, &edits, &mut disk)
             .unwrap_err();
         assert!(error.contains("B.kt"), "{error}");
-        assert_eq!(disk.text("A.kt"), "aaa", "the first write was not rolled back");
+        assert_eq!(
+            disk.text("A.kt"),
+            "aaa",
+            "the first write was not rolled back"
+        );
         assert_eq!(disk.text("B.kt"), "bbb");
-        assert_eq!(documents, original, "selection and dirty flag must not move");
-        assert!(!transaction.can_undo(), "a refused batch records no undo step");
+        assert_eq!(
+            documents, original,
+            "selection and dirty flag must not move"
+        );
+        assert!(
+            !transaction.can_undo(),
+            "a refused batch records no undo step"
+        );
     }
 
     #[test]
@@ -714,8 +736,13 @@ mod tests {
         let edits = vec![edit("A.kt", 0, 9, "x")];
         let mut transaction = FileTransaction::new();
 
-        assert!(transaction.commit(&mut documents, &edits, &mut disk).is_err());
-        assert_eq!(disk.writes, 0, "nothing may be written for an invalid batch");
+        assert!(transaction
+            .commit(&mut documents, &edits, &mut disk)
+            .is_err());
+        assert_eq!(
+            disk.writes, 0,
+            "nothing may be written for an invalid batch"
+        );
         assert_eq!(disk.text("A.kt"), "abc");
         assert_eq!(documents[0].text, "abc");
         assert!(!transaction.can_undo());
@@ -723,17 +750,25 @@ mod tests {
 
     #[test]
     fn failed_undo_keeps_the_record_and_the_disk_consistent() {
-        let mut documents = vec![document("A.kt", "aaa", 0, false), document("B.kt", "bbb", 0, false)];
+        let mut documents = vec![
+            document("A.kt", "aaa", 0, false),
+            document("B.kt", "bbb", 0, false),
+        ];
         let mut disk = FakeDisk::with(&[("A.kt", "aaa"), ("B.kt", "bbb")]);
         let edits = vec![edit("A.kt", 0, 1, "A"), edit("B.kt", 0, 1, "B")];
         let mut transaction = FileTransaction::new();
-        transaction.commit(&mut documents, &edits, &mut disk).unwrap();
+        transaction
+            .commit(&mut documents, &edits, &mut disk)
+            .unwrap();
 
         // The second write of the undo fails.
         disk.fail_at = Some(disk.writes + 2);
         let error = transaction.undo(&mut documents, &mut disk).unwrap_err();
         assert!(error.contains("B.kt"), "{error}");
-        assert!(transaction.can_undo(), "the undo step must stay for a retry");
+        assert!(
+            transaction.can_undo(),
+            "the undo step must stay for a retry"
+        );
         assert_eq!(disk.text("A.kt"), "Aaa", "the reverted file was put back");
         assert_eq!(disk.text("B.kt"), "Bbb");
         assert_eq!(documents[0].text, "Aaa");

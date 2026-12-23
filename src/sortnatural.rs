@@ -113,9 +113,7 @@ fn compare_numbers(a: &str, b: &str) -> Ordering {
 /// Lowercase sorts before uppercase at the first position where the case
 /// differs, so `file` < `File` without depending on input order.
 fn compare_case(a: &str, b: &str) -> Ordering {
-    a.chars()
-        .map(case_rank)
-        .cmp(b.chars().map(case_rank))
+    a.chars().map(case_rank).cmp(b.chars().map(case_rank))
 }
 
 /// Rank used by the case tie-break: lowercase and caseless first, uppercase

@@ -105,11 +105,7 @@ fn ensure_parent_inside(project: &Path, path: &Path) -> Result<(), String> {
 }
 
 /// Create a new file, including its parent directories, below `project`.
-pub fn create_file(
-    project: &Path,
-    relative: &str,
-    content: &str,
-) -> Result<PathBuf, String> {
+pub fn create_file(project: &Path, relative: &str, content: &str) -> Result<PathBuf, String> {
     let path = validate_new_path(project, relative)?;
     ensure_parent_inside(project, &path)?;
 
@@ -442,6 +438,9 @@ mod tests {
 
         assert!(rename_file(project.path(), &path, "b.txt").is_err());
         assert!(rename_file(project.path(), &path, "../escape.txt").is_err());
-        assert!(path.exists(), "a refused rename must leave the source in place");
+        assert!(
+            path.exists(),
+            "a refused rename must leave the source in place"
+        );
     }
 }

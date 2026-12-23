@@ -101,10 +101,7 @@ pub fn tree(classes: &[ClassNode]) -> Vec<(usize, String)> {
 
     for class in classes {
         let package = package_of(&class.name).unwrap_or("");
-        members
-            .entry(package.to_string())
-            .or_default()
-            .push(class);
+        members.entry(package.to_string()).or_default().push(class);
 
         // Every ancestor gets a row too, so a lone `com.app.ui.X` still
         // shows `com` and `com.app`.
@@ -323,9 +320,8 @@ com.application.Y 2
 
     #[test]
     fn view_narrows_and_counts_the_namespace() {
-        let classes = parse(
-            "com.app.Main 12\ncom.app.ui.Screen 7\ncom.application.Other 5\ncom.other.X 3\n",
-        );
+        let classes =
+            parse("com.app.Main 12\ncom.app.ui.Screen 7\ncom.application.Other 5\ncom.other.X 3\n");
         let narrowed = view(&classes, "com.app.");
         assert_eq!(narrowed.namespace, "com.app");
         assert_eq!(narrowed.classes, 2);

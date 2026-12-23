@@ -194,9 +194,9 @@ impl NewProjectWizard {
         }
         if app_name == "."
             || app_name == ".."
-            || app_name.chars().any(|c| {
-                matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
-            })
+            || app_name
+                .chars()
+                .any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
             || app_name.ends_with('.')
         {
             return Err(format!(
@@ -472,8 +472,14 @@ fn write_project(spec: &ProjectSpec, root: &Path, kind: TemplateKind) -> Result<
     let layout = app.join("src/main/res/layout/activity_main.xml");
 
     let mut files: Vec<(PathBuf, Vec<u8>)> = vec![
-        (root.join("settings.gradle.kts"), settings_gradle(spec).into_bytes()),
-        (root.join("build.gradle.kts"), root_build_gradle().into_bytes()),
+        (
+            root.join("settings.gradle.kts"),
+            settings_gradle(spec).into_bytes(),
+        ),
+        (
+            root.join("build.gradle.kts"),
+            root_build_gradle().into_bytes(),
+        ),
         (
             root.join("gradle.properties"),
             b"org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\nandroid.useAndroidX=true\n"
@@ -538,12 +544,10 @@ fn write_project(spec: &ProjectSpec, root: &Path, kind: TemplateKind) -> Result<
 
     for (path, bytes) in files {
         if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| {
-                format!("Could not create {}: {e}", dir.display())
-            })?;
+            fs::create_dir_all(dir)
+                .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
         }
-        fs::write(&path, &bytes)
-            .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+        fs::write(&path, &bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     }
 
     if let Some(sdk) = sdk_dir() {
@@ -683,12 +687,16 @@ mod tests {
             "the project folder must live under a space-containing destination"
         );
 
-        let strings = fs::read_to_string(
-            project.join("app/src/main/res/values/strings.xml"),
-        )
-        .unwrap();
-        assert!(strings.contains("<string name=\"app_name\">Rock &amp; Roll Studio</string>"), "{strings}");
-        assert!(strings.contains("Hello from Rock &amp; Roll Studio!"), "{strings}");
+        let strings =
+            fs::read_to_string(project.join("app/src/main/res/values/strings.xml")).unwrap();
+        assert!(
+            strings.contains("<string name=\"app_name\">Rock &amp; Roll Studio</string>"),
+            "{strings}"
+        );
+        assert!(
+            strings.contains("Hello from Rock &amp; Roll Studio!"),
+            "{strings}"
+        );
 
         let manifest =
             fs::read_to_string(project.join("app/src/main/AndroidManifest.xml")).unwrap();
@@ -701,15 +709,12 @@ mod tests {
         assert!(activity.contains("package com.example.greeting;"));
         assert!(activity.contains("setContentView(R.layout.activity_main)"));
 
-        let layout = fs::read_to_string(
-            project.join("app/src/main/res/layout/activity_main.xml"),
-        )
-        .unwrap();
+        let layout =
+            fs::read_to_string(project.join("app/src/main/res/layout/activity_main.xml")).unwrap();
         assert!(layout.contains("@+id/greeting"));
         assert!(layout.contains("@string/greeting"));
 
-        let app_gradle =
-            fs::read_to_string(project.join("app/build.gradle.kts")).unwrap();
+        let app_gradle = fs::read_to_string(project.join("app/build.gradle.kts")).unwrap();
         assert!(app_gradle.contains("minSdk = 26"));
         assert!(app_gradle.contains("applicationId = \"com.example.greeting\""));
         assert!(app_gradle.contains("compileSdk = 36"));
@@ -761,8 +766,14 @@ mod tests {
         fs::write(spec.destination(), "existing file").unwrap();
 
         let error = generate(&spec).unwrap_err();
-        assert!(error.contains("not empty") || error.contains("already exists"), "{error}");
-        assert_eq!(fs::read_to_string(spec.destination()).unwrap(), "existing file");
+        assert!(
+            error.contains("not empty") || error.contains("already exists"),
+            "{error}"
+        );
+        assert_eq!(
+            fs::read_to_string(spec.destination()).unwrap(),
+            "existing file"
+        );
 
         let leftovers: Vec<String> = fs::read_dir(&root)
             .unwrap()
@@ -770,7 +781,10 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().to_string())
             .filter(|n| n.contains("rstudio-new-"))
             .collect();
-        assert!(leftovers.is_empty(), "staging was left behind: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "staging was left behind: {leftovers:?}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -779,7 +793,10 @@ mod tests {
     fn template_catalog_lists_the_three_templates_in_order() {
         let catalog = templates();
         assert_eq!(
-            catalog.iter().map(|template| template.kind).collect::<Vec<_>>(),
+            catalog
+                .iter()
+                .map(|template| template.kind)
+                .collect::<Vec<_>>(),
             vec![
                 TemplateKind::EmptyActivity,
                 TemplateKind::BasicActivity,
@@ -851,9 +868,18 @@ mod tests {
             project.join("app/src/main/java/com/example/greeting/MainActivity.java"),
         )
         .unwrap();
-        assert!(activity.contains("package com.example.greeting;"), "{activity}");
-        assert!(activity.contains("findViewById(R.id.counter)"), "{activity}");
-        assert!(activity.contains("findViewById(R.id.increment)"), "{activity}");
+        assert!(
+            activity.contains("package com.example.greeting;"),
+            "{activity}"
+        );
+        assert!(
+            activity.contains("findViewById(R.id.counter)"),
+            "{activity}"
+        );
+        assert!(
+            activity.contains("findViewById(R.id.increment)"),
+            "{activity}"
+        );
         assert!(activity.contains("setOnClickListener"), "{activity}");
         assert!(activity.contains("count++"), "{activity}");
 
@@ -889,8 +915,14 @@ mod tests {
             project.join("app/src/main/java/com/example/greeting/MainActivity.kt"),
         )
         .unwrap();
-        assert!(activity.contains("package com.example.greeting"), "{activity}");
-        assert!(activity.contains("class MainActivity : ComponentActivity()"), "{activity}");
+        assert!(
+            activity.contains("package com.example.greeting"),
+            "{activity}"
+        );
+        assert!(
+            activity.contains("class MainActivity : ComponentActivity()"),
+            "{activity}"
+        );
         assert!(activity.contains("setContent {"), "{activity}");
         assert!(
             activity.contains("import androidx.compose.runtime.Composable"),

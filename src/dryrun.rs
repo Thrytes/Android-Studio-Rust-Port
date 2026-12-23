@@ -123,7 +123,11 @@ mod tests {
 ";
         assert_eq!(
             order(out),
-            s(&[":app:preBuild", ":app:compileDebugKotlin", ":app:assembleDebug"])
+            s(&[
+                ":app:preBuild",
+                ":app:compileDebugKotlin",
+                ":app:assembleDebug"
+            ])
         );
     }
 

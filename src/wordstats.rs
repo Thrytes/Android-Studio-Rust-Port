@@ -27,7 +27,10 @@ pub fn stats(text: &str, selection: Option<(usize, usize)>) -> TextStats {
     let words = text.split_whitespace().count();
     // `lines()` has no entry for the empty tail after a final newline, and an
     // empty text has no line at all; anything else is at least one line.
-    let lines = text.lines().count().max(if text.is_empty() { 0 } else { 1 });
+    let lines = text
+        .lines()
+        .count()
+        .max(if text.is_empty() { 0 } else { 1 });
     let (selected_chars, selected_words) = match normalize(selection, chars) {
         Some((start, end)) => (end - start, words_in(text, start, end)),
         None => (0, 0),

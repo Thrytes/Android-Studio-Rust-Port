@@ -134,10 +134,7 @@ pub fn restore(breakpoints: &[Breakpoint], snapshot: &MuteSnapshot) -> Vec<Break
         .iter()
         .map(|breakpoint| {
             let mut restored = breakpoint.clone();
-            if let Some((_, was_muted)) = snapshot
-                .states
-                .iter()
-                .find(|(id, _)| *id == restored.id)
+            if let Some((_, was_muted)) = snapshot.states.iter().find(|(id, _)| *id == restored.id)
             {
                 restored.muted = *was_muted;
             }
@@ -192,10 +189,7 @@ mod tests {
         let source = vec![bp(1, true, false), bp(2, false, false), bp(3, true, true)];
         let muted = mute_all(&source);
         assert!(muted.iter().all(|breakpoint| breakpoint.muted));
-        let enabled: Vec<bool> = muted
-            .iter()
-            .map(|breakpoint| breakpoint.enabled)
-            .collect();
+        let enabled: Vec<bool> = muted.iter().map(|breakpoint| breakpoint.enabled).collect();
         assert_eq!(enabled, vec![true, false, true]);
     }
 

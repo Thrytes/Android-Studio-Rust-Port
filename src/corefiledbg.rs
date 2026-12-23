@@ -249,10 +249,7 @@ thread #7: tid = 0x1234, running
 
     #[test]
     fn open_command_passes_core_and_executable() {
-        assert_eq!(
-            open_command("crash.core", "app"),
-            "lldb -c crash.core app"
-        );
+        assert_eq!(open_command("crash.core", "app"), "lldb -c crash.core app");
     }
 
     #[test]

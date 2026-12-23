@@ -204,7 +204,8 @@ fn edit_save_and_run_through_the_window() {
     //    first.
     h.get_by_label("app · freeDebug").click();
     h.run();
-    h.get_by_label("app · freeDebug  (:app:assembleFreeDebug)").click();
+    h.get_by_label("app · freeDebug  (:app:assembleFreeDebug)")
+        .click();
     h.run();
     h.get_by_label("Run").click();
     // The window shows a spinner and keeps repainting while the build runs, so
@@ -212,7 +213,10 @@ fn edit_save_and_run_through_the_window() {
     h.step();
 
     let streamed = pump_until_finished(&mut h, Duration::from_secs(240));
-    assert!(streamed, "no build output arrived while the run was in progress");
+    assert!(
+        streamed,
+        "no build output arrived while the run was in progress"
+    );
 
     let run = h.state().studio.run.as_ref().expect("run state");
     let log: String = run.log.iter().cloned().collect::<Vec<_>>().join("\n");
@@ -221,8 +225,7 @@ fn edit_save_and_run_through_the_window() {
         "expected a real Gradle build in the log:\n{log}"
     );
     assert!(
-        fs::read_to_string(work.join("app/src/main/res/values/strings.xml")).unwrap()
-            == edited,
+        fs::read_to_string(work.join("app/src/main/res/values/strings.xml")).unwrap() == edited,
         "Run did not save the edit before building"
     );
 
@@ -248,7 +251,8 @@ fn edit_save_and_run_through_the_window() {
     // 4. Switch variant through the toolbar dropdown and build the Pro flavor.
     h.get_by_label("app · freeDebug").click();
     h.run();
-    h.get_by_label("app · proDebug  (:app:assembleProDebug)").click();
+    h.get_by_label("app · proDebug  (:app:assembleProDebug)")
+        .click();
     h.run();
     assert_eq!(h.state().studio.task_label(), "app · proDebug");
     h.get_by_label("Run").click();
@@ -266,7 +270,8 @@ fn edit_save_and_run_through_the_window() {
         "expected the Pro build to succeed:\n{log}"
     );
     assert!(
-        work.join("app/build/outputs/apk/pro/debug/app-pro-debug.apk").is_file(),
+        work.join("app/build/outputs/apk/pro/debug/app-pro-debug.apk")
+            .is_file(),
         "the Pro APK was not produced"
     );
     println!("--- Pro Debug build finished with {:?} ---", run.phase);
@@ -275,7 +280,11 @@ fn edit_save_and_run_through_the_window() {
     //    before any deployment, with the previous APK still on disk.
     let source = work.join("app/src/main/java/dev/rstudio/fixture/MainActivity.java");
     let text = fs::read_to_string(&source).unwrap();
-    fs::write(&source, text.replace("setContentView(view);", "setContentView(view)")).unwrap();
+    fs::write(
+        &source,
+        text.replace("setContentView(view);", "setContentView(view)"),
+    )
+    .unwrap();
 
     h.get_by_label("Run").click();
     h.step();

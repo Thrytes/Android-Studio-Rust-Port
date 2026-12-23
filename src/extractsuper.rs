@@ -240,8 +240,7 @@ fn member_end(chars: &[char], mask: &[bool], start: usize, limit: usize) -> usiz
                 '\n' if brace == 0 && paren == 0 && bracket == 0 => {
                     let line_begin = line_start(chars, i);
                     let continues = line_continues(chars, line_begin, i);
-                    let accessor =
-                        accessor_ok && starts_accessor(chars, mask, i + 1, limit);
+                    let accessor = accessor_ok && starts_accessor(chars, mask, i + 1, limit);
                     if !continues && !accessor {
                         return i;
                     }
@@ -479,7 +478,11 @@ fn add_supertype(text: &str, body: &ClassBody) -> String {
         }
         i += 1;
     }
-    let addition = if has_supertype { ", Base()" } else { " : Base()" };
+    let addition = if has_supertype {
+        ", Base()"
+    } else {
+        " : Base()"
+    };
     let mut out: String = chars[..insert_at].iter().collect();
     out.push_str(addition);
     out.extend(chars[insert_at..].iter());
@@ -637,13 +640,7 @@ fn find_class_keyword(chars: &[char], mask: &[bool], from: usize) -> Option<usiz
 }
 
 /// Offset of `word` in `[from, to)` at an identifier boundary.
-fn find_word(
-    chars: &[char],
-    mask: &[bool],
-    from: usize,
-    to: usize,
-    word: &str,
-) -> Option<usize> {
+fn find_word(chars: &[char], mask: &[bool], from: usize, to: usize, word: &str) -> Option<usize> {
     let mut i = from;
     while i < to {
         if mask[i] && is_ident_start(chars[i]) {

@@ -230,7 +230,9 @@ fn id_name(raw: &str) -> &str {
 
 /// The part of a namespaced attribute name after the colon (`textSize`).
 fn local_name(name: &str) -> &str {
-    name.rsplit_once(':').map(|(_, local)| local).unwrap_or(name)
+    name.rsplit_once(':')
+        .map(|(_, local)| local)
+        .unwrap_or(name)
 }
 
 /// Strip `@style/` from a style reference (`@style/TextAppearance.Title`).
@@ -254,7 +256,8 @@ pub fn parse_layout(xml: &str) -> Vec<Attr> {
         }
         // Why: a view is addressed by its id, so a view without one cannot be
         // the target of a jump and its attributes are not collected.
-        let Some(id) = attr_value(&tag.attrs, "android:id").or_else(|| attr_value(&tag.attrs, "id"))
+        let Some(id) =
+            attr_value(&tag.attrs, "android:id").or_else(|| attr_value(&tag.attrs, "id"))
         else {
             continue;
         };
@@ -366,9 +369,9 @@ pub fn direct<'a>(attrs: &'a [Attr], view: &str, name: &str) -> Option<&'a str> 
         .iter()
         .find(|a| a.view.as_str() == view && a.name.as_str() == name)
         .or_else(|| {
-            attrs.iter().find(|a| {
-                a.view.as_str() == view && local_name(&a.name) == local_name(name)
-            })
+            attrs
+                .iter()
+                .find(|a| a.view.as_str() == view && local_name(&a.name) == local_name(name))
         })
         .map(|a| a.value.as_str())
 }
@@ -532,7 +535,10 @@ mod tests {
         let attrs = parse_layout(LAYOUT);
         assert_eq!(direct(&attrs, "title", "android:textSize"), Some("20sp"));
         // The id prefix is accepted on the query side too.
-        assert_eq!(direct(&attrs, "@+id/title", "android:textSize"), Some("20sp"));
+        assert_eq!(
+            direct(&attrs, "@+id/title", "android:textSize"),
+            Some("20sp")
+        );
         assert_eq!(direct(&attrs, "title", "android:textColor"), None);
         assert_eq!(direct(&attrs, "missing", "android:textSize"), None);
     }
@@ -576,9 +582,15 @@ mod tests {
             Some(4)
         );
         // Local-name matching: the query may omit the android: prefix.
-        assert_eq!(item_line(STYLES, "TextAppearance.Title", "textSize"), Some(3));
+        assert_eq!(
+            item_line(STYLES, "TextAppearance.Title", "textSize"),
+            Some(3)
+        );
         assert_eq!(item_line(STYLES, "Missing", "android:textColor"), None);
-        assert_eq!(item_line(STYLES, "TextAppearance.Title", "android:padding"), None);
+        assert_eq!(
+            item_line(STYLES, "TextAppearance.Title", "android:padding"),
+            None
+        );
     }
 
     #[test]
@@ -587,8 +599,7 @@ mod tests {
             r#"<TextView android:id="@+id/a" android:text="x" />
                <Button android:id="@+id/b" />"#,
         );
-        let styles =
-            parse_styles(r#"<style name="S"><item name="android:text">y</item></style>"#);
+        let styles = parse_styles(r#"<style name="S"><item name="android:text">y</item></style>"#);
         assert_eq!(
             summary(&attrs, &styles),
             "2 view(s), 3 attribute(s), 1 style(s)"

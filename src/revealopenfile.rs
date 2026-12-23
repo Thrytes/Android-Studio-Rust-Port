@@ -118,9 +118,7 @@ pub fn summary(tree: &[TreeNode], open: &str) -> String {
 
 /// Last path component, used for the header label.
 fn file_name(path: &str) -> &str {
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 #[cfg(test)]
@@ -155,10 +153,7 @@ mod tests {
             vec!["src", "src/main", "src/main/kotlin"]
         );
         // Native Windows separators are accepted and normalized.
-        assert_eq!(
-            ancestors(r"src\main\Main.kt"),
-            vec!["src", "src/main"]
-        );
+        assert_eq!(ancestors(r"src\main\Main.kt"), vec!["src", "src/main"]);
     }
 
     #[test]

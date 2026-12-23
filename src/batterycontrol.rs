@@ -445,10 +445,14 @@ Current Battery Service state:
         let simulation = Simulation::capture("s", 5, DUMPSYS);
         assert_eq!(simulation.applied("level: 5\nAC powered: false"), Ok(()));
 
-        let error = simulation.applied("level: 6\nAC powered: false").unwrap_err();
+        let error = simulation
+            .applied("level: 6\nAC powered: false")
+            .unwrap_err();
         assert!(error.contains("5%"), "{error}");
 
-        let error = simulation.applied("level: 5\nAC powered: true").unwrap_err();
+        let error = simulation
+            .applied("level: 5\nAC powered: true")
+            .unwrap_err();
         assert!(error.contains("charger"), "{error}");
 
         // The command clamps above 100, and the check follows it.
@@ -461,7 +465,9 @@ Current Battery Service state:
         let simulation = Simulation::capture("s", 5, DUMPSYS);
         assert_eq!(simulation.restored(DUMPSYS), Ok(()));
 
-        let error = simulation.restored("level: 6\nAC powered: true").unwrap_err();
+        let error = simulation
+            .restored("level: 6\nAC powered: true")
+            .unwrap_err();
         assert!(error.contains("87%"), "{error}");
 
         // parse() sees the same level and AC flag, but USB power is still on.
@@ -511,8 +517,8 @@ Current Battery Service state:
             }
             if command.ends_with("shell dumpsys battery") {
                 Ok(self.dump())
-            } else if let Some(level) = command
-                .strip_prefix("adb -s emulator-5554 shell dumpsys battery set level ")
+            } else if let Some(level) =
+                command.strip_prefix("adb -s emulator-5554 shell dumpsys battery set level ")
             {
                 self.level = level.parse().unwrap();
                 Ok(String::new())

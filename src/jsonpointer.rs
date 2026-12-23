@@ -112,10 +112,7 @@ enum Kind<'a> {
 }
 
 /// Walk the parsed tree, following decoded pointer tokens.
-fn select<'node, 'text>(
-    root: &'node Node<'text>,
-    pointer: &str,
-) -> Option<&'node Node<'text>> {
+fn select<'node, 'text>(root: &'node Node<'text>, pointer: &str) -> Option<&'node Node<'text>> {
     if pointer.is_empty() {
         return Some(root);
     }
@@ -158,9 +155,7 @@ fn array_index(token: &str) -> Option<usize> {
         if !byte.is_ascii_digit() {
             return None;
         }
-        index = index
-            .checked_mul(10)?
-            .checked_add((byte - b'0') as usize)?;
+        index = index.checked_mul(10)?.checked_add((byte - b'0') as usize)?;
     }
     Some(index)
 }
@@ -454,10 +449,7 @@ mod tests {
     #[test]
     fn tokens_split_and_decode() {
         assert_eq!(tokens(""), Vec::<String>::new());
-        assert_eq!(
-            tokens("/a/b"),
-            vec!["a".to_string(), "b".to_string()]
-        );
+        assert_eq!(tokens("/a/b"), vec!["a".to_string(), "b".to_string()]);
         assert_eq!(tokens("/~0"), vec!["~".to_string()]);
         assert_eq!(tokens("/a~1b"), vec!["a/b".to_string()]);
         assert_eq!(tokens("/~01"), vec!["~1".to_string()]);
@@ -471,7 +463,10 @@ mod tests {
     fn escape_is_reversible() {
         assert_eq!(escape("a/b~c"), "a~1b~0c");
         let token = "a/b~c";
-        assert_eq!(tokens(&format!("/{}", escape(token))), vec![token.to_string()]);
+        assert_eq!(
+            tokens(&format!("/{}", escape(token))),
+            vec![token.to_string()]
+        );
     }
 
     #[test]

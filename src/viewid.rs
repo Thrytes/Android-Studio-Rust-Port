@@ -190,12 +190,60 @@ pub fn validate(id: &str) -> Result<(), String> {
 
 /// Java keywords and literals, plus `_` which is reserved since Java 9.
 const JAVA_RESERVED: &[&str] = &[
-    "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
-    "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
-    "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long",
-    "native", "new", "package", "private", "protected", "public", "return", "short", "static",
-    "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try",
-    "void", "volatile", "while", "true", "false", "null", "_",
+    "abstract",
+    "assert",
+    "boolean",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "instanceof",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "new",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "try",
+    "void",
+    "volatile",
+    "while",
+    "true",
+    "false",
+    "null",
+    "_",
 ];
 
 /// Assign a unique `android:id` to the element starting at `element_start`.
@@ -268,7 +316,8 @@ pub fn assign(xml: &str, element_start: usize, tag: &str) -> Option<(String, Str
 fn start_tag(chars: &[char], tag_start: usize) -> Option<usize> {
     let mut index = tag_start + 1;
     // Skip the tag name.
-    while index < chars.len() && !chars[index].is_whitespace() && !matches!(chars[index], '>' | '/') {
+    while index < chars.len() && !chars[index].is_whitespace() && !matches!(chars[index], '>' | '/')
+    {
         index += 1;
     }
     let mut quote: Option<char> = None;
@@ -293,7 +342,8 @@ fn attributes(chars: &[char], tag_start: usize) -> Vec<Attribute> {
     let mut out = Vec::new();
     let mut index = tag_start + 1;
     // Skip the tag name.
-    while index < chars.len() && !chars[index].is_whitespace() && !matches!(chars[index], '>' | '/') {
+    while index < chars.len() && !chars[index].is_whitespace() && !matches!(chars[index], '>' | '/')
+    {
         index += 1;
     }
     while index < chars.len() {
@@ -334,7 +384,11 @@ fn attributes(chars: &[char], tag_start: usize) -> Vec<Attribute> {
         while index < chars.len() && chars[index].is_whitespace() {
             index += 1;
         }
-        let Some(quote) = chars.get(index).copied().filter(|c| *c == '"' || *c == '\'') else {
+        let Some(quote) = chars
+            .get(index)
+            .copied()
+            .filter(|c| *c == '"' || *c == '\'')
+        else {
             out.push(Attribute {
                 name,
                 start,

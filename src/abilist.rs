@@ -186,7 +186,10 @@ mod tests {
 
     #[test]
     fn supports_exact_abi() {
-        assert!(supports(&abis(&["arm64-v8a", "armeabi-v7a"]), "armeabi-v7a"));
+        assert!(supports(
+            &abis(&["arm64-v8a", "armeabi-v7a"]),
+            "armeabi-v7a"
+        ));
     }
 
     #[test]
@@ -229,7 +232,10 @@ mod tests {
 
     #[test]
     fn command_names_the_device() {
-        assert_eq!(command("emulator-5554"), "adb -s emulator-5554 shell getprop");
+        assert_eq!(
+            command("emulator-5554"),
+            "adb -s emulator-5554 shell getprop"
+        );
     }
 
     #[test]
@@ -255,7 +261,8 @@ mod device_output_tests {
     /// A real phone prints `[key]: [value]`, not `key=value`.
     #[test]
     fn parses_real_device_bracket_output() {
-        let text = "[ro.product.cpu.abilist]: [armeabi-v7a,armeabi]\n[ro.product.cpu.abilist64]: []\n";
+        let text =
+            "[ro.product.cpu.abilist]: [armeabi-v7a,armeabi]\n[ro.product.cpu.abilist64]: []\n";
         assert_eq!(parse(text), vec!["armeabi-v7a", "armeabi"]);
     }
 }

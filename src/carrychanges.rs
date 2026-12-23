@@ -248,8 +248,7 @@ index 3333333..4444444 100644
 
     #[test]
     fn carry_plan_conflict_names_the_destination() {
-        let err = carry_plan("main", "feature", &files(&["a.kt"]), &files(&["a.kt"]))
-            .unwrap_err();
+        let err = carry_plan("main", "feature", &files(&["a.kt"]), &files(&["a.kt"])).unwrap_err();
         assert_eq!(err, "main -> feature: 1 conflicting file(s): a.kt");
     }
 }

@@ -499,7 +499,10 @@ mod tests {
     #[test]
     fn summary_counts_tv_and_phone_doors() {
         assert_eq!(summary(&parse(BOTH)), "2 front door(s): 1 TV, 1 phone");
-        assert_eq!(summary(&parse(PHONE_ONLY)), "1 front door(s): 0 TV, 1 phone");
+        assert_eq!(
+            summary(&parse(PHONE_ONLY)),
+            "1 front door(s): 0 TV, 1 phone"
+        );
         assert_eq!(summary(&parse(TV_ONLY)), "1 front door(s): 1 TV, 0 phone");
         assert_eq!(summary(&[]), "0 front door(s): 0 TV, 0 phone");
     }
@@ -508,8 +511,10 @@ mod tests {
     fn empty_manifest_has_nothing() {
         assert!(parse("").is_empty());
         assert!(parse("  \n\t ").is_empty());
-        assert!(parse("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" />")
-            .is_empty());
+        assert!(
+            parse("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" />")
+                .is_empty()
+        );
         assert!(leanback(&parse("")).is_empty());
         assert!(missing_tv(""));
     }

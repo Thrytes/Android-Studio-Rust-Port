@@ -138,9 +138,7 @@ pub fn list_command(path: &str, alias: &str) -> String {
 
 /// The `keytool -exportcert` command that writes the alias certificate.
 pub fn export_cert_command(path: &str, alias: &str, output: &str) -> String {
-    format!(
-        "keytool -exportcert -v -keystore \"{path}\" -alias \"{alias}\" -file \"{output}\""
-    )
+    format!("keytool -exportcert -v -keystore \"{path}\" -alias \"{alias}\" -file \"{output}\"")
 }
 
 /// Commands prepared for the keystore dialog.
@@ -325,6 +323,10 @@ mod tests {
         let mut bad = sample();
         bad.password = "short".to_string();
         assert!(plan(&bad).is_err());
-        assert!(plan(&KeystoreSpec { validity_days: 0, ..sample() }).is_err());
+        assert!(plan(&KeystoreSpec {
+            validity_days: 0,
+            ..sample()
+        })
+        .is_err());
     }
 }

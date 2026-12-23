@@ -148,7 +148,10 @@ mod tests {
     fn path_uses_the_extension_of_the_last_segment() {
         assert_eq!(for_path("Main.kt"), "text/x-kotlin");
         assert_eq!(for_path("src/main/java/Main.java"), "text/x-java");
-        assert_eq!(for_path("app/src/main/AndroidManifest.xml"), "application/xml");
+        assert_eq!(
+            for_path("app/src/main/AndroidManifest.xml"),
+            "application/xml"
+        );
         assert_eq!(for_path("README.md"), "text/markdown");
     }
 
@@ -158,7 +161,10 @@ mod tests {
             for_path("app\\src\\main\\res\\layout\\activity_main.xml"),
             "application/xml"
         );
-        assert_eq!(for_path("build\\outputs\\app.apk"), "application/vnd.android.package-archive");
+        assert_eq!(
+            for_path("build\\outputs\\app.apk"),
+            "application/vnd.android.package-archive"
+        );
     }
 
     #[test]

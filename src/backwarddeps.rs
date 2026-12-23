@@ -235,7 +235,9 @@ mod tests {
         assert!(production("app/src/main/java/com/example/Foo.kt"));
         assert!(production("app\\src\\main\\java\\com\\example\\Foo.kt"));
         assert!(!production("app/src/test/java/com/example/FooTest.kt"));
-        assert!(!production("app\\src\\test\\java\\com\\example\\FooTest.kt"));
+        assert!(!production(
+            "app\\src\\test\\java\\com\\example\\FooTest.kt"
+        ));
         assert!(!production(
             "app/src/androidTest/java/com/example/FooTest.kt"
         ));
@@ -280,7 +282,12 @@ mod tests {
     #[test]
     fn transitive_follows_two_hops() {
         let edges = vec![
-            edge("com.app", "com.feature", "app/src/main/java/com/app/A.kt", 1),
+            edge(
+                "com.app",
+                "com.feature",
+                "app/src/main/java/com/app/A.kt",
+                1,
+            ),
             edge(
                 "com.feature",
                 "com.lib",
@@ -288,7 +295,10 @@ mod tests {
                 1,
             ),
         ];
-        assert_eq!(transitive(&edges, "com.lib"), vec!["com.feature", "com.app"]);
+        assert_eq!(
+            transitive(&edges, "com.lib"),
+            vec!["com.feature", "com.app"]
+        );
     }
 
     #[test]

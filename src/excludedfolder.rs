@@ -165,7 +165,10 @@ build/dumps/
     fn matching_ignores_case() {
         let excluded = strings(&["Build/Dumps"]);
         assert!(is_excluded(&excluded, "build/dumps/unique.txt"));
-        assert_eq!(summary(&strings(&["BUILD/DUMPS/x"]), &excluded), "0 file(s), 1 excluded");
+        assert_eq!(
+            summary(&strings(&["BUILD/DUMPS/x"]), &excluded),
+            "0 file(s), 1 excluded"
+        );
     }
 
     #[test]

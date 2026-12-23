@@ -32,7 +32,10 @@ pub fn parse(text: &str) -> SigningConfig {
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
-        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
             // `[user]` headers qualify the bare keys that follow them, while
             // dotted keys carry their own section, so track the header here.
             section = name.trim().to_ascii_lowercase();

@@ -111,10 +111,7 @@ pub fn command(name: &str, url: &str) -> String {
 /// One-line description of the configured remotes, e.g.
 /// `2 remote(s): origin, upstream`.
 pub fn summary(configs: &[RemoteConfig]) -> String {
-    let names: Vec<&str> = configs
-        .iter()
-        .map(|config| config.name.as_str())
-        .collect();
+    let names: Vec<&str> = configs.iter().map(|config| config.name.as_str()).collect();
     if names.is_empty() {
         // No dangling `: ` when there is nothing to list.
         return format!("{} remote(s)", names.len());
@@ -231,7 +228,10 @@ mod tests {
         let configs = parse(TWO_REMOTES);
         let edited = set_url(&configs, "origin", "https://new.example.com/origin.git");
         assert_eq!(edited[0].fetch, "https://new.example.com/origin.git");
-        assert_eq!(edited[0].push.as_deref(), Some("git@example.com:origin.git"));
+        assert_eq!(
+            edited[0].push.as_deref(),
+            Some("git@example.com:origin.git")
+        );
         // The other remote is copied through untouched.
         assert_eq!(edited[1], configs[1]);
     }

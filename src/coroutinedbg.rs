@@ -148,7 +148,11 @@ pub struct FrameLocation {
 /// contains a colon. A frame without a positive line or a path is not
 /// navigable and returns `None`.
 pub fn frame_location(frame: &str) -> Option<FrameLocation> {
-    let frame = frame.trim().strip_prefix("at ").unwrap_or(frame.trim()).trim();
+    let frame = frame
+        .trim()
+        .strip_prefix("at ")
+        .unwrap_or(frame.trim())
+        .trim();
     let colon = frame.rfind(':')?;
     let line: usize = frame[colon + 1..].trim().parse().ok()?;
     let path = frame[..colon].trim();
@@ -380,7 +384,10 @@ CREATED com.app.idle
             summary(&coroutines),
             "3 coroutine(s): 1 suspended, 1 running, 1 other"
         );
-        assert_eq!(summary(&[]), "0 coroutine(s): 0 suspended, 0 running, 0 other");
+        assert_eq!(
+            summary(&[]),
+            "0 coroutine(s): 0 suspended, 0 running, 0 other"
+        );
     }
 
     #[test]
@@ -423,7 +430,10 @@ CREATED com.app.idle
     fn find_prefers_the_exact_name_then_a_suffix() {
         let coroutines = parse(LISTING);
         assert_eq!(find(&coroutines, "com.app.tick").unwrap().state, "RUNNING");
-        assert_eq!(find(&coroutines, "loadUser").unwrap().name, "com.app.loadUser");
+        assert_eq!(
+            find(&coroutines, "loadUser").unwrap().name,
+            "com.app.loadUser"
+        );
         assert_eq!(find(&coroutines, "missing"), None);
     }
 
@@ -465,7 +475,10 @@ CREATED com.app.idle
 
         view.filter.state = Some("SUSPENDED".to_string());
         assert_eq!(view.visible(), vec![0]);
-        assert_eq!(view.header(), "3 coroutine(s): 1 suspended, 1 running, 1 other; 1 shown");
+        assert_eq!(
+            view.header(),
+            "3 coroutine(s): 1 suspended, 1 running, 1 other; 1 shown"
+        );
     }
 
     #[test]

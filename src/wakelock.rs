@@ -227,9 +227,12 @@ fn line_timestamp(prefix: &str) -> Option<u64> {
         }
     }
     // Short captures may just prefix a counter: `100 acquireWakeLockInternal`.
-    prefix
-        .split_whitespace()
-        .find_map(|token| token.trim_matches(|c: char| !c.is_ascii_digit()).parse().ok())
+    prefix.split_whitespace().find_map(|token| {
+        token
+            .trim_matches(|c: char| !c.is_ascii_digit())
+            .parse()
+            .ok()
+    })
 }
 
 /// `HH:MM:SS.mmm` as milliseconds since midnight, if `token` is a clock.
@@ -328,10 +331,7 @@ ts=30 acquire C extra ignored
             event(150, "release", "A"),
             event(200, "acquire", "A"),
         ];
-        assert_eq!(
-            lifetime(&events, "A"),
-            vec![(100, Some(150)), (200, None)]
-        );
+        assert_eq!(lifetime(&events, "A"), vec![(100, Some(150)), (200, None)]);
     }
 
     #[test]

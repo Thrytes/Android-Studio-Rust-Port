@@ -71,12 +71,7 @@ pub fn wait_command(serial: &str, component: &str) -> String {
 }
 
 /// Shared command builder for the two public launch forms.
-fn start_command(
-    serial: &str,
-    component: &str,
-    wait: bool,
-    extras: &[(String, String)],
-) -> String {
+fn start_command(serial: &str, component: &str, wait: bool, extras: &[(String, String)]) -> String {
     let mut command = format!("adb -s {serial} shell am start");
     if wait {
         command.push_str(" -W");
@@ -326,8 +321,7 @@ pub fn launcher_activity(manifest: &str) -> Option<String> {
             }
             "action" => {
                 if let Some(state) = filter.as_mut() {
-                    if attr_value(&tag.attrs, "android:name")
-                        == Some("android.intent.action.MAIN")
+                    if attr_value(&tag.attrs, "android:name") == Some("android.intent.action.MAIN")
                     {
                         state.has_main = true;
                     }
@@ -491,7 +485,9 @@ fn attributes(body: &str) -> Vec<(&str, &str)> {
             .next()
             .unwrap_or("");
         let after = rest[eq + 1..].trim_start();
-        let Some(quote) = after.chars().next() else { break };
+        let Some(quote) = after.chars().next() else {
+            break;
+        };
         if quote == '"' || quote == '\'' {
             let inner = &after[1..];
             if let Some(end) = inner.find(quote) {
@@ -558,14 +554,23 @@ mod tests {
 
     #[test]
     fn component_accepts_relative_bare_and_qualified_names() {
-        assert_eq!(component("com.app", ".MainActivity"), "com.app/.MainActivity");
-        assert_eq!(component("com.app", "MainActivity"), "com.app/.MainActivity");
+        assert_eq!(
+            component("com.app", ".MainActivity"),
+            "com.app/.MainActivity"
+        );
+        assert_eq!(
+            component("com.app", "MainActivity"),
+            "com.app/.MainActivity"
+        );
         assert_eq!(
             component("com.app", "com.other.OtherActivity"),
             "com.other.OtherActivity"
         );
         // A package with a trailing dot produces the same component.
-        assert_eq!(component("com.app.", ".MainActivity"), "com.app/.MainActivity");
+        assert_eq!(
+            component("com.app.", ".MainActivity"),
+            "com.app/.MainActivity"
+        );
     }
 
     #[test]
@@ -727,9 +732,14 @@ mod tests {
 
     #[test]
     fn launch_plan_rejects_a_malformed_activity_and_empty_package() {
-        assert!(
-            launch_plan("emulator-5554", "com.example.app", "bad name", MANIFEST, &[]).is_err()
-        );
+        assert!(launch_plan(
+            "emulator-5554",
+            "com.example.app",
+            "bad name",
+            MANIFEST,
+            &[]
+        )
+        .is_err());
         assert!(launch_plan("emulator-5554", " ", ".MainActivity", MANIFEST, &[]).is_err());
     }
 
@@ -764,8 +774,13 @@ mod tests {
 
     #[test]
     fn wait_plan_adds_the_wait_flag() {
-        let plan = wait_plan("emulator-5554", "com.example.app", ".MainActivity", MANIFEST)
-            .expect("declared activity");
+        let plan = wait_plan(
+            "emulator-5554",
+            "com.example.app",
+            ".MainActivity",
+            MANIFEST,
+        )
+        .expect("declared activity");
         assert_eq!(
             plan.command(),
             wait_command("emulator-5554", "com.example.app/.MainActivity")

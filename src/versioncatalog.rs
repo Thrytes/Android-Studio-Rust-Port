@@ -377,11 +377,7 @@ fn split_top_level(text: &str, separator: char) -> Vec<&str> {
 
 /// True when the `libs.` prefix starts at `index`.
 fn starts_with_libs(chars: &[char], index: usize) -> bool {
-    chars[index..]
-        .iter()
-        .copied()
-        .take(5)
-        .eq("libs.".chars())
+    chars[index..].iter().copied().take(5).eq("libs.".chars())
 }
 
 /// Avoid treating `libs.` inside a larger qualified name as a reference.
@@ -514,10 +510,7 @@ format-version = "1"
     fn go_to_resolves_the_reference_under_the_offset() {
         let entries = parse("[libraries]\nfoo-bar = \"com.example:foo:1.0\"\n");
         let text = "dependencies {\n    implementation(libs.foo.bar)\n}";
-        let offset = text[..text.find("libs.foo.bar").unwrap()]
-            .chars()
-            .count()
-            + 5;
+        let offset = text[..text.find("libs.foo.bar").unwrap()].chars().count() + 5;
 
         assert_eq!(
             go_to(text, offset, &entries),

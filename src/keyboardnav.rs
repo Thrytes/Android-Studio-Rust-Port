@@ -104,7 +104,12 @@ mod tests {
     #[test]
     fn execute_reports_the_state_after_each_action() {
         assert_eq!(
-            execute(&actions(&["open-project", "new-file", "build", "first-error"])),
+            execute(&actions(&[
+                "open-project",
+                "new-file",
+                "build",
+                "first-error"
+            ])),
             actions(&[
                 "project open",
                 "editor focused",
@@ -124,7 +129,11 @@ mod tests {
 
     #[test]
     fn keyboard_only_requires_a_shortcut_for_every_action() {
-        assert!(keyboard_only(&actions(&["open-project", "build", "first-error"])));
+        assert!(keyboard_only(&actions(&[
+            "open-project",
+            "build",
+            "first-error"
+        ])));
         assert!(!keyboard_only(&actions(&["open-project", "deploy"])));
     }
 

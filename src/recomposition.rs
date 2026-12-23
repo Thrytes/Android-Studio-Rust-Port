@@ -42,11 +42,13 @@ pub fn parse(text: &str) -> Vec<Recomposition> {
             continue;
         };
         // One composable is reported once per frame: sum the frames.
-        let entry = by_name.entry(name.clone()).or_insert_with(|| Recomposition {
-            name,
-            recompositions: 0,
-            skips: 0,
-        });
+        let entry = by_name
+            .entry(name.clone())
+            .or_insert_with(|| Recomposition {
+                name,
+                recompositions: 0,
+                skips: 0,
+            });
         entry.recompositions = entry.recompositions.saturating_add(recompositions);
         entry.skips = entry.skips.saturating_add(skips);
     }
@@ -201,9 +203,10 @@ pub fn attribute(items: &[Recomposition], tree: &[TreeNode]) -> Attribution {
     let mut used = vec![false; tree.len()];
     let mut attribution = Attribution::default();
     for item in items {
-        let found = tree.iter().enumerate().position(|(index, node)| {
-            !used[index] && matches_node(&item.name, &node.name)
-        });
+        let found = tree
+            .iter()
+            .enumerate()
+            .position(|(index, node)| !used[index] && matches_node(&item.name, &node.name));
         match found {
             Some(index) => {
                 used[index] = true;
@@ -213,9 +216,7 @@ pub fn attribute(items: &[Recomposition], tree: &[TreeNode]) -> Attribution {
         }
     }
     attribution.attributed.sort_by_key(|(index, _)| *index);
-    attribution
-        .unattributed
-        .sort_by(|a, b| a.name.cmp(&b.name));
+    attribution.unattributed.sort_by(|a, b| a.name.cmp(&b.name));
     attribution.missing = tree
         .iter()
         .enumerate()
@@ -320,7 +321,11 @@ pub fn coverage(attribution: &Attribution) -> String {
     format!(
         "{matched}/{total} tree nodes attributed, {} counter{} outside",
         attribution.unattributed.len(),
-        if attribution.unattributed.len() == 1 { "" } else { "s" }
+        if attribution.unattributed.len() == 1 {
+            ""
+        } else {
+            "s"
+        }
     )
 }
 
@@ -429,10 +434,7 @@ mod tests {
     #[test]
     fn accumulates_repeated_names() {
         let text = "Card recomposed 1 times\nCard recomposed 2 times, skipped 1\nOther skipped 1";
-        assert_eq!(
-            parse(text),
-            vec![item("Card", 3, 1), item("Other", 0, 1)]
-        );
+        assert_eq!(parse(text), vec![item("Card", 3, 1), item("Other", 0, 1)]);
     }
 
     #[test]
@@ -450,11 +452,7 @@ mod tests {
 
     #[test]
     fn hottest_orders_by_count_then_name_and_caps() {
-        let items = vec![
-            item("Beta", 2, 0),
-            item("Alpha", 2, 0),
-            item("Gamma", 5, 0),
-        ];
+        let items = vec![item("Beta", 2, 0), item("Alpha", 2, 0), item("Gamma", 5, 0)];
         let names: Vec<&str> = hottest(&items, 2).iter().map(|i| i.name.as_str()).collect();
         assert_eq!(names, vec!["Gamma", "Alpha"]);
         assert_eq!(hottest(&items, 10).len(), 3);
@@ -481,7 +479,10 @@ mod tests {
             item("Skipped", 1, 1),
             item("Idle", 0, 0),
         ];
-        let names: Vec<&str> = unskippable(&items).iter().map(|i| i.name.as_str()).collect();
+        let names: Vec<&str> = unskippable(&items)
+            .iter()
+            .map(|i| i.name.as_str())
+            .collect();
         assert_eq!(names, vec!["Alpha", "Zed"]);
     }
 
@@ -502,7 +503,13 @@ mod tests {
         // `Preview` is an annotation and is skipped; `Screen` sits before any brace.
         assert_eq!(
             names,
-            vec![("Screen", 0), ("Column", 1), ("Text", 2), ("Row", 2), ("Icon", 3)]
+            vec![
+                ("Screen", 0),
+                ("Column", 1),
+                ("Text", 2),
+                ("Row", 2),
+                ("Icon", 3)
+            ]
         );
     }
 
@@ -511,14 +518,21 @@ mod tests {
         let tree = source_tree("val x = remember { mutableStateOf(0) }\n@Composable fun A() {}");
         assert_eq!(
             tree,
-            vec![TreeNode { name: "A".to_string(), depth: 0 }]
+            vec![TreeNode {
+                name: "A".to_string(),
+                depth: 0
+            }]
         );
     }
 
     #[test]
     fn attribute_matches_nodes_and_instance_suffixes() {
         let tree = source_tree("fun App() {\n  Column {\n    Item(1)\n  }\n}");
-        let items = vec![item("Column", 2, 0), item("Item(1)", 1, 1), item("Ghost", 1, 0)];
+        let items = vec![
+            item("Column", 2, 0),
+            item("Item(1)", 1, 1),
+            item("Ghost", 1, 0),
+        ];
         let attribution = attribute(&items, &tree);
         let names: Vec<&str> = attribution
             .attributed
@@ -533,8 +547,14 @@ mod tests {
     #[test]
     fn attribute_uses_each_node_once() {
         let tree = vec![
-            TreeNode { name: "Row".to_string(), depth: 0 },
-            TreeNode { name: "Row".to_string(), depth: 1 },
+            TreeNode {
+                name: "Row".to_string(),
+                depth: 0,
+            },
+            TreeNode {
+                name: "Row".to_string(),
+                depth: 1,
+            },
         ];
         let attribution = attribute(&[item("Row", 2, 0)], &tree);
         assert_eq!(attribution.attributed.len(), 1);
@@ -545,7 +565,10 @@ mod tests {
     #[test]
     fn ordered_puts_tree_entries_first() {
         let tree = source_tree("fun A() {\n  B()\n}");
-        let attribution = attribute(&[item("Zed", 1, 0), item("B", 1, 0), item("A", 1, 0)], &tree);
+        let attribution = attribute(
+            &[item("Zed", 1, 0), item("B", 1, 0), item("A", 1, 0)],
+            &tree,
+        );
         let names: Vec<&str> = ordered(&attribution)
             .iter()
             .map(|entry| entry.name.as_str())
@@ -557,9 +580,15 @@ mod tests {
     fn coverage_counts_tree_and_outside() {
         let tree = source_tree("fun A() {\n  B()\n}");
         let attribution = attribute(&[item("A", 1, 0), item("X", 1, 0), item("Y", 1, 0)], &tree);
-        assert_eq!(coverage(&attribution), "1/2 tree nodes attributed, 2 counters outside");
+        assert_eq!(
+            coverage(&attribution),
+            "1/2 tree nodes attributed, 2 counters outside"
+        );
         let empty = attribute(&[], &tree);
-        assert_eq!(coverage(&empty), "0/2 tree nodes attributed, 0 counters outside");
+        assert_eq!(
+            coverage(&empty),
+            "0/2 tree nodes attributed, 0 counters outside"
+        );
     }
 
     #[test]

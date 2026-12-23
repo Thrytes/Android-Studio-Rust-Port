@@ -130,7 +130,10 @@ pub fn safe_args(destination: &str, args: &[Argument]) -> Vec<String> {
     args.iter()
         .map(|argument| {
             let value = argument.default.as_deref().unwrap_or("?");
-            format!("{}:{} {} {}", destination, argument.name, argument.ty, value)
+            format!(
+                "{}:{} {} {}",
+                destination, argument.name, argument.ty, value
+            )
         })
         .collect()
 }
@@ -141,7 +144,10 @@ pub fn safe_args(destination: &str, args: &[Argument]) -> Vec<String> {
 pub fn summary(args: &[Argument]) -> String {
     let mut counts: Vec<(&str, usize)> = Vec::new();
     for argument in args {
-        match counts.iter_mut().find(|(ty, _)| *ty == argument.ty.as_str()) {
+        match counts
+            .iter_mut()
+            .find(|(ty, _)| *ty == argument.ty.as_str())
+        {
             Some((_, count)) => *count += 1,
             None => counts.push((argument.ty.as_str(), 1)),
         }
@@ -270,9 +276,8 @@ mod tests {
 
     #[test]
     fn parses_nullable_string_array_type() {
-        let parsed =
-            parse_argument(r#"<argument android:name="tags" app:argType="string[]?"/>"#)
-                .expect("declaration should parse");
+        let parsed = parse_argument(r#"<argument android:name="tags" app:argType="string[]?"/>"#)
+            .expect("declaration should parse");
         assert_eq!(parsed.ty, "string[]");
         assert!(parsed.nullable);
         assert_eq!(parsed.default, None);

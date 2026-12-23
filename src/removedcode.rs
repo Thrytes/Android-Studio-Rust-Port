@@ -169,7 +169,10 @@ fn suffix_match(member: &str, query: &str) -> bool {
     };
     // `.` separates class from member, ` ` separates a field from its class,
     // and `$` is the nested-class separator.
-    matches!(prefix.chars().next_back(), Some('.') | Some(' ') | Some('$'))
+    matches!(
+        prefix.chars().next_back(),
+        Some('.') | Some(' ') | Some('$')
+    )
 }
 
 /// Member text without a trailing `(kept)` or ` kept` marker.

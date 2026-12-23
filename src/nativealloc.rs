@@ -208,7 +208,10 @@ mod tests {
         ];
         assert_eq!(
             by_library(&allocs),
-            vec![("libfoo.so".to_string(), 125), ("libbar.so".to_string(), 50)]
+            vec![
+                ("libfoo.so".to_string(), 125),
+                ("libbar.so".to_string(), 50)
+            ]
         );
     }
 

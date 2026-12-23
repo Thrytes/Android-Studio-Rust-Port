@@ -96,8 +96,12 @@ fn abi_token(stem: &str) -> Option<&'static str> {
 }
 
 fn density_token(stem: &str) -> Option<&'static str> {
-    stem.split('_')
-        .find_map(|segment| DENSITY_TOKENS.iter().copied().find(|&token| token == segment))
+    stem.split('_').find_map(|segment| {
+        DENSITY_TOKENS
+            .iter()
+            .copied()
+            .find(|&token| token == segment)
+    })
 }
 
 /// A two-letter alphabetic token is a language split (`feature-x-de.apk`).
@@ -317,12 +321,7 @@ mod tests {
             "en"
         ));
         // x86_64 must not be accepted as plain x86.
-        assert!(!compatible(
-            "splits/base-x86_64.apk",
-            "x86",
-            "xxhdpi",
-            "en"
-        ));
+        assert!(!compatible("splits/base-x86_64.apk", "x86", "xxhdpi", "en"));
         assert!(!compatible(
             "splits/base-armeabi_v7a.apk",
             "arm64-v8a",
@@ -453,21 +452,32 @@ mod tests {
                 "splits/feature-x-de.apk".to_string(),
             ]
         );
-        assert!(plan.install.starts_with(
-            "adb -s emulator-5554 install-multiple -r splits/base-master.apk"
-        ));
+        assert!(plan
+            .install
+            .starts_with("adb -s emulator-5554 install-multiple -r splits/base-master.apk"));
         assert_eq!(
             plan.bundletool,
             "bundletool install-apks --apks=app.apks --device-id=emulator-5554"
         );
         assert!(plan.device_spec.contains("\"screenDensity\":480"));
         assert!(plan.device_spec.contains("\"supportedLocales\":[\"de\"]"));
-        assert_eq!(plan.summary, "4 split(s) for emulator-5554 (arm64-v8a ABI, xxhdpi, de)");
+        assert_eq!(
+            plan.summary,
+            "4 split(s) for emulator-5554 (arm64-v8a ABI, xxhdpi, de)"
+        );
     }
 
     #[test]
     fn install_plan_without_a_base_refuses_to_install() {
-        let plan = install_plan(&SplitSet::default(), "serial", "", "mdpi", "en", 30, "app.apks");
+        let plan = install_plan(
+            &SplitSet::default(),
+            "serial",
+            "",
+            "mdpi",
+            "en",
+            30,
+            "app.apks",
+        );
         assert!(plan.apks.is_empty());
         assert!(plan.install.contains("nothing to install"));
         assert!(plan.summary.starts_with("0 split(s)"));

@@ -36,8 +36,7 @@ pub fn parse(text: &str) -> Vec<DataSource> {
     let mut sources = Vec::new();
     for line in text.lines() {
         let mut fields = line.split_whitespace();
-        let (Some(name), Some(kind), Some(update)) =
-            (fields.next(), fields.next(), fields.next())
+        let (Some(name), Some(kind), Some(update)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
@@ -92,10 +91,7 @@ pub fn validate(source: &DataSource) -> Result<(), String> {
 
 /// One-line UI summary: `2 data source(s): HEART_RATE, TIME`.
 pub fn summary(sources: &[DataSource]) -> String {
-    let names: Vec<&str> = sources
-        .iter()
-        .map(|source| source.name.as_str())
-        .collect();
+    let names: Vec<&str> = sources.iter().map(|source| source.name.as_str()).collect();
     if names.is_empty() {
         // No dangling ": " when there is nothing to list.
         return "0 data source(s):".to_string();

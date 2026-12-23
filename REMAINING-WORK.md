@@ -34,9 +34,12 @@ Numbers are the latest recorded; re-read the source before acting.
 
 ## Blocked without hardware or host (cannot be done on this machine)
 
-- 18 device rows in `DEVICE-EVIDENCE.md` plus 1 skipped for API 28: need a
-  connected device (Redmi 6A is currently disconnected), some need newer
-  Android, Wear/TV form factors or an emulator profile.
+- 9 device rows are BLOCKED in `DEVICE-EVIDENCE.md` (RS-144, RS-148, RS-166,
+  RS-569, RS-598, RS-750, RS-751, RS-753, RS-789) plus 1 SKIPPED-API28
+  (RS-164, wireless pairing needs Android 11+). The same run recorded 40 PASS
+  and 0 FAIL. The Redmi 6A phone is disconnected. Remaining blocks are missing
+  Compose fixtures, a hosted-device account, Wear devices, a companion device,
+  a foreground-service fixture or host audio capture.
 - Compose preview rendering: needs an external Kotlin/Compose host.
 - Signed installer / published release: needs keystore and credentials.
 - Linux/macOS: untested (CI is windows-latest).
@@ -54,7 +57,9 @@ Numbers are the latest recorded; re-read the source before acting.
 - `verify.ps1` 8/8; full workspace suite green (lib 11,061, GUI 106 at last run).
 - clippy: 0 warning blocks.
 - release build PASS (0 warnings, `--help` exit 0, release lib 11,061/0).
-- real toolchain 4/4 suites PASS (SDK + JDK 21 + Gradle wrapper, device attached).
+- real toolchain 4/4 suites PASS (SDK + JDK 21 + Gradle wrapper; the Redmi 6A
+  `dea7de7b7d29` was attached for the `real_new_project` deploy and is
+  disconnected now).
 - portable package verified: `D:\BACKUPS\RUST-STUDIO-PORTABLE\rust-studio-0.1.0-portable.zip`.
 - Performance: 10 MB highlight 651 -> 357 ms, project index 55.8 -> 13.1 ms,
   project open ~1.7x, file watch ~1.6x (BENCHMARKS.md).

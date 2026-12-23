@@ -162,10 +162,7 @@ pub fn detail(node: &Node) -> Vec<String> {
 /// "With actions" counts nodes whose action list is non-empty, since an empty
 /// list means the node cannot be interacted with.
 pub fn summary(nodes: &[Node]) -> String {
-    let with_actions = nodes
-        .iter()
-        .filter(|node| !node.actions.is_empty())
-        .count();
+    let with_actions = nodes.iter().filter(|node| !node.actions.is_empty()).count();
     format!("{} node(s): {} with actions", nodes.len(), with_actions)
 }
 
@@ -290,7 +287,10 @@ Node #4 at (0,48): Button "Save" Actions=[Click]
 
     #[test]
     fn labels_text_then_description_then_role() {
-        assert_eq!(label(&node("Text", Some("Hello"), Some("Greeting"))), "Hello");
+        assert_eq!(
+            label(&node("Text", Some("Hello"), Some("Greeting"))),
+            "Hello"
+        );
         assert_eq!(label(&node("Image", None, Some("Logo"))), "Logo");
         assert_eq!(label(&node("Button", None, None)), "Button");
     }

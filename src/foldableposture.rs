@@ -160,10 +160,7 @@ pub fn posture_for_screen(screen: (u32, u32)) -> Option<Posture> {
 /// `Some(false)` when the size belongs to a different posture.
 pub fn guest_confirms(posture: &Posture, wm_size_output: &str) -> Option<bool> {
     let screen = parse_wm_size(wm_size_output)?;
-    Some(
-        posture_for_screen(screen)
-            .is_some_and(|observed| observed.name == posture.name),
-    )
+    Some(posture_for_screen(screen).is_some_and(|observed| observed.name == posture.name))
 }
 
 fn posture(name: &str, hinge_angle: u32, width: u32, height: u32) -> Posture {
@@ -191,12 +188,18 @@ mod tests {
 
     #[test]
     fn by_name_matches_exactly_ignoring_case() {
-        assert_eq!(by_name("Tabletop").map(|posture| posture.hinge_angle), Some(90));
+        assert_eq!(
+            by_name("Tabletop").map(|posture| posture.hinge_angle),
+            Some(90)
+        );
         assert_eq!(
             by_name("tAbLeToP").map(|posture| posture.screen),
             Some((832, 1104))
         );
-        assert_eq!(by_name("Half-open").map(|posture| posture.screen), Some((832, 1200)));
+        assert_eq!(
+            by_name("Half-open").map(|posture| posture.screen),
+            Some((832, 1200))
+        );
     }
 
     #[test]
@@ -227,7 +230,10 @@ mod tests {
     #[test]
     fn config_description_reads_as_name_hinge_and_screen() {
         let posture = by_name("Tabletop").expect("Tabletop is a built-in posture");
-        assert_eq!(config_description(&posture), "Tabletop: hinge 90 deg, 832x1104");
+        assert_eq!(
+            config_description(&posture),
+            "Tabletop: hinge 90 deg, 832x1104"
+        );
     }
 
     #[test]

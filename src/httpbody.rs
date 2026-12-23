@@ -336,7 +336,10 @@ mod tests {
     #[test]
     fn mime_of_defaults_to_octet_stream() {
         assert_eq!(mime_of(""), "application/octet-stream");
-        assert_eq!(mime_of("Accept: */*\nX-Token: abc"), "application/octet-stream");
+        assert_eq!(
+            mime_of("Accept: */*\nX-Token: abc"),
+            "application/octet-stream"
+        );
     }
 
     #[test]
@@ -387,7 +390,10 @@ mod tests {
         let payload = payload_with("image/png", "abcde");
         assert_eq!(render(&payload, true), "<5 bytes of image/png>");
         let payload = payload_with("application/octet-stream; charset=binary", "1234567890");
-        assert_eq!(render(&payload, false), "<10 bytes of application/octet-stream>");
+        assert_eq!(
+            render(&payload, false),
+            "<10 bytes of application/octet-stream>"
+        );
     }
 
     #[test]

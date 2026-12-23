@@ -45,7 +45,11 @@ impl Method {
         }
         out.push_str(&self.name);
         out.push('(');
-        let params: Vec<&str> = self.params.iter().map(|param| param.decl.as_str()).collect();
+        let params: Vec<&str> = self
+            .params
+            .iter()
+            .map(|param| param.decl.as_str())
+            .collect();
         out.push_str(&params.join(", "));
         out.push(')');
         if let Some(return_type) = &self.returns {
@@ -420,10 +424,7 @@ fn interface_scope(masked: &str) -> (usize, usize) {
     let Some(position) = find_word(masked, "interface") else {
         return (0, masked.len());
     };
-    let Some(open) = masked[position..]
-        .find('{')
-        .map(|offset| position + offset)
-    else {
+    let Some(open) = masked[position..].find('{').map(|offset| position + offset) else {
         return (0, masked.len());
     };
     match matching(masked, open, b'{', b'}') {
@@ -529,10 +530,7 @@ fn strip_comments(text: &str) -> String {
 fn quoted_end(bytes: &[u8], start: usize) -> usize {
     let quote = bytes[start];
     // Kotlin raw strings may contain quotes and newlines until the triple end.
-    if quote == b'"'
-        && bytes.get(start + 1) == Some(&b'"')
-        && bytes.get(start + 2) == Some(&b'"')
-    {
+    if quote == b'"' && bytes.get(start + 1) == Some(&b'"') && bytes.get(start + 2) == Some(&b'"') {
         let mut i = start + 3;
         while i + 2 < bytes.len() {
             if bytes[i] == b'"' && bytes[i + 1] == b'"' && bytes[i + 2] == b'"' {
@@ -811,7 +809,8 @@ mod tests {
 
     #[test]
     fn parse_interface_is_sorted() {
-        let text = "interface Demo {\n    fun size(): Int\n    fun greet(name: String): String\n}\n";
+        let text =
+            "interface Demo {\n    fun size(): Int\n    fun greet(name: String): String\n}\n";
         assert_eq!(
             parse_interface(text),
             methods(&["fun greet(name: String): String", "fun size(): Int"])

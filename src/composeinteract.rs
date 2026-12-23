@@ -638,7 +638,10 @@ mod tests {
             snapshot("enabled", "true"),
         ];
 
-        assert_eq!(summary(&states), "3 remembered states: count, text, enabled");
+        assert_eq!(
+            summary(&states),
+            "3 remembered states: count, text, enabled"
+        );
         assert_eq!(summary(&[]), "0 remembered states");
     }
 

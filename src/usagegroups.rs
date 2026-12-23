@@ -30,11 +30,7 @@ pub fn is_write(line: &str) -> bool {
     if code.contains("++") || code.contains("--") {
         return true;
     }
-    if code.contains("+=")
-        || code.contains("-=")
-        || code.contains("*=")
-        || code.contains("/=")
-    {
+    if code.contains("+=") || code.contains("-=") || code.contains("*=") || code.contains("/=") {
         return true;
     }
     has_assignment(&code)
@@ -81,10 +77,7 @@ pub fn writes(usages: &[Usage]) -> Vec<&Usage> {
 pub fn group(usages: &[Usage]) -> Vec<(String, Vec<&Usage>)> {
     let mut groups = Vec::new();
     for (label, write) in [("reads", false), ("writes", true)] {
-        let mut members: Vec<&Usage> = usages
-            .iter()
-            .filter(|usage| usage.write == write)
-            .collect();
+        let mut members: Vec<&Usage> = usages.iter().filter(|usage| usage.write == write).collect();
         if members.is_empty() {
             continue;
         }
@@ -113,10 +106,7 @@ fn split_location(line: &str) -> Option<(&str, usize, &str)> {
             continue;
         }
         let rest = &line[index + 1..];
-        let digits = rest
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .count();
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
         if digits == 0 {
             continue;
         }
@@ -320,10 +310,7 @@ mod tests {
     fn parse_sorts_by_path_then_line() {
         let text = "B.kt:5 x = 1\nA.kt:9 println(x)\nA.kt:2 x += 1\n";
         let found = parse(text, "x");
-        let keys: Vec<(&str, usize)> = found
-            .iter()
-            .map(|u| (u.path.as_str(), u.line))
-            .collect();
+        let keys: Vec<(&str, usize)> = found.iter().map(|u| (u.path.as_str(), u.line)).collect();
         assert_eq!(keys, vec![("A.kt", 2), ("A.kt", 9), ("B.kt", 5)]);
         assert!(found[0].write);
         assert!(!found[1].write);

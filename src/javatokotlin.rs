@@ -278,9 +278,7 @@ fn collect_member<'a>(lines: &[&'a str], start: usize) -> Option<Member<'a>> {
         .map(|line| code_before_comment(line))
         .collect::<Vec<_>>()
         .join(" ");
-    let cutoff = joined
-        .find(['{', ';'])
-        .unwrap_or(joined.len());
+    let cutoff = joined.find(['{', ';']).unwrap_or(joined.len());
     let prefix = &joined[..cutoff];
     let paren = prefix.find('(');
     let equals = prefix.find('=');
@@ -305,7 +303,11 @@ fn convert_member(member: &Member<'_>, annotations: &[String]) -> Vec<String> {
 }
 
 fn convert_field(member: &Member<'_>, annotations: &[String]) -> Vec<String> {
-    let indent = member.header.first().map(|line| indent_of(line)).unwrap_or("");
+    let indent = member
+        .header
+        .first()
+        .map(|line| indent_of(line))
+        .unwrap_or("");
     let joined = member
         .header
         .iter()
@@ -400,7 +402,11 @@ fn convert_field(member: &Member<'_>, annotations: &[String]) -> Vec<String> {
 }
 
 fn convert_method(member: &Member<'_>, annotations: &[String]) -> Vec<String> {
-    let indent = member.header.first().map(|line| indent_of(line)).unwrap_or("");
+    let indent = member
+        .header
+        .first()
+        .map(|line| indent_of(line))
+        .unwrap_or("");
     let joined = member
         .header
         .iter()
@@ -457,10 +463,7 @@ fn convert_method(member: &Member<'_>, annotations: &[String]) -> Vec<String> {
     } else if rest.len() == 1 {
         (String::new(), rest[0])
     } else {
-        (
-            rest[..rest.len() - 1].join(" "),
-            rest[rest.len() - 1],
-        )
+        (rest[..rest.len() - 1].join(" "), rest[rest.len() - 1])
     };
 
     let mut out = Vec::new();
@@ -744,9 +747,9 @@ fn is_property_decl(code: &str) -> bool {
                             .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
                     })
             }
-            "public" | "private" | "protected" | "internal" | "lateinit" | "const"
-            | "override" | "open" | "final" | "abstract" | "inline" | "suspend"
-            | "tailrec" | "operator" | "infix" | "external" | "actual" | "expect" => {}
+            "public" | "private" | "protected" | "internal" | "lateinit" | "const" | "override"
+            | "open" | "final" | "abstract" | "inline" | "suspend" | "tailrec" | "operator"
+            | "infix" | "external" | "actual" | "expect" => {}
             _ => return false,
         }
     }
@@ -987,7 +990,10 @@ mod tests {
         let kotlin = convert(java).unwrap();
         let fields = fields(&kotlin);
         let methods = methods(&kotlin);
-        assert_eq!(fields, vec!["private var a: Int = 0", "private var b: String = \"x\""]);
+        assert_eq!(
+            fields,
+            vec!["private var a: Int = 0", "private var b: String = \"x\""]
+        );
         assert_eq!(methods, vec!["fun one(): Int {", "fun two(): Unit {"]);
     }
 
@@ -995,7 +1001,9 @@ mod tests {
     fn detects_tests() {
         assert!(tests_exist("@Test\npublic void works() {}"));
         assert!(tests_exist("public class FooTest {\n}"));
-        assert!(tests_exist("public class Foo {\n    @org.junit.Test\n    public void works() {}\n}"));
+        assert!(tests_exist(
+            "public class Foo {\n    @org.junit.Test\n    public void works() {}\n}"
+        ));
         assert!(!tests_exist("public class Foo {\n}"));
     }
 

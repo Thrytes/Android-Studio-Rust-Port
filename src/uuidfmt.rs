@@ -185,10 +185,7 @@ mod tests {
     fn formats_lowercase_canonical_and_round_trips() {
         assert_eq!(format(SAMPLE_BYTES), SAMPLE);
         assert_eq!(parse(&format(SAMPLE_BYTES)), Some(SAMPLE_BYTES));
-        assert_eq!(
-            format([0; 16]),
-            "00000000-0000-0000-0000-000000000000"
-        );
+        assert_eq!(format([0; 16]), "00000000-0000-0000-0000-000000000000");
     }
 
     #[test]

@@ -68,10 +68,8 @@ fn push_csv_record(out: &mut String, cells: &[String]) {
 
 /// Append one CSV cell, quoting only when the text would otherwise change meaning.
 fn push_csv_cell(out: &mut String, cell: &str) {
-    let needs_quotes = cell.contains(',')
-        || cell.contains('"')
-        || cell.contains('\n')
-        || cell.contains('\r');
+    let needs_quotes =
+        cell.contains(',') || cell.contains('"') || cell.contains('\n') || cell.contains('\r');
 
     if !needs_quotes {
         out.push_str(cell);
@@ -224,8 +222,8 @@ pub fn save(
     path: &str,
     mut save: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<&'static str, String> {
-    let format = format_for_path(path)
-        .ok_or_else(|| format!("unknown export format for {path}"))?;
+    let format =
+        format_for_path(path).ok_or_else(|| format!("unknown export format for {path}"))?;
     let text = export(set, format)?;
     save(&text)?;
     Ok(format)

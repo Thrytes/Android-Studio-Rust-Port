@@ -84,9 +84,7 @@ pub fn should_step_over(filters: &[Filter], class: &str) -> bool {
 /// stop. `None` means every frame is library code and the debugger should keep
 /// running.
 pub fn next_target<'a>(stack: &'a [String], filters: &[Filter]) -> Option<&'a String> {
-    stack
-        .iter()
-        .find(|class| !should_step_over(filters, class))
+    stack.iter().find(|class| !should_step_over(filters, class))
 }
 
 /// Check that `pattern` is a dotted package name, optionally ending in `.*`.
@@ -177,7 +175,10 @@ mod tests {
     #[test]
     fn step_over_matching() {
         let filters = vec![filter("com.android.*", true)];
-        assert!(should_step_over(&filters, "com.android.internal.os.Handler"));
+        assert!(should_step_over(
+            &filters,
+            "com.android.internal.os.Handler"
+        ));
     }
 
     #[test]

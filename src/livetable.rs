@@ -88,11 +88,7 @@ pub fn resume(view: &TableView, committed: &[(u64, String)]) -> TableView {
 ///
 /// A long-lived view must not grow with every commit; dropping the oldest rows
 /// keeps `last_seen` (and therefore the "never append twice" rule) intact.
-pub fn poll_bounded(
-    view: &TableView,
-    committed: &[(u64, String)],
-    max_rows: usize,
-) -> TableView {
+pub fn poll_bounded(view: &TableView, committed: &[(u64, String)], max_rows: usize) -> TableView {
     let mut next = poll(view, committed);
     if max_rows > 0 && next.rows.len() > max_rows {
         let excess = next.rows.len() - max_rows;

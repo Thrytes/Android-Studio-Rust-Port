@@ -212,7 +212,11 @@ mod tests {
         // No slash in the pattern: it matches the name at any depth.
         assert!(ignored("target\n", "target", true));
         assert!(ignored("target\n", "crates/app/target", true));
-        assert!(ignored("target\n", "crates/app/target/debug/out.bin", false));
+        assert!(ignored(
+            "target\n",
+            "crates/app/target/debug/out.bin",
+            false
+        ));
         assert!(!ignored("target\n", "crates/app/targets", true));
     }
 

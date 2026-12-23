@@ -140,7 +140,10 @@ mod tests {
         assert_eq!(frames[1].index, 1);
         assert_eq!(frames[1].text, "at com.app.View.draw(View.kt:40)");
         assert_eq!(frames[2].index, 2);
-        assert_eq!(frames[2].text, "at java.lang.reflect.Method.invoke(Native Method)");
+        assert_eq!(
+            frames[2].text,
+            "at java.lang.reflect.Method.invoke(Native Method)"
+        );
     }
 
     #[test]
@@ -150,7 +153,13 @@ mod tests {
         let frames = frames();
         let texts: Vec<&str> = frames.iter().map(|frame| frame.text.as_str()).collect();
         assert!(texts.iter().all(|text| text.starts_with("at ")));
-        assert_eq!(frames.iter().map(|frame| frame.index).collect::<Vec<usize>>(), vec![0, 1, 2]);
+        assert_eq!(
+            frames
+                .iter()
+                .map(|frame| frame.index)
+                .collect::<Vec<usize>>(),
+            vec![0, 1, 2]
+        );
     }
 
     #[test]
@@ -189,7 +198,10 @@ mod tests {
         assert!(!reorder_check(&lines.join("\n"), &original));
 
         // A dropped frame is also a mismatch.
-        assert!(!reorder_check(&copied.lines().take(2).collect::<Vec<&str>>().join("\n"), &original));
+        assert!(!reorder_check(
+            &copied.lines().take(2).collect::<Vec<&str>>().join("\n"),
+            &original
+        ));
     }
 
     #[test]

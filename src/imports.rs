@@ -284,9 +284,9 @@ fn template_use(haystack: &str, name: &str) -> bool {
         return false;
     }
     let needle = format!("${name}");
-    let simple = haystack.match_indices(needle.as_str()).any(|(index, _)| {
-        !continues_identifier(haystack[index + needle.len()..].chars().next())
-    });
+    let simple = haystack
+        .match_indices(needle.as_str())
+        .any(|(index, _)| !continues_identifier(haystack[index + needle.len()..].chars().next()));
     simple || braced_template_uses(haystack, name)
 }
 
@@ -374,8 +374,7 @@ fn code_only(text: &str) -> String {
         } else if c == '"' {
             // `"""` opens a Java text block or Kotlin raw string, where quotes
             // only end the literal in triples and backslashes are not escapes.
-            let triple =
-                chars.get(index + 1) == Some(&'"') && chars.get(index + 2) == Some(&'"');
+            let triple = chars.get(index + 1) == Some(&'"') && chars.get(index + 2) == Some(&'"');
             index += if triple { 3 } else { 1 };
             while index < chars.len() {
                 if chars[index] == '\n' {
@@ -533,10 +532,7 @@ class A {
             "import a.b.List;\n\n// List in a comment\n",
             "List"
         ));
-        assert!(!implicit_uses(
-            "import a.b.List;\n/*\nList\n*/\n",
-            "List"
-        ));
+        assert!(!implicit_uses("import a.b.List;\n/*\nList\n*/\n", "List"));
         assert!(!implicit_uses(
             "import a.b.List;\n\nString s = \"List\";\n",
             "List"

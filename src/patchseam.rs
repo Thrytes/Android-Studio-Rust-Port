@@ -135,10 +135,7 @@ mod tests {
         assert_eq!(locate(&[(4, 16)]), vec!["stretch region at x 4..16"]);
         assert_eq!(
             locate(&[(4, 8), (12, 16)]),
-            vec![
-                "stretch region at x 4..8",
-                "stretch region at x 12..16",
-            ]
+            vec!["stretch region at x 4..8", "stretch region at x 12..16",]
         );
     }
 
@@ -208,10 +205,7 @@ mod tests {
         assert!(locate(&[]).is_empty());
         assert_eq!(
             analyze(&[], &[]),
-            vec![
-                "no horizontal stretch region",
-                "no vertical stretch region",
-            ]
+            vec!["no horizontal stretch region", "no vertical stretch region",]
         );
         assert_eq!(summary(&[]), "ok");
     }

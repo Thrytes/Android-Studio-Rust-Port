@@ -242,9 +242,7 @@ pub fn set_label(xml: &str, id: &str, label: &str) -> Option<String> {
     let target = parsed.iter().find(|tag| {
         !tag.closing
             && is_destination(tag.name)
-            && attr(tag, "android:id").is_some_and(|attribute| {
-                bare_id(attribute.value) == wanted
-            })
+            && attr(tag, "android:id").is_some_and(|attribute| bare_id(attribute.value) == wanted)
     })?;
 
     let mut out = String::with_capacity(xml.len() + label.len() + 24);
@@ -367,7 +365,11 @@ pub fn summary(xml: &str) -> String {
         }
     }
     let labelled = destinations.iter().filter(|entry| entry.1).count();
-    format!("{} destination(s), {} labelled", destinations.len(), labelled)
+    format!(
+        "{} destination(s), {} labelled",
+        destinations.len(),
+        labelled
+    )
 }
 
 #[cfg(test)]
@@ -410,17 +412,20 @@ mod tests {
     #[test]
     fn set_label_adds_attribute() {
         let updated = set_label(GRAPH, "@id/settings", "Settings").unwrap();
-        assert!(updated.contains(
-            r#"<activity android:id="@+id/settings" android:label="Settings" />"#
-        ));
+        assert!(
+            updated.contains(r#"<activity android:id="@+id/settings" android:label="Settings" />"#)
+        );
         assert_eq!(label_of(&parse(&updated), "settings"), Some("Settings"));
     }
 
     #[test]
     fn set_label_inserts_into_open_tag() {
-        let updated =
-            set_label(r#"<fragment android:id="@+id/home"></fragment>"#, "home", "Home")
-                .unwrap();
+        let updated = set_label(
+            r#"<fragment android:id="@+id/home"></fragment>"#,
+            "home",
+            "Home",
+        )
+        .unwrap();
         assert!(updated.contains(r#"<fragment android:id="@+id/home" android:label="Home">"#));
     }
 

@@ -69,11 +69,7 @@ fn parse_line(line: &str) -> Option<Artifact> {
 /// colon, because Gradle paths and UI selections spell it both ways. Variant
 /// comparison ignores ASCII case, matching Gradle's lowercased output
 /// directory against the IDE's `Release` spelling.
-pub fn locate<'a>(
-    artifacts: &'a [Artifact],
-    module: &str,
-    variant: &str,
-) -> Option<&'a Artifact> {
+pub fn locate<'a>(artifacts: &'a [Artifact], module: &str, variant: &str) -> Option<&'a Artifact> {
     let wanted_module = module_id(module);
     artifacts.iter().find(|artifact| {
         module_id(&artifact.module) == wanted_module
@@ -139,9 +135,7 @@ pub fn by_kind<'a>(artifacts: &'a [Artifact], kind: &str) -> Vec<&'a Artifact> {
 /// reports. A trailing separator on `outputs_dir` is dropped to avoid a double
 /// slash.
 pub fn path(artifact: &Artifact, outputs_dir: &str) -> String {
-    let dir = outputs_dir
-        .trim_end_matches(['/', '\\'])
-        .replace('\\', "/");
+    let dir = outputs_dir.trim_end_matches(['/', '\\']).replace('\\', "/");
     let variant = artifact.variant.replace('\\', "/");
     let file = artifact.file.replace('\\', "/");
     let file = file.trim_start_matches('/');

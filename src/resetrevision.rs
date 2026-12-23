@@ -154,7 +154,10 @@ mod tests {
             plan("soft", "abc1234"),
             vec!["git reset --soft abc1234".to_string()]
         );
-        assert_eq!(plan("mixed", "abc1234"), vec!["git reset abc1234".to_string()]);
+        assert_eq!(
+            plan("mixed", "abc1234"),
+            vec!["git reset abc1234".to_string()]
+        );
         assert_eq!(
             plan("hard", "abc1234"),
             vec!["git reset --hard abc1234".to_string()]
@@ -207,7 +210,10 @@ mod tests {
     #[test]
     fn verify_reports_index_mismatch() {
         assert_eq!(
-            verify(&state("abc1234", &["a.kt", "b.kt"], &[]), &state("abc1234", &[], &[])),
+            verify(
+                &state("abc1234", &["a.kt", "b.kt"], &[]),
+                &state("abc1234", &[], &[])
+            ),
             vec!["index: 2 vs 0 file(s)".to_string()]
         );
     }

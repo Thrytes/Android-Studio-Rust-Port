@@ -387,7 +387,11 @@ mod tests {
         let info = vec![file("res/raw/watch_face_info.xml", "<WatchFaceInfo/>")];
         assert_eq!(
             validate(&info),
-            vec![issue("res/raw/watch_face_info.xml", "WatchFace", MISSING_ROOT)]
+            vec![issue(
+                "res/raw/watch_face_info.xml",
+                "WatchFace",
+                MISSING_ROOT
+            )]
         );
 
         let scene = vec![file(

@@ -35,7 +35,12 @@ fn action(id: &str, title: &str, category: &str, shortcut: Option<&str>) -> Acti
 pub fn actions() -> Vec<Action> {
     vec![
         action("open-file", "Open File", "File", Some("Ctrl+O")),
-        action("find-in-files", "Find in Files", "Edit", Some("Ctrl+Shift+F")),
+        action(
+            "find-in-files",
+            "Find in Files",
+            "Edit",
+            Some("Ctrl+Shift+F"),
+        ),
         action("replace", "Replace", "Edit", Some("Ctrl+R")),
         action("go-to-line", "Go to Line", "Navigate", Some("Ctrl+G")),
         action("go-to-class", "Go to Class", "Navigate", Some("Ctrl+N")),
@@ -43,9 +48,15 @@ pub fn actions() -> Vec<Action> {
         action("terminal", "Terminal", "Tools", Some("Alt+F12")),
         action("device-manager", "Device Manager", "Tools", None),
         action("run", "Run", "Run", Some("Shift+F10")),
+        action("rerun-last", "Rerun Last Run", "Run", None),
         action("debug", "Debug", "Run", Some("Shift+F9")),
         action("reformat-code", "Reformat Code", "Edit", Some("Ctrl+Alt+L")),
-        action("optimize-imports", "Optimize Imports", "Edit", Some("Ctrl+Alt+O")),
+        action(
+            "optimize-imports",
+            "Optimize Imports",
+            "Edit",
+            Some("Ctrl+Alt+O"),
+        ),
         action("toggle-case", "Toggle Case", "Edit", Some("Ctrl+Shift+U")),
         action("surround-with", "Surround With", "Edit", Some("Ctrl+Alt+T")),
         action("local-history", "Local History", "VCS", None),
@@ -53,19 +64,64 @@ pub fn actions() -> Vec<Action> {
         action("apk-analyzer", "APK Analyzer", "Build", None),
         action("delete-file", "Delete File", "File", None),
         action("restore-deleted-file", "Restore Deleted File", "File", None),
-        action("restore-recovered-files", "Restore Recovered Files", "File", None),
+        action(
+            "restore-recovered-files",
+            "Restore Recovered Files",
+            "File",
+            None,
+        ),
         action("new-file", "New File", "File", Some("Alt+Insert")),
-        action("change-signature", "Change Signature", "Refactor", Some("Ctrl+F6")),
+        action(
+            "change-signature",
+            "Change Signature",
+            "Refactor",
+            Some("Ctrl+F6"),
+        ),
         action("move-class", "Move Class", "Refactor", Some("F6")),
-        action("extract-method", "Extract Method", "Refactor", Some("Ctrl+Alt+M")),
-        action("inline-variable", "Inline Variable", "Refactor", Some("Ctrl+Alt+N")),
-        action("introduce-variable", "Introduce Variable", "Refactor", Some("Ctrl+Alt+V")),
+        action(
+            "extract-method",
+            "Extract Method",
+            "Refactor",
+            Some("Ctrl+Alt+M"),
+        ),
+        action(
+            "inline-variable",
+            "Inline Variable",
+            "Refactor",
+            Some("Ctrl+Alt+N"),
+        ),
+        action(
+            "introduce-variable",
+            "Introduce Variable",
+            "Refactor",
+            Some("Ctrl+Alt+V"),
+        ),
         action("safe-delete", "Safe Delete", "Refactor", Some("Alt+Delete")),
-        action("generate-overrides", "Override Members", "Generate", Some("Ctrl+Alt+Shift+G")),
-        action("implement-methods", "Implement Methods", "Generate", Some("Ctrl+I")),
-        action("generate-getters-setters", "Generate Getters and Setters", "Generate", None),
+        action(
+            "generate-overrides",
+            "Override Members",
+            "Generate",
+            Some("Ctrl+Alt+Shift+G"),
+        ),
+        action(
+            "implement-methods",
+            "Implement Methods",
+            "Generate",
+            Some("Ctrl+I"),
+        ),
+        action(
+            "generate-getters-setters",
+            "Generate Getters and Setters",
+            "Generate",
+            None,
+        ),
         action("auto-import", "Auto Import", "Edit", None),
-        action("toggle-offline", "Toggle Gradle Offline Mode", "Build", None),
+        action(
+            "toggle-offline",
+            "Toggle Gradle Offline Mode",
+            "Build",
+            None,
+        ),
         action("gradle-jdk", "Gradle JDK", "Build", None),
         action("build-analyzer", "Build Analyzer", "Build", None),
         action("source-roots", "Source Roots", "View", None),
@@ -95,10 +151,30 @@ pub fn actions() -> Vec<Action> {
         action("translations", "Translations Editor", "View", None),
         action("launcher-icon", "Launcher Icon", "Generate", None),
         action("new-resource-file", "New Resource File", "Generate", None),
-        action("new-values-resource", "New Values Resource", "Generate", None),
-        action("new-qualified-resource", "New Qualified Resource", "Generate", None),
-        action("extract-string", "Extract String Resource", "Refactor", None),
-        action("mark-nontranslatable", "Mark Non-Translatable", "Refactor", None),
+        action(
+            "new-values-resource",
+            "New Values Resource",
+            "Generate",
+            None,
+        ),
+        action(
+            "new-qualified-resource",
+            "New Qualified Resource",
+            "Generate",
+            None,
+        ),
+        action(
+            "extract-string",
+            "Extract String Resource",
+            "Refactor",
+            None,
+        ),
+        action(
+            "mark-nontranslatable",
+            "Mark Non-Translatable",
+            "Refactor",
+            None,
+        ),
         action("guidelines", "Guidelines and Barriers", "Layout", None),
         action("widget-palette", "Widget Palette", "Layout", None),
     ]
@@ -236,10 +312,16 @@ mod tests {
         // r-f-m-t is a subsequence of "Reformat Code", not a prefix.
         let actions = actions();
         let found = matching(&actions, "rfmt");
-        assert_eq!(found.first().map(|action| action.id.as_str()), Some("reformat-code"));
+        assert_eq!(
+            found.first().map(|action| action.id.as_str()),
+            Some("reformat-code")
+        );
         // Matching is case-insensitive.
         let upper = matching(&actions, "RFMT");
-        assert_eq!(upper.first().map(|action| action.id.as_str()), Some("reformat-code"));
+        assert_eq!(
+            upper.first().map(|action| action.id.as_str()),
+            Some("reformat-code")
+        );
     }
 
     #[test]

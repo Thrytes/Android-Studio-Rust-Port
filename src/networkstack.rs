@@ -182,10 +182,7 @@ pub fn status_code(text: &str) -> Option<u16> {
 
 /// One-line description, e.g. `4 frame(s), 2 with source`.
 pub fn summary(frames: &[Frame]) -> String {
-    let with_source = frames
-        .iter()
-        .filter(|frame| !frame.file.is_empty())
-        .count();
+    let with_source = frames.iter().filter(|frame| !frame.file.is_empty()).count();
     format!("{} frame(s), {} with source", frames.len(), with_source)
 }
 
@@ -320,12 +317,7 @@ mod tests {
 
         assert_eq!(
             frames,
-            vec![frame(
-                "android.os.BinderProxy",
-                "transactNative",
-                "",
-                0
-            )]
+            vec![frame("android.os.BinderProxy", "transactNative", "", 0)]
         );
     }
 

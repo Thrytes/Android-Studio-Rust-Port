@@ -195,11 +195,7 @@ mod tests {
 
     #[test]
     fn summary_counts_by_directive() {
-        let all = rules(&[
-            "-keep class a.B",
-            "-dontwarn x.**",
-            "-keep class c.D",
-        ]);
+        let all = rules(&["-keep class a.B", "-dontwarn x.**", "-keep class c.D"]);
         assert_eq!(summary(&all), "3 rule(s): 2 keep, 1 dontwarn");
     }
 

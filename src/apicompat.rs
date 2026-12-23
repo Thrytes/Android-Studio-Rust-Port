@@ -98,9 +98,7 @@ pub fn calls(text: &str) -> Vec<(usize, String)> {
             let followed_dot = delimiter == Some('.');
 
             let declaration_name = skip_declaration;
-            if (name == "class" || name == "fun")
-                && !matches!(previous, Some('.') | Some(':'))
-            {
+            if (name == "class" || name == "fun") && !matches!(previous, Some('.') | Some(':')) {
                 // The next identifier is the declared name.
                 skip_declaration = true;
             } else if declaration_name {
@@ -521,10 +519,7 @@ mod tests {
 
         assert_eq!(
             calls(source),
-            vec![
-                (3, "RecyclerView".to_string()),
-                (4, "Switch".to_string()),
-            ]
+            vec![(3, "RecyclerView".to_string()), (4, "Switch".to_string()),]
         );
     }
 

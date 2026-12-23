@@ -35,11 +35,7 @@ impl ClipHistory {
         }
 
         // An older copy becomes the newest entry rather than a duplicate.
-        if let Some(index) = self
-            .entries
-            .iter()
-            .position(|entry| entry.as_str() == text)
-        {
+        if let Some(index) = self.entries.iter().position(|entry| entry.as_str() == text) {
             let existing = self.entries.remove(index);
             self.entries.insert(0, existing);
             return;

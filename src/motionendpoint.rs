@@ -380,11 +380,7 @@ mod tests {
     #[test]
     fn parse_sorts_geometry_by_view_id() {
         let sets = parse(SCENE);
-        let ids: Vec<&str> = sets[0]
-            .geometry
-            .iter()
-            .map(|(id, _)| id.as_str())
-            .collect();
+        let ids: Vec<&str> = sets[0].geometry.iter().map(|(id, _)| id.as_str()).collect();
         // The fixture writes label, box, button; geometry reports them sorted.
         assert_eq!(ids, vec!["box", "button", "label"]);
     }

@@ -274,9 +274,8 @@ mod tests {
 
     #[test]
     fn explain_missing_path() {
-        let entries = parse(
-            "app/src/main/res/drawable/foo.png 1234 referenced from com.app.Main\n",
-        );
+        let entries =
+            parse("app/src/main/res/drawable/foo.png 1234 referenced from com.app.Main\n");
         assert_eq!(explain(&entries, "drawable/missing.png"), None);
     }
 

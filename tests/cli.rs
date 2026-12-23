@@ -125,7 +125,11 @@ fn failed_rebuild_with_old_apks_on_disk_never_reaches_adb() {
 
     // First run succeeds, leaving a valid APK + metadata behind.
     let first_log = project.join("adb-first.log");
-    let first = run(rstudio(&project, ":app:assembleFreeDebug", Some(&first_log)));
+    let first = run(rstudio(
+        &project,
+        ":app:assembleFreeDebug",
+        Some(&first_log),
+    ));
     assert!(
         first.status.success(),
         "stub build should succeed: {}",
@@ -141,7 +145,11 @@ fn failed_rebuild_with_old_apks_on_disk_never_reaches_adb() {
     cmd.env("RSTUDIO_STUB_FAIL", "1");
     let second = run(cmd);
 
-    assert_eq!(second.status.code(), Some(1), "expected a build failure exit");
+    assert_eq!(
+        second.status.code(),
+        Some(1),
+        "expected a build failure exit"
+    );
     assert!(
         !second_log.exists(),
         "adb was invoked after a failed build: {:?}",
@@ -227,10 +235,7 @@ fn relative_project_path_with_spaces_runs_the_wrapper_from_the_project_root() {
         "the wrapper did not receive the task: {}",
         entries[1]
     );
-    assert!(
-        !adb_log.exists(),
-        "a failed build must not deploy"
-    );
+    assert!(!adb_log.exists(), "a failed build must not deploy");
 
     let _ = fs::remove_dir_all(&parent);
 }
@@ -264,11 +269,7 @@ fn dot_project_and_absolute_paths_still_build() {
     // it here explicitly next to the relative case).
     let absolute = stub_project();
     let abs_log = absolute.join("adb-absolute.log");
-    let out = run(rstudio(
-        &absolute,
-        ":app:assembleFreeDebug",
-        Some(&abs_log),
-    ));
+    let out = run(rstudio(&absolute, ":app:assembleFreeDebug", Some(&abs_log)));
     assert!(
         out.status.success(),
         "absolute --project failed: {}",
@@ -311,11 +312,18 @@ fn inspect_finds_source_problems_without_gradle() {
     let src = project.join("app/src/main/java/dev/rstudio");
     fs::create_dir_all(&src).unwrap();
     // Trailing whitespace and a TODO marker both produce findings.
-    fs::write(src.join("Main.kt"), "fun main() {   \n    // TODO: polish\n}\n").unwrap();
+    fs::write(
+        src.join("Main.kt"),
+        "fun main() {   \n    // TODO: polish\n}\n",
+    )
+    .unwrap();
 
     let out = run({
         let mut cmd = rstudio_cmd();
-        cmd.arg("inspect").arg("--project").arg(&project).arg("--json");
+        cmd.arg("inspect")
+            .arg("--project")
+            .arg(&project)
+            .arg("--json");
         cmd
     });
     assert!(
@@ -335,7 +343,10 @@ fn inspect_finds_source_problems_without_gradle() {
 fn inspect_json(project: &Path) -> (Option<i32>, serde_json::Value) {
     let out = run({
         let mut cmd = rstudio_cmd();
-        cmd.arg("inspect").arg("--project").arg(project).arg("--json");
+        cmd.arg("inspect")
+            .arg("--project")
+            .arg(project)
+            .arg("--json");
         cmd
     });
     let text = String::from_utf8_lossy(&out.stdout);
@@ -349,7 +360,11 @@ fn inspect_json_reports_hints_with_exit_zero() {
     let project = scratch("inspect-hints-json");
     let src = project.join("app/src/main/java/dev/rstudio");
     fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("Main.kt"), "fun main() {   \n    // TODO: polish\n}\n").unwrap();
+    fs::write(
+        src.join("Main.kt"),
+        "fun main() {   \n    // TODO: polish\n}\n",
+    )
+    .unwrap();
 
     let (code, value) = inspect_json(&project);
     assert_eq!(code, Some(0), "hints alone must exit 0: {value}");
@@ -389,11 +404,11 @@ fn inspect_json_exits_one_for_xml_errors() {
     let findings = value["findings"].as_array().expect("findings array");
     assert!(
         findings.iter().any(|f| {
-            f["file"].as_str().unwrap_or_default().ends_with("broken.xml")
-                && f["rule"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .starts_with("xml-")
+            f["file"]
+                .as_str()
+                .unwrap_or_default()
+                .ends_with("broken.xml")
+                && f["rule"].as_str().unwrap_or_default().starts_with("xml-")
         }),
         "{value}"
     );
@@ -462,7 +477,11 @@ fn build_and_test_need_a_variant_or_task() {
 #[test]
 fn build_and_test_refuse_dangerous_tasks_before_gradle() {
     let project = stub_project();
-    for (command, task) in [("build", ":app:clean"), ("test", ":app:clean"), ("test", ":app:assembleDebug")] {
+    for (command, task) in [
+        ("build", ":app:clean"),
+        ("test", ":app:clean"),
+        ("test", ":app:assembleDebug"),
+    ] {
         let out = run({
             let mut cmd = rstudio_cmd();
             cmd.arg(command)
@@ -472,7 +491,11 @@ fn build_and_test_refuse_dangerous_tasks_before_gradle() {
                 .arg(task);
             cmd
         });
-        assert_eq!(out.status.code(), Some(2), "{command} {task} should be a usage error");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{command} {task} should be a usage error"
+        );
     }
     assert!(
         !project.join("wrapper-called.txt").exists(),
@@ -485,7 +508,10 @@ fn profile_without_dump_reports_the_missing_environment() {
     let project = stub_project();
     let out = run({
         let mut cmd = rstudio_cmd();
-        cmd.arg("profile").arg("--project").arg(&project).arg("--memory");
+        cmd.arg("profile")
+            .arg("--project")
+            .arg(&project)
+            .arg("--memory");
         cmd
     });
     assert_eq!(out.status.code(), Some(3));
@@ -507,8 +533,16 @@ fn mcp_lists_tools_and_reports_unknown_methods() {
         .expect("start rstudio mcp");
     {
         let stdin = child.stdin.as_mut().unwrap();
-        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#).unwrap();
-        writeln!(stdin, r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#).unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+        )
+        .unwrap();
         writeln!(stdin, r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list"}}"#).unwrap();
         writeln!(stdin, r#"{{"jsonrpc":"2.0","id":3,"method":"nope"}}"#).unwrap();
     }
@@ -552,10 +586,9 @@ fn find_symbol(project: &Path, query: &str) -> String {
     }
     let out = child.wait_with_output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    let response: serde_json::Value = serde_json::from_str(
-        text.lines().next().expect("one MCP response"),
-    )
-    .expect("the MCP response is JSON");
+    let response: serde_json::Value =
+        serde_json::from_str(text.lines().next().expect("one MCP response"))
+            .expect("the MCP response is JSON");
     response["result"]["content"][0]["text"]
         .as_str()
         .expect("text content")
@@ -610,7 +643,10 @@ fn find_symbol_agrees_between_the_cli_and_the_gui_index() {
     );
 
     // Both surfaces agree on errors too: an unknown query names itself.
-    assert_eq!(find_symbol(&project, "NoSuchSymbol").trim(), "no symbol matching NoSuchSymbol");
+    assert_eq!(
+        find_symbol(&project, "NoSuchSymbol").trim(),
+        "no symbol matching NoSuchSymbol"
+    );
 
     let _ = fs::remove_dir_all(&project);
 }

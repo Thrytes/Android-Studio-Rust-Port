@@ -144,7 +144,11 @@ pub fn resolve(fixtures: &[FixtureModule], symbol: &str) -> Option<String> {
         if module.fixtures.iter().any(|fixture| fixture == symbol) {
             return Some("test-fixtures".to_string());
         }
-        if module.production.iter().any(|production| production == symbol) {
+        if module
+            .production
+            .iter()
+            .any(|production| production == symbol)
+        {
             return Some("main".to_string());
         }
     }
@@ -159,7 +163,11 @@ pub fn leaked_to_production(fixtures: &[FixtureModule]) -> Vec<String> {
     let mut leaks: BTreeSet<&str> = BTreeSet::new();
     for module in fixtures {
         for fixture in &module.fixtures {
-            if module.production.iter().any(|production| production == fixture) {
+            if module
+                .production
+                .iter()
+                .any(|production| production == fixture)
+            {
                 leaks.insert(fixture.as_str());
             }
         }
@@ -205,7 +213,10 @@ mod tests {
     #[test]
     fn parses_two_modules_sorted_and_deduped() {
         let modules = sample();
-        let names: Vec<&str> = modules.iter().map(|module| module.module.as_str()).collect();
+        let names: Vec<&str> = modules
+            .iter()
+            .map(|module| module.module.as_str())
+            .collect();
         assert_eq!(names, [":app", ":lib"]);
         assert_eq!(modules[0].production, strings(&["com.app.RealUser"]));
         assert_eq!(modules[1].fixtures, strings(&["com.app.fake.FakeUser"]));

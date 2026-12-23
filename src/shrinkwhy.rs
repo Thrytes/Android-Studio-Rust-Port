@@ -271,7 +271,10 @@ mod tests {
         assert!(explain(&[], "com.app.Foo").is_none());
         assert!(by_rule(&[]).is_empty());
         assert!(entry_points(&[]).is_empty());
-        assert_eq!(summary(&[]), "0 class(es) kept: 0 by rule, 0 as entry points");
+        assert_eq!(
+            summary(&[]),
+            "0 class(es) kept: 0 by rule, 0 as entry points"
+        );
     }
 
     #[test]

@@ -233,7 +233,10 @@ mod tests {
             ("Ctrl+W", "close-window"),
             ("Ctrl+S", "save"),
         ]);
-        assert_eq!(lookup(&bindings, "ctrl+w"), "Ctrl+W -> close-tab, close-window");
+        assert_eq!(
+            lookup(&bindings, "ctrl+w"),
+            "Ctrl+W -> close-tab, close-window"
+        );
         assert_eq!(
             lookup(&bindings, "shift+ctrl+w"),
             "Ctrl+Shift+W -> no action"

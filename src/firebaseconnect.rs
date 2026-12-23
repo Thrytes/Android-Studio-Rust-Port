@@ -161,16 +161,13 @@ pub fn validate(config: &FirebaseConfig) -> Result<(), String> {
 /// Groovy `apply plugin:` form is used. Both forms get the same BoM platform
 /// dependency so the Firebase libraries can be declared without versions.
 pub fn gradle_apply(plugins_block: bool) -> String {
-    let dependency =
-        format!("implementation(platform(\"{FIREBASE_BOM_COORDINATE}\"))");
+    let dependency = format!("implementation(platform(\"{FIREBASE_BOM_COORDINATE}\"))");
     if plugins_block {
         format!(
             "plugins {{\n    id(\"{GOOGLE_SERVICES_PLUGIN}\")\n}}\ndependencies {{\n    {dependency}\n}}\n"
         )
     } else {
-        format!(
-            "apply plugin: '{GOOGLE_SERVICES_PLUGIN}'\ndependencies {{\n    {dependency}\n}}\n"
-        )
+        format!("apply plugin: '{GOOGLE_SERVICES_PLUGIN}'\ndependencies {{\n    {dependency}\n}}\n")
     }
 }
 
@@ -303,9 +300,9 @@ mod tests {
         let text = gradle_apply(true);
         assert!(text.contains("plugins {"));
         assert!(text.contains("id(\"com.google.gms.google-services\")"));
-        assert!(text.contains(
-            "implementation(platform(\"com.google.firebase:firebase-bom:32.7.0\"))"
-        ));
+        assert!(
+            text.contains("implementation(platform(\"com.google.firebase:firebase-bom:32.7.0\"))")
+        );
         assert!(!text.contains("apply plugin:"));
     }
 
@@ -314,16 +311,17 @@ mod tests {
         let text = gradle_apply(false);
         assert!(text.contains("apply plugin:"));
         assert!(text.contains("com.google.gms.google-services"));
-        assert!(text.contains(
-            "implementation(platform(\"com.google.firebase:firebase-bom:32.7.0\"))"
-        ));
+        assert!(
+            text.contains("implementation(platform(\"com.google.firebase:firebase-bom:32.7.0\"))")
+        );
         assert!(!text.contains("plugins {"));
     }
 
     #[test]
     fn merge_dedupes_and_preserves_trailing_newline() {
         let existing = "plugins {\n    id(\"com.android.application\")\n}\n";
-        let snippet = "    id(\"com.android.application\")\n    id(\"com.google.gms.google-services\")\n";
+        let snippet =
+            "    id(\"com.android.application\")\n    id(\"com.google.gms.google-services\")\n";
         let merged = merge(existing, snippet);
 
         assert_eq!(merged.matches("com.android.application").count(), 1);

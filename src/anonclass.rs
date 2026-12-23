@@ -172,13 +172,8 @@ fn find_anonymous(text: &str, mask: &[bool]) -> Option<Anonymous> {
             let (interface, after_type) = java_type(text, mask, type_start);
             if !interface.is_empty() {
                 let open_paren = skip_trivia(text, mask, after_type);
-                if open_paren < bytes.len()
-                    && mask[open_paren]
-                    && bytes[open_paren] == b'('
-                {
-                    if let Some(close_paren) =
-                        matching(text, mask, open_paren, b'(', b')')
-                    {
+                if open_paren < bytes.len() && mask[open_paren] && bytes[open_paren] == b'(' {
+                    if let Some(close_paren) = matching(text, mask, open_paren, b'(', b')') {
                         let mut j = close_paren + 1;
                         while j < bytes.len() {
                             if !mask[j] {
@@ -187,9 +182,7 @@ fn find_anonymous(text: &str, mask: &[bool]) -> Option<Anonymous> {
                             }
                             match bytes[j] {
                                 b'{' => {
-                                    if let Some(close) =
-                                        matching(text, mask, j, b'{', b'}')
-                                    {
+                                    if let Some(close) = matching(text, mask, j, b'{', b'}') {
                                         return Some(Anonymous {
                                             start: i,
                                             end: close + 1,
@@ -307,12 +300,7 @@ fn listener_method(
 }
 
 /// Kotlin method starting at `fun`, including modifiers such as `override`.
-fn kotlin_method(
-    text: &str,
-    mask: &[bool],
-    fun_at: usize,
-    limit: usize,
-) -> Option<ListenerMethod> {
+fn kotlin_method(text: &str, mask: &[bool], fun_at: usize, limit: usize) -> Option<ListenerMethod> {
     let open = find_code_byte(text, mask, fun_at + 3, b'(', limit)?;
     let close = matching(text, mask, open, b'(', b')')?;
     if close >= limit {
@@ -404,7 +392,18 @@ fn java_method(
         let before = bytes[name_start - 1];
         if matches!(
             before,
-            b'.' | b'=' | b'(' | b',' | b'!' | b'+' | b'-' | b'*' | b'/' | b'?' | b':' | b'&' | b'|'
+            b'.' | b'='
+                | b'('
+                | b','
+                | b'!'
+                | b'+'
+                | b'-'
+                | b'*'
+                | b'/'
+                | b'?'
+                | b':'
+                | b'&'
+                | b'|'
         ) {
             return None;
         }

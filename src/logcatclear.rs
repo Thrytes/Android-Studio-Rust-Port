@@ -14,7 +14,11 @@
 /// The next generation is one past the newest generation in the buffer, so a
 /// buffer that was already cleared and refilled cannot reuse an old number.
 pub fn clear(lines: &mut Vec<String>) -> u64 {
-    let newest = lines.iter().map(|line| generation_of(line)).max().unwrap_or(0);
+    let newest = lines
+        .iter()
+        .map(|line| generation_of(line))
+        .max()
+        .unwrap_or(0);
     lines.clear();
     newest + 1
 }
@@ -67,7 +71,10 @@ pub fn untag(tagged: &str) -> (&str, Option<u64>) {
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return (tagged, None);
     }
-    let Some(line) = after.strip_prefix(']').and_then(|tail| tail.strip_prefix(' ')) else {
+    let Some(line) = after
+        .strip_prefix(']')
+        .and_then(|tail| tail.strip_prefix(' '))
+    else {
         return (tagged, None);
     };
     match digits.parse::<u64>() {
@@ -138,10 +145,7 @@ mod tests {
     fn tag_and_untag_roundtrip() {
         let tagged = tag("I/ActivityManager: start: done", 7);
         assert_eq!(tagged, "[g7] I/ActivityManager: start: done");
-        assert_eq!(
-            untag(&tagged),
-            ("I/ActivityManager: start: done", Some(7))
-        );
+        assert_eq!(untag(&tagged), ("I/ActivityManager: start: done", Some(7)));
         assert_eq!(generation_of(&tagged), 7);
     }
 

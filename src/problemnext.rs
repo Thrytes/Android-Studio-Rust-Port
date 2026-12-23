@@ -286,7 +286,10 @@ mod tests {
     #[test]
     fn summary_counts_each_severity() {
         let problems = sample();
-        assert_eq!(summary(&problems), "3 problem(s): 1 error, 1 warning, 1 info");
+        assert_eq!(
+            summary(&problems),
+            "3 problem(s): 1 error, 1 warning, 1 info"
+        );
     }
 
     #[test]
@@ -296,6 +299,9 @@ mod tests {
         assert!(next(&problems, None, "info").is_none());
         assert!(previous(&problems, None, "info").is_none());
         assert!(filter_by_severity(&problems, "info").is_empty());
-        assert_eq!(summary(&problems), "0 problem(s): 0 error, 0 warning, 0 info");
+        assert_eq!(
+            summary(&problems),
+            "0 problem(s): 0 error, 0 warning, 0 info"
+        );
     }
 }

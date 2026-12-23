@@ -150,10 +150,7 @@ ts=150 cpu=1 tid=42";
     #[test]
     fn migrations_follow_one_thread_across_tracks() {
         let slices = parse(TRACE);
-        assert_eq!(
-            migrations(&slices),
-            vec![(7, 0, 1), (42, 0, 1), (42, 1, 2)]
-        );
+        assert_eq!(migrations(&slices), vec![(7, 0, 1), (42, 0, 1), (42, 1, 2)]);
     }
 
     #[test]

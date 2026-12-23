@@ -104,13 +104,9 @@ pub fn open_target<'a>(
     qualifier: &str,
 ) -> Option<&'a Resource> {
     let find = |wanted: &str| {
-        resources
-            .iter()
-            .find(|resource| {
-                resource.kind == kind
-                    && resource.name == name
-                    && resource.qualifier == wanted
-            })
+        resources.iter().find(|resource| {
+            resource.kind == kind && resource.name == name && resource.qualifier == wanted
+        })
     };
     find(qualifier).or_else(|| find(""))
 }
@@ -461,15 +457,11 @@ mod tests {
             resource("string", "x", "de", "x-de.xml"),
         ];
         assert_eq!(
-            open_target(&resources, "string", "x", "de")
-                .unwrap()
-                .path,
+            open_target(&resources, "string", "x", "de").unwrap().path,
             "x-de.xml"
         );
         assert_eq!(
-            open_target(&resources, "string", "x", "fr")
-                .unwrap()
-                .path,
+            open_target(&resources, "string", "x", "fr").unwrap().path,
             "x.xml"
         );
         assert!(open_target(&resources, "drawable", "x", "").is_none());

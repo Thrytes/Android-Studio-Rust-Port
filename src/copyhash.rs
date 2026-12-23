@@ -67,11 +67,7 @@ pub fn full_hash(short: &str, known: &[String]) -> Option<String> {
 
 /// Whether `short` matches more than one known hash.
 pub fn is_ambiguous(short: &str, known: &[String]) -> bool {
-    known
-        .iter()
-        .filter(|hash| hash.starts_with(short))
-        .count()
-        > 1
+    known.iter().filter(|hash| hash.starts_with(short)).count() > 1
 }
 
 /// Clipboard payload for a commit hash: the full identifier, trimmed.

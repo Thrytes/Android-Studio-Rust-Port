@@ -69,7 +69,10 @@ fn edges(nodes: &[Node], reverse: bool) -> BTreeMap<&str, Vec<&str>> {
     for node in nodes {
         if reverse {
             for dep in &node.deps {
-                graph.entry(dep.as_str()).or_default().push(node.id.as_str());
+                graph
+                    .entry(dep.as_str())
+                    .or_default()
+                    .push(node.id.as_str());
             }
         } else {
             graph
@@ -231,10 +234,7 @@ mod tests {
     #[test]
     fn dependents_transitive() {
         let nodes = parse("upload <- resize, encode\nresize <- decode\nencode <- decode");
-        assert_eq!(
-            dependents(&nodes, "decode"),
-            ["encode", "resize", "upload"]
-        );
+        assert_eq!(dependents(&nodes, "decode"), ["encode", "resize", "upload"]);
         assert!(dependents(&nodes, "upload").is_empty());
     }
 

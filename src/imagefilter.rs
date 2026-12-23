@@ -96,11 +96,7 @@ pub fn host_abi() -> &'static str {
 /// match is exact and case-insensitive because SDK package ids are lowercase
 /// while UI choices may not be. Ordering is API descending, then the host ABI,
 /// then tag and ABI so the list is deterministic.
-pub fn filter<'a>(
-    images: &'a [SystemImage],
-    api: Option<u32>,
-    abi: &str,
-) -> Vec<&'a SystemImage> {
+pub fn filter<'a>(images: &'a [SystemImage], api: Option<u32>, abi: &str) -> Vec<&'a SystemImage> {
     let host = host_abi();
     let mut selected: Vec<&SystemImage> = images
         .iter()
@@ -237,7 +233,11 @@ mod tests {
     #[test]
     fn sorts_api_desc_then_host_abi_then_tag() {
         let host = host_abi();
-        let other = if host == "x86_64" { "arm64-v8a" } else { "x86_64" };
+        let other = if host == "x86_64" {
+            "arm64-v8a"
+        } else {
+            "x86_64"
+        };
         let images = vec![
             image(33, "google_apis", host),
             image(34, "google_apis_playstore", host),
@@ -271,7 +271,11 @@ mod tests {
     #[test]
     fn default_choice_prefers_highest_api_host_abi_and_google_apis() {
         let host = host_abi();
-        let other = if host == "x86_64" { "arm64-v8a" } else { "x86_64" };
+        let other = if host == "x86_64" {
+            "arm64-v8a"
+        } else {
+            "x86_64"
+        };
         let images = vec![
             image(33, "google_apis", host),
             image(34, "google_apis_playstore", host),

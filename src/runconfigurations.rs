@@ -460,9 +460,7 @@ fn decode_entry(object: &JsonObject) -> Result<(RunConfiguration, bool), String>
 
 /// Empty strings mean "unset" for the optional fields.
 fn non_empty(value: Option<&str>) -> Option<String> {
-    value
-        .filter(|text| !text.is_empty())
-        .map(str::to_string)
+    value.filter(|text| !text.is_empty()).map(str::to_string)
 }
 
 /// Serialize one configuration as a single-line JSON object.
@@ -504,12 +502,7 @@ fn encode_entry(config: &RunConfiguration, selected: bool) -> String {
         .collect();
     push_member(&mut out, &mut first, "env", &quote_list(&env));
     push_member(&mut out, &mut first, "debug", boolean(config.debug));
-    push_member(
-        &mut out,
-        &mut first,
-        "cold_boot",
-        boolean(config.cold_boot),
-    );
+    push_member(&mut out, &mut first, "cold_boot", boolean(config.cold_boot));
     push_member(&mut out, &mut first, "selected", boolean(selected));
     out.push('}');
     out
@@ -680,9 +673,7 @@ impl<'a> JsonParser<'a> {
                     self.bump();
                     break;
                 }
-                Some(c) => {
-                    return Err(self.error(&format!("expected ',' or '}}' but found '{c}'")))
-                }
+                Some(c) => return Err(self.error(&format!("expected ',' or '}}' but found '{c}'"))),
                 None => return Err(self.error("unterminated object")),
             }
         }
@@ -728,9 +719,7 @@ impl<'a> JsonParser<'a> {
                     self.bump();
                     break;
                 }
-                Some(c) => {
-                    return Err(self.error(&format!("expected ',' or ']' but found '{c}'")))
-                }
+                Some(c) => return Err(self.error(&format!("expected ',' or ']' but found '{c}'"))),
                 None => return Err(self.error("unterminated array")),
             }
         }
@@ -813,11 +802,7 @@ mod tests {
         config.device_serial = Some("emulator-5554".to_string());
         config.deploy_target = Some("app/build/outputs/apk/debug/app-debug.apk".to_string());
         config.activity = Some("com.example/.MainActivity".to_string());
-        config.arguments = vec![
-            "--es".to_string(),
-            "greeting".to_string(),
-            "hi".to_string(),
-        ];
+        config.arguments = vec!["--es".to_string(), "greeting".to_string(), "hi".to_string()];
         config.env = vec![("GREETING".to_string(), "hi".to_string())];
         config.debug = true;
         config.cold_boot = true;

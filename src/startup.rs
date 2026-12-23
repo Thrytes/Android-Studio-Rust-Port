@@ -65,12 +65,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Startup, String>
             "--goto" => {
                 startup.goto_resource = Some(iter.next().ok_or("--goto needs a resource name")?)
             }
-            "--variant" => {
-                startup.variant = Some(iter.next().ok_or("--variant needs a name")?)
-            }
-            "--find" => {
-                startup.find_in_files = Some(iter.next().ok_or("--find needs a query")?)
-            }
+            "--variant" => startup.variant = Some(iter.next().ok_or("--variant needs a name")?),
+            "--find" => startup.find_in_files = Some(iter.next().ok_or("--find needs a query")?),
             "--new-project" => startup.new_project = true,
             "--new-project-configure" => {
                 startup.new_project = true;
@@ -98,7 +94,10 @@ mod tests {
     #[test]
     fn no_arguments_opens_welcome() {
         let startup = parse(Vec::new()).unwrap();
-        assert_eq!(startup.project, None, "no arguments must not open a project");
+        assert_eq!(
+            startup.project, None,
+            "no arguments must not open a project"
+        );
     }
 
     #[test]

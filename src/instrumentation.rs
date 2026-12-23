@@ -262,7 +262,10 @@ mod tests {
         assert!(!is_connected(DEVICES, "emulator-555"));
         assert!(!is_connected(DEVICES, "missing"));
         assert!(!is_connected("", "emulator-5554"));
-        assert!(!is_connected("List of devices attached\n\n", "emulator-5554"));
+        assert!(!is_connected(
+            "List of devices attached\n\n",
+            "emulator-5554"
+        ));
     }
 
     #[test]
@@ -272,7 +275,10 @@ mod tests {
             OK (1 test)\n\
             INSTRUMENTATION_CODE: -1\n";
         assert_eq!(parse_result(output), InstrumentResult::Ok { tests: 1 });
-        assert_eq!(parse_result("OK (0 tests)\n"), InstrumentResult::Ok { tests: 0 });
+        assert_eq!(
+            parse_result("OK (0 tests)\n"),
+            InstrumentResult::Ok { tests: 0 }
+        );
     }
 
     #[test]
@@ -329,7 +335,10 @@ mod tests {
             interrupted_serial("adb: device '192.168.1.5:5555' offline\n"),
             Some("192.168.1.5:5555".to_string())
         );
-        assert_eq!(interrupted_serial("error: no devices/emulators found\n"), None);
+        assert_eq!(
+            interrupted_serial("error: no devices/emulators found\n"),
+            None
+        );
         assert_eq!(interrupted_serial("List of devices attached\n"), None);
         assert_eq!(interrupted_serial(""), None);
     }

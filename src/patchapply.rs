@@ -38,7 +38,11 @@ pub fn parse(patch: &str) -> Vec<(String, Vec<Hunk>)> {
     parse_sections(patch)
         .into_iter()
         .map(|section| {
-            let hunks = section.hunks.into_iter().map(|parsed| parsed.hunk).collect();
+            let hunks = section
+                .hunks
+                .into_iter()
+                .map(|parsed| parsed.hunk)
+                .collect();
             (section.name, hunks)
         })
         .collect()
@@ -381,10 +385,7 @@ fn strip_ab_prefix(path: &str) -> String {
     if path == "/dev/null" {
         return path.to_string();
     }
-    if let Some(rest) = path
-        .strip_prefix("a/")
-        .or_else(|| path.strip_prefix("b/"))
-    {
+    if let Some(rest) = path.strip_prefix("a/").or_else(|| path.strip_prefix("b/")) {
         return rest.to_string();
     }
     path.to_string()
@@ -396,10 +397,7 @@ fn header_text(line: &str) -> String {
         return line.to_string();
     };
     match rest.find("@@") {
-        Some(index) => line
-            .get(..2 + index + 2)
-            .unwrap_or(line)
-            .to_string(),
+        Some(index) => line.get(..2 + index + 2).unwrap_or(line).to_string(),
         None => line.to_string(),
     }
 }
@@ -481,10 +479,7 @@ mod tests {
         assert_eq!(files[0].1[0].old_start, 1);
         assert_eq!(files[0].1[0].lines.len(), 5);
         assert_eq!(files[0].1[1].old_start, 10);
-        assert_eq!(
-            files[0].1[1].lines,
-            vec![" keep()", "-remove()", "+add()"]
-        );
+        assert_eq!(files[0].1[1].lines, vec![" keep()", "-remove()", "+add()"]);
     }
 
     #[test]
@@ -525,9 +520,7 @@ mod tests {
         let shifted = "// license\n// header\n// comment\nfun main() {\n    old()\n}\n";
         assert_eq!(
             apply(shifted, hunk).as_deref(),
-            Some(
-                "// license\n// header\n// comment\nfun main() {\n    new()\n    extra()\n}\n"
-            )
+            Some("// license\n// header\n// comment\nfun main() {\n    new()\n    extra()\n}\n")
         );
     }
 
@@ -546,10 +539,7 @@ mod tests {
         let result = apply_patch(&files, ONE_HUNK).expect("patch applies");
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].0, "src/Main.kt");
-        assert_eq!(
-            result[0].1,
-            "fun main() {\n    new()\n    extra()\n}\n"
-        );
+        assert_eq!(result[0].1, "fun main() {\n    new()\n    extra()\n}\n");
         // Untouched files are kept verbatim.
         assert_eq!(result[1], ("Other.kt".to_string(), "same\n".to_string()));
     }

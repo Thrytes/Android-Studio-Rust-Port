@@ -130,12 +130,13 @@ Test commands are copied from the source when it names one.
 | RS-452 | verified working: RS-452 PASS via existing inline path: gui.rs:3798 calls Studio::refresh_find on every query change; matches recomputed per keystroke and painted from… | claim `.coding-progress/claims/A2.009.lock` | - |
 | RS-771 | verified working: workbench zoom scales menus and panels while the editor font divides it out | claim `.coding-progress/claims/771.lock` | cargo test --locked --lib zoom_percent_reads_the_workbench_scale |
 
-## wired this session (2)
+## wired this session (3)
 
 | RS id | What is proven | Evidence source | Test command |
 |---|---|---|---|
 | RS-062 | wired this session: Wire Java<->Kotlin interop navigation with overload and module disambiguation (RS-062) | commit `fc2eea1` | - |
 | RS-099 | wired this session: Wire colour-picker apply and selected build-output copy (RS-114, RS-099) | commit `d092215` | - |
+| RS-761 | wired this session: `accessibleeditor::describe` connected to the editor AccessKit description (caret line, selection, first LSP diagnostic) at `src/gui.rs:8845-8851`; regression test `editor_exposes_the_caret_line_to_screen_readers` | commit `95f133d`, test `tests/gui.rs:400` | cargo test --locked --test gui editor_exposes_the_caret_line_to_screen_readers |
 
 ## fixed (30)
 
@@ -216,12 +217,11 @@ Test commands are copied from the source when it names one.
 | RS-120 | proposal pending: A3.018 / RS-120 · Jump from manifest to component · **recheck 2026-12-21: already applied (`manifest_component` wired at `src/studio.rs:6281`, `:16706`)** | proposal `.coding-progress/proposals/A3-120.md` | cargo test --locked --lib manifest_component |
 | RS-417 | proposal pending: A1.014 · RS-416 - mark folder excluded · **recheck 2026-12-21: already applied (STATUS.md)** | proposal `.coding-progress/proposals/A1-RS416.md` | rustc --test --edition 2021 src\excludedfolder.rs<br>cargo test --locked --lib -- exclude |
 
-## blocked (2)
+## blocked (1)
 
 | RS id | What is proven | Evidence source | Test command |
 |---|---|---|---|
 | RS-141 | blocked: acceptance needs an external Kotlin compiler and Compose runtime; module already reports both stages as BlockedExternal and can_render=false | claim `.coding-progress/claims/141.lock`, note `.coding-progress/evidence/A3-032.md` | cargo test --locked --lib composepreview |
-| RS-761 | blocked: RS-761 PARTIAL: src/accessibleeditor.rs (accessible line/selection/diagnostic text model) verified standalone rustc --edition 2021 --test src\accessi… | claim `.coding-progress/claims/A2.043.lock` | rustc --edition 2021 --test src\accessibleeditor.rs |
 
 ## Gaps
 

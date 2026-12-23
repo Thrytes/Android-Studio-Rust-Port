@@ -99,11 +99,7 @@ pub fn offered(template: &Template, context: &str) -> bool {
 }
 
 /// Templates offered at `offset` in `text`, preserving the input order.
-pub fn applicable<'a>(
-    templates: &'a [Template],
-    text: &str,
-    offset: usize,
-) -> Vec<&'a Template> {
+pub fn applicable<'a>(templates: &'a [Template], text: &str, offset: usize) -> Vec<&'a Template> {
     let context = context_of(text, offset);
     templates
         .iter()

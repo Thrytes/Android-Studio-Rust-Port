@@ -151,12 +151,7 @@ impl Review {
     pub fn log_links(&self) -> Vec<(String, String)> {
         self.checks
             .iter()
-            .filter_map(|check| {
-                check
-                    .log_url
-                    .clone()
-                    .map(|url| (check.name.clone(), url))
-            })
+            .filter_map(|check| check.log_url.clone().map(|url| (check.name.clone(), url)))
             .collect()
     }
 

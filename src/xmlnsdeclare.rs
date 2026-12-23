@@ -289,7 +289,8 @@ mod tests {
 
     #[test]
     fn nothing_is_missing_when_every_prefix_is_declared() {
-        let xml = r#"<LinearLayout xmlns:android="a" xmlns:app="b" android:id="@+id/x" app:foo="1" />"#;
+        let xml =
+            r#"<LinearLayout xmlns:android="a" xmlns:app="b" android:id="@+id/x" app:foo="1" />"#;
         assert!(missing(xml).is_empty());
     }
 

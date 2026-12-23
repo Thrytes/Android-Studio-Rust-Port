@@ -90,22 +90,34 @@ mod tests {
 
     #[test]
     fn portrait_keeps_portrait_bounds() {
-        assert_eq!(device_bounds(1080, 1920, Orientation::Portrait), (1080, 1920));
+        assert_eq!(
+            device_bounds(1080, 1920, Orientation::Portrait),
+            (1080, 1920)
+        );
     }
 
     #[test]
     fn portrait_swaps_landscape_input() {
-        assert_eq!(device_bounds(1920, 1080, Orientation::Portrait), (1080, 1920));
+        assert_eq!(
+            device_bounds(1920, 1080, Orientation::Portrait),
+            (1080, 1920)
+        );
     }
 
     #[test]
     fn landscape_swaps_portrait_input() {
-        assert_eq!(device_bounds(1080, 1920, Orientation::Landscape), (1920, 1080));
+        assert_eq!(
+            device_bounds(1080, 1920, Orientation::Landscape),
+            (1920, 1080)
+        );
     }
 
     #[test]
     fn landscape_keeps_already_landscape_input() {
-        assert_eq!(device_bounds(1920, 1080, Orientation::Landscape), (1920, 1080));
+        assert_eq!(
+            device_bounds(1920, 1080, Orientation::Landscape),
+            (1920, 1080)
+        );
     }
 
     #[test]

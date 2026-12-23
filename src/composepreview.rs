@@ -319,10 +319,7 @@ pub struct RenderRequest {
 /// Kotlin compiler or the Compose runtime: size, mode, plan and resources are
 /// all resolved. `ready` stays false until [`can_render`] is true and every
 /// resource resolved.
-pub fn render_request(
-    target: &PreviewTarget,
-    project_files: &[(String, String)],
-) -> RenderRequest {
+pub fn render_request(target: &PreviewTarget, project_files: &[(String, String)]) -> RenderRequest {
     let (width, height) = device_spec(&target.annotation);
     let resources = preview_resources(target, project_files);
     let unresolved: Vec<String> = resources
@@ -1167,11 +1164,13 @@ fun NotComposable() {
         let files = vec![
             (
                 "res/values/colors.xml".to_string(),
-                r#"<resources><item type="color" name="brand">#336699</item></resources>"#.to_string(),
+                r#"<resources><item type="color" name="brand">#336699</item></resources>"#
+                    .to_string(),
             ),
             (
                 "res/values-night-v31/colors.xml".to_string(),
-                r#"<resources><item type="color" name="brand">#000000</item></resources>"#.to_string(),
+                r#"<resources><item type="color" name="brand">#000000</item></resources>"#
+                    .to_string(),
             ),
             (
                 "Main.kt".to_string(),

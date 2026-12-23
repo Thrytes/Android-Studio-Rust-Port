@@ -225,26 +225,34 @@ mod tests {
 
     #[test]
     fn screenshot_names_are_sanitized() {
-        assert_eq!(screenshot_file_name("2026-12-09_10-20-30"), "screenshot-2026-12-09_10-20-30.png");
-        assert_eq!(screenshot_file_name("2026-12-09 10:20:30"), "screenshot-2026-12-09-10-20-30.png");
+        assert_eq!(
+            screenshot_file_name("2026-12-09_10-20-30"),
+            "screenshot-2026-12-09_10-20-30.png"
+        );
+        assert_eq!(
+            screenshot_file_name("2026-12-09 10:20:30"),
+            "screenshot-2026-12-09-10-20-30.png"
+        );
         assert_eq!(screenshot_file_name("a/b\\c"), "screenshot-a-b-c.png");
         assert_eq!(screenshot_file_name(""), "screenshot-.png");
     }
 
     #[test]
     fn recording_names_are_sanitized() {
-        assert_eq!(recording_file_name("2026-12-09_10-20-30"), "recording-2026-12-09_10-20-30.mp4");
-        assert_eq!(recording_file_name("2026-12-09 10:20:30"), "recording-2026-12-09-10-20-30.mp4");
+        assert_eq!(
+            recording_file_name("2026-12-09_10-20-30"),
+            "recording-2026-12-09_10-20-30.mp4"
+        );
+        assert_eq!(
+            recording_file_name("2026-12-09 10:20:30"),
+            "recording-2026-12-09-10-20-30.mp4"
+        );
     }
 
     #[test]
     fn validates_png_signature_and_length() {
         assert!(validate_png(&MINIMAL_PNG));
-        assert!(validate_png(&[
-            MINIMAL_PNG.as_slice(),
-            &[0u8; 4],
-        ]
-        .concat()));
+        assert!(validate_png(&[MINIMAL_PNG.as_slice(), &[0u8; 4],].concat()));
 
         // Right length, wrong signature.
         let mut bad_signature = MINIMAL_PNG;
@@ -253,7 +261,9 @@ mod tests {
 
         // Right signature, but no complete chunk.
         assert!(!validate_png(&PNG_SIGNATURE));
-        assert!(!validate_png(&MINIMAL_PNG[..PNG_SIGNATURE.len() + MIN_CHUNK_LEN - 1]));
+        assert!(!validate_png(
+            &MINIMAL_PNG[..PNG_SIGNATURE.len() + MIN_CHUNK_LEN - 1]
+        ));
         assert!(!validate_png(&[]));
     }
 
@@ -282,7 +292,10 @@ mod tests {
     #[test]
     fn screencap_args_name_serial_and_png_mode() {
         let args = screencap_args("emulator-5554");
-        assert_eq!(args, vec!["-s", "emulator-5554", "exec-out", "screencap", "-p"]);
+        assert_eq!(
+            args,
+            vec!["-s", "emulator-5554", "exec-out", "screencap", "-p"]
+        );
     }
 
     #[test]
@@ -305,7 +318,10 @@ mod tests {
 
         // No options: screenrecord defaults, path still last.
         let bare = recording_args("serial", "/sdcard/a.mp4", None, None);
-        assert_eq!(bare, vec!["-s", "serial", "shell", "screenrecord", "/sdcard/a.mp4"]);
+        assert_eq!(
+            bare,
+            vec!["-s", "serial", "shell", "screenrecord", "/sdcard/a.mp4"]
+        );
     }
 
     #[test]
@@ -319,7 +335,17 @@ mod tests {
         assert_eq!(parse_recording_duration("0m30s"), Some(30));
 
         for garbage in [
-            "", "abc", "0", "0s", "0m0s", "-5", "1.5m", "2m30", "30s2m", "2m3m", "m30s",
+            "",
+            "abc",
+            "0",
+            "0s",
+            "0m0s",
+            "-5",
+            "1.5m",
+            "2m30",
+            "30s2m",
+            "2m3m",
+            "m30s",
             "99999999999999999999s",
         ] {
             assert_eq!(parse_recording_duration(garbage), None, "{garbage:?}");

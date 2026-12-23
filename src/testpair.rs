@@ -205,9 +205,13 @@ mod tests {
     #[test]
     fn is_test_detects_source_sets() {
         assert!(is_test("app/src/test/java/com/app/FooHelper.kt"));
-        assert!(is_test("app/src/androidTest/java/com/app/FooInstrumented.kt"));
+        assert!(is_test(
+            "app/src/androidTest/java/com/app/FooInstrumented.kt"
+        ));
         // Windows checkouts can arrive with different casing.
-        assert!(is_test("app/src/AndroidTest/java/com/app/FooInstrumented.kt"));
+        assert!(is_test(
+            "app/src/AndroidTest/java/com/app/FooInstrumented.kt"
+        ));
     }
 
     #[test]
@@ -281,7 +285,10 @@ mod tests {
     #[test]
     fn test_for_test_path_is_none() {
         assert_eq!(test_for("app/src/test/java/com/app/FooTest.kt"), None);
-        assert_eq!(test_for("app/src/androidTest/java/com/app/FooTest.kt"), None);
+        assert_eq!(
+            test_for("app/src/androidTest/java/com/app/FooTest.kt"),
+            None
+        );
     }
 
     #[test]

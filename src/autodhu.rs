@@ -94,7 +94,11 @@ pub fn verify(dhu_running: bool, connected: bool) -> &'static str {
 /// One-line UI summary: `2 connection(s): 1 head unit`.
 pub fn summary(connections: &[Connection]) -> String {
     let head_units = connections.iter().filter(|c| c.head_unit).count();
-    format!("{} connection(s): {} head unit", connections.len(), head_units)
+    format!(
+        "{} connection(s): {} head unit",
+        connections.len(),
+        head_units
+    )
 }
 
 #[cfg(test)]
@@ -135,7 +139,10 @@ mod tests {
     #[test]
     fn car_apps_sorted() {
         let text = "car app com.example.Maps\ncar app com.example.Dashboard\n";
-        assert_eq!(car_apps(text), ["com.example.Dashboard", "com.example.Maps"]);
+        assert_eq!(
+            car_apps(text),
+            ["com.example.Dashboard", "com.example.Maps"]
+        );
     }
 
     #[test]

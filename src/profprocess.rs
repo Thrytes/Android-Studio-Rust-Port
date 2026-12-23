@@ -107,7 +107,12 @@ pub fn summary(targets: &[Target]) -> String {
     }
     let list = targets
         .iter()
-        .map(|target| format!("{} (pid {} on {})", target.package, target.pid, target.serial))
+        .map(|target| {
+            format!(
+                "{} (pid {} on {})",
+                target.package, target.pid, target.serial
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ");
     format!("{} profiling target(s): {list}", targets.len())
@@ -157,10 +162,7 @@ emulator-5554 4321
     fn version_like_tokens_are_not_packages() {
         // The `1.0` column must not win over the real application id.
         let parsed = parse("emulator-5554 1.0 com.example.app 42");
-        assert_eq!(
-            parsed,
-            vec![target("com.example.app", 42, "emulator-5554")]
-        );
+        assert_eq!(parsed, vec![target("com.example.app", 42, "emulator-5554")]);
     }
 
     #[test]
@@ -175,7 +177,10 @@ emulator-5554 4321
 
     #[test]
     fn validate_accepts_a_complete_target() {
-        assert_eq!(validate(&target("com.example.app", 42, "emulator-5554")), Ok(()));
+        assert_eq!(
+            validate(&target("com.example.app", 42, "emulator-5554")),
+            Ok(())
+        );
     }
 
     #[test]

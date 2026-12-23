@@ -28,7 +28,9 @@ pub fn parse_symbol(text: &str, path: &str, line: usize) -> Option<SymbolRef> {
         return None;
     }
     let segments: Vec<&str> = text.split('.').collect();
-    let class_index = segments.iter().position(|segment| starts_uppercase(segment))?;
+    let class_index = segments
+        .iter()
+        .position(|segment| starts_uppercase(segment))?;
     Some(SymbolRef {
         display: segments[class_index..].join("."),
         path: path.to_string(),
@@ -57,10 +59,7 @@ pub fn relative_target(note_path: &str, source_path: &str) -> String {
     let note_parts: Vec<&str> = note.split('/').filter(|part| !part.is_empty()).collect();
     // The note's own file name is not part of the directory a link starts from.
     let note_dir = &note_parts[..note_parts.len().saturating_sub(1)];
-    let source_parts: Vec<&str> = source
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
+    let source_parts: Vec<&str> = source.split('/').filter(|part| !part.is_empty()).collect();
 
     let common = note_dir
         .iter()
@@ -261,13 +260,19 @@ mod tests {
 
     #[test]
     fn markdown_link_has_line_anchor() {
-        assert_eq!(markdown_link(&sample()), "[Main.onClick](com/app/Main.kt#L42)");
+        assert_eq!(
+            markdown_link(&sample()),
+            "[Main.onClick](com/app/Main.kt#L42)"
+        );
         // Windows separators become forward slashes in the destination.
         let windows = SymbolRef {
             path: r"com\app\Main.kt".to_string(),
             ..sample()
         };
-        assert_eq!(markdown_link(&windows), "[Main.onClick](com/app/Main.kt#L42)");
+        assert_eq!(
+            markdown_link(&windows),
+            "[Main.onClick](com/app/Main.kt#L42)"
+        );
     }
 
     #[test]

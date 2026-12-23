@@ -136,7 +136,10 @@ mod tests {
 
     #[test]
     fn selectable_checks_the_installed_list() {
-        let installed = vec!["com.other.watchface".to_string(), "com.app.watchface".to_string()];
+        let installed = vec![
+            "com.other.watchface".to_string(),
+            "com.app.watchface".to_string(),
+        ];
         assert!(selectable("com.app.watchface", &installed));
         assert!(!selectable("com.missing.watchface", &installed));
     }

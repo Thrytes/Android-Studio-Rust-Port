@@ -310,7 +310,10 @@ mod tests {
     fn assemble_task_capitalizes_variant() {
         assert_eq!(assemble_task(":app", "debug"), ":app:assembleDebug");
         assert_eq!(assemble_task(":app", "release"), ":app:assembleRelease");
-        assert_eq!(assemble_task(":feature:ui", "debug"), ":feature:ui:assembleDebug");
+        assert_eq!(
+            assemble_task(":feature:ui", "debug"),
+            ":feature:ui:assembleDebug"
+        );
         // An already-capitalized variant is not double-capitalized.
         assert_eq!(assemble_task(":app", "Debug"), ":app:assembleDebug");
     }

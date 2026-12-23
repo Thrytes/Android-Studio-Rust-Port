@@ -134,9 +134,7 @@ fn apply_file(file: &FilePatch, text: &str) -> Option<String> {
 
 /// Slash-separated path without a leading `./`.
 fn normalize_path(path: &str) -> String {
-    path.replace('\\', "/")
-        .trim_start_matches("./")
-        .to_string()
+    path.replace('\\', "/").trim_start_matches("./").to_string()
 }
 
 /// Count added and removed body lines in `patch`.
@@ -542,8 +540,10 @@ fn parse_hunk_header(line: &str) -> Result<(usize, usize, usize, usize), String>
     if parts.next().is_some() {
         return Err(format!("bad hunk header: {line}"));
     }
-    let (old_start, old_count) = parse_range(old).map_err(|_| format!("bad hunk header: {line}"))?;
-    let (new_start, new_count) = parse_range(new).map_err(|_| format!("bad hunk header: {line}"))?;
+    let (old_start, old_count) =
+        parse_range(old).map_err(|_| format!("bad hunk header: {line}"))?;
+    let (new_start, new_count) =
+        parse_range(new).map_err(|_| format!("bad hunk header: {line}"))?;
     Ok((old_start, old_count, new_start, new_count))
 }
 

@@ -152,10 +152,7 @@ mod tests {
 
     #[test]
     fn parses_stable_class() {
-        assert_eq!(
-            parse("stable class User {"),
-            entries(&[("User", "stable")])
-        );
+        assert_eq!(parse("stable class User {"), entries(&[("User", "stable")]));
     }
 
     #[test]

@@ -76,11 +76,7 @@ pub fn close(windows: &[WindowState], id: u32) -> Vec<WindowState> {
         return remaining;
     }
 
-    let next = remaining
-        .iter()
-        .map(|window| window.id)
-        .max()
-        .unwrap_or(0);
+    let next = remaining.iter().map(|window| window.id).max().unwrap_or(0);
     refocus(&remaining, Some(next))
 }
 
@@ -124,10 +120,7 @@ pub fn settings_file(app_data: &Path, project: &Path) -> PathBuf {
 /// `--open` is the documented startup route, and the path stays one argument
 /// so spaces in the project directory survive.
 pub fn spawn_args(project: &Path) -> Vec<String> {
-    vec![
-        "--open".to_string(),
-        project.display().to_string(),
-    ]
+    vec!["--open".to_string(), project.display().to_string()]
 }
 
 /// Clone `windows` with focus on `id` (or nowhere when `id` is `None`).

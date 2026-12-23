@@ -368,14 +368,20 @@ fn killed_server_wakes_a_pending_request_and_a_restart_works() {
     while client.is_running() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(!client.is_running(), "the killed server is reported as gone");
+    assert!(
+        !client.is_running(),
+        "the killed server is reported as gone"
+    );
 
     // Resume: a fresh client for the same root answers again.
     let restarted = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)
         .expect("fake-lsp should restart");
     let file = root.join("Sample.kt");
     restarted.did_open(&file, "kotlin", "fun main()\n").unwrap();
-    let hover = restarted.hover(&file, 0, 4).unwrap().expect("hover contents");
+    let hover = restarted
+        .hover(&file, 0, 4)
+        .unwrap()
+        .expect("hover contents");
     assert!(hover.contains("fun main()"));
 
     let _ = std::fs::remove_dir_all(&root);

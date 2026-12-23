@@ -134,7 +134,9 @@ mod tests {
     #[test]
     fn fatal_output_means_failed() {
         assert_eq!(
-            state_after_launch("emulator: ERROR: x86 emulation currently requires hardware acceleration"),
+            state_after_launch(
+                "emulator: ERROR: x86 emulation currently requires hardware acceleration"
+            ),
             "failed"
         );
         assert_eq!(

@@ -130,7 +130,10 @@ mod tests {
         let text = "one two three\n\nfour five six";
         assert_eq!(wrap(text, 40), text);
         assert_eq!(unwrap(text), text);
-        assert_eq!(unwrap("one two\nthree\n\nfour five\nsix"), "one two three\n\nfour five six");
+        assert_eq!(
+            unwrap("one two\nthree\n\nfour five\nsix"),
+            "one two three\n\nfour five six"
+        );
         // Several blank lines are still one paragraph gap.
         assert_eq!(unwrap("a\nb\n\n\nc"), "a b\n\nc");
     }

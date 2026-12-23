@@ -30,8 +30,7 @@ pub struct Rule {
 pub fn parse(text: &str) -> Vec<Rule> {
     let mut rules: Vec<Rule> = text.lines().filter_map(parse_line).collect();
     rules.sort_by(|left, right| {
-        (&left.parent_suffix, &left.child_suffix)
-            .cmp(&(&right.parent_suffix, &right.child_suffix))
+        (&left.parent_suffix, &left.child_suffix).cmp(&(&right.parent_suffix, &right.child_suffix))
     });
     rules.dedup();
     rules
@@ -223,7 +222,10 @@ pub fn apply_paths(
 pub fn summary(groups: &[(String, Vec<String>)]) -> String {
     let nested: usize = groups.iter().map(|(_, children)| children.len()).sum();
     let total = groups.len() + nested;
-    format!("{total} file(s) in {} group(s), {nested} nested", groups.len())
+    format!(
+        "{total} file(s) in {} group(s), {nested} nested",
+        groups.len()
+    )
 }
 
 #[cfg(test)]
@@ -298,7 +300,10 @@ mod tests {
 
     #[test]
     fn nest_requires_exact_stem() {
-        let groups = nest(&files(&["Main.kt", "MainActivity.test.kt"]), &default_rules());
+        let groups = nest(
+            &files(&["Main.kt", "MainActivity.test.kt"]),
+            &default_rules(),
+        );
         assert_eq!(
             groups,
             vec![
@@ -310,7 +315,11 @@ mod tests {
 
     #[test]
     fn apply_disabled_peers() {
-        let groups = apply(&files(&["Main.kt", "Main.test.kt"]), &default_rules(), false);
+        let groups = apply(
+            &files(&["Main.kt", "Main.test.kt"]),
+            &default_rules(),
+            false,
+        );
         assert_eq!(
             groups,
             vec![

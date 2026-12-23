@@ -131,7 +131,10 @@ mod tests {
     use super::*;
 
     fn version(code: u64, name: &str) -> Version {
-        Version { code, name: name.to_string() }
+        Version {
+            code,
+            name: name.to_string(),
+        }
     }
 
     #[test]
@@ -184,13 +187,19 @@ mod tests {
     fn compare_reports_both_sorted() {
         assert_eq!(
             compare(&version(41, "1.4.1"), &version(42, "1.4.2")),
-            vec!["code 41 != 42".to_string(), "name 1.4.1 != 1.4.2".to_string()]
+            vec![
+                "code 41 != 42".to_string(),
+                "name 1.4.1 != 1.4.2".to_string()
+            ]
         );
     }
 
     #[test]
     fn summary_reports_match() {
-        assert_eq!(summary(&version(42, "1.4.2"), &version(42, "1.4.2")), "1.4.2 (42): match");
+        assert_eq!(
+            summary(&version(42, "1.4.2"), &version(42, "1.4.2")),
+            "1.4.2 (42): match"
+        );
     }
 
     #[test]
@@ -211,15 +220,17 @@ mod tests {
     #[test]
     fn check_parses_and_compares_a_fixture() {
         let expected = version(42, "1.4.2");
-        let (installed, mismatches) =
-            check("versionCode=42 versionName=1.4.2", &expected).unwrap();
+        let (installed, mismatches) = check("versionCode=42 versionName=1.4.2", &expected).unwrap();
         assert_eq!(installed, expected);
         assert!(mismatches.is_empty());
 
         let (_, mismatches) = check("versionCode=41 versionName=1.4.1", &expected).unwrap();
         assert_eq!(
             mismatches,
-            vec!["code 41 != 42".to_string(), "name 1.4.1 != 1.4.2".to_string()]
+            vec![
+                "code 41 != 42".to_string(),
+                "name 1.4.1 != 1.4.2".to_string()
+            ]
         );
         assert_eq!(check("minSdk=24", &expected), None);
     }

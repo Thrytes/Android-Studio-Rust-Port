@@ -144,7 +144,11 @@ pub fn summary(methods: &[(String, Vec<Instruction>)]) -> String {
         .iter()
         .map(|(_, instructions)| instructions.len())
         .sum();
-    format!("{} method(s), {} instruction(s)", methods.len(), instruction_count)
+    format!(
+        "{} method(s), {} instruction(s)",
+        methods.len(),
+        instruction_count
+    )
 }
 
 #[cfg(test)]
@@ -197,9 +201,8 @@ public final void bar();
 
     #[test]
     fn methods_are_sorted_by_name() {
-        let methods = parse_javap(
-            "public void zebra();\n  0: return\npublic void alpha();\n  0: return\n",
-        );
+        let methods =
+            parse_javap("public void zebra();\n  0: return\npublic void alpha();\n  0: return\n");
         let names: Vec<&str> = methods.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, vec!["alpha", "zebra"]);
     }
@@ -261,7 +264,10 @@ public final void bar();
 
     #[test]
     fn summary_counts_methods_and_instructions() {
-        assert_eq!(summary(&parse_javap(JAVAP)), "2 method(s), 7 instruction(s)");
+        assert_eq!(
+            summary(&parse_javap(JAVAP)),
+            "2 method(s), 7 instruction(s)"
+        );
     }
 
     #[test]

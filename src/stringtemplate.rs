@@ -83,7 +83,10 @@ struct Occurrences<'a> {
 
 impl<'a> Occurrences<'a> {
     fn new(template: &'a str) -> Self {
-        Self { template, cursor: 0 }
+        Self {
+            template,
+            cursor: 0,
+        }
     }
 }
 
@@ -603,12 +606,14 @@ pub fn identifiers(text: &str) -> Vec<String> {
                     name.push_str(&read_identifier(&mut chars));
                     push_unique(&mut found, name);
                 } else if ch == '{' {
-                    if let Mode::Template(depth) = modes.last_mut().expect("mode stack is never empty")
+                    if let Mode::Template(depth) =
+                        modes.last_mut().expect("mode stack is never empty")
                     {
                         *depth += 1;
                     }
                 } else if ch == '}' {
-                    if let Mode::Template(depth) = modes.last_mut().expect("mode stack is never empty")
+                    if let Mode::Template(depth) =
+                        modes.last_mut().expect("mode stack is never empty")
                     {
                         if *depth == 0 {
                             modes.pop();
@@ -705,11 +710,7 @@ mod concat_tests {
         );
         // Only adjacent literals merge.
         assert_eq!(
-            to_template(&[
-                r#""a""#.to_string(),
-                "x".to_string(),
-                r#""b""#.to_string(),
-            ]),
+            to_template(&[r#""a""#.to_string(), "x".to_string(), r#""b""#.to_string(),]),
             r#""a${x}b""#
         );
     }
@@ -774,11 +775,7 @@ mod concat_tests {
         // Placeholders inside a template are code, not literal text.
         assert_eq!(
             identifiers(r#""$name ${user.id}""#),
-            vec![
-                "name".to_string(),
-                "user".to_string(),
-                "id".to_string(),
-            ]
+            vec!["name".to_string(), "user".to_string(), "id".to_string(),]
         );
     }
 

@@ -128,7 +128,15 @@ pub fn deadlocks(states: &[ThreadState]) -> Vec<Vec<String>> {
     for start in 0..states.len() {
         path.push(start);
         on_path[start] = true;
-        walk_cycles(start, start, states, &edges, &mut path, &mut on_path, &mut cycles);
+        walk_cycles(
+            start,
+            start,
+            states,
+            &edges,
+            &mut path,
+            &mut on_path,
+            &mut cycles,
+        );
         path.pop();
         on_path[start] = false;
     }
@@ -209,7 +217,11 @@ fn walk_cycles(
     for &next in &edges[current] {
         if next == start {
             // Closing the path back to its start is one monitor cycle.
-            cycles.push(path.iter().map(|&index| states[index].name.clone()).collect());
+            cycles.push(
+                path.iter()
+                    .map(|&index| states[index].name.clone())
+                    .collect(),
+            );
         } else if !on_path[next] && order_key(states, next) > order_key(states, start) {
             path.push(next);
             on_path[next] = true;

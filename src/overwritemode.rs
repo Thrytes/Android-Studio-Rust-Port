@@ -110,7 +110,10 @@ mod tests {
     fn type_text_overwrite_keeps_growing_past_the_end() {
         // Input is longer than the text: overwrite consumes the rest, then appends.
         assert_eq!(type_text("ab", 0, true, "XYZ"), ("XYZ".to_string(), 3));
-        assert_eq!(type_text("abcd", 2, true, "WXYZ"), ("abWXYZ".to_string(), 6));
+        assert_eq!(
+            type_text("abcd", 2, true, "WXYZ"),
+            ("abWXYZ".to_string(), 6)
+        );
     }
 
     #[test]

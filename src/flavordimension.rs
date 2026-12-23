@@ -32,7 +32,10 @@ pub fn dimensions(text: &str) -> Vec<String> {
 /// gains the value inside its parentheses, and an assignment-style declaration
 /// gains another `+=` line so the script's existing style is kept.
 pub fn add_dimension(text: &str, dimension: &str) -> Option<String> {
-    if dimensions(text).iter().any(|existing| existing == dimension) {
+    if dimensions(text)
+        .iter()
+        .any(|existing| existing == dimension)
+    {
         return None;
     }
 
@@ -258,15 +261,13 @@ fn parse_flavor_body(body: &str, out: &mut Vec<Flavor>) {
             let paren = skip_trivia(body, create_end);
             if body[paren..].starts_with('(') {
                 let close = matching_delimiter(body, paren, '(', ')').unwrap_or(paren);
-                let name = quoted_strings(&body[paren + 1..close])
-                    .into_iter()
-                    .next();
+                let name = quoted_strings(&body[paren + 1..close]).into_iter().next();
                 let brace = skip_trivia(body, close + 1);
                 if body[brace..].starts_with('{') {
                     let end = matching_delimiter(body, brace, '{', '}').unwrap_or(body.len());
                     if let Some(name) = name {
-                        let dimension = assignment(&body[brace + 1..end], "dimension")
-                            .unwrap_or_default();
+                        let dimension =
+                            assignment(&body[brace + 1..end], "dimension").unwrap_or_default();
                         out.push(Flavor { name, dimension });
                     }
                     index = end + 1;
@@ -531,12 +532,7 @@ fn find_code_char(text: &str, wanted: char, from: usize) -> Option<usize> {
 }
 
 /// Byte offset of the delimiter closing the one at `open_index`.
-fn matching_delimiter(
-    text: &str,
-    open_index: usize,
-    open: char,
-    close: char,
-) -> Option<usize> {
+fn matching_delimiter(text: &str, open_index: usize, open: char, close: char) -> Option<usize> {
     if text[open_index..].chars().next()? != open {
         return None;
     }

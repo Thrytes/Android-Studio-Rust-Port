@@ -101,10 +101,7 @@ pub fn summary(module: &str, variant: &str, aab: Option<&str>) -> String {
     let module = module.trim_start_matches(':');
     match aab {
         Some(path) => {
-            let name = path
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or(path);
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
             format!(":{module}:{variant}: {name}")
         }
         None => format!(":{module}:{variant}: no bundle found"),
@@ -166,7 +163,10 @@ mod tests {
     #[test]
     fn find_aab_is_case_insensitive_for_variant() {
         let outputs = vec!["app/build/outputs/bundle/release/app-release.aab".to_string()];
-        assert_eq!(find_aab(&outputs, "app", "Release"), Some(outputs[0].as_str()));
+        assert_eq!(
+            find_aab(&outputs, "app", "Release"),
+            Some(outputs[0].as_str())
+        );
     }
 
     #[test]
@@ -181,8 +181,7 @@ mod tests {
 
     #[test]
     fn find_aab_normalizes_windows_separators() {
-        let outputs =
-            vec![r"C:\work\app\build\outputs\bundle\release\app-release.aab".to_string()];
+        let outputs = vec![r"C:\work\app\build\outputs\bundle\release\app-release.aab".to_string()];
         assert_eq!(
             find_aab(&outputs, "app", "release"),
             Some(outputs[0].as_str())

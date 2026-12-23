@@ -105,7 +105,10 @@ pub fn expand(manifest: &str, placeholders: &[Placeholder]) -> String {
         match after.find('}') {
             Some(end) => {
                 let key = after[..end].trim();
-                match placeholders.iter().find(|placeholder| placeholder.key == key) {
+                match placeholders
+                    .iter()
+                    .find(|placeholder| placeholder.key == key)
+                {
                     Some(placeholder) => out.push_str(&placeholder.value),
                     None => {
                         // Keep the original token so nothing silently disappears.
@@ -198,7 +201,10 @@ pub fn set(text: &str, key: &str, value: &str, flavor: Option<&str>) -> Option<S
                 let in_scope = enclosing_flavor(&blocks).as_deref() == flavor;
                 index += 1;
                 if in_scope {
-                    if matches!(tokens.get(index).map(|span| &span.token), Some(Token::Equals)) {
+                    if matches!(
+                        tokens.get(index).map(|span| &span.token),
+                        Some(Token::Equals)
+                    ) {
                         index += 1;
                         if matches!(
                             tokens.get(index).map(|span| &span.token),
@@ -698,10 +704,7 @@ mod tests {
     #[test]
     fn expand_leaves_unknown_tokens() {
         let placeholders = vec![placeholder("known", "v", None)];
-        assert_eq!(
-            expand("${known} ${missing}", &placeholders),
-            "v ${missing}"
-        );
+        assert_eq!(expand("${known} ${missing}", &placeholders), "v ${missing}");
     }
 
     #[test]
@@ -732,7 +735,10 @@ mod tests {
             placeholder("b", "2", Some("free")),
             placeholder("c", "3", Some("free")),
         ];
-        assert_eq!(summary(&placeholders), "3 placeholder(s), 2 flavor-specific");
+        assert_eq!(
+            summary(&placeholders),
+            "3 placeholder(s), 2 flavor-specific"
+        );
     }
 
     #[test]

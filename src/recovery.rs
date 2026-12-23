@@ -37,7 +37,10 @@ pub fn slot_name(path: &Path) -> String {
             }
         })
         .collect();
-    format!("{name}-{:016x}.recovery", fnv1a(path.to_string_lossy().as_bytes()))
+    format!(
+        "{name}-{:016x}.recovery",
+        fnv1a(path.to_string_lossy().as_bytes())
+    )
 }
 
 /// Identifies a project inside the recovery root.

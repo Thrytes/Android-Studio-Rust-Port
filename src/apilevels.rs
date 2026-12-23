@@ -19,24 +19,92 @@ pub struct Level {
 /// Supported releases, oldest first. Kept as a plain static array so
 /// `levels()` can hand out a `'static` slice without allocating.
 static LEVELS: [Level; 17] = [
-    Level { api: 21, version: "5.0", code_name: None },
-    Level { api: 22, version: "5.1", code_name: None },
-    Level { api: 23, version: "6.0", code_name: None },
-    Level { api: 24, version: "7.0", code_name: None },
-    Level { api: 25, version: "7.1", code_name: None },
-    Level { api: 26, version: "8.0", code_name: None },
-    Level { api: 27, version: "8.1", code_name: None },
-    Level { api: 28, version: "9", code_name: None },
-    Level { api: 29, version: "10", code_name: None },
-    Level { api: 30, version: "11", code_name: None },
-    Level { api: 31, version: "12", code_name: None },
-    Level { api: 32, version: "12L", code_name: None },
-    Level { api: 33, version: "13", code_name: None },
-    Level { api: 34, version: "14", code_name: None },
-    Level { api: 35, version: "15", code_name: None },
-    Level { api: 36, version: "16", code_name: None },
+    Level {
+        api: 21,
+        version: "5.0",
+        code_name: None,
+    },
+    Level {
+        api: 22,
+        version: "5.1",
+        code_name: None,
+    },
+    Level {
+        api: 23,
+        version: "6.0",
+        code_name: None,
+    },
+    Level {
+        api: 24,
+        version: "7.0",
+        code_name: None,
+    },
+    Level {
+        api: 25,
+        version: "7.1",
+        code_name: None,
+    },
+    Level {
+        api: 26,
+        version: "8.0",
+        code_name: None,
+    },
+    Level {
+        api: 27,
+        version: "8.1",
+        code_name: None,
+    },
+    Level {
+        api: 28,
+        version: "9",
+        code_name: None,
+    },
+    Level {
+        api: 29,
+        version: "10",
+        code_name: None,
+    },
+    Level {
+        api: 30,
+        version: "11",
+        code_name: None,
+    },
+    Level {
+        api: 31,
+        version: "12",
+        code_name: None,
+    },
+    Level {
+        api: 32,
+        version: "12L",
+        code_name: None,
+    },
+    Level {
+        api: 33,
+        version: "13",
+        code_name: None,
+    },
+    Level {
+        api: 34,
+        version: "14",
+        code_name: None,
+    },
+    Level {
+        api: 35,
+        version: "15",
+        code_name: None,
+    },
+    Level {
+        api: 36,
+        version: "16",
+        code_name: None,
+    },
     // API 37 is not final yet, so it keeps its preview codename.
-    Level { api: 37, version: "17", code_name: Some("Cinnamon Bun") },
+    Level {
+        api: 37,
+        version: "17",
+        code_name: Some("Cinnamon Bun"),
+    },
 ];
 
 /// All supported releases, oldest first.

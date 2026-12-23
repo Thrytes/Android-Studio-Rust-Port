@@ -315,7 +315,9 @@ fn parse_frame(entry: &str) -> JavaFrame {
     let entry = entry.trim();
     // The source location is the trailing parenthesised group.
     let (symbol, location) = match entry.rfind('(') {
-        Some(open) if entry.ends_with(')') => (&entry[..open], Some(&entry[open + 1..entry.len() - 1])),
+        Some(open) if entry.ends_with(')') => {
+            (&entry[..open], Some(&entry[open + 1..entry.len() - 1]))
+        }
         _ => (entry, None),
     };
 
@@ -482,17 +484,11 @@ Cmd line: com.example.other
 
         assert_eq!(dumps.len(), 2);
         assert_eq!(dumps[0].pid, Some(1234));
-        assert_eq!(
-            dumps[0].timestamp.as_deref(),
-            Some("2021-01-01 00:00:00")
-        );
+        assert_eq!(dumps[0].timestamp.as_deref(), Some("2021-01-01 00:00:00"));
         assert_eq!(dumps[0].cmd_line.as_deref(), Some("com.example.app"));
         assert_eq!(dumps[0].threads.len(), 3);
         assert_eq!(dumps[1].pid, Some(5678));
-        assert_eq!(
-            dumps[1].timestamp.as_deref(),
-            Some("2021-01-01 00:05:00")
-        );
+        assert_eq!(dumps[1].timestamp.as_deref(), Some("2021-01-01 00:05:00"));
         assert_eq!(dumps[1].cmd_line.as_deref(), Some("com.example.other"));
         assert_eq!(dumps[1].threads.len(), 3);
     }
@@ -636,10 +632,7 @@ Cmd line: com.example.other
 
         assert!(deadlock_candidates(&dumps[0]).is_empty());
         assert_eq!(dumps[0].threads[0].waiting_on.as_deref(), Some("0x1"));
-        assert_eq!(
-            dumps[0].threads[1].held_locks,
-            vec!["0x1".to_string()]
-        );
+        assert_eq!(dumps[0].threads[1].held_locks, vec!["0x1".to_string()]);
     }
 
     #[test]

@@ -118,10 +118,7 @@ fn composable_above(files: &[(String, &str)], path: &str, line: usize) -> bool {
 }
 
 /// Classify one indexed declaration.
-fn classify(
-    entry: &crate::project_index::Entry,
-    files: &[(String, &str)],
-) -> Group {
+fn classify(entry: &crate::project_index::Entry, files: &[(String, &str)]) -> Group {
     let path = entry.path.to_lowercase().replace('\\', "/");
     let is_test_path = path.contains("/src/test/")
         || path.contains("/src/androidtest/")
@@ -209,9 +206,16 @@ pub fn build(files: &[(String, &str)], modules: &[String]) -> Vec<Item> {
     }
 
     items.sort_by(|a, b| {
-        (a.group.order(), &a.name, &a.path, a.line).cmp(&(b.group.order(), &b.name, &b.path, b.line))
+        (a.group.order(), &a.name, &a.path, a.line).cmp(&(
+            b.group.order(),
+            &b.name,
+            &b.path,
+            b.line,
+        ))
     });
-    items.dedup_by(|a, b| a.group == b.group && a.name == b.name && a.path == b.path && a.line == b.line);
+    items.dedup_by(|a, b| {
+        a.group == b.group && a.name == b.name && a.path == b.path && a.line == b.line
+    });
     items
 }
 
@@ -268,10 +272,7 @@ mod tests {
 
     fn project() -> Vec<(String, &'static str)> {
         vec![
-            (
-                "app/build.gradle.kts".to_string(),
-                "android { }\n",
-            ),
+            ("app/build.gradle.kts".to_string(), "android { }\n"),
             (
                 "app/src/main/java/dev/rstudio/MainActivity.kt".to_string(),
                 "class MainActivity : AppCompatActivity() {\n    fun onCreate() {}\n}\n",
@@ -314,11 +315,17 @@ mod tests {
             Group::Test,
             Group::Database,
         ] {
-            assert!(groups.contains(&expected), "missing {expected:?} in {groups:?}");
+            assert!(
+                groups.contains(&expected),
+                "missing {expected:?} in {groups:?}"
+            );
         }
         // The Gradle file names its directory; the module appears once.
         assert_eq!(
-            items.iter().filter(|item| item.group == Group::Module).count(),
+            items
+                .iter()
+                .filter(|item| item.group == Group::Module)
+                .count(),
             1
         );
     }
@@ -351,7 +358,10 @@ mod tests {
 
         assert!(grouped_indices(&items, "nothing-here").is_empty());
         // An empty query keeps everything.
-        let all: usize = grouped_indices(&items, "").iter().map(|(_, rows)| rows.len()).sum();
+        let all: usize = grouped_indices(&items, "")
+            .iter()
+            .map(|(_, rows)| rows.len())
+            .sum();
         assert_eq!(all, items.len());
     }
 
@@ -359,7 +369,10 @@ mod tests {
     fn summary_counts_each_group() {
         let items = build(&project(), &["app".to_string()]);
         let text = summary(&items);
-        assert!(text.starts_with(&format!("{} items:", items.len())), "{text}");
+        assert!(
+            text.starts_with(&format!("{} items:", items.len())),
+            "{text}"
+        );
         assert!(text.contains("Modules 1"), "{text}");
         assert!(text.contains("Compose screens 1"), "{text}");
         assert_eq!(summary(&[]), "0 items");
@@ -370,7 +383,10 @@ mod tests {
         let files = project();
         let items = build(&files, &["app".to_string(), "app".to_string()]);
         assert_eq!(
-            items.iter().filter(|item| item.group == Group::Module).count(),
+            items
+                .iter()
+                .filter(|item| item.group == Group::Module)
+                .count(),
             1
         );
     }

@@ -149,7 +149,10 @@ fn variant<'a>(model: &'a ProjectModel, name: &str) -> &'a Variant {
 
 fn selected(model: &ProjectModel, variant: &Variant, name: &str) -> (String, String) {
     match resolve_string(model, variant, name) {
-        Resolution::Found(d) => (d.value, d.path.file_name().unwrap().to_string_lossy().to_string()),
+        Resolution::Found(d) => (
+            d.value,
+            d.path.file_name().unwrap().to_string_lossy().to_string(),
+        ),
         other => panic!("unexpected resolution for {name}: {other:?}"),
     }
 }
@@ -192,8 +195,16 @@ fn packaged_resources_match_the_variant_aware_declarations() {
 
     let aapt2 = aapt2();
     for (variant_name, task, expected_id) in [
-        ("freeDebug", ":mobile:assembleFreeDebug", "com.example.variants.free"),
-        ("proDebug", ":mobile:assembleProDebug", "com.example.variants.pro"),
+        (
+            "freeDebug",
+            ":mobile:assembleFreeDebug",
+            "com.example.variants.free",
+        ),
+        (
+            "proDebug",
+            ":mobile:assembleProDebug",
+            "com.example.variants.pro",
+        ),
     ] {
         let v = variant(&model, variant_name).clone();
         let task_ref = rstudio::apk::validate_task(task).unwrap();

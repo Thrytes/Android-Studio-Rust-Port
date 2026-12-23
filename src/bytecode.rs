@@ -503,10 +503,7 @@ public class com.app.Foo {
 }";
         let (_, members) = parse_javap(text);
         assert_eq!(signature(member(&members, "run")), "void run(int)");
-        assert_eq!(
-            signature(member(&members, "name")),
-            "java.lang.String name"
-        );
+        assert_eq!(signature(member(&members, "name")), "java.lang.String name");
     }
 
     #[test]

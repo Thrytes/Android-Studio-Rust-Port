@@ -18,8 +18,14 @@ pub struct Target {
 /// Keywords that describe a target declaration rather than a source file.
 const DECLARATION_KEYWORDS: &[&str] = &["EXCLUDE_FROM_ALL", "IMPORTED", "GLOBAL", "ALIAS"];
 /// Library kinds accepted by `add_library`.
-const LIBRARY_KEYWORDS: &[&str] =
-    &["STATIC", "SHARED", "MODULE", "OBJECT", "INTERFACE", "UNKNOWN"];
+const LIBRARY_KEYWORDS: &[&str] = &[
+    "STATIC",
+    "SHARED",
+    "MODULE",
+    "OBJECT",
+    "INTERFACE",
+    "UNKNOWN",
+];
 /// Executable flags accepted by `add_executable`.
 const EXECUTABLE_KEYWORDS: &[&str] = &["WIN32", "MACOSX_BUNDLE"];
 /// Visibility and debug/optimized markers accepted by `target_link_libraries`.
@@ -122,8 +128,7 @@ pub fn summary(targets: &[Target]) -> String {
         .iter()
         .filter(|target| {
             targets.iter().any(|other| {
-                other.name != target.name
-                    && other.links.iter().any(|link| link == &target.name)
+                other.name != target.name && other.links.iter().any(|link| link == &target.name)
             })
         })
         .count();
@@ -287,9 +292,7 @@ fn command_body(text: &str, start: usize) -> (&str, usize) {
         match ch {
             '"' => index = skip_quoted(text, index),
             '#' => index = skip_comment(text, index),
-            '[' if bracket_open_len(&text[index..]).is_some() => {
-                index = skip_bracket(text, index)
-            }
+            '[' if bracket_open_len(&text[index..]).is_some() => index = skip_bracket(text, index),
             '(' => {
                 depth += 1;
                 index += 1;

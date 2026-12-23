@@ -105,15 +105,8 @@ pub fn summary(fingers: &[EnrolledFinger]) -> String {
     if fingers.is_empty() {
         return "0 enrolled finger(s)".to_string();
     }
-    let names: Vec<&str> = fingers
-        .iter()
-        .map(|finger| finger.name.as_str())
-        .collect();
-    format!(
-        "{} enrolled finger(s): {}",
-        fingers.len(),
-        names.join(", ")
-    )
+    let names: Vec<&str> = fingers.iter().map(|finger| finger.name.as_str()).collect();
+    format!("{} enrolled finger(s): {}", fingers.len(), names.join(", "))
 }
 
 #[cfg(test)]
@@ -188,7 +181,10 @@ mod tests {
 
     #[test]
     fn summarizes_enrolled_fingers() {
-        assert_eq!(summary(&two_fingers()), "2 enrolled finger(s): thumb, index");
+        assert_eq!(
+            summary(&two_fingers()),
+            "2 enrolled finger(s): thumb, index"
+        );
     }
 
     #[test]
@@ -199,10 +195,7 @@ mod tests {
     #[test]
     fn touch_plan_accepts_an_enrolled_finger() {
         let plan = touch_plan(&two_fingers(), "emulator-5554", 1);
-        assert_eq!(
-            plan.command,
-            "adb -s emulator-5554 emu finger touch 1"
-        );
+        assert_eq!(plan.command, "adb -s emulator-5554 emu finger touch 1");
         assert_eq!(plan.result, Ok("authenticated thumb".to_string()));
         assert_eq!(plan.callback, "onAuthenticationSucceeded");
     }
@@ -210,10 +203,7 @@ mod tests {
     #[test]
     fn touch_plan_rejects_an_unregistered_finger() {
         let plan = touch_plan(&two_fingers(), "emulator-5554", 9);
-        assert_eq!(
-            plan.command,
-            "adb -s emulator-5554 emu finger touch 0"
-        );
+        assert_eq!(plan.command, "adb -s emulator-5554 emu finger touch 0");
         assert_eq!(plan.result, Err("finger 9 not enrolled".to_string()));
         assert_eq!(plan.callback, "onAuthenticationError");
 

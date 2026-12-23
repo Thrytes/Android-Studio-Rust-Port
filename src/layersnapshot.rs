@@ -132,10 +132,7 @@ pub fn overlapping_at(layers: &[Layer], x: f32, y: f32) -> Vec<&Layer> {
 /// Whether `layer` contains the point. Half-open bounds avoid counting a
 /// point twice when two views share an edge.
 fn contains(layer: &Layer, x: f32, y: f32) -> bool {
-    x >= layer.x
-        && x < layer.x + layer.width
-        && y >= layer.y
-        && y < layer.y + layer.height
+    x >= layer.x && x < layer.x + layer.width && y >= layer.y && y < layer.y + layer.height
 }
 
 /// How many other layers overlap `layers[index]`.
@@ -214,15 +211,7 @@ fn above(a: &Layer, b: &Layer) -> bool {
 mod tests {
     use super::*;
 
-    fn layer(
-        name: &str,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        z: u32,
-        elevation: f32,
-    ) -> Layer {
+    fn layer(name: &str, x: f32, y: f32, width: f32, height: f32, z: u32, elevation: f32) -> Layer {
         Layer {
             name: name.to_string(),
             x,
@@ -248,10 +237,7 @@ mod tests {
     #[test]
     fn field_order_does_not_matter() {
         let layers = parse("View#child elevation=8dp h=20 z=3 w=20 y=5 x=10");
-        assert_eq!(
-            layers,
-            vec![layer("child", 10.0, 5.0, 20.0, 20.0, 3, 8.0)]
-        );
+        assert_eq!(layers, vec![layer("child", 10.0, 5.0, 20.0, 20.0, 3, 8.0)]);
     }
 
     #[test]

@@ -127,7 +127,9 @@ fn create_sync_edit_and_build_a_fresh_app() {
         wizard.location = root.display().to_string();
     }
 
-    let project = studio.finish_new_project().expect("generation should succeed");
+    let project = studio
+        .finish_new_project()
+        .expect("generation should succeed");
     assert!(project.is_dir());
     assert!(
         matches!(studio.sync, SyncState::Never),
@@ -170,7 +172,9 @@ fn create_sync_edit_and_build_a_fresh_app() {
     );
     assert_ne!(original, edited, "the generated greeting was not found");
     studio.doc_mut().unwrap().text = edited.clone();
-    studio.save_active().expect("the edited greeting should save");
+    studio
+        .save_active()
+        .expect("the edited greeting should save");
     assert_eq!(fs::read_to_string(&strings).unwrap(), edited);
 
     // Run the synced configuration. A real build must reach the APK.
@@ -192,16 +196,16 @@ fn create_sync_edit_and_build_a_fresh_app() {
     );
 
     let apk = project.join("app/build/outputs/apk/debug/app-debug.apk");
-    assert!(apk.is_file(), "the debug APK was not produced at {}", apk.display());
+    assert!(
+        apk.is_file(),
+        "the debug APK was not produced at {}",
+        apk.display()
+    );
 
     // The APK metadata is the authority on the artifact and application ID.
     let task_ref = rstudio::apk::validate_task(":app:assembleDebug").unwrap();
-    let info = rstudio::apk::resolve_with(
-        &project,
-        &task_ref,
-        Some(project.join("app").as_path()),
-    )
-    .expect("APK metadata should resolve from the real module directory");
+    let info = rstudio::apk::resolve_with(&project, &task_ref, Some(project.join("app").as_path()))
+        .expect("APK metadata should resolve from the real module directory");
     assert_eq!(info.application_id, "com.example.fresh");
 
     match run.phase {
@@ -224,4 +228,3 @@ fn create_sync_edit_and_build_a_fresh_app() {
 
     let _ = fs::remove_dir_all(&root);
 }
-

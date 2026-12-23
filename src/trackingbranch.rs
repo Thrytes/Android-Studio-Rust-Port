@@ -247,7 +247,11 @@ release -> origin/release
     #[test]
     fn different_names_compares_leaves() {
         assert!(different_names(&tracking("main", "origin", "feature-x")));
-        assert!(!different_names(&tracking("feature/x", "origin", "feature/x")));
+        assert!(!different_names(&tracking(
+            "feature/x",
+            "origin",
+            "feature/x"
+        )));
         // Same leaf under a different prefix is still the same branch name.
         assert!(!different_names(&tracking("release/2.0", "origin", "2.0")));
     }

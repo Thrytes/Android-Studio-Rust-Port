@@ -203,7 +203,10 @@ mod tests {
 
     #[test]
     fn summary_text() {
-        assert_eq!(summary(&strings(&["name", "count"])), "toString with 2 field(s)");
+        assert_eq!(
+            summary(&strings(&["name", "count"])),
+            "toString with 2 field(s)"
+        );
     }
 
     #[test]

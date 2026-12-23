@@ -186,10 +186,7 @@ mod tests {
             "a\\b",
         ];
         for name in bad {
-            assert!(
-                validate_name(name).is_err(),
-                "{name:?} should be rejected"
-            );
+            assert!(validate_name(name).is_err(), "{name:?} should be rejected");
         }
     }
 
@@ -224,7 +221,8 @@ mod tests {
 
     #[test]
     fn parse_lowercase_tagger_and_crlf() {
-        let text = "object abc1234\r\ntag v1.0\r\ntagger Bob <bob@example.com>\r\n\r\nFix crash\r\n";
+        let text =
+            "object abc1234\r\ntag v1.0\r\ntagger Bob <bob@example.com>\r\n\r\nFix crash\r\n";
         assert_eq!(parse_show(text), tag("v1.0", "abc1234", Some("Fix crash")));
     }
 

@@ -91,7 +91,10 @@ pub fn check(xml: &str) -> Vec<Issue> {
             }
         }
 
-        if let Some(id) = attr(&tag, "android:id").map(str::trim).filter(|id| !id.is_empty()) {
+        if let Some(id) = attr(&tag, "android:id")
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
             let key = id_key(id);
             if let Some(first_line) = ids.get(key).copied() {
                 issues.push(finding(
@@ -312,10 +315,7 @@ pub fn parse_compose_tree_located(text: &str) -> Vec<(usize, SemanticsNode)> {
 /// under 48dp gets a touch-target warning. Findings carry line 0 because a
 /// source-derived tree has no source position.
 pub fn check_tree(nodes: &[SemanticsNode]) -> Vec<Issue> {
-    nodes
-        .iter()
-        .flat_map(|node| node_issues(node, 0))
-        .collect()
+    nodes.iter().flat_map(|node| node_issues(node, 0)).collect()
 }
 
 /// Rules for one node, anchored at `line` (0 when the tree has no positions).
@@ -440,7 +440,10 @@ pub fn check_preview(
             }
         }
 
-        for label in [&node.text, &node.content_description].into_iter().flatten() {
+        for label in [&node.text, &node.content_description]
+            .into_iter()
+            .flatten()
+        {
             let Some(name) = label.strip_prefix("@string/") else {
                 continue;
             };
@@ -469,7 +472,10 @@ fn oversized(modifier: &str, config: &PreviewConfig) -> Option<(String, f32)> {
         _ => return None,
     };
     for part in split_top_level(inner, ',') {
-        let value = part.rsplit_once('=').map(|(_, value)| value).unwrap_or(&part);
+        let value = part
+            .rsplit_once('=')
+            .map(|(_, value)| value)
+            .unwrap_or(&part);
         if let Some(dp) = compose_dp(value) {
             if dp > limit as f32 {
                 return Some((name.to_string(), dp));
@@ -663,7 +669,13 @@ fn has_label(node: &SemanticsNode) -> bool {
 }
 
 /// Build one issue for a tree node at `line` (0 = no editor position).
-fn tree_issue(severity: &str, rule: &str, message: String, node: &SemanticsNode, line: usize) -> Issue {
+fn tree_issue(
+    severity: &str,
+    rule: &str,
+    message: String,
+    node: &SemanticsNode,
+    line: usize,
+) -> Issue {
     Issue {
         severity: severity.to_string(),
         rule: rule.to_string(),
@@ -1681,7 +1693,10 @@ mod tree_tests {
             Button(onClick = { })
         "#,
         );
-        assert_eq!(summary_tree(&nodes), "3 nodes: 2 errors, 0 warnings, 0 info");
+        assert_eq!(
+            summary_tree(&nodes),
+            "3 nodes: 2 errors, 0 warnings, 0 info"
+        );
         assert_eq!(summary_tree(&[]), "0 nodes: 0 errors, 0 warnings, 0 info");
     }
 
@@ -1695,7 +1710,10 @@ mod tree_tests {
         );
         assert_eq!(
             parse_compose_tree(source),
-            located.into_iter().map(|(_, node)| node).collect::<Vec<_>>()
+            located
+                .into_iter()
+                .map(|(_, node)| node)
+                .collect::<Vec<_>>()
         );
     }
 
@@ -1736,8 +1754,7 @@ mod tree_tests {
             .any(|issue| issue.rule == "clickable-without-label"));
 
         // An explicit null description is still a real finding.
-        let nulled =
-            parse_compose_tree(r#"Icon(Icons.Default.Close, contentDescription = null)"#);
+        let nulled = parse_compose_tree(r#"Icon(Icons.Default.Close, contentDescription = null)"#);
         assert!(check_tree(&nulled)
             .iter()
             .any(|issue| issue.rule == "missing-content-description"));
@@ -1761,8 +1778,7 @@ mod tree_tests {
             .any(|issue| issue.rule == "small-text"));
 
         // A fixed width wider than the surface cannot fit the preview.
-        let wide =
-            "Button(onClick = { }, modifier = Modifier.width(400.dp)) { Text(\"Save\") }";
+        let wide = "Button(onClick = { }, modifier = Modifier.width(400.dp)) { Text(\"Save\") }";
         assert!(check_preview(wide, &[], &config)
             .iter()
             .any(|issue| issue.rule == "widget-too-large"));

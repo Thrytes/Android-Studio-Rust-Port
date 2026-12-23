@@ -200,10 +200,7 @@ mod tests {
         assert_eq!(issues[0].id, "CRASH-1");
         assert_eq!(issues[0].kind, "crash");
         assert_eq!(issues[0].version.as_deref(), Some("1.4.2"));
-        assert_eq!(
-            issues[0].source,
-            Some(("Main.kt".to_string(), 12))
-        );
+        assert_eq!(issues[0].source, Some(("Main.kt".to_string(), 12)));
         assert_eq!(issues[1].version.as_deref(), Some("1.4.2"));
         assert_eq!(issues[1].source, None);
         assert_eq!(issues[2].version.as_deref(), Some("2.0.0"));
@@ -254,10 +251,7 @@ mod tests {
             summary(&sample()),
             "4 issue(s) of 3 kind(s) across 2 version(s)"
         );
-        assert_eq!(
-            summary(&[]),
-            "0 issue(s) of 0 kind(s) across 0 version(s)"
-        );
+        assert_eq!(summary(&[]), "0 issue(s) of 0 kind(s) across 0 version(s)");
     }
 
     #[test]

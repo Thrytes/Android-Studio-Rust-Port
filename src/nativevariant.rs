@@ -35,10 +35,7 @@ pub fn select(configs: &[VariantConfig], abi: &str, build_type: &str) -> Option<
     }
     // Build type is the weaker dimension: the ABI decides whether the native
     // binary can even run on the device, so it wins over the build type.
-    configs
-        .iter()
-        .find(|c| c.build_type == build_type)
-        .cloned()
+    configs.iter().find(|c| c.build_type == build_type).cloned()
 }
 
 /// Path of the compile database for `module` and `config`.
@@ -152,10 +149,7 @@ mod tests {
 
     #[test]
     fn selects_exact_match() {
-        let configs = [
-            config("arm64-v8a", "debug"),
-            config("x86_64", "release"),
-        ];
+        let configs = [config("arm64-v8a", "debug"), config("x86_64", "release")];
         assert_eq!(
             select(&configs, "x86_64", "release"),
             Some(config("x86_64", "release"))
@@ -164,10 +158,7 @@ mod tests {
 
     #[test]
     fn selects_abi_fallback() {
-        let configs = [
-            config("arm64-v8a", "release"),
-            config("x86_64", "debug"),
-        ];
+        let configs = [config("arm64-v8a", "release"), config("x86_64", "debug")];
         assert_eq!(
             select(&configs, "arm64-v8a", "debug"),
             Some(config("arm64-v8a", "release"))
@@ -176,10 +167,7 @@ mod tests {
 
     #[test]
     fn selects_build_type_fallback() {
-        let configs = [
-            config("x86_64", "debug"),
-            config("arm64-v8a", "release"),
-        ];
+        let configs = [config("x86_64", "debug"), config("arm64-v8a", "release")];
         assert_eq!(
             select(&configs, "armeabi-v7a", "release"),
             Some(config("arm64-v8a", "release"))
@@ -242,7 +230,10 @@ mod tests {
         let old = [
             ("compileCommands".to_string(), "old/path.json".to_string()),
             ("generatedFiles".to_string(), "gen".to_string()),
-            ("compileCommands".to_string(), "second/path.json".to_string()),
+            (
+                "compileCommands".to_string(),
+                "second/path.json".to_string(),
+            ),
         ];
         let updated = update_commands(&old, "new/path.json");
         assert_eq!(
@@ -251,7 +242,10 @@ mod tests {
                 ("compileCommands".to_string(), "new/path.json".to_string()),
                 ("generatedFiles".to_string(), "gen".to_string()),
                 // Duplicates after the first are preserved untouched.
-                ("compileCommands".to_string(), "second/path.json".to_string()),
+                (
+                    "compileCommands".to_string(),
+                    "second/path.json".to_string()
+                ),
             ]
         );
     }
@@ -276,10 +270,7 @@ mod tests {
 
     #[test]
     fn switch_updates_commands_and_reports_rebuild() {
-        let configs = [
-            config("arm64-v8a", "debug"),
-            config("x86_64", "release"),
-        ];
+        let configs = [config("arm64-v8a", "debug"), config("x86_64", "release")];
         let entries = [
             ("compileCommands".to_string(), "old.json".to_string()),
             ("generatedFiles".to_string(), "gen".to_string()),
@@ -329,7 +320,14 @@ mod tests {
         );
         // No variant at all: nothing to switch to.
         assert_eq!(
-            switch(&[], &config("x86_64", "release"), "x86_64", "release", "app", &[]),
+            switch(
+                &[],
+                &config("x86_64", "release"),
+                "x86_64",
+                "release",
+                "app",
+                &[]
+            ),
             None
         );
     }

@@ -220,10 +220,7 @@ a.example:core:2.0 = https://second.example/
     fn splits_a_maven_coordinate() {
         assert_eq!(
             split_coordinate("androidx.core:core-ktx:1.12.0"),
-            Some((
-                "androidx.core:core-ktx".to_string(),
-                "1.12.0".to_string()
-            ))
+            Some(("androidx.core:core-ktx".to_string(), "1.12.0".to_string()))
         );
         assert_eq!(split_coordinate("no-colon"), None);
         assert_eq!(split_coordinate(":1.0"), None);

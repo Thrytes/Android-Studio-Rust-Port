@@ -180,9 +180,7 @@ pub fn summary(parent: &str, child: &str, moved: usize) -> String {
 fn insert_before_brace(chars: &[char], close: usize, block: &str) -> String {
     let block = block.trim_end();
     let line_begin = line_start(chars, close);
-    let indent_only = chars[line_begin..close]
-        .iter()
-        .all(|ch| ch.is_whitespace());
+    let indent_only = chars[line_begin..close].iter().all(|ch| ch.is_whitespace());
     if indent_only {
         // The brace sits alone on its line: insert at the start of that line.
         let mut out: String = chars[..line_begin].iter().collect();
@@ -210,8 +208,7 @@ fn tidy(text: &str) -> String {
     while out.contains("\r\n\r\n\r\n") {
         out = out.replace("\r\n\r\n\r\n", "\r\n\r\n");
     }
-    out.replace("\n\n}", "\n}")
-        .replace("\r\n\r\n}", "\r\n}")
+    out.replace("\n\n}", "\n}").replace("\r\n\r\n}", "\r\n}")
 }
 
 /// Find the first class declaration and the span of its body.
@@ -652,13 +649,7 @@ fn find_class_keyword(chars: &[char], mask: &[bool], from: usize) -> Option<usiz
 }
 
 /// Offset of `word` in `[from, to)` at an identifier boundary.
-fn find_word(
-    chars: &[char],
-    mask: &[bool],
-    from: usize,
-    to: usize,
-    word: &str,
-) -> Option<usize> {
+fn find_word(chars: &[char], mask: &[bool], from: usize, to: usize, word: &str) -> Option<usize> {
     let mut i = from;
     while i < to {
         if mask[i] && is_ident_start(chars[i]) {

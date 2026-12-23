@@ -228,7 +228,9 @@ fn is_number(text: &str) -> bool {
         Some('x' | 'X') => rest[1..].chars().all(|c| c.is_ascii_hexdigit() || c == '_'),
         Some('o' | 'O') => rest[1..].chars().all(|c| matches!(c, '0'..='7' | '_')),
         Some('b' | 'B') => rest[1..].chars().all(|c| matches!(c, '0' | '1' | '_')),
-        _ => rest.chars().all(|c| c.is_ascii_digit() || c == '_' || c == '.'),
+        _ => rest
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '_' || c == '.'),
     }
 }
 

@@ -112,7 +112,10 @@ fn window_shows_the_android_studio_layout() {
         "chrome",
         &[
             ("app/src/main/res/values/strings.xml", "<resources/>"),
-            ("app/src/main/java/dev/rstudio/fixture/MainActivity.java", "class A {}"),
+            (
+                "app/src/main/java/dev/rstudio/fixture/MainActivity.java",
+                "class A {}",
+            ),
         ],
     );
     let mut h = harness(&root);
@@ -136,15 +139,19 @@ fn window_shows_the_android_studio_layout() {
     );
 
     // Tool windows: rail buttons plus a collapsed Build.
-    assert!(h.query_by_label("P").is_some(), "project rail button missing");
-    assert!(h.query_by_label("B").is_some(), "build rail button missing");
-    assert!(h.query_by_label("Build").is_some(), "Build toolbar toggle missing");
     assert!(
-        !h.state().studio.show_build,
-        "Build must start collapsed"
+        h.query_by_label("P").is_some(),
+        "project rail button missing"
     );
+    assert!(h.query_by_label("B").is_some(), "build rail button missing");
     assert!(
-        h.query_by_label("Run the app to see build output here.").is_none(),
+        h.query_by_label("Build").is_some(),
+        "Build toolbar toggle missing"
+    );
+    assert!(!h.state().studio.show_build, "Build must start collapsed");
+    assert!(
+        h.query_by_label("Run the app to see build output here.")
+            .is_none(),
         "collapsed Build should not paint its empty state"
     );
 
@@ -194,7 +201,8 @@ fn run_configuration_dropdown_lists_variants_and_opens_the_dialog() {
     h.run();
     assert!(h.state().studio.edit_configs_open);
     assert!(
-        h.query_by_label("Included project configurations").is_some(),
+        h.query_by_label("Included project configurations")
+            .is_some(),
         "configuration dialog did not open"
     );
 
@@ -234,7 +242,10 @@ fn generated_directories_are_not_in_the_tree() {
 fn edit_save_through_the_widgets_writes_the_file() {
     let root = project_with(
         "edit-save",
-        &[("app/src/main/res/values/strings.xml", "<string name=\"greeting\">Hello</string>")],
+        &[(
+            "app/src/main/res/values/strings.xml",
+            "<string name=\"greeting\">Hello</string>",
+        )],
     );
     let mut h = harness(&root);
     h.run();
@@ -276,10 +287,7 @@ fn edit_save_through_the_widgets_writes_the_file() {
 
 #[test]
 fn tabs_keep_independent_buffers_and_mark_the_active_one() {
-    let root = project_with(
-        "tabs",
-        &[("a.txt", "alpha"), ("b.txt", "beta")],
-    );
+    let root = project_with("tabs", &[("a.txt", "alpha"), ("b.txt", "beta")]);
     let mut h = harness(&root);
     h.run();
 
@@ -336,7 +344,10 @@ fn closing_a_dirty_tab_offers_save_discard_cancel() {
     h.get_by_label("Save and continue").click();
     h.run();
     assert!(h.state().studio.tabs.is_empty());
-    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "alpha edited");
+    assert_eq!(
+        fs::read_to_string(root.join("a.txt")).unwrap(),
+        "alpha edited"
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -361,7 +372,13 @@ fn switching_project_with_unsaved_edits_asks_first() {
     h.run();
 
     assert_eq!(
-        h.state().studio.project.as_ref().unwrap().file_name().unwrap(),
+        h.state()
+            .studio
+            .project
+            .as_ref()
+            .unwrap()
+            .file_name()
+            .unwrap(),
         other.file_name().unwrap()
     );
     assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "alpha");
@@ -487,7 +504,8 @@ fn build_toolbar_toggle_reopens_the_collapsed_output() {
     h.run();
     assert!(h.state().studio.show_build);
     assert!(
-        h.query_by_label("Run the app to see build output here.").is_some(),
+        h.query_by_label("Run the app to see build output here.")
+            .is_some(),
         "Build tool window did not appear"
     );
 
@@ -536,7 +554,10 @@ fn alt_1_toggles_the_project_tool_window() {
 
     h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::Num1);
     h.run();
-    assert!(h.state().studio.show_project, "Alt+1 did not restore Project");
+    assert!(
+        h.state().studio.show_project,
+        "Alt+1 did not restore Project"
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -674,7 +695,10 @@ fn structure_tool_window_lists_methods_and_jumps() {
 
     h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::Num7);
     h.run();
-    assert!(!h.state().studio.show_structure, "Alt+7 did not hide Structure");
+    assert!(
+        !h.state().studio.show_structure,
+        "Alt+7 did not hide Structure"
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -689,14 +713,14 @@ fn ctrl_f_finds_and_steps_through_matches() {
 
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
     h.run();
-    assert!(h.state().studio.find.open, "Ctrl+F did not open the find bar");
+    assert!(
+        h.state().studio.find.open,
+        "Ctrl+F did not open the find bar"
+    );
 
     h.state_mut().studio.find.query = "alpha".to_string();
     h.run();
-    assert!(
-        h.query_by_label("1/2").is_some(),
-        "match counter missing"
-    );
+    assert!(h.query_by_label("1/2").is_some(), "match counter missing");
 
     h.get_by_label("Next").click();
     h.run();
@@ -729,7 +753,10 @@ fn go_to_file_searches_the_project_and_opens_the_choice() {
         egui::Key::N,
     );
     h.run();
-    assert!(h.state().studio.goto_file_open, "Ctrl+Shift+N did not open search");
+    assert!(
+        h.state().studio.goto_file_open,
+        "Ctrl+Shift+N did not open search"
+    );
 
     h.state_mut().studio.goto_file_query = "strings".to_string();
     h.run();
@@ -782,7 +809,10 @@ fn welcome_screen_replaces_the_editor_until_a_project_is_open() {
         h.query_by_label("Welcome to Rust Studio").is_some(),
         "welcome heading missing"
     );
-    assert!(h.query_by_label("Rust Studio").is_some(), "product name missing");
+    assert!(
+        h.query_by_label("Rust Studio").is_some(),
+        "product name missing"
+    );
     assert!(
         h.query_by_label(env!("CARGO_PKG_VERSION")).is_some(),
         "actual version missing"
@@ -837,17 +867,16 @@ fn welcome_screen_replaces_the_editor_until_a_project_is_open() {
         "Build toggle must not show on Welcome"
     );
     assert!(
-        h.query_by_label("Open a file from the Project pane to start editing").is_none(),
+        h.query_by_label("Open a file from the Project pane to start editing")
+            .is_none(),
         "the editor placeholder should not show on the welcome screen"
     );
 }
 
 #[test]
 fn launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one() {
-    let bat = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("RustStudio.bat"),
-    )
-    .expect("RustStudio.bat must exist at the project root");
+    let bat = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("RustStudio.bat"))
+        .expect("RustStudio.bat must exist at the project root");
 
     assert!(
         !bat.contains("fixtures"),
@@ -888,7 +917,11 @@ fn launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one() {
         .map(str::trim)
         .filter(|line| line.starts_with("start "))
         .collect();
-    assert_eq!(start_lines.len(), 2, "unexpected launch lines: {start_lines:?}");
+    assert_eq!(
+        start_lines.len(),
+        2,
+        "unexpected launch lines: {start_lines:?}"
+    );
     assert!(
         start_lines.contains(&"start \"\" \"%RS_EXE%\""),
         "the no-argument branch must start the window with no project: {start_lines:?}"
@@ -903,7 +936,8 @@ fn launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one() {
 
 #[test]
 fn undo_in_one_tab_leaves_the_saved_file_clean_and_the_other_dirty() {
-    let java = "package dev.rstudio.fixture;\n\npublic class MainActivity {\n    int value = 1;\n}\n";
+    let java =
+        "package dev.rstudio.fixture;\n\npublic class MainActivity {\n    int value = 1;\n}\n";
     let xml = "<resources>\n    <string name=\"greeting\">one</string>\n</resources>\n";
     let root = project_with(
         "undo-two-files",
@@ -933,20 +967,26 @@ fn undo_in_one_tab_leaves_the_saved_file_clean_and_the_other_dirty() {
     h.get_by_label("strings.xml").click();
     h.run();
     h.get_by_role(egui::accesskit::Role::MultilineTextInput)
-        .set_text_value_accesskit("<resources>\n    <string name=\"greeting\">two</string>\n</resources>\n");
+        .set_text_value_accesskit(
+            "<resources>\n    <string name=\"greeting\">two</string>\n</resources>\n",
+        );
     h.run();
     assert!(h.state().studio.doc().unwrap().dirty());
 
     // Back to Java, undo the duplicate through the keyboard.
     h.get_by_label("MainActivity.java").click();
     h.run();
-    h.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .click();
     h.run();
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
     h.run();
 
     let java_doc = h.state().studio.doc().unwrap();
-    assert_eq!(java_doc.text, saved_java, "undo did not revert the duplicate");
+    assert_eq!(
+        java_doc.text, saved_java,
+        "undo did not revert the duplicate"
+    );
     assert!(
         !java_doc.dirty(),
         "undoing back to the saved version must clear the dirty marker"
@@ -964,7 +1004,8 @@ fn undo_in_one_tab_leaves_the_saved_file_clean_and_the_other_dirty() {
         h.state().studio.doc().unwrap().dirty(),
         "the XML tab must still be dirty"
     );
-    h.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .click();
     h.run();
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
     h.run();
@@ -1017,7 +1058,10 @@ fn toolbar_back_and_forward_walk_the_edit_history() {
     h.run();
     h.get_by_label("b.txt").click();
     h.run();
-    assert_eq!(h.state().studio.doc().map(|d| d.file_name()), Some("b.txt".to_string()));
+    assert_eq!(
+        h.state().studio.doc().map(|d| d.file_name()),
+        Some("b.txt".to_string())
+    );
 
     h.get_by_label("Back").click();
     h.run();
@@ -1029,7 +1073,10 @@ fn toolbar_back_and_forward_walk_the_edit_history() {
 
     h.get_by_label("Forward").click();
     h.run();
-    assert_eq!(h.state().studio.doc().map(|d| d.file_name()), Some("b.txt".to_string()));
+    assert_eq!(
+        h.state().studio.doc().map(|d| d.file_name()),
+        Some("b.txt".to_string())
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -1046,7 +1093,10 @@ fn logcat_tab_offers_start_and_explains_missing_devices() {
     h.run();
 
     assert!(
-        h.query_by_label("No devices attached. Connect a device or start an emulator, then press Start.").is_some(),
+        h.query_by_label(
+            "No devices attached. Connect a device or start an emulator, then press Start."
+        )
+        .is_some(),
         "logcat should explain that no device is attached"
     );
     assert!(
@@ -1063,7 +1113,8 @@ fn logcat_tab_offers_start_and_explains_missing_devices() {
 
 #[test]
 fn ctrl_f12_file_structure_filters_and_jumps() {
-    let source = "class MainActivity {\n    void onCreate() {\n    }\n\n    void onStart() {\n    }\n}\n";
+    let source =
+        "class MainActivity {\n    void onCreate() {\n    }\n\n    void onStart() {\n    }\n}\n";
     let root = project_with("file-structure-ui", &[("MainActivity.java", source)]);
     let mut h = harness(&root);
     h.get_by_label("MainActivity.java").click();
@@ -1158,7 +1209,8 @@ fn close_project_asks_about_dirty_tabs_and_returns_to_welcome() {
     h.state_mut().studio.request_close_project();
     h.run();
     assert!(
-        h.query_by_label("Save changes before closing the project?").is_some(),
+        h.query_by_label("Save changes before closing the project?")
+            .is_some(),
         "Close Project must prompt for dirty tabs"
     );
 
@@ -1372,7 +1424,12 @@ fn android_view_and_ctrl_b_follow_the_selected_variant() {
         h.state().studio.project_view,
         rstudio::studio::ProjectView::Android
     );
-    for label in ["v manifests", "v layout", "v values", "v com.example.variants"] {
+    for label in [
+        "v manifests",
+        "v layout",
+        "v values",
+        "v com.example.variants",
+    ] {
         assert!(
             h.query_by_label(label).is_some(),
             "Android view is missing {label}"
@@ -1386,7 +1443,10 @@ fn android_view_and_ctrl_b_follow_the_selected_variant() {
     h.get_by_label("activity_main.xml").click();
     h.run();
     let layout = dir.join("src/main/res/layout/activity_main.xml");
-    assert_eq!(h.state().studio.doc().map(|d| d.path.clone()), Some(layout.clone()));
+    assert_eq!(
+        h.state().studio.doc().map(|d| d.path.clone()),
+        Some(layout.clone())
+    );
 
     let offset = h
         .state()
@@ -1420,7 +1480,8 @@ fn android_view_and_ctrl_b_follow_the_selected_variant() {
     h.run();
     let doc = h.state().studio.doc().unwrap();
     assert!(
-        doc.path.ends_with(Path::new("src/pro/res/values/overlay.xml")),
+        doc.path
+            .ends_with(Path::new("src/pro/res/values/overlay.xml")),
         "Ctrl+B did not follow the pro variant: {:?}",
         doc.path
     );
@@ -1446,8 +1507,7 @@ fn ambiguous_declarations_show_a_chooser_that_opens_the_picked_file() {
         .join("variants-app");
     let overlay = project.join("products/client/src/free/res/values/overlay.xml");
     let text = std::fs::read_to_string(&overlay).unwrap();
-    let declarations =
-        rstudio::resources::parse_declarations(&overlay, &text, false);
+    let declarations = rstudio::resources::parse_declarations(&overlay, &text, false);
     assert_eq!(declarations.len(), 1);
 
     let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
@@ -1513,9 +1573,7 @@ fn find_in_files_groups_results_and_enter_opens_the_exact_match() {
     }
     h.run();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while h.state().studio.find_in_files.searching
-        && std::time::Instant::now() < deadline
-    {
+    while h.state().studio.find_in_files.searching && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
         h.run();
     }
@@ -1539,7 +1597,10 @@ fn find_in_files_groups_results_and_enter_opens_the_exact_match() {
     assert_eq!(h.state().studio.find_in_files.selected, 1);
     h.key_press(egui::Key::Enter);
     h.run();
-    assert!(!h.state().studio.find_in_files.open, "Enter must close the dialog");
+    assert!(
+        !h.state().studio.find_in_files.open,
+        "Enter must close the dialog"
+    );
     assert_eq!(
         h.state().studio.doc().map(|d| d.file_name()),
         Some("Saved.java".to_string())
@@ -1565,7 +1626,10 @@ fn find_in_files_groups_results_and_enter_opens_the_exact_match() {
     h.run();
     h.key_press(egui::Key::Escape);
     h.run();
-    assert!(!h.state().studio.find_in_files.open, "Escape must dismiss the dialog");
+    assert!(
+        !h.state().studio.find_in_files.open,
+        "Escape must dismiss the dialog"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -1878,17 +1942,18 @@ fn translations_dialog_lists_missing_keys_for_the_filtered_locale() {
     h.run();
 
     // No filter: the default locale is listed key by key with existing values.
-    assert!(
-        h.query_by_label_contains("Missing 1 key(s) for default")
-            .is_some()
-    );
+    assert!(h
+        .query_by_label_contains("Missing 1 key(s) for default")
+        .is_some());
     assert!(h.query_by_label("orphan  de=Waisen").is_some());
     assert!(h.query_by_label("title  default=Hello").is_none());
 
     // Filtering to `de` switches the list to that locale.
     h.state_mut().studio.translation_filter = "de".to_string();
     h.run();
-    assert!(h.query_by_label_contains("Missing 1 key(s) for de").is_some());
+    assert!(h
+        .query_by_label_contains("Missing 1 key(s) for de")
+        .is_some());
     assert!(h.query_by_label("title  default=Hello").is_some());
     assert!(h.query_by_label("orphan  de=Waisen").is_none());
     // The default column stays visible next to the filtered language.
@@ -1968,7 +2033,10 @@ fn agp_upgrade_dialog_applies_only_checked_rows() {
         h.state().studio.banner
     );
     let app_after = fs::read_to_string(&app).unwrap();
-    assert!(app_after.contains("8.2.0"), "unchecked row changed: {app_after}");
+    assert!(
+        app_after.contains("8.2.0"),
+        "unchecked row changed: {app_after}"
+    );
     let latest = rstudio::agpupgrade::latest_known().raw;
     let feature_after = fs::read_to_string(&feature).unwrap();
     assert!(
@@ -2087,7 +2155,10 @@ fn edit_configurations_persists_named_run_configurations() {
     assert_eq!(wear.name, "wear · debug");
     assert_eq!(wear.module, ":wear");
     assert_eq!(wear.task, ":wear:assembleDebug");
-    assert_eq!(wear.activity.as_deref(), Some("com.example.wear/.WearActivity"));
+    assert_eq!(
+        wear.activity.as_deref(),
+        Some("com.example.wear/.WearActivity")
+    );
     assert_eq!(wear.device_serial.as_deref(), Some("emulator-5554"));
     assert!(wear.debug);
     assert!(!wear.cold_boot);
@@ -2171,7 +2242,9 @@ fn device_tools_snapshot_result_and_refusal_are_shown() {
     h.run();
     h.get_by_label("Snapshots").click();
     h.run();
-    assert!(h.query_by_label_contains("Could not save quickboot").is_some());
+    assert!(h
+        .query_by_label_contains("Could not save quickboot")
+        .is_some());
 
     // An empty name is refused before any adb call.
     h.get_by_label("Save snapshot").click();
@@ -2230,10 +2303,9 @@ fn test_results_chooser_reopens_an_exported_run() {
         h.state().studio.test_results_error,
         h.state().studio.banner
     );
-    assert!(
-        h.query_by_label_contains("Reopened: 1 passed, 1 failed, 0 skipped")
-            .is_some()
-    );
+    assert!(h
+        .query_by_label_contains("Reopened: 1 passed, 1 failed, 0 skipped")
+        .is_some());
     assert!(
         h.query_all_by_label_contains("MainTest.fails").count() >= 1,
         "the failure row is not listed"
@@ -2368,7 +2440,10 @@ fn audited_form_inputs_expose_accessible_names() {
 
     h.state_mut().studio.widget_palette_open = true;
     h.run();
-    assert!(h.query_by_label("Search").is_some(), "widget palette search");
+    assert!(
+        h.query_by_label("Search").is_some(),
+        "widget palette search"
+    );
     h.state_mut().studio.widget_palette_open = false;
 
     h.state_mut().studio.res_rename_open = true;
@@ -2385,7 +2460,10 @@ fn audited_form_inputs_expose_accessible_names() {
 
     h.state_mut().studio.change_signature_open = true;
     h.run();
-    assert!(h.query_by_label("Method").is_some(), "change signature method");
+    assert!(
+        h.query_by_label("Method").is_some(),
+        "change signature method"
+    );
     h.state_mut().studio.change_signature_open = false;
 
     let _ = fs::remove_dir_all(&root);
@@ -2418,14 +2496,22 @@ fn escape_returns_focus_to_the_editor_selection() {
     assert!(h.state().studio.find.open, "find did not open");
     {
         let doc = h.state().studio.doc().unwrap();
-        assert_eq!((doc.caret, doc.anchor), (end, start), "selection lost on popup open");
+        assert_eq!(
+            (doc.caret, doc.anchor),
+            (end, start),
+            "selection lost on popup open"
+        );
     }
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(!h.state().studio.find.open, "Escape did not close find");
     {
         let doc = h.state().studio.doc().unwrap();
-        assert_eq!((doc.caret, doc.anchor), (end, start), "selection lost on dismiss");
+        assert_eq!(
+            (doc.caret, doc.anchor),
+            (end, start),
+            "selection lost on dismiss"
+        );
     }
 
     // Focus is back on the editor, so typing replaces the selection.
@@ -2443,10 +2529,7 @@ fn escape_returns_focus_to_the_editor_selection() {
 fn speed_search_opens_the_first_matching_file() {
     let root = project_with(
         "speed-search",
-        &[
-            ("Alpha.kt", "class Alpha\n"),
-            ("Beta.kt", "class Beta\n"),
-        ],
+        &[("Alpha.kt", "class Alpha\n"), ("Beta.kt", "class Beta\n")],
     );
     let mut h = harness(&root);
     h.run();
@@ -2572,7 +2655,8 @@ fn debugger_exception_breakpoint_reports_its_outcome() {
     h.get_by_label("Set exception breakpoint").click();
     h.run();
     assert!(
-        h.query_by_label_contains("Exception breakpoint rejected").is_some(),
+        h.query_by_label_contains("Exception breakpoint rejected")
+            .is_some(),
         "an invalid exception rule should be reported"
     );
 
@@ -3096,15 +3180,18 @@ fn alt_d_opens_the_bitmap_density_inspector() {
     h.state_mut().studio.density_name = "icon".to_string();
     h.run();
     assert!(
-        h.query_by_label_contains("drawable-hdpi: 48x48 px = 32.0x32.0 dp").is_some(),
+        h.query_by_label_contains("drawable-hdpi: 48x48 px = 32.0x32.0 dp")
+            .is_some(),
         "hdpi variant row missing"
     );
     assert!(
-        h.query_by_label_contains("drawable-xxhdpi: 96x96 px = 32.0x32.0 dp").is_some(),
+        h.query_by_label_contains("drawable-xxhdpi: 96x96 px = 32.0x32.0 dp")
+            .is_some(),
         "xxhdpi variant row missing"
     );
     assert!(
-        h.query_by_label_contains("2 variant(s), 0 mismatch").is_some(),
+        h.query_by_label_contains("2 variant(s), 0 mismatch")
+            .is_some(),
         "summary row missing"
     );
 
@@ -3212,7 +3299,8 @@ fn create_build_type_dialog_previews_the_plan_and_its_tasks() {
     assert_eq!(studio.build_type_error, None);
     assert!(studio.build_type_plan.is_some(), "no plan after Preview");
     assert!(
-        h.query_by_label("2 build type(s): debug, staging").is_some(),
+        h.query_by_label("2 build type(s): debug, staging")
+            .is_some(),
         "plan summary row missing"
     );
     assert!(
@@ -3256,11 +3344,16 @@ fn alt_shift_p_opens_the_nine_patch_seam_lint() {
     h.state_mut().studio.seam_border = "9x9 2,0 3,0 6,0 7,0 0,4".to_string();
     h.run();
     assert!(
-        h.query_by_label_contains("uneven horizontal stretch (2 region(s))").is_some(),
+        h.query_by_label_contains("uneven horizontal stretch (2 region(s))")
+            .is_some(),
         "horizontal seam issue missing"
     );
-    assert!(h.query_by_label_contains("stretch region at x 2..3").is_some());
-    assert!(h.query_by_label_contains("stretch region at y 4..4").is_some());
+    assert!(h
+        .query_by_label_contains("stretch region at x 2..3")
+        .is_some());
+    assert!(h
+        .query_by_label_contains("stretch region at y 4..4")
+        .is_some());
     assert!(h.query_by_label_contains("1 issue(s)").is_some());
 
     h.get_by_label("Close window").click();
@@ -3385,11 +3478,13 @@ fn alt_shift_t_opens_the_bitmap_tiling_dialog() {
     h.state_mut().studio.tile_size = "30x20".to_string();
     h.run();
     assert!(
-        h.query_by_label_contains("android:tileMode=\"repeat\"").is_some(),
+        h.query_by_label_contains("android:tileMode=\"repeat\"")
+            .is_some(),
         "wrapped drawable row missing"
     );
     assert!(
-        h.query_by_label_contains("100x50 surface, 30x20 tile: 4x3 tiles").is_some(),
+        h.query_by_label_contains("100x50 surface, 30x20 tile: 4x3 tiles")
+            .is_some(),
         "tile count row missing"
     );
 
@@ -3428,7 +3523,8 @@ fn pinch_button_opens_the_two_finger_pinch_dialog() {
         h.state().studio.pinch_message
     );
     assert!(
-        h.query_by_label_contains("(zoom in, center stable)").is_some(),
+        h.query_by_label_contains("(zoom in, center stable)")
+            .is_some(),
         "gesture direction row missing"
     );
 
@@ -3458,17 +3554,18 @@ fn proximity_button_opens_the_proximity_sensor_dialog() {
     h.get_by_label("Hide Build panel").click_accesskit();
     h.run();
 
-    h.state_mut().studio.proximity_log_text =
-        "proximity=0\nproximity=5\nproximity=0\n".to_string();
+    h.state_mut().studio.proximity_log_text = "proximity=0\nproximity=5\nproximity=0\n".to_string();
     h.run();
     h.get_by_label("Preview").click();
     h.run();
     assert!(
-        h.query_by_label_contains("3 value(s): near, far, near").is_some(),
+        h.query_by_label_contains("3 value(s): near, far, near")
+            .is_some(),
         "proximity summary row missing"
     );
     assert!(
-        h.query_by_label_contains("expected: near -> far -> near").is_some(),
+        h.query_by_label_contains("expected: near -> far -> near")
+            .is_some(),
         "expected listener sequence missing"
     );
 
@@ -3546,7 +3643,8 @@ fn fingerprint_button_opens_the_fingerprint_dialog() {
         "not-enrolled row missing"
     );
     assert!(
-        h.query_by_label_contains("Fixture callback: onAuthenticationError").is_some(),
+        h.query_by_label_contains("Fixture callback: onAuthenticationError")
+            .is_some(),
         "error callback row missing"
     );
 
@@ -3582,7 +3680,8 @@ fn sms_button_opens_the_incoming_sms_dialog() {
     h.get_by_label("Preview").click();
     h.run();
     assert!(
-        h.query_by_label_contains("emu sms send +12345 \"hello\"").is_some(),
+        h.query_by_label_contains("emu sms send +12345 \"hello\"")
+            .is_some(),
         "injection command row missing"
     );
 
@@ -3613,7 +3712,10 @@ fn charger_button_opens_the_charger_connection_dialog() {
     h.run();
 
     // The two battery dumps are the dialog's editable state.
-    assert!(h.query_by_label("Before").is_some(), "Before column missing");
+    assert!(
+        h.query_by_label("Before").is_some(),
+        "Before column missing"
+    );
     assert!(h.query_by_label("After").is_some(), "After column missing");
 
     h.get_by_label("Close").click();
@@ -3650,7 +3752,8 @@ fn mic_button_opens_the_virtual_microphone_dialog() {
     h.get_by_label("Check meter").click();
     h.run();
     assert!(
-        h.query_by_label_contains("microphone input verified").is_some(),
+        h.query_by_label_contains("microphone input verified")
+            .is_some(),
         "mic check row missing: {:?}",
         h.state().studio.mic_check
     );
@@ -3762,7 +3865,8 @@ fn throughput_button_opens_the_network_throughput_dialog() {
     h.get_by_label("Estimate").click();
     h.run();
     assert!(
-        h.query_by_label_contains("transfer is slower under this profile").is_some(),
+        h.query_by_label_contains("transfer is slower under this profile")
+            .is_some(),
         "throughput verdict row missing: {:?}",
         h.state().studio.throughput_message
     );
@@ -3785,8 +3889,7 @@ fn port_forwards_button_opens_the_port_forwards_dialog() {
     // refresh from touching the machine's SDK or adb.
     h.state_mut().studio.sdk_error = Some("no sdk in test".to_string());
     h.state_mut().studio.device_manager_open = true;
-    h.state_mut().studio.portforward_listing =
-        "emulator-5554 tcp:8080 tcp:9090\n".to_string();
+    h.state_mut().studio.portforward_listing = "emulator-5554 tcp:8080 tcp:9090\n".to_string();
     h.run();
     h.get_by_label("Port Forwards").click_accesskit();
     h.run();
@@ -3799,14 +3902,17 @@ fn port_forwards_button_opens_the_port_forwards_dialog() {
         "port forward listing header missing"
     );
     assert!(
-        h.query_by_label_contains("emulator-5554 tcp:8080 tcp:9090").is_some(),
+        h.query_by_label_contains("emulator-5554 tcp:8080 tcp:9090")
+            .is_some(),
         "forward row missing"
     );
 
     h.get_by_label("Close").click();
     h.run();
     assert!(!h.state().studio.portforward_open);
-    assert!(h.query_by_label_contains("emulator-5554 tcp:8080 tcp:9090").is_none());
+    assert!(h
+        .query_by_label_contains("emulator-5554 tcp:8080 tcp:9090")
+        .is_none());
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -3836,7 +3942,8 @@ fn users_button_opens_the_device_users_dialog() {
         "UserInfo{0:Owner:c13} running\nuser 10: Work profile\n".to_string();
     h.run();
     assert!(
-        h.query_by_label_contains("2 user(s): 0 Owner (current), 10 Work profile").is_some(),
+        h.query_by_label_contains("2 user(s): 0 Owner (current), 10 Work profile")
+            .is_some(),
         "user summary row missing"
     );
 
@@ -3885,7 +3992,8 @@ fn storage_button_opens_the_device_storage_dialog() {
     h.get_by_label("Parse").click();
     h.run();
     assert!(
-        h.query_by_label_contains("device 12.5 GB free of 25.0 GB (50.0%)").is_some(),
+        h.query_by_label_contains("device 12.5 GB free of 25.0 GB (50.0%)")
+            .is_some(),
         "storage reading row missing: {:?}",
         h.state().studio.storage_error
     );
@@ -3925,7 +4033,8 @@ fn abis_button_opens_the_device_abi_dialog() {
     h.get_by_label("Capture spec").click();
     h.run();
     assert!(
-        h.query_by_label_contains("api 34, arm64-v8a, 420 dpi, en-US").is_some(),
+        h.query_by_label_contains("api 34, arm64-v8a, 420 dpi, en-US")
+            .is_some(),
         "device spec summary row missing"
     );
 
@@ -3962,7 +4071,8 @@ fn dpad_button_opens_the_directional_pad_dialog() {
     h.get_by_label("down").click();
     h.run();
     assert!(
-        h.query_by_label_contains("2 focusable(s), focus on Button B").is_some(),
+        h.query_by_label_contains("2 focusable(s), focus on Button B")
+            .is_some(),
         "focus summary row missing: {:?}",
         h.state().studio.dpad_message
     );
@@ -3999,7 +4109,8 @@ fn media_button_opens_the_media_buttons_dialog() {
     h.get_by_label("play").click();
     h.run();
     assert!(
-        h.query_by_label_contains("MEDIA_PLAY_PAUSE: play").is_some(),
+        h.query_by_label_contains("MEDIA_PLAY_PAUSE: play")
+            .is_some(),
         "media callback row missing: {:?}",
         h.state().studio.media_last
     );
@@ -4030,20 +4141,21 @@ fn vehicle_button_opens_the_vehicle_properties_dialog() {
     h.get_by_label("Hide Build panel").click_accesskit();
     h.run();
 
-    h.state_mut().studio.vehicle_text =
-        "0x11400400 HVAC_TEMPERATURE value=22\n".to_string();
+    h.state_mut().studio.vehicle_text = "0x11400400 HVAC_TEMPERATURE value=22\n".to_string();
     h.state_mut().studio.vehicle_id = "0x11400400".to_string();
     h.state_mut().studio.vehicle_value = "26".to_string();
     h.run();
     h.get_by_label("Preview").click();
     h.run();
     assert!(
-        h.query_by_label_contains("HVAC_TEMPERATURE: 22 -> 26").is_some(),
+        h.query_by_label_contains("HVAC_TEMPERATURE: 22 -> 26")
+            .is_some(),
         "vehicle update row missing: {:?}",
         h.state().studio.vehicle_error
     );
     assert!(
-        h.query_by_label_contains("Car API callback: onPropertyEventChange").is_some(),
+        h.query_by_label_contains("Car API callback: onPropertyEventChange")
+            .is_some(),
         "vehicle callback row missing"
     );
 
@@ -4074,19 +4186,22 @@ fn sensor_button_opens_the_virtual_sensor_dialog() {
     h.run();
 
     assert!(
-        h.query_by_label_contains("pitch 0, roll 0, |g| 9.81").is_some(),
+        h.query_by_label_contains("pitch 0, roll 0, |g| 9.81")
+            .is_some(),
         "flat pose row missing: {:?}",
         h.state().studio.sensor_summary
     );
     h.get_by_label("Up").click();
     h.run();
     assert!(
-        h.query_by_label_contains("pitch 5, roll 0, |g| 9.81").is_some(),
+        h.query_by_label_contains("pitch 5, roll 0, |g| 9.81")
+            .is_some(),
         "pitched pose row missing: {:?}",
         h.state().studio.sensor_summary
     );
     assert!(
-        h.query_by_label_contains("emu sensor set acceleration").is_some(),
+        h.query_by_label_contains("emu sensor set acceleration")
+            .is_some(),
         "sensor command row missing"
     );
 
@@ -4117,13 +4232,13 @@ fn broadcast_button_opens_the_test_broadcast_dialog() {
     h.run();
 
     h.state_mut().studio.broadcast_serial = "emulator-5554".to_string();
-    h.state_mut().studio.broadcast_intent_text =
-        "action=com.app.TEST extra.count=3".to_string();
+    h.state_mut().studio.broadcast_intent_text = "action=com.app.TEST extra.count=3".to_string();
     h.run();
     h.get_by_label("Preview").click();
     h.run();
     assert!(
-        h.query_by_label_contains("am broadcast -a com.app.TEST --ei count 3").is_some(),
+        h.query_by_label_contains("am broadcast -a com.app.TEST --ei count 3")
+            .is_some(),
         "broadcast command row missing: {:?}",
         h.state().studio.broadcast_error
     );
@@ -4155,14 +4270,16 @@ fn camera_button_opens_the_virtual_camera_dialog() {
     h.run();
 
     assert!(
-        h.query_by_label_contains("camera (0.0, 0.0, 0.0) yaw 0 pitch 0").is_some(),
+        h.query_by_label_contains("camera (0.0, 0.0, 0.0) yaw 0 pitch 0")
+            .is_some(),
         "origin pose row missing: {:?}",
         h.state().studio.vcam_summary
     );
     h.get_by_label("W move").click();
     h.run();
     assert!(
-        h.query_by_label_contains("camera (0.0, 0.0, 1.0) yaw 0 pitch 0").is_some(),
+        h.query_by_label_contains("camera (0.0, 0.0, 1.0) yaw 0 pitch 0")
+            .is_some(),
         "moved pose row missing: {:?}",
         h.state().studio.vcam_summary
     );
@@ -4200,7 +4317,8 @@ fn reverse_button_opens_the_reverse_port_mapping_dialog() {
     h.get_by_label("Preview").click();
     h.run();
     assert!(
-        h.query_by_label_contains("adb -s emulator-5554 reverse tcp:8080 tcp:9090").is_some(),
+        h.query_by_label_contains("adb -s emulator-5554 reverse tcp:8080 tcp:9090")
+            .is_some(),
         "reverse command row missing: {:?}",
         h.state().studio.reverse_error
     );
@@ -4243,7 +4361,8 @@ fn dumpsys_button_opens_the_device_state_dump_dialog() {
     h.get_by_label("Show").click();
     h.run();
     assert!(
-        h.query_by_label_contains("activity: 1 line(s) shown of 1").is_some(),
+        h.query_by_label_contains("activity: 1 line(s) shown of 1")
+            .is_some(),
         "dumpsys summary row missing: {:?}",
         h.state().studio.dumpsys_error
     );
@@ -4294,7 +4413,8 @@ fn permissions_button_opens_the_runtime_permissions_dialog() {
         "revoke command row missing"
     );
     assert!(
-        h.query_by_label_contains("android.permission.CONTACTS: fixed by device policy").is_some(),
+        h.query_by_label_contains("android.permission.CONTACTS: fixed by device policy")
+            .is_some(),
         "policy-blocked row missing"
     );
 
@@ -4413,12 +4533,14 @@ Class #0            -
     h.get_by_label("Parse dump").click_accesskit();
     h.run();
     assert!(
-        h.query_by_label_contains("com.example.Main  (2 method(s), 2 reference(s))").is_some(),
+        h.query_by_label_contains("com.example.Main  (2 method(s), 2 reference(s))")
+            .is_some(),
         "class row missing: {:?}",
         h.state().studio.dex_message
     );
     assert!(
-        h.query_by_label_contains("1 class(es), 2 method(s), 2 reference(s)").is_some(),
+        h.query_by_label_contains("1 class(es), 2 method(s), 2 reference(s)")
+            .is_some(),
         "summary row missing"
     );
 
@@ -4503,7 +4625,8 @@ fn amend_button_opens_the_amend_window() {
         "tip summary row missing"
     );
     assert!(
-        h.query_by_label_contains("tip is local only: amending is safe").is_some(),
+        h.query_by_label_contains("tip is local only: amending is safe")
+            .is_some(),
         "local-only warning missing"
     );
     assert_eq!(h.state().studio.amend_ahead, 1);
@@ -4571,7 +4694,8 @@ fn secondary_display_button_opens_the_display_window() {
     h.state_mut().studio.sdk_error = Some("no sdk in test".to_string());
     h.state_mut().studio.device_manager_open = true;
     h.run();
-    h.get_by_label_contains("Secondary display").click_accesskit();
+    h.get_by_label_contains("Secondary display")
+        .click_accesskit();
     h.run();
     assert!(
         h.state().studio.secondary_open,
@@ -4586,11 +4710,13 @@ fn secondary_display_button_opens_the_display_window() {
 
     // The dialog seeds the primary display and lists it.
     assert!(
-        h.query_by_label_contains("1 display(s), 1 attached").is_some(),
+        h.query_by_label_contains("1 display(s), 1 attached")
+            .is_some(),
         "display summary row missing"
     );
     assert!(
-        h.query_by_label_contains("0 Primary 1080x2400 attached").is_some(),
+        h.query_by_label_contains("0 Primary 1080x2400 attached")
+            .is_some(),
         "primary display row missing"
     );
 
@@ -4600,12 +4726,14 @@ fn secondary_display_button_opens_the_display_window() {
     h.get_by_label("Attach, launch, detach").click();
     h.run();
     assert!(
-        h.query_by_label_contains("am start --display 1 -n com.example/.MainActivity").is_some(),
+        h.query_by_label_contains("am start --display 1 -n com.example/.MainActivity")
+            .is_some(),
         "launch command row missing: {:?}",
         h.state().studio.secondary_message
     );
     assert!(
-        h.query_by_label_contains("1 Secondary 1080x2400 detached").is_some(),
+        h.query_by_label_contains("1 Secondary 1080x2400 detached")
+            .is_some(),
         "detached display row missing"
     );
 

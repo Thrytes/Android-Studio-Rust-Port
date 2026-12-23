@@ -145,10 +145,7 @@ fn strip_annotation(path: &str) -> &str {
 /// The recorded revision is not in `.gitmodules`: it comes from the parent's
 /// gitlink (`git ls-tree HEAD -- <path>`). Status entries are looked up by
 /// path; a submodule missing from the status output stays `None`.
-pub fn merge(
-    modules: &[(String, String)],
-    status: &[(String, Option<String>)],
-) -> Vec<Submodule> {
+pub fn merge(modules: &[(String, String)], status: &[(String, Option<String>)]) -> Vec<Submodule> {
     // Status is looked up once per module; a map keeps the merge linear even
     // for projects with many submodules.
     let status: BTreeMap<&str, Option<&str>> = status
@@ -260,7 +257,11 @@ mod tests {
 
     #[test]
     fn merge_takes_recorded_from_modules_and_checkout_from_status() {
-        let modules = pairs(&[("libs/a", "aaa111"), ("libs/b", "bbb222"), ("libs/c", "ccc333")]);
+        let modules = pairs(&[
+            ("libs/a", "aaa111"),
+            ("libs/b", "bbb222"),
+            ("libs/c", "ccc333"),
+        ]);
         let status = statuses(&[
             ("libs/a", Some("aaa111")),
             ("libs/b", Some("999999")),

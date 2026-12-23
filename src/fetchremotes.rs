@@ -90,9 +90,7 @@ fn parse_update_line(line: &str) -> Option<(String, String, String)> {
     }
     // Forced updates print a three-dot range; split on the longest separator
     // first so `a...b` does not become `a` and `.b`.
-    let (old, new) = range
-        .split_once("...")
-        .or_else(|| range.split_once(".."))?;
+    let (old, new) = range.split_once("...").or_else(|| range.split_once(".."))?;
     Some((ref_name.to_string(), old.to_string(), new.to_string()))
 }
 
@@ -261,11 +259,7 @@ upstream\thttps://github.com/a/b.git (push)
         let updates = parse_update(" * [new branch]      feature -> origin/feature\n");
         assert_eq!(
             updates,
-            vec![(
-                "feature".to_string(),
-                String::new(),
-                String::new()
-            )]
+            vec![("feature".to_string(), String::new(), String::new())]
         );
     }
 

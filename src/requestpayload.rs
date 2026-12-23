@@ -259,7 +259,10 @@ mod tests {
             ])
         );
         // A bare key has an empty value; a malformed escape stays literal.
-        assert_eq!(fields("flag&bad=%zz"), pairs(&[("flag", ""), ("bad", "%zz")]));
+        assert_eq!(
+            fields("flag&bad=%zz"),
+            pairs(&[("flag", ""), ("bad", "%zz")])
+        );
     }
 
     #[test]
@@ -324,7 +327,8 @@ Content-Type: application/x-www-form-urlencoded\r\n\r\nuser=alice&pass=secret";
 
     #[test]
     fn submitted_fields_refuses_a_non_form_body() {
-        let request = "POST /api body\r\nContent-Type: application/json\r\n\r\n{\"user\":\"alice\"}";
+        let request =
+            "POST /api body\r\nContent-Type: application/json\r\n\r\n{\"user\":\"alice\"}";
         assert_eq!(
             submitted_fields(request),
             Err("unsupported content type 'application/json'".to_string())

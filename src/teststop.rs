@@ -35,10 +35,7 @@ pub fn parse_states(text: &str) -> Vec<Case> {
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
             let id = parts.next()?;
-            let state = parts
-                .next()
-                .map(parse_state)
-                .unwrap_or(CaseState::Pending);
+            let state = parts.next().map(parse_state).unwrap_or(CaseState::Pending);
             Some(Case {
                 id: id.to_string(),
                 state,
@@ -177,7 +174,10 @@ mod tests {
     fn unknown_state_is_pending() {
         let cases = parse_states("com.app.FooTest.testA not-a-state");
 
-        assert_eq!(cases, vec![case("com.app.FooTest.testA", CaseState::Pending)]);
+        assert_eq!(
+            cases,
+            vec![case("com.app.FooTest.testA", CaseState::Pending)]
+        );
     }
 
     #[test]

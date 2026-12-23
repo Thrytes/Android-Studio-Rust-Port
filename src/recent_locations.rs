@@ -71,7 +71,10 @@ mod tests {
         recent.record(Path::new("b.rs"), 2);
         recent.record(Path::new("c.rs"), 3);
 
-        assert_eq!(paths(recent.entries()), vec![("c.rs", 3), ("b.rs", 2), ("a.rs", 1)]);
+        assert_eq!(
+            paths(recent.entries()),
+            vec![("c.rs", 3), ("b.rs", 2), ("a.rs", 1)]
+        );
     }
 
     #[test]

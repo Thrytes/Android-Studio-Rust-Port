@@ -130,7 +130,10 @@ pub fn delete_command(id: u32) -> String {
 
 /// One-line overview of a watchpoint list.
 pub fn summary(watchpoints: &[Watchpoint]) -> String {
-    let enabled = watchpoints.iter().filter(|watchpoint| watchpoint.enabled).count();
+    let enabled = watchpoints
+        .iter()
+        .filter(|watchpoint| watchpoint.enabled)
+        .count();
     let hits: u32 = watchpoints.iter().map(|watchpoint| watchpoint.hits).sum();
     format!(
         "{} watchpoint(s), {} enabled, {} hit(s)",
@@ -243,7 +246,10 @@ mod tests {
     #[test]
     fn summary_counts_enabled_and_hits() {
         let watchpoints = parse(LIST);
-        assert_eq!(summary(&watchpoints), "2 watchpoint(s), 1 enabled, 2 hit(s)");
+        assert_eq!(
+            summary(&watchpoints),
+            "2 watchpoint(s), 1 enabled, 2 hit(s)"
+        );
     }
 
     #[test]
@@ -253,7 +259,10 @@ mod tests {
             watchpoint(2, true, 3),
             watchpoint(3, false, 0),
         ];
-        assert_eq!(summary(&watchpoints), "3 watchpoint(s), 2 enabled, 5 hit(s)");
+        assert_eq!(
+            summary(&watchpoints),
+            "3 watchpoint(s), 2 enabled, 5 hit(s)"
+        );
     }
 
     #[test]

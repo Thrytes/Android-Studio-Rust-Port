@@ -172,7 +172,10 @@ mod tests {
     fn parse_defaults_to_out_of_service() {
         let parsed = parse("ServiceState: voice unknown data");
         assert_eq!(parsed, state("out-of-service", "out-of-service"));
-        assert_eq!(parse("no fragments here"), state("out-of-service", "out-of-service"));
+        assert_eq!(
+            parse("no fragments here"),
+            state("out-of-service", "out-of-service")
+        );
     }
 
     #[test]
@@ -242,7 +245,10 @@ mod tests {
     fn empty_input_is_out_of_service() {
         let parsed = parse("");
         assert_eq!(parsed, state("out-of-service", "out-of-service"));
-        assert_eq!(summary(&parsed), "voice out-of-service, data out-of-service");
+        assert_eq!(
+            summary(&parsed),
+            "voice out-of-service, data out-of-service"
+        );
         assert!(changed(&parsed, &parsed.clone()).is_empty());
     }
 

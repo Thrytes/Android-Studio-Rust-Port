@@ -159,7 +159,10 @@ pub fn summary(problems: &[Problem]) -> String {
     let mut out = format!("{} problem(s)", problems.len());
     let mut parts = Vec::new();
     for kind in KINDS {
-        let count = problems.iter().filter(|problem| problem.kind == kind).count();
+        let count = problems
+            .iter()
+            .filter(|problem| problem.kind == kind)
+            .count();
         if count > 0 {
             parts.push(format!("{count} {kind}"));
         }
@@ -175,7 +178,9 @@ pub fn summary(problems: &[Problem]) -> String {
 pub fn fix_hint(kind: &str) -> &'static str {
     match kind {
         "task" => "Declare the task dependency or move the work to configuration time.",
-        "property" => "Capture the value at configuration time; do not read project state while executing.",
+        "property" => {
+            "Capture the value at configuration time; do not read project state while executing."
+        }
         "input" => "Make the value serializable or register it as an explicit task input.",
         "script" => "Stop reading external state in scripts; move it into a task or an input.",
         _ => "Open the report entry and remove the external state access.",
@@ -190,9 +195,7 @@ fn infer_kind(location: &str) -> &'static str {
     let lower = location.to_ascii_lowercase();
     if lower.contains("script") {
         "script"
-    } else if lower.contains("invoking")
-        || lower.contains("property")
-        || lower.contains("project")
+    } else if lower.contains("invoking") || lower.contains("property") || lower.contains("project")
     {
         "property"
     } else if lower.contains("input")
@@ -201,10 +204,7 @@ fn infer_kind(location: &str) -> &'static str {
         || lower.contains("file")
     {
         "input"
-    } else if lower.starts_with("task")
-        || lower.contains("task :")
-        || lower.contains("task '")
-    {
+    } else if lower.starts_with("task") || lower.contains("task :") || lower.contains("task '") {
         "task"
     } else {
         "unknown"
@@ -411,10 +411,16 @@ at com.app.Main.kt:31
     #[test]
     fn target_prefers_a_quoted_name_then_falls_back() {
         assert_eq!(
-            target(&problem("unknown", "plugin 'com.example' is not compatible")),
+            target(&problem(
+                "unknown",
+                "plugin 'com.example' is not compatible"
+            )),
             "com.example"
         );
-        assert_eq!(target(&problem("unknown", "no quotes here")), "no quotes here");
+        assert_eq!(
+            target(&problem("unknown", "no quotes here")),
+            "no quotes here"
+        );
     }
 
     #[test]

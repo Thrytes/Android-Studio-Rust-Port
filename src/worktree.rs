@@ -124,7 +124,10 @@ pub fn working_files<'a>(worktree: &Worktree, files: &'a [String]) -> Vec<&'a St
 /// One-line count of worktrees and the branches they cover.
 pub fn summary(worktrees: &[Worktree]) -> String {
     // A set, not a list: two worktrees on the same branch are one branch.
-    let branches: BTreeSet<&str> = worktrees.iter().map(|worktree| worktree.branch.as_str()).collect();
+    let branches: BTreeSet<&str> = worktrees
+        .iter()
+        .map(|worktree| worktree.branch.as_str())
+        .collect();
     format!(
         "{} worktree(s) on {} branch(es)",
         worktrees.len(),

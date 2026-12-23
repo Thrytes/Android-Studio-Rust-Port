@@ -90,7 +90,11 @@ fn heading_level(line: &str) -> Option<usize> {
 
 /// Heading text without the leading hashes and surrounding whitespace.
 fn heading_text(line: &str, level: usize) -> String {
-    line.chars().skip(level).collect::<String>().trim().to_string()
+    line.chars()
+        .skip(level)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Opening fence: three or more backticks or tildes, plus an ignored info
@@ -317,6 +321,9 @@ mod tests {
 
     #[test]
     fn to_html_wraps_the_fragment() {
-        assert_eq!(to_html("# title"), "<html><body><h1>title</h1></body></html>");
+        assert_eq!(
+            to_html("# title"),
+            "<html><body><h1>title</h1></body></html>"
+        );
     }
 }

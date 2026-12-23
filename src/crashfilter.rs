@@ -315,19 +315,13 @@ ISSUE-1 1.4.2 (42) 12 kept at Kept.kt:1";
     #[test]
     fn map_to_source_finds_the_frame() {
         let issues = sample();
-        assert_eq!(
-            map_to_source(&issues[0]),
-            Some(("Foo.kt".to_string(), 12))
-        );
+        assert_eq!(map_to_source(&issues[0]), Some(("Foo.kt".to_string(), 12)));
         // The last frame wins when the message mentions more than one.
         let issue = CrashIssue {
             message: "wrapped at Wrapper.kt:1 caused at Inner.kt:99".to_string(),
             ..issues[0].clone()
         };
-        assert_eq!(
-            map_to_source(&issue),
-            Some(("Inner.kt".to_string(), 99))
-        );
+        assert_eq!(map_to_source(&issue), Some(("Inner.kt".to_string(), 99)));
     }
 
     #[test]

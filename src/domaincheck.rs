@@ -114,10 +114,7 @@ pub fn check(
                     "package and certificate fingerprint listed".to_string(),
                 ),
                 (true, false) => ("mismatch", format!("package {package} not listed")),
-                (false, true) => (
-                    "mismatch",
-                    format!("fingerprint {fingerprint} not listed"),
-                ),
+                (false, true) => ("mismatch", format!("fingerprint {fingerprint} not listed")),
                 (true, true) => (
                     "mismatch",
                     format!("package {package} and fingerprint {fingerprint} not listed"),
@@ -157,10 +154,7 @@ pub fn domain_from_url(url: &str) -> Option<String> {
         None => url,
     };
     // The authority ends at the first path, query or fragment delimiter.
-    let authority = rest
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = authority.rsplit('@').next().unwrap_or(authority);
     // A colon after the host is a port; IPv6 literals are not domain names.
     let host = host.split(':').next().unwrap_or(host);
@@ -246,7 +240,12 @@ mod tests {
 
     #[test]
     fn check_verified_when_package_and_fingerprint_match() {
-        let check = check("example.com", Some(ASSETLINKS), "com.example.app", "AA:BB:CC");
+        let check = check(
+            "example.com",
+            Some(ASSETLINKS),
+            "com.example.app",
+            "AA:BB:CC",
+        );
         assert_eq!(check.domain, "example.com");
         assert_eq!(check.status, "verified");
     }
@@ -261,7 +260,12 @@ mod tests {
     fn check_mismatch_on_wrong_package_or_fingerprint() {
         let wrong_package = check("example.com", Some(ASSETLINKS), "com.other.app", "AA:BB:CC");
         assert_eq!(wrong_package.status, "mismatch");
-        let wrong_fingerprint = check("example.com", Some(ASSETLINKS), "com.example.app", "DD:EE:FF");
+        let wrong_fingerprint = check(
+            "example.com",
+            Some(ASSETLINKS),
+            "com.example.app",
+            "DD:EE:FF",
+        );
         assert_eq!(wrong_fingerprint.status, "mismatch");
         // Empty expectations must not match everything.
         let empty = check("example.com", Some(ASSETLINKS), "", "");

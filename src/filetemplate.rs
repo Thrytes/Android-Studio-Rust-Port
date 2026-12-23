@@ -25,7 +25,10 @@ pub struct Template {
 /// back to `DEFAULT_NAME`.
 pub fn parse(text: &str) -> Template {
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
-    let header = first.trim().strip_prefix("# name =").map(|name| name.trim());
+    let header = first
+        .trim()
+        .strip_prefix("# name =")
+        .map(|name| name.trim());
     let (name, body) = match header {
         Some(name) if !name.is_empty() => (name.to_string(), rest),
         // Not a header: keep the original text so the first line stays in the body.
@@ -333,11 +336,7 @@ mod tests {
     #[test]
     fn render_missing_field_is_err_naming_it() {
         let template = parse("${FIRST} ${SECOND}");
-        let err = render(
-            &template,
-            &[("SECOND".to_string(), "second".to_string())],
-        )
-        .unwrap_err();
+        let err = render(&template, &[("SECOND".to_string(), "second".to_string())]).unwrap_err();
         assert!(err.contains("FIRST"), "error was: {}", err);
     }
 
@@ -434,7 +433,13 @@ mod tests {
 
     #[test]
     fn validate_name_rejects_bad_identifiers() {
-        for bad in ["", "activity", "Main Activity", "Main_Activity", "1Activity"] {
+        for bad in [
+            "",
+            "activity",
+            "Main Activity",
+            "Main_Activity",
+            "1Activity",
+        ] {
             assert!(
                 validate_name(bad).is_err(),
                 "expected {:?} to be rejected",

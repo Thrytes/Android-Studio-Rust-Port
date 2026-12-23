@@ -2,7 +2,7 @@
 
 A native Android IDE written in Rust, with a GUI built on [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/eframe). The window is laid out like Android Studio: toolbar with the device selector, tool-window rail, Project pane, tabbed editor, Structure tool window, Build output with a Logcat tab, and a status bar.
 
-Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`; the fast suite exercises them with stub wrappers and `fake-adb`, and the real-Gradle tests stay `#[ignore]`d until an Android SDK, JDK and warm Gradle cache are available ([`COMPATIBILITY.md`](COMPATIBILITY.md)).
+Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`; the fast suite exercises them with stub wrappers and `fake-adb`, and the real-Gradle tests are `#[ignore]`d by default - on this machine all four pass ([`.coding-progress/REAL-TOOLCHAIN-REPORT.md`](.coding-progress/REAL-TOOLCHAIN-REPORT.md)) ([`COMPATIBILITY.md`](COMPATIBILITY.md)).
 
 ![Rust Studio editing a project](docs/re/02-rust-studio-editing.png)
 
@@ -22,7 +22,7 @@ The list below describes capabilities. Current per-area status lives in
 - **Navigation** - Type Hierarchy (`Ctrl+H`), Project Intelligence (a grouped, searchable map of modules, activities and resources), and Change Impact (what a symbol change can reach, with file/line evidence and probable tests).
 - **Build and run** - `rstudio run` builds one variant with the project wrapper, resolves the APK and application ID from AGP's `output-metadata.json`, then installs and launches it through ADB. Any failed step stops the chain.
 - **Devices and logcat** - device listing and log streaming through the SDK's `adb.exe`.
-- **Debugger panel** - JDWP over a TCP transport forwarded with `adb forward tcp:<port> jdwp:<pid>`: breakpoints, threads, stack frames, locals, step and resume. Live stepping and thread inspection need an authorized device ([`FEATURES.md`](FEATURES.md)).
+- **Debugger panel** - JDWP over a TCP transport forwarded with `adb forward tcp:<port> jdwp:<pid>`: breakpoints, threads, stack frames, locals, step and resume. Live stepping and thread inspection need a recorded debug session on a device; no debug session is recorded yet ([`FEATURES.md`](FEATURES.md)).
 - **Performance modes** - Lite, Balanced and Performance set one resource policy for background work, worker count, cache memory and how eagerly previews and language services are built.
 - **Workspace time travel** - bounded local checkpoints of changed files, with preview, selective restore that refuses externally changed files, and undo around a successful restore.
 - **Extension SDK host** - extension manifests, explicit permissions, API-version checks and a lifecycle that contains a plugin crash instead of taking the host down.
@@ -55,7 +55,9 @@ Screenshots are captured from a real GUI session; fresh captures are not availab
 
 ![ProDebug build without a device](docs/re/05-pro-build-no-device.png)
 
-*The ProDebug APK is built; deploy stops because no device is attached.*
+*The ProDebug APK is built; in this earlier run deploy stopped because no
+device was attached. Later runs deployed successfully
+([`DEVICE-EVIDENCE.md`](.coding-progress/DEVICE-EVIDENCE.md)).*
 
 ## Documentation
 

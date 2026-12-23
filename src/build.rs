@@ -168,10 +168,11 @@ fn run_inner(
     println!("    wrapper: {}", gradlew.display());
     println!();
 
-    let mut child = spawn_wrapper(project, &gradlew, task, offline, rerun).map_err(|e| BuildFailure {
-        reason: format!("could not start the Gradle wrapper: {e}"),
-        tail: Vec::new(),
-    })?;
+    let mut child =
+        spawn_wrapper(project, &gradlew, task, offline, rerun).map_err(|e| BuildFailure {
+            reason: format!("could not start the Gradle wrapper: {e}"),
+            tail: Vec::new(),
+        })?;
 
     // Reader threads forward complete lines so output appears while the build runs.
     let (tx, rx) = mpsc::channel::<String>();

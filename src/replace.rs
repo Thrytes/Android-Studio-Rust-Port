@@ -114,8 +114,14 @@ mod tests {
 
     #[test]
     fn case_insensitive_matching_ignores_case() {
-        assert_eq!(find_matches("Needle needle NEEDLE", "needle", false).len(), 3);
-        assert_eq!(find_matches("Needle needle NEEDLE", "needle", true).len(), 1);
+        assert_eq!(
+            find_matches("Needle needle NEEDLE", "needle", false).len(),
+            3
+        );
+        assert_eq!(
+            find_matches("Needle needle NEEDLE", "needle", true).len(),
+            1
+        );
     }
 
     #[test]
@@ -129,16 +135,16 @@ mod tests {
             find_matches(text, "HÉLLO", false),
             vec![Match { start: 0, end: 5 }, Match { start: 6, end: 11 }]
         );
-        assert_eq!(replace_all(text, "héllo", "hi", true), ("hi hi".to_string(), 2));
+        assert_eq!(
+            replace_all(text, "héllo", "hi", true),
+            ("hi hi".to_string(), 2)
+        );
     }
 
     #[test]
     fn empty_query_matches_and_replaces_nothing() {
         assert!(find_matches("abc", "", true).is_empty());
-        assert_eq!(
-            replace_all("abc", "", "x", false),
-            ("abc".to_string(), 0)
-        );
+        assert_eq!(replace_all("abc", "", "x", false), ("abc".to_string(), 0));
     }
 
     #[test]
@@ -167,10 +173,7 @@ mod tests {
             replace_all("abc", "zzz", "x", false),
             ("abc".to_string(), 0)
         );
-        assert_eq!(
-            replace_one("abc", &Match { start: 2, end: 99 }, "x"),
-            "abc"
-        );
+        assert_eq!(replace_one("abc", &Match { start: 2, end: 99 }, "x"), "abc");
     }
 
     #[test]

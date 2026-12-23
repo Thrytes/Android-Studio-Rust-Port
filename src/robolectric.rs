@@ -113,9 +113,7 @@ fn assignment_value(text: &str) -> Option<&str> {
         let end = inner.find(']')?;
         return Some(&inner[..end]);
     }
-    let end = text
-        .find([',', ')', '\n'])
-        .unwrap_or(text.len());
+    let end = text.find([',', ')', '\n']).unwrap_or(text.len());
     Some(text[..end].trim())
 }
 
@@ -210,7 +208,10 @@ mod tests {
         assert_eq!(
             pairs,
             vec![
-                ("manifest".to_string(), "\"AndroidManifest.xml\"".to_string()),
+                (
+                    "manifest".to_string(),
+                    "\"AndroidManifest.xml\"".to_string()
+                ),
                 ("sdk".to_string(), "[28, 34]".to_string()),
             ]
         );

@@ -287,7 +287,10 @@ mod tests {
     fn render_round_trips_the_listing() {
         let props = parse("0x11400400 HVAC_TEMPERATURE value=22\n0x2 GEAR_SELECTION value=P\n");
         let text = render(&props);
-        assert_eq!(text, "0x11400400 HVAC_TEMPERATURE value=22\n0x00000002 GEAR_SELECTION value=P");
+        assert_eq!(
+            text,
+            "0x11400400 HVAC_TEMPERATURE value=22\n0x00000002 GEAR_SELECTION value=P"
+        );
         assert_eq!(parse(&text), props);
         assert_eq!(render(&[]), "");
     }

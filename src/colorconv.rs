@@ -135,9 +135,7 @@ pub fn hsv_to_rgb(hsv: Hsv) -> Rgb {
 
 /// WCAG relative luminance of an sRGB color.
 pub fn luminance(rgb: Rgb) -> f32 {
-    0.2126 * linear_channel(rgb.r)
-        + 0.7152 * linear_channel(rgb.g)
-        + 0.0722 * linear_channel(rgb.b)
+    0.2126 * linear_channel(rgb.r) + 0.7152 * linear_channel(rgb.g) + 0.0722 * linear_channel(rgb.b)
 }
 
 /// WCAG contrast ratio between two colors, in the range 1..=21.
@@ -208,10 +206,7 @@ mod tests {
 
     #[test]
     fn parses_all_supported_hex_forms() {
-        assert_eq!(
-            hex_to_rgb("#f00"),
-            Some(Rgb { r: 255, g: 0, b: 0 })
-        );
+        assert_eq!(hex_to_rgb("#f00"), Some(Rgb { r: 255, g: 0, b: 0 }));
         assert_eq!(
             hex_to_rgb("#0F8"),
             Some(Rgb {
@@ -228,10 +223,7 @@ mod tests {
                 b: 127
             })
         );
-        assert_eq!(
-            hex_to_rgb("0x0000FF"),
-            Some(Rgb { r: 0, g: 0, b: 255 })
-        );
+        assert_eq!(hex_to_rgb("0x0000FF"), Some(Rgb { r: 0, g: 0, b: 255 }));
         assert_eq!(
             hex_to_rgb("0Xa1B2c3"),
             Some(Rgb {

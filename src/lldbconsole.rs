@@ -154,10 +154,7 @@ mod tests {
              error: second failure\n",
         );
         assert_eq!(parsed.command, "bad-command");
-        assert_eq!(
-            parsed.error.as_deref(),
-            Some("error: invalid command")
-        );
+        assert_eq!(parsed.error.as_deref(), Some("error: invalid command"));
         assert_eq!(
             parsed.output,
             vec!["error: invalid command", "error: second failure"]
@@ -185,7 +182,11 @@ mod tests {
 
     #[test]
     fn recall_counts_from_newest() {
-        let commands = vec!["first".to_string(), "second".to_string(), "third".to_string()];
+        let commands = vec![
+            "first".to_string(),
+            "second".to_string(),
+            "third".to_string(),
+        ];
         assert_eq!(recall(&commands, 0), Some(&"third".to_string()));
         assert_eq!(recall(&commands, 1), Some(&"second".to_string()));
         assert_eq!(recall(&commands, 2), Some(&"first".to_string()));

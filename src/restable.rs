@@ -146,13 +146,8 @@ pub fn variants(entries: &[ResourceEntry]) -> Vec<VariantSet> {
     for entry in entries {
         match sets.iter_mut().find(|set| set.id == entry.id) {
             Some(set) => {
-                if !set
-                    .values
-                    .iter()
-                    .any(|(config, _)| config == &entry.config)
-                {
-                    set.values
-                        .push((entry.config.clone(), entry.value.clone()));
+                if !set.values.iter().any(|(config, _)| config == &entry.config) {
+                    set.values.push((entry.config.clone(), entry.value.clone()));
                 }
             }
             None => sets.push(VariantSet {
@@ -408,7 +403,10 @@ mod tests {
             entry(0x7f0b0014, "drawable", "icon", "default", "x"),
             entry(0x7f0b0015, "color", "primary", "default", "#fff"),
         ];
-        assert_eq!(summary(&entries), "4 resource(s): 2 string, 1 color, 1 drawable");
+        assert_eq!(
+            summary(&entries),
+            "4 resource(s): 2 string, 1 color, 1 drawable"
+        );
     }
 
     #[test]

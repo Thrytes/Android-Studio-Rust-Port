@@ -293,12 +293,7 @@ fn entry_indent(xml: &str, entry: &Entry) -> String {
 }
 
 /// Add the first entry to a resources element that has no `<string>` yet.
-fn insert_without_entries(
-    xml: &str,
-    close: usize,
-    declaration: &str,
-    newline: &str,
-) -> String {
+fn insert_without_entries(xml: &str, close: usize, declaration: &str, newline: &str) -> String {
     let line_start = xml[..close].rfind('\n').map_or(0, |index| index + 1);
     let lead = &xml[line_start..close];
     let mut out = String::with_capacity(xml.len() + declaration.len() + 16);

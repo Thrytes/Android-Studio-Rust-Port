@@ -105,7 +105,14 @@ pub fn cycles(graph: &[(String, Vec<String>)]) -> Vec<Vec<String>> {
         let mut path = vec![start.to_string()];
         let mut on_path = HashSet::new();
         on_path.insert(start.to_string());
-        walk(start, start, &adjacency, &mut path, &mut on_path, &mut found);
+        walk(
+            start,
+            start,
+            &adjacency,
+            &mut path,
+            &mut on_path,
+            &mut found,
+        );
         if found.len() >= MAX_CYCLES {
             break;
         }
@@ -252,11 +259,26 @@ import java.util.List; // comment
         assert_eq!(
             parse_imports(text),
             vec![
-                Import { path: "com.app.foo".into(), line: 2 },
-                Import { path: "com.app.foo".into(), line: 3 },
-                Import { path: "com.app.foo".into(), line: 4 },
-                Import { path: "com.app.foo".into(), line: 5 },
-                Import { path: "java.util".into(), line: 6 },
+                Import {
+                    path: "com.app.foo".into(),
+                    line: 2
+                },
+                Import {
+                    path: "com.app.foo".into(),
+                    line: 3
+                },
+                Import {
+                    path: "com.app.foo".into(),
+                    line: 4
+                },
+                Import {
+                    path: "com.app.foo".into(),
+                    line: 5
+                },
+                Import {
+                    path: "java.util".into(),
+                    line: 6
+                },
             ]
         );
     }
@@ -299,10 +321,7 @@ import java.util.List; // comment
     fn two_node_cycle_is_detected() {
         let deps = vec![edge("a", "b"), edge("b", "a")];
 
-        assert_eq!(
-            cycles(&deps),
-            vec![vec!["a".to_string(), "b".to_string()]]
-        );
+        assert_eq!(cycles(&deps), vec![vec!["a".to_string(), "b".to_string()]]);
         assert_eq!(
             has_cycle(&deps),
             Some(vec!["a".to_string(), "b".to_string()])

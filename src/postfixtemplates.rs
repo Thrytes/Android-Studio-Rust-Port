@@ -250,7 +250,10 @@ mod tests {
 
     #[test]
     fn apply_expands_a_trailing_if() {
-        assert_eq!(apply("x != null.if"), Some("if (x != null) { }".to_string()));
+        assert_eq!(
+            apply("x != null.if"),
+            Some("if (x != null) { }".to_string())
+        );
     }
 
     #[test]

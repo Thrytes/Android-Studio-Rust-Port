@@ -125,7 +125,8 @@ pub fn attributes(chars: &[char], tag_start: usize) -> Vec<Attribute> {
     let mut out = Vec::new();
     let mut index = tag_start + 1;
     // Skip the tag name.
-    while index < chars.len() && !chars[index].is_whitespace() && !matches!(chars[index], '>' | '/') {
+    while index < chars.len() && !chars[index].is_whitespace() && !matches!(chars[index], '>' | '/')
+    {
         index += 1;
     }
     while index < chars.len() {
@@ -164,7 +165,11 @@ pub fn attributes(chars: &[char], tag_start: usize) -> Vec<Attribute> {
         while index < chars.len() && chars[index].is_whitespace() {
             index += 1;
         }
-        let Some(quote) = chars.get(index).copied().filter(|c| *c == '"' || *c == '\'') else {
+        let Some(quote) = chars
+            .get(index)
+            .copied()
+            .filter(|c| *c == '"' || *c == '\'')
+        else {
             continue;
         };
         index += 1;
@@ -317,10 +322,7 @@ fn bare_id(value: &str) -> &str {
 
 /// Fold arbitrary text into a lowercase Android resource name.
 fn id_base(source: &str) -> String {
-    let name = source
-        .rsplit(['.', ':', '/'])
-        .next()
-        .unwrap_or(source);
+    let name = source.rsplit(['.', ':', '/']).next().unwrap_or(source);
     let mut out = String::new();
     let mut previous_was_lower_or_digit = false;
     for ch in name.chars() {

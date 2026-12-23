@@ -190,7 +190,10 @@ mod tests {
     #[test]
     fn elements_carry_shape_cues() {
         let palette = default_palette();
-        assert_eq!(element("selection", &palette), ((255, 255, 0), "border 2px"));
+        assert_eq!(
+            element("selection", &palette),
+            ((255, 255, 0), "border 2px")
+        );
         assert_eq!(
             element("focus", &palette),
             ((255, 255, 255), "focus ring 2px")
@@ -223,6 +226,9 @@ mod tests {
 
     #[test]
     fn summary_reports_contrast_and_accent() {
-        assert_eq!(summary(&default_palette()), "contrast 21.00, accent #ffff00");
+        assert_eq!(
+            summary(&default_palette()),
+            "contrast 21.00, accent #ffff00"
+        );
     }
 }

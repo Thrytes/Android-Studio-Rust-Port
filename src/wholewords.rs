@@ -19,7 +19,9 @@ pub fn is_whole_word(text: &str, start: usize, end: usize) -> bool {
         return false;
     }
     boundaries_are_clear(
-        start.checked_sub(1).and_then(|index| text.chars().nth(index)),
+        start
+            .checked_sub(1)
+            .and_then(|index| text.chars().nth(index)),
         text.chars().nth(end),
     )
 }
@@ -50,9 +52,7 @@ pub fn find_all(text: &str, query: &str, case_sensitive: bool) -> Vec<usize> {
         lowercase_comparison(&text_chars, &query_chars)
     };
     let (haystack, needle) = match lowered.as_ref() {
-        Some((lowered_text, lowered_query)) => {
-            (lowered_text.as_slice(), lowered_query.as_slice())
-        }
+        Some((lowered_text, lowered_query)) => (lowered_text.as_slice(), lowered_query.as_slice()),
         None => (text_chars.as_slice(), query_chars.as_slice()),
     };
 
@@ -119,10 +119,7 @@ mod tests {
     #[test]
     fn identifier_boundary_is_rejected() {
         assert_eq!(find_all("username", "name", true), Vec::<usize>::new());
-        assert_eq!(
-            find_all("name_suffix", "name", true),
-            Vec::<usize>::new()
-        );
+        assert_eq!(find_all("name_suffix", "name", true), Vec::<usize>::new());
     }
 
     #[test]

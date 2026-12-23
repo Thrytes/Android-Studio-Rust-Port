@@ -109,7 +109,9 @@ fn quoted_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let needle = format!("\"{key}\"");
     let rest = text.split_once(&needle)?.1;
     let rest = rest.trim_start().strip_prefix(':')?.trim_start();
-    rest.strip_prefix('"')?.split_once('"').map(|(value, _)| value)
+    rest.strip_prefix('"')?
+        .split_once('"')
+        .map(|(value, _)| value)
 }
 
 /// Value of `"key": 123` inside `text`, if present.
@@ -125,10 +127,7 @@ fn number_value(text: &str, key: &str) -> Option<u64> {
 
 /// File stem of a metadata `outputFile`, ignoring any directory part.
 fn file_stem(file: &str) -> String {
-    let base = file
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(file);
+    let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
     match base.rsplit_once('.') {
         Some((stem, _)) if !stem.is_empty() => stem.to_string(),
         _ => base.to_string(),
@@ -167,9 +166,8 @@ pub fn compatible(split: &SplitApk, abi: &str, density: &str, language: &str) ->
 /// Whether a qualifier names a CPU ABI.
 fn is_abi(qualifier: &str) -> bool {
     let normalized = qualifier.replace('_', "-");
-    ABIS.iter().any(|abi| {
-        abi.eq_ignore_ascii_case(qualifier) || abi.eq_ignore_ascii_case(&normalized)
-    })
+    ABIS.iter()
+        .any(|abi| abi.eq_ignore_ascii_case(qualifier) || abi.eq_ignore_ascii_case(&normalized))
 }
 
 /// Compare ABI names with both separators: AGP generations emit `arm64_v8a`

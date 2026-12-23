@@ -187,18 +187,19 @@ mod tests {
 
     #[test]
     fn resolve_prefers_first_directory() {
-        let found = resolve(
-            "libfoo.so",
-            &dirs(&["C:/first", "C:/second"]),
-            |path| path.ends_with("libfoo.so"),
-        );
+        let found = resolve("libfoo.so", &dirs(&["C:/first", "C:/second"]), |path| {
+            path.ends_with("libfoo.so")
+        });
 
         assert_eq!(found, Some("C:/first/libfoo.so".to_string()));
     }
 
     #[test]
     fn resolve_reports_missing_symbol() {
-        assert_eq!(resolve("libbar.so", &dirs(&["C:/symbols"]), |_| false), None);
+        assert_eq!(
+            resolve("libbar.so", &dirs(&["C:/symbols"]), |_| false),
+            None
+        );
         assert_eq!(resolve("", &dirs(&["C:/symbols"]), |_| true), None);
         assert_eq!(resolve("libfoo.so", &[], |_| true), None);
     }

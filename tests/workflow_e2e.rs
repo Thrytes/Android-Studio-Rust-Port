@@ -175,8 +175,7 @@ fn unsaved_kotlin_edit_survives_variant_switch_and_resolves_variant_resource() {
     ]));
 
     // Open a Kotlin buffer and make an unsaved edit through the editor model.
-    let kotlin = module_dir
-        .join("src/main/java/com/example/variants/Extra.kt");
+    let kotlin = module_dir.join("src/main/java/com/example/variants/Extra.kt");
     fs::create_dir_all(kotlin.parent().unwrap()).unwrap();
     fs::write(&kotlin, "package com.example.variants\n\nclass Extra\n").unwrap();
     studio.open_tab(&kotlin);
@@ -258,8 +257,14 @@ fn generic_test_task_plan_never_deploys() {
         .collect::<Vec<_>>()
         .join(" ");
     let lower = command.to_ascii_lowercase();
-    assert!(!lower.contains("install"), "test task command must not install: {command}");
-    assert!(!lower.contains(" adb"), "test task command must not call adb: {command}");
+    assert!(
+        !lower.contains("install"),
+        "test task command must not install: {command}"
+    );
+    assert!(
+        !lower.contains(" adb"),
+        "test task command must not call adb: {command}"
+    );
 
     // Both deploy paths reject a test task before a wrapper could start.
     assert!(apk::validate_task(task).is_err());
@@ -293,15 +298,7 @@ fn run_adapter_streams_fake_process_output_and_cancels() {
     let cli = PathBuf::from(env!("CARGO_BIN_EXE_fake-adb"));
     let task = ":app:testDebugUnitTest";
 
-    let mut run = Run::start(
-        &cli,
-        &root,
-        task,
-        None,
-        Some("emulator-5554"),
-        &[],
-    )
-    .unwrap();
+    let mut run = Run::start(&cli, &root, task, None, Some("emulator-5554"), &[]).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.is_running() && Instant::now() < deadline {
         run.poll();
@@ -310,9 +307,19 @@ fn run_adapter_streams_fake_process_output_and_cancels() {
     run.poll();
 
     let text = run.log.text();
-    assert!(text.contains("fake-adb: unhandled arguments"), "no streamed output: {text}");
-    assert_eq!(text.matches(task).count(), 1, "task must appear once: {text}");
-    assert!(text.contains("emulator-5554"), "device was not forwarded: {text}");
+    assert!(
+        text.contains("fake-adb: unhandled arguments"),
+        "no streamed output: {text}"
+    );
+    assert_eq!(
+        text.matches(task).count(),
+        1,
+        "task must appear once: {text}"
+    );
+    assert!(
+        text.contains("emulator-5554"),
+        "device was not forwarded: {text}"
+    );
     assert!(!text.to_ascii_lowercase().contains(" install "), "{text}");
     assert_eq!(run.phase, RunPhase::Succeeded);
 
@@ -330,8 +337,7 @@ fn run_adapter_streams_fake_process_output_and_cancels() {
 fn test_results_follow_failure_rerun_and_reject_stale_report() {
     let root = copy_fixture("modules-app");
     let module_dir = root.join("products").join("android-client");
-    let source = module_dir
-        .join("src/main/java/com/example/mobile/NoteTest.kt");
+    let source = module_dir.join("src/main/java/com/example/mobile/NoteTest.kt");
     fs::create_dir_all(source.parent().unwrap()).unwrap();
     fs::write(
         &source,
@@ -366,13 +372,21 @@ fn test_results_follow_failure_rerun_and_reject_stale_report() {
     let stale_path = write_report(
         &reports,
         "TEST-NoteTest-old.xml",
-        &junit("com.example.mobile.NoteTest", "noteFails", Some(FAILURE_TRACE)),
+        &junit(
+            "com.example.mobile.NoteTest",
+            "noteFails",
+            Some(FAILURE_TRACE),
+        ),
         stale,
     );
     let run1_path = write_report(
         &reports,
         "TEST-NoteTest-run1.xml",
-        &junit("com.example.mobile.NoteTest", "noteFails", Some(FAILURE_TRACE)),
+        &junit(
+            "com.example.mobile.NoteTest",
+            "noteFails",
+            Some(FAILURE_TRACE),
+        ),
         run1,
     );
 
@@ -422,7 +436,11 @@ fn test_results_follow_failure_rerun_and_reject_stale_report() {
     let late = write_report(
         &reports,
         "TEST-NoteTest-old.xml",
-        &junit("com.example.mobile.NoteTest", "noteFails", Some(FAILURE_TRACE)),
+        &junit(
+            "com.example.mobile.NoteTest",
+            "noteFails",
+            Some(FAILURE_TRACE),
+        ),
         stale,
     );
     assert!(!testreport::is_fresh(&late, started2));
@@ -460,15 +478,11 @@ fn variant_apk_resolution_and_disconnected_device_gets_no_command() {
     assert!(info.apk.is_file(), "APK missing at {}", info.apk.display());
 
     // The metadata helper resolves the same artifact.
-    let metadata_path = module_dir
-        .join("build/outputs/apk/free/debug/output-metadata.json");
-    let artifacts =
-        builtartifact::parse_metadata(&fs::read_to_string(&metadata_path).unwrap());
+    let metadata_path = module_dir.join("build/outputs/apk/free/debug/output-metadata.json");
+    let artifacts = builtartifact::parse_metadata(&fs::read_to_string(&metadata_path).unwrap());
     let artifact = builtartifact::locate(&artifacts, "freeDebug").expect("freeDebug artifact");
-    let resolved = builtartifact::resolve_path(
-        metadata_path.parent().unwrap().to_str().unwrap(),
-        artifact,
-    );
+    let resolved =
+        builtartifact::resolve_path(metadata_path.parent().unwrap().to_str().unwrap(), artifact);
     assert_eq!(
         fs::canonicalize(&resolved).unwrap(),
         fs::canonicalize(&info.apk).unwrap(),
@@ -501,7 +515,9 @@ fn variant_apk_resolution_and_disconnected_device_gets_no_command() {
     studio.devices = remaining.clone();
     assert_eq!(studio.device_label(), first.serial);
     assert!(adb::select_device(&studio.devices, studio.selected_device.as_deref()).is_err());
-    assert!(deviceops::validate_target(&first.serial, std::slice::from_ref(&second.serial)).is_err());
+    assert!(
+        deviceops::validate_target(&first.serial, std::slice::from_ref(&second.serial)).is_err()
+    );
 
     // The connected second device still gets no command for the lost serial.
     // The Device Manager keeps an explicit selection too; it never falls
@@ -534,12 +550,7 @@ fn variant_apk_resolution_and_disconnected_device_gets_no_command() {
     // After the disconnect the target list only has the second device; the
     // requested serial is gone, so nothing is selected for it.
     let targets_after = vec![targets[1].clone()];
-    let chosen = multidevice::select(
-        &targets_after,
-        std::slice::from_ref(&first.serial),
-        24,
-        "",
-    );
+    let chosen = multidevice::select(&targets_after, std::slice::from_ref(&first.serial), 24, "");
     assert!(
         chosen.is_empty(),
         "a disconnected serial must select nothing, got {chosen:?}"
@@ -595,7 +606,10 @@ fn workspace_close_reopen_keeps_saved_edits_and_rejects_late_old_results() {
     assert!(studio.tabs.is_empty());
     studio.load_project(&root);
     studio.open_tab(&file);
-    assert_eq!(studio.doc().unwrap().text, "package notes\n\nval edited = 2\n");
+    assert_eq!(
+        studio.doc().unwrap().text,
+        "package notes\n\nval edited = 2\n"
+    );
     assert!(!studio.doc().unwrap().dirty());
 
     // Switch to a different project: no old project state may remain.
@@ -619,7 +633,11 @@ fn workspace_close_reopen_keeps_saved_edits_and_rejects_late_old_results() {
     let late = write_report(
         &reports,
         "TEST-late.xml",
-        &junit("com.example.mobile.NoteTest", "noteFails", Some(FAILURE_TRACE)),
+        &junit(
+            "com.example.mobile.NoteTest",
+            "noteFails",
+            Some(FAILURE_TRACE),
+        ),
         now.saturating_sub(3600),
     );
     assert!(!testreport::is_fresh(&late, started));
@@ -662,8 +680,7 @@ fn switching_projects_clears_previous_test_results() {
     let old_root = copy_fixture("modules-app");
     let new_root = scratch("project-b");
     let now = unix_secs(SystemTime::now());
-    let reports = old_root
-        .join("products/android-client/build/test-results/testDemoDebugUnitTest");
+    let reports = old_root.join("products/android-client/build/test-results/testDemoDebugUnitTest");
     write_report(
         &reports,
         "TEST-NoteTest.xml",
@@ -672,7 +689,9 @@ fn switching_projects_clears_previous_test_results() {
     );
 
     let mut studio = studio_for(&old_root);
-    studio.load_test_results(&reports, now.saturating_sub(10)).unwrap();
+    studio
+        .load_test_results(&reports, now.saturating_sub(10))
+        .unwrap();
     assert!(!studio.test_suites.is_empty());
 
     studio.load_project(&new_root);
@@ -740,7 +759,10 @@ fn replace_in_files_applies_only_checked_rows_and_undoes_as_one_step() {
     studio.find_in_files_checked[1] = false;
     assert_eq!(studio.apply_checked_replace_in_files(), Ok((2, 2)));
 
-    assert_eq!(studio.doc().unwrap().text, "val marker = 1\nval token = 2\n");
+    assert_eq!(
+        studio.doc().unwrap().text,
+        "val marker = 1\nval token = 2\n"
+    );
     assert_eq!(fs::read_to_string(&written).unwrap(), "val marker = 3\n");
 
     // The open buffer edit is one undo step, not one per replaced row.
@@ -775,7 +797,9 @@ fn safe_delete_refuses_usages_and_needs_force_for_unreadable_files() {
     let scan = studio.safe_delete_scan.as_ref().expect("scan result");
     assert!(!scan.allows_delete(false));
     assert!(
-        scan.usages.iter().any(|usage| usage.path.ends_with("Use.kt")),
+        scan.usages
+            .iter()
+            .any(|usage| usage.path.ends_with("Use.kt")),
         "the usage in the other file must be listed: {:?}",
         scan.usages
     );
@@ -855,7 +879,10 @@ fn change_impact_lists_dependents_module_and_test_then_jumps() {
         impact.modules
     );
     assert!(
-        impact.tests.iter().any(|path| path.ends_with("UserTest.kt")),
+        impact
+            .tests
+            .iter()
+            .any(|path| path.ends_with("UserTest.kt")),
         "probable test missing: {:?}",
         impact.tests
     );

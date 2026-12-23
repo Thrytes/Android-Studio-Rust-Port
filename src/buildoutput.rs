@@ -55,9 +55,9 @@ pub fn parse_diagnostic(line: &str) -> Option<Diagnostic> {
         // A `e:` / `w:` tag already named the severity, so a message without
         // its own `error:` word (Kotlin's `Unresolved reference: foo`) is kept
         // whole instead of losing its first segment.
-        let Some((severity, message)) = explicit.or_else(|| {
-            prefix_severity.map(|severity| (severity, tail))
-        }) else {
+        let Some((severity, message)) =
+            explicit.or_else(|| prefix_severity.map(|severity| (severity, tail)))
+        else {
             continue;
         };
         let path = rest[..idx].trim();
@@ -282,9 +282,7 @@ fn split_location(s: &str) -> Option<(usize, usize, &str)> {
 
 /// Take a leading run of ASCII digits, keeping the remainder.
 fn take_number(s: &str) -> Option<(usize, &str)> {
-    let end = s
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(s.len());
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     if end == 0 {
         return None;
     }
@@ -542,7 +540,10 @@ mod tests {
             summary_lines(text, &[1, 2, 3]),
             "3 selected: 2 diagnostic, 1 plain"
         );
-        assert_eq!(summary_lines(text, &[]), "0 selected: 0 diagnostic, 0 plain");
+        assert_eq!(
+            summary_lines(text, &[]),
+            "0 selected: 0 diagnostic, 0 plain"
+        );
         assert_eq!(
             summary_lines(text, &[1, 1, 9]),
             "1 selected: 1 diagnostic, 0 plain"

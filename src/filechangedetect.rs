@@ -312,7 +312,10 @@ mod tests {
             Change::Modified("g".to_owned()),
             Change::Modified("h".to_owned()),
         ];
-        assert_eq!(summary(&changes), "2 created, 1 deleted, 1 renamed, 3 modified");
+        assert_eq!(
+            summary(&changes),
+            "2 created, 1 deleted, 1 renamed, 3 modified"
+        );
     }
 
     #[test]

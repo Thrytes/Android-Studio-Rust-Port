@@ -363,11 +363,7 @@ mod tests {
 
     #[test]
     fn sort_by_savings_desc_then_path() {
-        let rows = [
-            row("c", 100, 100),
-            row("b", 300, 100),
-            row("a", 200, 100),
-        ];
+        let rows = [row("c", 100, 100), row("b", 300, 100), row("a", 200, 100)];
         let paths: Vec<&str> = sort_by_savings(&rows)
             .iter()
             .map(|row| row.path.as_str())
@@ -383,11 +379,7 @@ mod tests {
 
     #[test]
     fn summary_reports_counts_and_percentage() {
-        let rows = [
-            row("a", 2 * MB, MB),
-            row("b", 2 * MB, MB),
-            row("c", MB, MB),
-        ];
+        let rows = [row("a", 2 * MB, MB), row("b", 2 * MB, MB), row("c", MB, MB)];
         assert_eq!(
             summary(&rows),
             "3 entr(ies): 5.0 MB raw, 3.0 MB in the APK (40% saved)"
@@ -398,6 +390,9 @@ mod tests {
     fn empty_input_has_empty_totals() {
         assert!(parse("").is_empty());
         assert_eq!(totals(&[]), (0, 0));
-        assert_eq!(summary(&[]), "0 entr(ies): 0 B raw, 0 B in the APK (0% saved)");
+        assert_eq!(
+            summary(&[]),
+            "0 entr(ies): 0 B raw, 0 B in the APK (0% saved)"
+        );
     }
 }

@@ -97,9 +97,10 @@ pub fn accepts(range: &Range, version: &str) -> bool {
             // version segments are ignored, missing ones are zero.
             let expected = numeric_segments(expected);
             let actual = numeric_segments(version);
-            expected.iter().enumerate().all(|(index, segment)| {
-                actual.get(index).copied().unwrap_or(0) == *segment
-            })
+            expected
+                .iter()
+                .enumerate()
+                .all(|(index, segment)| actual.get(index).copied().unwrap_or(0) == *segment)
         }
         Range::Interval {
             min,
@@ -143,16 +144,10 @@ pub fn describe(range: &Range) -> String {
         } => {
             let mut parts = Vec::new();
             if let Some(min) = min {
-                parts.push(format!(
-                    "{} {min}",
-                    if *include_min { ">=" } else { ">" }
-                ));
+                parts.push(format!("{} {min}", if *include_min { ">=" } else { ">" }));
             }
             if let Some(max) = max {
-                parts.push(format!(
-                    "{} {max}",
-                    if *include_max { "<=" } else { "<" }
-                ));
+                parts.push(format!("{} {max}", if *include_max { "<=" } else { "<" }));
             }
             if parts.is_empty() {
                 "any version".to_string()
@@ -261,13 +256,7 @@ mod tests {
 
     #[test]
     fn malformed_ranges_fall_back_to_exact() {
-        for text in [
-            "[1.0,2.0",
-            "1.0,2.0)",
-            "[1.0]",
-            "[1.0,2.0,3.0)",
-            "[]",
-        ] {
+        for text in ["[1.0,2.0", "1.0,2.0)", "[1.0]", "[1.0,2.0,3.0)", "[]"] {
             assert_eq!(parse(text), Range::Exact(text.to_string()), "{text}");
         }
     }

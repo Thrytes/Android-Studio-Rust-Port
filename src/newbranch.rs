@@ -265,10 +265,7 @@ mod tests {
             "a@{b",
         ];
         for name in bad {
-            assert!(
-                validate_name(name).is_err(),
-                "{name:?} should be rejected"
-            );
+            assert!(validate_name(name).is_err(), "{name:?} should be rejected");
         }
     }
 
@@ -349,7 +346,10 @@ mod tests {
     fn dialog_reports_an_invalid_name() {
         let mut dialog = Dialog::new(parse("  main abc\n"), "abc");
         dialog.name = "bad name".to_string();
-        assert_eq!(dialog.problem().as_deref(), Some("branch name must not contain spaces"));
+        assert_eq!(
+            dialog.problem().as_deref(),
+            Some("branch name must not contain spaces")
+        );
         assert!(!dialog.can_create());
         assert!(dialog.command().is_none());
     }
@@ -358,13 +358,19 @@ mod tests {
     fn dialog_reports_an_existing_branch() {
         let mut dialog = Dialog::new(parse("  main abc\n"), "abc");
         dialog.name = "main".to_string();
-        assert_eq!(dialog.problem().as_deref(), Some("branch main already exists"));
+        assert_eq!(
+            dialog.problem().as_deref(),
+            Some("branch main already exists")
+        );
     }
 
     #[test]
     fn dialog_reports_a_missing_base() {
         let dialog = Dialog::new(Vec::new(), "   ");
-        assert_eq!(dialog.problem().as_deref(), Some("choose a commit to branch from"));
+        assert_eq!(
+            dialog.problem().as_deref(),
+            Some("choose a commit to branch from")
+        );
     }
 
     #[test]

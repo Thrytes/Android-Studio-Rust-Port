@@ -24,8 +24,8 @@ pub struct Key {
 pub fn parse(text: &str) -> Vec<Key> {
     let mut keys = Vec::new();
     for tag in key_frame_tags(text) {
-        let Some(frame) = attr(tag, "framePosition")
-            .and_then(|value| value.trim().parse::<u64>().ok())
+        let Some(frame) =
+            attr(tag, "framePosition").and_then(|value| value.trim().parse::<u64>().ok())
         else {
             continue;
         };
@@ -72,10 +72,7 @@ pub fn path(start: (f32, f32), end: (f32, f32), keys: &[Key], frame: u64) -> (f3
             return round_position(b);
         }
         let t = (frame - a_frame) as f32 / (b_frame - a_frame) as f32;
-        return (
-            round3(a.0 + (b.0 - a.0) * t),
-            round3(a.1 + (b.1 - a.1) * t),
-        );
+        return (round3(a.0 + (b.0 - a.0) * t), round3(a.1 + (b.1 - a.1) * t));
     }
     // Only reachable with an empty timeline, where end is both stops.
     round_position(end)
@@ -181,7 +178,8 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
         let index = rest.find(name)?;
         let before = &rest[..index];
         let after = &rest[index + name.len()..];
-        let boundary = before.is_empty() || before.ends_with(|c: char| c.is_whitespace() || c == ':');
+        let boundary =
+            before.is_empty() || before.ends_with(|c: char| c.is_whitespace() || c == ':');
         let after_trimmed = after.trim_start();
         if boundary && after_trimmed.starts_with('=') {
             let value_part = after_trimmed[1..].trim_start();
@@ -269,10 +267,7 @@ mod tests {
 
     #[test]
     fn parses_two_sorted() {
-        assert_eq!(
-            parse(SCENE),
-            vec![key((0.1, 0.2), 20), key((0.3, 0.8), 50)]
-        );
+        assert_eq!(parse(SCENE), vec![key((0.1, 0.2), 20), key((0.3, 0.8), 50)]);
     }
 
     #[test]
@@ -329,12 +324,33 @@ mod tests {
         let start = (0.0, 0.0);
         let end = (1.0, 1.0);
         let straight = vec![key((0.5, 0.5), 50)];
-        assert!(path_passes_through(start, end, &straight, (0.5, 0.5), 0.01, 100));
+        assert!(path_passes_through(
+            start,
+            end,
+            &straight,
+            (0.5, 0.5),
+            0.01,
+            100
+        ));
         // Moving the key bends the path: the new point is visited, the old one
         // is no longer within tolerance.
         let moved = vec![key((0.5, 0.8), 50)];
-        assert!(path_passes_through(start, end, &moved, (0.5, 0.8), 0.01, 100));
-        assert!(!path_passes_through(start, end, &moved, (0.5, 0.5), 0.01, 100));
+        assert!(path_passes_through(
+            start,
+            end,
+            &moved,
+            (0.5, 0.8),
+            0.01,
+            100
+        ));
+        assert!(!path_passes_through(
+            start,
+            end,
+            &moved,
+            (0.5, 0.5),
+            0.01,
+            100
+        ));
         // Zero steps samples only frame 0.
         assert!(path_passes_through(start, end, &[], start, 0.01, 0));
         assert!(!path_passes_through(start, end, &[], end, 0.01, 0));

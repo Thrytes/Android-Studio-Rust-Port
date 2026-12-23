@@ -189,7 +189,10 @@ mod tests {
     #[test]
     fn looks_binary_separates_text_from_data() {
         assert!(!looks_binary(b"plain text\nwith lines\n"));
-        assert!(!looks_binary("héllo wörld".as_bytes()), "valid UTF-8 is text");
+        assert!(
+            !looks_binary("héllo wörld".as_bytes()),
+            "valid UTF-8 is text"
+        );
         assert!(looks_binary(b"abc\0def"), "NUL wins even in mostly text");
         assert!(looks_binary(&[0xFF; 64]), "high bytes are not text");
         assert!(looks_binary(&[0x80, 0x81, 0x82, 0x83]));

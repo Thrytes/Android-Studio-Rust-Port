@@ -337,10 +337,7 @@ mod tests {
     #[test]
     fn duplicate_fully_qualified_names_keep_one_candidate() {
         let files = vec![
-            (
-                "b/Foo.java".to_string(),
-                "package com.one;\nclass Foo {}\n",
-            ),
+            ("b/Foo.java".to_string(), "package com.one;\nclass Foo {}\n"),
             (
                 "a/Foo.java".to_string(),
                 "package com.one;\ninterface Foo {}\n",
@@ -422,7 +419,10 @@ mod tests {
     #[test]
     fn an_existing_import_with_a_semicolon_is_left_alone() {
         let text = "package app;\nimport a.Foo;\n";
-        assert_eq!(insert_import(text, &candidate("a.Foo", "Foo.java", 1)), text);
+        assert_eq!(
+            insert_import(text, &candidate("a.Foo", "Foo.java", 1)),
+            text
+        );
     }
 
     #[test]
@@ -434,35 +434,26 @@ mod tests {
 
     #[test]
     fn resolve_returns_the_only_candidate() {
-        let files = vec![(
-            "Foo.java".to_string(),
-            "package com.one;\nclass Foo {}\n",
-        )];
+        let files = vec![("Foo.java".to_string(), "package com.one;\nclass Foo {}\n")];
         let found = resolve(&files, "class A { Foo value; }", "Foo");
-        assert_eq!(found.map(|candidate| candidate.fq_name), Some("com.one.Foo".to_string()));
+        assert_eq!(
+            found.map(|candidate| candidate.fq_name),
+            Some("com.one.Foo".to_string())
+        );
     }
 
     #[test]
     fn resolve_is_none_when_several_candidates_need_a_prompt() {
         let files = vec![
-            (
-                "A.java".to_string(),
-                "package com.one;\nclass Foo {}\n",
-            ),
-            (
-                "B.java".to_string(),
-                "package com.two;\nclass Foo {}\n",
-            ),
+            ("A.java".to_string(), "package com.one;\nclass Foo {}\n"),
+            ("B.java".to_string(), "package com.two;\nclass Foo {}\n"),
         ];
         assert!(resolve(&files, "class A { Foo value; }", "Foo").is_none());
     }
 
     #[test]
     fn resolve_is_none_when_already_imported() {
-        let files = vec![(
-            "Foo.java".to_string(),
-            "package com.one;\nclass Foo {}\n",
-        )];
+        let files = vec![("Foo.java".to_string(), "package com.one;\nclass Foo {}\n")];
         assert!(resolve(&files, "import com.one.Foo;\nFoo value;", "Foo").is_none());
     }
 

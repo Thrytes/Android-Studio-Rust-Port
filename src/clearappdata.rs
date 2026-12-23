@@ -76,11 +76,7 @@ pub struct Outcome {
 /// `before` is the preference dump before the clear, `after` the dump from the
 /// next launch and `output` the `pm clear` answer. A failed clear or any
 /// surviving preference is not verified.
-pub fn outcome(
-    before: &[(String, String)],
-    after: &[(String, String)],
-    output: &str,
-) -> Outcome {
+pub fn outcome(before: &[(String, String)], after: &[(String, String)], output: &str) -> Outcome {
     let cleared = result_ok(output);
     let remaining = after.to_vec();
     let verified = empty_after_clear(&remaining, cleared);

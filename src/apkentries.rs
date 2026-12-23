@@ -196,9 +196,9 @@ pub fn records(bytes: &[u8]) -> Result<Vec<EntryRecord>, String> {
 pub fn total_uncompressed(entries: &[ApkEntry]) -> u64 {
     // Saturating: only hand-built entries can overflow, and a clamped total is
     // more useful in the Analyzer than a panic.
-    entries
-        .iter()
-        .fold(0u64, |total, entry| total.saturating_add(entry.uncompressed))
+    entries.iter().fold(0u64, |total, entry| {
+        total.saturating_add(entry.uncompressed)
+    })
 }
 
 /// Total compressed (APK) size of every entry.
@@ -224,11 +224,7 @@ pub fn compression_rows(entries: &[ApkEntry]) -> Vec<String> {
 /// grew stay at the end and only appear when `count` covers them.
 pub fn most_saved(entries: &[ApkEntry], count: usize) -> Vec<ApkEntry> {
     let mut sorted = entries.to_vec();
-    sorted.sort_by(|a, b| {
-        b.saved()
-            .cmp(&a.saved())
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    sorted.sort_by(|a, b| b.saved().cmp(&a.saved()).then_with(|| a.name.cmp(&b.name)));
     sorted.truncate(count);
     sorted
 }
@@ -344,9 +340,9 @@ impl ExtractError {
             }
             ExtractError::Truncated(what) => format!("Truncated APK: {what}."),
             ExtractError::Corrupt(what) => format!("Corrupt entry: {what}."),
-            ExtractError::CrcMismatch { expected, actual } => format!(
-                "CRC mismatch: expected 0x{expected:08x}, got 0x{actual:08x}."
-            ),
+            ExtractError::CrcMismatch { expected, actual } => {
+                format!("CRC mismatch: expected 0x{expected:08x}, got 0x{actual:08x}.")
+            }
         }
     }
 }
@@ -372,8 +368,8 @@ pub fn extract(bytes: &[u8], name: &str) -> Result<Vec<u8>, ExtractError> {
             "local header signature at {local}"
         )));
     }
-    let name_len = read_u16(bytes, local + 26, "local name length")
-        .map_err(ExtractError::Truncated)? as usize;
+    let name_len =
+        read_u16(bytes, local + 26, "local name length").map_err(ExtractError::Truncated)? as usize;
     let extra_len = read_u16(bytes, local + 28, "local extra length")
         .map_err(ExtractError::Truncated)? as usize;
     let start = local + 30 + name_len + extra_len;
@@ -603,14 +599,18 @@ fn decode_block(
             256 => return Ok(()),
             257..=285 => {
                 let index = (symbol - 257) as usize;
-                let length =
-                    LENGTH_BASE[index] as usize + bits.need(LENGTH_EXTRA[index] as u32).ok_or("truncated length")? as usize;
+                let length = LENGTH_BASE[index] as usize
+                    + bits
+                        .need(LENGTH_EXTRA[index] as u32)
+                        .ok_or("truncated length")? as usize;
                 let dsym = dist.decode(bits).ok_or("bad distance code")? as usize;
                 if dsym >= 30 {
                     return Err("invalid distance symbol".to_string());
                 }
-                let distance =
-                    DIST_BASE[dsym] as usize + bits.need(DIST_EXTRA[dsym] as u32).ok_or("truncated distance")? as usize;
+                let distance = DIST_BASE[dsym] as usize
+                    + bits
+                        .need(DIST_EXTRA[dsym] as u32)
+                        .ok_or("truncated distance")? as usize;
                 if distance == 0 || distance > out.len() {
                     return Err("distance past the output".to_string());
                 }
@@ -694,12 +694,7 @@ fn find_eocd(bytes: &[u8]) -> Result<usize, String> {
     Err("not a zip file: end of central directory record not found".to_string())
 }
 
-fn read_bytes<'a>(
-    bytes: &'a [u8],
-    at: usize,
-    len: usize,
-    what: &str,
-) -> Result<&'a [u8], String> {
+fn read_bytes<'a>(bytes: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8], String> {
     let end = at
         .checked_add(len)
         .ok_or_else(|| format!("{what} at offset {at} overflows"))?;
@@ -1089,10 +1084,10 @@ mod tests {
 
         // Dynamic Huffman block for the repeated pangram (50 bytes).
         let dynamic = [
-            0x2b, 0xc9, 0x48, 0x55, 0x28, 0x2c, 0xcd, 0x4c, 0xce, 0x56, 0x48, 0x2a, 0xca, 0x2f, 0xcf,
-            0x53, 0x48, 0xcb, 0xaf, 0x50, 0xc8, 0x2a, 0xcd, 0x2d, 0x28, 0x56, 0xc8, 0x2f, 0x4b, 0x2d,
-            0x52, 0x28, 0x01, 0x4a, 0xe7, 0x24, 0x56, 0x55, 0x2a, 0xa4, 0xe4, 0xa7, 0x83, 0x39, 0xa3,
-            0x6a, 0x49, 0x53, 0x0b, 0x00,
+            0x2b, 0xc9, 0x48, 0x55, 0x28, 0x2c, 0xcd, 0x4c, 0xce, 0x56, 0x48, 0x2a, 0xca, 0x2f,
+            0xcf, 0x53, 0x48, 0xcb, 0xaf, 0x50, 0xc8, 0x2a, 0xcd, 0x2d, 0x28, 0x56, 0xc8, 0x2f,
+            0x4b, 0x2d, 0x52, 0x28, 0x01, 0x4a, 0xe7, 0x24, 0x56, 0x55, 0x2a, 0xa4, 0xe4, 0xa7,
+            0x83, 0x39, 0xa3, 0x6a, 0x49, 0x53, 0x0b, 0x00,
         ];
         let expected = "the quick brown fox jumps over the lazy dog ".repeat(8);
         assert_eq!(inflate(&dynamic).unwrap(), expected.as_bytes());

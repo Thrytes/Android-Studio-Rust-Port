@@ -99,7 +99,11 @@ pub fn rows(packages: &[Package]) -> Vec<String> {
                 "{:<40} {:<12} {}",
                 package.name,
                 package.origin,
-                if package.disabled { "disabled" } else { "enabled" }
+                if package.disabled {
+                    "disabled"
+                } else {
+                    "enabled"
+                }
             )
         })
         .collect()
@@ -200,10 +204,7 @@ package:com.z third-party disabled
 
     #[test]
     fn builds_user_command() {
-        assert_eq!(
-            user_command(10),
-            "adb shell pm list packages --user 10"
-        );
+        assert_eq!(user_command(10), "adb shell pm list packages --user 10");
     }
 
     #[test]
@@ -216,9 +217,8 @@ package:com.z third-party disabled
 
     #[test]
     fn summarizes_counts() {
-        let packages = parse(
-            "package:com.a system\npackage:com.b system disabled\npackage:com.c\n",
-        );
+        let packages =
+            parse("package:com.a system\npackage:com.b system disabled\npackage:com.c\n");
         assert_eq!(
             summary(&packages),
             "3 package(s): 2 system, 1 third-party, 1 disabled"
@@ -252,9 +252,8 @@ package:com.z third-party disabled
 
     #[test]
     fn filter_combines_origin_and_disabled() {
-        let packages = parse(
-            "package:com.sys1 system\npackage:com.sys2 system disabled\npackage:com.user\n",
-        );
+        let packages =
+            parse("package:com.sys1 system\npackage:com.sys2 system disabled\npackage:com.user\n");
         let system = filter(&packages, Some("system"), true);
         assert_eq!(system.len(), 2);
         let system_enabled = filter(&packages, Some("system"), false);

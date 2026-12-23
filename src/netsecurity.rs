@@ -33,7 +33,8 @@ pub fn parse(xml: &str) -> (Option<bool>, Vec<DomainConfig>) {
 
     let mut configs = Vec::new();
     for (open, body) in domain_configs(xml) {
-        let cleartext = attr(&open, "cleartextTrafficPermitted").and_then(|value| parse_bool(&value));
+        let cleartext =
+            attr(&open, "cleartextTrafficPermitted").and_then(|value| parse_bool(&value));
         let pin_set = find_open(&body, "pin-set")
             .map(|(start, end)| &body[start..end])
             .map(|tag| attr(tag, "expiration").unwrap_or_default());
@@ -156,7 +157,10 @@ pub fn validate(xml: &str) -> Result<(), String> {
 /// One-line count: how many domain entries and how many carry a pin set.
 pub fn summary(xml: &str) -> String {
     let (_, configs) = parse(xml);
-    let pinned = configs.iter().filter(|config| config.pin_set.is_some()).count();
+    let pinned = configs
+        .iter()
+        .filter(|config| config.pin_set.is_some())
+        .count();
     format!("{} domain(s), {} pinned", configs.len(), pinned)
 }
 
@@ -420,7 +424,9 @@ mod tests {
     #[test]
     fn validate_rejects_a_bad_root() {
         assert!(validate("<manifest></manifest>").is_err());
-        assert!(validate("<network-security-config><base-config></network-security-config>").is_err());
+        assert!(
+            validate("<network-security-config><base-config></network-security-config>").is_err()
+        );
         assert!(validate("").is_err());
     }
 

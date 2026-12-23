@@ -206,10 +206,7 @@ mod tests {
 
     #[test]
     fn command_args_without_extra_flags() {
-        assert_eq!(
-            command_args("clean", &[]),
-            vec!["--console=plain", "clean"]
-        );
+        assert_eq!(command_args("clean", &[]), vec!["--console=plain", "clean"]);
     }
 
     #[test]
@@ -307,6 +304,9 @@ mod tests {
         assert_eq!(output.exit_code, None);
         assert!(!output.cancelled);
         assert_eq!(exit_state(&output), "running");
-        assert_eq!(summary("clean", &output), "clean: running (exit none), 0 line(s)");
+        assert_eq!(
+            summary("clean", &output),
+            "clean: running (exit none), 0 line(s)"
+        );
     }
 }

@@ -35,11 +35,9 @@ pub enum Resolution {
 impl Resolution {
     pub fn summary(&self, name: &str) -> String {
         match self {
-            Resolution::Found(d) => format!(
-                "Resolved @string/{name} to {}:{}",
-                d.path.display(),
-                d.line
-            ),
+            Resolution::Found(d) => {
+                format!("Resolved @string/{name} to {}:{}", d.path.display(), d.line)
+            }
             Resolution::Ambiguous(items) => format!(
                 "@string/{name} has {} matching declaration(s); choose one explicitly:\n{}",
                 items.len(),
@@ -49,7 +47,9 @@ impl Resolution {
                     .collect::<Vec<_>>()
                     .join("\n")
             ),
-            Resolution::Missing => format!("No declaration found for @string/{name} in this variant"),
+            Resolution::Missing => {
+                format!("No declaration found for @string/{name} in this variant")
+            }
         }
     }
 }
@@ -206,10 +206,20 @@ pub fn xml_string_reference_at(text: &str, offset: usize) -> Option<String> {
     // Scan the token around the caret; allow the caret just past the end.
     let mut start = offset;
     let mut end = offset;
-    while start > 0 && !chars[start - 1].is_whitespace() && chars[start - 1] != '"' && chars[start-1] != '\'' && chars[start-1] != '<' {
+    while start > 0
+        && !chars[start - 1].is_whitespace()
+        && chars[start - 1] != '"'
+        && chars[start - 1] != '\''
+        && chars[start - 1] != '<'
+    {
         start -= 1;
     }
-    while end < chars.len() && !chars[end].is_whitespace() && chars[end] != '"' && chars[end] != '\'' && chars[end] != '>' {
+    while end < chars.len()
+        && !chars[end].is_whitespace()
+        && chars[end] != '"'
+        && chars[end] != '\''
+        && chars[end] != '>'
+    {
         end += 1;
     }
     let token: String = chars[start..end].iter().collect();
@@ -265,10 +275,16 @@ pub fn r_string_reference_at(text: &str, offset: usize) -> Option<String> {
     let offset = offset.min(chars.len().saturating_sub(1));
     let mut start = offset;
     let mut end = offset;
-    while start > 0 && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_' || chars[start - 1] == '.') {
+    while start > 0
+        && (chars[start - 1].is_alphanumeric()
+            || chars[start - 1] == '_'
+            || chars[start - 1] == '.')
+    {
         start -= 1;
     }
-    while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_' || chars[end] == '.') {
+    while end < chars.len()
+        && (chars[end].is_alphanumeric() || chars[end] == '_' || chars[end] == '.')
+    {
         end += 1;
     }
     let token: String = chars[start..end].iter().collect();
@@ -343,7 +359,10 @@ mod tests {
         let found = resolve_string(&model, &v, "app_name");
         match found {
             Resolution::Found(d) => {
-                assert!(d.path.ends_with("src/free/res/values/anything.xml"), "{d:?}");
+                assert!(
+                    d.path.ends_with("src/free/res/values/anything.xml"),
+                    "{d:?}"
+                );
                 assert_eq!(d.value, "Free App");
                 assert_eq!(d.line, 2);
             }
@@ -386,7 +405,10 @@ mod tests {
             xml_string_reference_at(text, at).as_deref(),
             Some("only_main")
         );
-        assert_eq!(xml_string_reference_at(text, text.find("TextView").unwrap()), None);
+        assert_eq!(
+            xml_string_reference_at(text, text.find("TextView").unwrap()),
+            None
+        );
 
         let java = "label.setText(R.string.only_main);";
         let at = java.find("only_main").unwrap() + 2;
@@ -394,7 +416,10 @@ mod tests {
             r_string_reference_at(java, at).as_deref(),
             Some("only_main")
         );
-        assert_eq!(r_string_reference_at(java, java.find("setText").unwrap()), None);
+        assert_eq!(
+            r_string_reference_at(java, java.find("setText").unwrap()),
+            None
+        );
 
         let own = "package com.example.variants;\n\nclass A { int x = R.string.app_name; }";
         assert_eq!(unrelated_r_import(own), None);

@@ -961,7 +961,10 @@ class FooProvider : PreviewParameterProvider<Foo> {
                 index: 2,
             },
         ];
-        assert_eq!(summary_executed(&jobs), "3 job(s) with 3 evaluated sample(s)");
+        assert_eq!(
+            summary_executed(&jobs),
+            "3 job(s) with 3 evaluated sample(s)"
+        );
     }
 
     #[test]
@@ -971,7 +974,10 @@ class FooProvider : PreviewParameterProvider<Foo> {
             sample: String::new(),
             index: 0,
         }];
-        assert_eq!(summary_executed(&jobs), "1 job(s) with 0 evaluated sample(s)");
+        assert_eq!(
+            summary_executed(&jobs),
+            "1 job(s) with 0 evaluated sample(s)"
+        );
         assert_eq!(summary_executed(&[]), "0 job(s) with 0 evaluated sample(s)");
     }
 

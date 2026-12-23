@@ -79,8 +79,7 @@ pub fn map_scroll(alignment: &[Align], from: usize, from_is_left: bool) -> usize
             // multiply. Integer division floors, keeping the result inside
             // the anchor pair.
             let offset = from - a_from;
-            let distance =
-                (b_to.abs_diff(a_to) as u128 * offset as u128 / span as u128) as usize;
+            let distance = (b_to.abs_diff(a_to) as u128 * offset as u128 / span as u128) as usize;
             return if b_to >= a_to {
                 a_to + distance
             } else {
@@ -153,7 +152,11 @@ pub fn aligned_visible<'a>(
     let (right_top, right_bottom) = map_window(alignment, top, height, true);
     (
         visible(left, top, height),
-        visible(right, right_top, right_bottom.saturating_sub(right_top).max(height)),
+        visible(
+            right,
+            right_top,
+            right_bottom.saturating_sub(right_top).max(height),
+        ),
     )
 }
 
@@ -260,19 +263,37 @@ mod tests {
 
     #[test]
     fn map_left_to_right() {
-        let alignment = [Align { left: 0, right: 0 }, Align { left: 10, right: 20 }];
+        let alignment = [
+            Align { left: 0, right: 0 },
+            Align {
+                left: 10,
+                right: 20,
+            },
+        ];
         assert_eq!(map_scroll(&alignment, 10, true), 20);
     }
 
     #[test]
     fn map_right_to_left() {
-        let alignment = [Align { left: 0, right: 0 }, Align { left: 10, right: 20 }];
+        let alignment = [
+            Align { left: 0, right: 0 },
+            Align {
+                left: 10,
+                right: 20,
+            },
+        ];
         assert_eq!(map_scroll(&alignment, 20, false), 10);
     }
 
     #[test]
     fn map_between_anchors_interpolates() {
-        let alignment = [Align { left: 0, right: 0 }, Align { left: 10, right: 20 }];
+        let alignment = [
+            Align { left: 0, right: 0 },
+            Align {
+                left: 10,
+                right: 20,
+            },
+        ];
         assert_eq!(map_scroll(&alignment, 5, true), 10);
         assert_eq!(map_scroll(&alignment, 5, false), 2);
         // A non-multiple offset floors instead of overshooting.
@@ -281,7 +302,13 @@ mod tests {
 
     #[test]
     fn map_clamps_outside_the_anchors() {
-        let alignment = [Align { left: 5, right: 7 }, Align { left: 10, right: 20 }];
+        let alignment = [
+            Align { left: 5, right: 7 },
+            Align {
+                left: 10,
+                right: 20,
+            },
+        ];
         assert_eq!(map_scroll(&alignment, 0, true), 7);
         assert_eq!(map_scroll(&alignment, 99, true), 20);
         assert_eq!(map_scroll(&alignment, 99, false), 10);
@@ -321,19 +348,37 @@ mod tests {
 
     #[test]
     fn map_window_maps_both_ends() {
-        let alignment = [Align { left: 0, right: 0 }, Align { left: 10, right: 20 }];
+        let alignment = [
+            Align { left: 0, right: 0 },
+            Align {
+                left: 10,
+                right: 20,
+            },
+        ];
         assert_eq!(map_window(&alignment, 5, 2, true), (10, 14));
     }
 
     #[test]
     fn map_window_from_the_right_side() {
-        let alignment = [Align { left: 0, right: 0 }, Align { left: 10, right: 20 }];
+        let alignment = [
+            Align { left: 0, right: 0 },
+            Align {
+                left: 10,
+                right: 20,
+            },
+        ];
         assert_eq!(map_window(&alignment, 10, 2, false), (5, 6));
     }
 
     #[test]
     fn map_window_clamps_past_the_anchors() {
-        let alignment = [Align { left: 0, right: 0 }, Align { left: 10, right: 20 }];
+        let alignment = [
+            Align { left: 0, right: 0 },
+            Align {
+                left: 10,
+                right: 20,
+            },
+        ];
         assert_eq!(map_window(&alignment, 99, 5, true), (20, 20));
         assert_eq!(map_window(&[], 7, 3, true), (7, 10));
     }
@@ -343,11 +388,17 @@ mod tests {
         let alignment = [
             Align { left: 0, right: 0 },
             Align { left: 5, right: 7 },
-            Align { left: 10, right: 20 },
+            Align {
+                left: 10,
+                right: 20,
+            },
         ];
         assert_eq!(
             nearest_anchor(&alignment, 6, true),
-            Some(Align { left: 10, right: 20 })
+            Some(Align {
+                left: 10,
+                right: 20
+            })
         );
         assert_eq!(
             nearest_anchor(&alignment, 5, true),
@@ -355,7 +406,10 @@ mod tests {
         );
         assert_eq!(
             nearest_anchor(&alignment, 8, false),
-            Some(Align { left: 10, right: 20 })
+            Some(Align {
+                left: 10,
+                right: 20
+            })
         );
     }
 

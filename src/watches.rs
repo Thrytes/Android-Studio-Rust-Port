@@ -300,7 +300,10 @@ mod tests {
     #[test]
     fn rename_moves_a_name_unless_it_collides() {
         let watches = vec![watch("a", "1"), watch("b", "2")];
-        assert_eq!(rename(&watches, "a", "first"), vec![watch("first", "1"), watch("b", "2")]);
+        assert_eq!(
+            rename(&watches, "a", "first"),
+            vec![watch("first", "1"), watch("b", "2")]
+        );
         assert_eq!(rename(&watches, "a", "b"), watches);
         assert_eq!(rename(&watches, "a", "  "), watches);
     }

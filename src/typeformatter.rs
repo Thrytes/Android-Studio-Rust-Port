@@ -57,9 +57,7 @@ pub fn apply(formatter: &Formatter, raw: &[(String, String)]) -> (String, Vec<St
 pub fn logical_children(raw: &[(String, String)], fields: &[String]) -> Vec<String> {
     fields
         .iter()
-        .filter_map(|field| {
-            lookup(raw, field).map(|value| format!("{field} = {value}"))
-        })
+        .filter_map(|field| lookup(raw, field).map(|value| format!("{field} = {value}")))
         .collect()
 }
 

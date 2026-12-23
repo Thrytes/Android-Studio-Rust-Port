@@ -209,9 +209,6 @@ mod tests {
     fn unicode_offsets_are_characters() {
         // `é` is one character but two bytes: byte indexing would corrupt it.
         let text = "héllo wörld";
-        assert_eq!(
-            resume_typing(text, &selection(1, 5), "i"),
-            "hi wörld"
-        );
+        assert_eq!(resume_typing(text, &selection(1, 5), "i"), "hi wörld");
     }
 }

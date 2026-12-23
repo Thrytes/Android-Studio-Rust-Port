@@ -66,7 +66,11 @@ fn split_content(content: &str, keep: usize) -> (String, String) {
     // backslash in the first literal and an orphaned character in the second,
     // so the escape's target moves into the first half instead.
     while keep > 0 && keep < chars.len() {
-        let trailing_backslashes = chars[..keep].iter().rev().take_while(|c| **c == '\\').count();
+        let trailing_backslashes = chars[..keep]
+            .iter()
+            .rev()
+            .take_while(|c| **c == '\\')
+            .count();
         if trailing_backslashes % 2 == 0 {
             break;
         }

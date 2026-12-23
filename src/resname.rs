@@ -96,7 +96,9 @@ pub fn validate_name(name: &str) -> Result<(), String> {
         return Err("resource name is empty".to_string());
     }
     if name.starts_with(|c: char| c.is_ascii_digit()) {
-        return Err(format!("resource name '{name}' must not start with a digit"));
+        return Err(format!(
+            "resource name '{name}' must not start with a digit"
+        ));
     }
     if let Some(bad) = name
         .chars()

@@ -215,11 +215,7 @@ fn hidden_child_long_line_without_newline_arrives_whole() {
 }
 
 /// Drain one stream to a string and send it back tagged.
-fn read_stream(
-    name: &str,
-    stream: impl Read + Send + 'static,
-    tx: mpsc::Sender<(String, String)>,
-) {
+fn read_stream(name: &str, stream: impl Read + Send + 'static, tx: mpsc::Sender<(String, String)>) {
     let text = rstudio::lines::lossy_lines(BufReader::new(stream))
         .map(|line| line.expect("stream reads"))
         .collect::<Vec<_>>()
@@ -288,8 +284,16 @@ fn interleaved_stdout_and_stderr_do_not_deadlock() {
         .expect("stderr was read")
         .1;
     // Both streams arrived in full, not just their first pipe buffer.
-    assert!(stdout.len() > 100_000, "stdout truncated at {}", stdout.len());
-    assert!(stderr.len() > 100_000, "stderr truncated at {}", stderr.len());
+    assert!(
+        stdout.len() > 100_000,
+        "stdout truncated at {}",
+        stdout.len()
+    );
+    assert!(
+        stderr.len() > 100_000,
+        "stderr truncated at {}",
+        stderr.len()
+    );
     assert!(stdout.starts_with("OOOO"));
     assert!(stderr.starts_with("EEEE"));
     assert!(stdout.contains("FINAL-OUT"));

@@ -254,7 +254,10 @@ mod tests {
     fn conflicts_reports_overlap_sorted() {
         let branch = files(&["b.kt", "a.kt", "keep.kt"]);
         let working = files(&["c.kt", "a.kt", "b.kt"]);
-        assert_eq!(conflicts("feature", &branch, &working), vec!["a.kt", "b.kt"]);
+        assert_eq!(
+            conflicts("feature", &branch, &working),
+            vec!["a.kt", "b.kt"]
+        );
     }
 
     #[test]
@@ -277,7 +280,12 @@ mod tests {
     fn switch_plan_dirty_stashes_around_switch() {
         let branches = parse(LISTING);
         assert_eq!(
-            switch_plan(&branches, "feature", &files(&["work.kt"]), &files(&["a.kt"])),
+            switch_plan(
+                &branches,
+                "feature",
+                &files(&["work.kt"]),
+                &files(&["a.kt"])
+            ),
             Ok(vec![
                 "git stash push".to_string(),
                 "git switch feature".to_string(),
@@ -289,9 +297,12 @@ mod tests {
     #[test]
     fn switch_plan_conflict_err() {
         let branches = parse(LISTING);
-        let err = switch_plan(&branches, "feature", &files(&["a.kt"]), &files(&["a.kt"]))
-            .unwrap_err();
-        assert_eq!(err, "cannot switch to feature: 1 file(s) have local changes");
+        let err =
+            switch_plan(&branches, "feature", &files(&["a.kt"]), &files(&["a.kt"])).unwrap_err();
+        assert_eq!(
+            err,
+            "cannot switch to feature: 1 file(s) have local changes"
+        );
     }
 
     #[test]
@@ -395,9 +406,6 @@ Aborting
             SwitchOutcome::Refused(files(&["a.kt"])).summary(),
             "switch refused: 1 file(s): a.kt"
         );
-        assert_eq!(
-            SwitchOutcome::Failed("boom".to_string()).summary(),
-            "boom"
-        );
+        assert_eq!(SwitchOutcome::Failed("boom".to_string()).summary(), "boom");
     }
 }

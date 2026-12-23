@@ -189,7 +189,10 @@ pub fn diff(a: &[EnvEntry], b: &[EnvEntry]) -> Vec<String> {
         match b.iter().find(|e| e.key == entry.key) {
             None => lines.push(format!("- {}", entry.key)),
             Some(other) if other.value != entry.value => {
-                lines.push(format!("~ {} {} -> {}", entry.key, entry.value, other.value));
+                lines.push(format!(
+                    "~ {} {} -> {}",
+                    entry.key, entry.value, other.value
+                ));
             }
             Some(_) => {}
         }
@@ -240,14 +243,20 @@ mod tests {
             parse(r#"settings set target.env-vars "API_URL=https://example.test" "DEBUG=1""#);
         assert_eq!(
             entries,
-            vec![entry("API_URL", "https://example.test"), entry("DEBUG", "1")]
+            vec![
+                entry("API_URL", "https://example.test"),
+                entry("DEBUG", "1")
+            ]
         );
     }
 
     #[test]
     fn parse_reads_env_form() {
         let entries = parse("env FIXTURE=native\nenv TIMEOUT=30");
-        assert_eq!(entries, vec![entry("FIXTURE", "native"), entry("TIMEOUT", "30")]);
+        assert_eq!(
+            entries,
+            vec![entry("FIXTURE", "native"), entry("TIMEOUT", "30")]
+        );
     }
 
     #[test]
@@ -273,7 +282,10 @@ mod tests {
 
     #[test]
     fn command_renders_one_lldb_line() {
-        let entries = vec![entry("API_URL", "https://example.test"), entry("DEBUG", "1")];
+        let entries = vec![
+            entry("API_URL", "https://example.test"),
+            entry("DEBUG", "1"),
+        ];
         assert_eq!(
             command(&entries),
             r#"settings set target.env-vars "API_URL=https://example.test" "DEBUG=1""#

@@ -185,9 +185,7 @@ fn unquote(raw: &str) -> String {
         return unescape(&value[1..value.len() - 1]);
     }
     // Outside quotes, `#` and `;` start a comment that is not part of the value.
-    let end = value
-        .find(['#', ';'])
-        .unwrap_or(value.len());
+    let end = value.find(['#', ';']).unwrap_or(value.len());
     value[..end].trim_end().to_string()
 }
 
@@ -226,13 +224,17 @@ mod tests {
     use super::*;
 
     fn identity(name: &str, email: &str) -> Identity {
-        Identity { name: name.to_string(), email: email.to_string() }
+        Identity {
+            name: name.to_string(),
+            email: email.to_string(),
+        }
     }
 
     #[test]
     fn parse_global_and_repo_sorted() {
         // The repository section comes first in the text; the result is sorted.
-        let text = "[user \"repo-path\"]\n\tname = B\n\temail = b@x\n[user]\n\tname = A\n\temail = a@x\n";
+        let text =
+            "[user \"repo-path\"]\n\tname = B\n\temail = b@x\n[user]\n\tname = A\n\temail = a@x\n";
         assert_eq!(
             parse(text),
             vec![

@@ -127,10 +127,7 @@ mod tests {
 
     #[test]
     fn padding_is_added_after_the_widest_prefix() {
-        assert_eq!(
-            align("a=1\nlonger=2", '=', 2),
-            "a       =1\nlonger  =2"
-        );
+        assert_eq!(align("a=1\nlonger=2", '=', 2), "a       =1\nlonger  =2");
     }
 
     #[test]
@@ -143,10 +140,7 @@ mod tests {
 
     #[test]
     fn keeps_empty_lines() {
-        assert_eq!(
-            align("a=1\n\nlonger=2\n", '=', 0),
-            "a     =1\n\nlonger=2\n"
-        );
+        assert_eq!(align("a=1\n\nlonger=2\n", '=', 0), "a     =1\n\nlonger=2\n");
     }
 
     #[test]
@@ -157,10 +151,7 @@ mod tests {
 
     #[test]
     fn trims_trailing_whitespace() {
-        assert_eq!(
-            align("a=1   \nlonger=2\t", '=', 0),
-            "a     =1\nlonger=2"
-        );
+        assert_eq!(align("a=1   \nlonger=2\t", '=', 0), "a     =1\nlonger=2");
     }
 
     #[test]

@@ -71,7 +71,10 @@ mod tests {
     #[test]
     fn select_finds_a_frame_by_index_and_reports_missing_ones() {
         let frames = stack();
-        assert_eq!(select(&frames, 1).map(|frame| frame.method.as_str()), Some("onClick"));
+        assert_eq!(
+            select(&frames, 1).map(|frame| frame.method.as_str()),
+            Some("onClick")
+        );
         assert!(select(&frames, 7).is_none());
     }
 

@@ -239,10 +239,7 @@ fn rename_destination(path: &str) -> &str {
             '"' => quoted = !quoted,
             ' ' if !quoted => {
                 // `get` keeps malformed, non-boundary input from panicking.
-                if let Some(rest) = path
-                    .get(index..)
-                    .and_then(|tail| tail.strip_prefix(" -> "))
-                {
+                if let Some(rest) = path.get(index..).and_then(|tail| tail.strip_prefix(" -> ")) {
                     return rest;
                 }
             }
@@ -463,10 +460,7 @@ mod tests {
                 "say \"hi\".txt",
             ]
         );
-        assert_eq!(
-            commit_args("msg", &[]).unwrap_err(),
-            "no files selected"
-        );
+        assert_eq!(commit_args("msg", &[]).unwrap_err(), "no files selected");
         assert_eq!(
             commit_args("", &paths).unwrap_err(),
             "commit message is empty"

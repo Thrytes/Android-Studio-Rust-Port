@@ -92,7 +92,11 @@ pub fn keeps_local(stale_branches: &[String], local_branches: &[String]) -> bool
 
 /// One-line result for the prune notification: `4 branch(es), 1 stale`.
 pub fn summary(branches: &[RemoteBranch]) -> String {
-    format!("{} branch(es), {} stale", branches.len(), stale(branches).len())
+    format!(
+        "{} branch(es), {} stale",
+        branches.len(),
+        stale(branches).len()
+    )
 }
 
 #[cfg(test)]

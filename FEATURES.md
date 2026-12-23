@@ -48,12 +48,15 @@ are per-row and tracked in the wiring queue.
 
 ### Android integration
 
-State: wired for sync/build/deploy; live device acceptance is not recorded (a device is attached as of 2026-12-21).
+State: wired for sync/build/deploy; live device acceptance is recorded
+(`.coding-progress/DEVICE-EVIDENCE.md`: 40 rows PASS, 0 FAIL, 1 SKIPPED-API28,
+9 BLOCKED on the Redmi 6A, API 28, `dea7de7b7d29`, disconnected now).
 Gradle sync, variant-aware resources, build through the project wrapper and
 ADB deploy/launch are wired (`sync.rs`, `resources.rs`, `build.rs`, `adb.rs`).
 The device and AVD managers are wired; emulator launch/stop, wireless QR
 scanning and anything that needs a running guest still need a running
-emulator/guest or a specific AVD profile (a physical device is attached).
+emulator/guest or a specific AVD profile (the Redmi 6A, `dea7de7b7d29`, is
+disconnected now).
 
 ### Compose preview and layout editor
 
@@ -70,7 +73,8 @@ State: wired attach and event loop; stepping needs a live device.
 JDWP transport, breakpoints, conditionals, logpoints, watches, coroutines,
 smart step, run-to-cursor and the event poll are wired
 (`debugger.rs`, `debugger_client.rs`, `studio_debug.rs`). Real stepping and
-thread inspection still need a debuggable app and a recorded session on the attached device.
+thread inspection still need a debuggable app and a recorded debug session
+(not recorded; the Redmi 6A, `dea7de7b7d29`, is disconnected now).
 
 ### Rust Connect (device mirroring)
 
@@ -100,11 +104,12 @@ parameter info and document/workspace symbols are wired through `lsp.rs` and
   and Compose runtime.
 - Live emulator/device sessions: emulator launch, embedded mirror, screen
   recording, logcat from a device, stepping a debugger, wireless pairing by QR.
-  A physical device is attached (Redmi 6A, API 28); runs are not recorded, and
-  emulator/AVD-specific rows still need a running guest.
-- Real Gradle build/test acceptance - JDK, Android SDK and a Gradle cache
-  are present, but no real project is pinned and the `#[ignore]`d tests have not
-  been run.
+  Device rows are recorded (`DEVICE-EVIDENCE.md`: 40 PASS, 0 FAIL, 1
+  SKIPPED-API28, 9 BLOCKED); the Redmi 6A (API 28, `dea7de7b7d29`) is
+  disconnected now, and emulator/AVD-specific rows still need a running guest.
+- Real Gradle build/test acceptance - 4/4 real-environment suites PASS
+  (`REAL-TOOLCHAIN-REPORT.md`); no pinned public project yet (`realProjects`
+  is empty).
 - Packaging output is unsigned.
 
 Separately, `cargo fmt --check` and `clippy -D warnings` still fail on

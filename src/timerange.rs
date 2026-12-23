@@ -177,7 +177,11 @@ pub fn duration_us(range: &TimeRange) -> u64 {
 
 /// Human-readable range, e.g. `12.5 ms - 30.0 ms`.
 pub fn display(range: &TimeRange) -> String {
-    format!("{} - {}", format_us(range.start_us), format_us(range.end_us))
+    format!(
+        "{} - {}",
+        format_us(range.start_us),
+        format_us(range.end_us)
+    )
 }
 
 /// Format one microsecond value with the largest unit that keeps it readable.
@@ -328,8 +332,14 @@ mod tests {
 
     #[test]
     fn overlap_clips_and_disjoint_is_none() {
-        assert_eq!(overlap(&range(0, 100), &range(50, 150)), Some(range(50, 100)));
-        assert_eq!(overlap(&range(0, 100), &range(100, 200)), Some(range(100, 100)));
+        assert_eq!(
+            overlap(&range(0, 100), &range(50, 150)),
+            Some(range(50, 100))
+        );
+        assert_eq!(
+            overlap(&range(0, 100), &range(100, 200)),
+            Some(range(100, 100))
+        );
         assert_eq!(overlap(&range(0, 100), &range(101, 200)), None);
         assert_eq!(overlap(&range(0, 100), &range(200, 150)), None);
     }
@@ -358,7 +368,10 @@ mod tests {
         let kept = restrict(&slices, &range(12_500, 30_000));
         assert_eq!(
             kept,
-            vec![slice("early", 12_500, 20_000), slice("late", 25_000, 30_000)]
+            vec![
+                slice("early", 12_500, 20_000),
+                slice("late", 25_000, 30_000)
+            ]
         );
     }
 

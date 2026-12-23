@@ -219,10 +219,7 @@ fn parse_line(line: &str) -> Option<Job> {
 
 /// Whether a token looks like a lifecycle state: an uppercase word.
 fn is_state(word: &str) -> bool {
-    !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_uppercase() || c == '_')
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_uppercase() || c == '_')
 }
 
 /// Shared ordering for [`chain`] and [`dependents`].
@@ -333,7 +330,10 @@ mod tests {
             job("99", "RUNNING", Some("8")),
         ];
 
-        let ids: Vec<&str> = chain(&jobs, "7").iter().map(|job| job.id.as_str()).collect();
+        let ids: Vec<&str> = chain(&jobs, "7")
+            .iter()
+            .map(|job| job.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["10", "11", "20", "30"]);
     }
 

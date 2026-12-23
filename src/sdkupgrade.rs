@@ -168,11 +168,7 @@ pub fn parse_checklist(text: &str) -> Vec<BehaviorChange> {
 
 /// Keep the catalog and parsed checklists in the same stable order.
 fn sort_changes(changes: &mut [BehaviorChange]) {
-    changes.sort_by(|a, b| {
-        a.api
-            .cmp(&b.api)
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    changes.sort_by(|a, b| a.api.cmp(&b.api).then_with(|| a.name.cmp(&b.name)));
 }
 
 #[cfg(test)]
@@ -193,9 +189,9 @@ mod tests {
         let changes = known_changes();
 
         assert!(!changes.is_empty());
-        assert!(changes.windows(2).all(|pair| {
-            (pair[0].api, &pair[0].name) <= (pair[1].api, &pair[1].name)
-        }));
+        assert!(changes
+            .windows(2)
+            .all(|pair| { (pair[0].api, &pair[0].name) <= (pair[1].api, &pair[1].name) }));
         for api in [30, 31, 33, 34, 35] {
             assert!(
                 changes.iter().any(|change| change.api == api),

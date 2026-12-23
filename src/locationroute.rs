@@ -138,8 +138,7 @@ pub fn haversine(a: &GeoPoint, b: &GeoPoint) -> f64 {
     let lat2 = b.lat.to_radians();
     let dlat = (b.lat - a.lat).to_radians();
     let dlon = (b.lon - a.lon).to_radians();
-    let h = (dlat / 2.0).sin().powi(2)
-        + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
+    let h = (dlat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
     // Clamp before asin: rounding can push h a hair above 1 for antipodes.
     2.0 * EARTH_RADIUS_M * h.min(1.0).sqrt().asin()
 }
@@ -340,7 +339,10 @@ impl Replay {
         min_interval_ms: u64,
         tolerance_m: f64,
     ) -> Self {
-        let last = points.first().copied().unwrap_or(GeoPoint { lat: 0.0, lon: 0.0 });
+        let last = points
+            .first()
+            .copied()
+            .unwrap_or(GeoPoint { lat: 0.0, lon: 0.0 });
         Self {
             serial: serial.to_string(),
             fixes: schedule(points, speed_mps, min_interval_ms),
@@ -444,7 +446,10 @@ pub enum Step {
     /// The guest reports a different location than the one sent.
     Elsewhere { point: GeoPoint, reported: GeoPoint },
     /// adb or the location dump failed; nothing was confirmed.
-    Failed { command: Option<String>, message: String },
+    Failed {
+        command: Option<String>,
+        message: String,
+    },
     /// Every scheduled fix was confirmed.
     Done { applied: usize, total: usize },
 }
@@ -747,7 +752,9 @@ mod tests {
             // Second fix is not due yet at time zero.
             assert!(matches!(
                 step(&mut replay, 0, &mut run, &mut observe),
-                Step::Waiting { next_at_ms: Some(_) }
+                Step::Waiting {
+                    next_at_ms: Some(_)
+                }
             ));
             let sent_second = step(&mut replay, 2_000, &mut run, &mut observe);
             assert!(matches!(sent_second, Step::Sent { .. }), "{sent_second:?}");

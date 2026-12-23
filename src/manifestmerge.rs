@@ -489,7 +489,9 @@ fn parse_with_origins(
             continue;
         }
         if rest.starts_with("<!") {
-            let Some(end) = find_doctype_end(rest) else { break };
+            let Some(end) = find_doctype_end(rest) else {
+                break;
+            };
             pos += end;
             continue;
         }
@@ -619,7 +621,11 @@ fn parse_attributes_at(mut rest: &str) -> Vec<(String, String, usize)> {
                 let after_quote = &rest[quote.len_utf8()..];
                 match after_quote.find(quote) {
                     Some(end) => {
-                        out.push((name.to_string(), after_quote[..end].to_string(), name_position));
+                        out.push((
+                            name.to_string(),
+                            after_quote[..end].to_string(),
+                            name_position,
+                        ));
                         rest = &after_quote[end + quote.len_utf8()..];
                         position += quote.len_utf8() + end + quote.len_utf8();
                     }
@@ -742,7 +748,10 @@ mod tests {
 
         assert_eq!(merged.tag, "manifest");
         assert_eq!(attribute(&merged, "package").value, "com.example.app");
-        assert_eq!(attribute(&merged, "package").origin, "app/AndroidManifest.xml");
+        assert_eq!(
+            attribute(&merged, "package").origin,
+            "app/AndroidManifest.xml"
+        );
         assert_eq!(attribute(&merged, "android:versionCode").value, "1");
 
         let application = &merged.children[0];
@@ -769,7 +778,10 @@ mod tests {
 
         let application = &merged.children[0];
         assert_eq!(attribute(application, "android:label").value, "App");
-        assert_eq!(attribute(application, "android:icon").value, "@drawable/icon");
+        assert_eq!(
+            attribute(application, "android:icon").value,
+            "@drawable/icon"
+        );
         assert_eq!(attribute(application, "android:icon").origin, "lib");
     }
 
@@ -790,7 +802,10 @@ mod tests {
         assert_eq!(attribute(application, "android:label").value, "Lib");
         assert_eq!(attribute(application, "android:label").origin, "lib");
         // Attributes that were not listed keep the higher-priority value.
-        assert_eq!(attribute(application, "android:icon").value, "@drawable/app");
+        assert_eq!(
+            attribute(application, "android:icon").value,
+            "@drawable/app"
+        );
         assert_eq!(attribute(application, "android:icon").origin, "app");
         // The forced winner comes first, the shadowed definition stays traced.
         assert_eq!(
@@ -920,11 +935,7 @@ mod tests {
 
         assert_eq!(
             origins(&merged, "android:label"),
-            vec![
-                "app".to_string(),
-                "lib".to_string(),
-                "feature".to_string()
-            ]
+            vec!["app".to_string(), "lib".to_string(), "feature".to_string()]
         );
         assert!(origins(&merged, "android:missing").is_empty());
     }
@@ -1073,7 +1084,10 @@ mod tests {
         let manifests = [
             entry("app", r#"<manifest package="p" />"#),
             entry("empty", ""),
-            entry("app", r#"<manifest><application android:label="A" /></manifest>"#),
+            entry(
+                "app",
+                r#"<manifest><application android:label="A" /></manifest>"#,
+            ),
         ];
 
         assert_eq!(
@@ -1210,7 +1224,10 @@ mod tests {
         assert_eq!(attribute(&merged, "package").value, "com.example.app");
         assert_eq!(attribute(&merged, "package").origin, "INJECTED");
         // No annotation on the attribute line: the element's origin is used.
-        assert_eq!(attribute(&merged, "android:versionCode").origin, "blame.txt");
+        assert_eq!(
+            attribute(&merged, "android:versionCode").origin,
+            "blame.txt"
+        );
 
         let application = find(&merged, "application")[0];
         assert_eq!(
@@ -1239,8 +1256,9 @@ mod tests {
         );
         assert_eq!(
             attribute_origin_trail(&merged, "android:label", "manifest:application"),
-            vec!["manifest:application:android:label <- app/AndroidManifest.xml:3:9-41"
-                .to_string()]
+            vec![
+                "manifest:application:android:label <- app/AndroidManifest.xml:3:9-41".to_string()
+            ]
         );
         // The line-number prefixes are gone from the rendered document.
         let xml = to_xml(&merged);
@@ -1268,7 +1286,10 @@ mod tests {
         );
 
         let crlf = BLAME.replace('\n', "\r\n");
-        assert_eq!(parse_blame("blame.txt", &crlf), parse_blame("blame.txt", BLAME));
+        assert_eq!(
+            parse_blame("blame.txt", &crlf),
+            parse_blame("blame.txt", BLAME)
+        );
     }
 
     #[test]

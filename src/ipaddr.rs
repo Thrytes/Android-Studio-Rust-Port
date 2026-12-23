@@ -197,10 +197,7 @@ mod tests {
     fn ipv4_accepts_dotted_quad() {
         assert_eq!(parse_ipv4("192.168.1.5"), Some([192, 168, 1, 5]));
         assert_eq!(parse_ipv4("0.0.0.0"), Some([0, 0, 0, 0]));
-        assert_eq!(
-            parse_ipv4("255.255.255.255"),
-            Some([255, 255, 255, 255])
-        );
+        assert_eq!(parse_ipv4("255.255.255.255"), Some([255, 255, 255, 255]));
     }
 
     #[test]

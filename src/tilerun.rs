@@ -11,8 +11,7 @@
 ///
 /// It belongs to the clockwork package because the tile host predates Wear OS
 /// being folded into the Android platform, so the name is kept verbatim.
-const START_TILE_PREVIEW: &str =
-    "com.google.android.clockwork.tiles.action.START_TILE_PREVIEW";
+const START_TILE_PREVIEW: &str = "com.google.android.clockwork.tiles.action.START_TILE_PREVIEW";
 
 /// One tile run configuration: what to build, which service to show, where.
 #[derive(Debug, Clone, PartialEq, Eq)]

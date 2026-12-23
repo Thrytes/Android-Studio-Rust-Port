@@ -58,7 +58,11 @@ pub fn parse(text: &str) -> Vec<Decl> {
     }
 
     // Stable order keeps summaries and tests independent of declaration order.
-    decls.sort_by(|a, b| a.module.cmp(&b.module).then_with(|| a.config.cmp(&b.config)));
+    decls.sort_by(|a, b| {
+        a.module
+            .cmp(&b.module)
+            .then_with(|| a.config.cmp(&b.config))
+    });
     decls
 }
 

@@ -460,7 +460,10 @@ mod tests {
                 case("A", "d", "skipped"),
             ],
         );
-        assert_eq!(summary(&imported), "4 case(s): 2 passed, 1 failed, 1 skipped");
+        assert_eq!(
+            summary(&imported),
+            "4 case(s): 2 passed, 1 failed, 1 skipped"
+        );
     }
 
     #[test]
@@ -550,8 +553,14 @@ mod tests {
     fn import_reports_skips_empty_documents() {
         let runs = import_reports(&[
             ("a.xml".to_string(), SAMPLE.to_string()),
-            ("empty.xml".to_string(), "<testsuite name=\"A\"/>".to_string()),
-            ("b.xml".to_string(), "<testsuite name=\"B\"><testcase name=\"x\"/></testsuite>".to_string()),
+            (
+                "empty.xml".to_string(),
+                "<testsuite name=\"A\"/>".to_string(),
+            ),
+            (
+                "b.xml".to_string(),
+                "<testsuite name=\"B\"><testcase name=\"x\"/></testsuite>".to_string(),
+            ),
         ]);
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0].path, "a.xml");

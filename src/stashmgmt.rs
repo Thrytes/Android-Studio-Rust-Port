@@ -152,10 +152,7 @@ mod tests {
 
     #[test]
     fn create_command_with_untracked() {
-        assert_eq!(
-            create_command("wip", true),
-            "git stash push -u -m \"wip\""
-        );
+        assert_eq!(create_command("wip", true), "git stash push -u -m \"wip\"");
     }
 
     #[test]

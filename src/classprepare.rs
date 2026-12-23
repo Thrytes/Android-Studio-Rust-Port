@@ -98,10 +98,7 @@ mod tests {
     #[test]
     fn parse_two_sorted() {
         let states = parse("class com.b loaded\nprepare com.a\n");
-        assert_eq!(
-            names(&states),
-            vec![("com.a", true), ("com.b", true)]
-        );
+        assert_eq!(names(&states), vec![("com.a", true), ("com.b", true)]);
     }
 
     #[test]

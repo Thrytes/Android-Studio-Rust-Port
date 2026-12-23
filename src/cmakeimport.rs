@@ -260,10 +260,7 @@ fn abi_filters(line: &str) -> Vec<String> {
     // The list lives inside a block; stopping at the first closing brace keeps
     // unrelated quoted strings later on the line out of the model.
     let rest = &line[index + "abiFilters".len()..];
-    let rest = rest
-        .split(['}', ')'])
-        .next()
-        .unwrap_or(rest);
+    let rest = rest.split(['}', ')']).next().unwrap_or(rest);
     let quoted = quoted_strings(rest);
     if !quoted.is_empty() {
         return quoted;
@@ -446,8 +443,9 @@ mod tests {
     #[test]
     fn merges_models() {
         let first = parse("add_library(a SHARED a.cpp)\n-DANDROID_ABI=x86_64\n");
-        let second =
-            parse("add_executable(b main.cpp)\n-DANDROID_ABI=arm64-v8a\n-DCMAKE_BUILD_TYPE=Release\n");
+        let second = parse(
+            "add_executable(b main.cpp)\n-DANDROID_ABI=arm64-v8a\n-DCMAKE_BUILD_TYPE=Release\n",
+        );
         let merged = merge(&[first, second]);
         assert_eq!(merged.targets, ["a", "b"]);
         assert_eq!(merged.abis, ["arm64-v8a", "x86_64"]);
@@ -472,10 +470,7 @@ mod tests {
         assert!(model.targets.is_empty());
         assert!(model.abis.is_empty());
         assert!(model.build_types.is_empty());
-        assert_eq!(
-            summary(&model),
-            "0 target(s), 0 ABI(s), 0 build type(s)"
-        );
+        assert_eq!(summary(&model), "0 target(s), 0 ABI(s), 0 build type(s)");
     }
 
     #[test]

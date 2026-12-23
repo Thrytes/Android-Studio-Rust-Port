@@ -121,17 +121,9 @@ pub fn project(camera: &Camera, point: (f32, f32, f32), fov: f32) -> Option<(f32
 
     // Camera basis: forward follows the view, right stays horizontal, and up
     // is forward crossed with right so the three axes stay perpendicular.
-    let forward = (
-        cos_pitch * sin_yaw,
-        sin_pitch,
-        cos_pitch * cos_yaw,
-    );
+    let forward = (cos_pitch * sin_yaw, sin_pitch, cos_pitch * cos_yaw);
     let right = (cos_yaw, 0.0, -sin_yaw);
-    let up = (
-        -sin_pitch * sin_yaw,
-        cos_pitch,
-        -sin_pitch * cos_yaw,
-    );
+    let up = (-sin_pitch * sin_yaw, cos_pitch, -sin_pitch * cos_yaw);
 
     let dx = point.0 - camera.x;
     let dy = point.1 - camera.y;
@@ -299,7 +291,10 @@ mod tests {
         };
         let (dx, dy, dz) = forward(&camera, 3.0);
         assert_close((dx * dx + dy * dy + dz * dz).sqrt(), 3.0);
-        assert_close(dz, 3.0 * 22.0f32.to_radians().cos() * 37.0f32.to_radians().cos());
+        assert_close(
+            dz,
+            3.0 * 22.0f32.to_radians().cos() * 37.0f32.to_radians().cos(),
+        );
     }
 
     #[test]

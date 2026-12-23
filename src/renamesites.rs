@@ -283,8 +283,11 @@ mod tests {
 
     #[test]
     fn unrelated_longer_identifier_untouched() {
-        let (text, count) =
-            rename_in_text("symbol symbolLong my_symbol symbol_1 symbol", "symbol", "renamed");
+        let (text, count) = rename_in_text(
+            "symbol symbolLong my_symbol symbol_1 symbol",
+            "symbol",
+            "renamed",
+        );
         assert_eq!(text, "renamed symbolLong my_symbol symbol_1 renamed");
         assert_eq!(count, 2);
     }
@@ -334,7 +337,10 @@ mod tests {
             ("c.kt".to_string(), "symbol".to_string(), false),
         ];
         let results = rename_buffers(&buffers, "symbol", "renamed");
-        assert_eq!(results.iter().map(|r| r.replaced).collect::<Vec<_>>(), vec![2, 0, 1]);
+        assert_eq!(
+            results.iter().map(|r| r.replaced).collect::<Vec<_>>(),
+            vec![2, 0, 1]
+        );
         assert_eq!(summary(&results), (2, 3));
     }
 

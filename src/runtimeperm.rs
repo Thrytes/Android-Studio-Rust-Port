@@ -212,14 +212,20 @@ com.app.permission.CAMERA granted=true policy=false
             perm("com.app.permission.CONTACTS", true, false),
             perm("com.app.permission.LOCATION", true, false),
         ];
-        assert_eq!(summary(&before, &after), "3 permission(s): 1 revoked, 2 still granted");
+        assert_eq!(
+            summary(&before, &after),
+            "3 permission(s): 1 revoked, 2 still granted"
+        );
     }
 
     #[test]
     fn empty_inputs_summarise_to_zero() {
         assert!(parse("").is_empty());
         assert!(asks_again(&[], &[]).is_empty());
-        assert_eq!(summary(&[], &[]), "0 permission(s): 0 revoked, 0 still granted");
+        assert_eq!(
+            summary(&[], &[]),
+            "0 permission(s): 0 revoked, 0 still granted"
+        );
         assert!(revoke_targets(&[]).is_empty());
         assert!(revoke_commands("pkg", &[]).is_empty());
         assert!(policy_blocked(&[]).is_empty());

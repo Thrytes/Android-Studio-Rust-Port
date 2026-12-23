@@ -165,9 +165,7 @@ impl Session {
     /// Restrict the list to one kind; an unknown kind shows everything.
     pub fn set_filter(&mut self, kind: Option<&str>) {
         self.filter = match kind {
-            Some(kind)
-                if ["changed", "identical", "left-only", "right-only"].contains(&kind) =>
-            {
+            Some(kind) if ["changed", "identical", "left-only", "right-only"].contains(&kind) => {
                 Some(kind.to_string())
             }
             _ => None,

@@ -45,8 +45,7 @@ pub fn parse_snapshot(path: &str, text: &str) -> Snapshot {
             if let Some((name, _)) = table_ref(&tokens, next) {
                 tables.entry(name).or_insert(0);
             }
-        } else if is_word(tokens.get(index), "INSERT") && is_word(tokens.get(index + 1), "INTO")
-        {
+        } else if is_word(tokens.get(index), "INSERT") && is_word(tokens.get(index + 1), "INTO") {
             if let Some((name, _)) = table_ref(&tokens, index + 2) {
                 *tables.entry(name).or_insert(0) += 1;
             }
@@ -112,10 +111,10 @@ pub fn query(text: &str, snapshot: &Snapshot, sql: &str) -> Result<Vec<String>, 
     if !is_word(tokens.first(), "SELECT") {
         return Err("only SELECT queries are supported".to_string());
     }
-    let from = find_keyword(&tokens, "FROM", 1)
-        .ok_or_else(|| "query has no FROM clause".to_string())?;
-    let (table, _) = table_ref(&tokens, from + 1)
-        .ok_or_else(|| "query has no table name".to_string())?;
+    let from =
+        find_keyword(&tokens, "FROM", 1).ok_or_else(|| "query has no FROM clause".to_string())?;
+    let (table, _) =
+        table_ref(&tokens, from + 1).ok_or_else(|| "query has no table name".to_string())?;
     if table_rows(snapshot, &table).is_none() {
         return Err(format!("table not found: {table}"));
     }
@@ -201,9 +200,7 @@ fn lex(text: &str) -> Vec<Token> {
             }
         } else if current == '/' && chars.get(index + 1) == Some(&'*') {
             index += 2;
-            while index + 1 < chars.len()
-                && !(chars[index] == '*' && chars[index + 1] == '/')
-            {
+            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
                 index += 1;
             }
             index = (index + 2).min(chars.len());
@@ -677,10 +674,7 @@ mod tests {
     fn summary_counts_tables_and_rows() {
         let snapshot = Snapshot {
             path: "app.db".to_string(),
-            tables: vec![
-                ("notes".to_string(), 20),
-                ("users".to_string(), 20),
-            ],
+            tables: vec![("notes".to_string(), 20), ("users".to_string(), 20)],
         };
         assert_eq!(summary(&snapshot), "2 table(s), 40 row(s)");
     }

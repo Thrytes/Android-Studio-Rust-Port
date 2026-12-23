@@ -200,7 +200,10 @@ fn capitalize(word: &str) -> String {
         return String::new();
     };
     let rest: String = chars.collect();
-    if rest.chars().all(|ch| ch.is_uppercase() || !ch.is_alphabetic()) {
+    if rest
+        .chars()
+        .all(|ch| ch.is_uppercase() || !ch.is_alphabetic())
+    {
         format!("{}{}", first.to_uppercase(), rest.to_lowercase())
     } else {
         format!("{}{}", first.to_uppercase(), rest)
@@ -382,12 +385,7 @@ fn is_method_start(lines: &[(&str, &str)], masks: &[Vec<bool>], index: usize) ->
 }
 
 /// Brace depth at the start of `target`, counted from the start of `index`.
-fn depth_between(
-    lines: &[(&str, &str)],
-    masks: &[Vec<bool>],
-    index: usize,
-    target: usize,
-) -> i32 {
+fn depth_between(lines: &[(&str, &str)], masks: &[Vec<bool>], index: usize, target: usize) -> i32 {
     let mut depth = 0i32;
     for line_index in index..target {
         let chars: Vec<char> = lines[line_index].0.chars().collect();
@@ -434,16 +432,14 @@ fn is_control_word(word: &str) -> bool {
 fn looks_like_declaration_start(word: &str) -> bool {
     is_modifier(word)
         || is_primitive(word)
-        || word
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_uppercase())
+        || word.chars().next().is_some_and(|ch| ch.is_uppercase())
 }
 
 fn is_modifier(word: &str) -> bool {
     matches!(
         word,
-        "public" | "private"
+        "public"
+            | "private"
             | "protected"
             | "internal"
             | "static"
@@ -469,7 +465,8 @@ fn is_modifier(word: &str) -> bool {
 fn is_primitive(word: &str) -> bool {
     matches!(
         word,
-        "void" | "int"
+        "void"
+            | "int"
             | "long"
             | "short"
             | "byte"

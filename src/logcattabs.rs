@@ -358,7 +358,10 @@ impl TabSet {
             .active()
             .map(|view| view.tab.name.as_str())
             .unwrap_or("");
-        format!("{} Logcat tab(s): {views}; active {active}", self.views.len())
+        format!(
+            "{} Logcat tab(s): {views}; active {active}",
+            self.views.len()
+        )
     }
 }
 
@@ -397,10 +400,7 @@ mod tests {
 
     #[test]
     fn colon_is_not_a_separator() {
-        assert_eq!(
-            parse("App: tag:MyTag"),
-            vec![tab("App: tag:MyTag", "")]
-        );
+        assert_eq!(parse("App: tag:MyTag"), vec![tab("App: tag:MyTag", "")]);
     }
 
     #[test]
@@ -416,15 +416,24 @@ mod tests {
     #[test]
     fn add_updates_an_existing_tab() {
         let tabs = vec![tab("Device", "emulator-5554")];
-        assert_eq!(add(&tabs, "Device", "emulator-5556"), vec![tab("Device", "emulator-5556")]);
+        assert_eq!(
+            add(&tabs, "Device", "emulator-5556"),
+            vec![tab("Device", "emulator-5556")]
+        );
         assert_eq!(add(&tabs, "  ", "ignored"), tabs);
     }
 
     #[test]
     fn active_matches_the_exact_name() {
         let tabs = vec![tab("Device", "a"), tab("Device 2", "b")];
-        assert_eq!(active(&tabs, "Device").map(|t| t.filter.as_str()), Some("a"));
-        assert_eq!(active(&tabs, "Device 2").map(|t| t.filter.as_str()), Some("b"));
+        assert_eq!(
+            active(&tabs, "Device").map(|t| t.filter.as_str()),
+            Some("a")
+        );
+        assert_eq!(
+            active(&tabs, "Device 2").map(|t| t.filter.as_str()),
+            Some("b")
+        );
         assert_eq!(active(&tabs, "Device 3"), None);
     }
 

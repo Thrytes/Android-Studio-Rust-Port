@@ -81,11 +81,7 @@ pub fn visible(layout: &Layout) -> Vec<&String> {
 /// Panels keep their stored order; [`parse`] sorts them again on read, so a
 /// rendered layout always parses back to itself.
 pub fn render(layout: &Layout) -> String {
-    format!(
-        "panels={} focus={}",
-        layout.panels.join(","),
-        layout.focus
-    )
+    format!("panels={} focus={}", layout.panels.join(","), layout.focus)
 }
 
 /// One-line description, such as `2 panel(s): build, editor (focus editor)`.
@@ -151,10 +147,7 @@ mod tests {
     #[test]
     fn visible_skips_empty_names() {
         let current = layout(&["build", "", "editor"], "editor");
-        let names: Vec<&str> = visible(&current)
-            .into_iter()
-            .map(String::as_str)
-            .collect();
+        let names: Vec<&str> = visible(&current).into_iter().map(String::as_str).collect();
         assert_eq!(names, ["build", "editor"]);
     }
 

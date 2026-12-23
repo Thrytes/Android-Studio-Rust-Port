@@ -171,7 +171,10 @@ fn attribute<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 
         // Whole local name only: `isRoundish` and `xisRound` are not `isRound`.
         // A colon is a namespace separator, not part of the local name.
-        if text[..start].chars().next_back().is_some_and(is_name_continue)
+        if text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(is_name_continue)
             || text[after..].chars().next().is_some_and(is_name_continue)
         {
             continue;
@@ -268,7 +271,10 @@ mod tests {
     fn fallback_orders_exact_then_base_then_other() {
         let list = variants(&["hero", "hero-notround", "hero-round"]);
         assert_eq!(fallback(&list, "round"), vec![&list[2], &list[0], &list[1]]);
-        assert_eq!(fallback(&list, "square"), vec![&list[1], &list[0], &list[2]]);
+        assert_eq!(
+            fallback(&list, "square"),
+            vec![&list[1], &list[0], &list[2]]
+        );
     }
 
     #[test]

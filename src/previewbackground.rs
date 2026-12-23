@@ -40,7 +40,10 @@ pub fn parse_color(value: &str) -> Option<(u8, u8, u8)> {
         return parse_hex(hex);
     }
     // `0x` is the Kotlin integer literal form; unlike `#` it carries no alpha.
-    if let Some(hex) = value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
+    if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
         if hex.len() != 6 {
             return None;
         }
@@ -150,7 +153,11 @@ fn parse_hex(hex: &str) -> Option<(u8, u8, u8)> {
     }
     match hex.len() {
         // Short form: one digit per channel, repeated to fill the byte.
-        3 => Some((byte(&hex[0..1])? * 17, byte(&hex[1..2])? * 17, byte(&hex[2..3])? * 17)),
+        3 => Some((
+            byte(&hex[0..1])? * 17,
+            byte(&hex[1..2])? * 17,
+            byte(&hex[2..3])? * 17,
+        )),
         6 => Some((byte(&hex[0..2])?, byte(&hex[2..4])?, byte(&hex[4..6])?)),
         // Android writes `#AARRGGBB`; alpha is dropped because a preview
         // background is painted opaque.
@@ -281,7 +288,10 @@ mod tests {
         // A colour alone paints nothing: the Compose preview background is
         // off unless showBackground is true.
         assert_eq!(
-            effective(&params(&[("backgroundColor", "\"#FF0000\"")]), Some((1, 2, 3))),
+            effective(
+                &params(&[("backgroundColor", "\"#FF0000\"")]),
+                Some((1, 2, 3))
+            ),
             None
         );
         assert_eq!(
@@ -320,14 +330,23 @@ mod tests {
     #[test]
     fn effective_uses_the_theme_only_when_visible() {
         let theme = Some((10, 20, 30));
-        assert_eq!(effective(&params(&[("showBackground", "true")]), theme), theme);
+        assert_eq!(
+            effective(&params(&[("showBackground", "true")]), theme),
+            theme
+        );
         assert_eq!(effective(&[], theme), None);
-        assert_eq!(effective(&params(&[("showBackground", "false")]), theme), None);
+        assert_eq!(
+            effective(&params(&[("showBackground", "false")]), theme),
+            None
+        );
     }
 
     #[test]
     fn effective_theme_is_none_without_a_theme() {
-        assert_eq!(effective(&params(&[("showBackground", "true")]), None), None);
+        assert_eq!(
+            effective(&params(&[("showBackground", "true")]), None),
+            None
+        );
     }
 
     #[test]
@@ -345,6 +364,9 @@ mod tests {
     #[test]
     fn label_without_a_colour_is_hidden() {
         assert_eq!(label(&[]), "background: hidden");
-        assert_eq!(label(&params(&[("showBackground", "true")])), "background: hidden");
+        assert_eq!(
+            label(&params(&[("showBackground", "true")])),
+            "background: hidden"
+        );
     }
 }

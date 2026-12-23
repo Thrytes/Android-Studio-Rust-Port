@@ -330,10 +330,16 @@ pub fn validate_layout(value: &str) -> Result<(), String> {
         ));
     }
     if !chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_') {
-        return Err(format!("layout name '{}' must be lowercase snake case", name));
+        return Err(format!(
+            "layout name '{}' must be lowercase snake case",
+            name
+        ));
     }
     if name.ends_with('_') || name.contains("__") {
-        return Err(format!("layout name '{}' must be lowercase snake case", name));
+        return Err(format!(
+            "layout name '{}' must be lowercase snake case",
+            name
+        ));
     }
     Ok(())
 }

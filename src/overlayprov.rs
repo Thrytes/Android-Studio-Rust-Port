@@ -362,13 +362,17 @@ mod tests {
         assert!(!entries.contains(&("string", "gone")));
         // parse promises a sorted catalog.
         assert!(parsed.windows(2).all(|pair| {
-            (&pair[0].kind, &pair[0].name, &pair[0].source_set, &pair[0].path)
-                <= (
-                    &pair[1].kind,
-                    &pair[1].name,
-                    &pair[1].source_set,
-                    &pair[1].path,
-                )
+            (
+                &pair[0].kind,
+                &pair[0].name,
+                &pair[0].source_set,
+                &pair[0].path,
+            ) <= (
+                &pair[1].kind,
+                &pair[1].name,
+                &pair[1].source_set,
+                &pair[1].path,
+            )
         }));
     }
 
@@ -400,7 +404,10 @@ mod tests {
     #[test]
     fn a_main_named_directory_does_not_mask_the_real_source_set() {
         let xml = r#"<string name="title">x</string>"#;
-        let files = [file("D:/work/main/app/src/free/res/values/strings.xml", xml)];
+        let files = [file(
+            "D:/work/main/app/src/free/res/values/strings.xml",
+            xml,
+        )];
         assert_eq!(parse(&files)[0].source_set, "free");
     }
 
@@ -420,7 +427,12 @@ mod tests {
         let resources = [
             res("string", "title", "main", "src/main/res/values/strings.xml"),
             res("string", "title", "free", "src/free/res/values/strings.xml"),
-            res("string", "title", "debug", "src/debug/res/values/strings.xml"),
+            res(
+                "string",
+                "title",
+                "debug",
+                "src/debug/res/values/strings.xml",
+            ),
             res("string", "title", "test", "src/test/res/values/strings.xml"),
             res("string", "other", "main", "src/main/res/values/strings.xml"),
         ];
@@ -445,8 +457,18 @@ mod tests {
     #[test]
     fn winner_breaks_priority_ties_by_path() {
         let resources = [
-            res("drawable", "icon", "main", "src/main/res/drawable-xhdpi/icon.png"),
-            res("drawable", "icon", "main", "src/main/res/drawable-hdpi/icon.png"),
+            res(
+                "drawable",
+                "icon",
+                "main",
+                "src/main/res/drawable-xhdpi/icon.png",
+            ),
+            res(
+                "drawable",
+                "icon",
+                "main",
+                "src/main/res/drawable-hdpi/icon.png",
+            ),
         ];
         let chosen = winner(&resources, "drawable", "icon", "free", "debug").unwrap();
         assert_eq!(chosen.path, "src/main/res/drawable-hdpi/icon.png");
@@ -460,7 +482,10 @@ mod tests {
             res("string", "subtitle", "main", "c"),
             res("drawable", "icon", "main", "d"),
         ];
-        assert_eq!(summary(&resources), "4 resource(s), 1 with competing versions");
+        assert_eq!(
+            summary(&resources),
+            "4 resource(s), 1 with competing versions"
+        );
     }
 
     #[test]

@@ -74,7 +74,9 @@ pub fn parse_junit(xml: &str) -> Vec<ClassNode> {
             continue;
         }
         if rest.starts_with("<!") {
-            let Some(end) = find_doctype_end(rest) else { break };
+            let Some(end) = find_doctype_end(rest) else {
+                break;
+            };
             pos += end;
             continue;
         }
@@ -133,13 +135,9 @@ pub fn parse_junit(xml: &str) -> Vec<ClassNode> {
                     if let Some(node) = nodes.get_mut(index) {
                         node.cases.push(CaseResult {
                             class: node.class.clone(),
-                            method: attr_value(content, "name")
-                                .unwrap_or("")
-                                .to_string(),
+                            method: attr_value(content, "name").unwrap_or("").to_string(),
                             outcome: "passed".to_string(),
-                            duration_ms: attr_value(content, "time")
-                                .map(duration_ms)
-                                .unwrap_or(0),
+                            duration_ms: attr_value(content, "time").map(duration_ms).unwrap_or(0),
                             message: None,
                             frame: None,
                         });
@@ -197,7 +195,10 @@ pub fn tree(nodes: &[ClassNode]) -> Vec<(usize, String)> {
         for case in &node.cases {
             rows.push((
                 1,
-                format!("{} - {} ({} ms)", case.method, case.outcome, case.duration_ms),
+                format!(
+                    "{} - {} ({} ms)",
+                    case.method, case.outcome, case.duration_ms
+                ),
             ));
         }
     }
@@ -308,7 +309,9 @@ fn duration_ms(value: &str) -> u64 {
 fn parse_frame(text: &str) -> Option<(String, usize)> {
     for line in text.lines() {
         let line = line.trim();
-        let Some(open) = line.rfind('(') else { continue };
+        let Some(open) = line.rfind('(') else {
+            continue;
+        };
         let Some(close) = line[open..].rfind(')') else {
             continue;
         };
@@ -349,9 +352,7 @@ fn tag_name(body: &str) -> &str {
 fn attr_value<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
     let mut rest = tag.trim_start();
     // Skip the element name; it is not an attribute.
-    let name_end = rest
-        .find(|c: char| c.is_whitespace())
-        .unwrap_or(rest.len());
+    let name_end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
     rest = &rest[name_end..];
 
     loop {
@@ -423,7 +424,10 @@ fn entity_char(entity: &str) -> Option<char> {
     }
 
     let number = entity.strip_prefix('#')?;
-    let value = match number.strip_prefix('x').or_else(|| number.strip_prefix('X')) {
+    let value = match number
+        .strip_prefix('x')
+        .or_else(|| number.strip_prefix('X'))
+    {
         Some(hex) => u32::from_str_radix(hex, 16).ok()?,
         None => number.parse().ok()?,
     };
@@ -501,7 +505,10 @@ mod tests {
 
         assert_eq!(cases[1].method, "testFail");
         assert_eq!(cases[1].outcome, "failed");
-        assert_eq!(cases[1].message.as_deref(), Some("expected:<1> but was:<2>"));
+        assert_eq!(
+            cases[1].message.as_deref(),
+            Some("expected:<1> but was:<2>")
+        );
         assert_eq!(
             source_frame(&cases[1]),
             Some(("FooTest.kt".to_string(), 42))

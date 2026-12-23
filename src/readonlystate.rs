@@ -38,7 +38,10 @@ pub fn from_permissions(path: &str, writable: bool) -> FileState {
 /// Accepts the long and short spellings (`readonly`, `ro`, `r`); anything
 /// else - including `rw` - means the file is writable.
 pub fn parse(path: &str, attribute: &str) -> FileState {
-    let readonly = matches!(attribute.trim().to_ascii_lowercase().as_str(), "readonly" | "ro" | "r");
+    let readonly = matches!(
+        attribute.trim().to_ascii_lowercase().as_str(),
+        "readonly" | "ro" | "r"
+    );
     FileState {
         path: path.to_string(),
         readonly,

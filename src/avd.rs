@@ -338,8 +338,7 @@ impl ProfileBuilder {
 }
 
 fn number(attributes: &str, name: &str) -> Option<u32> {
-    attribute(attributes, name)
-        .and_then(|value| value.trim().parse().ok())
+    attribute(attributes, name).and_then(|value| value.trim().parse().ok())
 }
 
 /// One element tag from the simple XML subset.
@@ -643,7 +642,10 @@ mod tests {
         assert_eq!(info.path, path);
         assert_eq!(info.target, "android-34");
         assert_eq!(info.abi, "x86_64");
-        assert_eq!(info.sysdir, "system-images\\android-34\\google_apis\\x86_64\\");
+        assert_eq!(
+            info.sysdir,
+            "system-images\\android-34\\google_apis\\x86_64\\"
+        );
         assert_eq!(info.device, "pixel_7");
         assert_eq!(info.ram_mb, Some(4096));
     }
@@ -829,7 +831,10 @@ mod tests {
             Some("Pixel_7_API_34")
         );
         assert_eq!(parsed.get("abi.type").map(String::as_str), Some("x86_64"));
-        assert_eq!(parsed.get("hw.cpu.arch").map(String::as_str), Some("x86_64"));
+        assert_eq!(
+            parsed.get("hw.cpu.arch").map(String::as_str),
+            Some("x86_64")
+        );
         assert_eq!(parsed.get("hw.ramSize").map(String::as_str), Some("2048"));
         assert_eq!(parsed.get("hw.cpu.ncore").map(String::as_str), Some("4"));
         assert_eq!(parsed.get("hw.lcd.width").map(String::as_str), Some("1080"));

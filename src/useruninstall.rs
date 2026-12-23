@@ -180,9 +180,8 @@ User 10:
 
     #[test]
     fn dedupes_repeated_installs() {
-        let entries = parse(
-            "User 0:\npackage:com.app\npackage:com.app\nUser 10:\npackage:com.app\n",
-        );
+        let entries =
+            parse("User 0:\npackage:com.app\npackage:com.app\nUser 10:\npackage:com.app\n");
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].user, 0);
         assert_eq!(entries[1].user, 10);
@@ -238,7 +237,10 @@ User 10:
     fn users_and_packages_for_one_user() {
         let entries = parse(TWO_USERS);
         assert_eq!(users(&entries), vec![0, 10]);
-        assert_eq!(packages_for(&entries, 10), vec!["com.secondary", "com.shared"]);
+        assert_eq!(
+            packages_for(&entries, 10),
+            vec!["com.secondary", "com.shared"]
+        );
         assert!(packages_for(&entries, 99).is_empty());
         assert!(users(&[]).is_empty());
     }

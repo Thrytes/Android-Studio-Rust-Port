@@ -56,7 +56,10 @@ pub fn validate(rule: &ExceptionRule) -> Result<(), String> {
         return Err("exception class is empty".to_string());
     }
     if rule.class.chars().any(char::is_whitespace) {
-        return Err(format!("exception class `{}` contains whitespace", rule.class));
+        return Err(format!(
+            "exception class `{}` contains whitespace",
+            rule.class
+        ));
     }
     Ok(())
 }
@@ -183,7 +186,8 @@ mod tests {
 
     #[test]
     fn parses_two_rules() {
-        let rules = parse_rules("uncaught java.lang.IllegalStateException\ncaught RuntimeException\n");
+        let rules =
+            parse_rules("uncaught java.lang.IllegalStateException\ncaught RuntimeException\n");
         assert_eq!(
             rules,
             vec![
@@ -240,8 +244,14 @@ mod tests {
 
     #[test]
     fn matches_simple_name() {
-        assert!(class_matches("RuntimeException", "java.lang.RuntimeException"));
-        assert!(class_matches("java.lang.RuntimeException", "com.example.RuntimeException"));
+        assert!(class_matches(
+            "RuntimeException",
+            "java.lang.RuntimeException"
+        ));
+        assert!(class_matches(
+            "java.lang.RuntimeException",
+            "com.example.RuntimeException"
+        ));
     }
 
     #[test]
@@ -259,7 +269,10 @@ mod tests {
 
     #[test]
     fn suspends_on_caught() {
-        let rules = vec![rule("java.lang.Exception", "uncaught"), rule("java.lang.Exception", "caught")];
+        let rules = vec![
+            rule("java.lang.Exception", "uncaught"),
+            rule("java.lang.Exception", "caught"),
+        ];
         let hit = suspend(&rules, "java.lang.Exception", true).unwrap();
         assert_eq!(hit.policy, "caught");
     }

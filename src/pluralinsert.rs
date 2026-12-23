@@ -121,9 +121,7 @@ pub fn parse(text: &str) -> Vec<(String, String)> {
 
 /// Whether the text contains the `other` item Android requires.
 pub fn has_other(text: &str) -> bool {
-    parse(text)
-        .iter()
-        .any(|(quantity, _)| quantity == "other")
+    parse(text).iter().any(|(quantity, _)| quantity == "other")
 }
 
 /// Indentation of the first `<item>` line, when it starts its own line.
@@ -146,8 +144,7 @@ fn add_item(text: &str, quantity: &str, value: &str) -> Result<String, String> {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let line_start = text[..close].rfind('\n').map_or(0, |index| index + 1);
     let leading = &text[line_start..close];
-    let item_indent =
-        first_item_indent(text).unwrap_or_else(|| format!("{leading}    "));
+    let item_indent = first_item_indent(text).unwrap_or_else(|| format!("{leading}    "));
     let item = format!("{item_indent}<item quantity=\"{quantity}\">{value}</item>");
 
     // On its own line the closing tag keeps its indentation, so insert at the
@@ -184,13 +181,12 @@ pub fn insert(text: &str, quantity: &str, value: &str) -> Result<String, String>
     }
 
     let spans = item_spans(text);
-    let updated = if let Some((_, start, end)) =
-        spans.iter().find(|(existing, _, _)| existing == quantity)
-    {
-        format!("{}{}{}", &text[..*start], value, &text[*end..])
-    } else {
-        add_item(text, quantity, value)?
-    };
+    let updated =
+        if let Some((_, start, end)) = spans.iter().find(|(existing, _, _)| existing == quantity) {
+            format!("{}{}{}", &text[..*start], value, &text[*end..])
+        } else {
+            add_item(text, quantity, value)?
+        };
 
     if !has_other(&updated) {
         return Err("result has no 'other' plural item".to_string());
@@ -264,7 +260,8 @@ mod tests {
 
     #[test]
     fn insert_errors_when_other_missing() {
-        let text = "<plurals name=\"count\">\n  <item quantity=\"one\">%d item</item>\n</plurals>\n";
+        let text =
+            "<plurals name=\"count\">\n  <item quantity=\"one\">%d item</item>\n</plurals>\n";
         assert!(insert(text, "two", "%d pairs").is_err());
     }
 

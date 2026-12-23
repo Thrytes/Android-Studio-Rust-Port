@@ -94,38 +94,62 @@ mod tests {
 
     #[test]
     fn clamps_font_below_and_above_range() {
-        let low = EditorSettings { font_size: 1.0, ..EditorSettings::default() };
+        let low = EditorSettings {
+            font_size: 1.0,
+            ..EditorSettings::default()
+        };
         assert_eq!(low.clamped().font_size, 8.0);
 
-        let high = EditorSettings { font_size: 100.0, ..EditorSettings::default() };
+        let high = EditorSettings {
+            font_size: 100.0,
+            ..EditorSettings::default()
+        };
         assert_eq!(high.clamped().font_size, 28.0);
 
         // Values already inside the range are kept exactly.
-        let inside = EditorSettings { font_size: 20.0, ..EditorSettings::default() };
+        let inside = EditorSettings {
+            font_size: 20.0,
+            ..EditorSettings::default()
+        };
         assert_eq!(inside.clamped().font_size, 20.0);
     }
 
     #[test]
     fn nan_font_falls_back_to_default() {
-        let settings = EditorSettings { font_size: f32::NAN, ..EditorSettings::default() };
+        let settings = EditorSettings {
+            font_size: f32::NAN,
+            ..EditorSettings::default()
+        };
         assert_eq!(settings.clamped().font_size, 13.0);
     }
 
     #[test]
     fn clamps_tab_size_below_and_above_range() {
-        let zero = EditorSettings { tab_size: 0, ..EditorSettings::default() };
+        let zero = EditorSettings {
+            tab_size: 0,
+            ..EditorSettings::default()
+        };
         assert_eq!(zero.clamped().tab_size, 1);
 
-        let huge = EditorSettings { tab_size: 99, ..EditorSettings::default() };
+        let huge = EditorSettings {
+            tab_size: 99,
+            ..EditorSettings::default()
+        };
         assert_eq!(huge.clamped().tab_size, 8);
     }
 
     #[test]
     fn soft_wrap_is_untouched() {
-        let wrapped = EditorSettings { soft_wrap: true, ..EditorSettings::default() };
+        let wrapped = EditorSettings {
+            soft_wrap: true,
+            ..EditorSettings::default()
+        };
         assert!(wrapped.clamped().soft_wrap);
 
-        let unwrapped = EditorSettings { soft_wrap: false, ..EditorSettings::default() };
+        let unwrapped = EditorSettings {
+            soft_wrap: false,
+            ..EditorSettings::default()
+        };
         assert!(!unwrapped.clamped().soft_wrap);
     }
 }

@@ -131,8 +131,18 @@ pub fn char_diff(expected: &str, actual: &str) -> Vec<(usize, char, char)> {
     };
     let expected = lines(expected);
     let actual = lines(actual);
-    let expected: Vec<char> = expected.get(line - 1).copied().unwrap_or("").chars().collect();
-    let actual: Vec<char> = actual.get(line - 1).copied().unwrap_or("").chars().collect();
+    let expected: Vec<char> = expected
+        .get(line - 1)
+        .copied()
+        .unwrap_or("")
+        .chars()
+        .collect();
+    let actual: Vec<char> = actual
+        .get(line - 1)
+        .copied()
+        .unwrap_or("")
+        .chars()
+        .collect();
 
     let mut diffs = Vec::new();
     let length = expected.len().max(actual.len());

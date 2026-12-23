@@ -105,10 +105,7 @@ pub fn conditions_met(fusing: bool, on_demand: bool) -> &'static str {
 /// Only an explicit `true` counts as fused; an absent override is reported as
 /// not fused here because this summary does not know the base flag.
 pub fn summary(entries: &[(String, Option<bool>)]) -> String {
-    let fused = entries
-        .iter()
-        .filter(|entry| entry.1 == Some(true))
-        .count();
+    let fused = entries.iter().filter(|entry| entry.1 == Some(true)).count();
     format!(
         "{} feature(s): {} fused, {} not fused",
         entries.len(),

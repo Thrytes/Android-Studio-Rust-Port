@@ -60,7 +60,10 @@ fn split_install_line(line: &str) -> Option<(&str, &str)> {
 
     // Path first: the version is a later token. Search from the right so the
     // version inside the path itself is not picked as the separator.
-    let version = line.split_whitespace().rev().find(|token| is_version(token))?;
+    let version = line
+        .split_whitespace()
+        .rev()
+        .find(|token| is_version(token))?;
     let start = line.rfind(version)?;
     let path = line[..start].trim();
     if path.is_empty() || !path.contains(version) {

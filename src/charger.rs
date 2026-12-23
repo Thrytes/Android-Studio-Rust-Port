@@ -92,7 +92,11 @@ pub fn transition(before: &str, after: &str, ac: bool) -> Transition {
         summary: format!(
             "{action}: level {before_level} -> {after_level} ({}), charger {}",
             if level_fixed { "fixed" } else { "changed" },
-            if state_ok { "as requested" } else { "not as requested" }
+            if state_ok {
+                "as requested"
+            } else {
+                "not as requested"
+            }
         ),
     }
 }
@@ -216,6 +220,9 @@ Current Battery Service state:
             true,
         );
         assert!(plugged.state_ok);
-        assert_eq!(plugged.action, "android.intent.action.ACTION_POWER_CONNECTED");
+        assert_eq!(
+            plugged.action,
+            "android.intent.action.ACTION_POWER_CONNECTED"
+        );
     }
 }

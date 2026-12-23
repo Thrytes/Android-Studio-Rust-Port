@@ -196,10 +196,16 @@ mod tests {
         assert_eq!(
             group(&sample()),
             vec![
-                ("com.app.Bar".to_string(), vec!["PathClassLoader(123)".to_string()]),
+                (
+                    "com.app.Bar".to_string(),
+                    vec!["PathClassLoader(123)".to_string()]
+                ),
                 (
                     "com.app.Foo".to_string(),
-                    vec!["BootClassLoader(1)".to_string(), "PathClassLoader(123)".to_string()],
+                    vec![
+                        "BootClassLoader(1)".to_string(),
+                        "PathClassLoader(123)".to_string()
+                    ],
                 ),
             ]
         );

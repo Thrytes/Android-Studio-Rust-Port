@@ -113,7 +113,11 @@ fn split_decorations(rest: &str) -> (Vec<String>, String) {
 /// widest row's glyph count is the number of concurrent lanes. Commit lines
 /// contribute only their graph prefix; the hash and subject are ignored.
 pub fn lane_count(lines: &[&str]) -> usize {
-    lines.iter().map(|line| graph_lanes(line)).max().unwrap_or(0)
+    lines
+        .iter()
+        .map(|line| graph_lanes(line))
+        .max()
+        .unwrap_or(0)
 }
 
 fn graph_lanes(line: &str) -> usize {
@@ -382,10 +386,7 @@ fn split_rename_arrow(text: &str) -> Option<&str> {
             '\\' if quoted => escaped = true,
             '"' => quoted = !quoted,
             ' ' if !quoted => {
-                if let Some(rest) = text
-                    .get(index..)
-                    .and_then(|tail| tail.strip_prefix(" -> "))
-                {
+                if let Some(rest) = text.get(index..).and_then(|tail| tail.strip_prefix(" -> ")) {
                     return Some(rest);
                 }
             }
@@ -660,9 +661,7 @@ mod tests {
 
     /// d (merge) -> b, c; b -> a; c -> a. Hashes are 7 hex chars like git's.
     fn diamond() -> Topology {
-        Topology::from_text(
-            "ddddddd bbbbbbb ccccccc\nbbbbbbb aaaaaaa\nccccccc aaaaaaa\naaaaaaa\n",
-        )
+        Topology::from_text("ddddddd bbbbbbb ccccccc\nbbbbbbb aaaaaaa\nccccccc aaaaaaa\naaaaaaa\n")
     }
 
     #[test]

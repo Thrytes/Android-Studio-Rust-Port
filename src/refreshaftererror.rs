@@ -94,10 +94,7 @@ mod tests {
 
     #[test]
     fn summary_reports_stale_and_refreshed_states() {
-        assert_eq!(
-            summary(&state(&[], true)),
-            "no errors, preview refreshed"
-        );
+        assert_eq!(summary(&state(&[], true)), "no errors, preview refreshed");
         assert_eq!(summary(&state(&[], false)), "no errors, preview stale");
         assert_eq!(
             summary(&state(&["Unresolved reference: Foo"], false)),

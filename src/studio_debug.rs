@@ -32,9 +32,8 @@ impl Studio {
         let result = (|| -> Result<String, String> {
             let transport =
                 crate::jdwp_transport::TcpTransport::connect(&format!("127.0.0.1:{port}"))?;
-            let mut client = crate::debugger_client::DebuggerClient::new(SessionTransport(
-                Box::new(transport),
-            ));
+            let mut client =
+                crate::debugger_client::DebuggerClient::new(SessionTransport(Box::new(transport)));
             client.handshake()?;
             let version = client.execute(1, 1, &[])?;
             let mut reader = crate::jdwp::Reader::new(&version);
@@ -50,8 +49,7 @@ impl Studio {
             self.debug_forward = Some((adb.clone(), serial.clone(), port));
             // The version request above already consumed request id 1.
             self.debug_request_id = 2;
-            self.debug
-                .set_state(crate::debugger::SessionState::Running);
+            self.debug.set_state(crate::debugger::SessionState::Running);
             Ok(format!(
                 "{vm_name} {vm_version} ({description}) - attached to pid {pid}"
             ))
@@ -134,8 +132,7 @@ impl Studio {
         payload: &[u8],
     ) -> Result<(), String> {
         let same = |prepared: &crate::debugger::JdwpCommand| {
-            prepared.command_set == command.command_set
-                && prepared.command == command.command
+            prepared.command_set == command.command_set && prepared.command == command.command
         };
         if same(&crate::debugger::all_threads()) {
             self.load_debug_threads(payload);
@@ -166,7 +163,11 @@ impl Studio {
     /// reported) instead of resurrecting the session on an unknown thread.
     pub fn accept_debug_suspension(&mut self, thread_id: u64) -> bool {
         if !self.debug.threads.is_empty()
-            && !self.debug.threads.iter().any(|thread| thread.id == thread_id)
+            && !self
+                .debug
+                .threads
+                .iter()
+                .any(|thread| thread.id == thread_id)
         {
             self.banner = Some(Banner::Error(format!(
                 "Ignored suspension for unknown thread {thread_id}."
@@ -416,11 +417,7 @@ impl Studio {
     }
 
     /// Delete the temporary breakpoint after stopping on the armed line.
-    pub fn debug_run_cursor_hit(
-        &mut self,
-        hit_line: usize,
-        temporary_id: &str,
-    ) -> Option<String> {
+    pub fn debug_run_cursor_hit(&mut self, hit_line: usize, temporary_id: &str) -> Option<String> {
         self.debug.finish_run_to_cursor(hit_line, temporary_id)
     }
 
@@ -618,18 +615,14 @@ mod tests {
         let (event, commands) = studio.poll_debug_event().unwrap().expect("one event");
         assert_eq!(event, DebugEvent::StepCompleted { thread: 9 });
         assert_eq!(commands, vec![crate::debugger::frames(9, 0, u32::MAX, 8)]);
-        assert_eq!(
-            studio.debug.state,
-            crate::debugger::SessionState::Paused
-        );
+        assert_eq!(studio.debug.state, crate::debugger::SessionState::Paused);
 
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn dual_debug_stop_routes_a_jni_transition() {
-        let root =
-            std::env::temp_dir().join(format!("rstudio-dual-debug-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rstudio-dual-debug-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let studio = studio_for(&root);

@@ -229,10 +229,7 @@ v1.1 def5678
             "ends.",
             "@",
         ] {
-            assert!(
-                validate_branch(bad).is_err(),
-                "{bad:?} should be rejected"
-            );
+            assert!(validate_branch(bad).is_err(), "{bad:?} should be rejected");
         }
     }
 

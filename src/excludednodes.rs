@@ -162,11 +162,7 @@ mod tests {
 
     #[test]
     fn indexed_filters_excluded_and_keeps_order() {
-        let nodes = vec![
-            node("a", false),
-            node("b", true),
-            node("c", false),
-        ];
+        let nodes = vec![node("a", false), node("b", true), node("c", false)];
         let kept: Vec<&str> = indexed(&nodes)
             .iter()
             .map(|node| node.path.as_str())

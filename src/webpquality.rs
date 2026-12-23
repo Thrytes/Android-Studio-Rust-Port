@@ -222,7 +222,8 @@ mod tests {
 
     #[test]
     fn parse_skips_malformed_lines() {
-        let text = "75 720KB\nabc 1MB 0.9\n75 720XB 0.96\n75 720KB 1.5\n75 720KB nope\n80 1MB 0.95\n";
+        let text =
+            "75 720KB\nabc 1MB 0.9\n75 720XB 0.96\n75 720KB 1.5\n75 720KB nope\n80 1MB 0.95\n";
         assert_eq!(parse(text), vec![option(80, 1_048_576, 0.95)]);
     }
 

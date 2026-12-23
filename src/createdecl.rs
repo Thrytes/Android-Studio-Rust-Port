@@ -77,10 +77,7 @@ fn code_mask(chars: &[char]) -> Vec<bool> {
                 mask[index + 1] = false;
                 index += 2;
                 while index < chars.len() {
-                    if index + 1 < chars.len()
-                        && chars[index] == '*'
-                        && chars[index + 1] == '/'
-                    {
+                    if index + 1 < chars.len() && chars[index] == '*' && chars[index + 1] == '/' {
                         mask[index] = false;
                         mask[index + 1] = false;
                         index += 2;
@@ -251,9 +248,8 @@ pub fn parse_call(text: &str, offset: usize) -> Option<(String, Vec<String>)> {
                         let end = index + 1;
                         if start <= offset && offset < end {
                             let span = end - start;
-                            let replace = best
-                                .as_ref()
-                                .is_none_or(|(best_start, best_end, _, _)| {
+                            let replace =
+                                best.as_ref().is_none_or(|(best_start, best_end, _, _)| {
                                     span < best_end - best_start
                                 });
                             if replace {
@@ -400,7 +396,12 @@ pub fn stub(name: &str, params: &[String], return_type: &str) -> String {
         .enumerate()
         .map(|(index, ty)| format!("{}: {}", parameter_name(index), ty))
         .collect();
-    format!("fun {}({}): {} {{}}", name, rendered.join(", "), return_type)
+    format!(
+        "fun {}({}): {} {{}}",
+        name,
+        rendered.join(", "),
+        return_type
+    )
 }
 
 /// Whether this `class` token is really `Foo::class`.
@@ -429,7 +430,8 @@ fn next_identifier(chars: &[char], from: usize) -> Option<usize> {
 fn is_declaration_boundary(word: &str) -> bool {
     matches!(
         word,
-        "fun" | "val"
+        "fun"
+            | "val"
             | "var"
             | "class"
             | "object"
@@ -462,11 +464,7 @@ fn find_body_open(chars: &[char], mask: &[bool], from: usize) -> Option<usize> {
             '>' if parens == 0 && brackets == 0 => angles = (angles - 1).max(0),
             '{' if parens == 0 && brackets == 0 && angles == 0 => return Some(index),
             ';' | '}' if parens == 0 && brackets == 0 && angles == 0 => return None,
-            ch if parens == 0
-                && brackets == 0
-                && angles == 0
-                && is_ident_start(ch) =>
-            {
+            ch if parens == 0 && brackets == 0 && angles == 0 && is_ident_start(ch) => {
                 let word = word_at(chars, index);
                 if is_declaration_boundary(&word) {
                     return None;
@@ -576,7 +574,12 @@ fn member_indent(chars: &[char], open: usize, close: usize) -> Option<String> {
         }
         let has_content = first < end;
         if has_content && !first_line {
-            return Some(chars[start..first].iter().filter(|ch| **ch != '\r').collect());
+            return Some(
+                chars[start..first]
+                    .iter()
+                    .filter(|ch| **ch != '\r')
+                    .collect(),
+            );
         }
 
         if end == close {
@@ -682,7 +685,10 @@ mod tests {
     #[test]
     fn parse_not_inside_is_none() {
         assert_eq!(parse_call("val x = 1", 4), None);
-        assert_eq!(parse_call("if (ready) go()", char_offset("if (ready) go()", "if")), None);
+        assert_eq!(
+            parse_call("if (ready) go()", char_offset("if (ready) go()", "if")),
+            None
+        );
     }
 
     #[test]

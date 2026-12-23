@@ -76,8 +76,14 @@ pub fn observable(text: &str, expected: &str) -> bool {
 
 /// One-line count of parsed events, split by key callback.
 pub fn summary(events: &[(String, String)]) -> String {
-    let down = events.iter().filter(|(_, action)| action == "onKeyDown").count();
-    let up = events.iter().filter(|(_, action)| action == "onKeyUp").count();
+    let down = events
+        .iter()
+        .filter(|(_, action)| action == "onKeyDown")
+        .count();
+    let up = events
+        .iter()
+        .filter(|(_, action)| action == "onKeyUp")
+        .count();
     format!("{} event(s): {down} onKeyDown, {up} onKeyUp", events.len())
 }
 

@@ -42,7 +42,11 @@ pub fn parse(text: &str) -> Vec<Setting> {
             continue;
         }
         let (value, selected) = split_marker(raw);
-        settings.push(Setting { key: key.to_string(), value, selected });
+        settings.push(Setting {
+            key: key.to_string(),
+            value,
+            selected,
+        });
     }
     sort_by_key(&mut settings);
     settings
@@ -53,8 +57,7 @@ pub fn parse(text: &str) -> Vec<Setting> {
 /// The marker is not written: an exported file only contains ticked entries,
 /// so every line in it is meant to be imported.
 pub fn export(settings: &[Setting]) -> String {
-    let mut selected: Vec<&Setting> =
-        settings.iter().filter(|setting| setting.selected).collect();
+    let mut selected: Vec<&Setting> = settings.iter().filter(|setting| setting.selected).collect();
     selected.sort_by(|a, b| a.key.cmp(&b.key));
     selected
         .iter()
@@ -323,7 +326,11 @@ mod tests {
     fn portable_export_drops_paths_sdk_locations_and_tokens() {
         let settings = vec![
             setting("editor.fontSize", "14", true),
-            setting("sdk.dir", r"C:\Users\someone\AppData\Local\Android\Sdk", true),
+            setting(
+                "sdk.dir",
+                r"C:\Users\someone\AppData\Local\Android\Sdk",
+                true,
+            ),
             setting("gradle.jdkHome", r"C:\Program Files\Java\jdk-21", true),
             setting("mcp.token", "s3cr3t", true),
             setting("last.project", r"D:\work\app", true),

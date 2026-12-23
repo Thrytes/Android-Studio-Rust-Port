@@ -75,8 +75,8 @@ pub fn dereferences(text: &str) -> Vec<(usize, String)> {
         while i < chars.len() {
             // Why: a token right after `.` is a member, not a root variable,
             // so `obj.name.length` reports `obj.name` only once.
-            let starts_token = is_ident(chars[i])
-                && (i == 0 || (!is_ident(chars[i - 1]) && chars[i - 1] != '.'));
+            let starts_token =
+                is_ident(chars[i]) && (i == 0 || (!is_ident(chars[i - 1]) && chars[i - 1] != '.'));
             if !starts_token {
                 i += 1;
                 continue;
@@ -228,10 +228,7 @@ mod tests {
         let text = "val a = 1\nname.length\nname.foo";
         assert_eq!(
             dereferences(text),
-            vec![
-                (2, "name.length".to_string()),
-                (3, "name.foo".to_string()),
-            ]
+            vec![(2, "name.length".to_string()), (3, "name.foo".to_string()),]
         );
     }
 

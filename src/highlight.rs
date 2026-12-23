@@ -725,7 +725,8 @@ fn scan_line_ascii(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) 
                 if c == b'@' {
                     let start = i;
                     i += 1;
-                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+                    {
                         i += 1;
                     }
                     push_token_str(tokens, "ann", &line[start..i]);
@@ -735,7 +736,9 @@ fn scan_line_ascii(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) 
                 if c.is_ascii_digit() {
                     let start = i;
                     while i < bytes.len()
-                        && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+                        && (bytes[i].is_ascii_alphanumeric()
+                            || bytes[i] == b'.'
+                            || bytes[i] == b'_')
                     {
                         i += 1;
                     }
@@ -745,7 +748,8 @@ fn scan_line_ascii(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) 
                 // Identifier.
                 if c.is_ascii_alphabetic() || c == b'_' {
                     let start = i;
-                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+                    {
                         i += 1;
                     }
                     push_token_str(tokens, "id", &line[start..i]);

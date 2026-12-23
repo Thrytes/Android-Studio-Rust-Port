@@ -354,7 +354,10 @@ expect val z: Int
     fn choose_prefers_exact_target() {
         let list = sample();
         assert_eq!(choose(&list, "platformName", "ios").unwrap().0, "ios");
-        assert_eq!(choose(&list, "platformName", "android").unwrap().0, "android");
+        assert_eq!(
+            choose(&list, "platformName", "android").unwrap().0,
+            "android"
+        );
     }
 
     #[test]

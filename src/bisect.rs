@@ -148,10 +148,10 @@ mod tests {
         let text = "c5 newest change\n\nc4\nc3 older change\n";
 
         assert_eq!(parse_log(text), vec!["c5", "c4", "c3"]);
-        assert_eq!(parse_log("abc1234\n0123456789abcdef\n"), vec![
-            "abc1234",
-            "0123456789abcdef"
-        ]);
+        assert_eq!(
+            parse_log("abc1234\n0123456789abcdef\n"),
+            vec!["abc1234", "0123456789abcdef"]
+        );
     }
 
     #[test]
@@ -169,11 +169,14 @@ mod tests {
         let bisect = start(&commits(), "c2", "c5");
 
         assert_eq!(next_candidate(&bisect), Some("c4".to_string()));
-        assert_eq!(next_candidate(&Bisect {
-            good: Vec::new(),
-            bad: Vec::new(),
-            candidates: Vec::new(),
-        }), None);
+        assert_eq!(
+            next_candidate(&Bisect {
+                good: Vec::new(),
+                bad: Vec::new(),
+                candidates: Vec::new(),
+            }),
+            None
+        );
     }
 
     #[test]

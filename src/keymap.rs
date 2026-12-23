@@ -131,10 +131,7 @@ impl Keymap {
     pub fn conflicts(&self) -> Vec<(Chord, Vec<String>)> {
         let mut groups: Vec<(Chord, Vec<String>)> = Vec::new();
         for binding in &self.bindings {
-            match groups
-                .iter_mut()
-                .find(|(chord, _)| *chord == binding.chord)
-            {
+            match groups.iter_mut().find(|(chord, _)| *chord == binding.chord) {
                 Some((_, actions)) => {
                     if !actions.contains(&binding.action) {
                         actions.push(binding.action.clone());
@@ -517,11 +514,7 @@ mod tests {
 
     #[test]
     fn chord_from_keys_uses_canonical_order() {
-        let modifiers = [
-            "Shift".to_string(),
-            "ctrl".to_string(),
-            "Alt".to_string(),
-        ];
+        let modifiers = ["Shift".to_string(), "ctrl".to_string(), "Alt".to_string()];
         assert_eq!(chord_from_keys(&modifiers, "s"), "Ctrl+Alt+Shift+S");
         assert_eq!(chord_from_keys(&["Meta".to_string()], "K"), "Meta+K");
         assert_eq!(chord_from_keys(&[], "F11"), "F11");

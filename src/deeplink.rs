@@ -33,9 +33,7 @@ pub fn parse(uri: &str) -> Option<DeepLink> {
 
     // The authority ends at the first path, query or fragment delimiter. A
     // fragment is dropped: Android never forwards it to the activity.
-    let end = rest
-        .find(['/', '?', '#'])
-        .unwrap_or(rest.len());
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, after) = rest.split_at(end);
     let after = match after.find('#') {
         Some(index) => &after[..index],
@@ -80,9 +78,8 @@ pub fn validate(uri: &str) -> Result<(), String> {
 /// `package` is appended as the explicit target component, which is what the
 /// Run configuration uses when the app is not the only handler.
 pub fn am_command(serial: &str, uri: &str, package: Option<&str>) -> String {
-    let mut command = format!(
-        "adb -s {serial} shell am start -a android.intent.action.VIEW -d \"{uri}\""
-    );
+    let mut command =
+        format!("adb -s {serial} shell am start -a android.intent.action.VIEW -d \"{uri}\"");
     if let Some(package) = package {
         command.push(' ');
         command.push_str(package);
@@ -192,11 +189,11 @@ pub fn delivery(
 ) -> Result<Delivery, String> {
     validate(uri)?;
     let uri = uri.trim();
-    let activity = handling_activity(manifest, uri).map(|activity| match manifest_package(manifest)
-    {
-        Some(package) => resolve_component(&package, &activity),
-        None => activity,
-    });
+    let activity =
+        handling_activity(manifest, uri).map(|activity| match manifest_package(manifest) {
+            Some(package) => resolve_component(&package, &activity),
+            None => activity,
+        });
     Ok(Delivery {
         uri: uri.to_string(),
         command: am_command(serial, uri, package),
@@ -370,7 +367,10 @@ fn scan(manifest: &str) -> Vec<ManifestFilter> {
                 if let Some(filter) = pending.as_mut() {
                     assign(&mut filter.scheme, attr_value(&attrs, "android:scheme"));
                     assign(&mut filter.host, attr_value(&attrs, "android:host"));
-                    assign(&mut filter.path_prefix, attr_value(&attrs, "android:pathPrefix"));
+                    assign(
+                        &mut filter.path_prefix,
+                        attr_value(&attrs, "android:pathPrefix"),
+                    );
                 }
             }
             _ => {}
@@ -378,10 +378,7 @@ fn scan(manifest: &str) -> Vec<ManifestFilter> {
     }
 
     if let Some(filter) = pending {
-        entries.push(ManifestFilter {
-            activity,
-            filter,
-        });
+        entries.push(ManifestFilter { activity, filter });
     }
     entries
 }
@@ -440,7 +437,9 @@ fn attributes(body: &str) -> Vec<(&str, &str)> {
             .next()
             .unwrap_or("");
         let after = rest[eq + 1..].trim_start();
-        let Some(quote) = after.chars().next() else { break };
+        let Some(quote) = after.chars().next() else {
+            break;
+        };
         if quote == '"' || quote == '\'' {
             let inner = &after[1..];
             if let Some(end) = inner.find(quote) {
@@ -537,7 +536,11 @@ mod tests {
     #[test]
     fn am_command_with_package() {
         assert_eq!(
-            am_command("emulator-5554", "myapp://host/path", Some("com.example.app")),
+            am_command(
+                "emulator-5554",
+                "myapp://host/path",
+                Some("com.example.app")
+            ),
             "adb -s emulator-5554 shell am start -a android.intent.action.VIEW \
              -d \"myapp://host/path\" com.example.app"
         );
@@ -597,7 +600,10 @@ mod tests {
 
     #[test]
     fn no_handler_returns_none() {
-        assert_eq!(handling_activity(MANIFEST, "otherapp://example.com/open"), None);
+        assert_eq!(
+            handling_activity(MANIFEST, "otherapp://example.com/open"),
+            None
+        );
         assert_eq!(handling_activity(MANIFEST, "not a uri"), None);
     }
 
@@ -610,13 +616,19 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(plan.activity.as_deref(), Some("com.example.app.LinkActivity"));
+        assert_eq!(
+            plan.activity.as_deref(),
+            Some("com.example.app.LinkActivity")
+        );
         assert_eq!(
             plan.command,
             am_command("emulator-5554", "myapp://example.com/open/item", None)
         );
         assert!(!plan.explicit);
-        assert_eq!(manifest_package(MANIFEST).as_deref(), Some("com.example.app"));
+        assert_eq!(
+            manifest_package(MANIFEST).as_deref(),
+            Some("com.example.app")
+        );
 
         let explicit = delivery(
             MANIFEST,
@@ -653,13 +665,7 @@ mod tests {
 
     #[test]
     fn check_delivery_compares_with_the_resumed_activity() {
-        let plan = delivery(
-            MANIFEST,
-            "serial",
-            "myapp://example.com/open/item",
-            None,
-        )
-        .unwrap();
+        let plan = delivery(MANIFEST, "serial", "myapp://example.com/open/item", None).unwrap();
         assert_eq!(
             check_delivery(
                 &plan,

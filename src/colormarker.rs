@@ -181,7 +181,12 @@ fn rgba_for(digits: &[char]) -> Option<(u8, u8, u8, u8)> {
         // #RRGGBB / 0xRRGGBB: alpha is implicit.
         6 => Some((byte(digits, 0), byte(digits, 2), byte(digits, 4), 0xFF)),
         // #AARRGGBB / 0xAARRGGBB: alpha comes first.
-        8 => Some((byte(digits, 2), byte(digits, 4), byte(digits, 6), byte(digits, 0))),
+        8 => Some((
+            byte(digits, 2),
+            byte(digits, 4),
+            byte(digits, 6),
+            byte(digits, 0),
+        )),
         _ => None,
     }
 }
@@ -343,16 +348,10 @@ mod tests {
     fn token_at_reports_range_and_literal() {
         let text = "let c = #FF0000;";
         assert_eq!(token_at(text, 7), None);
-        assert_eq!(
-            token_at(text, 8),
-            Some((8, 15, "#FF0000".to_string()))
-        );
-        assert_eq!(
-            token_at(text, 14),
-            Some((8, 15, "#FF0000".to_string()))
-        );
+        assert_eq!(token_at(text, 8), Some((8, 15, "#FF0000".to_string())));
+        assert_eq!(token_at(text, 14), Some((8, 15, "#FF0000".to_string())));
         assert_eq!(token_at(text, 15), None); // end is exclusive
-        // Offsets are chars, not bytes.
+                                              // Offsets are chars, not bytes.
         assert_eq!(token_at("é #F80", 3), Some((2, 6, "#F80".to_string())));
     }
 
@@ -361,6 +360,9 @@ mod tests {
         assert_eq!(summary("#FF6200EE", "#FF00FF00"), "#FF6200EE -> #FF00FF00");
         // Short forms are normalized to ARGB.
         assert_eq!(summary("#6200EE", "#00FF00"), "#FF6200EE -> #FF00FF00");
-        assert_eq!(summary("no color here", "#000"), "no color here -> #FF000000");
+        assert_eq!(
+            summary("no color here", "#000"),
+            "no color here -> #FF000000"
+        );
     }
 }

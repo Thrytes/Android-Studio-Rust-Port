@@ -87,7 +87,10 @@ mod tests {
 
     #[test]
     fn compatible_true_and_false() {
-        let host = Host { name: "Dhu".to_string(), api: 7 };
+        let host = Host {
+            name: "Dhu".to_string(),
+            api: 7,
+        };
         assert!(compatible(&host, 7));
         assert!(compatible(&host, 6));
         assert!(!compatible(&host, 8));
@@ -96,7 +99,10 @@ mod tests {
     #[test]
     fn rejection_reason_found() {
         let text = "I/car: Template rejected: missing permission\nI/car: Template rejected: second";
-        assert_eq!(rejection_reason(text), Some("missing permission".to_string()));
+        assert_eq!(
+            rejection_reason(text),
+            Some("missing permission".to_string())
+        );
     }
 
     #[test]

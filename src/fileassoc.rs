@@ -78,10 +78,7 @@ pub fn associate(
 }
 
 /// Return `associations` without any entry for `extension`.
-pub fn disassociate(
-    associations: &[(String, String)],
-    extension: &str,
-) -> Vec<(String, String)> {
+pub fn disassociate(associations: &[(String, String)], extension: &str) -> Vec<(String, String)> {
     let wanted = extension.trim_start_matches('.').to_ascii_lowercase();
     associations
         .iter()
@@ -221,20 +218,14 @@ mod tests {
 
         // Custom extension can reuse an existing editor: reopen as XML.
         let associations = associate(&associations, "myext", "xml");
-        assert_eq!(
-            editor_for("myext", &associations),
-            Some("xml".to_string())
-        );
+        assert_eq!(editor_for("myext", &associations), Some("xml".to_string()));
     }
 
     #[test]
     fn associate_dedupes_last_wins() {
         let associations = pairs(&[("kt", "old-kotlin"), ("xml", "xml")]);
         let associations = associate(&associations, "KT", "kotlin");
-        assert_eq!(
-            associations,
-            pairs(&[("kt", "kotlin"), ("xml", "xml")])
-        );
+        assert_eq!(associations, pairs(&[("kt", "kotlin"), ("xml", "xml")]));
     }
 
     #[test]
@@ -256,10 +247,7 @@ mod tests {
     fn summary_lists_extensions() {
         let associations = pairs(&[("xml", "xml"), ("java", "java"), ("kt", "kotlin")]);
         assert_eq!(summary(&associations), "3 association(s): xml, java, kt");
-        assert_eq!(
-            summary(&pairs(&[("kt", "kotlin")])),
-            "1 association(s): kt"
-        );
+        assert_eq!(summary(&pairs(&[("kt", "kotlin")])), "1 association(s): kt");
     }
 
     #[test]
@@ -267,10 +255,7 @@ mod tests {
         assert_eq!(summary(&[]), "0 association(s)");
         assert_eq!(disassociate(&[], "xml"), Vec::<(String, String)>::new());
         assert_eq!(editor_for("xml", &[]), Some("xml".to_string()));
-        assert_eq!(
-            associate(&[], "xml", "xml"),
-            pairs(&[("xml", "xml")])
-        );
+        assert_eq!(associate(&[], "xml", "xml"), pairs(&[("xml", "xml")]));
     }
 
     #[test]

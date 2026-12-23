@@ -59,7 +59,11 @@ pub fn extract(lines: &[String], selection: &Selection) -> Vec<String> {
     let width = selection.end_col - selection.start_col;
     (selection.start_line..=selection.end_line)
         .map(|line| match lines.get(line) {
-            Some(text) => slice_padded(&text.chars().collect::<Vec<_>>(), selection.start_col, width),
+            Some(text) => slice_padded(
+                &text.chars().collect::<Vec<_>>(),
+                selection.start_col,
+                width,
+            ),
             None => " ".repeat(width),
         })
         .collect()
@@ -142,7 +146,12 @@ mod tests {
         text.lines().map(str::to_string).collect()
     }
 
-    fn selection(start_line: usize, start_col: usize, end_line: usize, end_col: usize) -> Selection {
+    fn selection(
+        start_line: usize,
+        start_col: usize,
+        end_line: usize,
+        end_col: usize,
+    ) -> Selection {
         Selection {
             start_line,
             end_line,
@@ -219,9 +228,15 @@ mod tests {
     #[test]
     fn summary_label() {
         let doc = lines("one\ntwo\nthree\nfour");
-        assert_eq!(summary(&selection(0, 4, 2, 16), &doc), "3 row(s) x 12 column(s)");
+        assert_eq!(
+            summary(&selection(0, 4, 2, 16), &doc),
+            "3 row(s) x 12 column(s)"
+        );
         // A stale selection is clipped to the rows that still exist.
-        assert_eq!(summary(&selection(2, 0, 9, 3), &doc), "2 row(s) x 3 column(s)");
+        assert_eq!(
+            summary(&selection(2, 0, 9, 3), &doc),
+            "2 row(s) x 3 column(s)"
+        );
     }
 
     #[test]
@@ -236,7 +251,10 @@ mod tests {
         let empty: Vec<String> = Vec::new();
         assert_eq!(rectangle_width(&nothing), 0);
         assert_eq!(extract(&empty, &nothing), vec![String::new()]);
-        assert_eq!(rectangular_paste(&empty, &nothing, &empty), vec![String::new()]);
+        assert_eq!(
+            rectangular_paste(&empty, &nothing, &empty),
+            vec![String::new()]
+        );
         assert_eq!(summary(&nothing, &empty), "0 row(s) x 0 column(s)");
         assert_eq!(uneven_widths(&[]), Vec::<usize>::new());
     }

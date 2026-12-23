@@ -117,9 +117,9 @@ pub fn explain(consumer: &Attributes, producers: &[Variant]) -> Vec<String> {
             for (key, requested) in &consumer.entries {
                 match producer.attributes.get(key) {
                     Some(offered) if offered == requested => {}
-                    Some(offered) => mismatches.push(format!(
-                        "{key} requested {requested}, offered {offered}"
-                    )),
+                    Some(offered) => {
+                        mismatches.push(format!("{key} requested {requested}, offered {offered}"))
+                    }
                     None => missing.push(format!("missing attribute {key}")),
                 }
             }
@@ -237,7 +237,9 @@ mod tests {
 
     #[test]
     fn parses_variants_per_line() {
-        let parsed = parse_variants("demoDebug buildType=debug, abi=arm64-v8a\n\n demoRelease buildType=release ");
+        let parsed = parse_variants(
+            "demoDebug buildType=debug, abi=arm64-v8a\n\n demoRelease buildType=release ",
+        );
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].name, "demoDebug");
         assert_eq!(parsed[0].attributes.get("abi"), Some("arm64-v8a"));
@@ -271,7 +273,10 @@ mod tests {
     fn explain_compatible() {
         let consumer = attrs("buildType=debug");
         let producers = [variant("demoDebug", "buildType=debug")];
-        assert_eq!(explain(&consumer, &producers), vec!["compatible: demoDebug"]);
+        assert_eq!(
+            explain(&consumer, &producers),
+            vec!["compatible: demoDebug"]
+        );
     }
 
     #[test]

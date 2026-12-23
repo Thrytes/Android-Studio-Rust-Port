@@ -8,16 +8,19 @@ use std::time::{Duration, Instant};
 #[test]
 fn terminal_roundtrips_a_command() {
     let root = std::env::temp_dir();
-    let mut terminal =
-        Terminal::start(Command::new(env!("CARGO_BIN_EXE_fake-terminal")), &root)
-            .expect("fake-terminal should start");
+    let mut terminal = Terminal::start(Command::new(env!("CARGO_BIN_EXE_fake-terminal")), &root)
+        .expect("fake-terminal should start");
 
     terminal.send("hello").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut found = false;
     while Instant::now() < deadline {
         terminal.poll(10);
-        if terminal.log().iter().any(|line| line.contains("echo: hello")) {
+        if terminal
+            .log()
+            .iter()
+            .any(|line| line.contains("echo: hello"))
+        {
             found = true;
             break;
         }
@@ -33,9 +36,8 @@ fn terminal_roundtrips_a_command() {
 #[test]
 fn terminal_interrupt_and_stop_control_the_shell() {
     let root = std::env::temp_dir();
-    let mut terminal =
-        Terminal::start(Command::new(env!("CARGO_BIN_EXE_fake-terminal")), &root)
-            .expect("fake-terminal should start");
+    let mut terminal = Terminal::start(Command::new(env!("CARGO_BIN_EXE_fake-terminal")), &root)
+        .expect("fake-terminal should start");
 
     // Ctrl+C is accepted while the shell runs (0x03 on its stdin).
     terminal.interrupt().expect("interrupt while running");
@@ -83,9 +85,8 @@ fn wait_until_exited(terminal: &mut Terminal, seconds: u64) -> bool {
 #[test]
 fn terminal_streams_output_line_by_line() {
     let root = std::env::temp_dir();
-    let mut terminal =
-        Terminal::start(Command::new(env!("CARGO_BIN_EXE_fake-terminal")), &root)
-            .expect("fake-terminal should start");
+    let mut terminal = Terminal::start(Command::new(env!("CARGO_BIN_EXE_fake-terminal")), &root)
+        .expect("fake-terminal should start");
 
     for line in ["one", "two", "three"] {
         terminal.send(line).unwrap();
@@ -156,13 +157,15 @@ fn a_second_command_runs_after_an_interrupt() {
     )
     .expect("cmd should start");
     first.interrupt().expect("interrupt while running");
-    assert!(wait_until_exited(&mut first, 10), "interrupt left cmd running");
+    assert!(
+        wait_until_exited(&mut first, 10),
+        "interrupt left cmd running"
+    );
     drop(first);
 
     // The next command gets a fresh, working process boundary.
-    let mut second =
-        Terminal::start(Command::new(env!("CARGO_BIN_EXE_fake-terminal")), &root)
-            .expect("fake-terminal should start");
+    let mut second = Terminal::start(Command::new(env!("CARGO_BIN_EXE_fake-terminal")), &root)
+        .expect("fake-terminal should start");
     second.send("again").unwrap();
     let seen = wait_for(&mut second, 10, |terminal| {
         terminal.log().iter().any(|line| line == "echo: again")

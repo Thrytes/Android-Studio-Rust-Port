@@ -29,9 +29,6 @@ mod tests {
         command.arg("--version");
         hide_window(&mut command);
         // The helper must not consume or rewrite the command's program.
-        assert_eq!(
-            command.get_program().to_string_lossy().to_string(),
-            "git"
-        );
+        assert_eq!(command.get_program().to_string_lossy().to_string(), "git");
     }
 }

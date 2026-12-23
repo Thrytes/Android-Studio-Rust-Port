@@ -144,11 +144,7 @@ pub fn duration_ms(readings: &[Rail]) -> u64 {
     let Some(first) = readings.iter().map(|rail| rail.ts).min() else {
         return 0;
     };
-    let last = readings
-        .iter()
-        .map(|rail| rail.ts)
-        .max()
-        .unwrap_or(first);
+    let last = readings.iter().map(|rail| rail.ts).max().unwrap_or(first);
     last.saturating_sub(first).saturating_add(1)
 }
 
@@ -232,7 +228,11 @@ mod tests {
 
     #[test]
     fn top_rails_ranks_by_energy_and_limits() {
-        let readings = vec![rail("low", 0, 100), rail("high", 0, 3000), rail("mid", 0, 1000)];
+        let readings = vec![
+            rail("low", 0, 100),
+            rail("high", 0, 3000),
+            rail("mid", 0, 1000),
+        ];
         assert_eq!(
             top_rails(&readings, 2),
             vec![("high".to_string(), 3), ("mid".to_string(), 1)]
@@ -250,11 +250,7 @@ mod tests {
 
     #[test]
     fn within_keeps_the_half_open_interval() {
-        let readings = vec![
-            rail("a", 0, 1),
-            rail("a", 5, 1),
-            rail("a", 10, 1),
-        ];
+        let readings = vec![rail("a", 0, 1), rail("a", 5, 1), rail("a", 10, 1)];
         let kept = within(&readings, 5, 10);
         assert_eq!(kept, vec![rail("a", 5, 1)]);
         assert!(within(&readings, 20, 30).is_empty());

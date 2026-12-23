@@ -306,12 +306,7 @@ fn begin(open: &mut BTreeMap<u64, Vec<(String, u64)>>, track: u64, name: String,
 }
 
 /// Close the innermost begin on `track`, if any, and record the slice.
-fn end(
-    open: &mut BTreeMap<u64, Vec<(String, u64)>>,
-    track: u64,
-    ts: u64,
-    slices: &mut Vec<Slice>,
-) {
+fn end(open: &mut BTreeMap<u64, Vec<(String, u64)>>, track: u64, ts: u64, slices: &mut Vec<Slice>) {
     let popped = open.get_mut(&track).and_then(|stack| stack.pop());
     if let Some((name, begin_ts)) = popped {
         slices.push(Slice {

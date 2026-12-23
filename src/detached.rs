@@ -155,10 +155,7 @@ mod tests {
 
     #[test]
     fn parse_detached_head() {
-        assert_eq!(
-            parse("HEAD detached at abc1234\n"),
-            head(None, "abc1234")
-        );
+        assert_eq!(parse("HEAD detached at abc1234\n"), head(None, "abc1234"));
     }
 
     #[test]

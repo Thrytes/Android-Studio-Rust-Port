@@ -149,7 +149,12 @@ mod tests {
         vec![
             frame("com.app.Main", "onClick", "Main.kt", 42),
             frame("com.app.Main", "openDetail", "Detail.kt", 7),
-            frame("android.app.Activity", "performLaunch", "Activity.java", 800),
+            frame(
+                "android.app.Activity",
+                "performLaunch",
+                "Activity.java",
+                800,
+            ),
         ]
     }
 
@@ -233,7 +238,10 @@ mod tests {
             blocked_reason(&frames, frames.len() - 1, &[]).as_deref(),
             Some("no callee frame")
         );
-        assert_eq!(blocked_reason(&[], 0, &[]).as_deref(), Some("no callee frame"));
+        assert_eq!(
+            blocked_reason(&[], 0, &[]).as_deref(),
+            Some("no callee frame")
+        );
     }
 
     #[test]

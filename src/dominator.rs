@@ -117,12 +117,7 @@ fn shallow_sum(objects: &[Object], ids: &BTreeSet<u64>) -> u64 {
 }
 
 /// Shallow bytes reachable from `root` after `removed` is deleted.
-fn reachable_shallow(
-    edges: &[Edge],
-    objects: &[Object],
-    root: u64,
-    removed: Option<u64>,
-) -> u64 {
+fn reachable_shallow(edges: &[Edge], objects: &[Object], root: u64, removed: Option<u64>) -> u64 {
     shallow_sum(objects, &reachable(edges, root, removed))
 }
 
@@ -171,9 +166,7 @@ pub fn dominator(edges: &[Edge], objects: &[Object], target: u64) -> Option<u64>
         }
         let better = match best {
             None => true,
-            Some((best_size, best_id)) => {
-                size < best_size || (size == best_size && id < best_id)
-            }
+            Some((best_size, best_id)) => size < best_size || (size == best_size && id < best_id),
         };
         if better {
             best = Some((size, id));

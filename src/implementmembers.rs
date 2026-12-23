@@ -675,11 +675,7 @@ pub fn stubs(members: &[Member], indent: &str, body: &str) -> String {
 /// Every generated stub is validated with [`compile_check`]; on failure all
 /// problems are returned, each prefixed with the stub it belongs to, and no
 /// snippet is produced.
-pub fn stubs_checked(
-    members: &[Member],
-    indent: &str,
-    body: &str,
-) -> Result<String, Vec<String>> {
+pub fn stubs_checked(members: &[Member], indent: &str, body: &str) -> Result<String, Vec<String>> {
     let mut problems = Vec::new();
     let mut lines = Vec::new();
     for member in members {
@@ -1307,7 +1303,10 @@ class Impl : Api {
             substitute("fun put(item: T)", &bindings),
             "fun put(item: String)"
         );
-        assert_eq!(substitute("fun text(): Text", &bindings), "fun text(): Text");
+        assert_eq!(
+            substitute("fun text(): Text", &bindings),
+            "fun text(): Text"
+        );
     }
 
     #[test]
@@ -1342,10 +1341,7 @@ class Foo : Base<String> {
     }
 }";
         let generated = inherited_generic(interface_text, class_text);
-        assert_eq!(
-            generated,
-            vec!["override fun put(item: String) { TODO() }"]
-        );
+        assert_eq!(generated, vec!["override fun put(item: String) { TODO() }"]);
         assert!(compile_check(&generated[0]).is_empty());
     }
 
@@ -1521,6 +1517,8 @@ interface Base<T> {
 
         let broken = vec![member("broken", "fun broken(x: Int", "method")];
         let problems = stubs_checked(&broken, "", "TODO()").unwrap_err();
-        assert!(problems.iter().any(|problem| problem.contains("parentheses")));
+        assert!(problems
+            .iter()
+            .any(|problem| problem.contains("parentheses")));
     }
 }

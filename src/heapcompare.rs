@@ -39,11 +39,13 @@ pub fn parse(text: &str) -> Vec<ClassTotal> {
         let (Ok(instances), Ok(bytes)) = (instances.parse::<u64>(), bytes.parse::<u64>()) else {
             continue;
         };
-        let entry = totals.entry(class.to_string()).or_insert_with(|| ClassTotal {
-            class: class.to_string(),
-            instances: 0,
-            bytes: 0,
-        });
+        let entry = totals
+            .entry(class.to_string())
+            .or_insert_with(|| ClassTotal {
+                class: class.to_string(),
+                instances: 0,
+                bytes: 0,
+            });
         entry.instances = entry.instances.saturating_add(instances);
         entry.bytes = entry.bytes.saturating_add(bytes);
     }
@@ -91,8 +93,7 @@ pub fn compare(before: &[ClassTotal], after: &[ClassTotal]) -> Vec<(String, i64,
         .map(|class| {
             let (before_instances, before_bytes) =
                 before_totals.get(class).copied().unwrap_or((0, 0));
-            let (after_instances, after_bytes) =
-                after_totals.get(class).copied().unwrap_or((0, 0));
+            let (after_instances, after_bytes) = after_totals.get(class).copied().unwrap_or((0, 0));
             (
                 class.to_string(),
                 delta(after_instances, before_instances),
@@ -175,7 +176,10 @@ pub fn summary(before: &[ClassTotal], after: &[ClassTotal]) -> String {
             total = total.saturating_add(*bytes);
         }
     }
-    format!("{growing_count} growing type(s), {} total", format_delta(total))
+    format!(
+        "{growing_count} growing type(s), {} total",
+        format_delta(total)
+    )
 }
 
 /// Same-fixture guard: both captures must hold at least one class.

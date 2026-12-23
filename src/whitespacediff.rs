@@ -244,10 +244,7 @@ mod tests {
         // Ignore whitespace and mark the rest.
         assert_eq!(render(&diff, false, true), lines(&["-b", "+c"]));
         // Show everything, marking invisible characters.
-        assert_eq!(
-            render(&diff, true, true),
-            lines(&["-a", "+a·", "-b", "+c"])
-        );
+        assert_eq!(render(&diff, true, true), lines(&["-a", "+a·", "-b", "+c"]));
         // Show everything unchanged.
         assert_eq!(render(&diff, true, false), diff);
         assert!(render(&[], false, true).is_empty());

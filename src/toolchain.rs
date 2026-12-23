@@ -51,7 +51,11 @@ pub fn chosen(toolchains: &[Toolchain], gradle_jvm: u32) -> Option<&Toolchain> {
     toolchains
         .iter()
         .find(|toolchain| toolchain.language == "java")
-        .or_else(|| toolchains.iter().find(|toolchain| toolchain.language == "kotlin"))
+        .or_else(|| {
+            toolchains
+                .iter()
+                .find(|toolchain| toolchain.language == "kotlin")
+        })
 }
 
 /// Whether `toolchain` compiles on a different version than `gradle_jvm`.
@@ -101,9 +105,7 @@ pub fn summary(toolchains: &[Toolchain], gradle_jvm: u32) -> String {
 pub fn parse_java_version(output: &str) -> Option<u32> {
     for line in output.lines() {
         let lower = line.to_ascii_lowercase();
-        if !(lower.contains("version")
-            || lower.starts_with("javac ")
-            || lower.starts_with("java "))
+        if !(lower.contains("version") || lower.starts_with("javac ") || lower.starts_with("java "))
         {
             continue;
         }
@@ -285,7 +287,8 @@ mod tests {
 
     #[test]
     fn parses_source_compatibility() {
-        let toolchain = first("compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_11\n}");
+        let toolchain =
+            first("compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_11\n}");
         assert_eq!(toolchain.language, "java");
         assert_eq!(toolchain.version, 11);
     }
@@ -303,7 +306,10 @@ mod tests {
         let text = "kotlin { jvmToolchain(17) }\ncompilerOptions.jvmTarget = \"17\"\njava { toolchain { languageVersion = JavaLanguageVersion.of(21) } }";
         let found = parse(text);
         assert_eq!(found.len(), 2);
-        assert_eq!((found[0].language.as_str(), found[0].version), ("kotlin", 17));
+        assert_eq!(
+            (found[0].language.as_str(), found[0].version),
+            ("kotlin", 17)
+        );
         assert_eq!((found[1].language.as_str(), found[1].version), ("java", 21));
     }
 
@@ -336,7 +342,8 @@ mod tests {
 
     #[test]
     fn describes_differing_and_equal() {
-        let toolchain = first("java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }");
+        let toolchain =
+            first("java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }");
         assert_eq!(
             describe(&toolchain, 21),
             "Java 17 (toolchain), Gradle runs on 21"
@@ -348,13 +355,19 @@ mod tests {
     fn summarizes_counts() {
         let text = "kotlin { jvmToolchain(17) }\njava { toolchain { languageVersion = JavaLanguageVersion.of(21) } }";
         let found = parse(text);
-        assert_eq!(summary(&found, 21), "2 toolchain(s), 1 differs from Gradle JVM 21");
+        assert_eq!(
+            summary(&found, 21),
+            "2 toolchain(s), 1 differs from Gradle JVM 21"
+        );
     }
 
     #[test]
     fn handles_empty_input() {
         assert!(parse("").is_empty());
-        assert_eq!(summary(&[], 21), "0 toolchain(s), 0 differs from Gradle JVM 21");
+        assert_eq!(
+            summary(&[], 21),
+            "0 toolchain(s), 0 differs from Gradle JVM 21"
+        );
     }
 
     #[test]
@@ -380,7 +393,10 @@ mod tests {
         assert!(report.differs);
         assert_eq!(report.chosen.unwrap().version, 17);
         assert_eq!(report.description, "Java 17 (toolchain), Gradle runs on 21");
-        assert_eq!(report.summary, "1 toolchain(s), 1 differs from Gradle JVM 21");
+        assert_eq!(
+            report.summary,
+            "1 toolchain(s), 1 differs from Gradle JVM 21"
+        );
     }
 
     #[test]
@@ -393,7 +409,10 @@ mod tests {
 
     #[test]
     fn version_from_a_jdk_path() {
-        assert_eq!(version_from_path("C:\\Program Files\\Java\\jdk-17"), Some(17));
+        assert_eq!(
+            version_from_path("C:\\Program Files\\Java\\jdk-17"),
+            Some(17)
+        );
         assert_eq!(version_from_path("C:/Java/jdk-21.0.1"), Some(21));
         assert_eq!(version_from_path("C:\\Java\\jdk1.8.0_392"), Some(8));
         assert_eq!(version_from_path("C:\\Java\\java"), None);

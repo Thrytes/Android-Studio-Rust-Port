@@ -48,16 +48,10 @@ pub fn parse(text: &str) -> Option<Watchpoint> {
 /// Check a watchpoint before it is handed to the debugger.
 pub fn validate(watchpoint: &Watchpoint) -> Result<(), String> {
     if !watchpoint.field.contains('.') {
-        return Err(format!(
-            "field `{}` is not a dotted name",
-            watchpoint.field
-        ));
+        return Err(format!("field `{}` is not a dotted name", watchpoint.field));
     }
     if watchpoint.field.chars().any(char::is_whitespace) {
-        return Err(format!(
-            "field `{}` contains whitespace",
-            watchpoint.field
-        ));
+        return Err(format!("field `{}` contains whitespace", watchpoint.field));
     }
     // A watchpoint with no mode would never suspend; that is always a bug.
     if !watchpoint.access && !watchpoint.modification {

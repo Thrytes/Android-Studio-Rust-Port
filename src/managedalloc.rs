@@ -36,8 +36,7 @@ pub fn parse(text: &str) -> Vec<AllocationSite> {
             continue;
         }
         let mut fields = line.split_whitespace();
-        let (Some(class), Some(count), Some(bytes)) =
-            (fields.next(), fields.next(), fields.next())
+        let (Some(class), Some(count), Some(bytes)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };

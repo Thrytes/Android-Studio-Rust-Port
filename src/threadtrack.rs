@@ -156,7 +156,11 @@ pub fn summary(track: &Track) -> String {
 /// touches an edge is partly on screen and stays. An empty or reversed range
 /// is read as the single instant `start`, mirroring the half-open slices.
 pub fn in_range(track: &Track, start: u64, end: u64) -> Vec<&Slice> {
-    let (start, end) = if start <= end { (start, end) } else { (end, start) };
+    let (start, end) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
     let mut slices: Vec<&Slice> = track
         .slices
         .iter()

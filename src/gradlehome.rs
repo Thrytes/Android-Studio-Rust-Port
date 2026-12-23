@@ -57,7 +57,11 @@ pub fn wrapper_dir(home: &str, version: &str) -> String {
 
 /// One-line description of the effective home and its module cache.
 pub fn summary(home: &str) -> String {
-    format!("Gradle home: {} (cache {})", normalize(home), cache_dir(home))
+    format!(
+        "Gradle home: {} (cache {})",
+        normalize(home),
+        cache_dir(home)
+    )
 }
 
 /// Whether two home paths name the same directory.
@@ -188,7 +192,12 @@ mod tests {
     #[test]
     fn env_wins_over_property() {
         assert_eq!(
-            effective(None, Some("D:/env"), Some("gradle.user.home=D:/prop"), "D:/default"),
+            effective(
+                None,
+                Some("D:/env"),
+                Some("gradle.user.home=D:/prop"),
+                "D:/default"
+            ),
             "D:/env"
         );
     }
@@ -203,8 +212,12 @@ mod tests {
 
     #[test]
     fn property_parsed_among_other_lines() {
-        let properties = "# local settings\norg.gradle.jvmargs=-Xmx2g\ngradle.user.home = D:/cache\n";
-        assert_eq!(effective(None, None, Some(properties), "D:/default"), "D:/cache");
+        let properties =
+            "# local settings\norg.gradle.jvmargs=-Xmx2g\ngradle.user.home = D:/cache\n";
+        assert_eq!(
+            effective(None, None, Some(properties), "D:/default"),
+            "D:/cache"
+        );
     }
 
     #[test]
@@ -215,11 +228,21 @@ mod tests {
     #[test]
     fn property_quoted() {
         assert_eq!(
-            effective(None, None, Some(r#"gradle.user.home="C:\cache""#), "D:/default"),
+            effective(
+                None,
+                None,
+                Some(r#"gradle.user.home="C:\cache""#),
+                "D:/default"
+            ),
             r"C:\cache"
         );
         assert_eq!(
-            effective(None, None, Some("gradle.user.home='D:/other cache'"), "D:/default"),
+            effective(
+                None,
+                None,
+                Some("gradle.user.home='D:/other cache'"),
+                "D:/default"
+            ),
             "D:/other cache"
         );
     }
@@ -241,8 +264,14 @@ mod tests {
 
     #[test]
     fn cache_dir_joins_modules() {
-        assert_eq!(cache_dir("D:/gradle-cache"), "D:/gradle-cache/caches/modules-2");
-        assert_eq!(cache_dir(r"D:\gradle-cache\"), "D:/gradle-cache/caches/modules-2");
+        assert_eq!(
+            cache_dir("D:/gradle-cache"),
+            "D:/gradle-cache/caches/modules-2"
+        );
+        assert_eq!(
+            cache_dir(r"D:\gradle-cache\"),
+            "D:/gradle-cache/caches/modules-2"
+        );
     }
 
     #[test]
@@ -264,7 +293,10 @@ mod tests {
     #[test]
     fn empty_inputs_fall_through() {
         assert_eq!(effective(None, None, None, ""), "");
-        assert_eq!(effective(Some("  "), Some(""), None, "D:/default"), "D:/default");
+        assert_eq!(
+            effective(Some("  "), Some(""), None, "D:/default"),
+            "D:/default"
+        );
         assert_eq!(
             effective(None, None, Some("gradle.user.home=   "), "D:/default"),
             "D:/default"

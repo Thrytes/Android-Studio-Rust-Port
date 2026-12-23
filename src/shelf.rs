@@ -75,7 +75,11 @@ pub fn capture(root: &Path, paths: &[String]) -> Vec<(String, String)> {
 ///
 /// Shelved files replace current ones with the same path; current files that
 /// are not in the shelf stay untouched. The result is sorted by path.
-pub fn restore(shelf: &[Shelved], name: &str, current: &[(String, String)]) -> Vec<(String, String)> {
+pub fn restore(
+    shelf: &[Shelved],
+    name: &str,
+    current: &[(String, String)],
+) -> Vec<(String, String)> {
     let mut files: Vec<(String, String)> = current.to_vec();
     for entry in shelf.iter().filter(|entry| entry.name == name) {
         match files.iter_mut().find(|(path, _)| *path == entry.path) {
@@ -260,10 +264,7 @@ fn parse_header(line: &str) -> Option<(String, u64)> {
 }
 
 /// Close the block in progress, dropping a header that never got a path.
-fn flush(
-    shelved: &mut Vec<Shelved>,
-    current: &mut Option<(String, u64, String, Vec<String>)>,
-) {
+fn flush(shelved: &mut Vec<Shelved>, current: &mut Option<(String, u64, String, Vec<String>)>) {
     let Some((name, created_at, path, content)) = current.take() else {
         return;
     };
@@ -316,11 +317,7 @@ mod tests {
         let current = files(&[("a.rs", "edited a"), ("b.rs", "b")]);
         assert_eq!(
             restore(&saved, "work", &current),
-            files(&[
-                ("a.rs", "shelved a"),
-                ("b.rs", "b"),
-                ("c.rs", "shelved c"),
-            ])
+            files(&[("a.rs", "shelved a"), ("b.rs", "b"), ("c.rs", "shelved c"),])
         );
     }
 
@@ -348,7 +345,10 @@ mod tests {
         entries.extend(shelf(&files(&[("b.rs", "B")]), "alpha", 2));
         entries.extend(shelf(&files(&[("c.rs", "C")]), "zeta", 3));
 
-        assert_eq!(list(&entries), vec!["alpha".to_string(), "zeta".to_string()]);
+        assert_eq!(
+            list(&entries),
+            vec!["alpha".to_string(), "zeta".to_string()]
+        );
     }
 
     #[test]

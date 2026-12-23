@@ -106,7 +106,10 @@ pub fn check(profile: &Profile, baseline_ms: f64, measured_ms: f64) -> Check {
 /// The delta is signed so a faster measurement renders as `(-.. ms)`
 /// instead of looking like an increase.
 pub fn summary(before: f64, after: f64) -> String {
-    format!("{before:.2} ms -> {after:.2} ms ({:+.2} ms)", after - before)
+    format!(
+        "{before:.2} ms -> {after:.2} ms ({:+.2} ms)",
+        after - before
+    )
 }
 
 #[cfg(test)]
@@ -180,14 +183,8 @@ mod tests {
 
     #[test]
     fn summary_renders_signed_delta() {
-        assert_eq!(
-            summary(12.5, 212.5),
-            "12.50 ms -> 212.50 ms (+200.00 ms)"
-        );
-        assert_eq!(
-            summary(212.5, 12.5),
-            "212.50 ms -> 12.50 ms (-200.00 ms)"
-        );
+        assert_eq!(summary(12.5, 212.5), "12.50 ms -> 212.50 ms (+200.00 ms)");
+        assert_eq!(summary(212.5, 12.5), "212.50 ms -> 12.50 ms (-200.00 ms)");
     }
 
     #[test]

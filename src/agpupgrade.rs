@@ -215,7 +215,11 @@ fn replace_line(text: &str, line: usize, before: &str, after: &str) -> Option<St
         result.push_str(ending);
         replaced = true;
     }
-    if replaced { Some(result) } else { None }
+    if replaced {
+        Some(result)
+    } else {
+        None
+    }
 }
 
 /// Human note for moving from one AGP version to another.
@@ -794,7 +798,10 @@ mod tests {
             version("9.0.0-alpha01"),
         ];
         let picked = selectable(&current, &candidates);
-        let raws: Vec<&str> = picked.iter().map(|candidate| candidate.raw.as_str()).collect();
+        let raws: Vec<&str> = picked
+            .iter()
+            .map(|candidate| candidate.raw.as_str())
+            .collect();
         assert_eq!(raws, ["8.4.0", "8.7.0", "9.0.0-alpha01"]);
     }
 
@@ -969,7 +976,10 @@ mod tests {
 
         // A line that changed since the preview is not overwritten.
         let plan = [edit(2, "agp = 8.2.0", "agp = 8.7.0")];
-        let files = [("build.gradle".to_string(), "one\r\nagp = 8.3.0\r\n".to_string())];
+        let files = [(
+            "build.gradle".to_string(),
+            "one\r\nagp = 8.3.0\r\n".to_string(),
+        )];
         assert!(apply_edits(&plan, &files).is_empty());
 
         // CRLF and a missing final newline survive an apply.

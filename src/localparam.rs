@@ -68,12 +68,14 @@ pub fn convert(text: &str, name: &str) -> Option<String> {
     let chars: Vec<char> = text.chars().collect();
     let mask = code_mask(&chars);
     let function = parse_function_at(&chars, &mask)?;
-    let declaration = find_declaration(&chars, &mask, name, function.body_start, function.body_end)?;
+    let declaration =
+        find_declaration(&chars, &mask, name, function.body_start, function.body_end)?;
 
     // One parameter can carry the value, but only if nothing writes to it
     // after the declaration.
     for start in word_occurrences(&chars, &mask, name, declaration.end) {
-        if !is_member_access(&chars, start) && assigns_to(&chars, &mask, start, name.chars().count())
+        if !is_member_access(&chars, start)
+            && assigns_to(&chars, &mask, start, name.chars().count())
         {
             return None;
         }
@@ -89,8 +91,11 @@ pub fn convert(text: &str, name: &str) -> Option<String> {
         function.body_start,
         function.body_end,
     );
-    let new_params =
-        append_parameter(&chars[function.open_paren + 1..function.close_paren], name, &type_name);
+    let new_params = append_parameter(
+        &chars[function.open_paren + 1..function.close_paren],
+        name,
+        &type_name,
+    );
 
     let mut out = String::with_capacity(text.len() + name.len() + type_name.len() + 4);
     out.extend(chars[..function.open_paren + 1].iter());
@@ -615,9 +620,7 @@ fn is_integer(text: &str) -> bool {
     let digits = text.strip_prefix('-').unwrap_or(text);
     !digits.is_empty()
         && digits.chars().any(|ch| ch.is_ascii_digit())
-        && digits
-            .chars()
-            .all(|ch| ch.is_ascii_digit() || ch == '_')
+        && digits.chars().all(|ch| ch.is_ascii_digit() || ch == '_')
 }
 
 /// Whether the occurrence at `start` is followed by an assignment operator.
@@ -731,7 +734,8 @@ mod tests {
 
     #[test]
     fn convert_adds_a_parameter_with_an_inferred_type() {
-        let text = "fun greet(name: String) {\n    val times = 3\n    repeat(times) { println(name) }\n}";
+        let text =
+            "fun greet(name: String) {\n    val times = 3\n    repeat(times) { println(name) }\n}";
         let converted = convert(text, "times").expect("conversion");
         assert_eq!(
             converted,
@@ -810,6 +814,9 @@ mod tests {
         assert_eq!(convert("", "x"), None);
         assert!(callers(&[], "f").is_empty());
         assert!(update_callers(&[], "f", "1").is_empty());
-        assert_eq!(summary("x", 0), "x promoted to a parameter, 0 caller(s) updated");
+        assert_eq!(
+            summary("x", 0),
+            "x promoted to a parameter, 0 caller(s) updated"
+        );
     }
 }

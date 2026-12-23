@@ -98,9 +98,9 @@ pub fn breakpoint_line(source: &str, method: &str) -> Option<usize> {
 /// be a return type.
 fn is_type_token(token: &str) -> bool {
     !token.is_empty()
-        && token.chars().all(|c| {
-            c.is_alphanumeric() || matches!(c, '_' | '<' | '>' | '[' | ']' | '?' | '.')
-        })
+        && token
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '<' | '>' | '[' | ']' | '?' | '.'))
 }
 
 /// 1-based line of the first statement inside `method`'s body.
@@ -294,7 +294,10 @@ public class FooTest {
             method: "testBar".to_string(),
         };
         assert_eq!(
-            instrument_args("com.app.test/androidx.test.runner.AndroidJUnitRunner", &target),
+            instrument_args(
+                "com.app.test/androidx.test.runner.AndroidJUnitRunner",
+                &target
+            ),
             "am instrument -e class com.app.FooTest#testBar -e debug true -w \
              com.app.test/androidx.test.runner.AndroidJUnitRunner"
         );
@@ -323,6 +326,8 @@ public class FooTest {
         let ready = plan("emulator-5554", "pkg/runner", &target, KOTLIN).unwrap();
         assert_eq!(ready.breakpoint_line, 5);
         assert_eq!(ready.target, target);
-        assert!(ready.command.starts_with("adb -s emulator-5554 shell am instrument"));
+        assert!(ready
+            .command
+            .starts_with("adb -s emulator-5554 shell am instrument"));
     }
 }

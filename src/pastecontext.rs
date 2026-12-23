@@ -249,10 +249,7 @@ mod tests {
 
     #[test]
     fn escape_specials() {
-        assert_eq!(
-            escape_for_java("a\nb\tc\"d\\e"),
-            "a\\nb\\tc\\\"d\\\\e"
-        );
+        assert_eq!(escape_for_java("a\nb\tc\"d\\e"), "a\\nb\\tc\\\"d\\\\e");
     }
 
     #[test]
@@ -328,7 +325,10 @@ mod tests {
         let line = "String s = \"hello\";";
         let quote = line.find('"').unwrap();
         assert_eq!(literal_bounds(line, quote), Some((quote + 1, quote + 6)));
-        assert_eq!(literal_bounds(line, quote + 3), Some((quote + 1, quote + 6)));
+        assert_eq!(
+            literal_bounds(line, quote + 3),
+            Some((quote + 1, quote + 6))
+        );
         assert_eq!(literal_bounds(line, 0), None);
         assert_eq!(literal_bounds(line, line.len()), None);
     }
@@ -364,7 +364,10 @@ mod tests {
         let clipboard = "one\ntwo \"quoted\"\tend";
         let (text, new_caret) = paste_at_caret(source, caret, caret, clipboard).unwrap();
         assert_eq!(text, "String s = \"one\\ntwo \\\"quoted\\\"\\tend\";");
-        assert_eq!(new_caret, caret + escape_for_java(clipboard).chars().count());
+        assert_eq!(
+            new_caret,
+            caret + escape_for_java(clipboard).chars().count()
+        );
         // The pasted literal decodes back to the clipboard exactly.
         let (start, end) = literal_bounds(&text, new_caret).unwrap();
         let body: String = text.chars().skip(start).take(end - start).collect();

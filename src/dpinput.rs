@@ -29,9 +29,7 @@ pub fn keyevent(key: &str) -> Option<&'static str> {
 /// Build the adb command that sends `key` to the device `serial`.
 pub fn command(serial: &str, key: &str) -> Option<String> {
     let code = keyevent(key)?;
-    Some(format!(
-        "adb -s {serial} shell input keyevent {code}"
-    ))
+    Some(format!("adb -s {serial} shell input keyevent {code}"))
 }
 
 /// Move focus in `focusables`, wrapping at both ends.
@@ -153,10 +151,7 @@ mod tests {
     fn command_uses_serial_and_known_key_only() {
         assert_eq!(
             command("emulator-5554", "center"),
-            Some(
-                "adb -s emulator-5554 shell input keyevent KEYCODE_DPAD_CENTER"
-                    .to_string()
-            )
+            Some("adb -s emulator-5554 shell input keyevent KEYCODE_DPAD_CENTER".to_string())
         );
         assert_eq!(command("emulator-5554", "home"), None);
     }

@@ -57,7 +57,9 @@ pub fn parse_jacoco_line_hits(xml: &str) -> Vec<LineCoverage> {
             continue;
         }
         if rest.starts_with("<!") {
-            let Some(end) = find_doctype_end(rest) else { break };
+            let Some(end) = find_doctype_end(rest) else {
+                break;
+            };
             pos += end;
             continue;
         }
@@ -101,12 +103,11 @@ pub fn parse_jacoco_line_hits(xml: &str) -> Vec<LineCoverage> {
             "line" => {
                 // A line row only means something inside a source file; a row
                 // in some other context has no path to attach to.
-                let Some(file) = stack.iter().rev().find(|frame| frame.name == "sourcefile")
-                else {
+                let Some(file) = stack.iter().rev().find(|frame| frame.name == "sourcefile") else {
                     continue;
                 };
-                let Some(nr) = attr_value(content, "nr")
-                    .and_then(|value| value.trim().parse::<usize>().ok())
+                let Some(nr) =
+                    attr_value(content, "nr").and_then(|value| value.trim().parse::<usize>().ok())
                 else {
                     continue;
                 };
@@ -265,7 +266,6 @@ fn same_source(a: &str, b: &str) -> bool {
         && (a == b || a.ends_with(&format!("/{b}")) || b.ends_with(&format!("/{a}")))
 }
 
-
 /// Joining a package and a file name without producing `//` or a leading `/`.
 fn join_path(package: &str, file: &str) -> String {
     let package = package.trim_matches('/');
@@ -304,9 +304,7 @@ fn tag_name(body: &str) -> &str {
 fn attr_value<'a>(tag: &'a str, wanted: &str) -> Option<&'a str> {
     let mut rest = tag.trim_start();
     // Skip the element name; it is not an attribute.
-    let name_end = rest
-        .find(|c: char| c.is_whitespace())
-        .unwrap_or(rest.len());
+    let name_end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
     rest = &rest[name_end..];
 
     loop {
@@ -513,7 +511,8 @@ mod tests {
         assert_eq!(short[2], "+");
 
         // Unknown files still get one blank mark per line.
-        assert_eq!(marks(&lines, "missing.kt", 2), vec![" ", " "]);    }
+        assert_eq!(marks(&lines, "missing.kt", 2), vec![" ", " "]);
+    }
 
     #[test]
     fn ratio_is_covered_over_total() {

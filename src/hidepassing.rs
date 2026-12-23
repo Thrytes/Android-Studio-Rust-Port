@@ -95,10 +95,7 @@ testD passed
 
         assert_eq!(
             cases,
-            vec![
-                ("testA".to_string(), true),
-                ("testB".to_string(), false)
-            ]
+            vec![("testA".to_string(), true), ("testB".to_string(), false)]
         );
     }
 

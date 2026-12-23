@@ -156,7 +156,9 @@ mod tests {
 
     #[test]
     fn isolate_gives_each_test_its_own_session() {
-        let runs = parse("com.app.A.testA session=1 state=counter\ncom.app.A.testB session=1 state=counter\n");
+        let runs = parse(
+            "com.app.A.testA session=1 state=counter\ncom.app.A.testB session=1 state=counter\n",
+        );
         let isolated = isolate(&runs);
         assert_eq!(isolated[0].session, "com.app.A.testA");
         assert_eq!(isolated[1].session, "com.app.A.testB");
@@ -169,7 +171,8 @@ mod tests {
     fn shared_state_is_empty_when_isolated() {
         // Each state name is touched by exactly one test, so even though
         // isolation makes the sessions distinct there is nothing shared.
-        let runs = parse("com.app.A.testA session=1 state=counter\ncom.app.A.testB session=1 state=db\n");
+        let runs =
+            parse("com.app.A.testA session=1 state=counter\ncom.app.A.testB session=1 state=db\n");
         assert!(shared_state_between(&isolate(&runs)).is_empty());
     }
 

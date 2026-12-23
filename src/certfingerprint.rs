@@ -129,12 +129,10 @@ mod tests {
     use super::*;
 
     /// Fixture certificate digests, written out independently of the parsers.
-    const FIXTURE_SHA256: &str =
-        "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";
+    const FIXTURE_SHA256: &str = "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";
     const FIXTURE_SHA1: &str = "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12";
     /// A second certificate whose SHA-256 sorts before the fixture.
-    const OTHER_SHA256: &str =
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const OTHER_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     const OTHER_SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 
     /// Render a digest the way apksigner and keytool do: uppercase with colons.
@@ -229,9 +227,15 @@ mod tests {
     #[test]
     fn parse_fixture_without_sha256_is_none() {
         assert_eq!(parse_fixture(""), None);
-        assert_eq!(parse_fixture("SHA1: 2FD4E1C67A2D28FCED849EE1BB76E7391B93EB12\n"), None);
+        assert_eq!(
+            parse_fixture("SHA1: 2FD4E1C67A2D28FCED849EE1BB76E7391B93EB12\n"),
+            None
+        );
         // A signature algorithm name is not a fingerprint line.
-        assert_eq!(parse_fixture("Signature algorithm name: SHA256withRSA\n"), None);
+        assert_eq!(
+            parse_fixture("Signature algorithm name: SHA256withRSA\n"),
+            None
+        );
     }
 
     #[test]

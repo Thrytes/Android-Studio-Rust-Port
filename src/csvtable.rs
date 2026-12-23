@@ -227,10 +227,7 @@ mod tests {
         let table = parse_csv("a,b,c\n1,2\n3,4,5,6");
         assert_eq!(
             table.rows,
-            vec![
-                strings(&["1", "2", ""]),
-                strings(&["3", "4", "5", "6"]),
-            ]
+            vec![strings(&["1", "2", ""]), strings(&["3", "4", "5", "6"]),]
         );
     }
 
@@ -276,9 +273,6 @@ mod tests {
     fn malformed_quotes_are_kept_as_data() {
         let table = parse_csv("a,b\n\"unterminated,2\n3,4\"");
         assert_eq!(table.headers, strings(&["a", "b"]));
-        assert_eq!(
-            table.rows,
-            vec![strings(&["unterminated,2\n3,4", ""])]
-        );
+        assert_eq!(table.rows, vec![strings(&["unterminated,2\n3,4", ""])]);
     }
 }

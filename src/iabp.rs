@@ -162,7 +162,11 @@ mod tests {
         let parsed = parse("zeta.so+0x20\nalpha.so+0x30\nalpha.so+0x10");
         assert_eq!(
             parsed,
-            vec![bp("alpha.so", 0x10), bp("alpha.so", 0x30), bp("zeta.so", 0x20)]
+            vec![
+                bp("alpha.so", 0x10),
+                bp("alpha.so", 0x30),
+                bp("zeta.so", 0x20)
+            ]
         );
     }
 
@@ -178,7 +182,10 @@ mod tests {
 
     #[test]
     fn resolve_with_base() {
-        assert_eq!(resolve(&bp("libfoo.so", 0x1234), 0x7f00000000), 0x7f00001234);
+        assert_eq!(
+            resolve(&bp("libfoo.so", 0x1234), 0x7f00000000),
+            0x7f00001234
+        );
     }
 
     #[test]

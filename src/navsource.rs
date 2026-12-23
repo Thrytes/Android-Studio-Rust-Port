@@ -133,9 +133,7 @@ pub fn validate_balance(xml: &str) -> Result<(), String> {
             Kind::Open => open.push(tag.name),
             Kind::Close => match open.pop() {
                 Some(expected) if expected == tag.name => {}
-                Some(expected) => {
-                    return Err(format!("</{}> closes <{}>", tag.name, expected))
-                }
+                Some(expected) => return Err(format!("</{}> closes <{}>", tag.name, expected)),
                 None => return Err(format!("</{}> has no matching open tag", tag.name)),
             },
             Kind::SelfClosing | Kind::Declaration | Kind::Comment => {}

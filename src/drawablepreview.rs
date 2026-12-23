@@ -383,10 +383,7 @@ fn le_u32(bytes: &[u8], offset: usize) -> Option<u32> {
 
 /// Whether `path` ends in `extension`, ignoring case and directory style.
 fn has_extension(path: &str, extension: &str) -> bool {
-    let name = path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     name.rsplit_once('.')
         .is_some_and(|(_, actual)| actual.eq_ignore_ascii_case(extension))
 }

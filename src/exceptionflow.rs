@@ -39,7 +39,9 @@ pub fn parse(text: &str) -> Vec<Call> {
         }
         // `catch(Exception)` puts the list right against the keyword; adding a
         // space lets one token scan handle both spellings.
-        let spaced = line.replace("catch(", "catch (").replace("throws(", "throws (");
+        let spaced = line
+            .replace("catch(", "catch (")
+            .replace("throws(", "throws (");
         let mut method: Vec<&str> = Vec::new();
         let mut throws = Vec::new();
         let mut catches = Vec::new();
@@ -158,9 +160,8 @@ mod tests {
 
     #[test]
     fn parse_reads_throws_and_catch() {
-        let calls = parse(
-            "com.app.Service.load() throws IOException, RuntimeException catch(Exception)\n",
-        );
+        let calls =
+            parse("com.app.Service.load() throws IOException, RuntimeException catch(Exception)\n");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].method, "com.app.Service.load()");
         assert_eq!(calls[0].line, 1);
@@ -268,7 +269,12 @@ mod tests {
     fn summary_counts_frames_throws_and_clauses() {
         let calls = vec![
             frame("a", 1, &["IOException"], &["Exception"]),
-            frame("b", 2, &["SQLException"], &["IOException", "RuntimeException"]),
+            frame(
+                "b",
+                2,
+                &["SQLException"],
+                &["IOException", "RuntimeException"],
+            ),
             frame("c", 3, &[], &["Error"]),
         ];
         assert_eq!(summary(&calls), "3 frame(s), 2 throwing, 4 catch clause(s)");

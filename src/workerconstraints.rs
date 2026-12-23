@@ -117,8 +117,7 @@ fn satisfied(constraint: &str, state: &[(String, bool)]) -> bool {
 /// Trim the punctuation that surrounds a constraint in a dump, then normalize.
 fn normalize(raw: &str) -> Option<String> {
     let raw = raw.trim().trim_matches(|ch: char| {
-        ch.is_whitespace()
-            || matches!(ch, '[' | ']' | '(' | ')' | '{' | '}' | '"' | '\'' | ';')
+        ch.is_whitespace() || matches!(ch, '[' | ']' | '(' | ')' | '{' | '}' | '"' | '\'' | ';')
     });
     if raw.is_empty() {
         return None;
@@ -225,10 +224,7 @@ mod tests {
         let text = "Constraints: RequiresCharging, NetworkType.UNMETERED\n\
                     Constraints: RequiresCharging";
 
-        assert_eq!(
-            parse(text),
-            constraints(&["charging", "network-unmetered"])
-        );
+        assert_eq!(parse(text), constraints(&["charging", "network-unmetered"]));
     }
 
     #[test]

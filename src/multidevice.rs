@@ -155,7 +155,11 @@ pub fn step_summary(steps: &[DeployStep]) -> String {
     let count = |status: &str| steps.iter().filter(|step| step.status() == status).count();
     let pending = count("pending");
     if pending == 0 {
-        format!("{} succeeded, {} failed", count("succeeded"), count("failed"))
+        format!(
+            "{} succeeded, {} failed",
+            count("succeeded"),
+            count("failed")
+        )
     } else {
         format!(
             "{} succeeded, {} failed, {pending} pending",
@@ -371,10 +375,7 @@ mod tests {
 
     #[test]
     fn select_dedupes_by_serial() {
-        let targets = vec![
-            device("A", 30, "arm64-v8a"),
-            device("A", 30, "arm64-v8a"),
-        ];
+        let targets = vec![device("A", 30, "arm64-v8a"), device("A", 30, "arm64-v8a")];
         assert_eq!(select(&targets, &[], 21, "").len(), 1);
     }
 
@@ -517,7 +518,10 @@ mod tests {
             .iter()
             .map(|row| (row.serial.as_str(), row.status.as_str()))
             .collect();
-        assert_eq!(seen, [("B", "skipped"), ("C", "skipped"), ("GONE", "skipped")]);
+        assert_eq!(
+            seen,
+            [("B", "skipped"), ("C", "skipped"), ("GONE", "skipped")]
+        );
         assert!(rows[0].detail.contains("19"), "{}", rows[0].detail);
         assert!(rows[1].detail.contains("x86"), "{}", rows[1].detail);
         assert!(
@@ -531,7 +535,10 @@ mod tests {
     fn skipped_dedupes_and_ignores_blank_serials() {
         let targets = vec![device("A", 30, "arm64-v8a")];
         assert!(skipped(&targets, &serials(&["A", "A", "", "  "]), 21, "").is_empty());
-        assert_eq!(skipped(&targets, &serials(&["GONE", "GONE"]), 21, "").len(), 1);
+        assert_eq!(
+            skipped(&targets, &serials(&["GONE", "GONE"]), 21, "").len(),
+            1
+        );
     }
 
     #[test]
@@ -588,6 +595,9 @@ mod tests {
             summary(&[outcome("A", "skipped", "not connected")]),
             "0 succeeded, 0 failed, 1 skipped"
         );
-        assert_eq!(summary(&[outcome("A", "succeeded", "")]), "1 succeeded, 0 failed");
+        assert_eq!(
+            summary(&[outcome("A", "succeeded", "")]),
+            "1 succeeded, 0 failed"
+        );
     }
 }

@@ -171,10 +171,7 @@ impl Fence {
     /// whitespace after it, so ```` ```rust ```` inside code does not close.
     fn closes(&self, line: &str) -> bool {
         let trimmed = line.trim_start();
-        let len = trimmed
-            .chars()
-            .take_while(|&c| c == self.marker)
-            .count();
+        let len = trimmed.chars().take_while(|&c| c == self.marker).count();
         len >= self.len && trimmed.chars().skip(len).all(|c| c.is_whitespace())
     }
 }
@@ -195,7 +192,11 @@ fn heading_level(line: &str) -> Option<usize> {
 
 /// Heading text without the leading hashes and surrounding whitespace.
 fn heading_text(line: &str, level: usize) -> String {
-    line.chars().skip(level).collect::<String>().trim().to_string()
+    line.chars()
+        .skip(level)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 #[cfg(test)]
@@ -265,10 +266,7 @@ mod tests {
         // A shorter inner run is code, not a closer.
         assert!(lint("````\n```\nstill code\n````\n").is_empty());
         // A tilde fence is not closed by backticks.
-        assert_eq!(
-            rules("~~~\ntext\n```\n"),
-            vec![(1, Rule::UnclosedFence)]
-        );
+        assert_eq!(rules("~~~\ntext\n```\n"), vec![(1, Rule::UnclosedFence)]);
     }
 
     #[test]

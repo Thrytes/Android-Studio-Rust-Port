@@ -215,7 +215,10 @@ const DEFAULT_CONFIG: &[(&str, &str)] = &[
 const BUILD_TYPES: &[(&str, &str)] = &[
     ("debug", "Debug build type"),
     ("release", "Release build type"),
-    ("getByName(\"release\")", "Configure the release type by name"),
+    (
+        "getByName(\"release\")",
+        "Configure the release type by name",
+    ),
 ];
 
 const DEPENDENCIES: &[(&str, &str)] = &[
@@ -274,10 +277,7 @@ pub fn complete(text: &str, offset: usize) -> Vec<Suggestion> {
 /// Only the final path segment matters, and both slash styles are accepted
 /// because the editor runs on Windows as well as Unix.
 pub fn is_build_script(path: &str) -> bool {
-    let name = path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     matches!(
         name,
         "build.gradle" | "build.gradle.kts" | "settings.gradle" | "settings.gradle.kts"
@@ -313,16 +313,16 @@ mod tests {
     #[test]
     fn context_tracks_dependencies() {
         let text = "dependencies {\n    implementation(\"x\")\n}\n";
-        assert_eq!(context(text, offset_after(text, "implementation")), "dependencies");
+        assert_eq!(
+            context(text, offset_after(text, "implementation")),
+            "dependencies"
+        );
     }
 
     #[test]
     fn context_nests_default_config_inside_android() {
         let text = "android {\n    defaultConfig {\n        minSdk = 24\n    }\n}\n";
-        assert_eq!(
-            context(text, offset_after(text, "minSdk")),
-            "defaultConfig"
-        );
+        assert_eq!(context(text, offset_after(text, "minSdk")), "defaultConfig");
         assert_eq!(context(text, offset_after(text, "android {")), "android");
     }
 

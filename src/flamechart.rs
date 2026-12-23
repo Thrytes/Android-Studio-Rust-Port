@@ -58,12 +58,7 @@ pub fn from_samples(samples: &[(Vec<String>, u32)]) -> Vec<Frame> {
 }
 
 /// Emit `children` in name order, packing them left to right from `cursor`.
-fn layout(
-    children: &BTreeMap<String, Node>,
-    depth: usize,
-    cursor: &mut u64,
-    out: &mut Vec<Frame>,
-) {
+fn layout(children: &BTreeMap<String, Node>, depth: usize, cursor: &mut u64, out: &mut Vec<Frame>) {
     for (name, node) in children {
         let start = *cursor;
         out.push(Frame {
@@ -86,7 +81,8 @@ fn layout(
 pub fn hot_path(frames: &[Frame], limit: usize) -> Vec<&Frame> {
     let mut ranked: Vec<&Frame> = frames.iter().collect();
     ranked.sort_by(|a, b| {
-        b.dur.cmp(&a.dur)
+        b.dur
+            .cmp(&a.dur)
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.depth.cmp(&b.depth))
             .then_with(|| a.start.cmp(&b.start))
@@ -108,8 +104,7 @@ pub fn callers(frames: &[Frame], name: &str) -> Vec<String> {
         open.truncate(frame.depth);
         if let Some(parent) = open.last() {
             let inside = parent.start <= frame.start
-                && frame.start.saturating_add(frame.dur)
-                    <= parent.start.saturating_add(parent.dur);
+                && frame.start.saturating_add(frame.dur) <= parent.start.saturating_add(parent.dur);
             if inside && frame.name == name {
                 let slot = totals.entry(parent.name.clone()).or_insert(0);
                 *slot = slot.saturating_add(frame.dur);
@@ -291,10 +286,7 @@ mod tests {
 
     #[test]
     fn callers_ranks_parents_by_time_under_them() {
-        let frames = from_samples(&[
-            sample(&["main", "work"], 5),
-            sample(&["worker", "work"], 3),
-        ]);
+        let frames = from_samples(&[sample(&["main", "work"], 5), sample(&["worker", "work"], 3)]);
         assert_eq!(
             callers(&frames, "work"),
             vec!["main".to_string(), "worker".to_string()]

@@ -325,7 +325,8 @@ mod tests {
 
     #[test]
     fn nested_local_function_ignored() {
-        let text = "class Foo {\n    fun outer() {\n        fun inner() {}\n    }\n    fun next() {}\n}\n";
+        let text =
+            "class Foo {\n    fun outer() {\n        fun inner() {}\n    }\n    fun next() {}\n}\n";
         assert_eq!(separator_lines(text), vec![5]);
     }
 
@@ -366,7 +367,8 @@ mod tests {
 
     #[test]
     fn summary_reports_the_count() {
-        let text = "class Foo {\n    fun a() {}\n    fun b() {}\n    fun c() {}\n    fun d() {}\n}\n";
+        let text =
+            "class Foo {\n    fun a() {}\n    fun b() {}\n    fun c() {}\n    fun d() {}\n}\n";
         assert_eq!(summary(text), "3 separator(s)");
     }
 

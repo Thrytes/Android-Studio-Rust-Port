@@ -105,10 +105,7 @@ fn rename_destination(path: &str) -> &str {
             '"' => quoted = !quoted,
             ' ' if !quoted => {
                 // `get` keeps malformed, non-boundary input from panicking.
-                if let Some(rest) = path
-                    .get(index..)
-                    .and_then(|tail| tail.strip_prefix(" -> "))
-                {
+                if let Some(rest) = path.get(index..).and_then(|tail| tail.strip_prefix(" -> ")) {
                     return rest;
                 }
             }
@@ -228,10 +225,7 @@ mod tests {
     fn quoted_path_with_spaces() {
         let files = parse_status("?? \"dir/my file.txt\"\n");
 
-        assert_eq!(
-            files,
-            vec![entry("dir/my file.txt", GitStatus::Untracked)]
-        );
+        assert_eq!(files, vec![entry("dir/my file.txt", GitStatus::Untracked)]);
     }
 
     #[test]

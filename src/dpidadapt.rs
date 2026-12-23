@@ -184,7 +184,10 @@ mod tests {
     fn physical_and_logical_roundtrip() {
         let display = monitor("Laptop", 1.25, (0, 0));
         let physical = (250.0, 125.0);
-        assert_eq!(to_physical(to_logical(physical, &display), &display), physical);
+        assert_eq!(
+            to_physical(to_logical(physical, &display), &display),
+            physical
+        );
     }
 
     #[test]
@@ -205,7 +208,10 @@ mod tests {
             monitor("Left", 1.0, (0, 0)),
             monitor("Right", 1.5, (1920, 0)),
         ];
-        assert_eq!(monitor_for((1900.0, 25.0), &monitors).unwrap().name, "Right");
+        assert_eq!(
+            monitor_for((1900.0, 25.0), &monitors).unwrap().name,
+            "Right"
+        );
         assert_eq!(monitor_for((100.0, 25.0), &monitors).unwrap().name, "Left");
     }
 

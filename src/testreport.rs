@@ -53,11 +53,7 @@ pub fn parse_junit(xml: &str) -> Vec<TestSuite> {
 
 /// Stable display identity: `Class.method`, using the class's last segment.
 pub fn identity(case: &TestCase) -> String {
-    let class = case
-        .class
-        .rsplit(['.', '/'])
-        .next()
-        .unwrap_or("");
+    let class = case.class.rsplit(['.', '/']).next().unwrap_or("");
     if class.is_empty() {
         case.name.clone()
     } else {
@@ -415,9 +411,7 @@ impl<'a> Parser<'a> {
         let case_name = attr_value(tag, "name")
             .map(decode_entities)
             .unwrap_or_default();
-        let duration_ms = attr_value(tag, "time")
-            .map(parse_duration_ms)
-            .unwrap_or(0);
+        let duration_ms = attr_value(tag, "time").map(parse_duration_ms).unwrap_or(0);
 
         let Some(suite_data) = self.suites.get_mut(suite) else {
             return;
@@ -697,9 +691,7 @@ fn entity_char(entity: &str) -> Option<char> {
                 .strip_prefix("#x")
                 .or_else(|| entity.strip_prefix("#X"))
             {
-                return u32::from_str_radix(hex, 16)
-                    .ok()
-                    .and_then(char::from_u32);
+                return u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
             }
             entity
                 .strip_prefix('#')
@@ -748,9 +740,7 @@ fn parse_timestamp(value: &str) -> Option<u64> {
 }
 
 fn parse_iso_timestamp(value: &str) -> Option<u64> {
-    let (date, rest) = value
-        .split_once('T')
-        .or_else(|| value.split_once(' '))?;
+    let (date, rest) = value.split_once('T').or_else(|| value.split_once(' '))?;
 
     let mut date_parts = date.split('-');
     let year = date_parts.next()?.parse::<i64>().ok()?;
@@ -760,10 +750,7 @@ fn parse_iso_timestamp(value: &str) -> Option<u64> {
         return None;
     }
     // The API stores Unix seconds, so dates before 1970 cannot be represented.
-    if !(1970..=9999).contains(&year)
-        || !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-    {
+    if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
 
@@ -806,10 +793,7 @@ fn split_timezone(time: &str) -> Option<(&str, i64)> {
     let sign = if zone.starts_with('-') { -1 } else { 1 };
     let zone = &zone[1..];
     let (hours, minutes) = if let Some((hours, minutes)) = zone.split_once(':') {
-        (
-            hours.parse::<i64>().ok()?,
-            minutes.parse::<i64>().ok()?,
-        )
+        (hours.parse::<i64>().ok()?, minutes.parse::<i64>().ok()?)
     } else if zone.len() == 4 && zone.bytes().all(|byte| byte.is_ascii_digit()) {
         (
             zone[..2].parse::<i64>().ok()?,
@@ -834,8 +818,7 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year_of_era = year - era * 400;
     let march_month = (i64::from(month) + 9) % 12;
     let day_of_year = (153 * march_month + 2) / 5 + i64::from(day) - 1;
-    let day_of_era =
-        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
 }
 
@@ -949,9 +932,8 @@ mod tests {
 
     #[test]
     fn truncated_failure_still_reaches_its_case() {
-        let suites = parse_junit(
-            "<testsuite name='Partial'><testcase classname='A' name='b'><failure>boom",
-        );
+        let suites =
+            parse_junit("<testsuite name='Partial'><testcase classname='A' name='b'><failure>boom");
         assert_eq!(suites.len(), 1);
         assert_eq!(suites[0].cases.len(), 1);
         assert_eq!(suites[0].cases[0].status, TestStatus::Failed);

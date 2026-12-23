@@ -189,10 +189,7 @@ mod tests {
         ];
 
         let merged = merge(&previous, &fresh, "a.kt");
-        let keys: Vec<(&str, usize)> = merged
-            .iter()
-            .map(|d| (d.path.as_str(), d.line))
-            .collect();
+        let keys: Vec<(&str, usize)> = merged.iter().map(|d| (d.path.as_str(), d.line)).collect();
 
         // The stale a.kt:7 entry is replaced by the fresh run, not kept.
         assert_eq!(keys, vec![("a.kt", 1), ("a.kt", 2), ("b.kt", 5)]);
@@ -265,7 +262,10 @@ mod tests {
 
         assert_eq!(apply_fix(text, &finding, "fix"), None);
         assert_eq!(apply_fix("", &diagnostic("a.kt", 1, "error"), "fix"), None);
-        assert_eq!(apply_fix(text, &diagnostic("a.kt", 0, "error"), "fix"), None);
+        assert_eq!(
+            apply_fix(text, &diagnostic("a.kt", 0, "error"), "fix"),
+            None
+        );
     }
 
     #[test]
@@ -289,7 +289,10 @@ mod tests {
             diagnostic("a.kt", 3, "warning"),
         ];
 
-        assert_eq!(summary(&diagnostics), "3 diagnostic(s): 1 error, 2 warning(s)");
+        assert_eq!(
+            summary(&diagnostics),
+            "3 diagnostic(s): 1 error, 2 warning(s)"
+        );
     }
 
     #[test]

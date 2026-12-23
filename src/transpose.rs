@@ -58,8 +58,7 @@ pub fn transpose_word(text: &str, caret: usize) -> (String, usize) {
     let offset = caret
         .saturating_sub(before_start)
         .min(before_end - before_start);
-    let new_caret =
-        before_start + (after_end - after_start) + (after_start - before_end) + offset;
+    let new_caret = before_start + (after_end - after_start) + (after_start - before_end) + offset;
     (out, new_caret)
 }
 
@@ -189,7 +188,10 @@ mod tests {
         assert_eq!(transpose("hello", 5), ("helol".to_string(), 5));
         assert_eq!(transpose("hello world", 5), ("helol world".to_string(), 5));
         // Punctuation also marks the end of the word; the caret stays after the pair.
-        assert_eq!(transpose("hello, world", 5), ("helol, world".to_string(), 5));
+        assert_eq!(
+            transpose("hello, world", 5),
+            ("helol, world".to_string(), 5)
+        );
     }
 
     #[test]

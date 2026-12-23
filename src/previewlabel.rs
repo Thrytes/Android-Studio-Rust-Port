@@ -86,10 +86,7 @@ pub fn sort_key(label: &str) -> String {
 /// The annotation without its leading `@`, e.g. `@Preview` -> `Preview`.
 fn annotation_name(annotation: &str) -> &str {
     let annotation = annotation.trim();
-    annotation
-        .strip_prefix('@')
-        .unwrap_or(annotation)
-        .trim()
+    annotation.strip_prefix('@').unwrap_or(annotation).trim()
 }
 
 /// The first non-empty value for `key`, with surrounding quotes removed.
@@ -135,7 +132,11 @@ mod tests {
     #[test]
     fn name_param_wins_over_annotation_and_function() {
         assert_eq!(
-            display_name("@Preview", &params(&[("name", "\"Dark card\"")]), "MainScreen"),
+            display_name(
+                "@Preview",
+                &params(&[("name", "\"Dark card\"")]),
+                "MainScreen"
+            ),
             "Dark card"
         );
     }
@@ -175,7 +176,11 @@ mod tests {
     #[test]
     fn card_label_uses_the_declared_name() {
         assert_eq!(
-            card_label("MainScreen", "@Preview", &params(&[("name", "\"Dark card\"")])),
+            card_label(
+                "MainScreen",
+                "@Preview",
+                &params(&[("name", "\"Dark card\"")])
+            ),
             "Dark card (MainScreen)"
         );
     }
@@ -183,7 +188,10 @@ mod tests {
     #[test]
     fn card_label_without_a_name_is_the_function() {
         assert_eq!(card_label("MainScreen", "@Preview", &[]), "MainScreen");
-        assert_eq!(card_label("MainScreen", "", &params(&[("name", "\"\"")])), "MainScreen");
+        assert_eq!(
+            card_label("MainScreen", "", &params(&[("name", "\"\"")])),
+            "MainScreen"
+        );
     }
 
     #[test]

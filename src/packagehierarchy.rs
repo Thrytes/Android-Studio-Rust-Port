@@ -143,7 +143,14 @@ mod tests {
     #[test]
     fn validate_rejects_bad_forms() {
         for bad in [
-            "", ".com", "com.", "com..app", "Com.app", "com.App", "com app", "com.1app",
+            "",
+            ".com",
+            "com.",
+            "com..app",
+            "Com.app",
+            "com.App",
+            "com app",
+            "com.1app",
             "com.app-x",
         ] {
             assert!(validate(bad).is_err(), "`{bad}` should be rejected");
@@ -160,9 +167,15 @@ mod tests {
 
     #[test]
     fn package_path_joins_root_and_every_segment() {
-        assert_eq!(package_path("src/main/java", "com.app"), "src/main/java/com/app");
+        assert_eq!(
+            package_path("src/main/java", "com.app"),
+            "src/main/java/com/app"
+        );
         // A trailing separator on the root must not produce a double slash.
-        assert_eq!(package_path("src/main/java/", "com.app"), "src/main/java/com/app");
+        assert_eq!(
+            package_path("src/main/java/", "com.app"),
+            "src/main/java/com/app"
+        );
     }
 
     #[test]
