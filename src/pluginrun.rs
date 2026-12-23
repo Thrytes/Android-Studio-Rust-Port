@@ -117,6 +117,23 @@ pub fn expand(command: &str, values: &[(&str, &str)]) -> Result<String, String> 
     Ok(expanded)
 }
 
+/// Split a command template into program and arguments, expanding each part.
+///
+/// Whitespace separates parts; a placeholder may not contain whitespace.
+/// Values are inserted verbatim, so a device serial with a space stays one
+/// argument instead of being split again.
+pub fn parts(command: &str, values: &[(&str, &str)]) -> Result<(String, Vec<String>), String> {
+    let expanded: Vec<String> = command
+        .split_whitespace()
+        .map(|part| expand(part, values))
+        .collect::<Result<_, _>>()?;
+    let mut parts = expanded.into_iter();
+    let program = parts
+        .next()
+        .ok_or_else(|| "The plugin command is empty.".to_string())?;
+    Ok((program, parts.collect()))
+}
+
 /// Names used as `{name}` placeholders in `command`, sorted and deduplicated.
 ///
 /// Literal `{{` and `}}` braces are skipped, and an unclosed placeholder is
@@ -155,23 +172,6 @@ pub fn placeholders(command: &str) -> Vec<String> {
     names.sort();
     names.dedup();
     names
-}
-
-/// Split a command template into program and arguments, expanding each part.
-///
-/// Whitespace separates parts; a placeholder may not contain whitespace.
-/// Values are inserted verbatim, so a device serial with a space stays one
-/// argument instead of being split again.
-pub fn parts(command: &str, values: &[(&str, &str)]) -> Result<(String, Vec<String>), String> {
-    let expanded: Vec<String> = command
-        .split_whitespace()
-        .map(|part| expand(part, values))
-        .collect::<Result<_, _>>()?;
-    let mut parts = expanded.into_iter();
-    let program = parts
-        .next()
-        .ok_or_else(|| "The plugin command is empty.".to_string())?;
-    Ok((program, parts.collect()))
 }
 
 /// Whether `config` needs a connected device before it can run.
@@ -312,6 +312,17 @@ mod tests {
     #[test]
     fn expand_empty_command() {
         assert_eq!(expand("", &[]).unwrap(), "");
+    }
+
+    #[test]
+    fn parts_splits_and_expands_each_argument() {
+        let (program, args) =
+            parts("flutter run -d {device}", &[("device", "emulator 5554")]).unwrap();
+        assert_eq!(program, "flutter");
+        assert_eq!(args, vec!["run", "-d", "emulator 5554"]);
+
+        assert_eq!(parts("", &[]).unwrap_err(), "The plugin command is empty.");
+        assert!(parts("run {file}", &[]).unwrap_err().contains("{file}"));
     }
 
     #[test]

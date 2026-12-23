@@ -3,8 +3,9 @@
 //! A plugin is a folder with a `plugin.toml` manifest. The registry reads the
 //! installed folders, keeps the ones that are enabled and built for this
 //! host's API and resolves their contributions into plain data the rest of
-//! the IDE can use - today the language servers ([`ServerSpec`]). No plugin
-//! code runs here: every contribution is a process description.
+//! the IDE can use - language servers ([`ServerSpec`]) and project templates
+//! ([`crate::pluginrun::Template`]). No plugin code runs here: every
+//! contribution is a process description.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -491,6 +492,10 @@ mod tests {
         assert_eq!(dap.command, "flutter");
         assert_eq!(dap.args, vec!["debug-adapter".to_string()]);
         assert_eq!(dap.plugin, "dart-flutter");
+
+        assert_eq!(registry.templates.len(), 1);
+        assert_eq!(registry.templates[0].key, "flutter_app");
+        assert_eq!(registry.templates[0].label, "Flutter App");
 
         let _ = fs::remove_dir_all(&root);
     }

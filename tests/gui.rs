@@ -650,6 +650,54 @@ fn welcome_new_project_wizard_keeps_values_when_going_back() {
 }
 
 #[test]
+fn welcome_wizard_lists_a_plugin_template() {
+    let root = project_with("wizard-plugin-template", &[("a.txt", "alpha")]);
+    let plugins = scratch("wizard-plugin-template-plugins");
+    let folder = plugins.join("dart-flutter");
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/plugins/dart-flutter/plugin.toml"),
+        folder.join("plugin.toml"),
+    )
+    .unwrap();
+
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.load_plugins(&plugins);
+    let mut h = harness_for(studio);
+    h.run();
+
+    h.get_by_label("New Project").click();
+    h.run();
+    assert!(
+        h.query_by_label("Flutter App").is_some(),
+        "plugin template missing from the wizard"
+    );
+
+    h.get_by_label("Flutter App").click();
+    h.run();
+    h.get_by_label("Next").click();
+    h.run();
+    let wizard = h.state().studio.new_project.as_ref().expect("wizard");
+    assert_eq!(
+        wizard
+            .plugin_template
+            .as_ref()
+            .map(|template| template.key.as_str()),
+        Some("flutter_app")
+    );
+    assert!(
+        h.query_by_label("Minimum SDK").is_none(),
+        "the Android SDK picker must not show for a Flutter template"
+    );
+
+    h.get_by_label("Cancel").click();
+    h.run();
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&plugins);
+}
+
+#[test]
 fn run_without_a_project_is_refused() {
     let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
     studio.project = None;

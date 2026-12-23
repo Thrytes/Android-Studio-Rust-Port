@@ -24401,7 +24401,7 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .color(MUTED),
                     );
                     ui.add_space(12.0);
-                    egui::Frame::NONE
+                    let built_in = egui::Frame::NONE
                         .fill(Color32::from_rgb(0x4A, 0x6F, 0xB5))
                         .stroke(Stroke::new(1.0, ACCENT))
                         .corner_radius(CornerRadius::same(4))
@@ -24421,15 +24421,41 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .size(10.5)
                                 .color(Color32::from_rgb(0xD7, 0xE3, 0xF7)),
                             );
-                        });
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(
-                            "Other templates are not available yet. This list only shows templates that generate a working project.",
-                        )
-                        .size(10.5)
-                        .color(MUTED),
-                    );
+                        })
+                        .response
+                        .interact(egui::Sense::click());
+                    if built_in.clicked() {
+                        wizard.plugin_template = None;
+                    }
+                    for template in studio.plugin_registry.templates.clone() {
+                        let selected = wizard.plugin_template.as_ref() == Some(&template);
+                        ui.add_space(6.0);
+                        if ui.selectable_label(selected, &template.label).clicked() {
+                            wizard.plugin_template = Some(template);
+                            if wizard.app_name == "My Application" {
+                                wizard.app_name = "flutter_app".to_string();
+                            }
+                        }
+                    }
+                    if let Some(template) = &wizard.plugin_template {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(&template.command)
+                                .monospace()
+                                .size(10.0)
+                                .color(MUTED),
+                        );
+                    }
+                    if studio.plugin_registry.templates.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(
+                                "Other templates are not available yet. This list only shows templates that generate a working project.",
+                            )
+                            .size(10.5)
+                            .color(MUTED),
+                        );
+                    }
 
                     ui.add_space(16.0);
                     ui.separator();
@@ -24450,8 +24476,13 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                 }
                 WizardStep::Configure => {
+                    let title = wizard
+                        .plugin_template
+                        .as_ref()
+                        .map(|template| template.label.clone())
+                        .unwrap_or_else(|| TEMPLATE_NAME.to_string());
                     ui.label(
-                        RichText::new(TEMPLATE_NAME)
+                        RichText::new(title)
                             .size(15.0)
                             .strong()
                             .color(BRIGHT),
@@ -24505,48 +24536,65 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             browse = true;
                         }
                     });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        let caption = ui.add_sized(
-                            [132.0, 20.0],
-                            egui::Label::new(RichText::new("Language").size(12.0)).truncate(),
-                        );
-                        egui::ComboBox::from_id_salt("new-project-language")
-                            .selected_text(format!("{} (supported)", wizard.language.label()))
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                for language in crate::newproject::languages() {
-                                    ui.selectable_value(
-                                        &mut wizard.language,
-                                        *language,
-                                        language.label(),
-                                    );
-                                }
-                            })
-                            .response
-                            .labelled_by(caption.id);
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        let caption = ui.add_sized(
-                            [132.0, 20.0],
-                            egui::Label::new(RichText::new("Minimum SDK").size(12.0)).truncate(),
-                        );
-                        egui::ComboBox::from_id_salt("new-project-min-sdk")
-                            .selected_text(format!("API {}", wizard.min_sdk))
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                for sdk in MIN_SDKS {
-                                    ui.selectable_value(
-                                        &mut wizard.min_sdk,
-                                        *sdk,
-                                        format!("API {sdk}"),
-                                    );
-                                }
-                            })
-                            .response
-                            .labelled_by(caption.id);
-                    });
+                    if wizard.plugin_template.is_none() {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let caption = ui.add_sized(
+                                [132.0, 20.0],
+                                egui::Label::new(RichText::new("Language").size(12.0)).truncate(),
+                            );
+                            egui::ComboBox::from_id_salt("new-project-language")
+                                .selected_text(format!("{} (supported)", wizard.language.label()))
+                                .width(220.0)
+                                .show_ui(ui, |ui| {
+                                    for language in crate::newproject::languages() {
+                                        ui.selectable_value(
+                                            &mut wizard.language,
+                                            *language,
+                                            language.label(),
+                                        );
+                                    }
+                                })
+                                .response
+                                .labelled_by(caption.id);
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let caption = ui.add_sized(
+                                [132.0, 20.0],
+                                egui::Label::new(RichText::new("Minimum SDK").size(12.0))
+                                    .truncate(),
+                            );
+                            egui::ComboBox::from_id_salt("new-project-min-sdk")
+                                .selected_text(format!("API {}", wizard.min_sdk))
+                                .width(220.0)
+                                .show_ui(ui, |ui| {
+                                    for sdk in MIN_SDKS {
+                                        ui.selectable_value(
+                                            &mut wizard.min_sdk,
+                                            *sdk,
+                                            format!("API {sdk}"),
+                                        );
+                                    }
+                                })
+                                .response
+                                .labelled_by(caption.id);
+                        });
+                    }
+                    if let Some(template) = wizard.plugin_template.clone() {
+                        match wizard.template_preview(&template) {
+                            Ok(command) => {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(command).monospace().size(10.5).color(MUTED),
+                                );
+                            }
+                            Err(error) => {
+                                ui.add_space(6.0);
+                                ui.label(RichText::new(error).size(11.0).color(ERROR));
+                            }
+                        }
+                    }
 
                     ui.add_space(10.0);
                     ui.label(
@@ -24569,7 +24617,12 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            if ui.button("Finish").clicked() {
+                            let creating = studio.template_job.is_some();
+                            let finish = if creating { "Creating…" } else { "Finish" };
+                            if ui
+                                .add_enabled(!creating, egui::Button::new(finish))
+                                .clicked()
+                            {
                                 action = Some(Action::Finish);
                             }
                             if ui.button("Cancel").clicked() {
@@ -24604,6 +24657,18 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         }
         Some(Action::Finish) => {
             studio.new_project = Some(wizard);
+            let template = studio
+                .new_project
+                .as_ref()
+                .and_then(|wizard| wizard.plugin_template.clone());
+            if let Some(template) = template {
+                if let Err(error) = studio.start_plugin_template(&template) {
+                    if let Some(wizard) = studio.new_project.as_mut() {
+                        wizard.error = Some(error);
+                    }
+                }
+                return;
+            }
             match studio.finish_new_project() {
                 Ok(_) => {
                     // Discovery is on a worker thread: the window stays live.

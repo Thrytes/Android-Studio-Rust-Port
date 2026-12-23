@@ -138,6 +138,9 @@ pub struct NewProjectWizard {
     pub min_sdk: u32,
     pub error: Option<String>,
     pub focus: Option<Field>,
+    /// Plugin template chosen on the template page; `None` keeps the
+    /// built-in Empty Views Activity.
+    pub plugin_template: Option<crate::pluginrun::Template>,
 }
 
 fn default_location() -> PathBuf {
@@ -159,6 +162,7 @@ impl Default for NewProjectWizard {
             min_sdk: DEFAULT_MIN_SDK,
             error: None,
             focus: None,
+            plugin_template: None,
         }
     }
 }
@@ -255,6 +259,55 @@ impl NewProjectWizard {
 
         Ok(spec)
     }
+
+    /// Values a plugin template command is expanded with.
+    ///
+    /// `{org}` is the package without its last segment, `{name}` is the app
+    /// name (it must already be a Dart package name), `{project}` is the
+    /// destination and `{device}` stays empty - a template creates a project,
+    /// it does not deploy one.
+    pub fn template_values(&self) -> Result<Vec<(String, String)>, String> {
+        let spec = self.spec()?;
+        let (org, _) = spec
+            .package
+            .rsplit_once('.')
+            .ok_or_else(|| "The package name needs at least two segments.".to_string())?;
+        if !valid_dart_name(&spec.app_name) {
+            return Err(format!(
+                "\"{}\" is not a Flutter project name. Use lowercase letters, digits and underscores.",
+                spec.app_name
+            ));
+        }
+        Ok(vec![
+            ("org".to_string(), org.to_string()),
+            ("name".to_string(), spec.app_name.clone()),
+            (
+                "project".to_string(),
+                spec.destination().display().to_string(),
+            ),
+            ("device".to_string(), String::new()),
+        ])
+    }
+
+    /// The plugin template command with this wizard's values filled in.
+    pub fn template_preview(
+        &self,
+        template: &crate::pluginrun::Template,
+    ) -> Result<String, String> {
+        let values = self.template_values()?;
+        let borrowed: Vec<(&str, &str)> = values
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        crate::pluginrun::expand(&template.command, &borrowed)
+    }
+}
+
+/// Whether `name` is a legal Dart package name for `flutter create`.
+fn valid_dart_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(first) if first.is_ascii_lowercase() || first == '_')
+        && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
 }
 
 pub fn valid_package(package: &str) -> bool {
@@ -623,6 +676,34 @@ mod tests {
         assert!(!wizard.location.is_empty());
         assert_eq!(languages(), &[Language::Java]);
         assert!(!TEMPLATE_NAME.is_empty());
+    }
+
+    #[test]
+    fn template_values_map_package_and_name() {
+        let root = scratch("template-values");
+        let mut wizard = NewProjectWizard::new();
+        wizard.location = root.display().to_string();
+        wizard.app_name = "flutter_app".into();
+        wizard.package = "com.example.flutter_app".into();
+        let values = wizard.template_values().unwrap();
+        assert!(values.contains(&("org".to_string(), "com.example".to_string())));
+        assert!(values.contains(&("name".to_string(), "flutter_app".to_string())));
+
+        let template = crate::pluginrun::Template {
+            plugin: "dart-flutter".to_string(),
+            key: "flutter_app".to_string(),
+            label: "Flutter App".to_string(),
+            command: "flutter create --org {org} {name}".to_string(),
+        };
+        assert_eq!(
+            wizard.template_preview(&template).unwrap(),
+            "flutter create --org com.example flutter_app"
+        );
+
+        wizard.app_name = "My Application".into();
+        assert!(wizard.template_values().unwrap_err().contains("lowercase"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

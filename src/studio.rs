@@ -1091,6 +1091,17 @@ pub struct LastRun {
     pub extra: Vec<String>,
 }
 
+/// A plugin template command running off the UI thread.
+///
+/// `flutter create` can spend tens of seconds in `pub get`; blocking the UI
+/// thread for that would freeze every window. The worker owns the child; the
+/// UI only polls the channel, the same shape as `Run` and `start_sync`.
+pub struct TemplateJob {
+    /// Template label for the progress banner.
+    pub label: String,
+    rx: Receiver<(Result<(), String>, PathBuf)>,
+}
+
 pub struct Run {
     pub task: String,
     pub phase: RunPhase,
@@ -2694,6 +2705,8 @@ pub struct Studio {
     pub close_others_prompt: Option<usize>,
     /// Open New Project wizard, if any.
     pub new_project: Option<crate::newproject::NewProjectWizard>,
+    /// A plugin template command running off the UI thread.
+    pub template_job: Option<TemplateJob>,
     /// Startup demo helpers: show the Android view and jump to a reference
     /// once sync completes.
     pub demo_android_view: bool,
@@ -4537,6 +4550,7 @@ impl Studio {
             readonly_state: None,
             close_others_prompt: None,
             new_project: None,
+            template_job: None,
             demo_android_view: false,
             demo_goto: None,
             demo_variant: None,
@@ -8114,6 +8128,95 @@ impl Studio {
         Ok(spec.destination())
     }
 
+    /// Start a plugin template command in the background.
+    ///
+    /// The command runs in the wizard's save location with a hidden window and
+    /// piped output. The wizard stays open until `poll_template_job` reports
+    /// the result, so a failure keeps the entered values.
+    pub fn start_plugin_template(
+        &mut self,
+        template: &crate::pluginrun::Template,
+    ) -> Result<(), String> {
+        if self.template_job.is_some() {
+            return Err("A template is already being created.".to_string());
+        }
+        let wizard = self
+            .new_project
+            .as_ref()
+            .ok_or_else(|| "The New Project wizard is not open.".to_string())?;
+        let spec = wizard.spec()?;
+        if spec.destination().exists() {
+            return Err(format!(
+                "{} already exists. Choose another name or location.",
+                spec.destination().display()
+            ));
+        }
+        let values = wizard.template_values()?;
+        let borrowed: Vec<(&str, &str)> = values
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        let (program, args) = crate::pluginrun::parts(&template.command, &borrowed)?;
+        let (tx, rx) = channel();
+        let label = template.label.clone();
+        let job_label = label.clone();
+        let location = spec.location.clone();
+        let destination = spec.destination();
+        thread::spawn(move || {
+            let mut command = crate::pluginlsp::command_for(&program, &args);
+            command
+                .current_dir(&location)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            crate::processext::hide_window(&mut command);
+            let result = match command.output() {
+                Ok(output) if output.status.success() => Ok(()),
+                Ok(output) => Err(format!(
+                    "{label} failed ({}):\n{}{}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                )),
+                Err(error) => Err(format!("Could not start {program}: {error}")),
+            };
+            let _ = tx.send((result, destination));
+        });
+        self.template_job = Some(TemplateJob { label: job_label, rx });
+        self.banner = Some(Banner::Info(format!("Creating {}…", template.label)));
+        Ok(())
+    }
+
+    /// Apply a finished template command: open the project or show the error.
+    fn poll_template_job(&mut self) {
+        let Some(job) = self.template_job.take() else {
+            return;
+        };
+        match job.rx.try_recv() {
+            Ok((Ok(()), destination)) => {
+                self.new_project = None;
+                self.load_project(&destination);
+                let main = destination.join("lib/main.dart");
+                if main.is_file() {
+                    self.open_tab(&main);
+                }
+                self.banner = Some(Banner::Info(format!(
+                    "Created {} in {}",
+                    job.label,
+                    destination.display()
+                )));
+                self.start_sync();
+            }
+            Ok((Err(message), _)) => self.banner = Some(Banner::Error(message)),
+            Err(TryRecvError::Empty) => self.template_job = Some(job),
+            Err(TryRecvError::Disconnected) => {
+                self.banner = Some(Banner::Error(
+                    "The template command stopped unexpectedly.".to_string(),
+                ));
+            }
+        }
+    }
+
     pub fn request_project(&mut self, dir: &Path) {
         if self.tabs.iter().any(Document::dirty) {
             self.pending = Some(PendingSwitch::Project(dir.to_path_buf()));
@@ -9183,6 +9286,7 @@ impl Studio {
         if let Some(run) = self.run.as_mut() {
             run.poll();
         }
+        self.poll_template_job();
         self.poll_find_in_files();
         // Publish unsaved buffers for the MCP session bridge (cheap when idle).
         self.write_session_snapshot();
@@ -30718,6 +30822,7 @@ while ($true) {
             }),
             "no error mentioning the undefined symbol: {received:?}"
         );
+        println!("bad file diagnostics: {received:?}");
 
         // A clean file yields no error-severity diagnostics (warnings allowed).
         fs::write(&file, "void main() {}\n").unwrap();
@@ -30746,6 +30851,7 @@ while ($true) {
                 .any(|diagnostic| diagnostic.severity == crate::lsp::Severity::Error),
             "clean file still has error diagnostics: {clean:?}"
         );
+        println!("clean file diagnostics: {clean:?}");
 
         studio.stop_lsp();
         let _ = fs::remove_dir_all(&root);

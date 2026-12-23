@@ -15,15 +15,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[cfg(not(test))]
 use crate::pluginmanifest;
-
-// Standalone `rustc --test src/plugininstall.rs` has no crate root to provide
-// `crate::pluginmanifest`, so the sibling file is included directly. Inside
-// the real crate a test build just compiles the same module twice.
-#[cfg(test)]
-#[path = "pluginmanifest.rs"]
-mod pluginmanifest;
 
 /// Marker file that turns an installed plugin off.
 const DISABLED_MARKER: &str = "disabled";
