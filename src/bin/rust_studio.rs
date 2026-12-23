@@ -64,6 +64,7 @@ fn main() -> eframe::Result<()> {
     }
 
     let mut studio = Studio::new(find_cli());
+    studio.load_default_plugins();
     // No argument means Welcome: the window never reopens a project on its own.
     if let Some(dir) = startup.project {
         studio.request_project(&dir);

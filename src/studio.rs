@@ -32,7 +32,7 @@ pub const MAX_LOG_LINES: usize = 4_000;
 pub const MAX_LOG_BYTES: usize = 512 * 1024;
 const MAX_TREE_ENTRIES: usize = 20_000;
 /// Host extension API this build implements (3.5).
-pub const HOST_PLUGIN_API: u32 = 305;
+pub use crate::pluginlifecycle::HOST_PLUGIN_API;
 /// Cap on the layout attribute undo history (whole-document snapshots).
 const LAYOUT_EDIT_HISTORY_LIMIT: usize = 100;
 
@@ -1893,6 +1893,12 @@ fn settings_path() -> Option<PathBuf> {
     )
 }
 
+/// Installed plugin folders: one subdirectory per plugin.
+fn plugins_dir() -> Option<PathBuf> {
+    let base = std::env::var("APPDATA").ok()?;
+    Some(PathBuf::from(base).join("RustStudio").join("plugins"))
+}
+
 fn settings_json() -> serde_json::Value {
     let Some(path) = settings_path() else {
         return serde_json::json!({});
@@ -2680,6 +2686,8 @@ pub struct Studio {
     pub plugins_installed: Vec<crate::pluginlifecycle::Plugin>,
     pub plugins_listing: String,
     pub plugins_error: Option<String>,
+    /// Resolved plugin contributions: language servers from plugin folders.
+    pub plugin_registry: crate::pluginregistry::Registry,
     /// Tool windows.
     pub show_project: bool,
     pub show_build: bool,
@@ -2871,6 +2879,8 @@ pub struct Studio {
     pub lsp: Option<crate::lsp::LspClient>,
     pub lsp_enabled: bool,
     pub lsp_error: Option<String>,
+    /// Language of the running language server, when one is up.
+    lsp_serving: Option<String>,
     /// Text last sent to the language server, per document.
     lsp_sent: HashMap<PathBuf, String>,
     /// Local inspection diagnostics per document, refreshed on every change.
@@ -4514,6 +4524,7 @@ impl Studio {
             plugins_installed: Vec::new(),
             plugins_listing: String::new(),
             plugins_error: None,
+            plugin_registry: crate::pluginregistry::Registry::new(),
             show_project: true,
             show_build: false,
             show_structure: false,
@@ -4637,6 +4648,7 @@ impl Studio {
             lsp: None,
             lsp_enabled: crate::kotlin_lsp::enabled(),
             lsp_error: None,
+            lsp_serving: None,
             lsp_sent: HashMap::new(),
             local_diagnostics: HashMap::new(),
             inspection_hits: Vec::new(),
@@ -6568,15 +6580,73 @@ impl Studio {
     }
 
     fn lsp_did_open(&mut self, path: &Path, text: &str) {
-        if !self.lsp_enabled || crate::lsp::language_id(path) != Some("kotlin") {
+        let Some(language) = crate::lsp::language_id(path) else {
+            return;
+        };
+        if language == "kotlin" {
+            if !self.lsp_enabled {
+                return;
+            }
+            if self.lsp_serving.as_deref() != Some("kotlin") {
+                self.stop_lsp();
+                self.lsp_serving = Some("kotlin".to_string());
+            }
+            self.ensure_lsp();
+        } else if let Some(server) = self.plugin_lsp_for(path).cloned() {
+            self.ensure_plugin_lsp(&server);
+        } else {
             return;
         }
-        self.ensure_lsp();
         let Some(client) = self.lsp.as_ref() else {
             return;
         };
-        if client.did_open(path, "kotlin", text).is_ok() {
+        if client.did_open(path, language, text).is_ok() {
             self.lsp_sent.insert(path.to_path_buf(), text.to_string());
+        }
+    }
+
+    /// Registry server that would serve `path`, if a plugin owns its language.
+    fn plugin_lsp_for(&self, path: &Path) -> Option<&crate::pluginregistry::ServerSpec> {
+        let language = crate::lsp::language_id(path)?;
+        self.plugin_registry.lsp_for(language)
+    }
+
+    /// Whether opening `language` must replace the running client.
+    fn lsp_restarts_for(&self, language: &str) -> bool {
+        self.lsp_serving.as_deref() != Some(language)
+    }
+
+    /// Drop the running client; `LspClient::drop` kills the child.
+    fn stop_lsp(&mut self) {
+        self.lsp = None;
+        self.lsp_sent.clear();
+    }
+
+    /// Start the registry server for `server.language`, restarting the client
+    /// when another language was being served.
+    fn ensure_plugin_lsp(&mut self, server: &crate::pluginregistry::ServerSpec) {
+        if self.lsp.is_some() && !self.lsp_restarts_for(&server.language) {
+            return;
+        }
+        self.stop_lsp();
+        self.lsp_serving = Some(server.language.clone());
+        if !self.lsp_may_start() {
+            self.lsp_error = Some(
+                "Language services are paused by the current performance mode.".to_string(),
+            );
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let mut command = crate::pluginlsp::command(server);
+        crate::processext::hide_window(&mut command);
+        match crate::lsp::LspClient::start(command, &project) {
+            Ok(client) => {
+                self.lsp = Some(client);
+                self.lsp_error = None;
+            }
+            Err(message) => self.lsp_error = Some(message),
         }
     }
 
@@ -6595,6 +6665,9 @@ impl Studio {
         self.local_diagnostics.insert(path.to_path_buf(), local);
 
         if self.lsp.is_none() {
+            return;
+        }
+        if self.lsp_serving.as_deref() != crate::lsp::language_id(path) {
             return;
         }
         if self.lsp_sent.get(path).map(String::as_str) == Some(text.as_str()) {
@@ -10500,8 +10573,22 @@ impl Studio {
     }
 
     /// Reload installed extensions from the workspace settings (RS-383).
-    pub fn load_plugins(&mut self) {
+    pub fn load_installed_plugins(&mut self) {
         self.plugins_installed = saved_plugins();
+    }
+
+    /// Load plugin folders from `dir` and resolve their contributions.
+    pub fn load_plugins(&mut self, dir: &Path) {
+        self.plugin_registry.load_dir(dir);
+    }
+
+    /// Load plugins from the per-user plugin folder, when it exists.
+    pub fn load_default_plugins(&mut self) {
+        if let Some(dir) = plugins_dir() {
+            if dir.is_dir() {
+                self.load_plugins(&dir);
+            }
+        }
     }
 
     /// Parse the marketplace listing and keep compatible ids.
@@ -30133,6 +30220,77 @@ mod tests {
         assert_eq!(studio.plugins_installed[0].version, "1.3.0");
         assert_eq!(studio.plugin_summary(), "1 plugin(s), 0 enabled");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dart_file_routes_to_the_plugin_server() {
+        let root = scratch("plugin-lsp-route");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"dart-flutter\"\napi = 305\n\
+             [contributes.lsp.dart]\ncommand = \"dart\"\nargs = [\"language-server\"]\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+
+        let dart = root.join("main.dart");
+        let server = studio.plugin_lsp_for(&dart).expect("registry owns dart");
+        assert_eq!(server.command, "dart");
+        assert_eq!(server.plugin, "dart-flutter");
+
+        // Kotlin keeps the built-in path; the registry does not claim it.
+        let kotlin = root.join("Main.kt");
+        assert!(studio.plugin_lsp_for(&kotlin).is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn language_switch_restarts_the_lsp_client() {
+        let root = scratch("plugin-lsp-switch");
+        let mut studio = studio_for(&root);
+        studio.lsp_serving = Some("dart".to_string());
+
+        assert!(studio.lsp_restarts_for("kotlin"));
+        assert!(!studio.lsp_restarts_for("dart"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Real-environment check: the Dart Analysis Server starts for a `.dart`
+    /// file when `dart` is on PATH. Run with:
+    /// `cargo test --locked --lib real_dart_analysis_server -- --ignored`
+    #[cfg(windows)]
+    #[ignore]
+    #[test]
+    fn real_dart_analysis_server_starts_for_a_dart_file() {
+        let root = scratch("real-dart-lsp");
+        let appdata = root.join("appdata");
+        let plugin = appdata.join("RustStudio").join("plugins").join("dart-flutter");
+        fs::create_dir_all(&plugin).unwrap();
+        fs::write(
+            plugin.join("plugin.toml"),
+            "id = \"dart-flutter\"\napi = 305\n[contributes.lsp.dart]\ncommand = \"dart\"\nargs = [\"language-server\", \"--protocol=lsp\"]\n",
+        )
+        .unwrap();
+        let previous = std::env::var_os("APPDATA");
+        std::env::set_var("APPDATA", &appdata);
+        let mut studio = studio_for(&root);
+        studio.load_default_plugins();
+        let file = root.join("main.dart");
+        fs::write(&file, "void main() {}\n").unwrap();
+        studio.request_file(&file);
+        match previous {
+            Some(value) => std::env::set_var("APPDATA", value),
+            None => std::env::remove_var("APPDATA"),
+        }
+        assert_eq!(studio.plugin_registry.servers().len(), 1);
+        assert!(
+            studio.lsp.is_some(),
+            "dart analysis server should start: {:?}",
+            studio.lsp_error
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

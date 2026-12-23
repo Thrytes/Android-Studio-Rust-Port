@@ -1,0 +1,28 @@
+# Dart & Flutter plugin manifest (development fixture).
+# The host reads this at startup from the plugins directory; "disabled"
+# as a marker file next to it turns the plugin off without deleting it.
+id = "dart-flutter"
+name = "Dart & Flutter"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.dart]
+command = "dart"
+args = ["language-server", "--protocol=lsp"]
+
+[contributes.dap.dart]
+command = "flutter"
+args = ["debug-adapter"]
+
+[contributes.run.flutter]
+label = "Flutter Run"
+command = "flutter run -d {device}"
+requires = ["device"]
+
+[contributes.templates.flutter_app]
+label = "Flutter App"
+command = "flutter create --org {org} {name}"
+
+[contributes.filetypes]
+dart = "dart"

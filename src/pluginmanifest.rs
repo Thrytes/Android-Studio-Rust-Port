@@ -1,0 +1,865 @@
+//! Plugin manifest model for the plugin system.
+//!
+//! A plugin is a folder with a `plugin.toml` that declares what it adds to the
+//! IDE: language servers, debug adapters, run configurations, project
+//! templates and file types. This module owns that shape plus a small TOML
+//! reader and writer for the subset a manifest uses, kept to `std` so a
+//! manifest can be read anywhere without pulling in a TOML crate.
+//!
+//! Supported syntax: `#` comments, blank lines, `key = "value"`, `key = 1`,
+//! `key = ["a", "b"]` and `[contributes.lsp.dart]` style tables. Unknown keys
+//! and tables are ignored so a newer manifest still loads on an older host.
+
+/// Everything one plugin declares, flattened into the lists the host registers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Manifest {
+    /// Unique plugin id, e.g. `dart-flutter`.
+    pub id: String,
+    /// Display name; falls back to `id` when the manifest omits it.
+    pub name: String,
+    /// Plugin version, e.g. `0.1.0`.
+    pub version: String,
+    /// Host plugin API the manifest was written against.
+    pub api: u32,
+    /// Permissions the host must enforce, e.g. `spawn` or `project-read`.
+    pub capabilities: Vec<String>,
+    /// Language server contributions, one per language.
+    pub lsp: Vec<LspContribution>,
+    /// Debug adapter contributions, one per language.
+    pub dap: Vec<DapContribution>,
+    /// Run configurations offered in the run menu.
+    pub runs: Vec<RunContribution>,
+    /// Project templates offered by the new-project wizard.
+    pub templates: Vec<TemplateContribution>,
+    /// File extension to language id pairs.
+    pub filetypes: Vec<(String, String)>,
+}
+
+/// A language server for one language: `[contributes.lsp.dart]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LspContribution {
+    /// Language key from the table header.
+    pub language: String,
+    /// Executable to start.
+    pub command: String,
+    /// Arguments passed to the executable.
+    pub args: Vec<String>,
+}
+
+/// A debug adapter for one language: `[contributes.dap.dart]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DapContribution {
+    /// Language key from the table header.
+    pub language: String,
+    /// Executable to start.
+    pub command: String,
+    /// Arguments passed to the executable.
+    pub args: Vec<String>,
+}
+
+/// A run configuration: `[contributes.run.flutter]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunContribution {
+    /// Key from the table header; also the default label.
+    pub key: String,
+    /// Label shown in the run menu.
+    pub label: String,
+    /// Command template, may contain `{placeholders}`.
+    pub command: String,
+    /// Inputs that must exist before the run, e.g. `device`.
+    pub requires: Vec<String>,
+}
+
+/// A project template: `[contributes.templates.flutter_app]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TemplateContribution {
+    /// Key from the table header; also the default label.
+    pub key: String,
+    /// Label shown in the new-project wizard.
+    pub label: String,
+    /// Command template, may contain `{placeholders}`.
+    pub command: String,
+}
+
+/// The API number packs `<major> * 100 + <minor>`, matching
+/// `pluginlifecycle`, so compatibility is decided per major line.
+const API_MAJOR: u32 = 100;
+
+/// Parse a `plugin.toml` into a [`Manifest`].
+///
+/// Errors carry the line number where the problem was found. A manifest
+/// without `id` or `api`, or a contribution without `command`, is rejected
+/// because the host could not register it.
+pub fn parse(text: &str) -> Result<Manifest, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut manifest = Manifest::default();
+    let mut name: Option<String> = None;
+    let mut version: Option<String> = None;
+    let mut api: Option<u32> = None;
+    let mut section = Section::Root;
+
+    for (index, raw_line) in text.lines().enumerate() {
+        let line = index + 1;
+        let content = strip_comment(raw_line).trim();
+        if content.is_empty() {
+            continue;
+        }
+
+        if let Some(rest) = content.strip_prefix('[') {
+            let Some(header) = rest.strip_suffix(']') else {
+                return Err(line_error(line, "table header is missing the closing `]`"));
+            };
+            if header.trim().is_empty() {
+                return Err(line_error(line, "table header is empty"));
+            }
+            section = Section::from_header(header);
+            continue;
+        }
+
+        let Some(equals) = content.find('=') else {
+            return Err(line_error(line, "expected `key = value`"));
+        };
+        let key = content[..equals].trim();
+        let raw_value = content[equals + 1..].trim();
+        if key.is_empty() {
+            return Err(line_error(line, "key before `=` is empty"));
+        }
+        if !is_known(&section, key) {
+            // Forward compatibility: a field or table this host does not
+            // know yet must not stop the rest of the manifest from loading.
+            continue;
+        }
+        if raw_value.is_empty() {
+            return Err(line_error(line, &format!("`{key}` has no value")));
+        }
+        let Some(value) = parse_value(raw_value) else {
+            return Err(line_error(
+                line,
+                &format!("could not read the value of `{key}`"),
+            ));
+        };
+
+        match &section {
+            Section::Root => match key {
+                "id" => manifest.id = string_value(value, key, line)?,
+                "name" => name = Some(string_value(value, key, line)?),
+                "version" => version = Some(string_value(value, key, line)?),
+                "api" => api = Some(number_value(value, key, line)?),
+                "capabilities" => manifest.capabilities = array_value(value, key, line)?,
+                _ => {}
+            },
+            Section::Lsp(language) => {
+                let contribution = lsp_entry(&mut manifest, language);
+                match key {
+                    "command" => contribution.command = string_value(value, key, line)?,
+                    "args" => contribution.args = array_value(value, key, line)?,
+                    _ => {}
+                }
+            }
+            Section::Dap(language) => {
+                let contribution = dap_entry(&mut manifest, language);
+                match key {
+                    "command" => contribution.command = string_value(value, key, line)?,
+                    "args" => contribution.args = array_value(value, key, line)?,
+                    _ => {}
+                }
+            }
+            Section::Run(table_key) => {
+                let contribution = run_entry(&mut manifest, table_key);
+                match key {
+                    "label" => contribution.label = string_value(value, key, line)?,
+                    "command" => contribution.command = string_value(value, key, line)?,
+                    "requires" => contribution.requires = array_value(value, key, line)?,
+                    _ => {}
+                }
+            }
+            Section::Template(table_key) => {
+                let contribution = template_entry(&mut manifest, table_key);
+                match key {
+                    "label" => contribution.label = string_value(value, key, line)?,
+                    "command" => contribution.command = string_value(value, key, line)?,
+                    _ => {}
+                }
+            }
+            Section::Filetypes => {
+                let language = string_value(value, key, line)?;
+                manifest.filetypes.push((key.to_string(), language));
+            }
+            Section::Other => {}
+        }
+    }
+
+    if manifest.id.trim().is_empty() {
+        return Err(
+            "plugin manifest is missing the required `id` field, e.g. id = \"dart-flutter\""
+                .to_string(),
+        );
+    }
+    manifest.name = name.unwrap_or_else(|| manifest.id.clone());
+    manifest.version = version.unwrap_or_default();
+    manifest.api = api.ok_or_else(|| {
+        "plugin manifest is missing the required `api` field, e.g. api = 1".to_string()
+    })?;
+
+    for contribution in &manifest.lsp {
+        if contribution.command.trim().is_empty() {
+            return Err(format!(
+                "lsp contribution `contributes.lsp.{}` is missing the required `command` field",
+                contribution.language
+            ));
+        }
+    }
+    for contribution in &manifest.dap {
+        if contribution.command.trim().is_empty() {
+            return Err(format!(
+                "dap contribution `contributes.dap.{}` is missing the required `command` field",
+                contribution.language
+            ));
+        }
+    }
+    for contribution in &manifest.runs {
+        if contribution.command.trim().is_empty() {
+            return Err(format!(
+                "run contribution `contributes.run.{}` is missing the required `command` field",
+                contribution.key
+            ));
+        }
+    }
+    for contribution in &manifest.templates {
+        if contribution.command.trim().is_empty() {
+            return Err(format!(
+                "template contribution `contributes.templates.{}` is missing the required `command` field",
+                contribution.key
+            ));
+        }
+    }
+
+    Ok(manifest)
+}
+
+/// Write a manifest back as canonical TOML.
+///
+/// The output is the subset [`parse`] reads, so `parse(&to_text(&manifest))`
+/// returns an equal manifest. Empty contribution lists are omitted; empty
+/// argument lists are omitted because they are the default.
+pub fn to_text(manifest: &Manifest) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("id = {}\n", quote(&manifest.id)));
+    out.push_str(&format!("name = {}\n", quote(&manifest.name)));
+    out.push_str(&format!("version = {}\n", quote(&manifest.version)));
+    out.push_str(&format!("api = {}\n", manifest.api));
+    out.push_str(&format!(
+        "capabilities = {}\n",
+        quote_array(&manifest.capabilities)
+    ));
+
+    for contribution in &manifest.lsp {
+        out.push_str(&format!("\n[contributes.lsp.{}]\n", contribution.language));
+        out.push_str(&format!("command = {}\n", quote(&contribution.command)));
+        if !contribution.args.is_empty() {
+            out.push_str(&format!("args = {}\n", quote_array(&contribution.args)));
+        }
+    }
+    for contribution in &manifest.dap {
+        out.push_str(&format!("\n[contributes.dap.{}]\n", contribution.language));
+        out.push_str(&format!("command = {}\n", quote(&contribution.command)));
+        if !contribution.args.is_empty() {
+            out.push_str(&format!("args = {}\n", quote_array(&contribution.args)));
+        }
+    }
+    for contribution in &manifest.runs {
+        out.push_str(&format!("\n[contributes.run.{}]\n", contribution.key));
+        out.push_str(&format!("label = {}\n", quote(&contribution.label)));
+        out.push_str(&format!("command = {}\n", quote(&contribution.command)));
+        if !contribution.requires.is_empty() {
+            out.push_str(&format!(
+                "requires = {}\n",
+                quote_array(&contribution.requires)
+            ));
+        }
+    }
+    for contribution in &manifest.templates {
+        out.push_str(&format!("\n[contributes.templates.{}]\n", contribution.key));
+        out.push_str(&format!("label = {}\n", quote(&contribution.label)));
+        out.push_str(&format!("command = {}\n", quote(&contribution.command)));
+    }
+    if !manifest.filetypes.is_empty() {
+        out.push_str("\n[contributes.filetypes]\n");
+        for (key, language) in &manifest.filetypes {
+            out.push_str(&format!("{key} = {}\n", quote(language)));
+        }
+    }
+
+    out
+}
+
+/// One line describing a manifest, e.g.
+/// `dart-flutter 0.1.0 (api 1): 1 lsp, 1 dap, 1 run, 1 template, 1 filetype`.
+pub fn summary(manifest: &Manifest) -> String {
+    format!(
+        "{} {} (api {}): {} lsp, {} dap, {} run, {} template, {} filetype",
+        manifest.id,
+        manifest.version,
+        manifest.api,
+        manifest.lsp.len(),
+        manifest.dap.len(),
+        manifest.runs.len(),
+        manifest.templates.len(),
+        manifest.filetypes.len()
+    )
+}
+
+/// Whether a plugin written for `manifest.api` can run on a host at `host_api`.
+///
+/// The host must speak at least the plugin's API, and both must be on the same
+/// major line (`<major> * 100 + <minor>`), so a 3.5 host runs a 3.0 plugin but
+/// not a 4.0 one.
+pub fn compatible(manifest: &Manifest, host_api: u32) -> bool {
+    manifest.api <= host_api && manifest.api / API_MAJOR == host_api / API_MAJOR
+}
+
+/// The table a manifest line belongs to.
+enum Section {
+    /// Before the first table header.
+    Root,
+    Lsp(String),
+    Dap(String),
+    Run(String),
+    Template(String),
+    Filetypes,
+    /// A table this host does not know; its lines are skipped.
+    Other,
+}
+
+impl Section {
+    /// Classify a table header such as `contributes.lsp.dart`.
+    ///
+    /// Unknown headers become [`Section::Other`] so newer manifests keep
+    /// loading. A language key may itself contain dots; everything after
+    /// `contributes.lsp` is joined back into the language name.
+    fn from_header(header: &str) -> Section {
+        let parts: Vec<&str> = header.split('.').map(str::trim).collect();
+        match parts.as_slice() {
+            ["contributes", "lsp", rest @ ..] if !rest.is_empty() => Section::Lsp(rest.join(".")),
+            ["contributes", "dap", rest @ ..] if !rest.is_empty() => Section::Dap(rest.join(".")),
+            ["contributes", "run", rest @ ..] if !rest.is_empty() => Section::Run(rest.join(".")),
+            ["contributes", "templates", rest @ ..] if !rest.is_empty() => {
+                Section::Template(rest.join("."))
+            }
+            ["contributes", "filetypes"] => Section::Filetypes,
+            _ => Section::Other,
+        }
+    }
+}
+
+/// One right-hand side value from the supported subset.
+enum Value {
+    Str(String),
+    Int(u32),
+    Array(Vec<String>),
+}
+
+/// Whether `key` is meaningful in `section`.
+///
+/// Unknown keys are skipped before their value is read, so a future field
+/// with a type this reader does not understand (a boolean, an inline table)
+/// cannot break an older host.
+fn is_known(section: &Section, key: &str) -> bool {
+    match section {
+        Section::Root => matches!(key, "id" | "name" | "version" | "api" | "capabilities"),
+        Section::Lsp(_) | Section::Dap(_) => matches!(key, "command" | "args"),
+        Section::Run(_) => matches!(key, "label" | "command" | "requires"),
+        Section::Template(_) => matches!(key, "label" | "command"),
+        Section::Filetypes => true,
+        Section::Other => false,
+    }
+}
+
+/// Format an error with its 1-based line number.
+fn line_error(line: usize, message: &str) -> String {
+    format!("line {line}: {message}")
+}
+
+/// Remove a `#` comment, respecting `#` inside double-quoted strings.
+fn strip_comment(line: &str) -> &str {
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, character) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' if in_string => escaped = true,
+            '"' => in_string = !in_string,
+            '#' if !in_string => return &line[..index],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// Parse a value: quoted string, unsigned integer or array of strings.
+fn parse_value(raw: &str) -> Option<Value> {
+    let raw = raw.trim();
+    if raw.starts_with('"') {
+        return parse_string(raw).map(Value::Str);
+    }
+    if raw.starts_with('[') {
+        return parse_array(raw).map(Value::Array);
+    }
+    raw.parse::<u32>().ok().map(Value::Int)
+}
+
+/// Decode a double-quoted string, unescaping `\"`, `\\`, `\n`, `\t` and `\r`.
+///
+/// Unknown escapes stay literal (`\q` reads as `\q`) so a manifest is never
+/// lost to an escape this minimal reader does not know.
+fn parse_string(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if !raw.starts_with('"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut escaped = false;
+    for (offset, character) in raw.char_indices().skip(1) {
+        if escaped {
+            match character {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                other => {
+                    out.push('\\');
+                    out.push(other);
+                }
+            }
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' => escaped = true,
+            '"' => {
+                // Anything but whitespace after the closing quote means this
+                // was not a plain string (e.g. `"a" "b"`).
+                return raw[offset + 1..].trim().is_empty().then_some(out);
+            }
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+/// Decode `["a", "b"]`, allowing an empty array and a trailing comma.
+fn parse_array(raw: &str) -> Option<Vec<String>> {
+    let inner = raw.strip_prefix('[')?.strip_suffix(']')?;
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    for (index, character) in inner.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' if in_string => escaped = true,
+            '"' => in_string = !in_string,
+            ',' if !in_string => {
+                let item = inner[start..index].trim();
+                if !item.is_empty() {
+                    items.push(parse_string(item)?);
+                }
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if in_string {
+        return None;
+    }
+    let last = inner[start..].trim();
+    if !last.is_empty() {
+        items.push(parse_string(last)?);
+    }
+    Some(items)
+}
+
+/// Require a quoted string value.
+fn string_value(value: Value, key: &str, line: usize) -> Result<String, String> {
+    match value {
+        Value::Str(text) => Ok(text),
+        _ => Err(line_error(
+            line,
+            &format!("`{key}` must be a quoted string"),
+        )),
+    }
+}
+
+/// Require an unsigned integer value.
+fn number_value(value: Value, key: &str, line: usize) -> Result<u32, String> {
+    match value {
+        Value::Int(number) => Ok(number),
+        _ => Err(line_error(
+            line,
+            &format!("`{key}` must be a number, e.g. {key} = 1"),
+        )),
+    }
+}
+
+/// Require an array of quoted strings.
+fn array_value(value: Value, key: &str, line: usize) -> Result<Vec<String>, String> {
+    match value {
+        Value::Array(items) => Ok(items),
+        _ => Err(line_error(
+            line,
+            &format!("`{key}` must be an array of quoted strings, e.g. [\"a\", \"b\"]"),
+        )),
+    }
+}
+
+/// Find or create the language server entry for `language`.
+fn lsp_entry<'a>(manifest: &'a mut Manifest, language: &str) -> &'a mut LspContribution {
+    if let Some(index) = manifest
+        .lsp
+        .iter()
+        .position(|entry| entry.language == language)
+    {
+        return &mut manifest.lsp[index];
+    }
+    manifest.lsp.push(LspContribution {
+        language: language.to_string(),
+        ..LspContribution::default()
+    });
+    manifest.lsp.last_mut().expect("entry was just pushed")
+}
+
+/// Find or create the debug adapter entry for `language`.
+fn dap_entry<'a>(manifest: &'a mut Manifest, language: &str) -> &'a mut DapContribution {
+    if let Some(index) = manifest
+        .dap
+        .iter()
+        .position(|entry| entry.language == language)
+    {
+        return &mut manifest.dap[index];
+    }
+    manifest.dap.push(DapContribution {
+        language: language.to_string(),
+        ..DapContribution::default()
+    });
+    manifest.dap.last_mut().expect("entry was just pushed")
+}
+
+/// Find or create the run configuration entry for `key`.
+fn run_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut RunContribution {
+    if let Some(index) = manifest.runs.iter().position(|entry| entry.key == key) {
+        return &mut manifest.runs[index];
+    }
+    manifest.runs.push(RunContribution {
+        key: key.to_string(),
+        label: key.to_string(),
+        ..RunContribution::default()
+    });
+    manifest.runs.last_mut().expect("entry was just pushed")
+}
+
+/// Find or create the template entry for `key`.
+fn template_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut TemplateContribution {
+    if let Some(index) = manifest.templates.iter().position(|entry| entry.key == key) {
+        return &mut manifest.templates[index];
+    }
+    manifest.templates.push(TemplateContribution {
+        key: key.to_string(),
+        label: key.to_string(),
+        ..TemplateContribution::default()
+    });
+    manifest
+        .templates
+        .last_mut()
+        .expect("entry was just pushed")
+}
+
+/// Quote a string so [`parse_string`] reads it back unchanged.
+fn quote(value: &str) -> String {
+    let mut out = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Render an array of quoted strings on one line.
+fn quote_array(items: &[String]) -> String {
+    let quoted: Vec<String> = items.iter().map(|item| quote(item)).collect();
+    format!("[{}]", quoted.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The acceptance manifest from the plugin system plan.
+    const DART: &str = r#"id = "dart-flutter"
+name = "Dart & Flutter"
+version = "0.1.0"
+api = 1
+capabilities = ["spawn", "project-read"]
+[contributes.lsp.dart]
+command = "dart"
+args = ["language-server", "--protocol=lsp"]
+[contributes.dap.dart]
+command = "flutter"
+args = ["debug-adapter"]
+[contributes.run.flutter]
+label = "Flutter Run"
+command = "flutter run -d {device}"
+requires = ["device"]
+[contributes.templates.flutter_app]
+label = "Flutter App"
+command = "flutter create --org {org} {name}"
+[contributes.filetypes]
+dart = "dart"
+"#;
+
+    #[test]
+    fn parses_the_full_dart_manifest() {
+        let manifest = parse(DART).expect("dart manifest parses");
+        assert_eq!(manifest.id, "dart-flutter");
+        assert_eq!(manifest.name, "Dart & Flutter");
+        assert_eq!(manifest.version, "0.1.0");
+        assert_eq!(manifest.api, 1);
+        assert_eq!(manifest.capabilities, vec!["spawn", "project-read"]);
+
+        assert_eq!(manifest.lsp.len(), 1);
+        assert_eq!(manifest.lsp[0].language, "dart");
+        assert_eq!(manifest.lsp[0].command, "dart");
+        assert_eq!(
+            manifest.lsp[0].args,
+            vec!["language-server", "--protocol=lsp"]
+        );
+
+        assert_eq!(manifest.dap.len(), 1);
+        assert_eq!(manifest.dap[0].language, "dart");
+        assert_eq!(manifest.dap[0].command, "flutter");
+        assert_eq!(manifest.dap[0].args, vec!["debug-adapter"]);
+
+        assert_eq!(manifest.runs.len(), 1);
+        assert_eq!(manifest.runs[0].key, "flutter");
+        assert_eq!(manifest.runs[0].label, "Flutter Run");
+        assert_eq!(manifest.runs[0].command, "flutter run -d {device}");
+        assert_eq!(manifest.runs[0].requires, vec!["device"]);
+
+        assert_eq!(manifest.templates.len(), 1);
+        assert_eq!(manifest.templates[0].key, "flutter_app");
+        assert_eq!(manifest.templates[0].label, "Flutter App");
+        assert_eq!(
+            manifest.templates[0].command,
+            "flutter create --org {org} {name}"
+        );
+
+        assert_eq!(
+            manifest.filetypes,
+            vec![("dart".to_string(), "dart".to_string())]
+        );
+    }
+
+    #[test]
+    fn minimal_manifest_uses_defaults() {
+        let manifest = parse("id = \"plain\"\napi = 2\n").expect("minimal manifest parses");
+        assert_eq!(manifest.name, "plain", "name falls back to the id");
+        assert_eq!(manifest.version, "");
+        assert_eq!(manifest.api, 2);
+        assert!(manifest.capabilities.is_empty());
+        assert!(manifest.lsp.is_empty());
+        assert!(manifest.dap.is_empty());
+        assert!(manifest.runs.is_empty());
+        assert!(manifest.templates.is_empty());
+        assert!(manifest.filetypes.is_empty());
+    }
+
+    #[test]
+    fn parses_lsp_contribution() {
+        let manifest = parse(
+            "id = \"p\"\napi = 1\n[contributes.lsp.python]\ncommand = \"pylsp\"\nargs = [\"--check-parent-process\"]\n",
+        )
+        .expect("lsp manifest parses");
+        assert_eq!(manifest.lsp.len(), 1);
+        assert_eq!(manifest.lsp[0].language, "python");
+        assert_eq!(manifest.lsp[0].command, "pylsp");
+        assert_eq!(manifest.lsp[0].args, vec!["--check-parent-process"]);
+    }
+
+    #[test]
+    fn parses_dap_contribution() {
+        let manifest = parse(
+            "id = \"p\"\napi = 1\n[contributes.dap.dart]\ncommand = \"flutter\"\nargs = [\"debug-adapter\"]\n",
+        )
+        .expect("dap manifest parses");
+        assert_eq!(manifest.dap.len(), 1);
+        assert_eq!(manifest.dap[0].language, "dart");
+        assert_eq!(manifest.dap[0].command, "flutter");
+        assert_eq!(manifest.dap[0].args, vec!["debug-adapter"]);
+    }
+
+    #[test]
+    fn parses_run_contribution_and_defaults_its_label() {
+        let manifest = parse(
+            "id = \"p\"\napi = 1\n[contributes.run.flutter]\ncommand = \"flutter run\"\nrequires = [\"device\"]\n",
+        )
+        .expect("run manifest parses");
+        assert_eq!(manifest.runs.len(), 1);
+        assert_eq!(manifest.runs[0].key, "flutter");
+        assert_eq!(
+            manifest.runs[0].label, "flutter",
+            "label falls back to the key"
+        );
+        assert_eq!(manifest.runs[0].command, "flutter run");
+        assert_eq!(manifest.runs[0].requires, vec!["device"]);
+    }
+
+    #[test]
+    fn parses_template_contribution() {
+        let manifest = parse(
+            "id = \"p\"\napi = 1\n[contributes.templates.flutter_app]\nlabel = \"Flutter App\"\ncommand = \"flutter create {name}\"\n",
+        )
+        .expect("template manifest parses");
+        assert_eq!(manifest.templates.len(), 1);
+        assert_eq!(manifest.templates[0].key, "flutter_app");
+        assert_eq!(manifest.templates[0].label, "Flutter App");
+        assert_eq!(manifest.templates[0].command, "flutter create {name}");
+    }
+
+    #[test]
+    fn parses_filetypes() {
+        let manifest = parse(
+            "id = \"p\"\napi = 1\n[contributes.filetypes]\ndart = \"dart\"\nkt = \"kotlin\"\n",
+        )
+        .expect("filetypes manifest parses");
+        assert_eq!(
+            manifest.filetypes,
+            vec![
+                ("dart".to_string(), "dart".to_string()),
+                ("kt".to_string(), "kotlin".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_id_is_an_error() {
+        let error = parse("api = 1\n").expect_err("id is required");
+        assert!(error.contains("`id`"), "{error}");
+    }
+
+    #[test]
+    fn missing_api_is_an_error() {
+        let error = parse("id = \"p\"\n").expect_err("api is required");
+        assert!(error.contains("`api`"), "{error}");
+    }
+
+    #[test]
+    fn missing_lsp_command_is_an_error() {
+        let error = parse("id = \"p\"\napi = 1\n[contributes.lsp.dart]\nargs = []\n")
+            .expect_err("lsp command is required");
+        assert!(error.contains("contributes.lsp.dart"), "{error}");
+        assert!(error.contains("`command`"), "{error}");
+    }
+
+    #[test]
+    fn missing_dap_command_is_an_error() {
+        let error = parse("id = \"p\"\napi = 1\n[contributes.dap.dart]\nargs = [\"x\"]\n")
+            .expect_err("dap command is required");
+        assert!(error.contains("contributes.dap.dart"), "{error}");
+    }
+
+    #[test]
+    fn round_trips_through_to_text() {
+        let manifest = parse(DART).expect("dart manifest parses");
+        let text = to_text(&manifest);
+        assert_eq!(parse(&text).expect("written manifest parses"), manifest);
+    }
+
+    #[test]
+    fn round_trips_escaped_strings() {
+        let manifest =
+            parse("id = \"quote\\\" and slash\\\\\"\napi = 1\n").expect("escaped manifest parses");
+        assert_eq!(manifest.id, "quote\" and slash\\");
+        assert_eq!(parse(&to_text(&manifest)).expect("round trip"), manifest);
+    }
+
+    #[test]
+    fn compatible_checks_the_api_line() {
+        let manifest = parse("id = \"p\"\napi = 305\n").expect("parses");
+        assert!(compatible(&manifest, 305));
+        assert!(compatible(&manifest, 399), "same major line, newer host");
+        assert!(!compatible(&manifest, 304), "host too old");
+        assert!(!compatible(&manifest, 405), "different major line");
+
+        let dart = parse(DART).expect("dart manifest parses");
+        assert!(compatible(&dart, 1));
+        assert!(compatible(&dart, 2));
+        assert!(!compatible(&dart, 0));
+    }
+
+    #[test]
+    fn crlf_input_parses() {
+        let text =
+            "\u{feff}id = \"p\"\r\napi = 1\r\n[contributes.lsp.dart]\r\ncommand = \"dart\"\r\n";
+        let manifest = parse(text).expect("CRLF manifest parses");
+        assert_eq!(manifest.id, "p");
+        assert_eq!(manifest.lsp[0].command, "dart");
+    }
+
+    #[test]
+    fn comments_and_blank_lines_are_ignored() {
+        let text = "# header\n\nid = \"p\" # trailing\napi = 1\n# between\n[contributes.lsp.dart] # table\ncommand = \"dart # not a comment\"\n";
+        let manifest = parse(text).expect("commented manifest parses");
+        assert_eq!(manifest.id, "p");
+        assert_eq!(manifest.lsp[0].command, "dart # not a comment");
+    }
+
+    #[test]
+    fn unknown_keys_and_tables_are_ignored() {
+        let text = "id = \"p\"\napi = 1\nfuture = true\n[contributes.toolwindows.flutter]\ncommand = \"x\"\n[contributes.lsp.dart]\ncommand = \"dart\"\nlanguages = [\"dart\"]\n";
+        let manifest = parse(text).expect("forward compatible manifest parses");
+        assert_eq!(manifest.lsp.len(), 1);
+        assert_eq!(manifest.lsp[0].command, "dart");
+    }
+
+    #[test]
+    fn summary_counts_contributions() {
+        let manifest = parse(DART).expect("dart manifest parses");
+        assert_eq!(
+            summary(&manifest),
+            "dart-flutter 0.1.0 (api 1): 1 lsp, 1 dap, 1 run, 1 template, 1 filetype"
+        );
+    }
+
+    #[test]
+    fn malformed_values_are_errors() {
+        let error = parse("id = \"p\"\napi = \"one\"\n").expect_err("api must be a number");
+        assert!(error.contains("line 2"), "{error}");
+        assert!(error.contains("`api`"), "{error}");
+
+        let error = parse("id = \"p\"\napi = 1\nbroken\n").expect_err("line needs a key");
+        assert!(error.contains("line 3"), "{error}");
+    }
+
+    #[test]
+    fn repeated_tables_merge_into_one_contribution() {
+        let text = "id = \"p\"\napi = 1\n[contributes.lsp.dart]\ncommand = \"dart\"\n[contributes.lsp.dart]\nargs = [\"--lsp\"]\n";
+        let manifest = parse(text).expect("repeated table parses");
+        assert_eq!(manifest.lsp.len(), 1);
+        assert_eq!(manifest.lsp[0].command, "dart");
+        assert_eq!(manifest.lsp[0].args, vec!["--lsp"]);
+    }
+}

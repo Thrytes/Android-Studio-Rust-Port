@@ -13,6 +13,9 @@
 //! extension code: these are the pure decisions (install, disable, update,
 //! discover) that the GUI and the extension host share.
 
+/// Host plugin API version, packed as `<major> * 100 + <minor>` (3.5).
+pub const HOST_PLUGIN_API: u32 = 305;
+
 /// One installed or listed extension.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plugin {

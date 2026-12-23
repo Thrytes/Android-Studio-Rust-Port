@@ -775,6 +775,7 @@ pub fn language_id(path: &Path) -> Option<&'static str> {
         "java" => Some("java"),
         "xml" => Some("xml"),
         "gradle" => Some("groovy"),
+        "dart" => Some("dart"),
         _ => None,
     }
 }

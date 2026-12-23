@@ -1,0 +1,22 @@
+# Python plugin manifest (development fixture).
+# Same schema as the Dart & Flutter fixture - a plugin is only a manifest:
+# the host reads it at startup from the plugins directory and launches the
+# processes it describes. "disabled" as a marker file next to it turns the
+# plugin off without deleting it.
+id = "python-lsp"
+name = "Python"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.python]
+command = "pyright-langserver"
+args = ["--stdio"]
+
+[contributes.run.python]
+label = "Python File"
+command = "python {file}"
+requires = ["file"]
+
+[contributes.filetypes]
+python = "python"

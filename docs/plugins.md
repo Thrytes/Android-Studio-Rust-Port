@@ -1,0 +1,248 @@
+# Plugins
+
+Rust Studio plugins add whole toolchains - Dart/Flutter first, then clangd,
+Kotlin LSP, Python, JS - without linking foreign code into the IDE. Android
+and Compose support stays built-in; everything else is a plugin.
+
+> **Status.** M1 is **implemented**: `plugin.toml` manifests
+> (`pluginmanifest`), the folder registry (`pluginregistry`), per-language
+> LSP routing in the studio (`pluginlsp`) and the Plugins dialog. M2
+> (Flutter run/debug) is **in progress**: the run-configuration and template
+> model (`pluginrun`) and the debug-adapter model (`dartdebug`) exist, but
+> the studio does not consume them yet. M3 (tool windows, grammar, settings
+> surface) and M4 (capability enforcement, install UX, marketplace prep) are
+> **planned**. Each section below says which milestone a feature belongs to.
+
+## What a plugin is
+
+A plugin is a directory containing a `plugin.toml` manifest and optional
+assets (grammar files, templates, icons). The host reads the manifest and
+registers the contributions it declares.
+
+The host never loads plugin code into its own process. Every plugin action is
+performed by a **child process** the host launches - a language server, a
+debug adapter or a CLI tool. The manifest only describes processes and files;
+no Rust code needs to understand a plugin's language.
+
+## Manifest reference
+
+Top-level keys:
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | Unique plugin id, e.g. `dart-flutter`. |
+| `name` | no | Display name, e.g. `Dart & Flutter`; defaults to `id`. |
+| `version` | no | Plugin version, e.g. `0.1.0`; defaults to empty. |
+| `api` | yes | Manifest API version the plugin was built against. Current: `305` (host API 3.5, packed as major*100+minor). |
+| `capabilities` | no | What the plugin may do: `spawn`, `project-read`, `project-write`, `network`. Parsed and kept; enforcement is M4. See [Security model](#security-model). |
+
+The manifest API is versioned (`api = 305`). The number packs a major and a
+minor as `<major> * 100 + <minor>`, so `305` is API 3.5; `HOST_PLUGIN_API` in
+`src/pluginlifecycle.rs` is the host's own version. The folder registry
+(`src/pluginregistry.rs`) accepts a plugin when its API is on the host's major
+line (`api / 100 == HOST_PLUGIN_API / 100`): a 3.0 plugin loads on a 3.5 host,
+a 4.0 plugin does not. The separate extension-listing model
+(`src/pluginlifecycle.rs`) uses the same packing and only accepts extensions
+on the same major line, so a host update can drop old entry points without
+breaking older plugins silently.
+
+### Contribution tables
+
+| Table | Key is | Contribution |
+| --- | --- | --- |
+| `[contributes.lsp.<language>]` | language id | Language server command + args. Files are matched to the language by extension (`lsp::language_id`). |
+| `[contributes.dap.<language>]` | language id | Debug adapter command + args. |
+| `[contributes.run.<id>]` | run config id | `label`, `command` template, `requires` (e.g. `device`). |
+| `[contributes.templates.<id>]` | template id | `label`, `command` template for the project wizard. |
+| `[contributes.filetypes]` | file extension | Language id (grammar mapping is planned for M3). |
+
+Command templates support `{name}` substitution - `{device}`, `{org}`, `{name}`
+- filled in by the IDE from the device list or wizard fields.
+
+The registry keeps the first server a plugin claims for a language: a later
+plugin cannot silently replace one that already works.
+
+### Example
+
+The Dart & Flutter fixture at `fixtures/plugins/dart-flutter/plugin.toml`:
+
+```toml
+id = "dart-flutter"
+name = "Dart & Flutter"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.dart]
+command = "dart"
+args = ["language-server", "--protocol=lsp"]
+
+[contributes.dap.dart]
+command = "flutter"
+args = ["debug-adapter"]
+
+[contributes.run.flutter]
+label = "Flutter Run"
+command = "flutter run -d {device}"
+requires = ["device"]
+
+[contributes.templates.flutter_app]
+label = "Flutter App"
+command = "flutter create --org {org} {name}"
+
+[contributes.filetypes]
+dart = "dart"
+```
+
+`dart language-server` is the Dart Analysis Server - the first real server
+behind this path.
+
+The schema is not Dart-specific: `fixtures/plugins/python-lsp/plugin.toml` declares `id = "python-lsp"`, `name = "Python"`, `version = "0.1.0"`, `api = 305` and `capabilities = ["spawn", "project-read"]`, with `[contributes.lsp.python]` (`pyright-langserver --stdio`), `[contributes.run.python]` (`Python File`, `python {file}`, requires `file`) and `[contributes.filetypes] python = "python"`. A plugin is just a manifest - the same schema covers Dart/Flutter, Python or any language, because the host only reads the tables and arrays and launches the processes they describe.
+
+## Where plugins live
+
+Plugins are installed under `<home>\RustStudio\plugins\` - on Windows the
+home data directory is `%APPDATA%\RustStudio`, so the full path is
+`%APPDATA%\RustStudio\plugins\<plugin-id>\plugin.toml`. One directory per
+plugin; the directory name does not have to match `id`, but keeping them the
+same makes the install tree readable.
+
+The registry scans this folder once at startup (`studio.load_default_plugins()`
+in `src/bin/rust_studio.rs`). There is no reload button, so restart Rust
+Studio after adding or changing a plugin.
+
+### Enable and disable
+
+The state is a `disabled` marker file next to `plugin.toml`:
+
+- marker present -> plugin is off: `Registry::load_dir` skips the folder, so
+  its contributions are not registered and no process is ever launched;
+- marker absent -> plugin is on and loaded at startup.
+
+A skipped folder is silent: nothing about it appears in the Plugins dialog.
+Disabling never deletes the plugin directory, so removing the marker and
+restarting is all it takes to flip it back on. `src/plugininstall.rs` can
+list installed folders, toggle this marker and copy a plugin in, but the
+install UI is not wired yet (M4). The separate extension listing kept in
+`workspace.json` also carries an explicit `enabled` / `disabled` flag per
+line, which `pluginlifecycle::to_text` writes and `parse` reads back.
+
+### Plugins dialog
+
+The Build panel's **Plugin Registry** button opens the Plugins window. It
+shows the registry summary (`N plugin(s), N server(s), N error(s)`), every
+loaded plugin id, every resolved language server (`language -> command args`)
+and every load error. Plugins skipped for a `disabled` marker or an API
+mismatch are not listed, and the dialog does not rescan the folder.
+
+## Dart/Flutter walkthrough
+
+Install the fixture to `%APPDATA%\RustStudio\plugins\dart-flutter\`, make sure
+no `disabled` marker is next to `plugin.toml`, and put `dart` and `flutter` on
+`PATH`. Restart Rust Studio so the registry picks the plugin up.
+
+What the plugin contributes:
+
+- **Dart language server** - `dart language-server --protocol=lsp` for
+  language `dart`. This is the Dart Analysis Server, the first real server
+  behind the plugin path.
+- **Dart debug adapter** - `flutter debug-adapter` for language `dart`.
+- **Flutter run configuration** - label `Flutter Run`, command
+  `flutter run -d {device}`, requires a connected device.
+- **Flutter project template** - label `Flutter App`, command
+  `flutter create --org {org} {name}`.
+- **File type** - `.dart` files are Dart.
+
+What the IDE does with it:
+
+1. On startup `rust_studio` calls `studio.load_default_plugins()`, which reads
+   `%APPDATA%\RustStudio\plugins` into `plugin_registry` (M1, done).
+2. Opening a `.dart` file starts the plugin's LSP server through the existing
+   `LspClient` and sends `didOpen`/`didChange` to it; diagnostics come back
+   from the Dart Analysis Server (M1, done). One client is shared: opening a
+   file that needs a different server restarts it, and edits are only sent
+   while the running server owns the file's language. The editor commands (completion,
+   hover, go-to-definition, format, code actions, signature help, document
+   symbols) still check for a Kotlin file before calling the client, so they
+   are not yet available to Dart, and the status bar still labels a running
+   server "Kotlin LSP".
+3. The run configuration appears in the run picker; `{device}` is filled from
+   the existing adb/emulator discovery (M2, in progress - `pluginrun` has the
+   model, the studio does not consume it yet).
+4. The debug adapter is launched for Dart debug sessions and wired to the
+   existing debugger client (M2, in progress - `dartdebug` resolves an adapter
+   from the registry, but no debug session calls it yet).
+5. The wizard offers `Flutter App`, runs `flutter create`, and opens the new
+   project (M2, in progress - templates parse, the wizard is not wired).
+6. Later: Dart grammar highlighting, a Flutter Widget Inspector tool window
+   fed by the VM service, and a per-plugin settings page (M3, planned).
+
+No Rust code in the IDE understands Dart - it only starts processes and reads
+their output.
+
+On Windows `dart` and `flutter` are usually `.bat` shims. `pluginlsp::command`
+resolves the name on `PATH` with `PATHEXT` and runs a `.bat`/`.cmd` file as
+`cmd.exe /c <shim> <args>`, so the server starts the same way it would in a
+shell.
+
+An ignored Windows test starts the real server when `dart` is on `PATH`:
+`cargo test --locked --lib real_dart_analysis_server -- --ignored`.
+
+## Troubleshooting
+
+A plugin that does not appear in the Plugins dialog was skipped before it was
+registered. Check, in this order:
+
+- **`disabled` marker** - `%APPDATA%\RustStudio\plugins\<id>\disabled` exists.
+  The registry skips the folder silently. Delete the marker and restart.
+- **API major mismatch** - the manifest `api` is not on the host's major line
+  (host: `305`, API 3.5). A 3.x manifest loads, a 4.x one does not - also
+  silently. Set `api = 305` (or another 3.x value) in `plugin.toml`.
+- **Parse error** - `plugin.toml` is malformed or incomplete: missing `id` or
+  `api`, a contribution without `command`, a value the reader cannot parse.
+  The Plugins dialog lists it as `<manifest path>: <message>` and the scan
+  continues with the other folders.
+
+Other silent skips: the folder is not a direct subdirectory of the plugins
+directory, it has no `plugin.toml`, its id was already loaded (the first
+folder in sorted order wins) or another plugin already claimed the same
+language (the first plugin wins).
+
+If the plugin loads but its server does not start, the studio records the
+`LspClient` error (`could not start language server: ...`), usually because
+the executable is not on `PATH`.
+
+## What is NOT supported
+
+- **Android Studio / IntelliJ plugins do not run here.** IntelliJ-platform
+  plugins are JVM code compiled against the IntelliJ Platform SDK; Rust Studio
+  is not that platform and has no JVM plugin host. We reuse the *language
+  servers and DAP adapters those plugins wrap*, not the plugins themselves.
+- **VS Code extensions** - a different API surface; not supported in v1.
+- **In-process plugin code** - there is no dylib ABI; the process boundary is
+  the only execution model.
+- **Marketplace UI** - a local install directory comes first.
+
+### `legacy_intellij_id` - a compatibility label only
+
+A plugin manifest may carry a `legacy_intellij_id` (e.g. the id of the
+IntelliJ/Android Studio plugin it replaces). This is **labeling only**: it is
+used to show "replaces the IntelliJ plugin X" in the UI and to help people map
+their old toolchain to the new one. Nothing is loaded, downloaded or executed
+from the IntelliJ plugin.
+
+## Security model
+
+- **Process-based only.** Plugins never run inside the IDE process; the host
+  starts child executables described by the manifest.
+- **Capabilities are declared; enforcement is M4 (planned).** The manifest
+  lists what the plugin needs:
+  - `spawn` - which executables may be launched;
+  - `project-read` / `project-write` - which project paths may be touched;
+  - `network` - whether children may use the network.
+  Until enforcement lands, install only plugins you trust.
+- **Disabled marker.** A plugin with a `disabled` marker next to its
+  `plugin.toml` is skipped before registration, so nothing from it is ever
+  launched.
+- **Hidden child processes.** Every plugin child gets the same hidden-window
+  treatment as adb and gradle - no console windows pop up during normal use.

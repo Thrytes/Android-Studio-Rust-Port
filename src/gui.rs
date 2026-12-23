@@ -299,6 +299,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     wrapper_upgrade_dialog(ui, studio);
     variant_matching_dialog(ui, studio);
     convention_plugins_dialog(ui, studio);
+    plugins_registry_dialog(ui, studio);
     manifest_placeholder_dialog(ui, studio);
     file_history_dialog(ui, studio);
     gradle_jdk_dialog(ui, studio);
@@ -3285,6 +3286,13 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .clicked()
                             {
                                 studio.convention_plugins_open = true;
+                            }
+                            if ui
+                                .small_button("Plugin Registry")
+                                .on_hover_text("Loaded plugins and language servers")
+                                .clicked()
+                            {
+                                studio.plugins_open = true;
                             }
                             if ui
                                 .small_button("Variants")
@@ -14436,6 +14444,53 @@ fn convention_plugins_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Plugins loaded from the plugin folder, their servers and load errors.
+fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.plugins_open {
+        return;
+    }
+    let mut close = false;
+    egui::Window::new("Plugins")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(studio.plugin_registry.summary())
+                    .monospace()
+                    .size(10.5),
+            );
+            for id in studio.plugin_registry.plugins() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(id).monospace().size(10.5));
+                    ui.label(RichText::new("enabled").size(10.0).color(MUTED));
+                });
+            }
+            for server in studio.plugin_registry.servers() {
+                ui.label(
+                    RichText::new(format!(
+                        "{} -> {} {}",
+                        server.language,
+                        server.command,
+                        server.args.join(" ")
+                    ))
+                    .size(10.0)
+                    .color(MUTED),
+                );
+            }
+            for error in studio.plugin_registry.errors() {
+                ui.label(RichText::new(error).size(10.0).color(ERROR));
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close {
+        studio.plugins_open = false;
+    }
+}
+
 /// Gradle wrapper: preview the new distribution and run the wrapper task.
 fn wrapper_upgrade_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.wrapper_upgrade_open {
@@ -14886,20 +14941,26 @@ fn rerun_proof_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
             ui.columns(2, |columns| {
-                columns[0].label(RichText::new("Before").size(11.0).color(MUTED));
-                columns[0].add(
-                    egui::TextEdit::multiline(&mut studio.rerun_before)
-                        .code_editor()
-                        .desired_rows(8)
-                        .desired_width(f32::INFINITY),
-                );
-                columns[1].label(RichText::new("After").size(11.0).color(MUTED));
-                columns[1].add(
-                    egui::TextEdit::multiline(&mut studio.rerun_after)
-                        .code_editor()
-                        .desired_rows(8)
-                        .desired_width(f32::INFINITY),
-                );
+                let before_label =
+                    columns[0].label(RichText::new("Before").size(11.0).color(MUTED));
+                columns[0]
+                    .add(
+                        egui::TextEdit::multiline(&mut studio.rerun_before)
+                            .code_editor()
+                            .desired_rows(8)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(before_label.id);
+                let after_label =
+                    columns[1].label(RichText::new("After").size(11.0).color(MUTED));
+                columns[1]
+                    .add(
+                        egui::TextEdit::multiline(&mut studio.rerun_after)
+                            .code_editor()
+                            .desired_rows(8)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(after_label.id);
             });
             if let Some(error) = &studio.rerun_error {
                 ui.label(RichText::new(error.as_str()).size(11.0).color(ERROR));

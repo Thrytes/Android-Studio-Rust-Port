@@ -1,0 +1,452 @@
+//! Run configurations and project templates contributed by plugins.
+//!
+//! A plugin manifest can describe launch recipes (a label, a command template
+//! and the resources the command needs) and project templates for the
+//! new-project wizard. This module turns those declarative entries into
+//! host-side values and expands `{placeholder}` arguments against values the
+//! IDE discovers at run time, such as the selected device.
+//!
+//! Everything here is pure, std-only model code: it never spawns a process.
+
+use crate::pluginmanifest::Manifest;
+
+/// One run configuration contributed by a plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunConfig {
+    /// Manifest id of the contributing plugin.
+    pub plugin: String,
+    /// Contribution key (`[contributes.run.<key>]`).
+    pub key: String,
+    /// Label shown in the run configuration dropdown.
+    pub label: String,
+    /// Command line, possibly containing `{placeholder}` arguments.
+    pub command: String,
+    /// Resources the command needs before it can run (for example `device`).
+    pub requires: Vec<String>,
+}
+
+/// One project template contributed by a plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Template {
+    /// Manifest id of the contributing plugin.
+    pub plugin: String,
+    /// Contribution key (`[contributes.templates.<key>]`).
+    pub key: String,
+    /// Label shown in the new-project wizard.
+    pub label: String,
+    /// Command line that creates the project.
+    pub command: String,
+}
+
+/// Collect the run configurations and templates declared by `manifest`.
+///
+/// The manifest id is prefixed into every entry's `plugin` field so two
+/// plugins may use the same contribution key, and the manifest's own order is
+/// preserved for both lists.
+pub fn from_manifest(manifest: &Manifest) -> (Vec<RunConfig>, Vec<Template>) {
+    let plugin = manifest.id.as_str();
+    let configs = manifest
+        .runs
+        .iter()
+        .map(|run| RunConfig {
+            plugin: plugin.to_string(),
+            key: run.key.clone(),
+            label: run.label.clone(),
+            command: run.command.clone(),
+            requires: run.requires.clone(),
+        })
+        .collect();
+    let templates = manifest
+        .templates
+        .iter()
+        .map(|template| Template {
+            plugin: plugin.to_string(),
+            key: template.key.clone(),
+            label: template.label.clone(),
+            command: template.command.clone(),
+        })
+        .collect();
+    (configs, templates)
+}
+
+/// Expand every `{name}` in `command` with the matching value.
+///
+/// A placeholder may appear more than once and is replaced everywhere. `{{`
+/// and `}}` are literal braces, so `{{device}}` expands to `{device}` rather
+/// than being substituted. Values are inserted verbatim and never expanded
+/// again. An unknown placeholder is an error that names it.
+pub fn expand(command: &str, values: &[(&str, &str)]) -> Result<String, String> {
+    let mut expanded = String::with_capacity(command.len());
+    let mut chars = command.char_indices().peekable();
+
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '{' => {
+                if let Some((_, '{')) = chars.peek() {
+                    chars.next();
+                    expanded.push('{');
+                    continue;
+                }
+                let mut name = String::new();
+                let mut closed = false;
+                for (_, inner) in chars.by_ref() {
+                    if inner == '}' {
+                        closed = true;
+                        break;
+                    }
+                    name.push(inner);
+                }
+                if !closed {
+                    return Err(format!("unclosed placeholder starting at byte {index}"));
+                }
+                match values.iter().find(|(key, _)| *key == name) {
+                    Some((_, value)) => expanded.push_str(value),
+                    None => return Err(format!("unknown placeholder '{{{name}}}'")),
+                }
+            }
+            '}' => {
+                if let Some((_, '}')) = chars.peek() {
+                    chars.next();
+                }
+                expanded.push('}');
+            }
+            other => expanded.push(other),
+        }
+    }
+
+    Ok(expanded)
+}
+
+/// Names used as `{name}` placeholders in `command`, sorted and deduplicated.
+///
+/// Literal `{{` and `}}` braces are skipped, and an unclosed placeholder is
+/// ignored because there is no error channel here.
+pub fn placeholders(command: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut chars = command.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '{' => {
+                if chars.peek() == Some(&'{') {
+                    chars.next();
+                    continue;
+                }
+                let mut name = String::new();
+                let mut closed = false;
+                for inner in chars.by_ref() {
+                    if inner == '}' {
+                        closed = true;
+                        break;
+                    }
+                    name.push(inner);
+                }
+                if closed && !name.is_empty() {
+                    names.push(name);
+                }
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+            }
+            _ => {}
+        }
+    }
+
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Whether `config` needs a connected device before it can run.
+pub fn device_required(config: &RunConfig) -> bool {
+    config
+        .requires
+        .iter()
+        .any(|requirement| requirement == "device")
+}
+
+/// One-line description of the contributed entries, for a plugin detail page.
+pub fn summary(configs: &[RunConfig], templates: &[Template]) -> String {
+    format!(
+        "{} {}, {} {}",
+        configs.len(),
+        plural(configs.len(), "run configuration", "run configurations"),
+        templates.len(),
+        plural(templates.len(), "template", "templates")
+    )
+}
+
+/// Pick the singular or plural form for `count`.
+fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 {
+        one
+    } else {
+        many
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_entry(
+        key: &str,
+        label: &str,
+        command: &str,
+        requires: &[&str],
+    ) -> crate::pluginmanifest::RunContribution {
+        crate::pluginmanifest::RunContribution {
+            key: key.to_string(),
+            label: label.to_string(),
+            command: command.to_string(),
+            requires: requires.iter().map(|value| value.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn template_entry(
+        key: &str,
+        label: &str,
+        command: &str,
+    ) -> crate::pluginmanifest::TemplateContribution {
+        crate::pluginmanifest::TemplateContribution {
+            key: key.to_string(),
+            label: label.to_string(),
+            command: command.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn manifest(
+        id: &str,
+        runs: Vec<crate::pluginmanifest::RunContribution>,
+        templates: Vec<crate::pluginmanifest::TemplateContribution>,
+    ) -> crate::pluginmanifest::Manifest {
+        crate::pluginmanifest::Manifest {
+            id: id.to_string(),
+            runs,
+            templates,
+            ..Default::default()
+        }
+    }
+
+    fn config(requires: &[&str]) -> RunConfig {
+        RunConfig {
+            plugin: "dart-flutter".to_string(),
+            key: "flutter".to_string(),
+            label: "Flutter Run".to_string(),
+            command: "flutter run -d {device}".to_string(),
+            requires: requires.iter().map(|value| value.to_string()).collect(),
+        }
+    }
+
+    /// Parse the checked-in Dart & Flutter manifest fixture.
+    fn dart_flutter_fixture() -> crate::pluginmanifest::Manifest {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join("plugins")
+            .join("dart-flutter")
+            .join("plugin.toml");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        crate::pluginmanifest::parse(&text).expect("dart-flutter fixture parses")
+    }
+
+    #[test]
+    fn expand_replaces_placeholder() {
+        assert_eq!(
+            expand("flutter run -d {device}", &[("device", "emulator-5554")]).unwrap(),
+            "flutter run -d emulator-5554"
+        );
+    }
+
+    #[test]
+    fn expand_replaces_repeated_placeholder() {
+        assert_eq!(
+            expand("{name}/{name}.log", &[("name", "app")]).unwrap(),
+            "app/app.log"
+        );
+    }
+
+    #[test]
+    fn expand_unknown_placeholder_names_it() {
+        let error = expand("run {device}", &[]).unwrap_err();
+        assert!(error.contains("device"), "error was: {error}");
+        assert_eq!(error, "unknown placeholder '{device}'");
+    }
+
+    #[test]
+    fn expand_literal_braces() {
+        assert_eq!(expand("{{{name}}}", &[("name", "x")]).unwrap(), "{x}");
+        assert_eq!(expand("a {{ b }}", &[]).unwrap(), "a { b }");
+    }
+
+    #[test]
+    fn expand_does_not_re_expand_values() {
+        assert_eq!(expand("{a}", &[("a", "{b}"), ("b", "x")]).unwrap(), "{b}");
+    }
+
+    #[test]
+    fn expand_unclosed_placeholder_is_error() {
+        let error = expand("{name", &[("name", "x")]).unwrap_err();
+        assert!(error.contains("unclosed"), "error was: {error}");
+    }
+
+    #[test]
+    fn expand_empty_command() {
+        assert_eq!(expand("", &[]).unwrap(), "");
+    }
+
+    #[test]
+    fn placeholders_sorted_and_deduped() {
+        assert_eq!(
+            placeholders("{b} {a} {b}"),
+            vec!["a".to_string(), "b".to_string()]
+        );
+    }
+
+    #[test]
+    fn placeholders_ignores_literal_braces() {
+        assert_eq!(
+            placeholders("{{device}} {device}"),
+            vec!["device".to_string()]
+        );
+        assert!(placeholders("").is_empty());
+    }
+
+    #[test]
+    fn from_manifest_prefixes_plugin_and_keeps_order() {
+        let source = manifest(
+            "dart-flutter",
+            vec![
+                run_entry(
+                    "flutter",
+                    "Flutter Run",
+                    "flutter run -d {device}",
+                    &["device"],
+                ),
+                run_entry("test", "Flutter Test", "flutter test", &[]),
+            ],
+            vec![
+                template_entry("flutter_app", "Flutter App", "flutter create {name}"),
+                template_entry(
+                    "flutter_pkg",
+                    "Flutter Package",
+                    "flutter create --template=package {name}",
+                ),
+            ],
+        );
+
+        let (configs, templates) = from_manifest(&source);
+
+        assert_eq!(configs.len(), 2);
+        assert_eq!(configs[0].plugin, "dart-flutter");
+        assert_eq!(configs[0].key, "flutter");
+        assert_eq!(configs[0].label, "Flutter Run");
+        assert_eq!(configs[0].requires, vec!["device".to_string()]);
+        assert_eq!(configs[1].key, "test");
+
+        assert_eq!(templates.len(), 2);
+        assert_eq!(templates[0].plugin, "dart-flutter");
+        assert_eq!(templates[0].key, "flutter_app");
+        assert_eq!(templates[1].key, "flutter_pkg");
+    }
+
+    #[test]
+    fn from_manifest_keeps_empty_template() {
+        let source = manifest("empty-plugin", Vec::new(), vec![template_entry("", "", "")]);
+
+        let (configs, templates) = from_manifest(&source);
+
+        assert!(configs.is_empty());
+        assert_eq!(templates.len(), 1);
+        assert_eq!(templates[0].plugin, "empty-plugin");
+        assert_eq!(templates[0].key, "");
+        assert_eq!(templates[0].label, "");
+        assert_eq!(templates[0].command, "");
+    }
+
+    #[test]
+    fn manifest_with_no_runs() {
+        let source = manifest("no-runs", Vec::new(), Vec::new());
+
+        let (configs, templates) = from_manifest(&source);
+
+        assert!(configs.is_empty());
+        assert!(templates.is_empty());
+        assert_eq!(
+            summary(&configs, &templates),
+            "0 run configurations, 0 templates"
+        );
+    }
+
+    #[test]
+    fn device_required_checks_every_requirement() {
+        assert!(device_required(&config(&["device"])));
+        assert!(device_required(&config(&["adb", "device"])));
+        assert!(!device_required(&config(&["adb"])));
+        assert!(!device_required(&config(&[])));
+    }
+
+    #[test]
+    fn summary_text() {
+        let configs = vec![config(&["device"]), config(&[])];
+        let templates = vec![Template {
+            plugin: "dart-flutter".to_string(),
+            key: "flutter_app".to_string(),
+            label: "Flutter App".to_string(),
+            command: "flutter create {name}".to_string(),
+        }];
+
+        assert_eq!(
+            summary(&configs, &templates),
+            "2 run configurations, 1 template"
+        );
+        assert_eq!(
+            summary(&configs[..1], &templates),
+            "1 run configuration, 1 template"
+        );
+        assert_eq!(summary(&[], &[]), "0 run configurations, 0 templates");
+    }
+
+    #[test]
+    fn dart_flutter_fixture_run_config_and_template() {
+        let source = dart_flutter_fixture();
+        let (configs, templates) = from_manifest(&source);
+
+        assert_eq!(configs.len(), 1);
+        let run = &configs[0];
+        assert_eq!(run.plugin, "dart-flutter");
+        assert_eq!(run.key, "flutter");
+        assert_eq!(run.label, "Flutter Run");
+        assert_eq!(run.command, "flutter run -d {device}");
+        assert_eq!(run.requires, vec!["device".to_string()]);
+        assert!(device_required(run));
+
+        assert_eq!(templates.len(), 1);
+        let template = &templates[0];
+        assert_eq!(template.plugin, "dart-flutter");
+        assert_eq!(template.key, "flutter_app");
+        assert_eq!(template.label, "Flutter App");
+        assert_eq!(template.command, "flutter create --org {org} {name}");
+    }
+
+    #[test]
+    fn dart_flutter_fixture_expands_device_and_lists_placeholders() {
+        let source = dart_flutter_fixture();
+        let (configs, templates) = from_manifest(&source);
+
+        let run = &configs[0];
+        assert_eq!(placeholders(&run.command), vec!["device".to_string()]);
+        assert_eq!(
+            expand(&run.command, &[("device", "dea7de7b7d29")]).unwrap(),
+            "flutter run -d dea7de7b7d29"
+        );
+
+        let template = &templates[0];
+        assert_eq!(
+            placeholders(&template.command),
+            vec!["name".to_string(), "org".to_string()]
+        );
+    }
+}

@@ -98,6 +98,19 @@ completion, go-to-definition, usages, rename, formatting, quick fixes,
 parameter info and document/workspace symbols are wired through `lsp.rs` and
 `kotlin_lsp.rs`.
 
+### Plugins
+
+State: M1/M2 in progress - manifest model and install exist; Dart language and
+Flutter run/debug wiring is being built. Android and Compose stay built-in;
+other toolchains are plugins (`docs/plugins.md`).
+
+- **M1** Manifest (`plugin.toml` parse/install/disable/update, `HOST_PLUGIN_API = 305` in `src/pluginlifecycle.rs`) and the contribution registry, installed under `%APPDATA%\RustStudio\plugins\` and disabled by default - exists.
+- **M1** `.dart` files routed to the plugin's `dart language-server` through `LspClient`; registry merged with the built-in language servers - in progress.
+- **M2** Run configurations and project templates from manifest entries with `{device}`/`{org}`/`{name}` substitution - in progress.
+- **M2** Flutter run/debug: DAP adapter launched and connected to the existing debugger client; Dart debug spec - in progress.
+- **M3** Declarative tool windows (e.g. Widget Inspector), grammar highlighting, per-plugin settings page - planned.
+- **M4** Host capability enforcement (`spawn`, `project-read`/`project-write`, `network`), install UX, marketplace prep - planned.
+
 ## Blocked
 
 - Compiling and drawing a Compose preview - needs the external Kotlin compiler
