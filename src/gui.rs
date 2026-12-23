@@ -620,6 +620,19 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::R)) {
         studio.open_replace();
     }
+    // Emoji picker is Ctrl+Alt+Shift+E. `consume_key` ignores extra Alt/Shift,
+    // so the simpler Ctrl+Shift+E and Ctrl+E handlers would swallow it: match
+    // the most specific shortcut first.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::E,
+        )
+    }) {
+        studio.emojis_open = true;
+    }
     if ctx.input_mut(|i| {
         i.consume_key(
             egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
@@ -755,6 +768,19 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         )
     }) {
         studio.toggle_case_selection();
+    }
+    // JSON Path is Ctrl+Alt+Shift+J. `consume_key` ignores extra Alt/Shift, so
+    // the simpler Ctrl+J and Ctrl+Shift+J handlers below would swallow it:
+    // match the most specific shortcut first.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::J,
+        )
+    }) {
+        studio.json_path_open = true;
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::J)) {
         studio.templates_open = true;
@@ -990,6 +1016,18 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         if let Err(message) = studio.lsp_find_usages_at_caret() {
             studio.banner = Some(Banner::Error(message));
         }
+    }
+    // Filter Lines is Ctrl+Alt+Shift+L. `consume_key` ignores extra Shift, so
+    // Reformat Code (Ctrl+Alt+L) would swallow it: match the specific one first.
+    if ctx.input_mut(|i| {
+        i.consume_key(
+            egui::Modifiers::COMMAND
+                .plus(egui::Modifiers::ALT)
+                .plus(egui::Modifiers::SHIFT),
+            egui::Key::L,
+        )
+    }) {
+        studio.line_filter_open = true;
     }
     // Reformat Code.
     if ctx.input_mut(|i| {
@@ -1295,29 +1333,9 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.goto_numbered_bookmark(slot as u8);
         }
     }
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND
-                .plus(egui::Modifiers::ALT)
-                .plus(egui::Modifiers::SHIFT),
-            egui::Key::E,
-        )
-    }) {
-        studio.emojis_open = true;
-    }
     // Animated vector timeline preview (RS-530).
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::A)) {
         studio.anim_open = true;
-    }
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND
-                .plus(egui::Modifiers::ALT)
-                .plus(egui::Modifiers::SHIFT),
-            egui::Key::L,
-        )
-    }) {
-        studio.line_filter_open = true;
     }
     // Density variants of a bitmap: intended dp size per bucket (RS-531).
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::D)) {
@@ -1334,16 +1352,6 @@ fn shortcuts(ui: &mut egui::Ui, studio: &mut Studio) {
         if let Err(message) = studio.export_markdown_html() {
             studio.banner = Some(Banner::Error(message));
         }
-    }
-    if ctx.input_mut(|i| {
-        i.consume_key(
-            egui::Modifiers::COMMAND
-                .plus(egui::Modifiers::ALT)
-                .plus(egui::Modifiers::SHIFT),
-            egui::Key::J,
-        )
-    }) {
-        studio.json_path_open = true;
     }
     if ctx.input_mut(|i| {
         i.consume_key(
@@ -2114,7 +2122,7 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                     if ui.button("Refresh devices").clicked() {
                         studio.refresh_devices();
                     }
-                    if ui.button("Bug reportΓÇª").clicked() {
+                    if ui.button("Bug report…").clicked() {
                         studio.open_bug_report();
                         ui.close();
                     }
@@ -22351,11 +22359,13 @@ fn overlay_provenance_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::Grid::new("overlay-provenance-grid")
                 .num_columns(2)
                 .show(ui, |ui| {
-                    ui.label("Resource type");
-                    ui.text_edit_singleline(&mut studio.overlay_kind);
+                    let kind_label = ui.label("Resource type");
+                    ui.add(egui::TextEdit::singleline(&mut studio.overlay_kind))
+                        .labelled_by(kind_label.id);
                     ui.end_row();
-                    ui.label("Name");
-                    ui.text_edit_singleline(&mut studio.overlay_name);
+                    let name_label = ui.label("Name");
+                    ui.add(egui::TextEdit::singleline(&mut studio.overlay_name))
+                        .labelled_by(name_label.id);
                     ui.end_row();
                 });
             ui.separator();
@@ -22464,8 +22474,9 @@ fn plural_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
             });
             ui.horizontal(|ui| {
-                ui.label("Value");
-                ui.text_edit_singleline(&mut studio.plural_value);
+                let value_label = ui.label("Value");
+                ui.add(egui::TextEdit::singleline(&mut studio.plural_value))
+                    .labelled_by(value_label.id);
             });
             if ui.button("Insert").clicked() {
                 match studio.insert_plural_quantity() {
@@ -25245,7 +25256,7 @@ fn call_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     for (index, node) in studio.call_hierarchy_nodes.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.add_space((node.depth.saturating_sub(1)) as f32 * 14.0);
-                            let arrow = if node.depth <= 1 { "ΓÇó" } else { "Γå│" };
+                            let arrow = if node.depth <= 1 { "•" } else { "→" };
                             let label = format!("{arrow} {}", node.name);
                             if ui
                                 .selectable_label(false, RichText::new(label).size(11.5))
@@ -26006,10 +26017,13 @@ fn ninepatch_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .resizable(true)
         .default_width(460.0)
         .show(ui.ctx(), |ui| {
-            ui.label("Original: WxH then black border pixels, e.g. 9x9 2,0 3,0 0,3");
-            ui.text_edit_singleline(&mut studio.ninepatch_border);
-            ui.label("Enlarged fixture (same format)");
-            ui.text_edit_singleline(&mut studio.ninepatch_enlarged);
+            let original =
+                ui.label("Original: WxH then black border pixels, e.g. 9x9 2,0 3,0 0,3");
+            ui.add(egui::TextEdit::singleline(&mut studio.ninepatch_border))
+                .labelled_by(original.id);
+            let enlarged = ui.label("Enlarged fixture (same format)");
+            ui.add(egui::TextEdit::singleline(&mut studio.ninepatch_enlarged))
+                .labelled_by(enlarged.id);
             ui.separator();
             egui::ScrollArea::vertical()
                 .max_height(260.0)

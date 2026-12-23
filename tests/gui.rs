@@ -6500,3 +6500,1009 @@ fn compare_apk_button_opens_the_apk_compare_dialog() {
     assert!(h.query_by_label("Compare APKs").is_none());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn resources_button_opens_the_packaged_resources_dialog() {
+    let root = project_with("dialog-restable", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.restable_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Resources").click_accesskit();
+    h.run();
+    assert!(h.state().studio.restable_open, "Resources did not open");
+    assert!(
+        h.query_by_label("Packaged Resources").is_some(),
+        "Packaged Resources window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // A minimal `aapt2 dump resources` text: one string with one config.
+    h.state_mut().studio.restable_dump_text = "\
+Package name=com.example.studio id=0x7f
+  type string id=0x0b
+    resource 0x7f0b0012 string/app_name
+      config default
+        (string8) \"Rust Studio\"
+"
+    .to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Show values").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("0x7f0b0012 string/app_name")
+            .is_some(),
+        "resource set row missing: {:?}",
+        h.state().studio.restable_error
+    );
+    assert!(
+        h.query_by_label_contains("default: Rust Studio").is_some(),
+        "resource value row missing"
+    );
+
+    // The variant rows grow the window: settle before clicking.
+    h.run();
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.restable_open);
+    assert!(h.query_by_label("Packaged Resources").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn compare_dirs_button_opens_the_directory_compare_window() {
+    let root = project_with("dialog-dircompare", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.dircompare_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    // The Git panel keeps animating its scrollbars for a few frames.
+    h.run_steps(8);
+    h.get_by_label("Compare Dirs").click_accesskit();
+    h.run();
+    assert!(h.state().studio.dircompare_open, "Compare Dirs did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_by_label("Compare Directories").is_some(),
+        "Compare Directories window missing"
+    );
+
+    // One identical file and one changed: both classified rows appear.
+    h.state_mut().studio.dircompare_left =
+        "a.txt 3 abc\nb.txt 4 def".to_string();
+    h.state_mut().studio.dircompare_right =
+        "a.txt 3 abc\nb.txt 5 xyz".to_string();
+    h.run();
+    assert!(
+        h.query_by_label_contains("1 changed").is_some(),
+        "changed count missing from the summary"
+    );
+    assert!(
+        h.query_by_label_contains("1 identical").is_some(),
+        "identical count missing from the summary"
+    );
+    assert!(
+        h.query_all_by_label("a.txt").count() >= 1,
+        "identical file row missing"
+    );
+    assert!(
+        h.query_by_label("identical").is_some(),
+        "identical kind row missing"
+    );
+
+    h.run();
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.dircompare_open);
+    assert!(h.query_by_label("Compare Directories").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn standby_bucket_button_opens_the_app_standby_dialog() {
+    let root = project_with("dialog-standby", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.standby_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    // The device menu refreshes devices on first open; mark them loaded so the
+    // dialog test does not spawn adb.
+    h.state_mut().studio.devices_loaded = true;
+    h.get_by_label("No devices v").click();
+    h.run();
+    h.get_by_label("Standby bucket…").click_accesskit();
+    h.run();
+    assert!(h.state().studio.standby_open, "Standby bucket did not open");
+    assert!(
+        h.query_by_label("App Standby Bucket").is_some(),
+        "App Standby Bucket window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    // The combo shows the current bucket; the package field carries its value.
+    h.state_mut().studio.standby_package = "com.example.app".to_string();
+    h.run();
+    assert!(
+        h.query_all_by_label("Bucket").count() >= 1,
+        "bucket combo missing"
+    );
+    let values: Vec<String> = h
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .filter_map(|node| node.value())
+        .collect();
+    assert!(
+        values.iter().any(|value| value == "com.example.app"),
+        "package value missing: {values:?}"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.standby_open);
+    assert!(h.query_by_label("App Standby Bucket").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn unified_button_opens_the_unified_diff_toggle_window() {
+    let root = project_with("dialog-unified", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.unified_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Git").click();
+    // The Git panel keeps animating its scrollbars for a few frames.
+    h.run_steps(8);
+    h.get_by_label("Unified").click_accesskit();
+    h.run();
+    assert!(h.state().studio.unified_open, "Unified did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_by_label("Toggle Unified Diff").is_some(),
+        "Toggle Unified Diff window missing"
+    );
+
+    // One changed row and one unchanged row: the summary counts both views.
+    h.state_mut().studio.unified_text =
+        "12 old | 12 new\n13 same | 13 same".to_string();
+    h.state_mut().studio.unified_view = false;
+    h.run();
+    assert!(
+        h.query_by_label_contains("3 row(s): 1 removed, 1 added, 1 context")
+            .is_some(),
+        "unified summary row missing"
+    );
+    assert!(
+        h.query_by_label_contains("L12 old | R12 new").is_some(),
+        "side-by-side row missing"
+    );
+
+    h.run();
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.unified_open);
+    assert!(h.query_by_label("Toggle Unified Diff").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn packages_button_opens_the_packages_dialog() {
+    let root = project_with("dialog-packages", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.pkglist_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    // The device menu refreshes devices on first open; mark them loaded so the
+    // dialog test does not spawn adb.
+    h.state_mut().studio.devices_loaded = true;
+    h.get_by_label("No devices v").click();
+    h.run();
+    h.get_by_label("Packages…").click_accesskit();
+    h.run();
+    assert!(h.state().studio.pkglist_open, "Packages did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Packages").count() >= 1,
+        "Packages window missing"
+    );
+    assert!(
+        h.query_by_label_contains("adb shell pm list packages").is_some(),
+        "package listing command row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.pkglist_open);
+    assert_eq!(h.query_all_by_label("Packages").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn json_path_shortcut_opens_the_json_path_dialog() {
+    let root = project_with(
+        "dialog-json-path",
+        &[("data.json", "{\"dependencies\":[{\"name\":\"core\"}]}")],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.json_path_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut()
+        .studio
+        .open_at_line(&root.join("data.json"), 1);
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND
+            .plus(egui::Modifiers::ALT)
+            .plus(egui::Modifiers::SHIFT),
+        egui::Key::J,
+    );
+    h.run();
+    assert!(h.state().studio.json_path_open, "JSON Path did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("JSON Path").count() >= 1,
+        "JSON Path window missing"
+    );
+
+    h.state_mut().studio.json_path_query = "/dependencies/0/name".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Resolve").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("core").is_some(),
+        "resolved value row missing: {:?}",
+        h.state().studio.json_path_result
+    );
+
+    // The result row grows the window: settle before clicking.
+    h.run();
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.json_path_open);
+    assert_eq!(h.query_all_by_label("JSON Path").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn convert_shortcut_opens_the_convert_dialog() {
+    let root = project_with("dialog-convert", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.convert_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND
+            .plus(egui::Modifiers::ALT)
+            .plus(egui::Modifiers::SHIFT),
+        egui::Key::C,
+    );
+    h.run();
+    assert!(h.state().studio.convert_open, "Convert did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Convert").count() >= 1,
+        "Convert window missing"
+    );
+    assert!(
+        h.query_by_label("Base64 Encode").is_some(),
+        "conversion row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.convert_open);
+    assert_eq!(h.query_all_by_label("Convert").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn string_array_shortcut_opens_the_array_reorder_dialog() {
+    let root = project_with(
+        "dialog-array",
+        &[(
+            "app/src/main/res/values/strings.xml",
+            "<resources>\n<string-array name=\"planets\">\n<item>Mercury</item>\n<item>Venus</item>\n</string-array>\n</resources>\n",
+        )],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.array_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.open_at_line(
+        &root.join("app/src/main/res/values/strings.xml"),
+        1,
+    );
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::R);
+    h.run();
+    assert!(h.state().studio.array_open, "String array did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_by_label("String array").is_some(),
+        "String array window missing"
+    );
+    assert!(
+        h.query_by_label("0: Mercury").is_some(),
+        "first item row missing"
+    );
+    assert!(
+        h.query_by_label("1: Venus").is_some(),
+        "second item row missing"
+    );
+
+    // Down on the first item swaps the two entries.
+    h.get_by_label("Down").click();
+    h.run();
+    assert!(
+        h.query_by_label("0: Venus").is_some(),
+        "reordered first row missing"
+    );
+    assert!(
+        h.query_by_label("1: Mercury").is_some(),
+        "reordered second row missing"
+    );
+
+    h.run();
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.array_open);
+    assert!(h.query_by_label("String array").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn emoji_shortcut_opens_the_emoji_picker() {
+    let root = project_with("dialog-emoji", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.emojis_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    // The app draws tofu for emoji it has no font for (the epaint default);
+    // kittest turns missing glyphs into panics, so restore the app policy.
+    h.ctx
+        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND
+            .plus(egui::Modifiers::ALT)
+            .plus(egui::Modifiers::SHIFT),
+        egui::Key::E,
+    );
+    h.run();
+    assert!(h.state().studio.emojis_open, "Emoji did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Emoji").count() >= 1,
+        "Emoji window missing"
+    );
+    assert!(
+        h.query_by_label("😀").is_some(),
+        "emoji row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.emojis_open);
+    assert_eq!(h.query_all_by_label("Emoji").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn filter_lines_shortcut_opens_the_line_filter_dialog() {
+    let root = project_with(
+        "dialog-line-filter",
+        &[("notes.txt", "alpha\nbeta\ngamma\n")],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.line_filter_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut()
+        .studio
+        .open_at_line(&root.join("notes.txt"), 1);
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND
+            .plus(egui::Modifiers::ALT)
+            .plus(egui::Modifiers::SHIFT),
+        egui::Key::L,
+    );
+    h.run();
+    assert!(
+        h.state().studio.line_filter_open,
+        "Filter Lines did not open"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Filter Lines").count() >= 1,
+        "Filter Lines window missing"
+    );
+    assert!(
+        h.query_by_label("Applies to the selection, or the whole file")
+            .is_some(),
+        "filter scope row missing"
+    );
+
+    // Keep only the matching line: the document shrinks to it.
+    h.state_mut().studio.line_filter_query = "beta".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Keep matching").click();
+    h.run();
+    let text = editor_text(&h);
+    assert!(text.contains("beta"), "matching line was dropped: {text:?}");
+    assert!(
+        !text.contains("alpha") && !text.contains("gamma"),
+        "non-matching lines survived: {text:?}"
+    );
+
+    // Applying the filter closes the dialog itself.
+    h.run();
+    assert!(!h.state().studio.line_filter_open);
+    assert_eq!(h.query_all_by_label("Filter Lines").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn ninepatch_shortcut_opens_the_regions_dialog() {
+    let root = project_with("dialog-ninepatch", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.ninepatch_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::N);
+    h.run();
+    assert!(h.state().studio.ninepatch_open, "Nine-patch did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Nine-patch regions").count() >= 1,
+        "Nine-patch regions window missing"
+    );
+
+    // A 9x9 patch: top/left stretch markers, bottom/right content markers.
+    h.state_mut().studio.ninepatch_border =
+        "9x9 2,0 3,0 4,0 0,2 0,3 0,4 2,8 3,8 4,8 8,2 8,3 8,4".to_string();
+    h.run();
+    assert!(
+        h.query_by_label_contains("9x9: regions valid").is_some(),
+        "nine-patch report row missing: {:?}",
+        h.state().studio.ninepatch_report()
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.ninepatch_open);
+    assert_eq!(h.query_all_by_label("Nine-patch regions").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn animated_vector_shortcut_opens_the_timeline() {
+    let root = project_with("dialog-anim-vector", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.anim_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::A);
+    h.run();
+    assert!(h.state().studio.anim_open, "Animated vector did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Animated vector").count() >= 1,
+        "Animated vector window missing"
+    );
+    assert!(
+        h.query_by_label_contains("keyframe(s)").is_some(),
+        "timeline label row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.anim_open);
+    assert_eq!(h.query_all_by_label("Animated vector").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn templates_shortcut_opens_the_live_template_dialog() {
+    let root = project_with("dialog-templates", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.templates_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::J);
+    h.run();
+    assert!(
+        h.state().studio.templates_open,
+        "Insert Live Template did not open"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Insert Live Template").count() >= 1,
+        "Insert Live Template window missing"
+    );
+    assert!(
+        h.query_by_label_contains("Print a line to standard output")
+            .is_some(),
+        "template row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.templates_open);
+    assert_eq!(h.query_all_by_label("Insert Live Template").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn surround_shortcut_wraps_the_caret() {
+    let root = project_with("dialog-surround", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.surround_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.open_at_line(&root.join("a.txt"), 1);
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::ALT),
+        egui::Key::T,
+    );
+    h.run();
+    assert!(h.state().studio.surround_open, "Surround With did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Surround With").count() >= 1,
+        "Surround With window missing"
+    );
+    assert!(
+        h.query_by_label("if").is_some(),
+        "surround template row missing"
+    );
+
+    // Choosing a template wraps the caret's word and closes the dialog.
+    h.get_by_label("if").click();
+    h.run();
+    let text = editor_text(&h);
+    assert!(text.contains("if () {"), "surround was not applied: {text:?}");
+    assert!(!h.state().studio.surround_open);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn clipboard_shortcut_opens_the_clipboard_history() {
+    let root = project_with("dialog-clipboard", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.clipboard_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+        egui::Key::V,
+    );
+    h.run();
+    assert!(
+        h.state().studio.clipboard_open,
+        "Clipboard History did not open"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Clipboard History").count() >= 1,
+        "Clipboard History window missing"
+    );
+    assert!(
+        h.query_by_label("Nothing copied yet").is_some(),
+        "empty-state row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.clipboard_open);
+    assert_eq!(h.query_all_by_label("Clipboard History").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn overlay_shortcut_opens_the_provenance_dialog() {
+    let root = project_with("dialog-overlay", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.overlay_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::O);
+    h.run();
+    assert!(
+        h.state().studio.overlay_open,
+        "Overlay provenance did not open"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Overlay provenance").count() >= 1,
+        "Overlay provenance window missing"
+    );
+    assert!(
+        h.query_by_label("Resource type").is_some(),
+        "overlay grid row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.overlay_open);
+    assert_eq!(h.query_all_by_label("Overlay provenance").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn go_to_line_shortcut_moves_the_caret() {
+    let root = project_with(
+        "dialog-goto-line",
+        &[("notes.txt", "one\ntwo\nthree\n")],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.goto_line_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.open_at_line(&root.join("notes.txt"), 1);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::G);
+    h.run();
+    assert!(h.state().studio.goto_line_open, "Go to Line did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Go to Line").count() >= 1,
+        "Go to Line window missing"
+    );
+
+    h.state_mut().studio.goto_line_query = "3".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Go").click();
+    h.run();
+    assert_eq!(h.state().studio.cursor.0, 3, "caret did not move to line 3");
+    assert!(!h.state().studio.goto_line_open, "Go did not close the dialog");
+    assert_eq!(h.query_all_by_label("Go to Line").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn go_to_file_shortcut_lists_project_files() {
+    let root = project_with("dialog-goto-file", &[("alpha.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.goto_file_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::O);
+    h.run();
+    assert!(h.state().studio.goto_file_open, "Go to File did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Go to File").count() >= 1,
+        "Go to File window missing"
+    );
+    assert!(
+        h.query_all_by_label("alpha.txt").count() >= 1,
+        "file candidate row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.goto_file_open);
+    assert_eq!(h.query_all_by_label("Go to File").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn plural_shortcut_inserts_a_quantity() {
+    let values = "app/src/main/res/values/strings.xml";
+    let root = project_with(
+        "dialog-plural",
+        &[(
+            values,
+            "<resources>\n<plurals name=\"songs\">\n<item quantity=\"other\">%d songs</item>\n</plurals>\n</resources>\n",
+        )],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.plural_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.open_at_line(&root.join(values), 1);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::Q);
+    h.run();
+    assert!(h.state().studio.plural_open, "Plural quantity did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Plural quantity").count() >= 1,
+        "Plural quantity window missing"
+    );
+    // The combo is announced as "Quantity" beside the visible label.
+    assert!(
+        h.query_all_by_label("Quantity").count() >= 1,
+        "quantity row missing"
+    );
+
+    h.state_mut().studio.plural_quantity = "one".to_string();
+    h.state_mut().studio.plural_value = "%d song".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Insert").click();
+    h.run();
+    let text = editor_text(&h);
+    assert!(
+        text.contains("quantity=\"one\""),
+        "plural item was not inserted: {text:?}"
+    );
+
+    h.run();
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.plural_open);
+    assert_eq!(h.query_all_by_label("Plural quantity").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recent_files_shortcut_opens_the_recent_list() {
+    let root = project_with("dialog-recent-files", &[("alpha.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.recent_files_open);
+
+    // The list is normally filled by opened files; seed it directly.
+    h.state_mut().studio.recent_files = vec![root.join("alpha.txt")];
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::E);
+    h.run();
+    assert!(
+        h.state().studio.recent_files_open,
+        "Recent Files did not open"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Recent Files").count() >= 1,
+        "Recent Files window missing"
+    );
+    assert!(
+        h.query_all_by_label_contains("alpha.txt").count() >= 1,
+        "recent file row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.recent_files_open);
+    assert_eq!(h.query_all_by_label("Recent Files").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn new_file_shortcut_creates_the_typed_path() {
+    let root = project_with("dialog-new-file", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.new_file_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::Insert);
+    h.run();
+    assert!(h.state().studio.new_file_open, "New File did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("New File").count() >= 1,
+        "New File window missing"
+    );
+    assert!(
+        h.query_by_label("Path relative to the project root").is_some(),
+        "path row missing"
+    );
+
+    h.state_mut().studio.new_file_query = "generated/Extra.kt".to_string();
+    h.run();
+    h.run();
+    h.get_by_label("Create").click();
+    h.run();
+    assert!(
+        root.join("generated/Extra.kt").is_file(),
+        "typed path was not created"
+    );
+    assert!(!h.state().studio.new_file_open);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn go_to_class_shortcut_lists_project_symbols() {
+    let root = project_with(
+        "dialog-class-search",
+        &[(
+            "app/src/main/java/com/demo/Alpha.kt",
+            "class Alpha {\n    fun beta() {}\n}\n",
+        )],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.class_search_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
+    h.run();
+    assert!(
+        h.state().studio.class_search_open,
+        "Go to Class did not open"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Go to Class").count() >= 1,
+        "Go to Class window missing"
+    );
+
+    h.state_mut().studio.class_search_query = "Alpha".to_string();
+    h.run();
+    h.run();
+    assert!(
+        h.query_all_by_label_contains("C Alpha").count() >= 1,
+        "class candidate row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.class_search_open);
+    assert_eq!(h.query_all_by_label("Go to Class").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn file_structure_shortcut_lists_members() {
+    let root = project_with(
+        "dialog-file-structure",
+        &[("Alpha.kt", "class Alpha {\n    fun beta() {}\n}\n")],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.file_structure_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.state_mut().studio.open_at_line(&root.join("Alpha.kt"), 1);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F12);
+    h.run();
+    assert!(
+        h.state().studio.file_structure_open,
+        "File Structure did not open"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("File Structure").count() >= 1,
+        "File Structure window missing"
+    );
+    assert!(
+        h.query_by_label_contains("beta").is_some(),
+        "member row missing"
+    );
+
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(!h.state().studio.file_structure_open);
+    assert_eq!(h.query_all_by_label("File Structure").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn bug_report_button_opens_the_device_bug_report_dialog() {
+    let root = project_with("dialog-bug-report", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.bugreport_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    // The device menu refreshes devices on first open; mark them loaded so the
+    // dialog test does not spawn adb.
+    h.state_mut().studio.devices_loaded = true;
+    h.get_by_label("No devices v").click();
+    h.run();
+    h.get_by_label("Bug report…").click_accesskit();
+    h.run();
+    assert!(h.state().studio.bugreport_open, "Bug report did not open");
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+    assert!(
+        h.query_all_by_label("Device Bug Report").count() >= 1,
+        "Device Bug Report window missing"
+    );
+    assert!(
+        h.query_by_label("Saved zip").is_some(),
+        "saved zip row missing"
+    );
+
+    h.run();
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    h.run();
+    assert!(
+        !h.state().studio.bugreport_open,
+        "Close did not dismiss the bug report; {} Close node(s)",
+        h.query_all_by_label("Close").count()
+    );
+    assert_eq!(h.query_all_by_label("Device Bug Report").count(), 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn gui_source_has_no_mojibake_labels() {
+    // Mojibake baked into the source shows up verbatim in user-visible labels:
+    // UTF-8 bytes decoded as CP437 ("Γ…") or Windows-1252 ("â€¦", "Â·"). The
+    // source must stay clean so no label regresses to garbage.
+    let source = include_str!("../src/gui.rs");
+    for bad in ["\u{FFFD}", "Γ", "â€", "Ã©", "ðŸ", "Â·"] {
+        assert!(
+            !source.contains(bad),
+            "src/gui.rs contains the mojibake sequence {bad:?}"
+        );
+    }
+}

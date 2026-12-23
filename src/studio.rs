@@ -909,7 +909,7 @@ impl Document {
 /// built-in configurations: an unsynced project has none rather than a fixture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunConfig {
-    /// What the toolbar shows, e.g. `mobile Â· demoDebug`.
+    /// What the toolbar shows, e.g. `mobile · demoDebug`.
     pub label: String,
     /// The exact assemble task, e.g. `:mobile:assembleDemoDebug`.
     pub task: String,
@@ -6075,7 +6075,7 @@ impl Studio {
             SyncState::Ready { model, .. } => {
                 let agp = model.agp.clone().unwrap_or_else(|| "AGP ?".into());
                 Some(format!(
-                    "Gradle {} Â· AGP {} Â· {} app variant(s), {} library module(s)",
+                    "Gradle {} · AGP {} · {} app variant(s), {} library module(s)",
                     model.gradle,
                     agp,
                     model.variants.len(),
@@ -7684,9 +7684,9 @@ impl Studio {
             .into_iter()
             .map(|ranked| {
                 let member = ranked.member;
-                let mut detail = format!("{} Â· {}", member.owner, member.kind);
+                let mut detail = format!("{} · {}", member.owner, member.kind);
                 if ranked.ambiguous {
-                    detail.push_str(" Â· receiver unresolved");
+                    detail.push_str(" · receiver unresolved");
                 }
                 crate::lsp::CompletionItem {
                     label: member.name.clone(),
@@ -12773,7 +12773,7 @@ impl Studio {
             self.open_at_line(&PathBuf::from(item.path), item.line);
         } else {
             self.banner = Some(Banner::Info(format!(
-                "{} Â· {}",
+                "{} · {}",
                 item.group.label(),
                 item.name
             )));
@@ -18644,7 +18644,7 @@ impl Studio {
             Ok(trace) => {
                 self.method_trace_hottest = crate::methodtrace::hottest(&trace, 50);
                 self.method_trace_summary = format!(
-                    "v{} Â· {} Â· {} ms Â· {} method(s), {} event(s)",
+                    "v{} · {} · {} ms · {} method(s), {} event(s)",
                     trace.version,
                     trace.clock,
                     trace.duration_us / 1000,
@@ -18708,7 +18708,7 @@ impl Studio {
         match crate::hprof::parse(&bytes) {
             Ok(summary) => {
                 self.heap_dump_summary = format!(
-                    "{}-byte ids Â· {} instance(s) Â· {} shallow Â· {} class(es)",
+                    "{}-byte ids · {} instance(s) · {} shallow · {} class(es)",
                     summary.id_size,
                     summary.total_instances,
                     crate::byteunit::human(summary.total_shallow_bytes),
@@ -25859,7 +25859,7 @@ impl Studio {
             .collect()
     }
 
-    /// Load this project's shelves and open the window (Git panel "Shelvesâ€¦").
+    /// Load this project's shelves and open the window (Git panel "Shelves…").
     pub fn open_shelves(&mut self) {
         self.shelf_entries = self
             .shelf_store()
@@ -31921,7 +31921,7 @@ while ($true) {
     /// One default run configuration for `root`, for run-path tests.
     fn app_config(root: &Path) -> RunConfig {
         RunConfig {
-            label: "app Â· debug".into(),
+            label: "app · debug".into(),
             task: ":app:assembleDebug".into(),
             module: ":app".into(),
             variant: "debug".into(),
@@ -31992,7 +31992,7 @@ while ($true) {
         studio.doc_mut().unwrap().text = "edited".into();
         // Run needs a synced configuration before it can try to save.
         studio.configs = vec![RunConfig {
-            label: "app Â· debug".into(),
+            label: "app · debug".into(),
             task: ":app:assembleDebug".into(),
             module: ":app".into(),
             variant: "debug".into(),
@@ -37350,7 +37350,7 @@ val url = \"https://example.com/XXX\"
         let mut studio = studio_for(&root);
         studio.open_tab(&file);
         studio.configs = vec![RunConfig {
-            label: "app Â· debug".into(),
+            label: "app · debug".into(),
             task: ":app:assembleDebug".into(),
             module: ":app".into(),
             variant: "debug".into(),
@@ -39924,7 +39924,7 @@ annotation class MyPreviews {
     fn converting_encoding_never_overwrites_an_external_edit() {
         let root = scratch("encoding-conflict");
         let file = root.join("Text.kt");
-        fs::write(&file, "h├⌐llo\n").unwrap();
+        fs::write(&file, "héllo\n").unwrap();
         let mut studio = studio_for(&root);
         studio.request_file(&file);
 
