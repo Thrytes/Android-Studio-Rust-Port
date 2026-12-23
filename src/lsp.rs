@@ -2028,7 +2028,10 @@ mod tests {
     #[test]
     fn language_id_maps_markdown_files() {
         assert_eq!(language_id(Path::new("README.md")), Some("markdown"));
-        assert_eq!(language_id(Path::new("docs/guide.markdown")), Some("markdown"));
+        assert_eq!(
+            language_id(Path::new("docs/guide.markdown")),
+            Some("markdown")
+        );
     }
 
     #[test]
@@ -2056,7 +2059,10 @@ mod tests {
 
     #[test]
     fn language_id_maps_shell_files() {
-        assert_eq!(language_id(Path::new("scripts/build.sh")), Some("shellscript"));
+        assert_eq!(
+            language_id(Path::new("scripts/build.sh")),
+            Some("shellscript")
+        );
     }
 
     #[test]
@@ -2109,7 +2115,10 @@ mod tests {
     #[test]
     fn language_id_maps_dockerfile_by_name() {
         assert_eq!(language_id(Path::new("Dockerfile")), Some("dockerfile"));
-        assert_eq!(language_id(Path::new("docker/Dockerfile")), Some("dockerfile"));
+        assert_eq!(
+            language_id(Path::new("docker/Dockerfile")),
+            Some("dockerfile")
+        );
         // A name that only starts with Dockerfile is not extensionless.
         assert_eq!(language_id(Path::new("Dockerfile.dev")), None);
     }
