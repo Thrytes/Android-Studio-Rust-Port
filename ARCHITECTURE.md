@@ -11,14 +11,15 @@ only moves when its boundary is exercised by a production caller.
 ```
 src/
   lib.rs                  module registry - the authoritative module list
-  studio.rs               headless application state and behaviour (~39k lines)
-  gui.rs                  egui window and widget tree (~24k lines)
+  studio.rs               headless application state and behaviour (~41k lines)
+  gui.rs                  egui window and widget tree (~27k lines)
   studio_debug.rs         debugger session methods on Studio, split from studio.rs
   device_tools_panel.rs   device tools panel, extracted from gui.rs
   debugger.rs             JDWP session model and command payloads
   startup.rs              CLI routing for the window
   main.rs                 the `rstudio` CLI and read-only MCP stdio server
   winargs.rs              Windows command-line quoting (present, not declared in lib.rs)
+  dapclient.rs            DAP adapter child and framed conversation
   <feature>.rs            focused feature modules, flat in src/
   bin/
     rust_studio.rs        the `rust-studio` GUI binary
@@ -37,10 +38,10 @@ packaging/                Windows packaging inputs; output is unsigned
 docs/                     handoff, wiring queue, RE notes, ledger summary
 ```
 
-At this refresh `src/` holds 875 top-level Rust files: `lib.rs`, `main.rs` and
-873 module files. `lib.rs` declares 872 of them (871 `pub mod` plus one
-`pub(crate) mod`). All modules are flat files in `src/`; the only subdirectory
-is `src/bin/`.
+At this refresh `src/` holds 883 top-level Rust files: `lib.rs`, `main.rs` and
+881 module files. `lib.rs` declares 880 of them (879 `pub mod` plus one
+`pub(crate) mod`); `winargs.rs` is not declared. All modules are flat files in
+`src/`; the only subdirectory is `src/bin/`.
 
 ## Hub files and extracted subsystems
 
@@ -83,13 +84,13 @@ Plugins add toolchains without linking foreign code: every contribution is a pro
 |---|---|
 | `pluginlifecycle` | Manifest/extension model: `HOST_PLUGIN_API` (305), the enabled/disabled listing and the pure install, disable, update and discover decisions. |
 | `pluginmanifest` | `plugin.toml` shape and a std-only reader/writer for the manifest subset (tables, arrays, comments; unknown keys ignored). |
-| `pluginregistry` | Scans the installed folders, keeps enabled plugins on the host's API line and resolves contributions - language servers, DAP adapters, run configurations, templates - first plugin wins per language. |
+| `pluginregistry` | Scans the installed folders, keeps enabled plugins on the host's API line and resolves contributions - language servers, DAP adapters, run configurations, templates, filetypes - first plugin wins per language. |
 | `pluginrun` | Run configurations and project templates as host values; `{placeholder}` expansion (`{device}`, `{org}`, `{name}`). Pure, never spawns. |
 | `plugininstall` | On-disk management under `<home>/RustStudio/plugins/<id>`: list installed, toggle the `disabled` marker, copy or replace a plugin. |
-| `pluginlsp` | Turns a `ServerSpec` into a command line and a `Command`, and starts the `LspClient` for it. |
+| `pluginlsp` | Turns a `ServerSpec` into a command line and a `Command`, starts the `LspClient` for it, and matches paths to servers (`language_matches_with_filetypes` consults the plugin's filetype table before the built-in language table). |
 | `dartdebug`, `dapclient` | Dart/Flutter DAP: `dartdebug` is the pure adapter spec, launch request/frame and header parsing; `dapclient` owns the adapter child and the framed DAP conversation. |
 
-Studio holds one `Registry` in its `plugin_registry` field (`src/studio.rs`), loaded from `%APPDATA%\RustStudio\plugins` at startup by `load_default_plugins`. Opening a file resolves its language with `lsp::language_id`: Kotlin keeps the built-in client, any other language starts the plugin's server, and `lsp_serving` records which language the running client serves so a language switch restarts it. Plugin run entries join the run picker, templates feed the new-project wizard, and `start_dart_debug` builds the Dart launch frame. User-facing details are in [`docs/plugins.md`](docs/plugins.md).
+Studio holds one `Registry` in its `plugin_registry` field (`src/studio.rs`), loaded from `%APPDATA%\RustStudio\plugins` at startup by `load_default_plugins`. Opening a file asks `plugin_lsp_for`: each server is tested with `pluginlsp::language_matches_with_filetypes`, so a plugin-declared `[contributes.filetypes]` extension decides first and the built-in `lsp::language_id` table decides otherwise. Kotlin keeps the built-in client; every other file goes to the first plugin server that claims it (by filetype table or built-in language id), and `lsp_serving` records which language the running client serves so a language switch restarts it. Plugin run entries join the run picker, templates feed the new-project wizard, `start_dart_debug` builds the Dart launch frame, and the Build panel sends `r`/`R` to a running plugin process (`Studio::send_run_input`). User-facing details are in [`docs/plugins.md`](docs/plugins.md).
 
 ## Layers
 
@@ -142,3 +143,7 @@ user-visible behaviour. Module tests alone never close a wiring row.
   external host and is reported as blocked, not simulated.
 - Embedded SDK/JDK/Gradle: Rust Studio drives the developer's existing
   toolchain.
+- A VS Code importer: `src/vscodeimport.rs` maps three VS Code settings keys
+  (`editor.fontSize`, `editor.tabSize`, `editor.formatOnSave`) as a library
+  function with 10 tests in `tests/vscode_import.rs`; no UI calls it
+  ([`docs/vscode-import.md`](docs/vscode-import.md)).

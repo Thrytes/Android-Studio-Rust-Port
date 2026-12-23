@@ -1,25 +1,25 @@
 # STATUS-FINAL
 
-Current HEAD `1377479` (`feat: plugin system M1 - manifest, registry, dart LSP routing and dialog`),
-branch `main`, in sync with `origin/main` (both `1377479`), 9 modified files in the working
-tree (git status -sb); last 5 commits 1377479, 779d0db, 08f14f2, f1d371f, bebdd37 (git log --oneline -5).
+Current HEAD `588dba0` (`feat(lsp): map more extensions to language ids`),
+branch `main`, 2 commits ahead of `origin/main` (`447440d`), shared working tree with
+uncommitted worker edits (git status -sb); last 5 commits 588dba0, f6bee08, 447440d, e8874c9, e9e5230 (git log --oneline -5).
 
 ## Gates and tests
 
-- Full workspace (GATE-REPORT-12.md, 2026-12-23, HEAD 1377479, dirty shared tree): 23 targets, **11389 passed / 0 failed / 7 ignored**, exit 0; lib **11184**, GUI **135**; 11396 ran, no failing names.
-- The 7 ignored are real-environment checks needing SDK + JDK + warm Gradle cache and/or a device, plus the real Dart Analysis Server check (GATE-REPORT-12.md; PLUGIN-M1-EVIDENCE.md).
-- Plugin system M1 (PLUGIN-M1-EVIDENCE.md): six plugin modules (`pluginmanifest`, `pluginregistry`, `pluginrun`, `plugininstall`, `pluginlsp`, `pluginlifecycle`) plus `dartdebug`; `.dart` routed to the plugin LSP with restart on language switch; Plugins dialog; real Dart Analysis Server acceptance 1 passed (Dart 3.14) - M2 in progress: run configurations, the Flutter App wizard template and the Dart DAP launch framing are in; run-on-device, breakpoint UI and Widget Inspector are outstanding (PLUGIN-M2-EVIDENCE.md, PLUGIN-M2-WIRING.md).
+- Full workspace (GATE-REPORT-14.md, HEAD 447440d, dirty shared tree): 23 targets, **11415 passed / 0 failed / 7 ignored**, exit 0; lib **11176**, GUI **169**; no failing names. Current suite after later worker changes: lib **11194**, GUI **173**.
+- The 7 ignored are real-environment checks needing SDK + JDK + warm Gradle cache and/or a device, plus the real Dart Analysis Server check (GATE-REPORT-14.md; PLUGIN-M1-EVIDENCE.md).
+- Plugin system M1 (PLUGIN-M1-EVIDENCE.md): six plugin modules (`pluginmanifest`, `pluginregistry`, `pluginrun`, `plugininstall`, `pluginlsp`, `pluginlifecycle`) plus `dartdebug`; Plugins dialog; real Dart Analysis Server acceptance 1 passed (Dart 3.14) - M2 in progress, not done (PLUGIN-M2-EVIDENCE.md, PLUGIN-M2-WIRING.md, PLUGIN-M2-REMAINING.md): plugin `[contributes.filetypes]` routing is wired (`Registry.filetypes` + `pluginlsp::language_matches_with_filetypes`, used by `Studio::plugin_lsp_for` / `lsp_did_open`); `lsp::language_id` maps many extensions (python, ts/tsx, js/jsx/mjs/cjs, json/jsonc, yaml/yml, html/htm, css, md/markdown, rs, cpp/cc/cxx/hpp/hh, c, sh, toml, go, rb, php, swift, cs, lua, sql, vue, svelte, scss, less) plus `Dockerfile` by file name; run configurations, the Flutter App wizard template, the Dart DAP launch framing and Hot Reload (`r`) / Hot Restart (`R`) buttons in the Build panel for running plugin configs are in. Outstanding: run-on-device (no device attached; hot reload is unproven there), the breakpoint UI and the Widget Inspector/DevTools (not started); binary IntelliJ plugins are out of scope.
 
 ## Clippy and fmt
 
-- `cargo clippy --locked --all-targets`: **0 warning blocks** (CLIPPY-TRIAGE.md).
-- `cargo fmt --check`: passes, **0 debt** (current run; CLIPPY-TRIAGE.md's 695 -> 473 figure is stale).
+- `cargo clippy --locked --lib -- -D warnings`: **PASS**, exit 0 (verified 2026-12-23; the all-targets run by a concurrent worker is where CLIPPY-TRIAGE.md's **0 warning blocks** figure comes from).
+- `cargo fmt --check`: **fails** on 7 files, all with uncommitted worker edits right now - plugininstall.rs, pluginlifecycle.rs, pluginlsp.rs, pluginmanifest.rs, studio.rs, tests/gui.rs, tests/plugins.rs; their HEAD versions are fmt-clean, so there is **no pre-existing debt**. Moving target while workers edit (verified 2026-12-23; the earlier "passes, 0 debt" claim predates these edits, and CLIPPY-TRIAGE.md's 695 -> 473 figure is stale).
 
 ## Release build and package
 
 - `cargo build --locked --release`: **PASS**, 139.9 s, 0 warnings (HEAD b434405); `rstudio.exe --help` exit 0; binary `target\release\rstudio.exe` **1,073,664 bytes** (earlier run 1,070,592 bytes) (RELEASE-BUILD-REPORT.md).
 - Release-mode lib tests: **11061 passed / 0 failed** on rerun; the first run had 2 `StorageFull` failures with D: at 0 bytes free, not assertions (RELEASE-BUILD-REPORT.md).
-- Portable zip: **7,870,519 B (7.51 MB)**, SHA256 `2111584e...e1dfd` matches the checksum file, 6 entries (RELEASE-BUILD-REPORT.md; BENCHMARKS.md's 5,829,020 B zip is the older 2026-12-16 measurement).
+- Portable zip: **8,027,461 B (7.66 MB)**, SHA256 `03cf0048...20d771` matches the checksum file, 6 whitelisted entries, `rstudio.exe --help` exit 0, rebuilt 2026-12-23 (RELEASE-BUILD-REPORT.md; BENCHMARKS.md's 5,829,020 B zip is the older 2026-12-16 measurement).
 
 ## Device evidence
 

@@ -142,6 +142,25 @@ run, so its per-undo cost is that median divided by 100:
 Both meet the brief's targets: the tab switch (0.013 ms) is far below 20 ms,
 and the per-undo cost (0.004 ms / 100 = 0.00004 ms) is far below 10 ms.
 
+Plugin operations measured 2026-12-23 (HEAD f6bee08), median of 3 runs
+(milliseconds), same hardware and release profile. Command:
+`cargo bench --bench ide -- plugins --runs 3`.
+
+Shared machine - other workers were compiling in the same checkout, so the
+numbers are upper bounds:
+
+| Bench | Median | p95 |
+|---|---|---|
+| plugins_manifest_parse (dart-flutter + python-lsp manifests) | 0.016 | 0.018 |
+| plugins_registry_load_dir (Registry::load_dir over two fixture plugins) | 0.524 | 0.994 |
+| plugins_run_config_expand_x100 ({device}/{project} expansion, 100x) | 0.030 | 0.030 |
+| plugins_route_file_x1000 (1000 routing lookups over the fixture registry) | 0.202 | 0.203 |
+
+`plugins_registry_load_dir` ranged 0.401-0.524 ms across invocations (shared
+machine); a direct rerun of `plugins_route_file_x1000` measured 0.372 ms.
+These are criterion-style medians from a 3-sample run, not a gate - no
+baseline is recorded.
+
 These are micro-benchmarks of library calls, not end-to-end IDE latency. The
 editor-latency and memory targets above remain **unmeasured**: no GUI harness
 exists yet, so they are not claimed.

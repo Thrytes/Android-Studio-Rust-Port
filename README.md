@@ -1,3 +1,5 @@
+![Rust Studio logo](assets/branding/rust-studio-256.png)
+
 # Rust Studio
 
 A native Android IDE written in Rust, with a GUI built on [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/eframe). The window is laid out like Android Studio: toolbar with the device selector, tool-window rail, Project pane, tabbed editor, Structure tool window, Build output with a Logcat tab, and a status bar.
@@ -26,7 +28,7 @@ The list below describes capabilities. Current per-area status lives in
 - **Performance modes** - Lite, Balanced and Performance set one resource policy for background work, worker count, cache memory and how eagerly previews and language services are built.
 - **Workspace time travel** - bounded local checkpoints of changed files, with preview, selective restore that refuses externally changed files, and undo around a successful restore.
 - **Extension SDK host** - extension manifests, explicit permissions, API-version checks and a lifecycle that contains a plugin crash instead of taking the host down.
-- **Plugins** - process-based toolchains described by a `plugin.toml` manifest: the host launches language servers, debug adapters and CLI tools as child processes and never loads plugin code into its own process. Dart language support is working (M1 done); Flutter run/debug is in progress (M2): run configurations, the Flutter App wizard template and the Dart DAP launch framing are in, while running on a device, the breakpoint UI and the Widget Inspector are still outstanding ([`docs/plugins.md`](docs/plugins.md)).
+- **Plugins** - process-based toolchains described by a `plugin.toml` manifest: the host launches language servers, debug adapters and CLI tools as child processes and never loads plugin code into its own process. Any language id can be declared: `[contributes.filetypes]` routes an extension to the plugin's server ahead of the built-in language-id table (which covers many extensions: Kotlin, Java, Dart, Python, TypeScript, Go, Rust, C/C++, JSON, YAML and more), and the Plugins dialog reloads the plugin folder without a restart. Dart language support is working (M1 done); Flutter run/debug is in progress (M2): run configurations, the Flutter App wizard template and the Dart DAP launch framing are in, and the Build panel has Hot Reload/Hot Restart buttons for a running plugin run (stdin plumbing unit-tested, not yet proven on a device), while running on a device, the breakpoint UI and the Widget Inspector are still outstanding ([`docs/plugins.md`](docs/plugins.md) is the plugin reference, [`docs/flutter.md`](docs/flutter.md) the Dart/Flutter guide).
 - **Benchmarks** - reproducible harnesses in `benchmarks/` (`cargo bench --bench ide`, plus the soak harness); recorded numbers are in [`BENCHMARKS.md`](BENCHMARKS.md).
 - **UTF-8-safe output** - build tools and logcat print localized text in the console code page; output reading survives undecodable bytes.
 
@@ -74,6 +76,7 @@ device was attached. Later runs deployed successfully
 - [`docs/WIRING-QUEUE.md`](docs/WIRING-QUEUE.md) - outstanding wiring work per feature.
 - [`docs/mcp.md`](docs/mcp.md) - MCP server transport and tool reference.
 - [`docs/PERFORMANCE-MODES.md`](docs/PERFORMANCE-MODES.md) - the Lite / Balanced / Performance resource modes.
+- [`docs/vscode-import.md`](docs/vscode-import.md) - VS Code settings mapping (a library function only - there is no VS Code importer in the product) and the portable settings import.
 
 ## Requirements
 

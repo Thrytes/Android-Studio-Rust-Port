@@ -1,6 +1,6 @@
 # Rust Studio 0.1.0 - portable release notes (candidate)
 
-These notes describe the portable archive packaged on 2026-12-21. This is a
+These notes describe the portable archive packaged on 2026-12-23. This is a
 **candidate, not a release**: nothing was published, signed or installed
 ([`packaging/README.md`](packaging/README.md)).
 
@@ -9,9 +9,9 @@ These notes describe the portable archive packaged on 2026-12-21. This is a
 - `rust-studio-0.1.0-portable.zip` - the version `0.1.0` (pre-release) portable
   Windows payload of Rust Studio, an Android development IDE written in Rust.
 - Archive: `D:\BACKUPS\RUST-STUDIO-PORTABLE\rust-studio-0.1.0-portable.zip`
-- Size: **7,870,519 bytes** (7.51 MB)
-- SHA256: `2111584e54a298c66aead8220633808603cc033d3e61213c7f67f276c78e1dfd`
-  (also written to `rust-studio-0.1.0-portable.zip.sha256` in sha256sum format,
+- Size: **8,027,461 bytes** (7.66 MB)
+- SHA256: `03cf00486b46af7de9d4f3e6db75772126b49b6b0164fb0370db8e4d8a20d771`
+  (matches `rust-studio-0.1.0-portable.zip.sha256`, written in sha256sum format,
   `<hash>  <filename>`)
 
 The archive holds exactly the whitelist staged by `packaging\portable.ps1`
@@ -72,14 +72,15 @@ Evidence sources: [`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/
 - **Packaging run**: `packaging\portable.ps1` with default parameters completed;
   the release build step succeeded (cargo exit 0) and the archive plus checksum
   were written.
-- **Archive verification**: `packaging\verify.ps1` exits **0** with
-  `PASS - expected portable payload present, no forbidden entries, checksum consistent.`
-  It lists 6 entries and confirms the SHA256 matches the `.sha256` file.
-- **Smoke test**: the archive was extracted and the extracted `rstudio.exe --help`
-  exits **0**, printing the full CLI usage. The GUI binary `rust-studio.exe` was
-  packaged but not launched.
-- **Release build**: `cargo build --locked --release` PASS, cargo exit 0,
-  measured 134 s (`Finished release profile [optimized] target(s) in 2m 14s`).
+- **Archive verification** (re-checked 2026-12-23): the archive lists exactly the
+  6 whitelisted entries - `rust-studio.exe`, `rstudio.exe`, `README.md`,
+  `LICENSE-MIT`, `LICENSE-APACHE`, `VERSION` - with no forbidden entries, and
+  the SHA256 matches the `.sha256` file.
+- **Smoke test** (re-checked 2026-12-23): the archive was extracted and the
+  extracted `rstudio.exe --help` exits **0**, printing 31 lines of CLI usage.
+  The GUI binary `rust-studio.exe` was packaged but not launched.
+- **Release build**: rebuilt 2026-12-23 - `cargo build --locked --release` PASS,
+  cargo exit 0, `Finished release profile [optimized] target(s) in 2m 47s`.
 - **Release-mode library tests**: `cargo test --locked --release --lib` -
   11052 passed, 0 failed (rerun after D: had free space; an earlier run failed
   with 2 `StorageFull` errors while D: was full).
@@ -134,6 +135,16 @@ Evidence sources: [`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/
   [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)).
 - **GUI binary not smoke-tested** - only `rstudio.exe --help` was executed from
   the extracted archive; `rust-studio.exe` starts were not verified in this pass.
+- **Plugins (M2 in progress)** - process-based plugins are in: manifest,
+  registry, LSP routing (including `[contributes.filetypes]` and the extended
+  `language_id` extension table), run configurations, the `Flutter App`
+  template and Dart DAP launch framing. Hot Reload (`r`) / Hot Restart (`R`)
+  buttons exist in the Build panel for running plugin configurations, but they
+  are not proven on a device (none attached). The Widget Inspector/DevTools is
+  not started, and binary IntelliJ plugins are out of scope
+  ([`docs/plugins.md`](docs/plugins.md)). There is no VS Code importer:
+  `src/vscodeimport.rs` maps three VS Code settings keys as a library function
+  with no UI entry ([`docs/vscode-import.md`](docs/vscode-import.md)).
 - **No pinned public-project compatibility** - the real toolchain suites pass
   (above), but tiers 1-5 over pinned public Android projects are not started:
   `compatibility/manifest.json` has no `realProjects` entries and `--tier 1` or

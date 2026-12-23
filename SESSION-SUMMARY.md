@@ -7,7 +7,7 @@ the named source; where two sources disagree, both are kept with their dates.
 
 - `features.json`: 800/800 rows present (RS-001..RS-800, no gaps or duplicates
   per `progress.md`), all 40 ranges holding 20 rows: **9 passed / 394 wired /
-  224 partial / 173 helper** (live ledger; `LEDGER-CONTRADICTIONS.md` records the
+  228 partial / 169 helper** (`LEDGER-FINAL.md`, 2026-12-23; `LEDGER-CONTRADICTIONS.md` records the
   2026-12-21 re-verification upgrade from 387 wired / 231 partial. `FINAL-TALLY.md`
   cross-check matched the pre-upgrade totals exactly).
 - `GAP-REPORT.md` (2026-12-20) swept every partial and helper row against
@@ -30,6 +30,38 @@ the named source; where two sources disagree, both are kept with their dates.
   partially present, 1 truly missing (A2-A2.059), 0 unchecked.
 - Commits: 27 in the two-day window (25 on 2026-12-20, 2 on 2026-12-21), 21
   with a recorded gate line in the message (`git log`, as of `e283979`).
+
+## Plugins (2026-12-23)
+
+- M1 is done: six plugin modules in `src\` - `pluginmanifest`, `pluginregistry`,
+  `pluginrun`, `plugininstall`, `pluginlsp`, `pluginlifecycle` - plus
+  `dartdebug`; `dapclient` (the M2 DAP work) owns the adapter child and the
+  framed DAP conversation (`PLUGIN-M1-EVIDENCE.md`).
+- Real Dart diagnostics acceptance passed:
+  `real_dart_analysis_server_starts_for_a_dart_file` - 1 passed on Dart 3.14,
+  with `Undefined name` for a bad file and no errors for a clean one
+  (`PLUGIN-M1-EVIDENCE.md`, section 6).
+- M2 is in progress, not done: run configurations with `{device}` expansion,
+  the `Flutter App` wizard template and the DAP launch framing are in, and the
+  Build panel now has Hot Reload (`r`) / Hot Restart (`R`) buttons for running
+  plugin configurations; running on a device is not proven (no device
+  attached), the breakpoint UI is outstanding and the Widget Inspector/DevTools
+  is not started (`PLUGIN-M2-EVIDENCE.md`, `PLUGIN-M2-WIRING.md`,
+  `PLUGIN-M2-REMAINING.md`). Binary IntelliJ plugins are out of scope.
+- LSP routing: plugin `[contributes.filetypes]` entries now decide through
+  `Registry.filetypes` and `pluginlsp::language_matches_with_filetypes`
+  (`Studio::plugin_lsp_for` / `lsp_did_open`), and `lsp::language_id` maps many
+  extensions (python, ts/tsx, js/jsx/mjs/cjs, json/jsonc, yaml/yml, html/htm,
+  css, md/markdown, rs, cpp/cc/cxx/hpp/hh, c, sh, toml, go, rb, php, swift, cs,
+  lua, sql, vue, svelte, scss, less) plus `Dockerfile` by file name (commit
+  588dba0).
+- VS Code: no importer is in the product; `src\vscodeimport.rs` maps 3 VS Code
+  settings keys as a library function, covered by 10 tests in
+  `tests\vscode_import.rs`, with no UI entry (`docs\vscode-import.md`).
+- Flutter toolchain proven on this machine: Flutter 3.50.1 (Dart 3.14.0),
+  `flutter create` (131 files), `flutter build apk --debug` (150.79 MB APK,
+  299.4 s) and a 611-byte DAP `initialize` answer from `flutter debug-adapter`
+  (`PLUGIN-M2-EVIDENCE.md`).
 
 ## Performance
 
@@ -80,7 +112,8 @@ Proposal measurements (2026-12-20, interleaved, 3 runs per side):
   edit_save_and_run_through_the_window` **PASS** - 1 passed, 0 failed, 45.47 s;
   compatibility tier 0 exit 0, operations pass 6 / failed 0 / blocked 0 /
   untested 3 / n/a 3, checks pass 2.
-- Full gates (newest first): `GATE-REPORT-8.md` (HEAD d49dbd9, dirty tree with
+- Full gates (newest first): `GATE-REPORT-14.md` (HEAD 447440d): PASS, **11415
+  passed, 0 failed, 7 ignored** - lib **11176**, GUI **169**. `GATE-REPORT-8.md` (HEAD d49dbd9, dirty tree with
   CONSOLIDATED-studio-7 applied): full workspace exit 0, 0 failed, 6 ignored,
   clippy 0 warning blocks (lib 11061, gui 89 at that run). `GATE-REPORT-3.md`
   (2026-12-20, HEAD 7686f33): `verify.ps1` 8/8 steps; workspace **11180 passed,

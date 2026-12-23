@@ -101,10 +101,16 @@ committed ([`.coding-progress/RELEASE-BUILD-REPORT.md`](.coding-progress/RELEASE
   - Open: no MSIX/Inno Setup/WiX project is configured; only the portable
     payload exists as an installer candidate.
 
-- [ ] **Portable archive produced and verified**
-  - Open for this refresh: the scripts exist, but no archive/checksum
-    verification is recorded in the current evidence pass. The candidate is
-    unsigned.
+- [x] **Portable archive produced and verified**
+  - Evidence (2026-12-23): `.\packaging\portable.ps1` PASS. Archive
+    `D:\BACKUPS\RUST-STUDIO-PORTABLE\rust-studio-0.1.0-portable.zip`,
+    **8,027,461 bytes (7.66 MB)**, SHA256
+    `03cf00486b46af7de9d4f3e6db75772126b49b6b0164fb0370db8e4d8a20d771`
+    (matches the `.sha256` sidecar), **6 whitelisted entries** (no extras),
+    extracted `rstudio.exe --help` exit **0**. Release build behind it:
+    `Finished release profile [optimized] target(s) in 2m 47s`.
+  - The candidate is still **unsigned**; the signing and installer items above
+    stay open.
   - Re-prove:
     ```powershell
     .\packaging\portable.ps1
@@ -238,7 +244,11 @@ No candidate is met. Every box is unchecked, with the current status.
   Compose rendering blocked without a host; the JDWP/profiler device session is
   not recorded. The Redmi 6A (`dea7de7b7d29`, API 28) is disconnected now.
 - [ ] **v0.8** - Working extension SDK and verified macOS workflows -
-  **not met**. Not started.
+  **partial**. Process-based plugins exist: M1 (manifest, registry, LSP
+  routing, Plugins dialog) is done and M2 is in progress (run configurations,
+  `Flutter App` template, DAP launch framing, Hot Reload/Hot Restart buttons,
+  plugin filetypes routing); the Widget Inspector/DevTools is not started and
+  binary IntelliJ plugins are out of scope. macOS workflows are untested.
 - [ ] **v0.9** - Compatibility expansion, long-running stability and documented
   upgrade recovery - **not met**. Not started; compatibility stops at tier 0.
 - [ ] **v1.0** - Production acceptance with unresolved limitations disclosed -

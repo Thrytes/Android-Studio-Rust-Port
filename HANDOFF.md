@@ -8,8 +8,8 @@ session record `SESSION-SUMMARY.md`.
 
 ## Current head (2026-12-23)
 
-- `git log -1 --oneline`: `bebdd37 chore: keep the fmt backup directory out of the repo`
-- Branch `main`, in sync with `origin/main` (both `bebdd37`).
+- `git log -1 --oneline`: `588dba0 feat(lsp): map more extensions to language ids`
+- Branch `main`, 2 commits ahead of `origin/main` (`447440d`).
 - Shared checkout: other workers may hold uncommitted edits; check
   `git status -sb`. `.coding-progress/` is local working state, not committed.
   The pre-existing `fixtures/variants-app/.../strings.xml` change is
@@ -18,12 +18,12 @@ session record `SESSION-SUMMARY.md`.
 ## What is done
 
 - **Register exhausted.** `features.json` holds 800/800 rows (RS-001..RS-800,
-  40 ranges of 20, no gaps or duplicates): 9 passed / 387 wired / 231 partial /
-  173 helper. `GAP-REPORT.md` swept every partial and helper row (404).
-- **Proposals drained.** `FINAL-TALLY.md` over the 111 gui ids: 17 rebased /
-  35 retired / 3 needs-author / 3 applied / 0 dropped / 53 no verdict.
-  `FINAL-MISSING.md` re-checked the 56 unresolved ids in `studio.rs`, `gui.rs`
-  and `tests/gui.rs`: 47 fully present, 8 partial, 1 truly missing.
+  40 ranges of 20, no gaps or duplicates): 9 passed / 394 wired / 228 partial /
+  169 helper (`LEDGER-FINAL.md`, 2026-12-23). `GAP-REPORT.md` swept the then-current partial and helper rows (404).
+- **Proposals recounted.** `INTEGRATION-CERTIFICATE.md` (2026-12-23) over all
+  365 proposal patches: 17 rebased / 91 retired / 3 needs-author / 2 applied /
+  0 dropped / 252 no verdict. Its content check of the 56 open gui ids: 52
+  fully present, 4 present in adapted form, 0 truly missing.
 - **Performance wins.** `load_project` duplicate work removed, `filewatch`
   per-entry metadata query removed, highlight `push_token` preallocated - see
   `SESSION-SUMMARY.md` and `BENCHMARKS.md`.
@@ -31,10 +31,10 @@ session record `SESSION-SUMMARY.md`.
   files 428 -> 0 (`docs/CLIPPY-TRIAGE.md`).
 - **Gates green.** `GATE-REPORT-3.md` (HEAD 7686f33, 2026-12-20):
   `scripts/verify.ps1` 8/8 steps, full workspace 11180 passed / 0 failed /
-  6 ignored. Current gates at 060bd95 (`GATE-REPORT-9.md`, 2026-12-23): full
-  suite 11237 passed / 0 failed / 6 ignored, lib 11061, GUI 106; clippy 0
-  warning blocks (`GATE-REPORT-8.md`). Release build PASS
-  (`RELEASE-BUILD-REPORT.md`, 2026-12-21).
+  6 ignored. Latest full gate (`GATE-REPORT-14.md`, HEAD 447440d): full suite
+  11415 passed / 0 failed / 7 ignored, lib 11176, GUI 169; current suite after
+  later worker changes: lib 11194, GUI 173. Clippy 0 warning blocks
+  (`docs/CLIPPY-TRIAGE.md`). Release build PASS (`RELEASE-BUILD-REPORT.md`).
 
 ## What is left
 
@@ -47,13 +47,21 @@ session record `SESSION-SUMMARY.md`.
   external Kotlin/Compose host.
 - **Signing** - the packaging output is unsigned, no signing credentials exist,
   and A4.096 signing-scheme toggles have no dialog host.
-- **Open proposal ids** - truly missing: `A2-A2.059`; partially present:
-  `A1-A1.050`, `A2-A2.051`, `A2-A2.057`, `A2-A2.071`, `A2-A2.094`,
-  `A4-A4.054`, `A4-A4.078`, `A4-A4.079`.
-- **Shared-file clippy** - `cargo clippy --locked` still reports 230 warning
-  blocks (lib 228, bins 2) after the priority pass.
-- **Release-mode lib rerun** - 11050 passed, 2 failed, both `StorageFull` on a
-  full D: drive; rerun when space is available.
+- **Open proposal ids** - 0 truly missing; 4 present only in adapted form:
+  `A1-A1.050`, `A2-A2.051`, `A2-A2.071`, `A4-A4.054`; 252 proposals still have
+  no verdict (`INTEGRATION-CERTIFICATE.md`).
+- **Plugin M2** - in progress: plugin filetypes routing is wired
+  (`Registry.filetypes` + `pluginlsp::language_matches_with_filetypes`, used by
+  `Studio::plugin_lsp_for` / `lsp_did_open`), `lsp::language_id` maps many
+  extensions plus `Dockerfile` by file name, and the Build panel has Hot Reload
+  (`r`) / Hot Restart (`R`) buttons for running plugin configs. The Widget
+  Inspector/DevTools is not started; binary IntelliJ plugins are out of scope.
+  Hot reload is not proven on a device (none attached).
+- **Shared-file clippy** - done: `cargo clippy --locked --all-targets` reports
+  0 warning blocks (`docs/CLIPPY-TRIAGE.md`; the 230 default-target figure was an intermediate pass).
+- **Release-mode lib rerun** - done: 11061 passed / 0 failed on rerun; the first
+  run had 2 `StorageFull` failures on a full D: drive, not assertions
+  (`RELEASE-BUILD-REPORT.md`).
 
 ## Commands to re-prove
 

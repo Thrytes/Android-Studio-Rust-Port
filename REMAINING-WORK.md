@@ -58,10 +58,39 @@ Totals from `LEDGER-FINAL.md` (2026-12-23, live `features.json`).
 - **BLOCKED** - compatibility tiers 1-5: no pinned real project executed yet
   (`STATUS-FINAL.md`).
 
-## Quality debt - 1 done / 2 open / 0 blocked
+## Plugin M2 - 2 done / 2 open / 1 blocked
 
-- **DONE** - rustfmt: `cargo fmt --check` now passes, **0 debt** (was 473
-  distinct files; the `CLIPPY-TRIAGE.md` figure is stale).
+- **DONE** - LSP routing: plugin `[contributes.filetypes]` entries decide
+  through `Registry.filetypes` and
+  `pluginlsp::language_matches_with_filetypes`, used by
+  `Studio::plugin_lsp_for` / `lsp_did_open` (`src/studio.rs`); `lsp::language_id`
+  maps many extensions (python, ts/tsx, js/jsx/mjs/cjs, json/jsonc, yaml/yml,
+  html/htm, css, md/markdown, rs, cpp/cc/cxx/hpp/hh, c, sh, toml, go, rb, php,
+  swift, cs, lua, sql, vue, svelte, scss, less) plus `Dockerfile` by file name
+  (`src/lsp.rs`, commit 588dba0).
+- **DONE** - Hot Reload (`r`) / Hot Restart (`R`) buttons in the Build panel for
+  running plugin configs (`src/gui.rs`); the stdin plumbing is covered by
+  `run_stdin_reaches_the_child` and
+  `send_run_input_without_a_running_build_is_an_error`.
+- **OPEN** - Widget Inspector/DevTools tool window: not started (M3 group,
+  `PLUGIN-M2-REMAINING.md`); next step: manifest tool-window model, Studio
+  process and GUI panel. Binary IntelliJ plugins are out of scope.
+- **OPEN** - no GUI test clicks Hot Reload/Hot Restart yet; next step: fake
+  plugin run, click the button, assert the child echoed the line.
+- **BLOCKED** - hot reload/restart and run-on-device end to end: no device
+  attached (`adb devices` lists none, re-checked 2026-12-23); next step:
+  reconnect a device and run a Flutter app.
+
+## Quality debt - 1 done / 3 open / 0 blocked
+
+- **DONE** - clippy: `cargo clippy --locked --lib -- -D warnings` passes, exit 0
+  (verified 2026-12-23).
+- **OPEN (transient)** - rustfmt: `cargo fmt --check` fails on 7 files, all with
+  uncommitted worker edits right now (plugininstall.rs, pluginlifecycle.rs,
+  pluginlsp.rs, pluginmanifest.rs, studio.rs, tests/gui.rs, tests/plugins.rs) -
+  their HEAD versions are fmt-clean, so no pre-existing debt; recheck after the
+  concurrent workers land. The earlier "0 debt" claim predates these edits; the
+  `CLIPPY-TRIAGE.md` 473-file figure is stale.
 - **OPEN** - flaky GUI test `appinfo_button_opens_the_application_info_dialog`
   was seen failing once, then passed isolated and in three full reruns; next
   step: watch the next full gate, fix if it recurs.
@@ -71,11 +100,12 @@ Totals from `LEDGER-FINAL.md` (2026-12-23, live `features.json`).
 
 ## Verified state (done - do not redo) - 6 done / 0 open / 0 blocked
 
-- **DONE** - full workspace gate: **11237 passed / 0 failed / 6 ignored**,
-  exit 0; lib 11061, GUI 106 (`GATE-REPORT-9.md`, HEAD 060bd95).
+- **DONE** - full workspace gate: **11415 passed / 0 failed / 7 ignored**,
+  exit 0; lib 11176, GUI 169 (`GATE-REPORT-14.md`, HEAD 447440d; current suite
+  after later worker changes: lib 11194, GUI 173).
 - **DONE** - clippy `--all-targets`: 0 warning blocks (`CLIPPY-TRIAGE.md`).
 - **DONE** - release build PASS, 0 warnings, `--help` exit 0, release lib
-  11061/0; portable zip 7,870,519 B with matching SHA256
+  11061/0; portable zip 8,027,461 B with matching SHA256 (rebuilt 2026-12-23)
   (`RELEASE-BUILD-REPORT.md`).
 - **DONE** - real toolchain: 4/4 suites PASS (`REAL-TOOLCHAIN-REPORT.md`).
 - **DONE** - compatibility tier 0: exit 0, operations pass 6 / failed 0 /
@@ -92,8 +122,9 @@ Totals from `LEDGER-FINAL.md` (2026-12-23, live `features.json`).
 1. **DONE (cross-check) / OPEN (landing)** - the per-id cross-check is
    `INTEGRATION-CERTIFICATE.md`; 252 verdict-less proposals and 4 adapted ids
    remain to classify.
-2. **OPEN** - re-run the full gate at the current HEAD (`f1d371f`; gate 9 ran
-   at `060bd95`) and commit the green tree (`STATUS-FINAL.md`).
+2. **OPEN** - re-run the full gate at the current HEAD (`588dba0`; the latest
+   full gate, `GATE-REPORT-14.md`, ran at `447440d`) and commit the green tree
+   (`STATUS-FINAL.md`).
 3. **BLOCKED** - reconnect a device to move the remaining device rows
    (API 28 limits some): the Redmi 6A is disconnected (`DEVICE-EVIDENCE.md`).
 4. **DONE** - the blocked list is carried in the release notes
