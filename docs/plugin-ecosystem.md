@@ -1,0 +1,236 @@
+# Language support through the plugin ecosystem
+
+How do you get support for language X in Rust Studio? You write (or install)
+a plugin manifest that names a real language server for X. There is no JVM
+plugin to port and no code to compile: the host launches the server as a child
+process and talks LSP to it over stdio. This page is the practical guide; the
+full manifest reference is [`plugins.md`](plugins.md) and
+[`plugin-authoring.md`](plugin-authoring.md), and the Dart/Flutter walkthrough
+is [`flutter.md`](flutter.md).
+
+## The model in one paragraph
+
+A Rust Studio plugin is a directory containing a `plugin.toml` manifest (plus
+optional assets). The manifest declares contributions - a language server
+(`[contributes.lsp.<language>]`), a debug adapter
+(`[contributes.dap.<language>]`), run configurations, project templates and
+filetype mappings - and every contribution is just a command line: a program
+and its arguments. The host never loads plugin code into its own process. It
+scans `%APPDATA%\RustStudio\plugins\` once at startup, and when you open a file
+whose language matches a contribution it starts the declared child process
+(LSP server, DAP adapter or CLI tool) and communicates over stdio. IntelliJ /
+Android Studio plugins are JVM code written against the IntelliJ Platform API
+and do not run here; Rust Studio reuses the language servers those plugins
+wrap, not the plugins themselves.
+
+## What "support" means today
+
+Be precise about the layers, because only the first is complete for arbitrary
+languages:
+
+- **Manifest + routing + diagnostics (M1, done).** A plugin can declare any
+  language id, `.ext` files are routed to its server, `didOpen`/`didChange` are
+  sent and diagnostics come back. This is real-server-proven for Dart.
+- **Editor commands (not wired for plugin languages).** Completion, hover,
+  go-to-definition, format, code actions, signature help and document symbols
+  still check for a Kotlin file before calling the LSP client, so a running
+  non-Kotlin server currently gives you analysis/diagnostics but not those
+  editor features.
+- **Debugging (partial).** `start_plugin_debug(language, ...)` resolves any
+  `[contributes.dap.<language>]` adapter and performs the `initialize`/`launch`
+  handshake, but there is no breakpoint UI, stack/variables view or DAP event
+  pump loop yet.
+- **Grammar highlighting, tool windows, settings pages (M3, planned).** Not
+  parsed from the manifest yet.
+
+So "support for language X" today means: the server starts, files are routed
+to it and its diagnostics are shown. The rest of the IDE experience is on the
+roadmap.
+
+## Common languages and their servers
+
+None of these servers ship with Rust Studio - install the server yourself
+(npm, pip, gem, SDK, distro package) and put it on `PATH` (on Windows
+`.bat`/`.cmd` shims are resolved through `PATHEXT`). The manifest only says
+which program to run. Args are typical startup args; check `--help` for the
+version you install.
+
+| Language (manifest key) | Server program | Typical args |
+| --- | --- | --- |
+| Dart (`dart`) | `dart` | `language-server --protocol=lsp` |
+| Python (`python`) | `pyright-langserver` (or `pylsp`) | `--stdio` (pylsp: none) |
+| TypeScript (`typescript`) | `typescript-language-server` | `--stdio` |
+| JavaScript (`javascript`) | `typescript-language-server` | `--stdio` |
+| Go (`go`) | `gopls` | none |
+| Rust (`rust`) | `rust-analyzer` | none |
+| C / C++ (`cpp`, `c`) | `clangd` | none |
+| Java (`java`) | `jdtls` | none, commonly `-data <workspace-dir>` |
+| Kotlin (`kotlin`) | `kotlin-language-server` | none |
+| Ruby (`ruby`) | `solargraph` | `stdio` |
+| PHP (`php`) | `intelephense` | `--stdio` |
+| Swift (`swift`) | `sourcekit-lsp` | none |
+| C# (`csharp`) | `omnisharp` (Windows: `OmniSharp.exe`) | `--languageserver` |
+| Lua (`lua`) | `lua-language-server` | none |
+| YAML (`yaml`) | `yaml-language-server` | `--stdio` |
+| JSON (`json`) | `vscode-json-language-server` | `--stdio` |
+| Bash / sh (`shellscript`) | `bash-language-server` | `start` |
+| HTML (`html`) | `vscode-html-language-server` | `--stdio` |
+| CSS (`css`) | `vscode-css-language-server` | `--stdio` |
+| SQL (`sql`) | `sqls` | none |
+
+Notes on the ids:
+
+- The language key must match the id the file maps to. Bash/sh maps to
+  `shellscript`, not `bash`; JavaScript maps to `javascript`, separate from
+  `typescript`.
+- C sources map to `c` by default; the shipped `clangd` fixture maps `.c` to
+  `cpp` in `[contributes.filetypes]` because clangd serves both under one
+  server.
+- The registry keeps the first server a plugin claims for a language, so a
+  second plugin for the same id is ignored.
+- A `[contributes.filetypes]` entry takes precedence for its extension, which
+  is how you route an extension the built-in table does not know (or routes
+  elsewhere).
+
+## Worked examples
+
+### LSP-only: Lua
+
+```toml
+id = "lua-lsp"
+name = "Lua"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.lua]
+command = "lua-language-server"
+args = []
+
+[contributes.filetypes]
+lua = "lua"
+```
+
+Install to `%APPDATA%\RustStudio\plugins\lua-lsp\plugin.toml`, make sure
+`lua-language-server` is on `PATH` and restart. `.lua` is already in the
+built-in extension table, so the `filetypes` entry is optional here.
+
+### LSP + DAP: Python
+
+One plugin can contribute both an LSP server and a debug adapter for the same
+language id:
+
+```toml
+id = "python-lsp"
+name = "Python"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.python]
+command = "pyright-langserver"
+args = ["--stdio"]
+
+# DAP for the same language id. Requires debugpy in the Python environment:
+#   pip install debugpy
+[contributes.dap.python]
+command = "python"
+args = ["-m", "debugpy.adapter"]
+
+[contributes.run.python]
+label = "Python File"
+command = "python {project}/main.py"
+
+[contributes.filetypes]
+py = "python"
+```
+
+`pyright-langserver` comes from `pip install pyright` (or the npm package);
+`debugpy` is a separate install. The adapter is resolved generically from
+`contributes.dap.python` - no Dart-specific code is involved - but the DAP UI
+limits described above still apply.
+
+### LSP + run configuration: C/C++
+
+The shipped fixture `fixtures/plugins/clangd/plugin.toml` is the run-config
+family in one manifest:
+
+```toml
+id = "clangd"
+name = "C/C++"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.cpp]
+command = "clangd"
+args = []
+
+[contributes.run.cmake]
+label = "CMake Build"
+command = "cmake --build {project}"
+
+[contributes.filetypes]
+cpp = "cpp"
+cc = "cpp"
+hpp = "cpp"
+hh = "cpp"
+# clangd uses the "cpp" language id for C sources too, so `.c` maps to "cpp".
+c = "cpp"
+```
+
+`{project}` (like `{device}`) is a command-template placeholder substituted by
+the IDE at run time; the run entry appears in the run picker. Run
+configurations are executed, not language-aware - the same pattern works for
+`go run`, `cargo run`, `node` and so on.
+
+## Availability today
+
+Whether a language actually works depends on whether its server is installed
+on the machine, not on the manifest. The probe recorded in
+[`.coding-progress/LSP-SERVER-AVAILABILITY.md`](../.coding-progress/LSP-SERVER-AVAILABILITY.md)
+(2026-12-23) found:
+
+- **Dart** - installed (Dart 3.14.0 / Flutter 3.50.1), real-server-proven.
+- **TypeScript** - `typescript-language-server` 6.1.0 exists only under a
+  scratch npm prefix (`C:\Users\ADMIN\AppData\Local\Temp\opencode\ts-lsp`),
+  not on `PATH`; real-server-proven when invoked by explicit path.
+- **Python** - `pyright` 1.1.414 under the scratch npm prefix
+  (`C:\Users\ADMIN\AppData\Local\Temp\opencode\pyright-lsp`), not on `PATH`;
+  real-server-proven.
+- **YAML** - `yaml-language-server` 1.22.0 under the scratch npm prefix
+  (`C:\Users\ADMIN\AppData\Local\Temp\opencode\yaml-lsp`), not on `PATH`;
+  real-server-proven.
+- **Every probed server is missing or broken** - `gopls`/`go`, `clangd`,
+  `rust-analyzer` (rustup shim without the component), `debugpy`,
+  `kotlin-language-server` and `kotlin-lsp` were not found; JDK 21 and
+  Python 3.15 are present but no Java language server is. Servers the
+  probe did not cover (e.g. `solargraph`, `intelephense`, `sourcekit-lsp`,
+  `lua-language-server`) are simply unprobed - treat them as not proven, not
+  as known-missing.
+
+So today Dart, TypeScript, Python and YAML are **real-server-proven** on this
+machine (the last three through scratch npm prefixes, not `PATH`). The other languages are
+**manifest-ready**: the schema accepts them and the host will route files and
+launch the process, but nobody has started their real server against this
+host here. The `fixtures/plugins/` manifests (`dart-flutter`, `python-lsp`,
+`typescript-lsp`, `gopls`, `clangd`, `rust-analyzer`) are development fixtures
+of exactly that status - a manifest is not an installed server.
+
+## The IntelliJ boundary
+
+IntelliJ/Android Studio plugins do not run in Rust Studio: they are JVM code
+against the IntelliJ Platform API, while a Rust Studio plugin is a process
+plus `plugin.toml` - see [`plugins.md`](plugins.md) for the compatibility
+label (`legacy_intellij_id`) and the security model.
+
+## See also
+
+- [`plugins.md`](plugins.md) - the plugin system as a whole: registry,
+  manifest reference, security model, what is not supported.
+- [`plugin-authoring.md`](plugin-authoring.md) - the manifest schema in
+  detail, install location, supported language ids, troubleshooting.
+- [`flutter.md`](flutter.md) - the Dart/Flutter walkthrough with real
+  toolchain evidence.
+- [`.coding-progress/LSP-SERVER-AVAILABILITY.md`](../.coding-progress/LSP-SERVER-AVAILABILITY.md) -
+  what is installed on this machine today.

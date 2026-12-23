@@ -28,7 +28,9 @@ counted separately below.
 Since that snapshot the shared-file work kept moving: the wiring queue has 39
 rows (29 `studio.rs` + 10 `gui.rs` functions), each with a support claim or a
 recorded assessment, and the consolidated `studio.rs` / debugger patches have
-been applied to the live tree. The library suite is **11061 passed** after that.
+been applied to the live tree. The library suite is **11194 passed** after that
+(current suite; the latest full gate, `GATE-REPORT-14.md` at `447440d`,
+recorded lib 11176 and GUI 169).
 
 ## Verified working (passed)
 
@@ -104,14 +106,22 @@ State: M1 done, M2 in progress - manifest model, registry, Dart language routing
 
 - **M1** Manifest (`plugin.toml` parse/install/disable/update, `HOST_PLUGIN_API = 305` in `src/pluginlifecycle.rs`), the contribution registry (`pluginregistry`) and the install directory under `%APPDATA%\RustStudio\plugins\`, with a `disabled` marker file to switch a plugin off - done.
 - **M1** `.dart` files routed to the plugin's `dart language-server` through `LspClient`, restarting the client on a language switch (`lsp_serving`); Plugins dialog in the Build panel - done.
-- **M1** Real Dart Analysis Server acceptance passed (Dart 3.14, `cargo test --locked --lib real_dart_analysis_server -- --ignored`) - done.
+- **Registry reload (helper)** `Registry::reload_from_dir` clears the manifest-derived contributions and rescans the plugin folder, keeps host-added DAP adapters and keeps the previous registry when the folder is unreadable; unit tests cover added/removed/disabled plugins and the missing-dir error; the Plugins dialog Reload button calls it through `Studio::reload_plugins` (`pluginregistry`, `gui`).
+- **M1** Real Dart Analysis Server acceptance passed (Dart 3.14, `cargo test --locked --lib real_dart_analysis_server -- --ignored`) - done. The sample acceptance `tests/dart_flutter_acceptance.rs` (ignored; needs Dart 3.14 on PATH and `RUSTUDIO_DART_LSP=1`) now proves diagnostics, completion, hover and document symbols through the real server over the plugin path; the UI wiring for completion, hover and the outline is still missing (the editor commands still guard Kotlin only). Parity summary against Android Studio: 1 PROVEN / 8 PARTIAL / 9 NOT IMPLEMENTED / 1 BLOCKED (`.coding-progress/DART-FLUTTER-AS-PARITY.md`).
 - **M2** Run configurations from manifest entries join the run picker; `{device}` expands from the selected device, `requires = ["device"]` is enforced (`Select a device first.`) and plugin runs stream into the Build panel (`refresh_plugin_configs`, `start_plugin_run`; tests `plugin_run_configs_join_the_synced_variants`, `plugin_run_expands_the_selected_device`, `start_plugin_run_streams_a_fake_command_into_the_build_panel`) - in progress, no device run recorded.
+- **M2** Hot reload plumbing: plugin runs spawn with piped stdin and `Studio::send_run_input(line)` writes one line to the running child (tests `run_stdin_reaches_the_child`, `send_run_input_without_a_running_build_is_an_error`); the Build panel has Hot Reload (`r`) and Hot Restart (`R`) buttons for a running plugin config - in progress, not proven end to end on a device (no device attached), and Stop still cancels the process instead of sending `q` (`docs/plugins.md`).
 - **M2** Project templates in the New Project wizard: `Flutter App` runs `flutter create` as a hidden background child and opens the new project (`start_plugin_template`, `TemplateJob`; GUI test `welcome_wizard_lists_a_plugin_template`) - in progress.
-- **M2** Flutter run/debug: `flutter debug-adapter` resolves from the registry and the DAP launch frame is written through the debugger transport (`start_dart_debug`; unit-tested) - in progress, no UI path or DAP event pump yet.
+- **M2** Flutter run/debug: `flutter debug-adapter` resolves from the registry; `start_dart_debug` writes the DAP launch frame through the debugger transport when a JDWP client is attached, and otherwise starts the adapter as a real DAP child kept in Studio's `dap_client` field (unit-tested) - in progress, no UI path or DAP event pump yet.
 - **M2 evidence** Flutter 3.50.1 stable on the machine: `flutter create` works, `flutter build apk --debug` succeeds (150.79 MB APK, 299.4 s), `flutter debug-adapter` answers a DAP `initialize` (611-byte response) - `.coding-progress/PLUGIN-M2-EVIDENCE.md`.
 - **M2 remaining** Run on a device (`adb devices` lists none), breakpoint UI for Dart DAP sessions, Widget Inspector tool window (grouped with the M3 tool windows).
 - **M3** Declarative tool windows (e.g. Widget Inspector), grammar highlighting, per-plugin settings page - planned.
 - **M4** Host capability enforcement (`spawn`, `project-read`/`project-write`, `network`), install UX, marketplace prep - planned.
+
+### VS Code settings import
+
+State: helper - the mapping function is unit-tested; no UI entry.
+
+`vscodeimport::map_settings` maps a VS Code `settings.json` (JSONC) to Rust Studio portable settings for exactly `editor.fontSize`, `editor.tabSize` and `editor.formatOnSave`; every other key - and a mapped key whose value is an object, array or null - is reported as skipped (`src/vscodeimport.rs`, 10 unit tests). Nothing calls it yet: the Settings dialog's portable import accepts Rust Studio's own string-valued JSON, not VS Code's. Keybindings, snippets and extensions are not imported (`docs/vscode-import.md`).
 
 ## Blocked
 
@@ -127,12 +137,17 @@ State: M1 done, M2 in progress - manifest model, registry, Dart language routing
   is empty).
 - Packaging output is unsigned.
 
-Separately, `cargo fmt --check` and `clippy -D warnings` still fail on
-pre-existing files (see `.coding-progress/blockers.md`).
+Formatting/lint status (verified 2026-12-23): `cargo clippy --locked --lib -- -D warnings`
+passes (exit 0). `cargo fmt --check` currently fails only on files with uncommitted
+worker edits (plugininstall.rs, pluginlifecycle.rs, pluginlsp.rs, pluginmanifest.rs,
+studio.rs, tests/gui.rs, tests/plugins.rs) - not pre-existing debt; re-run once the
+concurrent workers land (see `.coding-progress/blockers.md`).
 
 ## Test totals
 
-- Library: 11061 passed (latest gate, `fcdad1d`)
-- GUI: 102 passed (latest gate, `fcdad1d`)
-- CLI 12, LSP 8, terminal 2, workflow_e2e 9, subprocess_output 1 (last
-  recorded; counts drift as rows land)
+- Library: 11194 passed (current suite; the latest full gate, `GATE-REPORT-14.md`
+  at `447440d`, recorded 11176)
+- GUI: 173 passed (current suite; the latest full gate, `GATE-REPORT-14.md` at
+  `447440d`, recorded 169)
+- CLI 18, LSP 14, terminal 5, workflow_e2e 12, subprocess_output 6
+  (`GATE-REPORT-14.md` at `447440d`; counts drift as rows land)

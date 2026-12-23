@@ -40,6 +40,140 @@ grouped by date rather than by release.
 - `widen_range` no longer scans the whole document, which unblocks fast
   incremental highlighting.
 
+## 2026-12-23
+
+Plugin system session: M1 landed and the first M2 slices followed. Gate
+(GATE-REPORT-14, HEAD `447440d`): 11415 passed, 0 failed, 7 ignored - lib
+11176, GUI 169 (latest full gate; the suites have grown since with the plugin,
+settings and GUI tests recorded below).
+
+### Plugins
+
+- feat(plugins): plugin system M1 - manifest, registry, Dart LSP routing and
+  the Plugins dialog (1377479) - new std-only modules `pluginmanifest`,
+  `pluginregistry`, `pluginrun`, `plugininstall`, `pluginlsp` and `dartdebug`
+  (131 plugin tests + 16 dartdebug tests); a `.dart` file routes to the
+  plugin-declared Dart Analysis Server (the client restarts on a language
+  switch) while Kotlin keeps the built-in path; `.bat`/`.cmd` shims resolve
+  through `cmd.exe`; the real Dart Analysis Server acceptance passed (ignored
+  test, Dart 3.14).
+- feat(plugins): M2 run configurations and Dart toolchain proofs (e9e5230) -
+  `RunConfig.plugin_run` with registry-resolved entries, `{device}`/`{project}`
+  expansion, the device-required refusal (`Select a device first.`) and
+  `start_plugin_run` reusing the run spawner; proven on this machine:
+  `flutter create` (131 files), `flutter build apk --debug` (150.79 MB APK on
+  the real Gradle toolchain) and a DAP `initialize` answer from
+  `flutter debug-adapter` (611-byte response).
+- feat(plugins): M2 project templates, Dart DAP wiring and real Dart
+  diagnostics (e8874c9) - the `Flutter App` wizard template with `{org}` /
+  `{name}` mapping and Dart-name validation, running `flutter create` hidden on
+  a worker thread polled by Studio; `start_dart_debug` sends the DAP launch
+  frame through the existing debugger transport (2 recording-transport tests);
+  the real Dart Analysis Server proves diagnostics flow (Undefined name for a
+  bad file, a clean file has no errors).
+- feat(lsp): map more extensions to language ids (588dba0) - `src/lsp.rs`
+  `language_id` now covers python, typescript, javascript, json, yaml, html,
+  css, markdown, rust, c/cpp, shell, toml, go, ruby, php, swift, csharp, lua,
+  sql, vue, svelte, scss and less case-insensitively, plus `Dockerfile` by
+  file name, with a test per family.
+- feat(plugins): resolve filetypes through the registry and reload from disk -
+  `[contributes.filetypes]` entries are consulted before the built-in language
+  table (`language_matches_with_filetypes`), so a plugin can own an extension
+  the host does not know; the Plugins dialog gains Reload, backed by
+  `Registry::reload_from_dir` (host-added DAP adapters survive, an unreadable
+  folder keeps the previous registry).
+- feat(dart): add the DAP client and wire the Dart debug session - `dapclient`
+  owns the adapter child and the framed DAP conversation; `Studio` keeps the
+  live client in `dap_client`, starts any `[contributes.dap.<language>]`
+  adapter, answers `initialize` before sending `launch`, polls events with a
+  bounded wait (`dap_next_event`) and stops the adapter when the project
+  closes. Fake-adapter tests cover the flow; the real Flutter adapter's
+  `initialize` answer is recorded above.
+- feat(plugins): pipe stdin to plugin runs and expose hot reload - plugin runs
+  spawn with piped stdin and `Studio::send_run_input` writes one line (`r` hot
+  reload, `R` hot restart, `q` quit for `flutter run`); the Build panel shows
+  Hot Reload and Hot Restart buttons while a plugin run is active. The plumbing
+  is unit-tested; no device run is recorded, and Stop still cancels the
+  process instead of sending `q`.
+- test(plugins): integration suite over the shipped manifests -
+  `tests/plugins.rs` (12 tests) and the `typescript-lsp`, `clangd`, `gopls` and
+  `rust-analyzer` fixtures cover manifest parsing, install/update/disable,
+  run-configuration expansion and file routing.
+- test(languages): opt-in real-server acceptance tests - ignored and env-gated
+  (`RUSTUDIO_TS_LSP`, `RUST_STUDIO_REAL_PYRIGHT`, `RUSTUDIO_YAML_LSP`), driving
+  scratch-prefix `typescript-language-server`, `pyright` and
+  `yaml-language-server` installs through the plugin LSP path; all three pass
+  (TypeScript after advertising `textDocument.publishDiagnostics`).
+- test(dart): real Dart Analysis Server acceptance through the plugin path -
+  an undefined name is reported and cleared after `didChange`, completion,
+  hover and document symbols are observed, and no server process is left
+  behind (ignored, `RUSTUDIO_DART_LSP`; recorded in
+  `.coding-progress/DART-FLUTTER-ACCEPTANCE.md`).
+
+### Settings
+
+- feat(settings): map VS Code settings onto the portable import -
+  `vscodeimport::map_settings` accepts a VS Code `settings.json` as JSONC and
+  maps exactly `editor.fontSize`, `editor.tabSize` and `editor.formatOnSave`;
+  other keys and container values are reported as skipped. It is a library
+  function only - no UI calls it - and the Settings dialog's portable import
+  still takes Rust Studio's own string-valued JSON (`docs/vscode-import.md`,
+  10 tests in `tests/vscode_import.rs`).
+- fix(settings): apply and report only the portable keys the file names -
+  `import_portable_settings` no longer walks the whole catalog, so the
+  "Imported N setting(s)" report lists only keys the file named; round trip,
+  unknown-key and non-string refusal cases are covered in `studio` tests.
+
+### GUI and branding
+
+- feat(branding): ship the Rust Studio logo - the master PNG plus 256/64
+  derivatives and the raw 64x64 RGBA used by `include_bytes`, set as the
+  window icon and drawn in the Welcome mark with the painted disc as fallback.
+- fix(gui): use glyphs the bundled fonts actually have - hierarchy, merge and
+  rebase views no longer show tofu (guillemets, `^`/`v`, `|`), with two
+  rustfmt reflows.
+- fix(gui): check line/settings chords before Ctrl+S - `consume_key` ignores
+  extra Alt/Shift, so the save handler swallowed Ctrl+Alt+S (settings) and
+  Ctrl+Alt+Shift+S (sort lines); both are registered first now.
+- test(gui): cover palette actions, VCS dialogs and shortcut order - 25 new
+  headless GUI tests: recent locations, type/call hierarchy, CPU profile, task
+  output, foreground service, bundle targeting, manifest inspection, settings,
+  local history, source roots, analyze, portable settings import, and the
+  commit, push, rebase, shelves, cherry-pick, stage, revert, conflict, delete,
+  dependencies, Gradle tasks and carry dialogs.
+
+### Performance
+
+- perf(bench): measure plugin operations - `plugins_manifest_parse`,
+  `plugins_registry_load_dir`, `plugins_run_config_expand_x100` and
+  `plugins_route_file_x1000` behind the `plugins` name filter; the 3-run
+  medians are recorded in `BENCHMARKS.md` (shared machine, upper bounds).
+
+### Docs
+
+- docs(plugins): M2 progress across README, STATUS-FINAL, FEATURES,
+  ARCHITECTURE and `docs/plugins.md` (f6bee08) - the landed slices (run configs
+  with `{device}`, wizard template, DAP launch framing, `dapclient`) and the
+  outstanding ones (run on device, breakpoint UI, Widget Inspector); M2 is
+  never marked done, and `ARCHITECTURE.md` gains the plugin module map.
+- docs: add the Flutter guide and the plugin references - `docs/flutter.md`
+  walks through installing the Dart & Flutter plugin, the Flutter App wizard,
+  running a target and what debugging does today (no breakpoint UI, no Widget
+  Inspector, hot reload unproven on a device); `docs/plugin-authoring.md` is
+  the manifest schema and `docs/plugin-ecosystem.md` the language-server
+  matrix and availability.
+- docs: add `docs/vscode-import.md` - the VS Code mapping, the portable import
+  it is not wired to, and what does not import (keybindings, snippets,
+  extensions); the README links it as a mapping, not an importer.
+- docs(plugins): describe any-language manifests, filetype routing and hot
+  reload - `docs/plugins.md` now spells out that the schema is not
+  Dart-specific, that `{project}` expands, and that the hot reload buttons are
+  wired but unproven on a device.
+- docs(readme): link the new guides and correct the plugin and VS Code import
+  claims - the Plugins bullet now describes filetype routing, the language-id
+  table and the hot reload buttons, and `docs/vscode-import.md` is linked as a
+  library mapping, not an importer.
+
 ## 2026-12-21
 
 Overnight integration commit `fcdad1d` (feat: land overnight integration work).
