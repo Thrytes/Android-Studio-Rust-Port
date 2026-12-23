@@ -125,9 +125,13 @@ impl Studio {
     /// receiver is kept in `dap_events`, so [`Self::dap_next_event`] never
     /// blocks on the pipe. The `initialize` request is answered (read from the
     /// event channel) before `launch` is sent, matching the DAP order adapters
-    /// expect. The live client is kept in the `dap_client` field (an old
-    /// adapter is killed first) so later requests ([`Self::dap_request`]) can
-    /// use it.
+    /// expect. The handshake requires a `response` for `initialize`: any
+    /// non-response messages (for example an `output` event) that arrive
+    /// before it are discarded, and the wait for the response shares one 60 s
+    /// deadline. A response with `success != true` fails the start and no
+    /// `launch` request is sent. The live client is kept in the `dap_client`
+    /// field (an old adapter is killed first) so later requests
+    /// ([`Self::dap_request`]) can use it.
     pub fn start_plugin_debug(
         &mut self,
         language: &str,
@@ -149,9 +153,40 @@ impl Studio {
             "initialize",
             &crate::dapclient::initialize_arguments(language),
         )?;
-        let response = events
-            .recv_timeout(std::time::Duration::from_secs(60))
-            .map_err(|error| format!("read DAP initialize response: {error}"))?;
+        // DAP permits events (output, telemetry, ...) before the initialize
+        // response. Read past them, discarding pre-response messages, until
+        // the initialize response arrives or the single 60 s handshake deadline
+        // expires.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let response = loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Err("read DAP initialize response: timed out after 60s".to_string());
+            }
+            let body = events
+                .recv_timeout(remaining)
+                .map_err(|error| format!("read DAP initialize response: {error}"))?;
+            let message: serde_json::Value = serde_json::from_str(&body)
+                .map_err(|error| format!("read DAP initialize response: invalid JSON: {error}"))?;
+            let is_response =
+                message.get("type").and_then(serde_json::Value::as_str) == Some("response");
+            let is_initialize =
+                message.get("command").and_then(serde_json::Value::as_str) == Some("initialize");
+            if !is_response || !is_initialize {
+                // Pre-response event or unrelated message: discarded.
+                continue;
+            }
+            if message.get("success").and_then(serde_json::Value::as_bool) == Some(true) {
+                break body;
+            }
+            let detail = message
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .unwrap_or("adapter rejected initialize (no message)");
+            return Err(format!("DAP initialize failed: {detail}"));
+        };
         let request = crate::dartdebug::launch_request_for(language, program, device, &cwd);
         let launch = client.send("launch", &request)?;
         let summary = client.summary();
@@ -1152,6 +1187,141 @@ while ($true) {
         assert!(
             log_text.contains("\"command\":\"initialize\""),
             "{log_text}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Fake debug adapter exercising the initialize handshake: `-Mode pre-event`
+    /// emits an `output` event before the initialize response, `-Mode reject`
+    /// answers initialize with `success:false`, anything else answers success.
+    /// PowerShell for the same reason as [`FAKE_ADAPTER`].
+    #[cfg(windows)]
+    const FAKE_HANDSHAKE_ADAPTER: &str = r#"
+param([string]$Log, [string]$Mode)
+$stdin = [Console]::In
+$stdout = [Console]::Out
+while ($true) {
+    $length = -1
+    while (($line = $stdin.ReadLine()) -ne $null) {
+        if ($line -eq '') { break }
+        if ($line -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] }
+    }
+    if ($length -lt 0) { break }
+    $buffer = New-Object char[] $length
+    $read = 0
+    while ($read -lt $length) {
+        $count = $stdin.Read($buffer, $read, $length - $read)
+        if ($count -le 0) { break }
+        $read += $count
+    }
+    if ($read -gt 0) { $body = -join $buffer[0..($read - 1)] } else { $body = '' }
+    Add-Content -Path $Log -Value $body
+    if ($body -match '"command":"initialize"') {
+        if ($Mode -eq 'pre-event') {
+            $event = '{"seq":1,"type":"event","event":"output","body":{"category":"console","output":"booting"}}'
+            $bytes = [Text.Encoding]::UTF8.GetByteCount($event)
+            $stdout.Write("Content-Length: $bytes`r`n`r`n$event")
+            $stdout.Flush()
+            $reply = '{"seq":2,"type":"response","request_seq":1,"success":true,"command":"initialize"}'
+        } elseif ($Mode -eq 'reject') {
+            $reply = '{"seq":1,"type":"response","request_seq":1,"success":false,"command":"initialize","message":"unsupported clientID"}'
+        } else {
+            $reply = '{"seq":1,"type":"response","request_seq":1,"success":true,"command":"initialize"}'
+        }
+    } elseif ($body -match '"command":"launch"') {
+        $reply = '{"seq":3,"type":"response","request_seq":2,"success":true,"command":"launch"}'
+    } else {
+        continue
+    }
+    $bytes = [Text.Encoding]::UTF8.GetByteCount($reply)
+    $stdout.Write("Content-Length: $bytes`r`n`r`n$reply")
+    $stdout.Flush()
+}
+"#;
+
+    #[cfg(windows)]
+    fn register_handshake_adapter(studio: &mut Studio, script: &Path, log: &Path, mode: &str) {
+        studio
+            .plugin_registry
+            .dap
+            .push(crate::pluginregistry::ServerSpec {
+                language: "go".to_string(),
+                command: "powershell".to_string(),
+                args: vec![
+                    "-NoProfile".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                    "-File".to_string(),
+                    script.display().to_string(),
+                    "-Log".to_string(),
+                    log.display().to_string(),
+                    "-Mode".to_string(),
+                    mode.to_string(),
+                ],
+                plugin: "go-debug".to_string(),
+            });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn start_plugin_debug_skips_an_output_event_before_the_initialize_response() {
+        let root = scratch("plugin-debug-pre-event");
+        let mut studio = studio_for(&root);
+        let script = root.join("fake_handshake_adapter.ps1");
+        let log = root.join("adapter.log");
+        std::fs::write(&script, FAKE_HANDSHAKE_ADAPTER).unwrap();
+        register_handshake_adapter(&mut studio, &script, &log, "pre-event");
+
+        let summary = studio
+            .start_plugin_debug("go", Path::new("cmd/server/main.go"), Some("device-1"))
+            .unwrap();
+        assert!(summary.contains("go debug adapter started"), "{summary}");
+        assert!(summary.contains("\"command\":\"initialize\""), "{summary}");
+        assert!(summary.contains("launch seq"), "{summary}");
+        assert!(studio.dap_client.is_some(), "the adapter client is kept");
+        assert!(studio.dap_events.is_some(), "the event receiver is kept");
+        studio.stop_dap_session();
+
+        let log_text = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            log_text.contains("\"command\":\"initialize\""),
+            "{log_text}"
+        );
+        assert!(log_text.contains("\"command\":\"launch\""), "{log_text}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn start_plugin_debug_fails_without_launch_when_initialize_is_rejected() {
+        let root = scratch("plugin-debug-reject");
+        let mut studio = studio_for(&root);
+        let script = root.join("fake_handshake_adapter.ps1");
+        let log = root.join("adapter.log");
+        std::fs::write(&script, FAKE_HANDSHAKE_ADAPTER).unwrap();
+        register_handshake_adapter(&mut studio, &script, &log, "reject");
+
+        let error = studio
+            .start_plugin_debug("go", Path::new("cmd/server/main.go"), Some("device-1"))
+            .expect_err("a rejected initialize must not start a session");
+        assert!(error.contains("initialize"), "{error}");
+        assert!(error.contains("unsupported clientID"), "{error}");
+        assert!(studio.dap_client.is_none(), "failed start keeps no client");
+        assert!(
+            studio.dap_events.is_none(),
+            "failed start keeps no receiver"
+        );
+
+        let log_text = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            log_text.contains("\"command\":\"initialize\""),
+            "{log_text}"
+        );
+        assert!(
+            !log_text.contains("\"command\":\"launch\""),
+            "launch frame must not be sent after a failed initialize: {log_text}"
         );
 
         let _ = std::fs::remove_dir_all(&root);
