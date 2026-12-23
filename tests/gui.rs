@@ -4924,3 +4924,188 @@ fn gradle_home_button_opens_the_gradle_user_home_dialog() {
     assert!(h.query_by_label("Gradle User Home").is_none());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn backup_button_opens_the_backup_and_restore_dialog() {
+    let root = project_with("dialog-backup", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.backup_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Backup").click_accesskit();
+    h.run();
+    assert!(h.state().studio.backup_open, "Backup did not open");
+    assert!(
+        h.query_by_label("Backup and Restore").is_some(),
+        "Backup and Restore window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.backup_package = "com.example.app".to_string();
+    h.state_mut().studio.backup_header_text = "ANDROID BACKUP".to_string();
+    h.state_mut().studio.backup_sets = "7 : com.example.app (backup)\n".to_string();
+    h.state_mut().studio.backup_prefs_before = "theme=dark\nlang=en\n".to_string();
+    h.state_mut().studio.backup_prefs_after = "theme=dark\nlang=en\n".to_string();
+    h.run();
+    h.get_by_label("Check").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("2 preference(s): 2 restored, 0 changed")
+            .is_some(),
+        "backup summary row missing: {:?}",
+        h.state().studio.backup_error
+    );
+    assert!(
+        h.query_by_label_contains("adb shell bmgr restore 7 com.example.app")
+            .is_some(),
+        "backup restore command row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.backup_open);
+    assert!(h.query_by_label("Backup and Restore").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn shell_button_opens_the_device_shell_dialog() {
+    let root = project_with("dialog-shell", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.devshell_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Shell").click_accesskit();
+    h.run();
+    assert!(h.state().studio.devshell_open, "Shell did not open");
+    assert!(
+        h.query_by_label("Device Shell").is_some(),
+        "Device Shell window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    assert!(
+        h.query_by_label_contains("cwd /").is_some(),
+        "shell prompt row missing"
+    );
+    h.state_mut().studio.devshell_output = "total 0\n".to_string();
+    h.run();
+    assert!(
+        h.query_by_label_contains("total 0").is_some(),
+        "shell output row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.devshell_open);
+    assert!(h.query_by_label("Device Shell").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn buildconfig_button_opens_the_build_config_field_dialog() {
+    let root = project_with(
+        "dialog-buildconfig",
+        &[
+            ("a.txt", "alpha"),
+            (
+                "app/build.gradle.kts",
+                "android {\n    defaultConfig {\n    }\n}\n",
+            ),
+        ],
+    );
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.build_field_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("BuildConfig").click_accesskit();
+    h.run();
+    assert!(
+        h.state().studio.build_field_open,
+        "BuildConfig did not open"
+    );
+    assert!(
+        h.query_by_label("BuildConfig Field").is_some(),
+        "BuildConfig Field window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.build_field_name = "API_URL".to_string();
+    h.state_mut().studio.build_field_type = "String".to_string();
+    h.state_mut().studio.build_field_value = "\"https://example.test\"".to_string();
+    h.run();
+    h.get_by_label("Preview").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("1 field(s): API_URL String")
+            .is_some(),
+        "BuildConfig summary row missing: {:?}",
+        h.state().studio.build_field_error
+    );
+    assert!(
+        h.query_by_label_contains("Reference: BuildConfig.API_URL")
+            .is_some(),
+        "BuildConfig reference row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.build_field_open);
+    assert!(h.query_by_label("BuildConfig Field").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn artifacts_button_opens_the_outgoing_artifacts_dialog() {
+    let root = project_with("dialog-artifacts", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+    assert!(!h.state().studio.artifacts_open);
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Artifacts").click_accesskit();
+    h.run();
+    assert!(h.state().studio.artifacts_open, "Artifacts did not open");
+    assert!(
+        h.query_by_label("Outgoing Artifacts").is_some(),
+        "Outgoing Artifacts window missing"
+    );
+    h.get_by_label("Hide Build panel").click_accesskit();
+    h.run();
+
+    h.state_mut().studio.artifacts_listing =
+        ":app debug app-debug.apk apk\n:lib release lib-release.aar aar\n".to_string();
+    h.state_mut().studio.artifacts_module = ":app".to_string();
+    h.state_mut().studio.artifacts_variant = "debug".to_string();
+    h.state_mut().studio.artifacts_outputs_dir = "build/outputs".to_string();
+    h.run();
+    h.get_by_label("Locate").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("build/outputs/debug/app-debug.apk")
+            .is_some(),
+        "artifact path row missing: {:?}",
+        h.state().studio.artifacts_error
+    );
+    assert!(
+        h.query_by_label_contains("2 artifact(s): 1 aar, 1 apk")
+            .is_some(),
+        "artifact summary row missing"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(!h.state().studio.artifacts_open);
+    assert!(h.query_by_label("Outgoing Artifacts").is_none());
+    let _ = fs::remove_dir_all(&root);
+}

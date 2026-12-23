@@ -182,3 +182,52 @@ Verification in the isolated copy (2026-12-21): `cargo check --locked` ok;
 confirmed Escape dismissal for nine previously uncovered dialogs, then was
 removed. These totals are the copy snapshot's; the live tree has since gained
 tests (the handed-in expectation was 69 / 11055).
+
+## Gate 10 appdata a11y failure (2026-12-23)
+
+Scope: `gui::appdata_button_opens_the_application_data_dialog` failed in gate 10
+(full `cargo test --locked --no-fail-fast` at HEAD `f1d371f`): kittest reported
+two `MultilineTextInput` widgets without an accessible name inside the
+"Application Data" window (the Preferences before/after editors), but the test
+passed when run alone.
+
+**Root cause: a stale test binary built from a half-updated tree, not an order
+dependency and not a `labelled_by` limitation.** The shared working tree was
+being edited by another owner while the gate ran. At gate start `tests/gui.rs`
+already contained the new dialog regression tests, including
+`appdata_button_opens_the_application_data_dialog`, but `src/gui.rs` had not yet
+received the `.labelled_by(...)` calls for the two multiline editors. That edit
+landed during the gate run (`src/gui.rs` appeared as modified mid-run) and was
+later committed as `08f14f2` ("...and the appdata a11y fix"). Cargo had already
+compiled the GUI test binary, so the gate exercised post-fix tests against
+pre-fix widget code. The failure listed exactly the two multiline widgets - the
+only two appdata fields that lacked a name before `08f14f2`; every single-line
+field already had one. After the fix the same test passes in the full suite.
+
+**Why there is no order dependency and no column-scope problem:**
+
+- Each test builds its own `egui_kittest::Harness` with a fresh egui `Context`
+  (`tests/gui.rs`, `harness_for` / `harness` / `wide_harness`), so no egui
+  memory or widget id state can leak between tests.
+- `labelled_by` stores the target's `accesskit::NodeId`; NodeIds are unique
+  across the whole tree, so a label inside a `ui.columns` child Ui is no
+  different from a label in the same Ui. egui's `flatten_labelled_by`
+  (`context.rs`) only rewrites chains, and accesskit_consumer resolves the
+  relation by tree id lookup at query time (`NodeRef::write_label`).
+- Empirically: the appdata test passed in 10/10 isolated reruns and the full
+  GUI suite passed in 4 consecutive runs.
+
+**Fix:** none beyond the already-committed `labelled_by(a11y_label_148/149.id)`
+in `appdata_dialog`. `src/gui.rs` was not touched by this pass; its SHA-256 was
+checked before and after (`EB7FED02...F07205`, unchanged).
+
+| Gate | Command | Result |
+|---|---|---|
+| GUI suite (repro) | `cargo test --locked --test gui` | 110 passed, 0 failed |
+| Failing test isolated | `cargo test --locked --test gui appdata_button_opens_the_application_data_dialog` | 1 passed, 10/10 runs |
+| GUI suite (repeat) | `cargo test --locked --test gui` x3 | 110 passed, 0 failed each |
+| library suite | `cargo test --locked --lib` | 11061 passed, 0 failed |
+
+Lesson for gates: a gate run in the shared tree certifies the exact working-tree
+snapshot cargo compiled, not HEAD. Gate 10's single failure was already fixed
+by the time the run finished.
