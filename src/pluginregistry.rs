@@ -60,6 +60,8 @@ pub struct Registry {
     pub filetypes: Vec<(String, String)>,
     /// User-editable settings contributed by accepted plugins.
     pub settings: Vec<PluginSetting>,
+    /// Declared permissions per plugin id (`spawn`, `project-read`, ...).
+    pub capabilities: Vec<(String, Vec<String>)>,
     /// Ids of the plugins whose manifests were accepted.
     pub plugins: Vec<String>,
     /// Problems met while loading; they never abort the scan.
@@ -182,6 +184,7 @@ impl Registry {
         self.toolwindows.clear();
         self.filetypes.clear();
         self.settings.clear();
+        self.capabilities.clear();
         self.plugins.clear();
         self.errors.clear();
 
@@ -195,6 +198,8 @@ impl Registry {
     /// cannot silently replace one that already works.
     pub fn add_manifest(&mut self, manifest: &Manifest) {
         self.plugins.push(manifest.id.clone());
+        self.capabilities
+            .push((manifest.id.clone(), manifest.capabilities.clone()));
         for lsp in &manifest.lsp {
             if self.lsp_for(&lsp.language).is_some() {
                 continue;
@@ -232,6 +237,26 @@ impl Registry {
                 default: setting.default.clone(),
                 options: setting.options.clone(),
             }));
+    }
+
+    /// Permissions a plugin declared, e.g. `["spawn", "project-read"]`.
+    pub fn capabilities_of(&self, plugin: &str) -> &[String] {
+        self.capabilities
+            .iter()
+            .find(|(id, _)| id == plugin)
+            .map(|(_, capabilities)| capabilities.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Record permissions for a plugin registered outside a manifest (host
+    /// adapters, tests). An existing entry is replaced.
+    pub fn add_capabilities(&mut self, plugin: &str, capabilities: &[&str]) {
+        let capabilities: Vec<String> = capabilities.iter().map(|c| (*c).to_string()).collect();
+        if let Some((_, existing)) = self.capabilities.iter_mut().find(|(id, _)| id == plugin) {
+            *existing = capabilities;
+        } else {
+            self.capabilities.push((plugin.to_string(), capabilities));
+        }
     }
 
     /// All settings contributed by accepted plugins.
@@ -1200,6 +1225,43 @@ mod tests {
 
         registry.reload_from_dir(&root).unwrap();
         assert_eq!(registry.settings_for("a-settings").len(), 2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn capabilities_are_registered_added_and_cleared_on_reload() {
+        let root = scratch("capabilities");
+        write_plugin(
+            &root,
+            "a-tools",
+            &format!(
+                "id = \"a-tools\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 capabilities = [\"spawn\", \"project-read\"]\n\
+                 [contributes.run.demo]\nlabel = \"Demo\"\ncommand = \"echo hi\"\n"
+            ),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 1);
+        assert_eq!(
+            registry.capabilities_of("a-tools"),
+            vec!["spawn", "project-read"]
+        );
+        assert!(registry.capabilities_of("missing").is_empty());
+
+        registry.add_capabilities("a-tools", &["network"]);
+        assert_eq!(registry.capabilities_of("a-tools"), vec!["network"]);
+        registry.add_capabilities("host", &["spawn"]);
+        assert_eq!(registry.capabilities_of("host"), vec!["spawn"]);
+
+        registry.reload_from_dir(&root).unwrap();
+        assert_eq!(
+            registry.capabilities_of("a-tools"),
+            vec!["spawn", "project-read"]
+        );
+        assert!(registry.capabilities_of("host").is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

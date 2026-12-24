@@ -9389,6 +9389,26 @@ impl Studio {
         }
     }
 
+    /// Reject launching a plugin that did not declare `capability`.
+    pub(crate) fn require_plugin_capability(
+        &self,
+        plugin: &str,
+        capability: &str,
+    ) -> Result<(), String> {
+        if plugin == "host"
+            || self
+                .plugin_registry
+                .capabilities_of(plugin)
+                .iter()
+                .any(|declared| declared == capability)
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "Plugin `{plugin}` does not declare the `{capability}` capability; add capabilities = [\"{capability}\"] to its plugin.toml."
+        ))
+    }
+
     /// Run one plugin configuration through the Build panel.
     ///
     /// The command is split and expanded by `pluginrun::parts`, resolved on
@@ -9401,6 +9421,7 @@ impl Studio {
         expanded: &str,
         project: &Path,
     ) -> Result<(), String> {
+        self.require_plugin_capability(&run.plugin, "spawn")?;
         let values = self.plugin_run_values(run)?;
         let borrowed: Vec<(&str, &str)> = values
             .iter()
@@ -9548,6 +9569,7 @@ impl Studio {
             .tool_window(key)
             .cloned()
             .ok_or_else(|| format!("Unknown tool window '{key}'."))?;
+        self.require_plugin_capability(&window.plugin, "spawn")?;
         let values = self.tool_window_values(&window)?;
         let borrowed: Vec<(&str, &str)> = values
             .iter()
@@ -31466,6 +31488,11 @@ while ($true) {
         } else {
             "echo plugin-run-ok"
         };
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"echo-plugin\"\napi = 305\ncapabilities = [\"spawn\"]\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
         let run = crate::pluginrun::RunConfig {
             plugin: "echo-plugin".to_string(),
             key: "echo".to_string(),
@@ -31537,6 +31564,11 @@ while ($true) {
         let reader = root.join("read-stdin.bat");
         fs::write(&reader, "@echo off\r\nset /p line=\r\necho GOT:%line%\r\n").unwrap();
         let command = format!("cmd.exe /c {}", reader.display());
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"stdin-plugin\"\napi = 305\ncapabilities = [\"spawn\"]\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
         let run = crate::pluginrun::RunConfig {
             plugin: "stdin-plugin".to_string(),
             key: "echo-stdin".to_string(),
@@ -31633,6 +31665,46 @@ while ($true) {
     }
 
     #[test]
+    fn plugin_runs_and_tool_windows_require_the_declared_spawn_capability() {
+        let root = scratch("plugin-capability-gate");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"no-caps\"\napi = 305\n\
+             [contributes.run.demo]\nlabel = \"Demo\"\ncommand = \"echo hi\"\n\
+             [contributes.toolwindows.echo]\nlabel = \"Echo\"\ncommand = \"echo hi\"\n",
+        )
+        .expect("manifest parses");
+        studio.plugin_registry.add_manifest(&manifest);
+
+        let run = crate::pluginrun::RunConfig {
+            plugin: "no-caps".to_string(),
+            key: "demo".to_string(),
+            label: "Demo".to_string(),
+            command: "echo hi".to_string(),
+            requires: Vec::new(),
+        };
+        let error = studio
+            .start_plugin_run(&run, "echo hi", &root)
+            .expect_err("a run without the spawn capability must be rejected");
+        assert!(error.contains("`spawn`"), "{error}");
+        assert!(error.contains("no-caps"), "{error}");
+
+        let error = studio
+            .open_tool_window("echo")
+            .expect_err("a tool window without the spawn capability must be rejected");
+        assert!(error.contains("`spawn`"), "{error}");
+        assert!(error.contains("no-caps"), "{error}");
+
+        studio
+            .plugin_registry
+            .add_capabilities("no-caps", &["spawn"]);
+        assert!(studio.require_plugin_capability("no-caps", "spawn").is_ok());
+        assert!(studio.require_plugin_capability("host", "spawn").is_ok());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn plugin_settings_persist_to_the_workspace_file() {
         let root = scratch("plugin-settings-persist");
         let file = root.join("workspace.json");
@@ -31674,7 +31746,7 @@ while ($true) {
         let root = scratch("tool-window-echo");
         let mut studio = studio_for(&root);
         let manifest = crate::pluginmanifest::parse(
-            "id = \"tools\"\napi = 305\n\
+            "id = \"tools\"\napi = 305\ncapabilities = [\"spawn\"]\n\
              [contributes.toolwindows.echo]\nlabel = \"Echo\"\n\
              command = \"cmd.exe /c echo tool-window-ok\"\n",
         )
@@ -31721,7 +31793,8 @@ while ($true) {
         let root = scratch("tool-window-vm");
         let mut studio = studio_for(&root);
         let manifest = crate::pluginmanifest::parse(
-            "id = \"tools\"\napi = 305\n\
+            "id = \"tools\"\napi = 305\ncapabilities = [\"spawn\"]\n\
+             [contributes.run.tools]\nlabel = \"Tools\"\ncommand = \"cmd.exe /c echo\"\n\
              [contributes.toolwindows.show]\nlabel = \"Show VM\"\n\
              command = \"cmd.exe /c echo vm={vm_service}\"\nrequires = [\"vm_service\"]\n",
         )
@@ -31736,9 +31809,9 @@ while ($true) {
         let command = "cmd.exe /c echo A Dart VM Service on Redmi is available at: http://127.0.0.1:51234/AbC=/"
             .to_string();
         let run = crate::pluginrun::RunConfig {
-            plugin: "dart-flutter".to_string(),
-            key: "flutter".to_string(),
-            label: "Flutter Run".to_string(),
+            plugin: "tools".to_string(),
+            key: "tools".to_string(),
+            label: "Tools".to_string(),
             command: command.clone(),
             requires: Vec::new(),
         };

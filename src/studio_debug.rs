@@ -147,6 +147,9 @@ impl Studio {
             crate::dartdebug::adapter_for(language, &self.plugin_registry).ok_or_else(|| {
                 format!("No {language} debug adapter is registered (contributes.dap.{language}).")
             })?;
+        if let Some(spec) = self.plugin_registry.dap_for(language) {
+            self.require_plugin_capability(&spec.plugin, "spawn")?;
+        }
         // Java (JDWP) and DAP sessions share the debugger model, so only one
         // backend may be live at a time.
         if self.debug_client.is_some()
@@ -1590,6 +1593,9 @@ mod tests {
                 args: vec!["debug-adapter".to_string()],
                 plugin: "dart-flutter".to_string(),
             });
+        studio
+            .plugin_registry
+            .add_capabilities("dart-flutter", &["spawn"]);
     }
 
     #[test]
@@ -1646,6 +1652,9 @@ mod tests {
                 ],
                 plugin: "go-debug".to_string(),
             });
+        studio
+            .plugin_registry
+            .add_capabilities("go-debug", &["spawn"]);
 
         let summary = studio
             .start_plugin_debug("go", Path::new("cmd/server/main.go"), Some("device-1"))
@@ -1746,6 +1755,9 @@ while ($true) {
                 ],
                 plugin: "dart-flutter".to_string(),
             });
+        studio
+            .plugin_registry
+            .add_capabilities("dart-flutter", &["spawn"]);
 
         // No attached JDWP client: start_dart_debug takes the real DAP path.
         let summary = studio
@@ -1838,6 +1850,9 @@ while ($true) {
                 ],
                 plugin: "dart-flutter".to_string(),
             });
+        studio
+            .plugin_registry
+            .add_capabilities("dart-flutter", &["spawn"]);
 
         // The session start consumes the initialize response; the adapter has
         // already queued the initialized event behind it on its stdout.
@@ -1955,6 +1970,9 @@ while ($true) {
                 ],
                 plugin: "go-debug".to_string(),
             });
+        studio
+            .plugin_registry
+            .add_capabilities("go-debug", &["spawn"]);
     }
 
     #[cfg(windows)]
@@ -2057,6 +2075,9 @@ while ($true) {
                 ],
                 plugin: "dart-flutter".to_string(),
             });
+        studio
+            .plugin_registry
+            .add_capabilities("dart-flutter", &["spawn"]);
 
         // No attached JDWP client: start_dart_debug takes the real DAP path and
         // keeps the adapter in `dap_client`.
@@ -2218,7 +2239,7 @@ while ($true) {
         main_dart: &Path,
     ) {
         let manifest = crate::pluginmanifest::parse(
-            "id = \"dart-flutter\"\napi = 305\n\
+            "id = \"dart-flutter\"\napi = 305\ncapabilities = [\"spawn\"]\n\
              [contributes.dap.dart]\ncommand = \"flutter\"\nargs = [\"debug-adapter\"]\n\
              [contributes.run.flutter]\nlabel = \"Flutter Run\"\n\
              command = \"flutter run -d {device}\"\nrequires = [\"device\"]\n",

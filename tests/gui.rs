@@ -6097,9 +6097,14 @@ fn plugin_registry_dialog_shows_and_applies_plugin_settings() {
 
     h.get_by_label("Settings").click_accesskit();
     h.run();
-    assert!(h.query_by_label("Theme").is_some(), "setting label row missing");
+    assert!(
+        h.query_by_label("Theme").is_some(),
+        "setting label row missing"
+    );
     assert_eq!(
-        h.state().studio.plugin_setting_value("settings-plugin", "theme"),
+        h.state()
+            .studio
+            .plugin_setting_value("settings-plugin", "theme"),
         "dark",
         "manifest default should apply"
     );
@@ -6110,7 +6115,9 @@ fn plugin_registry_dialog_shows_and_applies_plugin_settings() {
         .set_plugin_setting("settings-plugin", "theme", "light");
     h.run();
     assert_eq!(
-        h.state().studio.plugin_setting_value("settings-plugin", "theme"),
+        h.state()
+            .studio
+            .plugin_setting_value("settings-plugin", "theme"),
         "light"
     );
 
@@ -9110,6 +9117,11 @@ fn hot_reload_and_hot_restart_buttons_write_to_a_running_plugin_run() {
     studio.restore_session = false;
     studio.save_actions.ensure_final_newline = false;
     studio.load_project(&root);
+    let manifest = rstudio::pluginmanifest::parse(
+        "id = \"dart-flutter\"\napi = 305\ncapabilities = [\"spawn\"]\n",
+    )
+    .unwrap();
+    studio.plugin_registry.add_manifest(&manifest);
     studio.configs = vec![plugin_hotkey_config(&format!(
         "cmd.exe /c {}",
         reader.display()
@@ -9184,7 +9196,7 @@ fn plugin_tools_dialog_starts_a_contributed_tool_window_and_shows_its_output() {
     studio.save_actions.ensure_final_newline = false;
     studio.load_project(&root);
     let manifest = rstudio::pluginmanifest::parse(
-        "id = \"tools\"\napi = 305\n\
+        "id = \"tools\"\napi = 305\ncapabilities = [\"spawn\"]\n\
          [contributes.toolwindows.echo]\nlabel = \"Echo Tool\"\n\
          command = \"cmd.exe /c echo gui-tool-window-ok\"\n",
     )
@@ -9424,7 +9436,7 @@ fn debug_button_runs_a_dart_session_with_gutter_breakpoint_and_debugger_controls
     studio.save_actions.ensure_final_newline = false;
     studio.load_project(&root);
     let manifest = rstudio::pluginmanifest::parse(
-        "id = \"dart-flutter\"\napi = 305\n\
+        "id = \"dart-flutter\"\napi = 305\ncapabilities = [\"spawn\"]\n\
          [contributes.dap.dart]\ncommand = \"flutter\"\nargs = [\"debug-adapter\"]\n\
          [contributes.run.flutter]\nlabel = \"Flutter Run\"\n\
          command = \"flutter run -d {device}\"\nrequires = [\"device\"]\n",
@@ -9557,7 +9569,7 @@ fn debug_button_reports_a_plugin_configuration_without_a_debug_adapter() {
     studio.save_actions.ensure_final_newline = false;
     studio.load_project(&root);
     let manifest = rstudio::pluginmanifest::parse(
-        "id = \"plain\"\napi = 305\n\
+        "id = \"plain\"\napi = 305\ncapabilities = [\"spawn\"]\n\
          [contributes.run.tool]\nlabel = \"Plain Tool\"\ncommand = \"echo hi\"\n",
     )
     .unwrap();
