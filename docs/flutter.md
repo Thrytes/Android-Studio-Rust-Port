@@ -124,6 +124,16 @@ with a fake Dart server in `dart_editor_commands_ask_the_plugin_server`; the
 real Dart Analysis Server answers the same requests in the opt-in
 `tests/dart_flutter_acceptance.rs`.
 
+Syntax colouring (`src/highlight.rs`) handles `.dart` in both the one-shot
+and incremental editor paths: keywords and core types (`class`, `final`,
+`Future`), annotations (`@override`), line/doc/block comments, strings/chars
+and numbers. It is a hand-written highlighter with fixed colours, not a
+semantic analyser; triple-quoted strings, string interpolation and semantic
+type/function colours are not distinguished. The same keyword table approach
+covers the other common plugin languages (Python, TypeScript/JavaScript, Go,
+C/C++, C#, PHP, Swift, Lua, Ruby, Shell, SQL, YAML, TOML, JSON, HCL,
+Protobuf, GraphQL) with their `#`/`--` comment markers.
+
 ## DevTools and the Widget Inspector
 
 The Build panel's **Plugin Tools** button opens the tool windows contributed by

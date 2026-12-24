@@ -57,8 +57,11 @@ languages:
   32 plugins - 26 language servers and 6 tool-window lint/format tools - with
   an **Install** button and a server-on-PATH status; no manual folder copy is
   needed. It writes `plugin.toml` only and never downloads servers.
-- **Grammar highlighting, per-plugin settings pages (M3, still planned).** Not
-  parsed from the manifest yet.
+- **Built-in syntax colouring (M3, basic).** `src/highlight.rs` colours Dart
+  and the common plugin languages (keywords, comments, strings, numbers,
+  annotations) in the editor, including the incremental token path; it is a
+  hand-written keyword/comment scanner, not a grammar engine. Plugin manifests
+  cannot declare grammars yet, and per-plugin settings pages are still planned.
 
 So "support for language X" today means: the server starts, files are routed
 to it and its diagnostics are shown. The rest of the IDE experience is on the

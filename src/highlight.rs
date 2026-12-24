@@ -146,6 +146,970 @@ const RUST_KEYWORDS: &[&str] = &[
     "Box",
 ];
 
+const DART_KEYWORDS: &[&str] = &[
+    "abstract",
+    "as",
+    "assert",
+    "async",
+    "await",
+    "base",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "covariant",
+    "default",
+    "deferred",
+    "do",
+    "dynamic",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "extension",
+    "external",
+    "factory",
+    "false",
+    "final",
+    "finally",
+    "for",
+    "get",
+    "hide",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "interface",
+    "is",
+    "late",
+    "library",
+    "mixin",
+    "new",
+    "null",
+    "of",
+    "on",
+    "operator",
+    "part",
+    "required",
+    "rethrow",
+    "return",
+    "sealed",
+    "set",
+    "show",
+    "static",
+    "super",
+    "switch",
+    "sync",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "type",
+    "typedef",
+    "var",
+    "void",
+    "when",
+    "while",
+    "with",
+    "yield",
+    "bool",
+    "double",
+    "int",
+    "num",
+    "String",
+    "Object",
+    "List",
+    "Map",
+    "Set",
+    "Iterable",
+    "Future",
+    "Stream",
+    "Null",
+    "Never",
+];
+
+const KOTLIN_KEYWORDS: &[&str] = &[
+    "actual",
+    "abstract",
+    "annotation",
+    "as",
+    "break",
+    "by",
+    "catch",
+    "class",
+    "companion",
+    "const",
+    "constructor",
+    "continue",
+    "crossinline",
+    "data",
+    "do",
+    "else",
+    "enum",
+    "expect",
+    "external",
+    "false",
+    "final",
+    "finally",
+    "for",
+    "fun",
+    "get",
+    "if",
+    "import",
+    "in",
+    "infix",
+    "init",
+    "inline",
+    "inner",
+    "interface",
+    "internal",
+    "is",
+    "lateinit",
+    "noinline",
+    "null",
+    "object",
+    "open",
+    "operator",
+    "out",
+    "override",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "reified",
+    "return",
+    "sealed",
+    "set",
+    "super",
+    "suspend",
+    "tailrec",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typealias",
+    "typeof",
+    "val",
+    "var",
+    "vararg",
+    "when",
+    "where",
+    "while",
+    "Boolean",
+    "Byte",
+    "Char",
+    "Double",
+    "Float",
+    "Int",
+    "Long",
+    "Nothing",
+    "Short",
+    "String",
+    "Unit",
+];
+
+const TYPESCRIPT_KEYWORDS: &[&str] = &[
+    "abstract",
+    "any",
+    "as",
+    "asserts",
+    "async",
+    "await",
+    "bigint",
+    "boolean",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "constructor",
+    "continue",
+    "debugger",
+    "declare",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "from",
+    "function",
+    "get",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "infer",
+    "instanceof",
+    "interface",
+    "is",
+    "keyof",
+    "let",
+    "module",
+    "namespace",
+    "never",
+    "new",
+    "null",
+    "number",
+    "object",
+    "of",
+    "override",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "readonly",
+    "require",
+    "return",
+    "satisfies",
+    "set",
+    "static",
+    "string",
+    "super",
+    "switch",
+    "symbol",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "type",
+    "typeof",
+    "undefined",
+    "unknown",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
+];
+
+const JAVASCRIPT_KEYWORDS: &[&str] = &[
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "from",
+    "function",
+    "get",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "let",
+    "new",
+    "null",
+    "of",
+    "return",
+    "set",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "undefined",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
+];
+
+const PYTHON_KEYWORDS: &[&str] = &[
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "case", "class",
+    "cls", "continue", "def", "del", "dict", "elif", "else", "except", "finally", "float", "for",
+    "from", "global", "if", "import", "in", "int", "is", "lambda", "list", "match", "nonlocal",
+    "not", "or", "pass", "raise", "return", "self", "set", "str", "tuple", "try", "while", "with",
+    "yield",
+];
+
+const GO_KEYWORDS: &[&str] = &[
+    "append",
+    "bool",
+    "break",
+    "byte",
+    "cap",
+    "case",
+    "chan",
+    "close",
+    "complex128",
+    "complex64",
+    "const",
+    "continue",
+    "copy",
+    "default",
+    "defer",
+    "delete",
+    "else",
+    "error",
+    "fallthrough",
+    "false",
+    "float32",
+    "float64",
+    "for",
+    "func",
+    "go",
+    "goto",
+    "if",
+    "import",
+    "int",
+    "int16",
+    "int32",
+    "int64",
+    "int8",
+    "interface",
+    "iota",
+    "len",
+    "make",
+    "map",
+    "new",
+    "nil",
+    "package",
+    "range",
+    "return",
+    "rune",
+    "select",
+    "string",
+    "struct",
+    "switch",
+    "true",
+    "type",
+    "uint",
+    "uint16",
+    "uint32",
+    "uint64",
+    "uint8",
+    "uintptr",
+    "var",
+];
+
+const C_CPP_KEYWORDS: &[&str] = &[
+    "alignas",
+    "alignof",
+    "auto",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "constexpr",
+    "continue",
+    "co_await",
+    "co_return",
+    "co_yield",
+    "decltype",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "explicit",
+    "export",
+    "extern",
+    "false",
+    "final",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "nullptr",
+    "operator",
+    "override",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "requires",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typeid",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "wchar_t",
+    "while",
+    "size_t",
+    "string",
+    "vector",
+];
+
+const CSHARP_KEYWORDS: &[&str] = &[
+    "abstract",
+    "as",
+    "async",
+    "await",
+    "base",
+    "bool",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "checked",
+    "class",
+    "const",
+    "continue",
+    "decimal",
+    "default",
+    "delegate",
+    "do",
+    "double",
+    "dynamic",
+    "else",
+    "enum",
+    "event",
+    "explicit",
+    "extern",
+    "false",
+    "finally",
+    "fixed",
+    "float",
+    "for",
+    "foreach",
+    "goto",
+    "if",
+    "implicit",
+    "in",
+    "init",
+    "int",
+    "interface",
+    "internal",
+    "is",
+    "lock",
+    "long",
+    "namespace",
+    "new",
+    "null",
+    "object",
+    "operator",
+    "out",
+    "override",
+    "params",
+    "private",
+    "protected",
+    "public",
+    "readonly",
+    "record",
+    "ref",
+    "return",
+    "sbyte",
+    "sealed",
+    "short",
+    "sizeof",
+    "stackalloc",
+    "static",
+    "string",
+    "struct",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "uint",
+    "ulong",
+    "unchecked",
+    "unsafe",
+    "ushort",
+    "using",
+    "var",
+    "virtual",
+    "void",
+    "volatile",
+    "while",
+    "with",
+];
+
+const PHP_KEYWORDS: &[&str] = &[
+    "abstract",
+    "and",
+    "array",
+    "as",
+    "bool",
+    "break",
+    "callable",
+    "case",
+    "catch",
+    "class",
+    "clone",
+    "const",
+    "continue",
+    "declare",
+    "default",
+    "do",
+    "echo",
+    "else",
+    "elseif",
+    "empty",
+    "enum",
+    "eval",
+    "exit",
+    "extends",
+    "false",
+    "final",
+    "finally",
+    "float",
+    "fn",
+    "for",
+    "foreach",
+    "function",
+    "global",
+    "goto",
+    "if",
+    "implements",
+    "include",
+    "instanceof",
+    "int",
+    "interface",
+    "isset",
+    "iterable",
+    "list",
+    "match",
+    "mixed",
+    "namespace",
+    "never",
+    "new",
+    "null",
+    "object",
+    "or",
+    "parent",
+    "print",
+    "private",
+    "protected",
+    "public",
+    "readonly",
+    "require",
+    "return",
+    "self",
+    "static",
+    "string",
+    "switch",
+    "throw",
+    "trait",
+    "true",
+    "try",
+    "unset",
+    "use",
+    "var",
+    "void",
+    "while",
+    "xor",
+    "yield",
+];
+
+const SWIFT_KEYWORDS: &[&str] = &[
+    "Any",
+    "Self",
+    "actor",
+    "any",
+    "as",
+    "associatedtype",
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "continue",
+    "convenience",
+    "default",
+    "defer",
+    "deinit",
+    "do",
+    "dynamic",
+    "else",
+    "enum",
+    "extension",
+    "fallthrough",
+    "false",
+    "fileprivate",
+    "final",
+    "for",
+    "func",
+    "guard",
+    "if",
+    "import",
+    "in",
+    "indirect",
+    "init",
+    "inout",
+    "internal",
+    "is",
+    "lazy",
+    "let",
+    "mutating",
+    "nil",
+    "nonmutating",
+    "open",
+    "operator",
+    "optional",
+    "override",
+    "private",
+    "protocol",
+    "public",
+    "repeat",
+    "required",
+    "rethrows",
+    "return",
+    "self",
+    "some",
+    "static",
+    "struct",
+    "subscript",
+    "super",
+    "switch",
+    "throw",
+    "throws",
+    "true",
+    "try",
+    "typealias",
+    "unowned",
+    "var",
+    "weak",
+    "where",
+    "while",
+];
+
+const LUA_KEYWORDS: &[&str] = &[
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
+    "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
+];
+
+const RUBY_KEYWORDS: &[&str] = &[
+    "BEGIN",
+    "END",
+    "alias",
+    "and",
+    "attr_accessor",
+    "attr_reader",
+    "attr_writer",
+    "begin",
+    "break",
+    "case",
+    "class",
+    "def",
+    "defined?",
+    "do",
+    "else",
+    "elsif",
+    "end",
+    "ensure",
+    "extend",
+    "false",
+    "for",
+    "if",
+    "in",
+    "include",
+    "module",
+    "next",
+    "nil",
+    "not",
+    "or",
+    "redo",
+    "require",
+    "require_relative",
+    "rescue",
+    "retry",
+    "return",
+    "self",
+    "super",
+    "then",
+    "true",
+    "undef",
+    "unless",
+    "until",
+    "when",
+    "while",
+    "yield",
+];
+
+const SHELL_KEYWORDS: &[&str] = &[
+    "alias", "break", "case", "cd", "continue", "declare", "do", "done", "echo", "elif", "else",
+    "esac", "eval", "exec", "exit", "export", "false", "fi", "for", "function", "if", "in",
+    "local", "printf", "pwd", "read", "readonly", "return", "select", "set", "shift", "source",
+    "then", "time", "true", "trap", "typeset", "unset", "until", "wait", "while",
+];
+
+const SQL_KEYWORDS: &[&str] = &[
+    "all",
+    "alter",
+    "and",
+    "as",
+    "asc",
+    "avg",
+    "begin",
+    "between",
+    "by",
+    "case",
+    "cast",
+    "check",
+    "coalesce",
+    "commit",
+    "constraint",
+    "count",
+    "create",
+    "default",
+    "delete",
+    "desc",
+    "distinct",
+    "drop",
+    "else",
+    "end",
+    "exists",
+    "false",
+    "foreign",
+    "from",
+    "full",
+    "group",
+    "having",
+    "if",
+    "in",
+    "index",
+    "inner",
+    "insert",
+    "into",
+    "is",
+    "join",
+    "key",
+    "left",
+    "like",
+    "limit",
+    "max",
+    "min",
+    "not",
+    "null",
+    "offset",
+    "on",
+    "or",
+    "order",
+    "outer",
+    "over",
+    "partition",
+    "primary",
+    "procedure",
+    "recursive",
+    "references",
+    "replace",
+    "returns",
+    "right",
+    "rollback",
+    "select",
+    "set",
+    "sum",
+    "table",
+    "then",
+    "transaction",
+    "trigger",
+    "true",
+    "union",
+    "unique",
+    "update",
+    "values",
+    "view",
+    "when",
+    "where",
+    "window",
+    "with",
+];
+
+const YAML_KEYWORDS: &[&str] = &["false", "no", "null", "off", "on", "true", "yes"];
+const TOML_KEYWORDS: &[&str] = &["false", "inf", "nan", "true"];
+const JSON_KEYWORDS: &[&str] = &["false", "null", "true"];
+const HCL_KEYWORDS: &[&str] = &[
+    "data",
+    "false",
+    "for",
+    "if",
+    "in",
+    "locals",
+    "module",
+    "null",
+    "output",
+    "provider",
+    "resource",
+    "terraform",
+    "true",
+    "variable",
+];
+const PROTO_KEYWORDS: &[&str] = &[
+    "bool",
+    "bytes",
+    "double",
+    "enum",
+    "extend",
+    "extensions",
+    "false",
+    "fixed32",
+    "fixed64",
+    "float",
+    "import",
+    "int32",
+    "int64",
+    "map",
+    "max",
+    "message",
+    "oneof",
+    "option",
+    "optional",
+    "package",
+    "public",
+    "repeated",
+    "required",
+    "reserved",
+    "returns",
+    "rpc",
+    "service",
+    "sfixed32",
+    "sfixed64",
+    "sint32",
+    "sint64",
+    "stream",
+    "string",
+    "syntax",
+    "to",
+    "true",
+    "uint32",
+    "uint64",
+    "weak",
+];
+const GRAPHQL_KEYWORDS: &[&str] = &[
+    "directive",
+    "enum",
+    "extend",
+    "false",
+    "fragment",
+    "implements",
+    "input",
+    "interface",
+    "mutation",
+    "null",
+    "on",
+    "query",
+    "repeatable",
+    "scalar",
+    "schema",
+    "subscription",
+    "true",
+    "type",
+    "union",
+];
+
+/// Comment syntax the shared scanner understands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CommentStyle {
+    /// `//` line comments and `/* ... */` block comments (C-like languages).
+    Slash,
+    /// `#` line comments (Python, Ruby, YAML, TOML, HCL).
+    Hash,
+    /// `#` line comments that only start at a shell word boundary.
+    ShellHash,
+    /// `--` line comments (SQL, Lua).
+    Dash,
+}
+
+/// Keyword table and comment style selected by file extension or language id.
+struct LanguageSpec {
+    keywords: &'static [&'static str],
+    style: CommentStyle,
+    case_insensitive: bool,
+}
+
+fn language_spec(extension: &str) -> Option<LanguageSpec> {
+    let (keywords, style, case_insensitive) = match extension {
+        "java" => (JAVA_KEYWORDS, CommentStyle::Slash, false),
+        "kt" | "kts" | "kotlin" => (KOTLIN_KEYWORDS, CommentStyle::Slash, false),
+        "gradle" => (JAVA_KEYWORDS, CommentStyle::Slash, false),
+        "rs" | "rust" => (RUST_KEYWORDS, CommentStyle::Slash, false),
+        "dart" => (DART_KEYWORDS, CommentStyle::Slash, false),
+        "ts" | "tsx" | "typescript" => (TYPESCRIPT_KEYWORDS, CommentStyle::Slash, false),
+        "js" | "jsx" | "mjs" | "cjs" | "javascript" => {
+            (JAVASCRIPT_KEYWORDS, CommentStyle::Slash, false)
+        }
+        "py" | "python" => (PYTHON_KEYWORDS, CommentStyle::Hash, false),
+        "go" => (GO_KEYWORDS, CommentStyle::Slash, false),
+        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "c++" => {
+            (C_CPP_KEYWORDS, CommentStyle::Slash, false)
+        }
+        "cs" | "csharp" => (CSHARP_KEYWORDS, CommentStyle::Slash, false),
+        "php" => (PHP_KEYWORDS, CommentStyle::Slash, false),
+        "swift" => (SWIFT_KEYWORDS, CommentStyle::Slash, false),
+        "lua" => (LUA_KEYWORDS, CommentStyle::Dash, false),
+        "rb" | "ruby" => (RUBY_KEYWORDS, CommentStyle::Hash, false),
+        "sh" | "bash" | "zsh" | "shellscript" => (SHELL_KEYWORDS, CommentStyle::ShellHash, false),
+        "sql" => (SQL_KEYWORDS, CommentStyle::Dash, true),
+        "yaml" | "yml" => (YAML_KEYWORDS, CommentStyle::Hash, false),
+        "toml" => (TOML_KEYWORDS, CommentStyle::Hash, false),
+        "json" | "jsonc" => (JSON_KEYWORDS, CommentStyle::Slash, false),
+        "tf" | "hcl" | "terraform" => (HCL_KEYWORDS, CommentStyle::Hash, false),
+        "proto" | "protobuf" => (PROTO_KEYWORDS, CommentStyle::Slash, false),
+        "graphql" | "gql" => (GRAPHQL_KEYWORDS, CommentStyle::Slash, false),
+        "css" | "scss" | "less" => (&[] as &[&str], CommentStyle::Slash, false),
+        _ => return None,
+    };
+    Some(LanguageSpec {
+        keywords,
+        style,
+        case_insensitive,
+    })
+}
+
+fn is_keyword(word: &str, keywords: &[&str], case_insensitive: bool) -> bool {
+    if case_insensitive {
+        keywords.iter().any(|k| k.eq_ignore_ascii_case(word))
+    } else {
+        keywords.contains(&word)
+    }
+}
+
 fn format(font: &FontId, color: Color32) -> TextFormat {
     TextFormat {
         font_id: font.clone(),
@@ -156,16 +1120,20 @@ fn format(font: &FontId, color: Color32) -> TextFormat {
 
 /// Build a laid-out, coloured job for `text`.
 pub fn layout(text: &str, extension: &str, font: FontId) -> LayoutJob {
-    match extension {
-        "xml" => xml(text, font),
-        "java" | "kt" | "kts" | "gradle" => code(text, font, JAVA_KEYWORDS),
-        "rs" => code(text, font, RUST_KEYWORDS),
-        _ => {
-            let mut job = LayoutJob::default();
-            job.append(text, 0.0, format(&font, BASE));
-            job
-        }
+    if is_markup(extension) {
+        return xml(text, font);
     }
+    let Some(spec) = language_spec(extension) else {
+        let mut job = LayoutJob::default();
+        job.append(text, 0.0, format(&font, BASE));
+        return job;
+    };
+    code_styled(text, font, spec.keywords, spec.style, spec.case_insensitive)
+}
+
+/// Extensions rendered by the tag/attribute colourer.
+fn is_markup(extension: &str) -> bool {
+    matches!(extension, "xml" | "html" | "htm" | "vue" | "svelte")
 }
 
 fn push(job: &mut LayoutJob, font: &FontId, text: &str, color: Color32) {
@@ -175,7 +1143,21 @@ fn push(job: &mut LayoutJob, font: &FontId, text: &str, color: Color32) {
     job.append(text, 0.0, format(font, color));
 }
 
+#[cfg(test)]
 fn code(text: &str, font: FontId, keywords: &[&str]) -> LayoutJob {
+    code_styled(text, font, keywords, CommentStyle::Slash, false)
+}
+
+/// Shared C-like/code scanner. `style` selects which comment markers are
+/// recognised so Python floor division (`//`) or shell `${#var}` are not
+/// mistaken for comments.
+fn code_styled(
+    text: &str,
+    font: FontId,
+    keywords: &[&str],
+    style: CommentStyle,
+    case_insensitive: bool,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     let bytes: Vec<char> = text.chars().collect();
     let mut i = 0;
@@ -183,8 +1165,19 @@ fn code(text: &str, font: FontId, keywords: &[&str]) -> LayoutJob {
     while i < bytes.len() {
         let c = bytes[i];
 
-        // Line comment.
-        if c == '/' && i + 1 < bytes.len() && bytes[i + 1] == '/' {
+        // Line comment for the selected style.
+        let line_comment = match style {
+            CommentStyle::Slash => c == '/' && bytes.get(i + 1) == Some(&'/'),
+            CommentStyle::Hash => c == '#',
+            CommentStyle::ShellHash => {
+                c == '#'
+                    && (i == 0
+                        || bytes[i - 1].is_whitespace()
+                        || matches!(bytes[i - 1], ';' | '&' | '|' | '(' | ')'))
+            }
+            CommentStyle::Dash => c == '-' && bytes.get(i + 1) == Some(&'-'),
+        };
+        if line_comment {
             let start = i;
             while i < bytes.len() && bytes[i] != '\n' {
                 i += 1;
@@ -197,20 +1190,27 @@ fn code(text: &str, font: FontId, keywords: &[&str]) -> LayoutJob {
             );
             continue;
         }
-        // Block comment.
-        if c == '/' && i + 1 < bytes.len() && bytes[i + 1] == '*' {
+        // Block comment (C-like and SQL/Lua style `--` languages that also
+        // allow `/* ... */`; Python/Ruby/YAML/HCL do not).
+        if matches!(style, CommentStyle::Slash | CommentStyle::Dash)
+            && c == '/'
+            && bytes.get(i + 1) == Some(&'*')
+        {
             let start = i;
             i += 2;
             while i + 1 < bytes.len() && !(bytes[i] == '*' && bytes[i + 1] == '/') {
                 i += 1;
             }
             i = (i + 2).min(bytes.len());
-            push(
-                &mut job,
-                &font,
-                &bytes[start..i].iter().collect::<String>(),
-                COMMENT,
-            );
+            // Newlines stay uncoloured so one-shot layout matches the
+            // incremental line-based lexer, which emits `ws:\n` per line.
+            let slice: String = bytes[start..i].iter().collect();
+            for (n, part) in slice.split('\n').enumerate() {
+                if n > 0 {
+                    push(&mut job, &font, "\n", BASE);
+                }
+                push(&mut job, &font, part, COMMENT);
+            }
             continue;
         }
         // String or char literal (single line, which is enough for the demo).
@@ -261,7 +1261,7 @@ fn code(text: &str, font: FontId, keywords: &[&str]) -> LayoutJob {
                 i += 1;
             }
             let word: String = bytes[start..i].iter().collect();
-            let color = if keywords.contains(&word.as_str()) {
+            let color = if is_keyword(&word, keywords, case_insensitive) {
                 KEYWORD
             } else {
                 BASE
@@ -296,19 +1296,104 @@ pub fn layout_tokens(tokens: &[String], text: &str, extension: &str, font: FontI
         tokens.to_vec()
     };
     match extension {
-        "xml" => xml_tokens(&tokens, font),
-        "java" | "kt" | "kts" | "gradle" => code_tokens(&tokens, font, JAVA_KEYWORDS),
-        "rs" => code_tokens(&tokens, font, RUST_KEYWORDS),
+        "xml" | "html" | "htm" | "vue" | "svelte" => xml_tokens(&tokens, font),
+        "java" | "gradle" => code_tokens(&tokens, font, JAVA_KEYWORDS, false),
+        "rs" => code_tokens(&tokens, font, RUST_KEYWORDS, false),
+        "kt" | "kts" | "kotlin" => code_tokens(&tokens, font, KOTLIN_KEYWORDS, false),
         _ => {
-            let mut job = LayoutJob::default();
-            job.append(text, 0.0, format(&font, BASE));
-            job
+            let Some(spec) = language_spec(extension) else {
+                let mut job = LayoutJob::default();
+                job.append(text, 0.0, format(&font, BASE));
+                return job;
+            };
+            let comments_differ = matches!(
+                spec.style,
+                CommentStyle::Hash | CommentStyle::ShellHash | CommentStyle::Dash
+            );
+            if comments_differ {
+                // The incremental lexer only knows `//` and `/* */`. If those
+                // appeared in a hash/`--` language they were mis-tagged, so use
+                // the language-aware one-shot scanner for this frame.
+                if tokens.iter().any(|t| t.starts_with("cmt:")) {
+                    return layout(text, extension, font);
+                }
+                let retagged = retag_comments(&tokens, spec.style);
+                code_tokens(&retagged, font, spec.keywords, spec.case_insensitive)
+            } else {
+                code_tokens(&tokens, font, spec.keywords, spec.case_insensitive)
+            }
         }
     }
 }
 
+/// Re-tag `#` / `--` line comments in a generic token stream so the cached
+/// path colours the same characters as [`layout`]. Newlines stay `ws` tokens
+/// and end a comment; token text is never changed.
+fn retag_comments(tokens: &[String], style: CommentStyle) -> Vec<String> {
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut in_comment = false;
+    let mut boundary = true;
+    let mut i = 0;
+    while i < tokens.len() {
+        let (kind, text) = tokens[i].split_once(':').unwrap_or(("raw", &tokens[i]));
+        if in_comment {
+            if text.contains('\n') {
+                out.push(tokens[i].clone());
+                in_comment = false;
+                boundary = true;
+            } else {
+                out.push(format!("cmt:{text}"));
+            }
+            i += 1;
+            continue;
+        }
+        let marker = match style {
+            CommentStyle::Hash => kind == "punct" && text == "#",
+            CommentStyle::ShellHash => kind == "punct" && text == "#" && boundary,
+            CommentStyle::Dash => {
+                kind == "punct"
+                    && text == "-"
+                    && i + 1 < tokens.len()
+                    && tokens[i + 1]
+                        .split_once(':')
+                        .map(|(k, t)| k == "punct" && t == "-")
+                        .unwrap_or(false)
+            }
+            CommentStyle::Slash => false,
+        };
+        if marker {
+            in_comment = true;
+            if style == CommentStyle::Dash {
+                out.push("cmt:-".to_string());
+                out.push("cmt:-".to_string());
+                i += 2;
+            } else {
+                out.push("cmt:#".to_string());
+                i += 1;
+            }
+            continue;
+        }
+        out.push(tokens[i].clone());
+        if text.contains('\n') {
+            boundary = true;
+        } else {
+            boundary = kind == "ws"
+                || (style == CommentStyle::ShellHash
+                    && kind == "punct"
+                    && matches!(text, ";" | "&" | "|" | "(" | ")"));
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Colour a token stream from the incremental lexer.
-fn code_tokens(tokens: &[String], font: FontId, keywords: &[&str]) -> LayoutJob {
+fn code_tokens(
+    tokens: &[String],
+    font: FontId,
+    keywords: &[&str],
+    case_insensitive: bool,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     for token in tokens {
         let (kind, text) = token.split_once(':').unwrap_or(("raw", token));
@@ -320,7 +1405,7 @@ fn code_tokens(tokens: &[String], font: FontId, keywords: &[&str]) -> LayoutJob 
             "injkw" => INJECTION,
             "injnum" => NUMBER,
             "injstr" => STRING,
-            "id" if keywords.contains(&text) => KEYWORD,
+            "id" if is_keyword(text, keywords, case_insensitive) => KEYWORD,
             _ => BASE,
         };
         push(&mut job, &font, text, color);
@@ -1244,6 +2329,24 @@ mod tests {
         tokens_for_lines(text, 1, text.split('\n').count())
     }
 
+    fn per_char_colors(job: &LayoutJob) -> Vec<(char, Color32)> {
+        let mut out = Vec::new();
+        for section in &job.sections {
+            let text = &job.text[section.byte_range.start.0..section.byte_range.end.0];
+            out.extend(text.chars().map(|c| (c, section.format.color)));
+        }
+        out
+    }
+
+    fn char_color(job: &LayoutJob, needle: &str) -> Option<Color32> {
+        let chars = per_char_colors(job);
+        let needle: Vec<char> = needle.chars().collect();
+        chars
+            .windows(needle.len())
+            .find(|w| w.iter().map(|(c, _)| *c).eq(needle.iter().copied()))
+            .map(|w| w[0].1)
+    }
+
     #[test]
     fn java_keywords_and_strings_are_coloured() {
         let job = code(
@@ -1553,5 +2656,126 @@ mod tests {
         let retagged = retag_injections(&tokens, text);
         assert_eq!(tokens_text(&retagged), text);
         assert!(retagged.iter().any(|t| t.starts_with("injkw:SELECT")));
+    }
+
+    #[test]
+    fn dart_keywords_comments_strings_annotations_and_numbers_are_coloured() {
+        let text = "class Point {\n  @override\n  void draw() {\n    final label = 'p';\n    return 42; // note\n  }\n}\n";
+        let font = FontId::monospace(13.0);
+        let job = layout(text, "dart", font.clone());
+        assert_eq!(char_color(&job, "class"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "void"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "final"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "@override"), Some(ANNOTATION));
+        assert_eq!(char_color(&job, "'p'"), Some(STRING));
+        assert_eq!(char_color(&job, "42"), Some(NUMBER));
+        assert_eq!(char_color(&job, "// note"), Some(COMMENT));
+
+        let cached = layout_tokens(&all_tokens(text), text, "dart", font);
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+    }
+
+    #[test]
+    fn dart_block_comments_and_doc_comments_are_coloured() {
+        let text = "/// doc\n/* block\n   still */\nclass A {}\n";
+        let font = FontId::monospace(13.0);
+        let job = layout(text, "dart", font.clone());
+        assert_eq!(char_color(&job, "/// doc"), Some(COMMENT));
+        assert_eq!(char_color(&job, "/* block"), Some(COMMENT));
+        assert_eq!(char_color(&job, "still */"), Some(COMMENT));
+        assert_eq!(char_color(&job, "class"), Some(KEYWORD));
+
+        let cached = layout_tokens(&all_tokens(text), text, "dart", font);
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+    }
+
+    #[test]
+    fn python_hash_comments_are_coloured_and_floor_division_is_not_a_comment() {
+        let font = FontId::monospace(13.0);
+        let text = "x = 1  # note\ny = \"# not comment\"\n";
+        let job = layout(text, "py", font.clone());
+        assert_eq!(char_color(&job, "# note"), Some(COMMENT));
+        assert_eq!(char_color(&job, "\"# not comment\""), Some(STRING));
+        let cached = layout_tokens(&all_tokens(text), text, "py", font.clone());
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+
+        let division = "def half(x):  # trailing\n    return x // 2\n";
+        let job = layout(division, "py", font.clone());
+        assert_eq!(char_color(&job, "def"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "# trailing"), Some(COMMENT));
+        assert_eq!(char_color(&job, "//"), Some(BASE));
+        let cached = layout_tokens(&all_tokens(division), division, "py", font);
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+    }
+
+    #[test]
+    fn sql_keywords_are_case_insensitive_and_dash_comments_are_coloured() {
+        let text = "SELECT id FROM t -- note\nwhere x = 1";
+        let font = FontId::monospace(13.0);
+        let job = layout(text, "sql", font.clone());
+        assert_eq!(char_color(&job, "SELECT"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "FROM"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "where"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "-- note"), Some(COMMENT));
+        assert_eq!(char_color(&job, "1"), Some(NUMBER));
+
+        let cached = layout_tokens(&all_tokens(text), text, "sql", font);
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+    }
+
+    #[test]
+    fn shell_hash_comments_respect_word_boundaries() {
+        let text = "echo \"x\" # note\nlen=${#arr}\n";
+        let font = FontId::monospace(13.0);
+        let job = layout(text, "sh", font.clone());
+        assert_eq!(char_color(&job, "echo"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "# note"), Some(COMMENT));
+        assert_eq!(char_color(&job, "${#arr}"), Some(BASE));
+
+        let cached = layout_tokens(&all_tokens(text), text, "sh", font);
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+    }
+
+    #[test]
+    fn html_is_coloured_by_the_markup_highlighter() {
+        let job = layout("<p class=\"x\">hi</p>", "html", FontId::monospace(13.0));
+        let colors = colors(&job);
+        assert!(colors.contains(&TAG));
+        assert!(colors.contains(&STRING));
+    }
+
+    #[test]
+    fn plugin_languages_have_keyword_highlighting() {
+        let cases = [
+            ("dart", "class"),
+            ("kt", "fun"),
+            ("rust", "fn"),
+            ("py", "def"),
+            ("ts", "interface"),
+            ("js", "function"),
+            ("go", "func"),
+            ("cpp", "template"),
+            ("cs", "namespace"),
+            ("php", "function"),
+            ("swift", "func"),
+            ("lua", "local"),
+            ("rb", "def"),
+            ("sh", "if"),
+            ("sql", "select"),
+            ("yaml", "true"),
+            ("toml", "true"),
+            ("json", "true"),
+            ("tf", "resource"),
+            ("proto", "message"),
+            ("graphql", "query"),
+        ];
+        for (ext, word) in cases {
+            let job = layout(word, ext, FontId::monospace(13.0));
+            assert_eq!(
+                char_color(&job, word),
+                Some(KEYWORD),
+                "{ext} should colour {word}"
+            );
+        }
     }
 }
