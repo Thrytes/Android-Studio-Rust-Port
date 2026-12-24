@@ -26,6 +26,23 @@ pub struct ServerSpec {
     pub plugin: String,
 }
 
+/// One user-editable setting contributed by a plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSetting {
+    /// Id of the plugin that contributed the setting.
+    pub plugin: String,
+    /// Key from the table header.
+    pub key: String,
+    /// Label shown in the Plugins dialog.
+    pub label: String,
+    /// Value kind; decides the editor widget.
+    pub kind: crate::pluginmanifest::SettingKind,
+    /// Default value before the user overrides it.
+    pub default: String,
+    /// Allowed values for a `choice` kind.
+    pub options: Vec<String>,
+}
+
 /// Resolved plugin contributions for the host.
 #[derive(Debug, Clone, Default)]
 pub struct Registry {
@@ -41,6 +58,8 @@ pub struct Registry {
     pub toolwindows: Vec<crate::pluginrun::ToolWindow>,
     /// File extension to language id pairs contributed by accepted plugins.
     pub filetypes: Vec<(String, String)>,
+    /// User-editable settings contributed by accepted plugins.
+    pub settings: Vec<PluginSetting>,
     /// Ids of the plugins whose manifests were accepted.
     pub plugins: Vec<String>,
     /// Problems met while loading; they never abort the scan.
@@ -162,6 +181,7 @@ impl Registry {
         self.templates.clear();
         self.toolwindows.clear();
         self.filetypes.clear();
+        self.settings.clear();
         self.plugins.clear();
         self.errors.clear();
 
@@ -203,6 +223,28 @@ impl Registry {
         self.toolwindows
             .extend(crate::pluginrun::tool_windows(manifest));
         self.filetypes.extend(manifest.filetypes.iter().cloned());
+        self.settings
+            .extend(manifest.settings.iter().map(|setting| PluginSetting {
+                plugin: manifest.id.clone(),
+                key: setting.key.clone(),
+                label: setting.label.clone(),
+                kind: setting.kind,
+                default: setting.default.clone(),
+                options: setting.options.clone(),
+            }));
+    }
+
+    /// All settings contributed by accepted plugins.
+    pub fn settings(&self) -> &[PluginSetting] {
+        &self.settings
+    }
+
+    /// Settings contributed by `plugin`, in manifest order.
+    pub fn settings_for(&self, plugin: &str) -> Vec<&PluginSetting> {
+        self.settings
+            .iter()
+            .filter(|setting| setting.plugin == plugin)
+            .collect()
     }
 
     /// The tool window contributed under `key`, if any.
@@ -1118,6 +1160,46 @@ mod tests {
                 ("kt".to_string(), "kotlin".to_string()),
             ]
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn settings_are_registered_with_their_plugin_and_rebuilt_on_reload() {
+        let root = scratch("settings");
+        write_plugin(
+            &root,
+            "a-settings",
+            &format!(
+                "id = \"a-settings\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 [contributes.settings.theme]\n\
+                 label = \"Theme\"\n\
+                 type = \"choice\"\n\
+                 default = \"dark\"\n\
+                 options = [\"light\", \"dark\"]\n\
+                 [contributes.settings.verbose]\n\
+                 type = \"bool\"\n\
+                 default = \"false\"\n"
+            ),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 1);
+        assert_eq!(registry.settings.len(), 2);
+        let theme = registry.settings_for("a-settings");
+        assert_eq!(theme.len(), 2);
+        assert_eq!(theme[0].key, "theme");
+        assert_eq!(theme[0].label, "Theme");
+        assert_eq!(theme[0].kind, crate::pluginmanifest::SettingKind::Choice);
+        assert_eq!(theme[0].default, "dark");
+        assert_eq!(theme[0].options, vec!["light", "dark"]);
+        assert_eq!(theme[1].key, "verbose");
+        assert_eq!(theme[1].kind, crate::pluginmanifest::SettingKind::Bool);
+        assert!(registry.settings_for("missing").is_empty());
+
+        registry.reload_from_dir(&root).unwrap();
+        assert_eq!(registry.settings_for("a-settings").len(), 2);
 
         let _ = fs::remove_dir_all(&root);
     }

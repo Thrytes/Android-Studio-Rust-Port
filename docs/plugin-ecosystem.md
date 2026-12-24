@@ -61,7 +61,12 @@ languages:
   and the common plugin languages (keywords, comments, strings, numbers,
   annotations) in the editor, including the incremental token path; it is a
   hand-written keyword/comment scanner, not a grammar engine. Plugin manifests
-  cannot declare grammars yet, and per-plugin settings pages are still planned.
+  cannot declare grammars yet.
+- **Per-plugin settings page (M3).** `[contributes.settings.<key>]` manifest
+  tables declare editable settings (label, type - string/bool/number/choice -
+  default and `options` for choice). The Plugins dialog renders a page per
+  plugin; overrides persist in the workspace settings, and command templates
+  can consume the effective value as `{settings.<key>}`.
 
 So "support for language X" today means: the server starts, files are routed
 to it and its diagnostics are shown. The rest of the IDE experience is on the

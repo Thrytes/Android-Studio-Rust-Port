@@ -1976,7 +1976,30 @@ fn default_recovery_root() -> PathBuf {
     }
 }
 
+// Thread-local override of the workspace settings file path for tests, so a
+// test never writes into the real `%APPDATA%` `workspace.json`. It is
+// thread-local so parallel tests cannot redirect each other's settings I/O.
+#[cfg(test)]
+thread_local! {
+    static TEST_SETTINGS_PATH: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn test_settings_path() -> Option<PathBuf> {
+    TEST_SETTINGS_PATH.with(|path| path.borrow().clone())
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_settings_path(path: Option<PathBuf>) {
+    TEST_SETTINGS_PATH.with(|slot| *slot.borrow_mut() = path);
+}
+
 fn settings_path() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(path) = test_settings_path() {
+        return Some(path);
+    }
     // A second window gets its own settings file (RS-010): the launcher sets
     // RUSTSTUDIO_WORKSPACE so two windows never overwrite each other's state.
     if let Ok(path) = std::env::var(crate::multiwindow::WORKSPACE_ENV) {
@@ -2061,6 +2084,44 @@ fn save_file_associations(associations: &[(String, String)]) {
         value = serde_json::json!({});
     }
     value["file_associations"] = serde_json::json!(associations);
+    write_settings(&value);
+}
+
+/// Load per-plugin setting overrides from the workspace settings.
+fn load_plugin_settings(
+) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
+    let mut overrides = std::collections::BTreeMap::new();
+    let json = settings_json();
+    let Some(table) = json
+        .get("plugin_settings")
+        .and_then(|value| value.as_object())
+    else {
+        return overrides;
+    };
+    for (plugin, row) in table {
+        let Some(row) = row.as_object() else {
+            continue;
+        };
+        let mut entries = std::collections::BTreeMap::new();
+        for (key, value) in row {
+            if let Some(text) = value.as_str() {
+                entries.insert(key.clone(), text.to_string());
+            }
+        }
+        overrides.insert(plugin.clone(), entries);
+    }
+    overrides
+}
+
+/// Persist per-plugin setting overrides in the workspace settings.
+fn save_plugin_settings(
+    overrides: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    value["plugin_settings"] = serde_json::json!(overrides);
     write_settings(&value);
 }
 
@@ -2791,6 +2852,11 @@ pub struct Studio {
     pub tool_window: Option<ToolWindowSession>,
     /// Whether the Plugin Tools window is shown.
     pub tool_window_open: bool,
+    /// User overrides for plugin settings (plugin -> key -> value).
+    pub plugin_settings:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// Which plugins have their settings expander open in the Plugins dialog.
+    pub plugin_settings_open: std::collections::HashSet<String>,
     /// Tool windows.
     pub show_project: bool,
     pub show_build: bool,
@@ -4649,6 +4715,8 @@ impl Studio {
             plugin_registry: crate::pluginregistry::Registry::new(),
             tool_window: None,
             tool_window_open: false,
+            plugin_settings: load_plugin_settings(),
+            plugin_settings_open: std::collections::HashSet::new(),
             show_project: true,
             show_build: false,
             show_structure: false,
@@ -5843,7 +5911,7 @@ impl Studio {
         if crate::pluginrun::device_required(run) && self.selected_device.is_none() {
             return Err("Select a device first.".to_string());
         }
-        Ok(vec![
+        let mut values = vec![
             (
                 "device".to_string(),
                 self.selected_device.clone().unwrap_or_default(),
@@ -5855,7 +5923,14 @@ impl Studio {
                     .map(|path| path.display().to_string())
                     .unwrap_or_default(),
             ),
-        ])
+        ];
+        for setting in self.plugin_registry.settings_for(&run.plugin) {
+            values.push((
+                format!("settings.{}", setting.key),
+                self.plugin_setting_value(&run.plugin, &setting.key),
+            ));
+        }
+        Ok(values)
     }
 
     /// Expand a plugin run template for the selected device.
@@ -9377,6 +9452,43 @@ impl Studio {
         &self.plugin_registry.toolwindows
     }
 
+    /// Effective value of a plugin setting: the user override when present,
+    /// otherwise the manifest default.
+    pub fn plugin_setting_value(&self, plugin: &str, key: &str) -> String {
+        if let Some(override_) = self
+            .plugin_settings
+            .get(plugin)
+            .and_then(|entries| entries.get(key))
+        {
+            return override_.clone();
+        }
+        self.plugin_registry
+            .settings_for(plugin)
+            .into_iter()
+            .find(|setting| setting.key == key)
+            .map(|setting| setting.default.clone())
+            .unwrap_or_default()
+    }
+
+    /// Set a plugin setting override and persist it. An empty value removes
+    /// the override so the manifest default applies again.
+    pub fn set_plugin_setting(&mut self, plugin: &str, key: &str, value: &str) {
+        if value.is_empty() {
+            if let Some(entries) = self.plugin_settings.get_mut(plugin) {
+                entries.remove(key);
+                if entries.is_empty() {
+                    self.plugin_settings.remove(plugin);
+                }
+            }
+        } else {
+            self.plugin_settings
+                .entry(plugin.to_string())
+                .or_default()
+                .insert(key.to_string(), value.to_string());
+        }
+        save_plugin_settings(&self.plugin_settings);
+    }
+
     /// Values a tool window command is expanded with.
     ///
     /// `{project}` is the open project root, `{device}` the selected device
@@ -9409,14 +9521,21 @@ impl Studio {
                     .to_string(),
             );
         }
-        Ok(vec![
+        let mut values = vec![
             ("project".to_string(), project),
             (
                 "device".to_string(),
                 self.selected_device.clone().unwrap_or_default(),
             ),
             ("vm_service".to_string(), vm_service.unwrap_or_default()),
-        ])
+        ];
+        for setting in self.plugin_registry.settings_for(&window.plugin) {
+            values.push((
+                format!("settings.{}", setting.key),
+                self.plugin_setting_value(&window.plugin, &setting.key),
+            ));
+        }
+        Ok(values)
     }
 
     /// Start a plugin tool window command and show its output.
@@ -31462,6 +31581,88 @@ while ($true) {
             studio.send_run_input("r").unwrap_err(),
             "Nothing is running."
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_run_values_and_tool_window_values_expand_settings() {
+        let root = scratch("plugin-settings-values");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"a-settings\"\napi = 1\n\
+             [contributes.run.demo]\nlabel = \"Demo\"\ncommand = \"echo {settings.theme} {settings.verbose}\"\n\
+             [contributes.settings.theme]\nlabel = \"Theme\"\ntype = \"choice\"\n\
+             default = \"dark\"\noptions = [\"light\", \"dark\"]\n\
+             [contributes.settings.verbose]\ntype = \"bool\"\ndefault = \"false\"\n",
+        )
+        .expect("settings manifest parses");
+        studio.plugin_registry.add_manifest(&manifest);
+
+        let run = crate::pluginrun::RunConfig {
+            plugin: "a-settings".to_string(),
+            key: "demo".to_string(),
+            label: "Demo".to_string(),
+            command: "echo {settings.theme}".to_string(),
+            requires: Vec::new(),
+        };
+        assert_eq!(studio.plugin_run_command(&run).unwrap(), "echo dark");
+
+        studio.set_plugin_setting("a-settings", "theme", "light");
+        assert_eq!(studio.plugin_run_command(&run).unwrap(), "echo light");
+        assert_eq!(
+            studio.plugin_setting_value("a-settings", "verbose"),
+            "false"
+        );
+
+        let window = crate::pluginrun::ToolWindow {
+            plugin: "a-settings".to_string(),
+            key: "devtools".to_string(),
+            label: "DevTools".to_string(),
+            command: "tool {settings.theme}".to_string(),
+            requires: Vec::new(),
+        };
+        let values = studio.tool_window_values(&window).unwrap();
+        assert!(
+            values
+                .iter()
+                .any(|(key, value)| key == "settings.theme" && value == "light"),
+            "{values:?}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_settings_persist_to_the_workspace_file() {
+        let root = scratch("plugin-settings-persist");
+        let file = root.join("workspace.json");
+        set_test_settings_path(Some(file.clone()));
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"a-settings\"\napi = 1\n\
+             [contributes.settings.theme]\ntype = \"string\"\ndefault = \"dark\"\n",
+        )
+        .expect("settings manifest parses");
+        studio.plugin_registry.add_manifest(&manifest);
+        assert_eq!(studio.plugin_setting_value("a-settings", "theme"), "dark");
+        studio.set_plugin_setting("a-settings", "theme", "light");
+        assert_eq!(studio.plugin_setting_value("a-settings", "theme"), "light");
+        assert!(file.exists(), "workspace settings file was not written");
+
+        let mut reloaded = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
+        reloaded.restore_session = false;
+        reloaded.local_history_root = None;
+        reloaded.recovery_root = root.join("recovery-root");
+        assert_eq!(
+            reloaded
+                .plugin_settings
+                .get("a-settings")
+                .and_then(|entries| entries.get("theme")),
+            Some(&"light".to_string()),
+            "saved override did not reload"
+        );
+
+        set_test_settings_path(None);
         let _ = fs::remove_dir_all(&root);
     }
 

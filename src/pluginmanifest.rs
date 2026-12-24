@@ -37,6 +37,8 @@ pub struct Manifest {
     pub toolwindows: Vec<ToolWindowContribution>,
     /// File extension to language id pairs.
     pub filetypes: Vec<(String, String)>,
+    /// User-editable settings shown in the Plugins dialog.
+    pub settings: Vec<SettingContribution>,
 }
 
 /// A tool window backed by a command: `[contributes.toolwindows.devtools]`.
@@ -111,6 +113,58 @@ pub struct CommandContribution {
     pub label: String,
     /// Command template, may contain `{placeholders}`.
     pub command: String,
+}
+
+/// The value a plugin setting accepts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SettingKind {
+    /// Free-form text.
+    #[default]
+    String,
+    /// `true` / `false` toggle.
+    Bool,
+    /// A number (edited as text).
+    Number,
+    /// One of [`SettingContribution::options`].
+    Choice,
+}
+
+impl SettingKind {
+    /// Parse a manifest `type` value; unknown names are `None`.
+    pub fn parse(name: &str) -> Option<SettingKind> {
+        match name {
+            "string" => Some(SettingKind::String),
+            "bool" => Some(SettingKind::Bool),
+            "number" => Some(SettingKind::Number),
+            "choice" => Some(SettingKind::Choice),
+            _ => None,
+        }
+    }
+
+    /// The manifest `type` name for this kind.
+    pub fn name(self) -> &'static str {
+        match self {
+            SettingKind::String => "string",
+            SettingKind::Bool => "bool",
+            SettingKind::Number => "number",
+            SettingKind::Choice => "choice",
+        }
+    }
+}
+
+/// A user-editable setting: `[contributes.settings.<key>]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingContribution {
+    /// Key from the table header; also the fallback label.
+    pub key: String,
+    /// Label shown in the Plugins dialog.
+    pub label: String,
+    /// Value kind; decides the editor widget.
+    pub kind: SettingKind,
+    /// Default value shown before the user overrides it.
+    pub default: String,
+    /// Allowed values for [`SettingKind::Choice`].
+    pub options: Vec<String>,
 }
 
 /// The API number packs `<major> * 100 + <minor>`, matching
@@ -234,6 +288,26 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
                 let language = string_value(value, key, line)?;
                 manifest.filetypes.push((key.to_string(), language));
             }
+            Section::Settings(table_key) => {
+                let contribution = settings_entry(&mut manifest, table_key);
+                match key {
+                    "label" => contribution.label = string_value(value, key, line)?,
+                    "type" => {
+                        let kind = string_value(value, key, line)?;
+                        contribution.kind = SettingKind::parse(&kind).ok_or_else(|| {
+                            line_error(
+                                line,
+                                &format!(
+                                    "unknown setting type `{kind}` (expected string, bool, number or choice)"
+                                ),
+                            )
+                        })?;
+                    }
+                    "default" => contribution.default = string_value(value, key, line)?,
+                    "options" => contribution.options = array_value(value, key, line)?,
+                    _ => {}
+                }
+            }
             Section::Other => {}
         }
     }
@@ -294,6 +368,14 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         if contribution.command.trim().is_empty() {
             return Err(format!(
                 "tool window contribution `contributes.toolwindows.{}` is missing the required `command` field",
+                contribution.key
+            ));
+        }
+    }
+    for contribution in &manifest.settings {
+        if contribution.kind == SettingKind::Choice && contribution.options.is_empty() {
+            return Err(format!(
+                "setting `{}` has type `choice` but no `options` array",
                 contribution.key
             ));
         }
@@ -373,6 +455,20 @@ pub fn to_text(manifest: &Manifest) -> String {
             out.push_str(&format!("{key} = {}\n", quote(language)));
         }
     }
+    for contribution in &manifest.settings {
+        out.push_str(&format!("\n[contributes.settings.{}]\n", contribution.key));
+        out.push_str(&format!("label = {}\n", quote(&contribution.label)));
+        out.push_str(&format!("type = {}\n", quote(contribution.kind.name())));
+        if !contribution.default.is_empty() {
+            out.push_str(&format!("default = {}\n", quote(&contribution.default)));
+        }
+        if !contribution.options.is_empty() {
+            out.push_str(&format!(
+                "options = {}\n",
+                quote_array(&contribution.options)
+            ));
+        }
+    }
 
     out
 }
@@ -380,7 +476,7 @@ pub fn to_text(manifest: &Manifest) -> String {
 /// One line describing a manifest, e.g.
 /// `dart-flutter 0.1.0 (api 1): 1 lsp, 1 dap, 1 run, 1 template, 1 filetype`.
 pub fn summary(manifest: &Manifest) -> String {
-    format!(
+    let mut text = format!(
         "{} {} (api {}): {} lsp, {} dap, {} run, {} template, {} filetype",
         manifest.id,
         manifest.version,
@@ -390,7 +486,11 @@ pub fn summary(manifest: &Manifest) -> String {
         manifest.runs.len(),
         manifest.templates.len(),
         manifest.filetypes.len()
-    )
+    );
+    if !manifest.settings.is_empty() {
+        text.push_str(&format!(", {} setting", manifest.settings.len()));
+    }
+    text
 }
 
 /// Whether a plugin written for `manifest.api` can run on a host at `host_api`.
@@ -413,6 +513,7 @@ enum Section {
     Commands(String),
     ToolWindow(String),
     Filetypes,
+    Settings(String),
     /// A table this host does not know; its lines are skipped.
     Other,
 }
@@ -439,6 +540,9 @@ impl Section {
                 Section::ToolWindow(rest.join("."))
             }
             ["contributes", "filetypes"] => Section::Filetypes,
+            ["contributes", "settings", rest @ ..] if !rest.is_empty() => {
+                Section::Settings(rest.join("."))
+            }
             _ => Section::Other,
         }
     }
@@ -464,6 +568,7 @@ fn is_known(section: &Section, key: &str) -> bool {
         Section::Template(_) | Section::Commands(_) => matches!(key, "label" | "command"),
         Section::ToolWindow(_) => matches!(key, "label" | "command" | "requires"),
         Section::Filetypes => true,
+        Section::Settings(_) => matches!(key, "label" | "type" | "default" | "options"),
         Section::Other => false,
     }
 }
@@ -672,6 +777,19 @@ fn template_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut Template
         .templates
         .last_mut()
         .expect("entry was just pushed")
+}
+
+/// Find or create the setting entry for `key`.
+fn settings_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut SettingContribution {
+    if let Some(index) = manifest.settings.iter().position(|entry| entry.key == key) {
+        return &mut manifest.settings[index];
+    }
+    manifest.settings.push(SettingContribution {
+        key: key.to_string(),
+        label: key.to_string(),
+        ..SettingContribution::default()
+    });
+    manifest.settings.last_mut().expect("entry was just pushed")
 }
 
 /// Find or create the command entry for `key`.
@@ -1615,6 +1733,61 @@ exe = "C:\\bin\\tool.exe"
             manifest.filetypes,
             vec![("go".to_string(), "go".to_string())]
         );
+        assert_eq!(
+            parse(&to_text(&manifest)).expect("written manifest parses"),
+            manifest
+        );
+    }
+
+    #[test]
+    fn settings_contributions_parse_and_round_trip() {
+        let text = "id = \"p\"\napi = 1\n\
+             [contributes.settings.theme]\nlabel = \"Theme\"\ntype = \"choice\"\n\
+             default = \"dark\"\noptions = [\"light\", \"dark\"]\n\
+             [contributes.settings.verbose]\ntype = \"bool\"\ndefault = \"false\"\n\
+             [contributes.settings.port]\ntype = \"number\"\ndefault = \"9100\"\n\
+             [contributes.settings.extra]\ntype = \"string\"\n";
+        let manifest = parse(text).expect("settings parse");
+        assert_eq!(manifest.settings.len(), 4);
+        assert_eq!(manifest.settings[0].key, "theme");
+        assert_eq!(manifest.settings[0].label, "Theme");
+        assert_eq!(manifest.settings[0].kind, SettingKind::Choice);
+        assert_eq!(manifest.settings[0].default, "dark");
+        assert_eq!(manifest.settings[0].options, vec!["light", "dark"]);
+        assert_eq!(manifest.settings[1].kind, SettingKind::Bool);
+        assert_eq!(manifest.settings[1].default, "false");
+        assert_eq!(manifest.settings[2].kind, SettingKind::Number);
+        assert_eq!(manifest.settings[3].kind, SettingKind::String);
+        assert!(manifest.settings[3].default.is_empty());
+        assert_eq!(
+            parse(&to_text(&manifest)).expect("written manifest parses"),
+            manifest
+        );
+        assert!(
+            summary(&manifest).ends_with(", 4 setting"),
+            "{}",
+            summary(&manifest)
+        );
+    }
+
+    #[test]
+    fn settings_reject_unknown_types_and_choice_without_options() {
+        let error = parse("id = \"p\"\napi = 1\n[contributes.settings.x]\ntype = \"banana\"\n")
+            .expect_err("an unknown setting type is an error");
+        assert!(error.contains("unknown setting type `banana`"), "{error}");
+
+        let error = parse("id = \"p\"\napi = 1\n[contributes.settings.x]\ntype = \"choice\"\n")
+            .expect_err("a choice without options is an error");
+        assert!(error.contains("no `options`"), "{error}");
+    }
+
+    #[test]
+    fn unknown_setting_fields_are_ignored() {
+        let text = "id = \"p\"\napi = 1\n\
+             [contributes.settings.verbose]\ntype = \"bool\"\nmin = 0\nmax = 10\n";
+        let manifest = parse(text).expect("unknown setting fields are skipped");
+        assert_eq!(manifest.settings.len(), 1);
+        assert_eq!(manifest.settings[0].kind, SettingKind::Bool);
         assert_eq!(
             parse(&to_text(&manifest)).expect("written manifest parses"),
             manifest

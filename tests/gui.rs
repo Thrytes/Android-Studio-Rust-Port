@@ -6070,6 +6070,57 @@ fn plugin_registry_dialog_lists_a_broken_manifest_as_an_error() {
 }
 
 #[test]
+fn plugin_registry_dialog_shows_and_applies_plugin_settings() {
+    let root = project_with("dialog-plugin-registry-settings", &[("a.txt", "alpha")]);
+    let mut h = wide_harness(&root);
+    h.run();
+
+    let plugins = scratch("plugin-registry-settings");
+    let folder = plugins.join("settings-plugin");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("plugin.toml"),
+        "id = \"settings-plugin\"\napi = 305\n\
+         [contributes.settings.theme]\nlabel = \"Theme\"\n\
+         type = \"choice\"\ndefault = \"dark\"\noptions = [\"light\", \"dark\"]\n\
+         [contributes.settings.verbose]\ntype = \"bool\"\ndefault = \"false\"\n",
+    )
+    .unwrap();
+    h.state_mut().studio.load_plugins(&plugins);
+    h.run();
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Plugin Registry").click_accesskit();
+    h.run();
+    assert!(h.state().studio.plugins_open);
+
+    h.get_by_label("Settings").click_accesskit();
+    h.run();
+    assert!(h.query_by_label("Theme").is_some(), "setting label row missing");
+    assert_eq!(
+        h.state().studio.plugin_setting_value("settings-plugin", "theme"),
+        "dark",
+        "manifest default should apply"
+    );
+
+    // A programmatic override shows up as the effective value in the dialog.
+    h.state_mut()
+        .studio
+        .set_plugin_setting("settings-plugin", "theme", "light");
+    h.run();
+    assert_eq!(
+        h.state().studio.plugin_setting_value("settings-plugin", "theme"),
+        "light"
+    );
+
+    h.get_by_label("Close").click();
+    h.run();
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&plugins);
+}
+
+#[test]
 fn escape_dismisses_the_plugin_registry_dialog() {
     let root = project_with("dialog-plugin-registry-escape", &[("a.txt", "alpha")]);
     let mut h = wide_harness(&root);

@@ -31,7 +31,7 @@ and Compose support stays built-in; everything else is a plugin.
 > tool-window tools (ktlint, detekt, Checkstyle, PlantUML, SQLFluff, yamllint).
 > Basic built-in syntax colouring (`src/highlight.rs`) covers Dart and the
 > common plugin languages (keywords, comments, strings, numbers, annotations);
-> plugin-declared grammars and a per-plugin settings page are still planned;
+> plugin-declared grammars are still planned;
 > M4 (capability enforcement, marketplace download) is **planned**. Each
 > section below says which milestone a feature belongs to.
 
@@ -88,6 +88,7 @@ breaking older plugins silently.
 | `[contributes.templates.<id>]` | template id | `label`, `command` template for the project wizard. |
 | `[contributes.commands.<id>]` | command id | `label` (defaults to the id) and `command` template. Parsed only - no host consumer yet. |
 | `[contributes.toolwindows.<key>]` | tool window key | `label` (defaults to the key), `command` template and optional `requires` (`device`, `project`, `vm_service`). The **Plugin Tools** dialog in the Build panel starts the command hidden and shows its output (M3). |
+| `[contributes.settings.<key>]` | setting key | `label` (defaults to the key), `type` (`string`, `bool`, `number`, `choice`), `default` and `options` (for `choice`). Edited in the Plugins dialog; values persist and expand `{settings.<key>}` in run/tool-window templates. |
 | `[contributes.filetypes]` | file extension | Language id. The built-in highlighter (`src/highlight.rs`) has keyword and comment tables for common plugin languages, but plugin manifests cannot declare grammars yet. |
 
 Command templates support `{name}` substitution - `{device}`, `{project}`, `{org}`,
@@ -304,8 +305,12 @@ What the IDE does with it:
    service URI of a running app and DevTools answered `server.started` on
    `127.0.0.1:9100`; the DevTools page itself was not opened in a browser.
    Dart syntax highlighting (basic keywords, comments, strings, numbers and
-   annotations in `src/highlight.rs`) is implemented; plugin-declared grammars
-   and a per-plugin settings page are still planned.
+   annotations in `src/highlight.rs`) is implemented, and the Plugins dialog
+   edits per-plugin settings (`[contributes.settings.<key>]` tables with a
+   label, type - string/bool/number/choice - default and `options` for
+   choice). Overrides persist in the workspace settings and are exposed to
+   run and tool-window templates as `{settings.<key>}` placeholders;
+   plugin-declared grammars are still planned.
 7. Headless control: `rstudio mcp` exposes `list_plugins`, `plugin_catalog`,
    `install_plugin`, `set_plugin_enabled` and `run_plugin`, plus `write_source`
    and `run_command`, so an agent can install, inspect, edit and run plugin

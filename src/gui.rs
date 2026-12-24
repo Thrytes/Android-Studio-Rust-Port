@@ -14658,6 +14658,8 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut close = false;
     let mut reload = false;
     let mut install: Option<String> = None;
+    let mut changes: Vec<(String, String, String)> = Vec::new();
+    let plugin_ids: Vec<String> = studio.plugin_registry.plugins().to_vec();
     egui::Window::new("Plugins")
         .collapsible(false)
         .resizable(true)
@@ -14669,11 +14671,112 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .monospace()
                     .size(10.5),
             );
-            for id in studio.plugin_registry.plugins() {
+            for id in &plugin_ids {
+                let open = studio.plugin_settings_open.contains(id);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(id).monospace().size(10.5));
                     ui.label(RichText::new("enabled").size(10.0).color(MUTED));
+                    if ui
+                        .button(if open { "Hide settings" } else { "Settings" })
+                        .clicked()
+                    {
+                        if open {
+                            studio.plugin_settings_open.remove(id);
+                        } else {
+                            studio.plugin_settings_open.insert(id.clone());
+                        }
+                    }
                 });
+                if open {
+                    let settings = studio.plugin_registry.settings_for(id);
+                    if settings.is_empty() {
+                        ui.label(
+                            RichText::new("This plugin declares no settings.")
+                                .size(10.0)
+                                .color(MUTED),
+                        );
+                    }
+                    for setting in &settings {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&setting.label).size(10.0).color(MUTED),
+                            );
+                            match setting.kind {
+                                crate::pluginmanifest::SettingKind::Bool => {
+                                    let mut checked = studio.plugin_setting_value(id, &setting.key)
+                                        == "true";
+                                    let response = ui.checkbox(&mut checked, "");
+                                    response.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::accesskit::Role::CheckBox,
+                                            true,
+                                            format!("{}: {}", id, setting.label),
+                                        )
+                                    });
+                                    if response.changed() {
+                                        changes.push((
+                                            id.clone(),
+                                            setting.key.clone(),
+                                            if checked { "true" } else { "false" }
+                                                .to_string(),
+                                        ));
+                                    }
+                                }
+                                crate::pluginmanifest::SettingKind::Choice => {
+                                    let mut selected =
+                                        studio.plugin_setting_value(id, &setting.key);
+                                    if selected.is_empty() {
+                                        selected = setting
+                                            .options
+                                            .first()
+                                            .cloned()
+                                            .unwrap_or_default();
+                                    }
+                                    let before = selected.clone();
+                                    let combo = egui::ComboBox::from_id_salt(format!(
+                                        "plugin-setting-{id}-{}",
+                                        setting.key
+                                    ))
+                                    .selected_text(selected.clone())
+                                    .show_ui(ui, |ui| {
+                                        for option in &setting.options {
+                                            ui.selectable_value(
+                                                &mut selected,
+                                                option.clone(),
+                                                option,
+                                            );
+                                        }
+                                    });
+                                    combo.response.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::accesskit::Role::ComboBox,
+                                            true,
+                                            format!("{}: {}", id, setting.label),
+                                        )
+                                    });
+                                    if selected != before {
+                                        changes.push((id.clone(), setting.key.clone(), selected));
+                                    }
+                                }
+                                _ => {
+                                    let mut text =
+                                        studio.plugin_setting_value(id, &setting.key);
+                                    let response = ui.add(
+                                        egui::TextEdit::singleline(&mut text)
+                                            .desired_width(180.0),
+                                    );
+                                    if response.changed() {
+                                        changes.push((
+                                            id.clone(),
+                                            setting.key.clone(),
+                                            text,
+                                        ));
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
             }
             for server in studio.plugin_registry.servers() {
                 ui.label(
@@ -14747,6 +14850,9 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             Ok(message) => studio.banner = Some(Banner::Info(message)),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
+    }
+    for (plugin, key, value) in changes {
+        studio.set_plugin_setting(&plugin, &key, &value);
     }
     if close {
         studio.plugins_open = false;
