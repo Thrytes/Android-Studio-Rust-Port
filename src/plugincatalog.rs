@@ -351,6 +351,179 @@ args = []
 sql = "sql"
 "#;
 
+const TOML: &str = r#"id = "toml-lsp"
+name = "TOML"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.toml]
+command = "taplo"
+args = ["lsp", "stdio"]
+
+[contributes.filetypes]
+toml = "toml"
+"#;
+
+const XML: &str = r#"id = "xml-lsp"
+name = "XML"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.xml]
+command = "lemminx"
+args = []
+
+[contributes.filetypes]
+xml = "xml"
+"#;
+
+const MARKDOWN: &str = r#"id = "markdown-lsp"
+name = "Markdown"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.markdown]
+command = "marksman"
+args = ["server"]
+
+[contributes.filetypes]
+md = "markdown"
+markdown = "markdown"
+"#;
+
+const GRAPHQL: &str = r#"id = "graphql-lsp"
+name = "GraphQL"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.graphql]
+command = "graphql-lsp"
+args = ["server", "--method", "stream"]
+
+[contributes.filetypes]
+graphql = "graphql"
+gql = "graphql"
+"#;
+
+const PROTOBUF: &str = r#"id = "protobuf-lsp"
+name = "Protocol Buffers"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.proto]
+command = "protols"
+args = []
+
+[contributes.filetypes]
+proto = "proto"
+"#;
+
+const TERRAFORM: &str = r#"id = "terraform-lsp"
+name = "Terraform"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.terraform]
+command = "terraform-ls"
+args = ["serve"]
+
+[contributes.filetypes]
+tf = "terraform"
+tfvars = "terraform"
+"#;
+
+const DOCKERFILE: &str = r#"id = "dockerfile-lsp"
+name = "Dockerfile"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.lsp.dockerfile]
+command = "docker-langserver"
+args = ["--stdio"]
+
+[contributes.filetypes]
+dockerfile = "dockerfile"
+"#;
+
+const KTLINT: &str = r#"id = "ktlint"
+name = "ktlint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.toolwindows.ktlint]
+label = "ktlint"
+command = "ktlint {project}"
+requires = ["project"]
+"#;
+
+const DETEKT: &str = r#"id = "detekt"
+name = "detekt"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.toolwindows.detekt]
+label = "detekt"
+command = "detekt --input {project}"
+requires = ["project"]
+"#;
+
+const CHECKSTYLE: &str = r#"id = "checkstyle"
+name = "Checkstyle"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.toolwindows.checkstyle]
+label = "Checkstyle"
+command = "checkstyle -c /google_checks.xml {project}"
+requires = ["project"]
+"#;
+
+const PLANTUML: &str = r#"id = "plantuml"
+name = "PlantUML"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.toolwindows.plantuml]
+label = "PlantUML"
+command = "plantuml -tsvg {project}"
+requires = ["project"]
+"#;
+
+const SQLFLUFF: &str = r#"id = "sqlfluff"
+name = "SQLFluff"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.toolwindows.sqlfluff]
+label = "SQLFluff Lint"
+command = "sqlfluff lint {project}"
+requires = ["project"]
+"#;
+
+const YAMLLINT: &str = r#"id = "yamllint"
+name = "yamllint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.toolwindows.yamllint]
+label = "yamllint"
+command = "yamllint {project}"
+requires = ["project"]
+"#;
+
 /// Every catalog entry, in the order the Plugins dialog lists them.
 pub fn entries() -> &'static [CatalogEntry] {
     &[
@@ -506,6 +679,110 @@ pub fn entries() -> &'static [CatalogEntry] {
             hint: "go install github.com/sqls-server/sqls@latest",
             manifest: SQL,
         },
+        CatalogEntry {
+            id: "toml-lsp",
+            name: "TOML",
+            language: "toml",
+            server: "taplo",
+            hint: "cargo install taplo-cli --locked",
+            manifest: TOML,
+        },
+        CatalogEntry {
+            id: "xml-lsp",
+            name: "XML",
+            language: "xml",
+            server: "lemminx",
+            hint: "Install Eclipse LemMinX and put lemminx on PATH.",
+            manifest: XML,
+        },
+        CatalogEntry {
+            id: "markdown-lsp",
+            name: "Markdown",
+            language: "markdown",
+            server: "marksman",
+            hint: "Install marksman and put marksman on PATH.",
+            manifest: MARKDOWN,
+        },
+        CatalogEntry {
+            id: "graphql-lsp",
+            name: "GraphQL",
+            language: "graphql",
+            server: "graphql-lsp",
+            hint: "npm install -g graphql-language-service-cli",
+            manifest: GRAPHQL,
+        },
+        CatalogEntry {
+            id: "protobuf-lsp",
+            name: "Protocol Buffers",
+            language: "proto",
+            server: "protols",
+            hint: "cargo install protols",
+            manifest: PROTOBUF,
+        },
+        CatalogEntry {
+            id: "terraform-lsp",
+            name: "Terraform",
+            language: "terraform",
+            server: "terraform-ls",
+            hint: "Install HashiCorp terraform-ls and put terraform-ls on PATH.",
+            manifest: TERRAFORM,
+        },
+        CatalogEntry {
+            id: "dockerfile-lsp",
+            name: "Dockerfile",
+            language: "dockerfile",
+            server: "docker-langserver",
+            hint: "npm install -g dockerfile-language-server-nodejs",
+            manifest: DOCKERFILE,
+        },
+        CatalogEntry {
+            id: "ktlint",
+            name: "ktlint",
+            language: "kotlin",
+            server: "ktlint",
+            hint: "Install ktlint and put ktlint on PATH.",
+            manifest: KTLINT,
+        },
+        CatalogEntry {
+            id: "detekt",
+            name: "detekt",
+            language: "kotlin",
+            server: "detekt",
+            hint: "Install detekt CLI and put detekt on PATH.",
+            manifest: DETEKT,
+        },
+        CatalogEntry {
+            id: "checkstyle",
+            name: "Checkstyle",
+            language: "java",
+            server: "checkstyle",
+            hint: "Install Checkstyle CLI and put checkstyle on PATH.",
+            manifest: CHECKSTYLE,
+        },
+        CatalogEntry {
+            id: "plantuml",
+            name: "PlantUML",
+            language: "plantuml",
+            server: "plantuml",
+            hint: "Install PlantUML and put plantuml on PATH (needs Java).",
+            manifest: PLANTUML,
+        },
+        CatalogEntry {
+            id: "sqlfluff",
+            name: "SQLFluff",
+            language: "sql",
+            server: "sqlfluff",
+            hint: "pip install sqlfluff",
+            manifest: SQLFLUFF,
+        },
+        CatalogEntry {
+            id: "yamllint",
+            name: "yamllint",
+            language: "yaml",
+            server: "yamllint",
+            hint: "pip install yamllint",
+            manifest: YAMLLINT,
+        },
     ]
 }
 
@@ -541,6 +818,28 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{}: {error}", entry.id));
             assert_eq!(manifest.id, entry.id, "manifest id mismatch");
             assert_eq!(manifest.api, 305, "{}", entry.id);
+            let mut registry = crate::pluginregistry::Registry::new();
+            registry.add_manifest(&manifest);
+            if manifest.lsp.is_empty() {
+                // Tool-window-only plugin: its executable is the tool window's
+                // command, and the registry must expose the window.
+                let window = manifest
+                    .toolwindows
+                    .first()
+                    .unwrap_or_else(|| panic!("{} contributes nothing", entry.id));
+                assert_eq!(
+                    window.command.split_whitespace().next(),
+                    Some(entry.server),
+                    "{} tool window command does not start with its server",
+                    entry.id
+                );
+                assert!(
+                    registry.tool_window(&window.key).is_some(),
+                    "{} did not resolve a tool window",
+                    entry.id
+                );
+                continue;
+            }
             assert!(
                 manifest
                     .lsp
@@ -559,9 +858,6 @@ mod tests {
                 entry.id,
                 entry.language
             );
-
-            let mut registry = crate::pluginregistry::Registry::new();
-            registry.add_manifest(&manifest);
             let server = registry
                 .lsp_for(entry.language)
                 .unwrap_or_else(|| panic!("{} did not resolve a server", entry.id));
