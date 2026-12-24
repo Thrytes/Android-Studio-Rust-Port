@@ -12,13 +12,24 @@ and Compose support stays built-in; everything else is a plugin.
 > (Flutter run/debug) is **in progress**: plugin run configurations join the
 > run picker with `{device}` expansion, the `Flutter App` template is in the
 > New Project wizard, and the Dart DAP launch request is written through the
-> debugger transport. Running the app on a device, a breakpoint UI for DAP
-> sessions and the Widget Inspector are not done. M3 has started: declarative
+> debugger transport. Running the app on a device is proven on a Redmi 6A
+> (`tests/flutter_device_acceptance.rs`: run, Hot Reload, DevTools tool
+> window, `q` quit). Dart/Flutter interactive debugging from the Debug button
+> is wired: plugin DAP adapter selection, gutter breakpoint sync with adapter
+> verification, bounded DAP event pump, Debugger pane threads/frames/scopes/
+> variables, and Continue/Pause/Step Over/Into/Out/Stop are covered by
+> fake-adapter unit and GUI tests; a real-device breakpoint/step/continue/stop
+> session on the Redmi 6A passed on 2026-12-24
+> (`flutter_debug_breakpoint_step_continue_stop_on_a_real_device`, 67.87 s).
+> Opening the Widget Inspector inside DevTools is not done. M3 has started: declarative
 > tool windows (`[contributes.toolwindows.<key>]`) run a plugin command and
 > show its output in the **Plugin Tools** dialog, and editor commands
 > (completion, hover, definition, format, code actions, rename, signature help,
 > outline) ask the plugin server that owns the file. A built-in catalog offers
-> one-click installs for 19 major languages. Grammar highlighting and a
+> one-click installs for 32 plugins: 26 language servers (19 languages plus TOML,
+> XML, Markdown, GraphQL, Protocol Buffers, Terraform and Dockerfile) and 6
+> tool-window tools (ktlint, detekt, Checkstyle, PlantUML, SQLFluff, yamllint).
+> Grammar highlighting and a
 > per-plugin settings page are still planned; M4 (capability enforcement,
 > marketplace download) is **planned**. Each section below says which
 > milestone a feature belongs to.
@@ -185,9 +196,12 @@ error is shown in the dialog banner.
 ### Built-in catalog (one-click install)
 
 Below the loaded plugins the dialog lists the built-in catalog
-(`src/plugincatalog.rs`): Dart & Flutter, Python, TypeScript & JavaScript,
-Go, Rust, C/C++, Java, Kotlin, Ruby, PHP, Swift, C#, Lua, YAML, JSON, HTML,
-CSS, Shell (Bash) and SQL. Each row shows either **installed** or an **Install**
+(`src/plugincatalog.rs`): 26 language servers - Dart & Flutter, Python,
+TypeScript & JavaScript, Go, Rust, C/C++, Java, Kotlin, Ruby, PHP, Swift, C#,
+Lua, YAML, JSON, HTML, CSS, Shell (Bash), SQL, TOML, XML, Markdown, GraphQL,
+Protocol Buffers, Terraform and Dockerfile - plus 6 tool-window tools that
+mirror popular Android Studio plugins: ktlint, detekt, Checkstyle, PlantUML,
+SQLFluff and yamllint. Each row shows either **installed** or an **Install**
 button plus a server status:
 
 - `<server> on PATH` - the language server executable is found by the same
@@ -251,13 +265,31 @@ What the IDE does with it:
    and `q` quitting the run and the app process. Hot Restart is not recorded on
    a device yet. Stop (Ctrl+F2) still cancels the process instead of sending
    `q`.
-4. The Dart debug launch is built by `dartdebug::launch_request` /
-   `launch_frame` and written through the existing debugger transport
-   (`start_dart_debug`) (M2, in progress - the frame is unit-tested, but no UI
-   path calls it yet: without an attached JDWP client `start_dart_debug` starts
-   the adapter as a real DAP child kept in Studio's `dap_client` field
-   (`stop_debug_session` tears it down), there is no DAP event pump or
-   breakpoint UI, and the Debug button still only attaches JDWP).
+4. **Debug** on a plugin run configuration starts the adapter contributed by
+   that plugin (`[contributes.dap.<language>]`). `Studio::debug_active` selects
+   the adapter (for Flutter the `dart` adapter), uses the active `.dart` file or
+   `lib/main.dart` as the program, and enforces `requires = ["device"]`. The
+   session runs `initialize`/`launch`; `initialized` sends `setBreakpoints` for
+   every Dart breakpoint plus `configurationDone`; `stopped` requests
+   `threads`/`stackTrace`/`scopes`/`variables`; `continued`/`output`/`exited`/
+   `terminated` update the session. Gutter breakpoints sync before and during a
+   session and adapter verification is tracked (unresolved breakpoints show the
+   adapter message). The Debugger window opens the paused source, lists threads,
+   frames, scopes and variables, loads variables and navigates when another
+   frame is selected, and offers Continue/Pause/Step Over/Step Into/Step Out/
+   Stop; Stop, project close and project switch send `disconnect`, kill the
+   adapter and clear state. Android configurations keep the Java/JDWP path.
+   Automated proof: `src/dapdebug.rs` unit tests, 20 `studio_debug::tests`
+   fake-adapter cases and the GUI tests
+   `debug_button_runs_a_dart_session_with_gutter_breakpoint_and_debugger_controls`
+   and `debug_button_reports_a_plugin_configuration_without_a_debug_adapter`.
+   Real-device proof (2026-12-24, Redmi 6A API 28 `dea7de7b7d29`): the ignored
+   test `flutter_debug_breakpoint_step_continue_stop_on_a_real_device` passed
+   in 67.87 s with the real `flutter debug-adapter` - breakpoint hit at
+   `main.dart:13` (`MyApp.build`), locals `context`/`this`/`title`, Step Over
+   paused again, Continue resumed, Stop ended the adapter. The app process was
+   still present 30 s after Stop and was force-stopped manually (the test
+   prints the pid but does not assert it is gone).
 5. The wizard offers `Flutter App`, runs `flutter create` as a hidden
    background child (`TemplateJob`), and opens the new project with
    `lib/main.dart` (M2, in progress - wired and covered by a GUI test; the
@@ -271,6 +303,10 @@ What the IDE does with it:
    service URI of a running app and DevTools answered `server.started` on
    `127.0.0.1:9100`; the DevTools page itself was not opened in a browser.
    Dart grammar highlighting and a per-plugin settings page are still planned.
+7. Headless control: `rstudio mcp` exposes `list_plugins`, `plugin_catalog`,
+   `install_plugin`, `set_plugin_enabled` and `run_plugin`, plus `write_source`
+   and `run_command`, so an agent can install, inspect, edit and run plugin
+   configurations without the GUI. See [`mcp.md`](mcp.md).
 
 ### Flutter toolchain evidence (M2)
 
@@ -289,8 +325,17 @@ Recorded on 2026-12-23 on this machine with Flutter 3.50.1 (stable, Dart
   advertises exception breakpoint filters, conditional breakpoints and
   ANSI/clipboard styling - the adapter the plugin declares is real.
 
-`adb devices` listed no device, so running on a device and stopping at a
-breakpoint are not evidenced yet.
+Running the app on a device is evidenced by `tests/flutter_device_acceptance.rs`
+(Redmi 6A, 2026-12-23). The interactive Dart/Flutter debug workflow is evidenced
+by fake-adapter unit and GUI tests; stopping at a breakpoint on a real device is
+not evidenced yet (no device attached on 2026-12-24).
+
+Other plugin language servers were re-checked on 2026-12-24 through the same
+plugin LSP path (ignored real-server acceptance tests, all passed): Dart 3.14
+(`tests/dart_flutter_acceptance.rs`), Pyright 1.1.414
+(`tests/python_acceptance.rs`), TypeScript 6.1.0 / tsc 5.9.3
+(`tests/typescript_acceptance.rs`), YAML 2.0.0 (`tests/yaml_acceptance.rs`) and
+Bash 5.8.1 (`tests/bash_acceptance.rs`).
 
 No Rust code in the IDE understands Dart - it only starts processes and reads
 their output.
@@ -327,6 +372,39 @@ language (the first plugin wins).
 If the plugin loads but its server does not start, the studio records the
 `LspClient` error (`could not start language server: ...`), usually because
 the executable is not on `PATH`.
+
+## Plugin compatibility with Android Studio
+
+Rust Studio is a Rust rewrite of the Android Studio *workflow*, not a JVM
+plugin host. An Android Studio plugin is a JAR built on the IntelliJ Platform
+API; it does not load here. What works is a process-based replacement: a
+manifest that launches the same language server, debug adapter or CLI tool
+the Android Studio plugin wraps. Popular Android Studio plugins and their
+Rust Studio substitutes (install the tool, then install the catalog entry):
+
+| Android Studio plugin | Rust Studio substitute | Kind |
+| --- | --- | --- |
+| Flutter / Dart | `dart-flutter` (Dart Analysis Server, Flutter debug adapter, DevTools) | LSP + DAP + tool window |
+| Kotlin | `kotlin-lsp` (kotlin-language-server) | LSP |
+| Kotlin formatter (ktlint) | `ktlint` | tool window |
+| detekt | `detekt` | tool window |
+| CheckStyle-IDEA | `checkstyle` | tool window |
+| Android XML / XML plugin | `xml-lsp` (LemMinX) | LSP |
+| Protocol Buffers | `protobuf-lsp` (protols) | LSP |
+| GraphQL | `graphql-lsp` (graphql-langserver) | LSP |
+| PlantUML integration | `plantuml` | tool window |
+| Markdown | `markdown-lsp` (marksman) | LSP |
+| Docker | `dockerfile-lsp` (docker-langserver) | LSP |
+| Terraform / HCL | `terraform-lsp` (terraform-ls) | LSP |
+| SQL / SQLFluff | `sql-lsp` (sqls), `sqlfluff` | LSP, tool window |
+| YAML lint | `yamllint` | tool window |
+
+These are equivalents, not ports: the Android Studio plugin's own code and UI
+are not loaded, and plugins that only change the IDE UI (themes, keymaps,
+Rainbow Brackets, IdeaVim, GsonFormat, Translation) have no substitute here.
+The catalog entries are **manifest-ready** unless the [Availability section
+of `plugin-ecosystem.md`](plugin-ecosystem.md#availability-today) lists them
+as real-server-proven.
 
 ## What is NOT supported
 

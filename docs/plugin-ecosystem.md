@@ -30,23 +30,33 @@ languages:
 
 - **Manifest + routing + diagnostics (M1, done).** A plugin can declare any
   language id, `.ext` files are routed to its server, `didOpen`/`didChange` are
-  sent and diagnostics come back. This is real-server-proven for Dart.
-- **Editor commands (not wired for plugin languages).** Completion, hover,
-  go-to-definition, format, code actions, signature help and document symbols
-  still check for a Kotlin file before calling the LSP client, so a running
-  non-Kotlin server currently gives you analysis/diagnostics but not those
-  editor features.
-- **Debugging (partial).** `start_plugin_debug(language, ...)` resolves any
-  `[contributes.dap.<language>]` adapter and performs the `initialize`/`launch`
-  handshake, but there is no breakpoint UI, stack/variables view or DAP event
-  pump loop yet.
+  sent and diagnostics come back. Real-server-proven for Dart, TypeScript,
+  Python, YAML and Bash.
+- **Editor commands (wired for plugin languages).** Completion, hover,
+  go-to-definition, format, code actions, rename, signature help and document
+  symbols ask `Studio::lsp_language_for` for the plugin server that owns the
+  file, and the status bar names it (e.g. `Dart LSP`). Kotlin keeps the
+  built-in server.
+- **Debugging (wired; fake-adapter tested).** `Studio::debug_active` (the
+  Debug button) resolves the plugin's `[contributes.dap.<language>]` adapter
+  for a plugin run configuration, runs `initialize`/`launch`, syncs Dart
+  gutter breakpoints with `setBreakpoints` (verification tracked), pumps DAP
+  events in `Studio::poll` with a bounded 64-message budget, opens the paused
+  source, shows threads/frames/scopes/variables and routes Continue/Pause/
+  Step Over/Into/Out/Stop; Stop, project close and project switch kill the
+  adapter. The Java/JDWP debugger is unchanged for Android configurations.
+  Automated proof is a fake adapter process in 20 `studio_debug::tests` cases
+  plus two GUI tests; the real `flutter debug-adapter` answered `initialize`,
+  but no real-device breakpoint session is recorded yet (no device attached on
+  2026-12-24). `rstudio mcp` also lists, installs, toggles and runs plugin
+  configurations headlessly.
 - **Tool windows (M3, done for command-backed windows).** `[contributes.toolwindows.<key>]`
   runs a plugin command hidden from the **Plugin Tools** dialog (Build panel)
   and shows its output; the Dart & Flutter fixture contributes Flutter DevTools.
 - **One-click installs (catalog).** The Plugins dialog lists ready manifests for
-  19 major languages with an **Install** button and a server-on-PATH status; no
-  manual folder copy is needed. It writes `plugin.toml` only and never
-  downloads servers.
+  32 plugins - 26 language servers and 6 tool-window lint/format tools - with
+  an **Install** button and a server-on-PATH status; no manual folder copy is
+  needed. It writes `plugin.toml` only and never downloads servers.
 - **Grammar highlighting, per-plugin settings pages (M3, still planned).** Not
   parsed from the manifest yet.
 
@@ -84,6 +94,13 @@ version you install.
 | HTML (`html`) | `vscode-html-language-server` | `--stdio` |
 | CSS (`css`) | `vscode-css-language-server` | `--stdio` |
 | SQL (`sql`) | `sqls` | none |
+| TOML (`toml`) | `taplo` | `lsp stdio` |
+| XML (`xml`) | `lemminx` | none |
+| Markdown (`markdown`) | `marksman` | `server` |
+| GraphQL (`graphql`) | `graphql-langserver` | `--stdio` |
+| Protocol Buffers (`proto`) | `protols` | none |
+| Terraform (`terraform`) | `terraform-ls` | `serve` |
+| Dockerfile (`dockerfile`) | `docker-langserver` | `--stdio` |
 
 Notes on the ids:
 
@@ -208,6 +225,9 @@ on the machine, not on the manifest. The probe recorded in
 - **YAML** - `yaml-language-server` 1.22.0 under the scratch npm prefix
   (`C:\Users\ADMIN\AppData\Local\Temp\opencode\yaml-lsp`), not on `PATH`;
   real-server-proven.
+- **Bash** - `bash-language-server` 5.8.1 under the scratch npm prefix
+  (`C:\Users\ADMIN\AppData\Local\Temp\opencode\bash-lsp`), not on `PATH`;
+  real-server-proven.
 - **Every probed server is missing or broken** - `gopls`/`go`, `clangd`,
   `rust-analyzer` (rustup shim without the component), `debugpy`,
   `kotlin-language-server` and `kotlin-lsp` were not found; JDK 21 and
@@ -216,8 +236,8 @@ on the machine, not on the manifest. The probe recorded in
   `lua-language-server`) are simply unprobed - treat them as not proven, not
   as known-missing.
 
-So today Dart, TypeScript, Python and YAML are **real-server-proven** on this
-machine (the last three through scratch npm prefixes, not `PATH`). The other languages are
+So today Dart, TypeScript, Python, YAML and Bash are **real-server-proven** on
+this machine (the last four through scratch npm prefixes, not `PATH`). The other languages are
 **manifest-ready**: the schema accepts them and the host will route files and
 launch the process, but nobody has started their real server against this
 host here. The `fixtures/plugins/` manifests (`dart-flutter`, `python-lsp`,
@@ -228,8 +248,14 @@ of exactly that status - a manifest is not an installed server.
 
 IntelliJ/Android Studio plugins do not run in Rust Studio: they are JVM code
 against the IntelliJ Platform API, while a Rust Studio plugin is a process
-plus `plugin.toml` - see [`plugins.md`](plugins.md) for the compatibility
-label (`legacy_intellij_id`) and the security model.
+plus `plugin.toml`. Rust Studio instead wraps the same servers and CLI tools
+those plugins use: the catalog has tool-window entries for ktlint, detekt,
+Checkstyle, PlantUML, SQLFluff and yamllint, and language-server entries for
+TOML, XML, Markdown, GraphQL, Protocol Buffers, Terraform and Dockerfile.
+See [`plugins.md`](plugins.md#plugin-compatibility-with-android-studio) for
+the full compatibility table and the security model. The
+`legacy_intellij_id` label only records which Android Studio plugin an entry
+replaces; nothing from that plugin is loaded or run.
 
 ## See also
 

@@ -26,8 +26,9 @@ the full plugin reference; this page is the practical guide.
 ## Install the Dart & Flutter plugin
 
 A plugin is a folder with a `plugin.toml` manifest and optional assets - there
-is no code to compile. There is no install UI yet (planned for M4), so copy it
-by hand:
+is no code to compile. Easiest: open **Plugin Registry** in the Build panel and
+press **Install Dart & Flutter** in the built-in catalog (it writes the
+manifest and reloads the registry). Or copy the fixture by hand:
 
 1. Create `%APPDATA%\RustStudio\plugins\dart-flutter\`.
 2. Copy `fixtures\plugins\dart-flutter\plugin.toml` into it, directly inside
@@ -142,34 +143,93 @@ it) was not opened in a browser here.
 
 ## Debugging: what works today
 
-Honest split, backed by `src/studio_debug.rs`, `src/dartdebug.rs`,
-`src/dapclient.rs` and `.coding-progress/PLUGIN-M2-EVIDENCE.md`:
+The Debug button now starts a Dart/Flutter DAP session when a plugin run
+configuration is selected; Android configurations keep the Java/JDWP debugger.
+Honest split, backed by `src/studio_debug.rs`, `src/dapdebug.rs`,
+`src/dapclient.rs`, `src/gui.rs` and the tests listed below:
 
-Works:
+Implemented and automated-tested (deterministic fake adapter process):
 
-- Adapter resolution from `contributes.dap.dart`: the registry resolves
-  `flutter debug-adapter`.
-- `start_dart_debug` starts the adapter as a real DAP child when no JDWP
-  client is attached. The child lives in Studio's `dap_client` field, and
-  `stop_debug_session` tears it down.
-- `initialize` and `launch` framing are unit-tested.
-- A real Flutter 3.50.1 debug adapter answered `initialize` - an ignored test,
-  run with `RUST_STUDIO_REAL_FLUTTER=1`.
-- `dap_next_event` reads one framed adapter message from the event reader with
-  a bounded 250 ms wait, so an idle adapter reports a timeout instead of
-  parking the caller; a session without an event reader falls back to the
-  blocking read-one on the adapter's stdout.
+- **Adapter selection.** `Studio::debug_active` picks the DAP adapter from the
+  selected plugin configuration's plugin (`contributes.dap.<language>`); for
+  `Flutter Run` that is the plugin's `dart` adapter. The Dart program is the
+  active `.dart` file when one is open, otherwise `lib/main.dart`. A Flutter
+  configuration without a selected device is refused with `Select a device
+  first.`; a plugin configuration with no DAP contribution says so clearly.
+- **Session lifecycle.** `initialize` then `launch`; an `initialized` event
+  sends `setBreakpoints` for every Dart breakpoint plus `configurationDone`.
+  Responses are matched by `request_seq` (with a command fallback); failed
+  `initialize`/`launch` ends the session with the adapter message, other
+  failed requests show an error and restore the previous running state when
+  appropriate. `exited`/`terminated`, an event-channel disconnect and an
+  unexpected adapter process exit end or fail the session with a readable
+  banner.
+- **Breakpoints.** Editor gutter clicks work on `.dart` files before and during
+  a session. `setBreakpoints` uses forward-slash paths and sorted lines;
+  adapter results mark each breakpoint verified or rejected with the adapter's
+  message, and unresolved breakpoints are listed in the Debugger window.
+  Java breakpoint behavior is unchanged.
+- **Paused state and Debugger window.** `Studio::poll` drains at most 64 DAP
+  messages per call from the non-blocking event channel (repaint interval
+  120 ms while a DAP session is live). A `stopped` event requests `threads`,
+  `stackTrace`, `scopes` and non-expensive `variables`; the top frame opens in
+  the editor at the paused line. The Debugger window shows `Paused · Dart DAP`,
+  current location, threads, frames, scopes and variables, adapter output and
+  unresolved breakpoints.
+- **Frame selection and controls.** Selecting a frame requests its scopes and
+  variables and navigates to its source location when available. Continue,
+  Pause, Step Over, Step Into, Step Out and Stop are enabled according to the
+  session state; DAP sessions show Continue/Stop rather than the JDWP
+  Resume/Detach labels. `continued` returns the session to Running.
+- **Cleanup.** Stop sends a best-effort `disconnect`, kills the adapter process
+  tree and clears pending requests and language state. Closing a project or
+  switching projects stops a live Dart session as well as any JDWP session.
+- **Tests.** 11 `dapdebug` unit tests and 20 `studio_debug::tests` fake-adapter
+  integration cases cover selection, start, launch failure, breakpoint
+  registration and mid-session changes, rejected breakpoints, stopped event,
+  opening the paused source, frames, frame variables, continue, steps, pause,
+  failed scopes request, stop, project switch, unexpected exit and the JDWP
+  tests. GUI tests
+  `debug_button_runs_a_dart_session_with_gutter_breakpoint_and_debugger_controls`
+  and `debug_button_reports_a_plugin_configuration_without_a_debug_adapter`
+  drive the gutter, Debug button, Debugger controls and Stop through
+  egui_kittest.
 
-Does not work yet:
+Real-adapter tested:
 
-- No breakpoint UI.
-- No stack or variables UI.
-- No DAP event pump loop in the UI.
+- The real `flutter debug-adapter` (Flutter 3.50.1) answered a DAP `initialize`
+  with a 611-byte response (`.coding-progress/PLUGIN-M2-EVIDENCE.md`).
+- **Real-device debug session (PASS, 2026-12-24, Redmi 6A Android 9 API 28
+  `dea7de7b7d29`).** The ignored test
+  `flutter_debug_breakpoint_step_continue_stop_on_a_real_device` in
+  `tests/flutter_device_acceptance.rs` passed in 67.87 s
+  (`RUSTUDIO_FLUTTER_DEVICE=dea7de7b7d29`, probe app rebuilt with
+  `flutter create` under `com.example.probe_app`,
+  `RUSTUDIO_FLUTTER_BREAK_LINE=13`). Real `flutter debug-adapter` flow observed:
+  `initialize`/`launch`, adapter `initialized` -> `setBreakpoints` for
+  `lib/main.dart` line 13 + `configurationDone`, breakpoint resolved
+  (`verified: true`), `stopped` (reason `breakpoint`) paused at
+  `main.dart:13` in `MyApp.build` with locals `context`, `this` and `title`,
+  one Step Over paused again (reason `step`, line 13 column 5), Continue
+  returned to Running, and Stop sent `disconnect` and stopped the adapter.
+  Known gap: the probe app process on the device was still present 30 s after
+  Stop (the test prints the pid but does not assert it is gone; it had to be
+  force-stopped manually). A first run without force-stopping a stale app
+  process missed the breakpoint for 600 s; stopping the app first made the
+  run pass.
+
+Not verified:
+
 - Hot Restart (`R`) is not yet recorded on a device (Hot Reload is).
+- Conditional/exception breakpoints, watch/evaluate expressions, attach and
+  multiple simultaneous debug sessions are not in the Debugger window.
+- No Compose rendering host, native Flutter Widget Inspector, or plugin
+  marketplace.
 
-Until then, use `flutter run` from a terminal for a real Flutter debug session;
-Rust Studio can edit the project, run the configured target, hot reload, and
-open DevTools from **Plugin Tools** once a run prints its VM service URI.
+Until a device is connected, use `flutter run` from a terminal for a real-device
+breakpoint session; Rust Studio can edit the project, run the configured target,
+run the headless MCP tools, hot reload, and open DevTools from **Plugin Tools**
+once a run prints its VM service URI.
 
 ## How this compares to Android Studio
 
@@ -180,7 +240,12 @@ blocked.
 
 - Proven: analysis on the fly, running on the Redmi 6A, Hot Reload, sending app
   output back to the IDE, and launching DevTools.
-- Gap 1: debugging with breakpoints - no Dart session UI; Debug still starts JDWP.
+- Gap 1: debugging with breakpoints - the Debug button starts the plugin Dart
+  adapter, syncs Dart breakpoints with adapter verification, pumps DAP events
+  in `Studio::poll` and shows frames/variables with Continue/Pause/Step/Stop.
+  This is covered by fake-adapter unit and GUI tests; the real adapter answered
+  `initialize`, but a real-device breakpoint session is not recorded (no device
+  attached on 2026-12-24).
 - Gap 2: hot reload / hot restart - the Build panel buttons (`r`/`R`) exist
   for plugin runs, Hot Reload and DevTools are proven on the Redmi 6A (Hot
   Restart is not yet), and the Widget Inspector page itself was not opened.
@@ -213,8 +278,13 @@ The Widget Inspector is reached through the DevTools tool window (M3).
 - **Wizard refuses to create** - the destination already exists, or the name
   is not a lowercase Dart package name; both errors are shown on the Configure
   page.
-- **Run/Debug looks Android-only** - the Debug button is JDWP; only the Java
-  debugger is attached today.
+- **Debug on a Flutter configuration fails** - `Select a device first.` means
+  no target device is selected. `The <label> configuration cannot be debugged:
+  plugin <id> contributes no debug adapter for it.` means the plugin has no
+  `[contributes.dap.<language>]` entry. `No dart debug adapter is registered`
+  means the Dart & Flutter plugin is not loaded. Keep a `.dart` file open or
+  keep `lib/main.dart`; Android configurations still use the Java/JDWP
+  debugger.
 - **`INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`** - the phone
   refused the debug APK (seen on the Redmi 6A, MIUI). Unlock the phone, turn on
   Developer options > Install via USB (and USB debugging security settings),
