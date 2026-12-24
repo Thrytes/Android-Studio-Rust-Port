@@ -2275,10 +2275,10 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                         !running,
                         egui::Button::new(RichText::new("Debug").size(12.0)),
                     )
-                    .on_hover_text("Attach the Java debugger to the running app (JDWP)")
+                    .on_hover_text("Debug the selected configuration (Dart DAP or Java JDWP)")
                     .clicked()
                 {
-                    match studio.start_debug() {
+                    match studio.debug_active() {
                         Ok(message) => studio.banner = Some(Banner::Info(message)),
                         Err(message) => studio.banner = Some(Banner::Error(message)),
                     }
@@ -21551,6 +21551,24 @@ fn transmit_debug(
     ctx.data_mut(|data| data.insert_temp(command_id, text));
 }
 
+/// Send one DAP request through the live session and remember the outcome.
+fn transmit_dap(
+    ctx: &egui::Context,
+    command_id: egui::Id,
+    studio: &mut Studio,
+    command: &str,
+    result: Result<u32, String>,
+) {
+    let text = match &result {
+        Ok(seq) => format!("DAP {command}: request {seq}"),
+        Err(message) => {
+            studio.banner = Some(Banner::Error(message.clone()));
+            format!("DAP {command} failed: {message}")
+        }
+    };
+    ctx.data_mut(|data| data.insert_temp(command_id, text));
+}
+
 /// One stack-frame row, with a marker for the selected frame.
 fn debug_frame_label(frame: &crate::debugger::StackFrame, selected: bool) -> String {
     let location = match (frame.file.as_deref(), frame.line) {
@@ -21558,12 +21576,12 @@ fn debug_frame_label(frame: &crate::debugger::StackFrame, selected: bool) -> Str
         (Some(file), None) => file.to_string(),
         _ => "unknown source".to_string(),
     };
-    format!(
-        "{} {}.{}  {location}",
-        if selected { ">" } else { " " },
-        frame.class,
-        frame.method
-    )
+    let symbol = if frame.class.is_empty() {
+        frame.method.clone()
+    } else {
+        format!("{}.{}", frame.class, frame.method)
+    };
+    format!("{} {symbol}  {location}", if selected { ">" } else { " " })
 }
 
 /// Debugger tool window: transport controls, threads, frames and variables.
@@ -21573,6 +21591,7 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
     let controls = debug_controls(studio.debug.state);
+    let dap = studio.dap_debugging();
     let command_id = egui::Id::unique("debugger-prepared-command");
     let watch_id = egui::Id::unique("debugger-watch-expression");
     let watchpoint_id = egui::Id::unique("debugger-watchpoint-field");
@@ -21584,52 +21603,84 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("{:?}", studio.debug.state))
-                        .size(10.5)
-                        .color(MUTED),
+                    RichText::new(format!(
+                        "{:?}{}",
+                        studio.debug.state,
+                        if dap { " · Dart DAP" } else { "" }
+                    ))
+                    .size(10.5)
+                    .color(MUTED),
                 );
                 if ui
                     .add_enabled(controls.step, egui::Button::new("Step Over"))
                     .clicked()
                 {
-                    let command = studio.debug_step(crate::debugger::StepKind::Over);
-                    transmit_debug(ui.ctx(), command_id, studio, command);
+                    if dap {
+                        let result = studio.debug_dap_step(crate::debugger::StepKind::Over);
+                        transmit_dap(ui.ctx(), command_id, studio, "next", result);
+                    } else {
+                        let command = studio.debug_step(crate::debugger::StepKind::Over);
+                        transmit_debug(ui.ctx(), command_id, studio, command);
+                    }
                 }
                 if ui
                     .add_enabled(controls.step, egui::Button::new("Step Into"))
                     .clicked()
                 {
-                    let command = studio.debug_step(crate::debugger::StepKind::Into);
-                    transmit_debug(ui.ctx(), command_id, studio, command);
+                    if dap {
+                        let result = studio.debug_dap_step(crate::debugger::StepKind::Into);
+                        transmit_dap(ui.ctx(), command_id, studio, "stepIn", result);
+                    } else {
+                        let command = studio.debug_step(crate::debugger::StepKind::Into);
+                        transmit_debug(ui.ctx(), command_id, studio, command);
+                    }
                 }
                 if ui
                     .add_enabled(controls.step, egui::Button::new("Step Out"))
                     .clicked()
                 {
-                    let command = studio.debug_step(crate::debugger::StepKind::Out);
-                    transmit_debug(ui.ctx(), command_id, studio, command);
+                    if dap {
+                        let result = studio.debug_dap_step(crate::debugger::StepKind::Out);
+                        transmit_dap(ui.ctx(), command_id, studio, "stepOut", result);
+                    } else {
+                        let command = studio.debug_step(crate::debugger::StepKind::Out);
+                        transmit_debug(ui.ctx(), command_id, studio, command);
+                    }
                 }
+                let resume_label = if dap { "Continue" } else { "Resume" };
                 if ui
-                    .add_enabled(controls.resume, egui::Button::new("Resume"))
+                    .add_enabled(controls.resume, egui::Button::new(resume_label))
                     .clicked()
                 {
-                    let command = studio.debug_resume();
-                    transmit_debug(ui.ctx(), command_id, studio, command);
+                    if dap {
+                        let result = studio.debug_dap_continue();
+                        transmit_dap(ui.ctx(), command_id, studio, "continue", result);
+                    } else {
+                        let command = studio.debug_resume();
+                        transmit_debug(ui.ctx(), command_id, studio, command);
+                    }
                 }
                 if ui
                     .add_enabled(controls.pause, egui::Button::new("Pause"))
                     .clicked()
                 {
-                    let command = studio.debug_pause();
-                    transmit_debug(ui.ctx(), command_id, studio, command);
+                    if dap {
+                        let result = studio.debug_dap_pause();
+                        transmit_dap(ui.ctx(), command_id, studio, "pause", result);
+                    } else {
+                        let command = studio.debug_pause();
+                        transmit_debug(ui.ctx(), command_id, studio, command);
+                    }
                 }
+                let detach_label = if dap { "Stop" } else { "Detach" };
                 if ui
-                    .add_enabled(controls.detach, egui::Button::new("Detach"))
+                    .add_enabled(controls.detach, egui::Button::new(detach_label))
                     .clicked()
                 {
                     studio.stop_debug_session();
+                    let text = if dap { "Stopped." } else { "Detached." };
                     ui.ctx()
-                        .data_mut(|data| data.insert_temp(command_id, "Detached.".to_string()));
+                        .data_mut(|data| data.insert_temp(command_id, text.to_string()));
                 }
                 if studio.debug.state == SessionState::Suspended {
                     if let Some(thread) = studio.debug.paused_thread {
@@ -21639,6 +21690,19 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                 }
             });
+
+            // Current paused source location, when a frame names one.
+            if studio.debug.is_paused() {
+                if let Some(frame) = studio.debug.frames.get(studio.debug.selected_frame) {
+                    if let (Some(file), Some(line)) = (&frame.file, frame.line) {
+                        ui.label(
+                            RichText::new(format!("Paused at {file}:{line}"))
+                                .monospace()
+                                .size(10.5),
+                        );
+                    }
+                }
+            }
 
             // Thread selector.
             let threads: Vec<(usize, String, bool)> = studio
@@ -21680,10 +21744,16 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     });
                 });
                 if let Some(index) = choose_thread {
-                    studio.select_debug_thread(index);
-                    // Ask the VM for the new thread's stack.
-                    let command = studio.debug_thread_frames_request();
-                    transmit_debug(ui.ctx(), command_id, studio, command);
+                    if dap {
+                        if let Err(message) = studio.select_dap_thread(index) {
+                            studio.banner = Some(Banner::Error(message));
+                        }
+                    } else {
+                        studio.select_debug_thread(index);
+                        // Ask the VM for the new thread's stack.
+                        let command = studio.debug_thread_frames_request();
+                        transmit_debug(ui.ctx(), command_id, studio, command);
+                    }
                 }
             }
 
@@ -21708,9 +21778,15 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                 }
                 if let Some((index, file, line)) = choose_frame {
-                    studio.select_debug_frame(index);
-                    if let Some(file) = file {
-                        let _ = studio.open_file_by_name(&file, line.unwrap_or(1));
+                    if dap {
+                        if let Err(message) = studio.select_dap_frame(index) {
+                            studio.banner = Some(Banner::Error(message));
+                        }
+                    } else {
+                        studio.select_debug_frame(index);
+                        if let Some(file) = file {
+                            let _ = studio.open_file_by_name(&file, line.unwrap_or(1));
+                        }
                     }
                 }
             }
@@ -21734,6 +21810,39 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         .size(10.0)
                         .color(RUN_GREEN),
                 );
+            }
+
+            // Breakpoints the adapter refused stay visible with the reason.
+            let unresolved: Vec<String> = studio
+                .debug
+                .breakpoints
+                .iter()
+                .filter(|breakpoint| breakpoint.state == crate::debugger::BreakpointState::Rejected)
+                .map(|breakpoint| {
+                    let reason = breakpoint
+                        .message
+                        .as_deref()
+                        .unwrap_or("the debugger rejected it");
+                    format!(
+                        "Unresolved breakpoint {}:{}: {reason}",
+                        breakpoint.path.display(),
+                        breakpoint.line
+                    )
+                })
+                .collect();
+            if !unresolved.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Unresolved breakpoints").size(11.0).strong());
+                for line in unresolved {
+                    ui.label(RichText::new(line).size(10.0).color(WARNING));
+                }
+            }
+            if dap && !studio.dap_output.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Adapter output").size(11.0).strong());
+                for line in studio.dap_output.iter().rev().take(4).rev() {
+                    ui.label(RichText::new(line).monospace().size(10.0));
+                }
             }
 
             // Watches: evaluate through the session API.
@@ -23924,7 +24033,7 @@ fn run_palette_action(studio: &mut Studio, id: &str) {
                 studio.banner = Some(Banner::Error(message));
             }
         }
-        "debug" => match studio.start_debug() {
+        "debug" => match studio.debug_active() {
             Ok(message) => studio.banner = Some(Banner::Info(message)),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         },

@@ -523,6 +523,7 @@ pub mod crashsource;
 pub mod createdecl;
 pub mod createstyle;
 pub mod dapclient;
+pub mod dapdebug;
 pub mod dartdebug;
 pub mod databinding;
 pub mod dbceledit;

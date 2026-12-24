@@ -4077,6 +4077,14 @@ pub struct Studio {
     /// event-mode session runs. [`Self::dap_next_event`] consumes them with a
     /// bounded wait instead of blocking on the adapter's stdout.
     pub(crate) dap_events: Option<std::sync::mpsc::Receiver<String>>,
+    /// DAP requests sent and not answered yet, so a response can be matched
+    /// to its command (and breakpoint file). Cleared when a session ends.
+    pub(crate) dap_pending: Vec<crate::dapdebug::PendingDapRequest>,
+    /// Language id of the live DAP session (`dart` for Flutter); `None` when
+    /// no DAP adapter is attached.
+    pub(crate) dap_language: Option<String>,
+    /// Bounded adapter `output` event lines, newest last.
+    pub dap_output: Vec<String>,
     /// Binary file shown as a hex dump instead of an editor tab.
     pub hex_view: Option<(PathBuf, String)>,
     /// On-disk stamps of open tabs, to notice outside edits.
@@ -5506,6 +5514,9 @@ impl Studio {
             debug_request_id: 1,
             dap_client: None,
             dap_events: None,
+            dap_pending: Vec::new(),
+            dap_language: None,
+            dap_output: Vec::new(),
             hex_view: None,
             disk_stamps: HashMap::new(),
             project_stamps: Vec::new(),
@@ -8360,6 +8371,15 @@ impl Studio {
     pub fn load_project(&mut self, dir: &Path) {
         // A build started for the previous project must not outlive it.
         self.cancel_run();
+        // A debug session belongs to the project being left: stop the DAP
+        // adapter or JDWP connection before the new tree replaces it.
+        if self.dap_client.is_some()
+            || self.debug_client.is_some()
+            || self.debug_forward.is_some()
+            || self.debug_process.is_some()
+        {
+            self.stop_debug_session();
+        }
         // Normalise so the session file keys the project the same way whether it
         // was opened from the CLI as `./fixtures/demo-app` or via the picker.
         let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
@@ -9547,6 +9567,8 @@ impl Studio {
         if let Some(window) = self.tool_window.as_mut() {
             window.run.poll();
         }
+        // Adapter messages from the DAP reader thread: bounded per frame.
+        self.poll_dap_events();
         self.poll_template_job();
         self.poll_find_in_files();
         // Publish unsaved buffers for the MCP session bridge (cheap when idle).
@@ -10488,6 +10510,11 @@ impl Studio {
     /// interactive run is idle between hot-reload commands, so it only needs
     /// a slow poll for output lines and exit.
     pub fn periodic_repaint_interval(&self) -> Option<std::time::Duration> {
+        if self.dap_client.is_some() {
+            // A live debug adapter delivers stop and output events from its
+            // reader thread; keep the frame poll running.
+            return Some(std::time::Duration::from_millis(120));
+        }
         if self.sync.is_running() || self.logcat.is_some() {
             return Some(std::time::Duration::from_millis(120));
         }
@@ -10545,9 +10572,9 @@ impl Studio {
         // Stop a running build first: dropping the handle alone would leave
         // the Gradle process tree alive after its project state is gone.
         self.cancel_run();
-        // The Dart adapter is a child process too: stop it before the project
-        // it belongs to disappears.
-        self.stop_dap_session();
+        // The Dart adapter is a child process too: stop it (and any JDWP
+        // session) before the project it belongs to disappears.
+        self.stop_debug_session();
         // Save the layout of the project being left before clearing it.
         self.remember_layout();
         self.project = None;
@@ -29025,6 +29052,13 @@ impl Studio {
             return;
         };
         self.debug.toggle_breakpoint(&path, line);
+        // With a DAP session running, breakpoint changes go to the adapter
+        // at once. Java breakpoints keep their JDWP binding path.
+        if self.dap_client.is_some() {
+            if let Err(message) = self.sync_dap_breakpoints_for(&path) {
+                self.banner = Some(Banner::Error(message));
+            }
+        }
     }
 
     /// Breakpoint lines for one file, for the gutter.

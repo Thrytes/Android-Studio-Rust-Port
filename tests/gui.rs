@@ -9233,3 +9233,309 @@ fn plugin_catalog_lists_entries_with_install_buttons_in_the_plugins_dialog() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+// ---------------------------------------------------------------------------
+// Dart/Flutter DAP debugging from the GUI: gutter breakpoint -> Debug button
+// -> adapter initialize/launch -> stopped event -> Debugger window with
+// frames/variables -> step, continue and stop. A PowerShell fake adapter
+// stands in for `flutter debug-adapter` so the test is deterministic.
+
+const FAKE_GUI_DART_ADAPTER: &str = r#"
+param([string]$Log, [string]$MainDart)
+$stdin = [Console]::In
+$stdout = [Console]::Out
+$logStream = [System.IO.File]::Open($Log, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+function Write-Log([string]$text) {
+    $bytes = $utf8.GetBytes($text + "`n")
+    $logStream.Write($bytes, 0, $bytes.Length)
+    $logStream.Flush()
+}
+function Send-Message([string]$text) {
+    $bytes = [Text.Encoding]::UTF8.GetByteCount($text)
+    $stdout.Write("Content-Length: $bytes`r`n`r`n$text")
+    $stdout.Flush()
+}
+function Read-Message {
+    $length = -1
+    while (($line = $stdin.ReadLine()) -ne $null) {
+        if ($line -eq '') { break }
+        if ($line -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] }
+    }
+    if ($length -lt 0) { return $null }
+    $buffer = New-Object char[] $length
+    $read = 0
+    while ($read -lt $length) {
+        $count = $stdin.Read($buffer, $read, $length - $read)
+        if ($count -le 0) { break }
+        $read += $count
+    }
+    if ($read -gt 0) { return -join $buffer[0..($read - 1)] }
+    return ''
+}
+$path = $MainDart.Replace('\', '/')
+while ($true) {
+    $body = Read-Message
+    if ($null -eq $body) { break }
+    if ($body -eq '') { break }
+    Write-Log $body
+    $seq = 0
+    if ($body -match '"seq":\s*(\d+)') { $seq = [int]$Matches[1] }
+    $command = ''
+    if ($body -match '"command":\s*"([^"]+)"') { $command = $Matches[1] }
+    if ($command -eq 'initialize') {
+        Send-Message ('{"seq":1,"type":"response","request_seq":' + $seq + ',"success":true,"command":"initialize"}')
+        Send-Message '{"seq":2,"type":"event","event":"initialized","body":{}}'
+    } elseif ($command -eq 'launch') {
+        Send-Message ('{"seq":3,"type":"response","request_seq":' + $seq + ',"success":true,"command":"launch"}')
+    } elseif ($command -eq 'setBreakpoints') {
+        $line = 12
+        if ($body -match '"line":\s*(\d+)') { $line = [int]$Matches[1] }
+        Send-Message ('{"seq":4,"type":"response","request_seq":' + $seq + ',"success":true,"command":"setBreakpoints","body":{"breakpoints":[{"verified":true,"line":' + $line + '}]}}')
+    } elseif ($command -eq 'configurationDone') {
+        Send-Message ('{"seq":5,"type":"response","request_seq":' + $seq + ',"success":true,"command":"configurationDone"}')
+        Send-Message '{"seq":6,"type":"event","event":"stopped","body":{"reason":"breakpoint","threadId":1,"allThreadsStopped":true}}'
+    } elseif ($command -eq 'threads') {
+        Send-Message ('{"seq":7,"type":"response","request_seq":' + $seq + ',"success":true,"command":"threads","body":{"threads":[{"id":1,"name":"main"}]}}')
+    } elseif ($command -eq 'stackTrace') {
+        Send-Message ('{"seq":8,"type":"response","request_seq":' + $seq + ',"success":true,"command":"stackTrace","body":{"stackFrames":[{"id":100,"name":"main","source":{"name":"main.dart","path":"' + $path + '"},"line":12,"column":3},{"id":101,"name":"_runApp","source":{"name":"main.dart","path":"' + $path + '"},"line":3,"column":1}]}}')
+    } elseif ($command -eq 'scopes') {
+        Send-Message ('{"seq":9,"type":"response","request_seq":' + $seq + ',"success":true,"command":"scopes","body":{"scopes":[{"name":"Locals","variablesReference":1000,"expensive":false}]}}')
+    } elseif ($command -eq 'variables') {
+        Send-Message ('{"seq":10,"type":"response","request_seq":' + $seq + ',"success":true,"command":"variables","body":{"variables":[{"name":"count","value":"2","variablesReference":0}]}}')
+    } elseif ($command -eq 'next' -or $command -eq 'stepIn' -or $command -eq 'stepOut') {
+        Send-Message ('{"seq":12,"type":"response","request_seq":' + $seq + ',"success":true,"command":"' + $command + '"}')
+        Send-Message '{"seq":13,"type":"event","event":"stopped","body":{"reason":"step","threadId":1,"allThreadsStopped":true}}'
+    } elseif ($command -eq 'continue') {
+        Send-Message ('{"seq":14,"type":"response","request_seq":' + $seq + ',"success":true,"command":"continue","body":{"allThreadsContinued":true}}')
+        Send-Message '{"seq":15,"type":"event","event":"continued","body":{"allThreadsContinued":true}}'
+    } elseif ($command -eq 'disconnect') {
+        Send-Message ('{"seq":16,"type":"response","request_seq":' + $seq + ',"success":true,"command":"disconnect"}')
+    } else {
+        Send-Message ('{"seq":17,"type":"response","request_seq":' + $seq + ',"success":true,"command":"' + $command + '"}')
+    }
+}
+"#;
+
+fn wait_for_gui_adapter_log(h: &mut Harness<'static, StudioApp>, log: &Path, needle: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let text = fs::read_to_string(log).unwrap_or_default();
+        if text.contains(needle) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {needle:?} in the adapter log: {text}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        h.step();
+    }
+}
+
+fn wait_for_gui_dart_pause(h: &mut Harness<'static, StudioApp>, label: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let ready = {
+            let studio = &h.state().studio;
+            studio.debug.is_paused() && !studio.debug.variables.is_empty()
+        };
+        if ready {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {label}: state={:?} banner={:?}",
+            h.state().studio.debug.state,
+            h.state().studio.banner
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        h.step();
+    }
+}
+
+#[test]
+fn debug_button_runs_a_dart_session_with_gutter_breakpoint_and_debugger_controls() {
+    let root = project_with(
+        "gui-dart-debug",
+        &[(
+            "lib/main.dart",
+            "import 'package:flutter/material.dart';\n\nvoid main() {\n  runApp(const MyApp());\n}\n\nclass MyApp extends StatelessWidget {\n  const MyApp({super.key});\n\n  @override\n  Widget build(BuildContext context) {\n    return const MaterialApp(home: Text('hi'));\n  }\n\n  void helper() {\n    print('hi');\n  }\n}\n",
+        )],
+    );
+    let main = root.join("lib/main.dart");
+    let log = root.join("adapter.log");
+    let script = root.join("fake_dart_adapter.ps1");
+    fs::write(&script, FAKE_GUI_DART_ADAPTER).unwrap();
+
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.save_actions.ensure_final_newline = false;
+    studio.load_project(&root);
+    let manifest = rstudio::pluginmanifest::parse(
+        "id = \"dart-flutter\"\napi = 305\n\
+         [contributes.dap.dart]\ncommand = \"flutter\"\nargs = [\"debug-adapter\"]\n\
+         [contributes.run.flutter]\nlabel = \"Flutter Run\"\n\
+         command = \"flutter run -d {device}\"\nrequires = [\"device\"]\n",
+    )
+    .unwrap();
+    studio.plugin_registry.add_manifest(&manifest);
+    if let Some(adapter) = studio
+        .plugin_registry
+        .dap
+        .iter_mut()
+        .find(|adapter| adapter.language == "dart")
+    {
+        adapter.command = "powershell".to_string();
+        adapter.args = vec![
+            "-NoProfile".to_string(),
+            "-NonInteractive".to_string(),
+            "-ExecutionPolicy".to_string(),
+            "Bypass".to_string(),
+            "-File".to_string(),
+            script.display().to_string(),
+            "-Log".to_string(),
+            log.display().to_string(),
+            "-MainDart".to_string(),
+            main.display().to_string(),
+        ];
+    }
+    studio.refresh_plugin_configs();
+    let index = studio
+        .configs
+        .iter()
+        .position(|config| {
+            config
+                .plugin_run
+                .as_ref()
+                .is_some_and(|run| run.key == "flutter")
+        })
+        .expect("the Flutter Run configuration is registered");
+    studio.select_config(index);
+    studio.selected_device = Some("emulator-5554".to_string());
+    studio.request_file(&main);
+    let mut h = wide_harness_for(studio);
+    h.run();
+
+    // Set the breakpoint with the editor gutter.
+    h.get_by_label("Breakpoint on line 12: not set").click();
+    h.run();
+    assert!(
+        h.state().studio.breakpoints_for(&main).contains(&12),
+        "gutter click did not set the breakpoint"
+    );
+
+    // Debug starts the Dart adapter for the Flutter configuration.
+    h.get_by_label("Debug").click_accesskit();
+    h.step();
+    wait_for_gui_dart_pause(&mut h, "paused Dart session");
+    h.step();
+
+    assert!(h.state().studio.dap_debugging());
+    assert!(
+        h.query_by_label_contains("Paused at").is_some(),
+        "Debugger window does not show the paused location"
+    );
+    assert!(
+        h.query_all_by_label_contains("main.dart:12")
+            .next()
+            .is_some(),
+        "Debugger window does not show the paused source line"
+    );
+    assert!(h.query_by_label("count = 2").is_some());
+    for label in [
+        "Continue",
+        "Pause",
+        "Stop",
+        "Step Over",
+        "Step Into",
+        "Step Out",
+    ] {
+        assert!(
+            h.query_by_label(label).is_some(),
+            "Debugger control {label} missing"
+        );
+    }
+    assert!(
+        h.query_by_label("Resume").is_none() && h.query_by_label("Detach").is_none(),
+        "DAP sessions must show Continue/Stop, not the JDWP labels"
+    );
+    wait_for_gui_adapter_log(&mut h, &log, "\"command\":\"configurationDone\"");
+
+    // Step Over sends `next` and pauses again on the adapter's stopped event.
+    h.get_by_label("Step Over").click_accesskit();
+    h.step();
+    wait_for_gui_adapter_log(&mut h, &log, "\"command\":\"next\"");
+    wait_for_gui_dart_pause(&mut h, "paused after step");
+    h.step();
+
+    // Continue sends `continue` and returns to Running.
+    h.get_by_label("Continue").click_accesskit();
+    h.step();
+    wait_for_gui_adapter_log(&mut h, &log, "\"command\":\"continue\"");
+    assert_eq!(
+        h.state().studio.debug.state,
+        rstudio::debugger::SessionState::Running
+    );
+
+    // Stop ends the session and removes the Debugger window.
+    h.get_by_label("Stop").click_accesskit();
+    h.step();
+    assert!(!h.state().studio.dap_debugging());
+    assert_eq!(
+        h.state().studio.debug.state,
+        rstudio::debugger::SessionState::Stopped
+    );
+    h.step();
+    assert!(
+        h.query_by_label("Continue").is_none(),
+        "Debugger window stayed open after Stop"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn debug_button_reports_a_plugin_configuration_without_a_debug_adapter() {
+    let root = project_with(
+        "gui-dart-no-adapter",
+        &[("lib/main.dart", "void main() {\n  runApp();\n}\n")],
+    );
+    let main = root.join("lib/main.dart");
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.save_actions.ensure_final_newline = false;
+    studio.load_project(&root);
+    let manifest = rstudio::pluginmanifest::parse(
+        "id = \"plain\"\napi = 305\n\
+         [contributes.run.tool]\nlabel = \"Plain Tool\"\ncommand = \"echo hi\"\n",
+    )
+    .unwrap();
+    studio.plugin_registry.add_manifest(&manifest);
+    studio.refresh_plugin_configs();
+    let index = studio
+        .configs
+        .iter()
+        .position(|config| config.label == "Plain Tool")
+        .expect("the plain plugin configuration is registered");
+    studio.select_config(index);
+    studio.selected_device = Some("emulator-5554".to_string());
+    studio.request_file(&main);
+    let mut h = wide_harness_for(studio);
+    h.run();
+
+    h.get_by_label("Debug").click_accesskit();
+    h.step();
+    h.step();
+    match &h.state().studio.banner {
+        Some(rstudio::studio::Banner::Error(message)) => {
+            assert!(message.contains("cannot be debugged"), "{message}");
+        }
+        other => panic!("expected an error banner, got {other:?}"),
+    }
+    assert!(
+        h.query_by_label_contains("cannot be debugged").is_some(),
+        "the toolbar banner does not show the debug refusal"
+    );
+    assert!(!h.state().studio.dap_debugging());
+    let _ = fs::remove_dir_all(&root);
+}

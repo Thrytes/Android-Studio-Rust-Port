@@ -44,6 +44,8 @@ pub struct Breakpoint {
     pub enabled: bool,
     /// Temporary global-mute flag; cleared requests rebind on unmute.
     pub muted: bool,
+    /// Adapter explanation for an unresolved breakpoint (DAP sessions only).
+    pub message: Option<String>,
 }
 
 /// Connection state of the debugger front end.
@@ -187,6 +189,7 @@ impl DebugSession {
                     log_template: None,
                     enabled: true,
                     muted: false,
+                    message: None,
                 });
                 true
             }
@@ -229,6 +232,7 @@ impl DebugSession {
                     enabled: true,
                     muted: false,
                     state: BreakpointState::Pending,
+                    message: None,
                 });
                 self.breakpoints.len() - 1
             }
@@ -245,6 +249,21 @@ impl DebugSession {
 
     pub fn set_state(&mut self, state: SessionState) {
         self.state = state;
+    }
+
+    /// Start a fresh session view (threads, frames, variables, paused
+    /// thread) in `state`. Breakpoints are kept: they belong to the user, not
+    /// to one connection.
+    pub fn begin_session(&mut self, state: SessionState) {
+        self.state = state;
+        self.threads.clear();
+        self.frames.clear();
+        self.variables.clear();
+        self.selected_thread = 0;
+        self.selected_frame = 0;
+        self.paused_thread = None;
+        self.step_request_id = None;
+        self.evaluation = None;
     }
 
     /// True while a thread is suspended and its stack is on display.

@@ -3,7 +3,12 @@
 //! Split out of studio.rs to keep that file manageable; the methods are a
 //! verbatim move and share Studio's fields through pub(crate) access.
 
+use crate::dapdebug::{Incoming, PendingDapRequest};
+use crate::debugger::{
+    BreakpointState, LocalVariable, SessionState, StackFrame, StepKind, ThreadInfo,
+};
 use crate::studio::{Banner, SessionTransport, Studio};
+use std::path::{Path, PathBuf};
 
 impl Studio {
     /// Attach to the running app's JVM over JDWP and report the VM identity.
@@ -142,6 +147,14 @@ impl Studio {
             crate::dartdebug::adapter_for(language, &self.plugin_registry).ok_or_else(|| {
                 format!("No {language} debug adapter is registered (contributes.dap.{language}).")
             })?;
+        // Java (JDWP) and DAP sessions share the debugger model, so only one
+        // backend may be live at a time.
+        if self.debug_client.is_some()
+            || self.debug_process.is_some()
+            || self.debug_forward.is_some()
+        {
+            self.stop_debug_session();
+        }
         let cwd = self
             .project
             .clone()
@@ -197,6 +210,17 @@ impl Studio {
         }
         self.dap_client = Some(client);
         self.dap_events = Some(events);
+        // The launch response (and every later request) is matched back to
+        // its command by sequence number.
+        self.dap_pending.clear();
+        self.dap_pending.push(PendingDapRequest {
+            seq: launch,
+            command: "launch".to_string(),
+            path: None,
+        });
+        self.dap_language = Some(language.to_string());
+        self.dap_output.clear();
+        self.debug.begin_session(SessionState::Running);
         Ok(format!(
             "{language} debug adapter started via {}: {response} (launch seq {launch}, {summary})",
             crate::dartdebug::dap_command(&adapter)
@@ -245,12 +269,682 @@ impl Studio {
 
     /// Stop the Dart adapter and drop the kept client and event channel.
     pub fn stop_dap_session(&mut self) {
+        if let Some(client) = self.dap_client.as_mut() {
+            // Best effort: tell the adapter the session is over before its
+            // process tree is terminated.
+            let _ = client.send("disconnect", &crate::dapdebug::disconnect_arguments(true));
+        }
         // Drop the receiver first: the reader thread has nobody left to
         // deliver to, and kill() joins it after terminating the child.
         self.dap_events = None;
         if let Some(mut client) = self.dap_client.take() {
             client.kill();
         }
+        self.dap_pending.clear();
+        self.dap_language = None;
+    }
+
+    /// Whether a DAP debug adapter session is live.
+    pub fn dap_debugging(&self) -> bool {
+        self.dap_client.is_some()
+    }
+
+    /// Debug the selected run configuration.
+    ///
+    /// A plugin run configuration whose plugin contributes a DAP adapter for
+    /// its language starts that adapter ([`Self::start_plugin_debug`]); a
+    /// synced Android variant keeps the JDWP attach path ([`Self::start_debug`]).
+    pub fn debug_active(&mut self) -> Result<String, String> {
+        if self.dap_client.is_some() {
+            return Err("A debug session is already running.".to_string());
+        }
+        if let Some(config) = self.configs.get(self.selected_config).cloned() {
+            if let Some(run) = config.plugin_run.clone() {
+                let language =
+                    crate::dapdebug::language_for_run(&run.plugin, &run.key, &self.plugin_registry)
+                        .ok_or_else(|| {
+                            format!(
+                                "The {} configuration cannot be debugged: plugin {} contributes no debug adapter for it.",
+                                config.label, run.plugin
+                            )
+                        })?;
+                if crate::pluginrun::device_required(&run) && self.selected_device.is_none() {
+                    return Err("Select a device first.".to_string());
+                }
+                let program = self.debug_program_for(&language)?;
+                let device = self.selected_device.clone();
+                return self.start_plugin_debug(&language, &program, device.as_deref());
+            }
+        }
+        self.start_debug()
+    }
+
+    /// Source file the DAP launch request names for `language`.
+    ///
+    /// The active editor file when it is that language, otherwise the
+    /// conventional `lib/main.dart` entry point of a Dart/Flutter project.
+    fn debug_program_for(&self, language: &str) -> Result<PathBuf, String> {
+        if let Some(doc) = self.doc() {
+            if crate::dapdebug::is_language_source(&doc.path, language) {
+                return Ok(doc.path.clone());
+            }
+        }
+        let project = self
+            .project
+            .clone()
+            .ok_or_else(|| "Open a project first.".to_string())?;
+        if language.eq_ignore_ascii_case("dart") {
+            let main = project.join("lib").join("main.dart");
+            if main.is_file() {
+                return Ok(main);
+            }
+        }
+        Err(format!("Open a .{language} source file first."))
+    }
+
+    /// Jump the editor to a debugger source location.
+    ///
+    /// `file` may be an absolute path from the adapter or a base name from a
+    /// JDWP frame; an absolute path that exists opens directly, otherwise the
+    /// file is looked up in the project tree by name.
+    pub fn open_debug_location(&mut self, file: &str, line: usize) {
+        let path = Path::new(file);
+        if path.is_absolute() && path.is_file() {
+            self.open_at_line(path, line);
+            return;
+        }
+        let _ = self.open_file_by_name(file, line);
+    }
+
+    /// Send one tracked DAP request (request id recorded until its response).
+    fn dap_send_tracked(
+        &mut self,
+        command: &str,
+        arguments_json: &str,
+        path: Option<PathBuf>,
+    ) -> Result<u32, String> {
+        let seq = self.dap_request(command, arguments_json)?;
+        self.dap_pending.push(PendingDapRequest {
+            seq,
+            command: command.to_string(),
+            path,
+        });
+        Ok(seq)
+    }
+
+    /// Drain adapter messages without blocking the UI thread.
+    ///
+    /// At most [`crate::dapdebug::MAX_EVENTS_PER_POLL`] messages are handled per
+    /// call; anything still queued waits for the next frame. Adapter output
+    /// closing, or the child exiting on its own, ends the session as a failure
+    /// instead of leaving a stale client behind.
+    pub fn poll_dap_events(&mut self) -> usize {
+        if self.dap_client.is_none() {
+            return 0;
+        }
+        let mut messages = Vec::new();
+        let mut disconnected = false;
+        if let Some(events) = self.dap_events.as_ref() {
+            for _ in 0..crate::dapdebug::MAX_EVENTS_PER_POLL {
+                match events.try_recv() {
+                    Ok(body) => messages.push(body),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        let handled = messages.len();
+        for body in messages {
+            self.handle_dap_message(&body);
+            if self.dap_client.is_none() {
+                return handled;
+            }
+        }
+        if disconnected && self.dap_client.is_some() {
+            self.finish_dap_session(
+                SessionState::Failed,
+                "Debug adapter exited unexpectedly.".to_string(),
+                true,
+            );
+            return handled;
+        }
+        let exited = self
+            .dap_client
+            .as_mut()
+            .and_then(|client| client.try_exit());
+        if let Some(status) = exited {
+            if self.dap_client.is_some() {
+                self.finish_dap_session(
+                    SessionState::Failed,
+                    format!("Debug adapter exited unexpectedly{status}."),
+                    true,
+                );
+            }
+        }
+        handled
+    }
+
+    /// Apply one framed adapter message body.
+    fn handle_dap_message(&mut self, body: &str) {
+        match crate::dapdebug::classify(body) {
+            Ok(Incoming::Response {
+                request_seq,
+                command,
+                success,
+                message,
+                body,
+            }) => {
+                self.handle_dap_response(request_seq, &command, success, message.as_deref(), &body)
+            }
+            Ok(Incoming::Event { event, body }) => self.handle_dap_event(&event, &body),
+            Ok(Incoming::Other) => {}
+            Err(error) => {
+                self.banner = Some(Banner::Error(format!("DAP message error: {error}")));
+            }
+        }
+    }
+
+    /// Check a response for success and apply its body by command.
+    fn handle_dap_response(
+        &mut self,
+        request_seq: u64,
+        command: &str,
+        success: bool,
+        message: Option<&str>,
+        body: &str,
+    ) {
+        let pending_index = self
+            .dap_pending
+            .iter()
+            .position(|entry| entry.seq as u64 == request_seq && entry.command == command)
+            .or_else(|| {
+                self.dap_pending
+                    .iter()
+                    .position(|entry| entry.seq as u64 == request_seq)
+            })
+            .or_else(|| {
+                self.dap_pending
+                    .iter()
+                    .position(|entry| entry.command == command)
+            });
+        let pending = pending_index.map(|index| self.dap_pending.remove(index));
+        if !success {
+            let detail = message
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .unwrap_or("adapter rejected the request (no message)");
+            match command {
+                "initialize" | "launch" => {
+                    self.finish_dap_session(
+                        SessionState::Failed,
+                        format!("Debug launch failed: {detail}."),
+                        true,
+                    );
+                }
+                "setBreakpoints" => {
+                    if let Some(path) = pending.and_then(|entry| entry.path) {
+                        self.mark_dap_breakpoints_rejected(&path, detail);
+                    }
+                    self.banner = Some(Banner::Error(format!(
+                        "DAP setBreakpoints failed: {detail}"
+                    )));
+                }
+                _ => {
+                    if matches!(command, "continue" | "next" | "stepIn" | "stepOut")
+                        && self.debug.state == SessionState::Running
+                    {
+                        self.debug.set_state(SessionState::Paused);
+                    }
+                    self.banner = Some(Banner::Error(format!("DAP {command} failed: {detail}")));
+                }
+            }
+            return;
+        }
+        match command {
+            "setBreakpoints" => {
+                if let Some(path) = pending.and_then(|entry| entry.path) {
+                    self.apply_dap_breakpoint_results(&path, body);
+                }
+            }
+            "threads" => self.apply_dap_threads(body),
+            "stackTrace" => self.apply_dap_stack_frames(body),
+            "scopes" => self.apply_dap_scopes(body),
+            "variables" => self.apply_dap_variables(body),
+            _ => {}
+        }
+    }
+
+    /// Apply `setBreakpoints` results to the breakpoint model.
+    fn apply_dap_breakpoint_results(&mut self, path: &Path, body: &str) {
+        let results = crate::dapdebug::breakpoint_results(body);
+        let mut requested: Vec<usize> = self
+            .debug
+            .breakpoints
+            .iter()
+            .filter(|breakpoint| breakpoint.path == path && breakpoint.enabled && !breakpoint.muted)
+            .map(|breakpoint| breakpoint.line)
+            .collect();
+        requested.sort_unstable();
+        requested.dedup();
+        for (index, result) in results.iter().enumerate() {
+            let line = result
+                .line
+                .filter(|line| requested.contains(line))
+                .or_else(|| requested.get(index).copied());
+            let Some(line) = line else { continue };
+            if let Some(breakpoint) = self
+                .debug
+                .breakpoints
+                .iter_mut()
+                .find(|breakpoint| breakpoint.path == path && breakpoint.line == line)
+            {
+                if result.verified {
+                    breakpoint.state = BreakpointState::Verified {
+                        line: result.line.unwrap_or(breakpoint.line),
+                    };
+                    breakpoint.message = None;
+                } else {
+                    breakpoint.state = BreakpointState::Rejected;
+                    breakpoint.message = result.message.clone();
+                }
+            }
+        }
+    }
+
+    /// Mark every breakpoint of `path` as rejected with the adapter's reason.
+    fn mark_dap_breakpoints_rejected(&mut self, path: &Path, message: &str) {
+        for breakpoint in self
+            .debug
+            .breakpoints
+            .iter_mut()
+            .filter(|breakpoint| breakpoint.path == path)
+        {
+            breakpoint.state = BreakpointState::Rejected;
+            breakpoint.message = Some(message.to_string());
+        }
+    }
+
+    /// Store the adapter's thread list from a `threads` response.
+    fn apply_dap_threads(&mut self, body: &str) {
+        let threads = crate::dapdebug::threads(body);
+        let selected_id = self
+            .debug
+            .threads
+            .get(self.debug.selected_thread)
+            .map(|thread| thread.id);
+        let paused = self.debug.paused_thread;
+        self.debug.threads = threads
+            .into_iter()
+            .map(|thread| ThreadInfo {
+                id: thread.id,
+                name: thread.name,
+                suspended: paused == Some(thread.id),
+            })
+            .collect();
+        self.debug.selected_thread = selected_id
+            .and_then(|id| self.debug.threads.iter().position(|thread| thread.id == id))
+            .unwrap_or(0);
+        // A stopped event without a thread id is completed with the first
+        // thread the adapter reports.
+        if self.debug.paused_thread.is_none() && self.debug.is_paused() {
+            if let Some(id) = self.debug.threads.first().map(|thread| thread.id) {
+                if let Some(thread) = self.debug.threads.iter_mut().find(|t| t.id == id) {
+                    thread.suspended = true;
+                }
+                self.debug.paused_thread = Some(id);
+                let _ = self.dap_send_tracked(
+                    "stackTrace",
+                    &crate::dapdebug::stack_trace_arguments(id),
+                    None,
+                );
+            }
+        }
+    }
+
+    /// Store stack frames from a `stackTrace` response, open the paused source
+    /// location and ask for the top frame's scopes.
+    fn apply_dap_stack_frames(&mut self, body: &str) {
+        let frames = crate::dapdebug::stack_frames(body);
+        let first_location = frames.first().and_then(|frame| {
+            frame
+                .source_path
+                .clone()
+                .or_else(|| frame.source_name.clone())
+                .map(|file| (file, frame.line))
+        });
+        self.debug.frames = frames
+            .into_iter()
+            .map(|frame| StackFrame {
+                id: frame.id,
+                class: String::new(),
+                method: frame.name,
+                file: frame.source_path.or(frame.source_name),
+                line: (frame.line > 0).then_some(frame.line),
+            })
+            .collect();
+        self.debug.selected_frame = 0;
+        self.debug.variables.clear();
+        self.debug.evaluation = None;
+        if self.debug.is_paused() {
+            if let Some((file, line)) = first_location {
+                if line > 0 {
+                    self.open_debug_location(&file, line);
+                }
+            }
+            if let Some(frame) = self.debug.frames.first() {
+                let frame_id = frame.id;
+                let _ = self.dap_send_tracked(
+                    "scopes",
+                    &crate::dapdebug::scopes_arguments(frame_id),
+                    None,
+                );
+            }
+        }
+    }
+
+    /// Request variables for every non-expensive scope in a `scopes` response.
+    fn apply_dap_scopes(&mut self, body: &str) {
+        let scopes = crate::dapdebug::scopes(body);
+        let mut requested = 0;
+        for scope in scopes {
+            if scope.variables_reference == 0 || scope.expensive {
+                continue;
+            }
+            match self.dap_send_tracked(
+                "variables",
+                &crate::dapdebug::variables_arguments(scope.variables_reference),
+                None,
+            ) {
+                Ok(_) => requested += 1,
+                Err(error) => self.banner = Some(Banner::Error(error)),
+            }
+        }
+        if requested == 0 && self.debug.is_paused() {
+            self.debug.variables.clear();
+        }
+    }
+
+    /// Append variables from a `variables` response to the model.
+    fn apply_dap_variables(&mut self, body: &str) {
+        let variables = crate::dapdebug::variables(body);
+        for variable in variables {
+            self.debug.variables.push(LocalVariable {
+                name: variable.name,
+                value: variable.value,
+            });
+        }
+    }
+
+    /// Apply one adapter event (`initialized`, `stopped`, `continued`, ...).
+    fn handle_dap_event(&mut self, event: &str, body: &str) {
+        match event {
+            "initialized" => {
+                if let Err(message) = self.sync_all_dap_breakpoints() {
+                    self.banner = Some(Banner::Error(message));
+                }
+                let _ = self.dap_send_tracked("configurationDone", "{}", None);
+            }
+            "stopped" => {
+                let stopped = crate::dapdebug::stopped_event(body);
+                let paused = match stopped.thread_id {
+                    Some(thread) => self.debug.on_paused(thread),
+                    None => {
+                        if matches!(
+                            self.debug.state,
+                            SessionState::Attaching
+                                | SessionState::WaitingForVm
+                                | SessionState::Running
+                                | SessionState::Suspended
+                                | SessionState::Paused
+                        ) {
+                            self.debug.set_state(SessionState::Paused);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                };
+                if !paused {
+                    return;
+                }
+                let _ = self.dap_send_tracked("threads", "{}", None);
+                if let Some(thread) = stopped.thread_id {
+                    let _ = self.dap_send_tracked(
+                        "stackTrace",
+                        &crate::dapdebug::stack_trace_arguments(thread),
+                        None,
+                    );
+                }
+            }
+            "continued" => {
+                self.debug.on_resumed();
+                self.debug.frames.clear();
+                self.debug.variables.clear();
+                self.debug.evaluation = None;
+                self.debug.selected_frame = 0;
+            }
+            "output" => {
+                if let Some(text) = crate::dapdebug::output_text(body) {
+                    for line in text.lines() {
+                        if line.trim().is_empty() {
+                            continue;
+                        }
+                        if self.dap_output.len() >= 200 {
+                            self.dap_output.remove(0);
+                        }
+                        self.dap_output.push(line.to_string());
+                    }
+                }
+            }
+            "exited" => {
+                let detail = crate::dapdebug::exit_code(body)
+                    .map(|code| format!(" (exit code {code})"))
+                    .unwrap_or_default();
+                self.finish_dap_session(
+                    SessionState::Stopped,
+                    format!("Debuggee exited{detail}."),
+                    false,
+                );
+            }
+            "terminated" => {
+                self.finish_dap_session(
+                    SessionState::Stopped,
+                    "Debug session ended.".to_string(),
+                    false,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// End the DAP session, drop the adapter and leave one banner message.
+    fn finish_dap_session(&mut self, state: SessionState, message: String, error: bool) {
+        self.stop_dap_session();
+        self.debug.set_state(state);
+        self.debug.paused_thread = None;
+        self.debug.frames.clear();
+        self.debug.variables.clear();
+        self.debug.evaluation = None;
+        self.debug.selected_frame = 0;
+        self.banner = Some(if error {
+            Banner::Error(message)
+        } else {
+            Banner::Info(message)
+        });
+    }
+
+    /// Send `setBreakpoints` for every file the session has breakpoints in.
+    fn sync_all_dap_breakpoints(&mut self) -> Result<(), String> {
+        let Some(language) = self.dap_language.clone() else {
+            return Ok(());
+        };
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for breakpoint in &self.debug.breakpoints {
+            if breakpoint.enabled
+                && !breakpoint.muted
+                && crate::dapdebug::is_language_source(&breakpoint.path, &language)
+                && !paths.contains(&breakpoint.path)
+            {
+                paths.push(breakpoint.path.clone());
+            }
+        }
+        for path in paths {
+            self.sync_dap_breakpoints_for(&path)?;
+        }
+        Ok(())
+    }
+
+    /// Send `setBreakpoints` for one file of the live DAP session.
+    ///
+    /// Non-source files of the session language are ignored, so a Java gutter
+    /// click during a Dart session does not reach the Dart adapter.
+    pub(crate) fn sync_dap_breakpoints_for(&mut self, path: &Path) -> Result<(), String> {
+        if self.dap_client.is_none() {
+            return Ok(());
+        }
+        let Some(language) = self.dap_language.clone() else {
+            return Ok(());
+        };
+        if !crate::dapdebug::is_language_source(path, &language) {
+            return Ok(());
+        }
+        let mut lines: Vec<usize> = self
+            .debug
+            .breakpoints
+            .iter()
+            .filter(|breakpoint| breakpoint.path == path && breakpoint.enabled && !breakpoint.muted)
+            .map(|breakpoint| breakpoint.line)
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
+        for breakpoint in self
+            .debug
+            .breakpoints
+            .iter_mut()
+            .filter(|breakpoint| breakpoint.path == path)
+        {
+            breakpoint.state = BreakpointState::Pending;
+            breakpoint.message = None;
+        }
+        self.dap_send_tracked(
+            "setBreakpoints",
+            &crate::dapdebug::set_breakpoints_arguments(path, &lines),
+            Some(path.to_path_buf()),
+        )?;
+        Ok(())
+    }
+
+    /// Thread id the DAP session is paused on (paused, selected or first).
+    fn dap_thread_id(&self) -> Option<u64> {
+        self.debug
+            .paused_thread
+            .or_else(|| {
+                self.debug
+                    .threads
+                    .get(self.debug.selected_thread)
+                    .map(|thread| thread.id)
+            })
+            .or_else(|| self.debug.threads.first().map(|thread| thread.id))
+    }
+
+    /// DAP `continue` for the paused thread.
+    pub fn debug_dap_continue(&mut self) -> Result<u32, String> {
+        if self.dap_client.is_none() {
+            return Err("No Dart debug adapter is running.".to_string());
+        }
+        let thread = self
+            .dap_thread_id()
+            .ok_or_else(|| "No paused thread to continue.".to_string())?;
+        let seq = self.dap_send_tracked(
+            "continue",
+            &crate::dapdebug::continue_arguments(thread),
+            None,
+        )?;
+        self.debug.on_resumed();
+        self.debug.frames.clear();
+        self.debug.variables.clear();
+        self.debug.evaluation = None;
+        self.debug.selected_frame = 0;
+        Ok(seq)
+    }
+
+    /// DAP `next`, `stepIn` or `stepOut` for the paused thread.
+    pub fn debug_dap_step(&mut self, kind: StepKind) -> Result<u32, String> {
+        if self.dap_client.is_none() {
+            return Err("No Dart debug adapter is running.".to_string());
+        }
+        let thread = self
+            .debug
+            .paused_thread
+            .or_else(|| {
+                self.debug
+                    .threads
+                    .get(self.debug.selected_thread)
+                    .map(|thread| thread.id)
+            })
+            .ok_or_else(|| "No paused thread to step.".to_string())?;
+        let command = match kind {
+            StepKind::Over => "next",
+            StepKind::Into => "stepIn",
+            StepKind::Out => "stepOut",
+        };
+        let seq = self.dap_send_tracked(command, &crate::dapdebug::step_arguments(thread), None)?;
+        self.debug.set_state(SessionState::Running);
+        Ok(seq)
+    }
+
+    /// DAP `pause` on the selected running thread.
+    pub fn debug_dap_pause(&mut self) -> Result<u32, String> {
+        if self.dap_client.is_none() {
+            return Err("No Dart debug adapter is running.".to_string());
+        }
+        let thread = self
+            .dap_thread_id()
+            .ok_or_else(|| "No thread to pause.".to_string())?;
+        self.dap_send_tracked("pause", &crate::dapdebug::pause_arguments(thread), None)
+    }
+
+    /// Select a DAP stack frame: request its scopes and navigate to its
+    /// source location when one is available.
+    pub fn select_dap_frame(&mut self, index: usize) -> Result<(), String> {
+        let frame = self
+            .debug
+            .frames
+            .get(index)
+            .cloned()
+            .ok_or_else(|| "No such stack frame.".to_string())?;
+        self.debug.selected_frame = index;
+        self.debug.variables.clear();
+        self.debug.evaluation = None;
+        if let (Some(file), Some(line)) = (frame.file.clone(), frame.line) {
+            self.open_debug_location(&file, line);
+        }
+        self.dap_send_tracked("scopes", &crate::dapdebug::scopes_arguments(frame.id), None)?;
+        Ok(())
+    }
+
+    /// Select a DAP thread and request its stack trace.
+    pub fn select_dap_thread(&mut self, index: usize) -> Result<(), String> {
+        let thread = self
+            .debug
+            .threads
+            .get(index)
+            .cloned()
+            .ok_or_else(|| "No such thread.".to_string())?;
+        self.debug.selected_thread = index;
+        self.debug.frames.clear();
+        self.debug.variables.clear();
+        self.debug.evaluation = None;
+        self.debug.selected_frame = 0;
+        self.dap_send_tracked(
+            "stackTrace",
+            &crate::dapdebug::stack_trace_arguments(thread.id),
+            None,
+        )?;
+        Ok(())
     }
 
     /// Read one event from the attached VM and apply it to the session.
@@ -1410,6 +2104,547 @@ while ($true) {
             "No Dart debug adapter is running."
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Fake Dart debug adapter covering the whole interactive session:
+    /// initialize + initialized event, launch, setBreakpoints, configuration
+    /// done -> stopped, threads, stackTrace, scopes, variables, stepping and
+    /// disconnect. `-Mode` selects a failure path (`launch-fail`,
+    /// `unverified`, `scopes-fail`, `exit-on-launch`).
+    #[cfg(windows)]
+    const FULL_ADAPTER: &str = r#"
+param([string]$Log, [string]$MainDart, [string]$Mode)
+$stdin = [Console]::In
+$stdout = [Console]::Out
+$logStream = [System.IO.File]::Open($Log, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+function Write-Log([string]$text) {
+    $bytes = $utf8.GetBytes($text + "`n")
+    $logStream.Write($bytes, 0, $bytes.Length)
+    $logStream.Flush()
+}
+function Send-Message([string]$text) {
+    $bytes = [Text.Encoding]::UTF8.GetByteCount($text)
+    $stdout.Write("Content-Length: $bytes`r`n`r`n$text")
+    $stdout.Flush()
+}
+function Read-Message {
+    $length = -1
+    while (($line = $stdin.ReadLine()) -ne $null) {
+        if ($line -eq '') { break }
+        if ($line -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] }
+    }
+    if ($length -lt 0) { return $null }
+    $buffer = New-Object char[] $length
+    $read = 0
+    while ($read -lt $length) {
+        $count = $stdin.Read($buffer, $read, $length - $read)
+        if ($count -le 0) { break }
+        $read += $count
+    }
+    if ($read -gt 0) { return -join $buffer[0..($read - 1)] }
+    return ''
+}
+$path = $MainDart.Replace('\', '/')
+while ($true) {
+    $body = Read-Message
+    if ($null -eq $body) { break }
+    if ($body -eq '') { break }
+    Write-Log $body
+    $seq = 0
+    if ($body -match '"seq":\s*(\d+)') { $seq = [int]$Matches[1] }
+    $command = ''
+    if ($body -match '"command":\s*"([^"]+)"') { $command = $Matches[1] }
+    if ($command -eq 'initialize') {
+        Send-Message ('{"seq":1,"type":"response","request_seq":' + $seq + ',"success":true,"command":"initialize"}')
+        Send-Message '{"seq":2,"type":"event","event":"initialized","body":{}}'
+    } elseif ($command -eq 'launch') {
+        if ($Mode -eq 'launch-fail') {
+            Send-Message ('{"seq":3,"type":"response","request_seq":' + $seq + ',"success":false,"command":"launch","message":"device not found"}')
+        } else {
+            Send-Message ('{"seq":3,"type":"response","request_seq":' + $seq + ',"success":true,"command":"launch"}')
+            if ($Mode -eq 'exit-on-launch') { exit 0 }
+        }
+    } elseif ($command -eq 'setBreakpoints') {
+        $line = 12
+        if ($body -match '"line":\s*(\d+)') { $line = [int]$Matches[1] }
+        if ($Mode -eq 'unverified') {
+            $points = '{"verified":false,"line":' + $line + ',"message":"no executable code at line ' + $line + '"}'
+        } else {
+            $points = '{"verified":true,"line":' + $line + '}'
+        }
+        Send-Message ('{"seq":4,"type":"response","request_seq":' + $seq + ',"success":true,"command":"setBreakpoints","body":{"breakpoints":[' + $points + ']}}')
+    } elseif ($command -eq 'configurationDone') {
+        Send-Message ('{"seq":5,"type":"response","request_seq":' + $seq + ',"success":true,"command":"configurationDone"}')
+        Send-Message '{"seq":6,"type":"event","event":"stopped","body":{"reason":"breakpoint","threadId":1,"allThreadsStopped":true}}'
+    } elseif ($command -eq 'threads') {
+        Send-Message ('{"seq":7,"type":"response","request_seq":' + $seq + ',"success":true,"command":"threads","body":{"threads":[{"id":1,"name":"main"},{"id":2,"name":"worker"}]}}')
+    } elseif ($command -eq 'stackTrace') {
+        Send-Message ('{"seq":8,"type":"response","request_seq":' + $seq + ',"success":true,"command":"stackTrace","body":{"stackFrames":[{"id":100,"name":"main","source":{"name":"main.dart","path":"' + $path + '"},"line":12,"column":3},{"id":101,"name":"_runApp","source":{"name":"main.dart","path":"' + $path + '"},"line":3,"column":1}],"totalFrames":2}}')
+    } elseif ($command -eq 'scopes') {
+        if ($Mode -eq 'scopes-fail') {
+            Send-Message ('{"seq":9,"type":"response","request_seq":' + $seq + ',"success":false,"command":"scopes","message":"frame expired"}')
+        } else {
+            Send-Message ('{"seq":9,"type":"response","request_seq":' + $seq + ',"success":true,"command":"scopes","body":{"scopes":[{"name":"Locals","variablesReference":1000,"expensive":false}]}}')
+        }
+    } elseif ($command -eq 'variables') {
+        Send-Message ('{"seq":10,"type":"response","request_seq":' + $seq + ',"success":true,"command":"variables","body":{"variables":[{"name":"count","value":"2","variablesReference":0},{"name":"label","value":"hi","variablesReference":0}]}}')
+    } elseif ($command -eq 'disconnect') {
+        Send-Message ('{"seq":11,"type":"response","request_seq":' + $seq + ',"success":true,"command":"disconnect"}')
+    } else {
+        Send-Message ('{"seq":12,"type":"response","request_seq":' + $seq + ',"success":true,"command":"' + $command + '"}')
+    }
+}
+"#;
+
+    #[cfg(windows)]
+    fn flutter_project(root: &Path) -> PathBuf {
+        let main = root.join("lib").join("main.dart");
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        std::fs::write(&main, "void main() {\n  runApp();\n}\n").unwrap();
+        main
+    }
+
+    /// Register the Dart & Flutter fixture as a real plugin manifest, then
+    /// point its Dart adapter at the in-test fake adapter process. The Flutter
+    /// run configuration comes from the same manifest.
+    #[cfg(windows)]
+    fn register_flutter_debug_adapter(
+        studio: &mut Studio,
+        script: &Path,
+        log: &Path,
+        mode: &str,
+        main_dart: &Path,
+    ) {
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"dart-flutter\"\napi = 305\n\
+             [contributes.dap.dart]\ncommand = \"flutter\"\nargs = [\"debug-adapter\"]\n\
+             [contributes.run.flutter]\nlabel = \"Flutter Run\"\n\
+             command = \"flutter run -d {device}\"\nrequires = [\"device\"]\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+        if let Some(adapter) = studio
+            .plugin_registry
+            .dap
+            .iter_mut()
+            .find(|adapter| adapter.language == "dart")
+        {
+            adapter.command = "powershell".to_string();
+            adapter.args = vec![
+                "-NoProfile".to_string(),
+                "-NonInteractive".to_string(),
+                "-ExecutionPolicy".to_string(),
+                "Bypass".to_string(),
+                "-File".to_string(),
+                script.display().to_string(),
+                "-Log".to_string(),
+                log.display().to_string(),
+                "-MainDart".to_string(),
+                main_dart.display().to_string(),
+                "-Mode".to_string(),
+                mode.to_string(),
+            ];
+        }
+        studio.refresh_plugin_configs();
+        let index = studio
+            .configs
+            .iter()
+            .position(|config| {
+                config
+                    .plugin_run
+                    .as_ref()
+                    .is_some_and(|run| run.key == "flutter")
+            })
+            .expect("the Flutter Run configuration is registered");
+        studio.select_config(index);
+    }
+
+    /// Poll the Studio (bounded adapter messages) until `done` is true.
+    #[cfg(windows)]
+    fn poll_until(studio: &mut Studio, label: &str, mut done: impl FnMut(&Studio) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            studio.poll();
+            if done(studio) {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!(
+                    "timed out waiting for {label}: state={:?} banner={:?} pending={:?} output={:?}",
+                    studio.debug.state,
+                    studio.banner,
+                    studio.dap_pending,
+                    studio.dap_output
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    /// Poll until the adapter log contains `needle`.
+    #[cfg(windows)]
+    fn wait_for_adapter_log(studio: &mut Studio, log: &Path, needle: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            studio.poll();
+            let text = std::fs::read_to_string(log).unwrap_or_default();
+            if text.contains(needle) {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!("timed out waiting for {needle:?} in the adapter log: {text}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    #[cfg(windows)]
+    fn start_full_flutter_session(label: &str, mode: &str) -> (Studio, PathBuf, PathBuf, PathBuf) {
+        let root = scratch(label);
+        let main = flutter_project(&root);
+        let mut studio = studio_for(&root);
+        let script = root.join("fake_full_adapter.ps1");
+        let log = root.join("adapter.log");
+        std::fs::write(&script, FULL_ADAPTER).unwrap();
+        register_flutter_debug_adapter(&mut studio, &script, &log, mode, &main);
+        studio.request_file(&main);
+        studio.selected_device = Some("emulator-5554".to_string());
+        (studio, root, main, log)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn debug_active_selects_the_dart_adapter_for_a_flutter_configuration() {
+        let (mut studio, root, main, log) = start_full_flutter_session("dart-debug-select", "full");
+        let summary = studio
+            .debug_active()
+            .expect("a Flutter configuration starts the Dart adapter");
+        assert!(summary.contains("dart debug adapter started"), "{summary}");
+        assert!(studio.dap_debugging());
+        assert_eq!(studio.dap_language.as_deref(), Some("dart"));
+        assert!(
+            studio.debug_client.is_none(),
+            "a Dart session must not attach JDWP"
+        );
+
+        wait_for_adapter_log(&mut studio, &log, "\"command\":\"launch\"");
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains("\"command\":\"initialize\""), "{text}");
+        assert!(text.contains("\"deviceId\":\"emulator-5554\""), "{text}");
+        assert!(text.contains("main.dart"), "{text}");
+
+        studio.stop_debug_session();
+        assert!(!studio.dap_debugging());
+        assert_eq!(studio.debug.state, SessionState::Stopped);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = main;
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dart_debug_session_pauses_loads_stack_variables_and_continues() {
+        let (mut studio, root, main, log) = start_full_flutter_session("dart-debug-full", "full");
+        let main_fwd = main.to_string_lossy().replace('\\', "/");
+        // Breakpoint set before the session starts (gutter path).
+        studio.toggle_breakpoint_at_line(12);
+        let summary = studio.debug_active().expect("the Dart session starts");
+        assert!(summary.contains("dart debug adapter started"), "{summary}");
+
+        poll_until(&mut studio, "paused with variables", |studio| {
+            studio.debug.is_paused() && !studio.debug.variables.is_empty()
+        });
+
+        let text = std::fs::read_to_string(&log).unwrap();
+        for needle in [
+            "\"command\":\"initialize\"",
+            "\"command\":\"launch\"",
+            "\"command\":\"setBreakpoints\"",
+            "\"line\":12",
+            "\"command\":\"configurationDone\"",
+            "\"command\":\"threads\"",
+            "\"command\":\"stackTrace\"",
+            "\"command\":\"scopes\"",
+            "\"command\":\"variables\"",
+        ] {
+            assert!(text.contains(needle), "adapter log lacks {needle}: {text}");
+        }
+
+        // The paused breakpoint is verified on the adapter's line.
+        let breakpoint = studio
+            .debug
+            .breakpoints
+            .iter()
+            .find(|breakpoint| breakpoint.line == 12)
+            .expect("the breakpoint is kept");
+        assert_eq!(breakpoint.state, BreakpointState::Verified { line: 12 });
+
+        // The paused Dart source opened at line 12.
+        assert_eq!(
+            studio.doc().map(|doc| doc.file_name()),
+            Some("main.dart".to_string())
+        );
+        assert_eq!(studio.cursor.0, 12);
+
+        // State, threads, frames and variables came from the adapter.
+        assert_eq!(studio.debug.state, SessionState::Paused);
+        assert_eq!(studio.debug.paused_thread, Some(1));
+        assert_eq!(studio.debug.threads.len(), 2);
+        assert_eq!(studio.debug.threads[0].name, "main");
+        assert!(studio.debug.threads[0].suspended);
+        assert_eq!(studio.debug.frames.len(), 2);
+        assert_eq!(studio.debug.frames[0].method, "main");
+        assert_eq!(studio.debug.frames[0].line, Some(12));
+        assert_eq!(
+            studio.debug.frames[0].file.as_deref(),
+            Some(main_fwd.as_str())
+        );
+        assert_eq!(studio.debug.selected_frame, 0);
+        assert!(studio
+            .debug
+            .variables
+            .iter()
+            .any(|variable| variable.name == "count" && variable.value == "2"));
+
+        // Selecting another frame requests its scopes and opens its source.
+        studio.select_dap_frame(1).unwrap();
+        poll_until(&mut studio, "frame variables reloaded", |studio| {
+            studio.debug.selected_frame == 1 && !studio.debug.variables.is_empty()
+        });
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains("\"frameId\":101"), "{text}");
+        assert_eq!(studio.cursor.0, 3);
+
+        // Continue resumes the session.
+        let seq = studio.debug_dap_continue().unwrap();
+        assert!(seq > 0);
+        assert_eq!(studio.debug.state, SessionState::Running);
+        wait_for_adapter_log(&mut studio, &log, "\"command\":\"continue\"");
+
+        studio.stop_debug_session();
+        assert!(!studio.dap_debugging());
+        assert_eq!(studio.debug.state, SessionState::Stopped);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dart_breakpoint_changes_are_sent_during_a_session() {
+        let (mut studio, root, _main, log) = start_full_flutter_session("dart-debug-bp", "full");
+        studio.debug_active().unwrap();
+        poll_until(&mut studio, "paused", |studio| {
+            studio.debug.is_paused() && !studio.debug.variables.is_empty()
+        });
+
+        // Add a breakpoint while the session is paused: one setBreakpoints.
+        studio.toggle_breakpoint_at_line(5);
+        wait_for_adapter_log(&mut studio, &log, "\"breakpoints\":[{\"line\":5}]");
+        // Remove it again: an empty list clears it on the adapter.
+        studio.toggle_breakpoint_at_line(5);
+        wait_for_adapter_log(&mut studio, &log, "\"breakpoints\":[]");
+
+        studio.stop_debug_session();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unverified_dart_breakpoint_is_marked_rejected_with_the_adapter_message() {
+        let (mut studio, root, _main, _log) =
+            start_full_flutter_session("dart-debug-unverified", "unverified");
+        studio.toggle_breakpoint_at_line(12);
+        studio.debug_active().unwrap();
+        poll_until(&mut studio, "breakpoint verdict", |studio| {
+            studio
+                .debug
+                .breakpoints
+                .first()
+                .is_some_and(|breakpoint| breakpoint.state == BreakpointState::Rejected)
+        });
+        let breakpoint = &studio.debug.breakpoints[0];
+        assert_eq!(breakpoint.state, BreakpointState::Rejected);
+        assert_eq!(
+            breakpoint.message.as_deref(),
+            Some("no executable code at line 12")
+        );
+        studio.stop_debug_session();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn launch_failure_ends_the_dart_session_with_an_error() {
+        let (mut studio, root, _main, _log) =
+            start_full_flutter_session("dart-debug-launch-fail", "launch-fail");
+        studio.debug_active().unwrap();
+        poll_until(&mut studio, "session ended", |studio| {
+            !studio.dap_debugging()
+        });
+        assert_eq!(studio.debug.state, SessionState::Failed);
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("Debug launch failed"), "{message}");
+                assert!(message.contains("device not found"), "{message}");
+            }
+            other => panic!("expected an error banner, got {other:?}"),
+        }
+        assert!(studio.debug.frames.is_empty());
+        assert!(studio.dap_pending.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unexpected_adapter_exit_marks_the_dart_session_failed() {
+        let (mut studio, root, _main, _log) =
+            start_full_flutter_session("dart-debug-exit", "exit-on-launch");
+        studio.debug_active().unwrap();
+        poll_until(&mut studio, "adapter exit noticed", |studio| {
+            !studio.dap_debugging()
+        });
+        assert_eq!(studio.debug.state, SessionState::Failed);
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("exited unexpectedly"), "{message}");
+            }
+            other => panic!("expected an error banner, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_scopes_request_is_reported_and_keeps_the_pause() {
+        let (mut studio, root, _main, _log) =
+            start_full_flutter_session("dart-debug-scopes-fail", "scopes-fail");
+        studio.debug_active().unwrap();
+        poll_until(
+            &mut studio,
+            "scopes failure",
+            |studio| matches!(&studio.banner, Some(Banner::Error(message)) if message.contains("DAP scopes failed")),
+        );
+        match &studio.banner {
+            Some(Banner::Error(message)) => {
+                assert!(message.contains("frame expired"), "{message}");
+            }
+            other => panic!("expected an error banner, got {other:?}"),
+        }
+        assert_eq!(studio.debug.state, SessionState::Paused);
+        assert_eq!(studio.debug.frames.len(), 2);
+        studio.stop_debug_session();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dart_step_and_pause_commands_reach_the_adapter() {
+        let (mut studio, root, _main, log) = start_full_flutter_session("dart-debug-steps", "full");
+        studio.debug_active().unwrap();
+        poll_until(&mut studio, "paused", |studio| studio.debug.is_paused());
+
+        for (kind, command) in [
+            (StepKind::Over, "next"),
+            (StepKind::Into, "stepIn"),
+            (StepKind::Out, "stepOut"),
+        ] {
+            assert!(studio.debug.on_paused(1), "paused again for {command}");
+            let seq = studio
+                .debug_dap_step(kind)
+                .unwrap_or_else(|error| panic!("{command} failed: {error}"));
+            assert!(seq > 0, "{command} got a sequence number");
+            assert_eq!(studio.debug.state, SessionState::Running);
+            wait_for_adapter_log(&mut studio, &log, &format!("\"command\":\"{command}\""));
+        }
+        // Pause is sent for the selected thread while running.
+        assert!(studio.debug.on_paused(1));
+        studio.debug.set_state(SessionState::Running);
+        studio.debug_dap_pause().unwrap();
+        wait_for_adapter_log(&mut studio, &log, "\"command\":\"pause\"");
+
+        studio.stop_debug_session();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn debug_active_refuses_flutter_without_a_device_and_a_config_without_adapter() {
+        let (mut studio, root, _main, _log) =
+            start_full_flutter_session("dart-debug-refuse", "full");
+        studio.selected_device = None;
+        let error = studio
+            .debug_active()
+            .expect_err("a Flutter configuration needs a device");
+        assert!(error.contains("Select a device first"), "{error}");
+        assert!(!studio.dap_debugging());
+
+        // A plugin configuration whose plugin contributes no DAP adapter.
+        let plain = crate::pluginmanifest::parse(
+            "id = \"plain\"\napi = 305\n\
+             [contributes.run.tool]\nlabel = \"Plain Tool\"\ncommand = \"echo hi\"\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&plain);
+        studio.refresh_plugin_configs();
+        let index = studio
+            .configs
+            .iter()
+            .position(|config| config.label == "Plain Tool")
+            .expect("the plain plugin configuration is registered");
+        studio.select_config(index);
+        let error = studio
+            .debug_active()
+            .expect_err("a configuration without an adapter must not start");
+        assert!(error.contains("cannot be debugged"), "{error}");
+        assert!(!studio.dap_debugging());
+
+        // A Gradle configuration keeps the JDWP path (here: no device).
+        studio.configs = vec![crate::studio::RunConfig {
+            label: "app · debug".to_string(),
+            task: ":app:assembleDebug".to_string(),
+            module: ":app".to_string(),
+            variant: "debug".to_string(),
+            module_dir: root.join("app"),
+            application_id: "com.example.app".to_string(),
+            plugin_run: None,
+        }];
+        studio.select_config(0);
+        let error = studio.debug_active().expect_err("JDWP needs a device too");
+        assert_eq!(error, "Select a device first.");
+        assert!(!studio.dap_debugging());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn switching_projects_stops_the_running_dart_adapter() {
+        let (mut studio, root, _main, _log) =
+            start_full_flutter_session("dart-debug-switch", "full");
+        studio.debug_active().unwrap();
+        poll_until(&mut studio, "paused", |studio| studio.debug.is_paused());
+        let summary = studio.dap_client.as_ref().unwrap().summary();
+        let pid: u32 = summary
+            .split("pid ")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .and_then(|pid| pid.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no pid in adapter summary: {summary}"));
+        assert!(process_alive(pid), "adapter process {pid} is running");
+
+        let other = root.join("other-project");
+        std::fs::create_dir_all(&other).unwrap();
+        studio.load_project(&other);
+
+        assert!(!studio.dap_debugging(), "the adapter client is dropped");
+        assert!(
+            !process_alive(pid),
+            "adapter process {pid} survived the project switch"
+        );
+        assert_eq!(
+            studio.dap_request("threads", "{}").unwrap_err(),
+            "No Dart debug adapter is running."
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

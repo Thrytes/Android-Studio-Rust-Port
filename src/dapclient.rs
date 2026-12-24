@@ -237,6 +237,22 @@ impl DapClient {
     pub fn summary(&self) -> String {
         summary_text(self.child.id(), self.seq)
     }
+
+    /// Check whether the adapter's root child already exited.
+    ///
+    /// Returns a short description (` (exit code 1)` or ` (terminated)`) when
+    /// the child ended on its own, so the session poll can report an
+    /// unexpected exit even when the event reader is still waiting on a pipe
+    /// held open by a surviving grandchild.
+    pub fn try_exit(&mut self) -> Option<String> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(match status.code() {
+                Some(code) => format!(" (exit code {code})"),
+                None => " (terminated)".to_string(),
+            }),
+            _ => None,
+        }
+    }
 }
 
 impl Drop for DapClient {
