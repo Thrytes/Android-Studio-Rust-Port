@@ -683,7 +683,10 @@ mod tests {
         let command = command_for("ktlint", &args);
 
         assert_eq!(command.get_program().to_string_lossy(), "cmd.exe");
-        let line = format!("\"\"{}\" \"D:\\My Projects\\app\"\"", scratch.dir.join("ktlint.bat").to_string_lossy());
+        let line = format!(
+            "\"\"{}\" \"D:\\My Projects\\app\"\"",
+            scratch.dir.join("ktlint.bat").to_string_lossy()
+        );
         let actual: Vec<String> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().to_string())
