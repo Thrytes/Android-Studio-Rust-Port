@@ -39,6 +39,8 @@ pub struct Manifest {
     pub filetypes: Vec<(String, String)>,
     /// User-editable settings shown in the Plugins dialog.
     pub settings: Vec<SettingContribution>,
+    /// Hand-written grammar tables for the built-in highlighter.
+    pub grammars: Vec<GrammarContribution>,
 }
 
 /// A tool window backed by a command: `[contributes.toolwindows.devtools]`.
@@ -150,6 +152,60 @@ impl SettingKind {
             SettingKind::Choice => "choice",
         }
     }
+}
+
+/// Comment style a declared grammar understands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GrammarCommentStyle {
+    /// `//` line comments and `/* ... */` block comments.
+    #[default]
+    Slash,
+    /// `#` line comments.
+    Hash,
+    /// `--` line comments.
+    Dash,
+}
+
+impl GrammarCommentStyle {
+    /// Parse a manifest `comment` value; unknown names are `None`.
+    pub fn parse(name: &str) -> Option<GrammarCommentStyle> {
+        match name {
+            "slash" => Some(GrammarCommentStyle::Slash),
+            "hash" => Some(GrammarCommentStyle::Hash),
+            "dash" => Some(GrammarCommentStyle::Dash),
+            _ => None,
+        }
+    }
+
+    /// The manifest `comment` name for this style.
+    pub fn name(self) -> &'static str {
+        match self {
+            GrammarCommentStyle::Slash => "slash",
+            GrammarCommentStyle::Hash => "hash",
+            GrammarCommentStyle::Dash => "dash",
+        }
+    }
+
+    /// Numeric code shared with `highlight::CommentStyle` (0 slash, 1 hash,
+    /// 2 dash).
+    pub fn code(self) -> u8 {
+        match self {
+            GrammarCommentStyle::Slash => 0,
+            GrammarCommentStyle::Hash => 1,
+            GrammarCommentStyle::Dash => 2,
+        }
+    }
+}
+
+/// A hand-written grammar for the highlighter: `[contributes.grammars.<lang>]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrammarContribution {
+    /// Language key from the table header; also the filetype/extension.
+    pub language: String,
+    /// Words coloured as keywords.
+    pub keywords: Vec<String>,
+    /// Which comment markers the language uses.
+    pub comment: GrammarCommentStyle,
 }
 
 /// A user-editable setting: `[contributes.settings.<key>]`.
@@ -308,6 +364,25 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
                     _ => {}
                 }
             }
+            Section::Grammar(table_key) => {
+                let contribution = grammar_entry(&mut manifest, table_key);
+                match key {
+                    "keywords" => contribution.keywords = array_value(value, key, line)?,
+                    "comment" => {
+                        let name = string_value(value, key, line)?;
+                        contribution.comment =
+                            GrammarCommentStyle::parse(&name).ok_or_else(|| {
+                                line_error(
+                                    line,
+                                    &format!(
+                                        "unknown grammar comment style `{name}` (expected slash, hash or dash)"
+                                    ),
+                                )
+                            })?;
+                    }
+                    _ => {}
+                }
+            }
             Section::Other => {}
         }
     }
@@ -378,6 +453,11 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
                 "setting `{}` has type `choice` but no `options` array",
                 contribution.key
             ));
+        }
+    }
+    for contribution in &manifest.grammars {
+        if contribution.language.trim().is_empty() {
+            return Err("grammar contribution has an empty language key".to_string());
         }
     }
 
@@ -469,6 +549,20 @@ pub fn to_text(manifest: &Manifest) -> String {
             ));
         }
     }
+    for contribution in &manifest.grammars {
+        out.push_str(&format!(
+            "\n[contributes.grammars.{}]\n",
+            contribution.language
+        ));
+        out.push_str(&format!(
+            "keywords = {}\n",
+            quote_array(&contribution.keywords)
+        ));
+        out.push_str(&format!(
+            "comment = {}\n",
+            quote(contribution.comment.name())
+        ));
+    }
 
     out
 }
@@ -514,6 +608,7 @@ enum Section {
     ToolWindow(String),
     Filetypes,
     Settings(String),
+    Grammar(String),
     /// A table this host does not know; its lines are skipped.
     Other,
 }
@@ -543,6 +638,9 @@ impl Section {
             ["contributes", "settings", rest @ ..] if !rest.is_empty() => {
                 Section::Settings(rest.join("."))
             }
+            ["contributes", "grammars", rest @ ..] if !rest.is_empty() => {
+                Section::Grammar(rest.join("."))
+            }
             _ => Section::Other,
         }
     }
@@ -569,6 +667,7 @@ fn is_known(section: &Section, key: &str) -> bool {
         Section::ToolWindow(_) => matches!(key, "label" | "command" | "requires"),
         Section::Filetypes => true,
         Section::Settings(_) => matches!(key, "label" | "type" | "default" | "options"),
+        Section::Grammar(_) => matches!(key, "keywords" | "comment"),
         Section::Other => false,
     }
 }
@@ -777,6 +876,22 @@ fn template_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut Template
         .templates
         .last_mut()
         .expect("entry was just pushed")
+}
+
+/// Find or create the grammar entry for `language`.
+fn grammar_entry<'a>(manifest: &'a mut Manifest, language: &str) -> &'a mut GrammarContribution {
+    if let Some(index) = manifest
+        .grammars
+        .iter()
+        .position(|entry| entry.language == language)
+    {
+        return &mut manifest.grammars[index];
+    }
+    manifest.grammars.push(GrammarContribution {
+        language: language.to_string(),
+        ..GrammarContribution::default()
+    });
+    manifest.grammars.last_mut().expect("entry was just pushed")
 }
 
 /// Find or create the setting entry for `key`.
@@ -1607,7 +1722,7 @@ exe = "C:\\bin\\tool.exe"
         for family in families {
             let language = family.language;
             let mut text = format!(
-                "id = \"{language}-toolchain\"\nname = \"{language} toolchain\"\nversion = \"0.1.0\"\napi = 1\ncapabilities = [\"spawn\"]\n\n[contributes.lsp.{language}]\ncommand = \"{}\"\nargs = [\"--stdio\"]\n",
+                "id = \"{language}-toolchain\"\nname = \"{language} toolchain\"\nversion = \"0.1.0\"\napi = 1\ncapabilities = [\"spawn\", \"project-read\", \"project-write\"]\n\n[contributes.lsp.{language}]\ncommand = \"{}\"\nargs = [\"--stdio\"]\n",
                 family.lsp
             );
             if let Some(dap) = family.dap {
@@ -1635,7 +1750,10 @@ exe = "C:\\bin\\tool.exe"
             assert_eq!(manifest.name, format!("{language} toolchain"));
             assert_eq!(manifest.version, "0.1.0");
             assert_eq!(manifest.api, 1);
-            assert_eq!(manifest.capabilities, vec!["spawn"]);
+            assert_eq!(
+                manifest.capabilities,
+                vec!["spawn", "project-read", "project-write"]
+            );
 
             assert_eq!(manifest.lsp.len(), 1, "{language}");
             assert_eq!(manifest.lsp[0].language, language);
@@ -1779,6 +1897,43 @@ exe = "C:\\bin\\tool.exe"
         let error = parse("id = \"p\"\napi = 1\n[contributes.settings.x]\ntype = \"choice\"\n")
             .expect_err("a choice without options is an error");
         assert!(error.contains("no `options`"), "{error}");
+    }
+
+    #[test]
+    fn grammar_contributions_parse_and_round_trip() {
+        let text = "id = \"p\"\napi = 1\n\
+             [contributes.grammars.glorn]\n\
+             keywords = [\"wibble\", \"zap\"]\ncomment = \"slash\"\n\
+             [contributes.grammars.hlog]\n\
+             keywords = [\"wibble\"]\ncomment = \"hash\"\n\
+             [contributes.grammars.dlog]\n\
+             keywords = []\ncomment = \"dash\"\n";
+        let manifest = parse(text).expect("grammars parse");
+        assert_eq!(manifest.grammars.len(), 3);
+        assert_eq!(manifest.grammars[0].language, "glorn");
+        assert_eq!(manifest.grammars[0].keywords, vec!["wibble", "zap"]);
+        assert_eq!(manifest.grammars[0].comment, GrammarCommentStyle::Slash);
+        assert_eq!(manifest.grammars[1].comment, GrammarCommentStyle::Hash);
+        assert_eq!(manifest.grammars[2].comment, GrammarCommentStyle::Dash);
+        assert_eq!(manifest.grammars[0].comment.code(), 0);
+        assert_eq!(manifest.grammars[1].comment.code(), 1);
+        assert_eq!(manifest.grammars[2].comment.code(), 2);
+        assert_eq!(
+            parse(&to_text(&manifest)).expect("written manifest parses"),
+            manifest
+        );
+    }
+
+    #[test]
+    fn grammar_contributions_reject_unknown_comment_styles() {
+        let error = parse(
+            "id = \"p\"\napi = 1\n[contributes.grammars.x]\nkeywords = [\"a\"]\ncomment = \"semi\"\n",
+        )
+        .expect_err("an unknown comment style is an error");
+        assert!(
+            error.contains("unknown grammar comment style `semi`"),
+            "{error}"
+        );
     }
 
     #[test]

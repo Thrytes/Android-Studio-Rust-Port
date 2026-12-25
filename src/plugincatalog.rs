@@ -29,7 +29,7 @@ const DART_FLUTTER: &str = r#"id = "dart-flutter"
 name = "Dart & Flutter"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.dart]
 command = "dart"
@@ -61,7 +61,7 @@ const PYTHON: &str = r#"id = "python-lsp"
 name = "Python"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.python]
 command = "pyright-langserver"
@@ -80,7 +80,7 @@ const TYPESCRIPT: &str = r#"id = "typescript-lsp"
 name = "TypeScript & JavaScript"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.typescript]
 command = "typescript-language-server"
@@ -107,7 +107,7 @@ const GO: &str = r#"id = "gopls"
 name = "Go"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.go]
 command = "gopls"
@@ -125,7 +125,7 @@ const RUST: &str = r#"id = "rust-analyzer"
 name = "Rust"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.rust]
 command = "rust-analyzer"
@@ -143,7 +143,7 @@ const CPP: &str = r#"id = "clangd"
 name = "C/C++"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.cpp]
 command = "clangd"
@@ -166,7 +166,7 @@ const JAVA: &str = r#"id = "java-lsp"
 name = "Java"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.java]
 command = "jdtls"
@@ -180,7 +180,7 @@ const KOTLIN: &str = r#"id = "kotlin-lsp"
 name = "Kotlin"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.kotlin]
 command = "kotlin-language-server"
@@ -195,7 +195,7 @@ const RUBY: &str = r#"id = "ruby-lsp"
 name = "Ruby"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.ruby]
 command = "solargraph"
@@ -209,7 +209,7 @@ const PHP: &str = r#"id = "php-lsp"
 name = "PHP"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.php]
 command = "intelephense"
@@ -223,7 +223,7 @@ const SWIFT: &str = r#"id = "swift-lsp"
 name = "Swift"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.swift]
 command = "sourcekit-lsp"
@@ -237,7 +237,7 @@ const CSHARP: &str = r#"id = "csharp-lsp"
 name = "C#"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.csharp]
 command = "omnisharp"
@@ -251,7 +251,7 @@ const LUA: &str = r#"id = "lua-lsp"
 name = "Lua"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.lua]
 command = "lua-language-server"
@@ -265,7 +265,7 @@ const YAML: &str = r#"id = "yaml-lsp"
 name = "YAML"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.yaml]
 command = "yaml-language-server"
@@ -280,7 +280,7 @@ const JSON: &str = r#"id = "json-lsp"
 name = "JSON"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.json]
 command = "vscode-json-language-server"
@@ -295,7 +295,7 @@ const HTML: &str = r#"id = "html-lsp"
 name = "HTML"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.html]
 command = "vscode-html-language-server"
@@ -310,7 +310,7 @@ const CSS: &str = r#"id = "css-lsp"
 name = "CSS"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.css]
 command = "vscode-css-language-server"
@@ -326,7 +326,7 @@ const SHELL: &str = r#"id = "shellscript-lsp"
 name = "Shell (Bash)"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.shellscript]
 command = "bash-language-server"
@@ -341,7 +341,7 @@ const SQL: &str = r#"id = "sql-lsp"
 name = "SQL"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.sql]
 command = "sqls"
@@ -355,7 +355,7 @@ const TOML: &str = r#"id = "toml-lsp"
 name = "TOML"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.toml]
 command = "taplo"
@@ -369,7 +369,7 @@ const XML: &str = r#"id = "xml-lsp"
 name = "XML"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.xml]
 command = "lemminx"
@@ -383,7 +383,7 @@ const MARKDOWN: &str = r#"id = "markdown-lsp"
 name = "Markdown"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.markdown]
 command = "marksman"
@@ -398,7 +398,7 @@ const GRAPHQL: &str = r#"id = "graphql-lsp"
 name = "GraphQL"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.graphql]
 command = "graphql-lsp"
@@ -413,7 +413,7 @@ const PROTOBUF: &str = r#"id = "protobuf-lsp"
 name = "Protocol Buffers"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.proto]
 command = "protols"
@@ -427,7 +427,7 @@ const TERRAFORM: &str = r#"id = "terraform-lsp"
 name = "Terraform"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.terraform]
 command = "terraform-ls"
@@ -442,7 +442,7 @@ const DOCKERFILE: &str = r#"id = "dockerfile-lsp"
 name = "Dockerfile"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.dockerfile]
 command = "docker-langserver"
@@ -456,7 +456,7 @@ const KTLINT: &str = r#"id = "ktlint"
 name = "ktlint"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.toolwindows.ktlint]
 label = "ktlint"
@@ -468,7 +468,7 @@ const DETEKT: &str = r#"id = "detekt"
 name = "detekt"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.toolwindows.detekt]
 label = "detekt"
@@ -480,7 +480,7 @@ const CHECKSTYLE: &str = r#"id = "checkstyle"
 name = "Checkstyle"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.toolwindows.checkstyle]
 label = "Checkstyle"
@@ -492,7 +492,7 @@ const PLANTUML: &str = r#"id = "plantuml"
 name = "PlantUML"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.toolwindows.plantuml]
 label = "PlantUML"
@@ -504,7 +504,7 @@ const SQLFLUFF: &str = r#"id = "sqlfluff"
 name = "SQLFluff"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.toolwindows.sqlfluff]
 label = "SQLFluff Lint"
@@ -516,7 +516,7 @@ const YAMLLINT: &str = r#"id = "yamllint"
 name = "yamllint"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.toolwindows.yamllint]
 label = "yamllint"

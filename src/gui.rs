@@ -14865,6 +14865,7 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
     let mut start: Option<String> = None;
+    let mut command_start: Option<String> = None;
     let mut stop = false;
     let mut close = false;
     egui::Window::new("Plugin Tools")
@@ -14903,6 +14904,27 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         );
                     }
                 });
+            }
+            let commands = studio.plugin_commands();
+            if !commands.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Commands").size(11.0).strong());
+                for command in commands {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(&command.label)
+                            .on_hover_text(&command.command)
+                            .clicked()
+                        {
+                            command_start = Some(command.key.clone());
+                        }
+                        ui.label(
+                            RichText::new(format!("from {}", command.plugin))
+                                .size(10.0)
+                                .color(MUTED),
+                        );
+                    });
+                }
             }
             ui.separator();
             if let Some(active) = &studio.tool_window {
@@ -14951,6 +14973,12 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if let Some(key) = start {
         if let Err(message) = studio.open_tool_window(&key) {
             studio.banner = Some(Banner::Error(message));
+        }
+    }
+    if let Some(key) = command_start {
+        match studio.run_plugin_command(&key) {
+            Ok(()) => {}
+            Err(message) => studio.banner = Some(Banner::Error(message)),
         }
     }
     if stop {

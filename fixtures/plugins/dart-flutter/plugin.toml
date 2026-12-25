@@ -5,7 +5,7 @@ id = "dart-flutter"
 name = "Dart & Flutter"
 version = "0.1.0"
 api = 305
-capabilities = ["spawn", "project-read"]
+capabilities = ["spawn", "project-read", "project-write"]
 
 [contributes.lsp.dart]
 command = "dart"

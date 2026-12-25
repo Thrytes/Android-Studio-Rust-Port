@@ -38,6 +38,34 @@ pub struct Template {
     pub command: String,
 }
 
+/// One named command contributed by a plugin, run from the Plugin Tools
+/// dialog into the Build panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCommand {
+    /// Manifest id of the contributing plugin.
+    pub plugin: String,
+    /// Contribution key (`[contributes.commands.<key>]`).
+    pub key: String,
+    /// Label shown for the command.
+    pub label: String,
+    /// Command template, may contain `{placeholder}` arguments.
+    pub command: String,
+}
+
+/// Collect the named commands declared by `manifest`.
+pub fn commands(manifest: &Manifest) -> Vec<PluginCommand> {
+    manifest
+        .commands
+        .iter()
+        .map(|command| PluginCommand {
+            plugin: manifest.id.clone(),
+            key: command.key.clone(),
+            label: command.label.clone(),
+            command: command.command.clone(),
+        })
+        .collect()
+}
+
 /// One tool window contributed by a plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolWindow {

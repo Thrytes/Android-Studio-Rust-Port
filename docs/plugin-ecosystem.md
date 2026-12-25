@@ -67,11 +67,17 @@ languages:
   default and `options` for choice). The Plugins dialog renders a page per
   plugin; overrides persist in the workspace settings, and command templates
   can consume the effective value as `{settings.<key>}`.
-- **Capability gate (M4, spawn).** A plugin that starts a process (run
-  config, tool window, DAP adapter) must declare `capabilities = ["spawn"]`
-  in its manifest; otherwise the host refuses to launch it with an error that
-  names the missing capability. `project-read`/`project-write` and `network`
-  are still not enforced.
+- **Capability gates (M4).** A plugin that starts a process (run config, tool
+  window, DAP adapter) must declare `capabilities = ["spawn"]`; a language
+  server wants `project-read`; a project template wants `project-write`. The
+  host refuses to launch a contribution whose plugin lacks the right
+  capability, with an error naming it. `network` is still not enforced.
+- **Commands (M3).** `[contributes.commands.<id>]` entries are listed in the
+  Plugin Tools dialog and run into the Build panel, expanding `{project}` and
+  `{settings.<key>}` just like run configurations.
+- **Plugin grammars (M3).** `[contributes.grammars.<lang>]` tables register a
+  keyword list and comment style into the built-in highlighter, so plugins can
+  add colouring for languages the host does not know.
 
 So "support for language X" today means: the server starts, files are routed
 to it and its diagnostics are shown. The rest of the IDE experience is on the

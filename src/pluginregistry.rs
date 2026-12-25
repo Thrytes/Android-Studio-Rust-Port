@@ -26,6 +26,20 @@ pub struct ServerSpec {
     pub plugin: String,
 }
 
+/// One hand-written grammar contributed by a plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginGrammar {
+    /// Id of the plugin that contributed the grammar.
+    pub plugin: String,
+    /// Language key/extension the grammar applies to.
+    pub language: String,
+    /// Words coloured as keywords.
+    pub keywords: Vec<String>,
+    /// Comment style code (see `highlight::CommentStyle`): 0 slash, 1 hash,
+    /// 2 dash.
+    pub comment: u8,
+}
+
 /// One user-editable setting contributed by a plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginSetting {
@@ -60,6 +74,10 @@ pub struct Registry {
     pub filetypes: Vec<(String, String)>,
     /// User-editable settings contributed by accepted plugins.
     pub settings: Vec<PluginSetting>,
+    /// Named commands contributed by accepted plugins.
+    pub commands: Vec<crate::pluginrun::PluginCommand>,
+    /// Hand-written grammar tables contributed by accepted plugins.
+    pub grammars: Vec<PluginGrammar>,
     /// Declared permissions per plugin id (`spawn`, `project-read`, ...).
     pub capabilities: Vec<(String, Vec<String>)>,
     /// Ids of the plugins whose manifests were accepted.
@@ -184,6 +202,8 @@ impl Registry {
         self.toolwindows.clear();
         self.filetypes.clear();
         self.settings.clear();
+        self.commands.clear();
+        self.grammars.clear();
         self.capabilities.clear();
         self.plugins.clear();
         self.errors.clear();
@@ -237,6 +257,29 @@ impl Registry {
                 default: setting.default.clone(),
                 options: setting.options.clone(),
             }));
+        self.commands.extend(crate::pluginrun::commands(manifest));
+        self.grammars
+            .extend(manifest.grammars.iter().map(|grammar| PluginGrammar {
+                plugin: manifest.id.clone(),
+                language: grammar.language.clone(),
+                keywords: grammar.keywords.clone(),
+                comment: grammar.comment.code(),
+            }));
+    }
+
+    /// Named commands contributed by accepted plugins.
+    pub fn commands(&self) -> &[crate::pluginrun::PluginCommand] {
+        &self.commands
+    }
+
+    /// The named command contributed under `key`, if any.
+    pub fn command(&self, key: &str) -> Option<&crate::pluginrun::PluginCommand> {
+        self.commands.iter().find(|command| command.key == key)
+    }
+
+    /// Hand-written grammar tables contributed by accepted plugins.
+    pub fn grammars(&self) -> &[PluginGrammar] {
+        &self.grammars
     }
 
     /// Permissions a plugin declared, e.g. `["spawn", "project-read"]`.
@@ -1225,6 +1268,45 @@ mod tests {
 
         registry.reload_from_dir(&root).unwrap();
         assert_eq!(registry.settings_for("a-settings").len(), 2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn commands_and_grammars_are_registered_and_rebuilt_on_reload() {
+        let root = scratch("commands-grammars");
+        write_plugin(
+            &root,
+            "a-tools",
+            &format!(
+                "id = \"a-tools\"\n\
+                 api = {HOST_PLUGIN_API}\n\
+                 capabilities = [\"spawn\"]\n\
+                 [contributes.commands.build]\nlabel = \"Build all\"\ncommand = \"make\"\n\
+                 [contributes.grammars.glorn]\n\
+                 keywords = [\"wibble\"]\ncomment = \"slash\"\n"
+            ),
+        );
+
+        let mut registry = Registry::new();
+        assert_eq!(registry.load_dir(&root), 1);
+        assert_eq!(registry.commands.len(), 1);
+        assert_eq!(registry.commands[0].key, "build");
+        assert_eq!(registry.commands[0].label, "Build all");
+        assert_eq!(registry.commands[0].command, "make");
+        assert_eq!(registry.commands[0].plugin, "a-tools");
+        assert_eq!(registry.command("build").unwrap().label, "Build all");
+        assert!(registry.command("missing").is_none());
+
+        assert_eq!(registry.grammars.len(), 1);
+        assert_eq!(registry.grammars[0].language, "glorn");
+        assert_eq!(registry.grammars[0].keywords, vec!["wibble"]);
+        assert_eq!(registry.grammars[0].comment, 0);
+        assert_eq!(registry.grammars[0].plugin, "a-tools");
+
+        registry.reload_from_dir(&root).unwrap();
+        assert_eq!(registry.commands.len(), 1);
+        assert_eq!(registry.grammars.len(), 1);
 
         let _ = fs::remove_dir_all(&root);
     }

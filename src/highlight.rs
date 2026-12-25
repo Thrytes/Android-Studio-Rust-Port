@@ -1063,6 +1063,46 @@ struct LanguageSpec {
     case_insensitive: bool,
 }
 
+/// A grammar contributed by a plugin manifest (`[contributes.grammars.<lang>]`).
+struct PluggedGrammar {
+    language: String,
+    keywords: &'static [&'static str],
+    style: CommentStyle,
+}
+
+static PLUGGED_GRAMMARS: std::sync::OnceLock<std::sync::Mutex<Vec<PluggedGrammar>>> =
+    std::sync::OnceLock::new();
+
+fn pluggged_grammars() -> &'static std::sync::Mutex<Vec<PluggedGrammar>> {
+    PLUGGED_GRAMMARS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// Replace the plugin-contributed grammar tables. Called when the plugin
+/// registry reloads; grammars are leaked for the lifetime of the process, so
+/// repeated reloads accumulate a handful of static keyword tables (bounded by
+/// the total number of distinct plugin grammar languages ever loaded).
+pub fn set_plugged_grammars(grammars: impl IntoIterator<Item = (String, Vec<String>, u8)>) {
+    let mut stored = pluggged_grammars().lock().unwrap();
+    stored.clear();
+    for (language, keywords, comment) in grammars {
+        let keywords: Box<[&'static str]> = keywords
+            .into_iter()
+            .map(|word| Box::leak(word.into_boxed_str()) as &'static str)
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let style = match comment {
+            1 => CommentStyle::Hash,
+            2 => CommentStyle::Dash,
+            _ => CommentStyle::Slash,
+        };
+        stored.push(PluggedGrammar {
+            language,
+            keywords: Box::leak(keywords),
+            style,
+        });
+    }
+}
+
 fn language_spec(extension: &str) -> Option<LanguageSpec> {
     let (keywords, style, case_insensitive) = match extension {
         "java" => (JAVA_KEYWORDS, CommentStyle::Slash, false),
@@ -1093,7 +1133,16 @@ fn language_spec(extension: &str) -> Option<LanguageSpec> {
         "proto" | "protobuf" => (PROTO_KEYWORDS, CommentStyle::Slash, false),
         "graphql" | "gql" => (GRAPHQL_KEYWORDS, CommentStyle::Slash, false),
         "css" | "scss" | "less" => (&[] as &[&str], CommentStyle::Slash, false),
-        _ => return None,
+        _ => {
+            // Plugin-declared grammars extend the built-in table.
+            let grammars = pluggged_grammars().lock().unwrap();
+            let grammar = grammars.iter().find(|g| g.language == extension)?;
+            return Some(LanguageSpec {
+                keywords: grammar.keywords,
+                style: grammar.style,
+                case_insensitive: false,
+            });
+        }
     };
     Some(LanguageSpec {
         keywords,
@@ -2656,6 +2705,46 @@ mod tests {
         let retagged = retag_injections(&tokens, text);
         assert_eq!(tokens_text(&retagged), text);
         assert!(retagged.iter().any(|t| t.starts_with("injkw:SELECT")));
+    }
+
+    #[test]
+    fn plugin_declared_grammars_colour_keywords_and_comments() {
+        set_plugged_grammars(vec![(
+            "glorn".to_string(),
+            vec!["wibble".to_string(), "zap".to_string()],
+            0,
+        )]);
+        let text = "wibble x = 's' // note\nzap\n";
+        let font = FontId::monospace(13.0);
+        let job = layout(text, "glorn", font.clone());
+        assert_eq!(char_color(&job, "wibble"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "zap"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "'s'"), Some(STRING));
+        assert_eq!(char_color(&job, "// note"), Some(COMMENT));
+
+        let cached = layout_tokens(&all_tokens(text), text, "glorn", font);
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+    }
+
+    #[test]
+    fn plugin_grammars_are_removed_when_the_registry_is_cleared() {
+        set_plugged_grammars(vec![("glorn".to_string(), vec!["wibble".to_string()], 0)]);
+        set_plugged_grammars(std::iter::empty());
+        let job = layout("wibble", "glorn", FontId::monospace(13.0));
+        assert_eq!(char_color(&job, "wibble"), Some(BASE));
+    }
+
+    #[test]
+    fn plugin_grammars_support_hash_and_dash_comment_styles() {
+        set_plugged_grammars(vec![
+            ("hlog".to_string(), vec!["wibble".to_string()], 1),
+            ("dlog".to_string(), vec!["wibble".to_string()], 2),
+        ]);
+        let font = FontId::monospace(13.0);
+        let hash = layout("wibble # note", "hlog", font.clone());
+        assert_eq!(char_color(&hash, "# note"), Some(COMMENT));
+        let dash = layout("wibble -- note", "dlog", font);
+        assert_eq!(char_color(&dash, "-- note"), Some(COMMENT));
     }
 
     #[test]

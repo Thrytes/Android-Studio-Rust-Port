@@ -6077,6 +6077,7 @@ fn plugin_registry_dialog_shows_and_applies_plugin_settings() {
 
     let plugins = scratch("plugin-registry-settings");
     let folder = plugins.join("settings-plugin");
+    rstudio::studio::set_test_settings_path(Some(plugins.join("workspace.json")));
     fs::create_dir_all(&folder).unwrap();
     fs::write(
         folder.join("plugin.toml"),
@@ -9198,7 +9199,9 @@ fn plugin_tools_dialog_starts_a_contributed_tool_window_and_shows_its_output() {
     let manifest = rstudio::pluginmanifest::parse(
         "id = \"tools\"\napi = 305\ncapabilities = [\"spawn\"]\n\
          [contributes.toolwindows.echo]\nlabel = \"Echo Tool\"\n\
-         command = \"cmd.exe /c echo gui-tool-window-ok\"\n",
+         command = \"cmd.exe /c echo gui-tool-window-ok\"\n\
+         [contributes.commands.build]\nlabel = \"Build all\"\n\
+         command = \"cmd.exe /c echo gui-command-ok\"\n",
     )
     .expect("tool window manifest parses");
     studio.plugin_registry.add_manifest(&manifest);
@@ -9217,6 +9220,21 @@ fn plugin_tools_dialog_starts_a_contributed_tool_window_and_shows_its_output() {
     assert!(
         h.query_by_label("Echo Tool").is_some(),
         "contributed tool window is not listed"
+    );
+    assert!(
+        h.query_by_label("Build all").is_some(),
+        "contributed command is not listed"
+    );
+
+    // A contributed command runs into the Build panel.
+    h.get_by_label("Build all").click_accesskit();
+    h.run();
+    wait_for_run_log(&mut h, "gui-command-ok");
+    let run = h.state().studio.run.as_ref().unwrap();
+    assert!(
+        run.log.text().contains("gui-command-ok"),
+        "command output missing: {}",
+        run.log.text()
     );
 
     h.get_by_label("Echo Tool").click_accesskit();

@@ -1976,10 +1976,9 @@ fn default_recovery_root() -> PathBuf {
     }
 }
 
-// Thread-local override of the workspace settings file path for tests, so a
-// test never writes into the real `%APPDATA%` `workspace.json`. It is
-// thread-local so parallel tests cannot redirect each other's settings I/O.
-#[cfg(test)]
+// Thread-local override of the workspace settings file path, so tests never
+// write into the real `%APPDATA%` `workspace.json`. It is thread-local so
+// parallel tests cannot redirect each other's settings I/O.
 thread_local! {
     static TEST_SETTINGS_PATH: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
@@ -1990,8 +1989,9 @@ fn test_settings_path() -> Option<PathBuf> {
     TEST_SETTINGS_PATH.with(|path| path.borrow().clone())
 }
 
-#[cfg(test)]
-pub(crate) fn set_test_settings_path(path: Option<PathBuf>) {
+/// Point the workspace settings file at `path` (test hook; `None` restores
+/// the real per-user file).
+pub fn set_test_settings_path(path: Option<PathBuf>) {
     TEST_SETTINGS_PATH.with(|slot| *slot.borrow_mut() = path);
 }
 
@@ -2857,6 +2857,9 @@ pub struct Studio {
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// Which plugins have their settings expander open in the Plugins dialog.
     pub plugin_settings_open: std::collections::HashSet<String>,
+    /// Whether the active build/run is a plugin command (used by Stop to ask
+    /// the child to quit gracefully before killing it).
+    pub active_run_is_plugin: bool,
     /// Tool windows.
     pub show_project: bool,
     pub show_build: bool,
@@ -4717,6 +4720,7 @@ impl Studio {
             tool_window_open: false,
             plugin_settings: load_plugin_settings(),
             plugin_settings_open: std::collections::HashSet::new(),
+            active_run_is_plugin: false,
             show_project: true,
             show_build: false,
             show_structure: false,
@@ -6914,6 +6918,10 @@ impl Studio {
         }
         self.stop_lsp();
         self.lsp_serving = Some(server.language.clone());
+        if let Err(message) = self.require_plugin_capability(&server.plugin, "project-read") {
+            self.lsp_error = Some(message);
+            return;
+        }
         if !self.lsp_may_start() {
             self.lsp_error =
                 Some("Language services are paused by the current performance mode.".to_string());
@@ -8355,6 +8363,7 @@ impl Studio {
         if self.template_job.is_some() {
             return Err("A template is already being created.".to_string());
         }
+        self.require_plugin_capability(&template.plugin, "project-write")?;
         let wizard = self
             .new_project
             .as_ref()
@@ -9373,6 +9382,7 @@ impl Studio {
             device: device.map(str::to_string),
             extra: extra.to_vec(),
         });
+        self.active_run_is_plugin = false;
         match Run::start(&self.cli, project, task, module_dir, device, extra) {
             Ok(run) => {
                 self.banner = None;
@@ -9438,6 +9448,7 @@ impl Studio {
             device: self.selected_device.clone(),
             extra: Vec::new(),
         });
+        self.active_run_is_plugin = true;
         match Run::spawn_interactive(command, expanded) {
             Ok(session) => {
                 self.banner = None;
@@ -9471,6 +9482,43 @@ impl Studio {
     /// Tool windows contributed by the loaded plugins.
     pub fn tool_windows(&self) -> &[crate::pluginrun::ToolWindow] {
         &self.plugin_registry.toolwindows
+    }
+
+    /// Named commands contributed by the loaded plugins.
+    pub fn plugin_commands(&self) -> &[crate::pluginrun::PluginCommand] {
+        self.plugin_registry.commands()
+    }
+
+    /// Run a plugin command into the Build panel, like a run configuration but
+    /// driven by a `[contributes.commands.<key>]` entry.
+    pub fn run_plugin_command(&mut self, key: &str) -> Result<(), String> {
+        let command = self
+            .plugin_registry
+            .command(key)
+            .cloned()
+            .ok_or_else(|| format!("Unknown plugin command '{key}'."))?;
+        self.require_plugin_capability(&command.plugin, "spawn")?;
+        let project = self
+            .project
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let values = [("project", project.as_str())];
+        let borrowed: Vec<(&str, &str)> = values.to_vec();
+        let expanded = crate::pluginrun::expand(&command.command, &borrowed)?;
+        let cwd = self
+            .project
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let run = crate::pluginrun::RunConfig {
+            plugin: command.plugin,
+            key: command.key,
+            label: command.label,
+            command: command.command,
+            requires: Vec::new(),
+        };
+        self.start_plugin_run(&run, &expanded, &cwd)
     }
 
     /// Effective value of a plugin setting: the user override when present,
@@ -9676,10 +9724,23 @@ impl Studio {
     /// Stop the active build (Ctrl+F2).
     pub fn cancel_run(&mut self) {
         if let Some(run) = self.run.as_mut() {
+            if run.is_running() && self.active_run_is_plugin {
+                // A plugin run (e.g. `flutter run`) owns a terminal: ask it to
+                // quit gracefully first, then kill only if it does not exit
+                // within a short grace period. This is what makes Stop cleanly
+                // shut down a Flutter app instead of leaving it running.
+                let _ = run.write("q\n");
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while run.is_running() && std::time::Instant::now() < deadline {
+                    run.poll();
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            }
             if run.is_running() {
                 run.cancel();
             }
         }
+        self.active_run_is_plugin = false;
         // A generic Gradle task is a separate child: kill its process tree
         // and verify it stopped instead of just dropping the handle (RS-096).
         if let Some(pid) = self.gradle_run_pid.take() {
@@ -11288,6 +11349,21 @@ impl Studio {
     pub fn load_plugins(&mut self, dir: &Path) {
         self.plugin_registry.load_dir(dir);
         self.refresh_plugin_configs();
+        self.sync_plugged_grammars();
+    }
+
+    /// Push the registry's plugin-declared grammar tables into the built-in
+    /// highlighter, so `[contributes.grammars.<lang>]` colours unknown
+    /// extensions.
+    pub fn sync_plugged_grammars(&self) {
+        let grammars = self.plugin_registry.grammars().iter().map(|grammar| {
+            (
+                grammar.language.clone(),
+                grammar.keywords.clone(),
+                grammar.comment,
+            )
+        });
+        crate::highlight::set_plugged_grammars(grammars);
     }
 
     /// Reload plugin folders from the per-user plugin folder.
@@ -11308,6 +11384,7 @@ impl Studio {
     fn reload_plugins_from(&mut self, dir: &Path) -> Result<(), String> {
         self.plugin_registry.reload_from_dir(dir)?;
         self.refresh_plugin_configs();
+        self.sync_plugged_grammars();
         if self.plugin_registry.errors.is_empty() {
             Ok(())
         } else {
@@ -30110,6 +30187,20 @@ mod tests {
     }
 
     fn studio_for(root: &Path) -> Studio {
+        // All studio tests write plugin settings (and other workspace state)
+        // into a scratch file next to the project, never into the real
+        // %APPDATA% and never inside the project tree (so project listings
+        // do not see it).
+        let settings = root
+            .parent()
+            .map(|parent| {
+                parent.join(format!(
+                    "workspace-{}.json",
+                    root.file_name().unwrap_or_default().to_string_lossy()
+                ))
+            })
+            .unwrap_or_else(|| root.join("workspace.json"));
+        set_test_settings_path(Some(settings));
         let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
         studio.restore_session = false;
         // Tests never write Local History into the real %APPDATA%.
@@ -31190,7 +31281,7 @@ while ($true) {
         studio.lsp_enabled = false;
         let script_arg = script.display().to_string().replace('\\', "/");
         let manifest = crate::pluginmanifest::parse(&format!(
-            "id = \"dart-flutter\"\napi = 305\n\
+            "id = \"dart-flutter\"\napi = 305\ncapabilities = [\"spawn\", \"project-read\"]\n\
              [contributes.lsp.dart]\n\
              command = \"powershell\"\n\
              args = [\"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{script_arg}\"]\n"
@@ -31351,7 +31442,7 @@ while ($true) {
         studio.lsp_enabled = false;
         let script_arg = script.display().to_string().replace('\\', "/");
         let manifest = crate::pluginmanifest::parse(&format!(
-            "id = \"dart-flutter\"\napi = 305\n\
+            "id = \"dart-flutter\"\napi = 305\ncapabilities = [\"spawn\", \"project-read\"]\n\
              [contributes.lsp.dart]\n\
              command = \"powershell\"\n\
              args = [\"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{script_arg}\"]\n"
@@ -31665,6 +31756,139 @@ while ($true) {
     }
 
     #[test]
+    fn plugin_commands_run_into_the_build_panel_and_require_spawn() {
+        if !cfg!(windows) {
+            return;
+        }
+        let root = scratch("plugin-command-run");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"cmds\"\napi = 305\ncapabilities = [\"spawn\"]\n\
+             [contributes.commands.build]\nlabel = \"Build all\"\n\
+             command = \"cmd.exe /c echo command-run-ok\"\n",
+        )
+        .expect("commands manifest parses");
+        studio.plugin_registry.add_manifest(&manifest);
+        assert_eq!(studio.plugin_commands().len(), 1);
+        assert_eq!(
+            studio.run_plugin_command("missing").unwrap_err(),
+            "Unknown plugin command 'missing'."
+        );
+
+        studio.run_plugin_command("build").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio.run.as_ref().is_some_and(|run| run.is_running())
+            && std::time::Instant::now() < deadline
+        {
+            studio.run.as_mut().unwrap().poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let run = studio.run.as_ref().unwrap();
+        assert!(
+            run.log.text().contains("command-run-ok"),
+            "{}",
+            run.log.text()
+        );
+        assert!(studio.active_run_is_plugin);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_commands_without_spawn_are_rejected() {
+        let root = scratch("plugin-command-no-spawn");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"cmds\"\napi = 305\n\
+             [contributes.commands.build]\nlabel = \"Build all\"\ncommand = \"echo hi\"\n",
+        )
+        .expect("commands manifest parses");
+        studio.plugin_registry.add_manifest(&manifest);
+        let error = studio
+            .run_plugin_command("build")
+            .expect_err("a command without spawn is rejected");
+        assert!(error.contains("`spawn`"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cancel_run_asks_a_plugin_run_to_quit_before_killing_it() {
+        if !cfg!(windows) {
+            return;
+        }
+        let root = scratch("plugin-cancel-grace");
+        let mut studio = studio_for(&root);
+        let reader = root.join("read-q.bat");
+        fs::write(&reader, "@echo off\r\nset /p line=\r\necho GOT:%line%\r\n").unwrap();
+        let command = format!("cmd.exe /c {}", reader.display());
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"stdin-plugin\"\napi = 305\ncapabilities = [\"spawn\"]\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+        let run = crate::pluginrun::RunConfig {
+            plugin: "stdin-plugin".to_string(),
+            key: "echo-stdin".to_string(),
+            label: "Echo stdin".to_string(),
+            command: command.clone(),
+            requires: Vec::new(),
+        };
+        studio.start_plugin_run(&run, &command, &root).unwrap();
+        assert!(studio.active_run_is_plugin);
+        studio.cancel_run();
+        let run = studio.run.as_ref().unwrap();
+        assert!(
+            run.log.text().contains("GOT:q"),
+            "cancel should have sent q first: {}",
+            run.log.text()
+        );
+        assert!(!run.is_running(), "the plugin run should exit after q");
+        assert!(!studio.active_run_is_plugin);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lsp_serving_requires_the_project_read_capability() {
+        let root = scratch("plugin-lsp-project-read");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"no-read\"\napi = 305\n\
+             [contributes.lsp.glorn]\ncommand = \"server\"\nargs = [\"--stdio\"]\n",
+        )
+        .expect("manifest parses");
+        studio.plugin_registry.add_manifest(&manifest);
+        let server = studio.plugin_registry.lsp_for("glorn").unwrap().clone();
+        studio.ensure_plugin_lsp(&server);
+        let error = studio.lsp_error.clone().unwrap_or_default();
+        assert!(error.contains("`project-read`"), "{error}");
+        assert!(studio.lsp.is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_templates_require_the_project_write_capability() {
+        let root = scratch("plugin-template-project-write");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"no-write\"\napi = 305\n\
+             [contributes.templates.app]\nlabel = \"App\"\ncommand = \"cmd /c echo hi\"\n",
+        )
+        .expect("manifest parses");
+        studio.plugin_registry.add_manifest(&manifest);
+        let template = crate::pluginrun::Template {
+            plugin: "no-write".to_string(),
+            key: "app".to_string(),
+            label: "App".to_string(),
+            command: "echo hi".to_string(),
+        };
+        let error = studio
+            .start_plugin_template(&template)
+            .expect_err("a template without project-write is rejected");
+        assert!(error.contains("`project-write`"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn plugin_runs_and_tool_windows_require_the_declared_spawn_capability() {
         let root = scratch("plugin-capability-gate");
         let mut studio = studio_for(&root);
@@ -31708,8 +31932,8 @@ while ($true) {
     fn plugin_settings_persist_to_the_workspace_file() {
         let root = scratch("plugin-settings-persist");
         let file = root.join("workspace.json");
-        set_test_settings_path(Some(file.clone()));
         let mut studio = studio_for(&root);
+        set_test_settings_path(Some(file.clone()));
         let manifest = crate::pluginmanifest::parse(
             "id = \"a-settings\"\napi = 1\n\
              [contributes.settings.theme]\ntype = \"string\"\ndefault = \"dark\"\n",
