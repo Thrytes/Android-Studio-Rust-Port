@@ -60,8 +60,32 @@ pub fn command_for(program: &str, args: &[String]) -> Command {
     match resolve(program) {
         Some(path) if is_script(&path) => {
             // A .bat/.cmd shim (dart.bat, flutter.bat) only runs through cmd.
+            // cmd.exe re-parses its own command line, so Rust's per-argument
+            // quoting is not enough: an argument with spaces (a project path
+            // such as `D:\My Projects\app`) would be split. Quote every field
+            // and pass the whole line with raw_arg, as the adb bridge does.
             let mut command = Command::new("cmd.exe");
-            command.arg("/c").arg(&path).args(args);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let mut line = String::from("\"");
+                line.push('"');
+                line.push_str(&path.to_string_lossy());
+                line.push('"');
+                for arg in args {
+                    line.push(' ');
+                    line.push('"');
+                    line.push_str(arg);
+                    line.push('"');
+                }
+                line.push('"');
+                command.arg("/C");
+                command.raw_arg(line);
+            }
+            #[cfg(not(windows))]
+            {
+                command.arg("/c").arg(&path).args(args);
+            }
             command
         }
         Some(path) => {
@@ -423,12 +447,12 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().to_string())
             .collect();
+        let shim = scratch.dir.join("dart.cmd").to_string_lossy().to_string();
         assert_eq!(
             args,
             vec![
-                "/c".to_string(),
-                scratch.dir.join("dart.cmd").to_string_lossy().to_string(),
-                "language-server".to_string(),
+                "/C".to_string(),
+                format!("\"\"{shim}\" \"language-server\"\""),
             ]
         );
     }
@@ -637,15 +661,34 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().to_string())
             .collect();
+        let shim = scratch.dir.join("dart.bat").to_string_lossy().to_string();
         assert_eq!(
             args,
             vec![
-                "/c".to_string(),
-                scratch.dir.join("dart.bat").to_string_lossy().to_string(),
-                "language-server".to_string(),
-                "--protocol=lsp".to_string(),
+                "/C".to_string(),
+                format!("\"\"{shim}\" \"language-server\" \"--protocol=lsp\"\""),
             ]
         );
+    }
+
+    /// A batch shim receives one fully quoted cmd line, so an argument with
+    /// spaces (a project path) stays one argument.
+    #[cfg(windows)]
+    #[test]
+    fn command_quotes_batch_arguments_with_spaces() {
+        let scratch = ScratchPath::new("spaces");
+        std::fs::write(scratch.dir.join("ktlint.bat"), "@echo off\r\n").unwrap();
+
+        let args = vec!["D:\\My Projects\\app".to_string()];
+        let command = command_for("ktlint", &args);
+
+        assert_eq!(command.get_program().to_string_lossy(), "cmd.exe");
+        let line = format!("\"\"{}\" \"D:\\My Projects\\app\"\"", scratch.dir.join("ktlint.bat").to_string_lossy());
+        let actual: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(actual, vec!["/C".to_string(), line]);
     }
 
     /// The pure decision that routes `.bat`/`.cmd` through `cmd.exe`.
