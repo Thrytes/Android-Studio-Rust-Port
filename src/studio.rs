@@ -990,6 +990,9 @@ pub struct ToolWindowSession {
     pub command: String,
     /// The hidden child process and its captured output.
     pub run: Run,
+    /// First URL discovered in the output, cached so the log is not rescanned
+    /// for a browser link on every frame.
+    pub cached_url: Option<Option<String>>,
 }
 
 /// The rule the CLI enforces, applied before a wrapper can start.
@@ -2864,6 +2867,9 @@ pub struct Studio {
     pub marketplace_open: bool,
     /// Marketplace search query.
     pub marketplace_query: String,
+    /// Parsed marketplace listing, cached while the dialog is open so the
+    /// external JSON file is not re-read every frame.
+    pub marketplace_cache: Option<Vec<crate::marketplace::MarketplaceEntry>>,
     /// Tool windows.
     pub show_project: bool,
     pub show_build: bool,
@@ -4727,6 +4733,7 @@ impl Studio {
             active_run_is_plugin: false,
             marketplace_open: false,
             marketplace_query: String::new(),
+            marketplace_cache: None,
             show_project: true,
             show_build: false,
             show_structure: false,
@@ -5930,7 +5937,8 @@ impl Studio {
                 requires: run.requires.clone(),
             },
             "network",
-        ) {
+        ) || crate::pluginrun::uses_network(&run.command)
+        {
             self.require_plugin_capability(&run.plugin, "network")?;
         }
         let mut values = vec![
@@ -9608,7 +9616,7 @@ impl Studio {
                     .to_string(),
             );
         }
-        if requires("network") {
+        if requires("network") || crate::pluginrun::uses_network(&window.command) {
             self.require_plugin_capability(&window.plugin, "network")?;
         }
         let mut values = vec![
@@ -9665,6 +9673,7 @@ impl Studio {
                     label: window.label,
                     command: expanded,
                     run,
+                    cached_url: None,
                 });
                 self.tool_window_open = true;
                 Ok(())
@@ -11468,6 +11477,38 @@ impl Studio {
             .into_iter()
             .find(|entry| entry.id == id)
             .ok_or_else(|| format!("Unknown marketplace plugin '{id}'."))?;
+        let target = dir.join(&entry.id);
+        if target.join("plugin.toml").exists() {
+            return Err(format!("{} is already installed.", entry.name));
+        }
+        if let Some(package_url) = &entry.package_url {
+            let zip = std::env::temp_dir().join(format!(
+                "rstudio-marketplace-pkg-{}.zip",
+                std::process::id()
+            ));
+            let _ = fs::remove_file(&zip);
+            crate::marketplace::download_to(package_url, &zip)?;
+            if let Some(expected) = &entry.sha256 {
+                crate::marketplace::verify_sha256(&zip, expected)?;
+            }
+            fs::create_dir_all(&target)
+                .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
+            crate::marketplace::extract_package(&zip, &target)?;
+            let _ = fs::remove_file(&zip);
+            let manifest_path = crate::marketplace::find_manifest_in(&target).ok_or_else(|| {
+                format!("Marketplace plugin '{id}' package has no plugin.toml at its root.")
+            })?;
+            let manifest_text = fs::read_to_string(&manifest_path)
+                .map_err(|error| format!("Could not read manifest: {error}"))?;
+            crate::pluginmanifest::parse(&manifest_text).map_err(|error| {
+                format!("Marketplace plugin '{id}' manifest is invalid: {error}")
+            })?;
+            self.reload_plugins_from(dir)?;
+            return Ok(format!(
+                "Installed {} from the marketplace (package).",
+                entry.name
+            ));
+        }
         let manifest_text = if let Some(url) = &entry.download_url {
             crate::marketplace::fetch_manifest(url)?
         } else if let Some(manifest) = &entry.manifest {
@@ -11477,15 +11518,10 @@ impl Studio {
         };
         crate::pluginmanifest::parse(&manifest_text)
             .map_err(|error| format!("Marketplace plugin '{id}' manifest is invalid: {error}"))?;
-        let target = dir.join(&entry.id);
-        let manifest_path = target.join("plugin.toml");
-        if manifest_path.exists() {
-            return Err(format!("{} is already installed.", entry.name));
-        }
         fs::create_dir_all(&target)
             .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
-        fs::write(&manifest_path, manifest_text)
-            .map_err(|error| format!("Could not write {}: {error}", manifest_path.display()))?;
+        fs::write(target.join("plugin.toml"), manifest_text)
+            .map_err(|error| format!("Could not write manifest: {error}"))?;
         self.reload_plugins_from(dir)?;
         Ok(format!("Installed {} from the marketplace.", entry.name))
     }

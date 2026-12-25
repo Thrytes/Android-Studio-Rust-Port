@@ -14870,6 +14870,25 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.marketplace_open {
         return;
     }
+    // Parse the listing once per dialog opening; the query filters the cached
+    // entries in memory instead of re-reading the marketplace file every frame.
+    if studio.marketplace_cache.is_none() {
+        studio.marketplace_cache = Some(studio.marketplace_entries());
+    }
+    let view: Vec<(crate::marketplace::MarketplaceEntry, bool)> = {
+        let entries = studio.marketplace_cache.as_deref().unwrap_or(&[]);
+        crate::marketplace::search(entries, &studio.marketplace_query)
+            .into_iter()
+            .map(|entry| {
+                let installed = studio
+                    .plugin_registry
+                    .plugins()
+                    .iter()
+                    .any(|id| id == &entry.id);
+                (entry.clone(), installed)
+            })
+            .collect()
+    };
     let mut install: Option<String> = None;
     let mut close = false;
     egui::Window::new("Marketplace")
@@ -14891,9 +14910,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .desired_width(320.0),
                 );
             });
-            let entries = studio.marketplace_entries();
-            let hits = crate::marketplace::search(&entries, &studio.marketplace_query);
-            if hits.is_empty() {
+            if view.is_empty() {
                 ui.label(
                     RichText::new("No plugins match the search.")
                         .size(10.0)
@@ -14903,12 +14920,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::ScrollArea::vertical()
                 .max_height(380.0)
                 .show(ui, |ui| {
-                    for entry in hits {
-                        let installed = studio
-                            .plugin_registry
-                            .plugins()
-                            .iter()
-                            .any(|id| id == &entry.id);
+                    for (entry, installed) in &view {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(
@@ -14938,7 +14950,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if installed {
+                                    if *installed {
                                         ui.label(
                                             RichText::new("Installed")
                                                 .size(10.0)
@@ -14970,6 +14982,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if close {
         studio.marketplace_open = false;
+        studio.marketplace_cache = None;
     }
 }
 
@@ -14982,6 +14995,15 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut command_start: Option<String> = None;
     let mut stop = false;
     let mut close = false;
+    // Scan tool output for a browser URL once per session, not every frame.
+    let browser_url = if let Some(active) = &mut studio.tool_window {
+        if active.cached_url.is_none() {
+            active.cached_url = Some(crate::pluginrun::first_http_url(&active.run.log.text()));
+        }
+        active.cached_url.clone().flatten()
+    } else {
+        None
+    };
     egui::Window::new("Plugin Tools")
         .collapsible(false)
         .resizable(true)
@@ -15068,14 +15090,13 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .font(egui::TextStyle::Monospace),
                         );
                     });
-                let url = crate::pluginrun::first_http_url(&output);
-                if let Some(url) = url {
+                if let Some(url) = &browser_url {
                     if ui
                         .button("Open in browser")
-                        .on_hover_text(&url)
+                        .on_hover_text(url)
                         .clicked()
                     {
-                        if let Err(message) = studio.open_in_browser(&url) {
+                        if let Err(message) = studio.open_in_browser(url) {
                             studio.banner = Some(Banner::Error(message));
                         }
                     }

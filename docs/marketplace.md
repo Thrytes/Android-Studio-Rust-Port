@@ -39,10 +39,16 @@ of:
 
 - `manifest` — the inline `plugin.toml` text, or
 - `download_url` — a URL that returns a `plugin.toml`, fetched with `curl.exe`
-  (Windows ships it) at install time.
+  (Windows ships it) at install time, or
+- `package_url` — a URL that returns a zip package containing a
+  `plugin.toml` (optionally wrapped in one folder), downloaded with
+  `curl.exe` and extracted with PowerShell's `Expand-Archive`. Package
+  entries **must** also provide `sha256` — the lowercase SHA-256 hex digest of
+  the package file — which is verified before extraction.
 
 The manifest is parsed and validated before it is written, and an existing
-plugin folder is never overwritten.
+plugin folder is never overwritten. Packages whose checksum does not match
+are rejected and never extracted.
 
 ## Headless
 
@@ -51,6 +57,8 @@ to `plugin_catalog`, `install_plugin` and `list_plugins`.
 
 ## Notes
 
-A marketplace entry is a manifest: the actual language server / tool binary is
-still expected on PATH (or in the plugin's own folder). Binary plugin packages
-and signing are not part of the marketplace yet.
+A marketplace entry is a manifest (possibly shipped as a zip package): the
+actual language server / tool binary is still expected on PATH (or in the
+plugin's own folder). Public-key signing of packages is not implemented yet;
+the `sha256` integrity hash guards against corrupted or tampered-with
+downloads at rest.

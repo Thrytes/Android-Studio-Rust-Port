@@ -47,6 +47,11 @@ pub struct MarketplaceEntry {
     pub manifest: Option<String>,
     /// Remote manifest URL fetched with `curl.exe`.
     pub download_url: Option<String>,
+    /// Remote package URL (a zip containing a `plugin.toml`), downloaded with
+    /// `curl.exe` and extracted with PowerShell's `Expand-Archive`.
+    pub package_url: Option<String>,
+    /// SHA-256 hex digest of the package file; verified before extraction.
+    pub sha256: Option<String>,
 }
 
 /// Build the default marketplace listing from the built-in catalog.
@@ -62,6 +67,8 @@ pub fn catalog_entries() -> Vec<MarketplaceEntry> {
             tags: vec![entry.language.to_string(), "lsp".to_string()],
             manifest: Some(entry.manifest.to_string()),
             download_url: None,
+            package_url: None,
+            sha256: None,
         })
         .collect()
 }
@@ -87,9 +94,16 @@ pub fn parse(text: &str) -> Result<Vec<MarketplaceEntry>, String> {
         let id = field("id")?;
         let manifest = row.get("manifest").and_then(|value| value.as_str());
         let download_url = row.get("download_url").and_then(|value| value.as_str());
-        if manifest.is_none() && download_url.is_none() {
+        let package_url = row.get("package_url").and_then(|value| value.as_str());
+        if manifest.is_none() && download_url.is_none() && package_url.is_none() {
             return Err(format!(
-                "marketplace plugin `{id}` needs `manifest` or `download_url`"
+                "marketplace plugin `{id}` needs `manifest`, `download_url` or `package_url`"
+            ));
+        }
+        let sha256 = row.get("sha256").and_then(|value| value.as_str());
+        if package_url.is_some() && sha256.is_none() {
+            return Err(format!(
+                "marketplace plugin `{id}` has `package_url` but no `sha256` integrity hash"
             ));
         }
         entries.push(MarketplaceEntry {
@@ -109,6 +123,8 @@ pub fn parse(text: &str) -> Result<Vec<MarketplaceEntry>, String> {
                 .unwrap_or_default(),
             manifest: manifest.map(str::to_string),
             download_url: download_url.map(str::to_string),
+            package_url: package_url.map(str::to_string),
+            sha256: sha256.map(str::to_string),
         });
     }
     Ok(entries)
@@ -156,6 +172,100 @@ pub fn curl_command(url: &str, out: &std::path::Path) -> std::process::Command {
     let mut command = std::process::Command::new("curl.exe");
     command.args(["-sSL", "-o"]).arg(out).arg(url);
     command
+}
+
+/// Download `url` to `dest` with `curl.exe` (Windows ships it), following
+/// redirects and failing on HTTP errors.
+pub fn download_to(url: &str, dest: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let mut command = curl_command(url, dest);
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .output()
+            .map_err(|error| format!("could not run curl.exe: {error}"))?;
+        if !output.status.success() || !dest.exists() {
+            return Err(format!(
+                "download failed with code {:?}",
+                output.status.code()
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (url, dest);
+        Err("download is only supported on Windows (curl.exe)".to_string())
+    }
+}
+
+/// Verify that `path` has `expected` (the lowercase SHA-256 hex digest).
+pub fn verify_sha256(path: &std::path::Path, expected: &str) -> Result<(), String> {
+    let data = std::fs::read(path)
+        .map_err(|error| format!("could not read package for verification: {error}"))?;
+    let actual = crate::sha256::hex(&data);
+    if actual.eq_ignore_ascii_case(expected.trim()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "package checksum mismatch: expected {expected}, got {actual}"
+        ))
+    }
+}
+
+/// Extract a zip package with PowerShell's `Expand-Archive` (Windows). The
+/// destination directory is created if missing.
+pub fn extract_package(zip: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("powershell.exe");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!(
+                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                zip.display(),
+                dest.display()
+            ),
+        ]);
+        crate::processext::hide_window(&mut command);
+        let output = command
+            .output()
+            .map_err(|error| format!("could not run powershell: {error}"))?;
+        if !output.status.success() || !dest.is_dir() {
+            return Err(format!(
+                "extraction failed with code {:?}: {}",
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (zip, dest);
+        Err("package extraction is only supported on Windows (Expand-Archive)".to_string())
+    }
+}
+
+/// Find the `plugin.toml` of an extracted package: at the root, or in the
+/// single subfolder when the zip wraps everything in one directory.
+pub fn find_manifest_in(extracted: &std::path::Path) -> Option<std::path::PathBuf> {
+    let root_manifest = extracted.join("plugin.toml");
+    if root_manifest.is_file() {
+        return Some(root_manifest);
+    }
+    let entries: Vec<_> = std::fs::read_dir(extracted).ok()?.collect();
+    if entries.len() == 1 {
+        if let Ok(entry) = &entries[0] {
+            let candidate = entry.path().join("plugin.toml");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 /// Fetch a remote `plugin.toml` with `curl.exe` (Windows ships it). Returns
@@ -257,7 +367,58 @@ mod tests {
                 "version": "1", "description": "d"}]}"#,
         )
         .unwrap_err();
-        assert!(error.contains("`manifest` or `download_url`"), "{error}");
+        assert!(error.contains("`manifest`"), "{error}");
+
+        let error = parse(
+            r#"{"plugins": [{"id": "x", "name": "X", "publisher": "p",
+                "version": "1", "description": "d", "package_url": "https://e/z.zip"}]}"#,
+        )
+        .unwrap_err();
+        assert!(error.contains("sha256"), "{error}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn package_flow_verifies_and_extracts_a_zip() {
+        let root =
+            std::env::temp_dir().join(format!("marketplace-pkg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let plugin_dir = root.join("pkg-tool");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(
+            plugin_dir.join("plugin.toml"),
+            "id = \"pkg-tool\"\napi = 305\ncapabilities = [\"spawn\"]\n",
+        )
+        .unwrap();
+        let zip = root.join("pkg.zip");
+        let status = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!(
+                    "Compress-Archive -Path '{}' -DestinationPath '{}' -Force",
+                    plugin_dir.display(),
+                    zip.display()
+                ),
+            ])
+            .status()
+            .expect("powershell runs");
+        assert!(status.success());
+
+        let data = std::fs::read(&zip).unwrap();
+        let digest = crate::sha256::hex(&data);
+        verify_sha256(&zip, &digest).expect("correct checksum passes");
+        let error = verify_sha256(&zip, &"0".repeat(64)).expect_err("bad checksum fails");
+        assert!(error.contains("checksum mismatch"), "{error}");
+
+        let extracted = root.join("extracted");
+        extract_package(&zip, &extracted).expect("zip extracts");
+        let manifest = find_manifest_in(&extracted).expect("manifest found");
+        assert!(manifest.ends_with("plugin.toml"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]

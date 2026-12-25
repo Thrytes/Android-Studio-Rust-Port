@@ -788,6 +788,7 @@ pub mod selectline;
 pub mod sensorpose;
 pub mod settingsexport;
 pub mod settingssearch;
+pub mod sha256;
 pub mod sharding;
 pub mod shrinkreport;
 pub mod shrinkwhy;

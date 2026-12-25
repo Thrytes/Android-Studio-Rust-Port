@@ -171,6 +171,46 @@ pub fn from_manifest(manifest: &Manifest) -> (Vec<RunConfig>, Vec<Template>) {
     (configs, templates)
 }
 
+/// Single-word programs that conventionally touch the network.
+const NETWORK_SINGLE: &[&str] = &[
+    "curl", "wget", "ssh", "scp", "sftp", "ftp", "rsync", "git", "svn", "hg",
+];
+
+/// Two-word program pairs that conventionally touch the network.
+const NETWORK_PAIRS: &[(&str, &str)] = &[
+    ("npm", "install"),
+    ("npm", "publish"),
+    ("pnpm", "install"),
+    ("yarn", "add"),
+    ("yarn", "install"),
+    ("pip", "install"),
+    ("pip3", "install"),
+    ("uv", "pip"),
+    ("cargo", "publish"),
+    ("dart", "pub"),
+    ("flutter", "pub"),
+    ("go", "get"),
+    ("go", "mod"),
+    ("gem", "install"),
+    ("bundle", "install"),
+];
+
+/// Whether `command` looks network-aware by its program tokens. This is a
+/// conservative heuristic for the `network` capability gate: the host cannot
+/// observe a child's sockets, so it refuses known network verbs unless the
+/// plugin declared `capabilities = ["network"]`.
+pub fn uses_network(command: &str) -> bool {
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    if let Some(first) = tokens.first() {
+        if NETWORK_SINGLE.contains(first) {
+            return true;
+        }
+    }
+    tokens
+        .windows(2)
+        .any(|pair| NETWORK_PAIRS.contains(&(pair[0], pair[1])))
+}
+
 /// Expand every `{name}` in `command` with the matching value.
 ///
 /// A placeholder may appear more than once and is replaced everywhere. `{{`
@@ -378,6 +418,20 @@ mod tests {
     /// Parse the checked-in Dart & Flutter manifest fixture.
     fn dart_flutter_fixture() -> crate::pluginmanifest::Manifest {
         plugin_fixture("dart-flutter")
+    }
+
+    #[test]
+    fn uses_network_flags_known_network_verbs() {
+        assert!(uses_network("git clone https://example.com/repo"));
+        assert!(uses_network("flutter pub get"));
+        assert!(uses_network("dart pub get"));
+        assert!(uses_network("npm install"));
+        assert!(uses_network("pip install requests"));
+        assert!(uses_network("curl -sSL https://example.com"));
+        assert!(!uses_network("flutter run -d emulator-5554"));
+        assert!(!uses_network("gradle run"));
+        assert!(!uses_network(""));
+        assert!(!uses_network("cmd /C echo hi"));
     }
 
     #[test]
