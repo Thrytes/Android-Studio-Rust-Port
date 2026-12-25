@@ -691,6 +691,7 @@ fn mcp_direct_tools_write_run_and_manage_plugins_without_the_gui() {
             serde_json::json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"set_plugin_enabled","arguments":{"id":"echo-plugin","enabled":false,"plugins_dir":plugins_text}}}),
             serde_json::json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"list_plugins","arguments":{"plugins_dir":plugins_text}}}),
             serde_json::json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"plugin_catalog","arguments":{"plugins_dir":plugins_text}}}),
+            serde_json::json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"search_plugins","arguments":{"query":"python","plugins_dir":plugins_text}}}),
         ];
         for request in requests {
             writeln!(stdin, "{request}").unwrap();
@@ -703,7 +704,7 @@ fn mcp_direct_tools_write_run_and_manage_plugins_without_the_gui() {
         .lines()
         .map(|line| serde_json::from_str(line).expect("each MCP line is JSON"))
         .collect();
-    assert_eq!(responses.len(), 11, "{text}");
+    assert_eq!(responses.len(), 12, "{text}");
 
     let tools = responses[0]["result"]["tools"].to_string();
     for name in [
@@ -711,6 +712,7 @@ fn mcp_direct_tools_write_run_and_manage_plugins_without_the_gui() {
         "run_command",
         "list_plugins",
         "plugin_catalog",
+        "search_plugins",
         "install_plugin",
         "set_plugin_enabled",
         "run_plugin",
@@ -769,6 +771,10 @@ fn mcp_direct_tools_write_run_and_manage_plugins_without_the_gui() {
     let catalog = responses[10]["result"]["content"][0]["text"]
         .as_str()
         .unwrap();
+    let search = responses[11]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(search.contains("python-lsp"), "{search}");
     assert!(catalog.contains("python-lsp"), "{catalog}");
     assert!(catalog.contains("[installed]"), "{catalog}");
 

@@ -6129,6 +6129,73 @@ fn plugin_registry_dialog_shows_and_applies_plugin_settings() {
 }
 
 #[test]
+fn marketplace_dialog_searches_and_installs_in_one_click() {
+    let root = project_with("marketplace-dialog", &[("a.txt", "alpha")]);
+    // Redirect the per-user plugin folder so the one-click install writes into
+    // the scratch folder, not the real %APPDATA%.
+    let plugin_dir = scratch("marketplace-dialog-plugins");
+    let previous_appdata = std::env::var("APPDATA").ok();
+    std::env::set_var("APPDATA", &plugin_dir);
+    let mut h = wide_harness(&root);
+    h.run();
+
+    let marketplace = scratch("marketplace-dialog-listing");
+    fs::write(
+        marketplace.join("marketplace.json"),
+        r#"{"plugins": [{
+            "id": "community-tool",
+            "name": "Community Tool",
+            "publisher": "acme",
+            "version": "1.0.0",
+            "description": "Does things.",
+            "tags": ["tool"],
+            "manifest": "id = \"community-tool\"\napi = 305\ncapabilities = [\"spawn\"]\n[contributes.run.demo]\nlabel = \"Demo\"\ncommand = \"echo hi\"\n"
+        }]}"#,
+    )
+    .unwrap();
+    std::env::set_var("RUSTUDIO_MARKETPLACE", marketplace.join("marketplace.json"));
+
+    h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Plugin Registry").click_accesskit();
+    h.run();
+    h.get_by_label("Marketplace").click_accesskit();
+    h.run();
+    assert!(h.state().studio.marketplace_open);
+
+    assert!(h.query_by_label("Community Tool").is_some());
+    // Filtering narrows the list.
+    h.state_mut().studio.marketplace_query = "community".to_string();
+    h.run();
+    assert!(h.query_by_label("Community Tool").is_some());
+    h.state_mut().studio.marketplace_query = "nonexistent".to_string();
+    h.run();
+    assert!(h.query_by_label("Community Tool").is_none());
+    h.state_mut().studio.marketplace_query.clear();
+    h.run();
+
+    h.get_by_label("Install Community Tool").click_accesskit();
+    h.run();
+    assert_eq!(
+        h.state().studio.plugin_registry.plugins(),
+        &["community-tool".to_string()]
+    );
+    assert!(h.query_by_label("Installed").is_some());
+    assert!(plugin_dir
+        .join("RustStudio/plugins/community-tool/plugin.toml")
+        .is_file());
+
+    std::env::remove_var("RUSTUDIO_MARKETPLACE");
+    match previous_appdata {
+        Some(path) => std::env::set_var("APPDATA", path),
+        None => std::env::remove_var("APPDATA"),
+    }
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&plugin_dir);
+    let _ = fs::remove_dir_all(&marketplace);
+}
+
+#[test]
 fn escape_dismisses_the_plugin_registry_dialog() {
     let root = project_with("dialog-plugin-registry-escape", &[("a.txt", "alpha")]);
     let mut h = wide_harness(&root);

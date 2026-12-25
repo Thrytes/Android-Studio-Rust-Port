@@ -317,9 +317,13 @@ What the IDE does with it:
    Stop sends `q` to a running plugin command (e.g. Flutter) before killing
    it, so the app shuts down cleanly.
 7. Headless control: `rstudio mcp` exposes `list_plugins`, `plugin_catalog`,
-   `install_plugin`, `set_plugin_enabled` and `run_plugin`, plus `write_source`
-   and `run_command`, so an agent can install, inspect, edit and run plugin
-   configurations without the GUI. See [`mcp.md`](mcp.md).
+   `search_plugins`, `install_plugin`, `set_plugin_enabled` and `run_plugin`,
+   plus `write_source` and `run_command`, so an agent can install, inspect,
+   edit and run plugin configurations without the GUI. See [`mcp.md`](mcp.md).
+8. Marketplace: the Plugins dialog opens the **Marketplace** search page
+   (catalog + external `RUSTUDIO_MARKETPLACE` JSON listing) with one-click
+   install and download of remote manifests through `curl.exe`. See
+   [`marketplace.md`](marketplace.md).
 
 ### Flutter toolchain evidence (M2)
 

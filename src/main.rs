@@ -942,6 +942,17 @@ fn mcp_tools() -> serde_json::Value {
             }
         },
         {
+            "name": "search_plugins",
+            "description": "Search the marketplace (built-in catalog plus the external RUSTUDIO_MARKETPLACE listing) by name, id, publisher or tag, with installed state.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Search text; empty lists everything." },
+                    "plugins_dir": { "type": "string" }
+                }
+            }
+        },
+        {
             "name": "install_plugin",
             "description": "Install one built-in catalog plugin manifest into the plugin folder.",
             "inputSchema": {
@@ -1043,6 +1054,7 @@ fn mcp_call_session(
         "run_command" => mcp_run_command(&arguments)?,
         "list_plugins" => (mcp_list_plugins(&arguments)?, false),
         "plugin_catalog" => (mcp_plugin_catalog(&arguments)?, false),
+        "search_plugins" => (mcp_search_plugins(&arguments)?, false),
         "install_plugin" => (mcp_install_plugin(&arguments)?, false),
         "set_plugin_enabled" => (mcp_set_plugin_enabled(&arguments)?, false),
         "run_plugin" => mcp_run_plugin(&arguments)?,
@@ -1327,6 +1339,54 @@ fn mcp_list_plugins(arguments: &serde_json::Value) -> Result<String, (i32, Strin
         }
         for (extension, language) in &manifest.filetypes {
             out.push_str(&format!("  filetype .{extension} -> {language}\n"));
+        }
+        for setting in &manifest.settings {
+            out.push_str(&format!(
+                "  setting {} ({}): default \"{}\"\n",
+                setting.key,
+                setting.kind.name(),
+                setting.default
+            ));
+        }
+        for grammar in &manifest.grammars {
+            out.push_str(&format!(
+                "  grammar {} (comment {}): {} keyword(s)\n",
+                grammar.language,
+                grammar.comment.name(),
+                grammar.keywords.len()
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// `search_plugins`: marketplace search with installed state.
+fn mcp_search_plugins(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
+    let dir = mcp_plugins_dir(arguments)?;
+    let installed: Vec<String> = rstudio::plugininstall::list(&dir)
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+    let query = arguments
+        .get("query")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let entries = rstudio::marketplace::load_default();
+    let hits = rstudio::marketplace::search(&entries, query);
+    let mut out = String::new();
+    out.push_str(&format!("{} match(es) for \"{query}\"\n", hits.len()));
+    for entry in hits {
+        let state = if installed.iter().any(|id| id == &entry.id) {
+            "installed"
+        } else {
+            "not installed"
+        };
+        out.push_str(&format!(
+            "{} - {} ({} {}) [{}]: {}\n",
+            entry.id, entry.name, entry.publisher, entry.version, state, entry.description
+        ));
+        if !entry.tags.is_empty() {
+            out.push_str(&format!("  tags: {}\n", entry.tags.join(", ")));
         }
     }
     Ok(out)

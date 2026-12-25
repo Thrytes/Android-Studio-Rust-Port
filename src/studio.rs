@@ -2860,6 +2860,10 @@ pub struct Studio {
     /// Whether the active build/run is a plugin command (used by Stop to ask
     /// the child to quit gracefully before killing it).
     pub active_run_is_plugin: bool,
+    /// Whether the Marketplace dialog is shown.
+    pub marketplace_open: bool,
+    /// Marketplace search query.
+    pub marketplace_query: String,
     /// Tool windows.
     pub show_project: bool,
     pub show_build: bool,
@@ -4721,6 +4725,8 @@ impl Studio {
             plugin_settings: load_plugin_settings(),
             plugin_settings_open: std::collections::HashSet::new(),
             active_run_is_plugin: false,
+            marketplace_open: false,
+            marketplace_query: String::new(),
             show_project: true,
             show_build: false,
             show_structure: false,
@@ -5914,6 +5920,18 @@ impl Studio {
     ) -> Result<Vec<(String, String)>, String> {
         if crate::pluginrun::device_required(run) && self.selected_device.is_none() {
             return Err("Select a device first.".to_string());
+        }
+        if crate::pluginrun::tool_window_requires(
+            &crate::pluginrun::ToolWindow {
+                plugin: run.plugin.clone(),
+                key: run.key.clone(),
+                label: run.label.clone(),
+                command: run.command.clone(),
+                requires: run.requires.clone(),
+            },
+            "network",
+        ) {
+            self.require_plugin_capability(&run.plugin, "network")?;
         }
         let mut values = vec![
             (
@@ -9590,6 +9608,9 @@ impl Studio {
                     .to_string(),
             );
         }
+        if requires("network") {
+            self.require_plugin_capability(&window.plugin, "network")?;
+        }
         let mut values = vec![
             ("project".to_string(), project),
             (
@@ -9758,6 +9779,26 @@ impl Studio {
                 }
             }
         }
+    }
+
+    /// Open a URL in the system browser without spawning a visible console
+    /// window. Intended for the Flutter DevTools / Widget Inspector server URL
+    /// printed by a tool window.
+    pub fn open_in_browser(&self, url: &str) -> Result<(), String> {
+        let mut command = if cfg!(windows) {
+            let mut command = std::process::Command::new("cmd.exe");
+            command.args(["/C", "start", "", url]);
+            command
+        } else {
+            let mut command = std::process::Command::new("xdg-open");
+            command.arg(url);
+            command
+        };
+        crate::processext::hide_window(&mut command);
+        command
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open the browser: {error}"))
     }
 
     pub fn poll(&mut self) {
@@ -11401,6 +11442,52 @@ impl Studio {
             return Err("APPDATA is not set, so there is no plugin folder.".to_string());
         };
         self.install_catalog_plugin_into(id, &dir)
+    }
+
+    /// Available marketplace entries (catalog + external listing).
+    pub fn marketplace_entries(&self) -> Vec<crate::marketplace::MarketplaceEntry> {
+        crate::marketplace::load_default()
+    }
+
+    /// Install one marketplace plugin into the per-user plugin folder.
+    ///
+    /// The manifest comes from the entry's inline `manifest` or is downloaded
+    /// from `download_url` with `curl.exe`; it must parse before it is
+    /// written, and an existing folder is never overwritten.
+    pub fn install_marketplace_plugin(&mut self, id: &str) -> Result<String, String> {
+        let Some(dir) = plugins_dir() else {
+            return Err("APPDATA is not set, so there is no plugin folder.".to_string());
+        };
+        self.install_marketplace_plugin_into(id, &dir)
+    }
+
+    /// Install a marketplace plugin into `dir` and reload the registry from it.
+    fn install_marketplace_plugin_into(&mut self, id: &str, dir: &Path) -> Result<String, String> {
+        let entry = self
+            .marketplace_entries()
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .ok_or_else(|| format!("Unknown marketplace plugin '{id}'."))?;
+        let manifest_text = if let Some(url) = &entry.download_url {
+            crate::marketplace::fetch_manifest(url)?
+        } else if let Some(manifest) = &entry.manifest {
+            manifest.clone()
+        } else {
+            return Err(format!("Marketplace plugin '{id}' has no manifest."));
+        };
+        crate::pluginmanifest::parse(&manifest_text)
+            .map_err(|error| format!("Marketplace plugin '{id}' manifest is invalid: {error}"))?;
+        let target = dir.join(&entry.id);
+        let manifest_path = target.join("plugin.toml");
+        if manifest_path.exists() {
+            return Err(format!("{} is already installed.", entry.name));
+        }
+        fs::create_dir_all(&target)
+            .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
+        fs::write(&manifest_path, manifest_text)
+            .map_err(|error| format!("Could not write {}: {error}", manifest_path.display()))?;
+        self.reload_plugins_from(dir)?;
+        Ok(format!("Installed {} from the marketplace.", entry.name))
     }
 
     /// Install a catalog plugin into `dir` and reload the registry from it.
@@ -31885,6 +31972,93 @@ while ($true) {
             .start_plugin_template(&template)
             .expect_err("a template without project-write is rejected");
         assert!(error.contains("`project-write`"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn marketplace_install_writes_the_manifest_and_reloads() {
+        let root = scratch("marketplace-install");
+        let plugins = root.join("plugins");
+        let mut studio = studio_for(&root);
+        let external = root.join("marketplace.json");
+        fs::write(
+            &external,
+            r#"{"plugins": [{
+                "id": "community-tool",
+                "name": "Community Tool",
+                "publisher": "acme",
+                "version": "1.0.0",
+                "description": "Does things.",
+                "tags": ["tool"],
+                "manifest": "id = \"community-tool\"\napi = 305\ncapabilities = [\"spawn\"]\n[contributes.run.demo]\nlabel = \"Demo\"\ncommand = \"echo hi\"\n"
+            }]}"#,
+        )
+        .unwrap();
+        std::env::set_var("RUSTUDIO_MARKETPLACE", &external);
+        assert!(studio
+            .marketplace_entries()
+            .iter()
+            .any(|entry| entry.id == "community-tool"));
+        assert_eq!(
+            studio
+                .install_marketplace_plugin_into("community-tool", &plugins)
+                .unwrap(),
+            "Installed Community Tool from the marketplace."
+        );
+        assert!(plugins.join("community-tool/plugin.toml").is_file());
+        assert_eq!(studio.plugin_registry.plugins().len(), 1);
+        assert_eq!(studio.plugin_registry.plugins()[0], "community-tool");
+        assert_eq!(
+            studio
+                .install_marketplace_plugin_into("community-tool", &plugins)
+                .unwrap_err(),
+            "Community Tool is already installed."
+        );
+        std::env::remove_var("RUSTUDIO_MARKETPLACE");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_requires_network_without_the_capability_is_rejected() {
+        let root = scratch("plugin-network-gate");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"no-net\"\napi = 305\ncapabilities = [\"spawn\"]\n\
+             [contributes.run.demo]\nlabel = \"Demo\"\ncommand = \"echo hi\"\nrequires = [\"network\"]\n\
+             [contributes.toolwindows.echo]\nlabel = \"Echo\"\ncommand = \"echo hi\"\nrequires = [\"network\"]\n",
+        )
+        .expect("network manifest parses");
+        studio.plugin_registry.add_manifest(&manifest);
+
+        let run = crate::pluginrun::RunConfig {
+            plugin: "no-net".to_string(),
+            key: "demo".to_string(),
+            label: "Demo".to_string(),
+            command: "echo hi".to_string(),
+            requires: vec!["network".to_string()],
+        };
+        let error = studio
+            .plugin_run_values(&run)
+            .expect_err("network requirement without the capability is rejected");
+        assert!(error.contains("`network`"), "{error}");
+
+        let window = crate::pluginrun::ToolWindow {
+            plugin: "no-net".to_string(),
+            key: "echo".to_string(),
+            label: "Echo".to_string(),
+            command: "echo hi".to_string(),
+            requires: vec!["network".to_string()],
+        };
+        let error = studio
+            .tool_window_values(&window)
+            .expect_err("tool window network requirement is rejected");
+        assert!(error.contains("`network`"), "{error}");
+
+        studio
+            .plugin_registry
+            .add_capabilities("no-net", &["spawn", "network"]);
+        assert!(studio.plugin_run_values(&run).is_ok());
+        assert!(studio.tool_window_values(&window).is_ok());
         let _ = fs::remove_dir_all(&root);
     }
 

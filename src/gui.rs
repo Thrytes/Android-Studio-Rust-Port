@@ -391,6 +391,7 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
     variant_matching_dialog(ui, studio);
     convention_plugins_dialog(ui, studio);
     plugins_registry_dialog(ui, studio);
+    marketplace_dialog(ui, studio);
     tool_windows_dialog(ui, studio);
     manifest_placeholder_dialog(ui, studio);
     file_history_dialog(ui, studio);
@@ -14671,6 +14672,11 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .monospace()
                     .size(10.5),
             );
+            ui.horizontal(|ui| {
+                if ui.button("Marketplace").clicked() {
+                    studio.marketplace_open = true;
+                }
+            });
             for id in &plugin_ids {
                 let open = studio.plugin_settings_open.contains(id);
                 ui.horizontal(|ui| {
@@ -14859,6 +14865,114 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 }
 
+/// Marketplace (M4): search plugin listings and install them in one click.
+fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    if !studio.marketplace_open {
+        return;
+    }
+    let mut install: Option<String> = None;
+    let mut close = false;
+    egui::Window::new("Marketplace")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(620.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Search plugins and install them in one click. Language servers still need their tool on PATH.")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Search").size(10.5).color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut studio.marketplace_query)
+                        .hint_text("name, id, publisher or tag…")
+                        .desired_width(320.0),
+                );
+            });
+            let entries = studio.marketplace_entries();
+            let hits = crate::marketplace::search(&entries, &studio.marketplace_query);
+            if hits.is_empty() {
+                ui.label(
+                    RichText::new("No plugins match the search.")
+                        .size(10.0)
+                        .color(MUTED),
+                );
+            }
+            egui::ScrollArea::vertical()
+                .max_height(380.0)
+                .show(ui, |ui| {
+                    for entry in hits {
+                        let installed = studio
+                            .plugin_registry
+                            .plugins()
+                            .iter()
+                            .any(|id| id == &entry.id);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new(&entry.name).size(11.0).strong(),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {} · {}",
+                                        entry.publisher, entry.version, entry.id
+                                    ))
+                                    .size(10.0)
+                                    .color(MUTED),
+                                );
+                                ui.label(
+                                    RichText::new(&entry.description)
+                                        .size(10.0)
+                                        .color(MUTED),
+                                );
+                                if !entry.tags.is_empty() {
+                                    ui.label(
+                                        RichText::new(entry.tags.join("  "))
+                                            .size(9.5)
+                                            .color(MUTED),
+                                    );
+                                }
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if installed {
+                                        ui.label(
+                                            RichText::new("Installed")
+                                                .size(10.0)
+                                                .color(MUTED),
+                                        );
+                                    } else if ui
+                                        .button(format!("Install {}", entry.name))
+                                        .clicked()
+                                    {
+                                        install = Some(entry.id.clone());
+                                    }
+                                },
+                            );
+                        });
+                        ui.separator();
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+    if let Some(id) = install {
+        match studio.install_marketplace_plugin(&id) {
+            Ok(message) => studio.banner = Some(Banner::Info(message)),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
+    if close {
+        studio.marketplace_open = false;
+    }
+}
+
 /// Plugin tool windows (M3): run a contributed command and show its output.
 fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.tool_window_open {
@@ -14954,6 +15068,18 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .font(egui::TextStyle::Monospace),
                         );
                     });
+                let url = crate::pluginrun::first_http_url(&output);
+                if let Some(url) = url {
+                    if ui
+                        .button("Open in browser")
+                        .on_hover_text(&url)
+                        .clicked()
+                    {
+                        if let Err(message) = studio.open_in_browser(&url) {
+                            studio.banner = Some(Banner::Error(message));
+                        }
+                    }
+                }
             } else {
                 ui.label(
                     RichText::new("Pick a tool window to start it.")

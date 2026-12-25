@@ -227,6 +227,7 @@ pub mod manifestmerge;
 pub mod markdown;
 pub mod markdownexport;
 pub mod markdownlint;
+pub mod marketplace;
 pub mod mdoutline;
 pub mod memwatch;
 pub mod mergethree;

@@ -96,6 +96,25 @@ pub fn tool_windows(manifest: &Manifest) -> Vec<ToolWindow> {
         .collect()
 }
 
+/// The first `http://` / `https://` URL in `text`, if any. Used to offer an
+/// "Open in browser" action for tool output such as DevTools server URLs.
+pub fn first_http_url(text: &str) -> Option<String> {
+    for (index, _) in text
+        .match_indices("http://")
+        .chain(text.match_indices("https://"))
+    {
+        let rest = &text[index..];
+        let end = rest
+            .find(|ch: char| ch.is_whitespace() || ch == '"' || ch == '\'')
+            .unwrap_or(rest.len());
+        let url = &rest[..end];
+        if !url.is_empty() {
+            return Some(url.to_string());
+        }
+    }
+    None
+}
+
 /// Find a Dart VM service URI in tool output, e.g. the line `flutter run`
 /// prints: `A Dart VM Service on ... is available at: http://127.0.0.1:1/x/`.
 ///
@@ -359,6 +378,19 @@ mod tests {
     /// Parse the checked-in Dart & Flutter manifest fixture.
     fn dart_flutter_fixture() -> crate::pluginmanifest::Manifest {
         plugin_fixture("dart-flutter")
+    }
+
+    #[test]
+    fn first_http_url_finds_the_first_url_and_stops_at_whitespace() {
+        assert_eq!(
+            first_http_url("DevTools server started at http://127.0.0.1:9100 done\n"),
+            Some("http://127.0.0.1:9100".to_string())
+        );
+        assert_eq!(
+            first_http_url("see https://example.com/a?b=1 now"),
+            Some("https://example.com/a?b=1".to_string())
+        );
+        assert_eq!(first_http_url("no urls here"), None);
     }
 
     #[test]
