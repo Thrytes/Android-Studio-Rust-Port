@@ -143,12 +143,38 @@ pub struct NewProjectWizard {
     pub plugin_template: Option<crate::pluginrun::Template>,
 }
 
-fn default_location() -> PathBuf {
-    let home = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
+fn home_dir() -> Option<PathBuf> {
+    std::env::var("USERPROFILE")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    home.join("AndroidProjects")
+}
+
+/// First of the conventional project folders that already exists; `None` when
+/// none of them does (or the home folder is missing).
+fn pick_default_location(home: &Path) -> Option<PathBuf> {
+    [
+        home.join("AndroidProjects"),
+        home.join("AndroidStudioProjects"),
+        home.join("Documents"),
+        home.to_path_buf(),
+    ]
+    .into_iter()
+    .find(|path| path.is_dir())
+}
+
+/// The wizard's starting save location: always an existing folder, so the
+/// default can be accepted with Finish without first choosing another folder.
+fn default_location() -> PathBuf {
+    home_dir()
+        .and_then(|home| pick_default_location(&home))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 impl Default for NewProjectWizard {
@@ -676,6 +702,47 @@ mod tests {
         assert!(!wizard.location.is_empty());
         assert_eq!(languages(), &[Language::Java]);
         assert!(!TEMPLATE_NAME.is_empty());
+    }
+
+    #[test]
+    fn default_location_prefers_existing_project_folders() {
+        let root = scratch("default-location");
+        let home = root.join("home");
+        assert_eq!(
+            pick_default_location(&home),
+            None,
+            "missing home has no default"
+        );
+
+        fs::create_dir_all(&home).unwrap();
+        assert_eq!(pick_default_location(&home), Some(home.clone()));
+
+        fs::create_dir_all(home.join("Documents")).unwrap();
+        assert_eq!(
+            pick_default_location(&home),
+            Some(home.join("Documents")),
+            "Documents is used when no project folder exists"
+        );
+
+        fs::create_dir_all(home.join("AndroidStudioProjects")).unwrap();
+        assert_eq!(
+            pick_default_location(&home),
+            Some(home.join("AndroidStudioProjects")),
+            "the Android Studio folder wins over Documents"
+        );
+
+        fs::create_dir_all(home.join("AndroidProjects")).unwrap();
+        assert_eq!(
+            pick_default_location(&home),
+            Some(home.join("AndroidProjects")),
+            "AndroidProjects is the preferred default"
+        );
+
+        assert!(
+            default_location().is_dir(),
+            "the wizard's default location must already exist"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

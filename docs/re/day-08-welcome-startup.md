@@ -46,18 +46,36 @@ open.
   persisted `recent_projects` history.
 
 New Project is enabled as of day 9 (see `day-09-new-project-parity.md`).
-The remaining actions are disabled/muted with a tooltip naming their ticket.
-Tickets:
+The sidebar entries and gear are now live views rather than placeholder
+tooltips. `Studio.welcome_page` selects one of `WelcomePage::{Projects,
+Customize, Plugins, Learn, Courses}` while no project is open:
+
+- **Customize** edits the editor theme (dark/light), interface zoom, font
+  size, tab size, soft wrap, line numbers and the keymap (profiles, filter,
+  rebind, reset) with an Apply and save / Open all settings route.
+- **Plugins** shows the registry summary, installed plugins and capabilities,
+  language servers, stale catalog manifests with one-click Update, and opens
+  the full Plugins or Marketplace dialogs.
+- **Learn Rust Studio** is an offline quick-start guide with buttons that
+  open New Project, Customize, Plugins, Marketplace, Settings and Projects.
+- **My Courses** lists four guided checklists whose start buttons route into
+  New Project, Customize, Plugins and Learn.
+- The bottom gear opens the existing Settings dialog over Welcome; Settings,
+  Plugins and Marketplace dialogs are rendered before the no-project early
+  return in `draw`.
+
+Get from VCS, Import Project and New Project from Version Control remain
+documented placeholders under RS-003. Tickets:
 
 | ID | Action |
 | --- | --- |
 | RS-002 | New Project wizard — done (day 9) |
-| RS-003 | Get from VCS / Import Project |
-| RS-004 | Customize (themes and keymaps) |
-| RS-005 | Plugin manager |
-| RS-006 | Learn Rust Studio content |
-| RS-007 | My Courses |
-| RS-008 | Settings dialog |
+| RS-003 | Get from VCS / Import Project — placeholder |
+| RS-004 | Customize (themes and keymaps) — done: Welcome page |
+| RS-005 | Plugin manager — done: Welcome page + Plugins/Marketplace dialogs |
+| RS-006 | Learn Rust Studio content — done: offline quick-start page |
+| RS-007 | My Courses — done: built-in guided course cards |
+| RS-008 | Settings dialog — done: gear opens Settings over Welcome |
 
 ## Close Project
 
@@ -75,6 +93,14 @@ editor and show Welcome again. The project stays in `recent_projects`.
   right of the 300 px sidebar. The first version of the screen failed exactly
   here: each tile was wrapped in `vertical_centered`, which let the first tile
   expand to the whole row, so only New Project was visible.
+- `welcome_sidebar_navigation_switches_between_working_pages`,
+  `welcome_customize_page_edits_theme_editor_and_keymap_without_a_project`,
+  `welcome_plugins_page_opens_manager_marketplace_and_reloads`,
+  `welcome_learn_and_courses_pages_route_into_workflows` and
+  `welcome_settings_gear_opens_settings_over_the_welcome_screen` drive every
+  Welcome sidebar entry, the gear, the Customize controls (theme toggle, soft
+  wrap, shortcut rebind/reset, Settings route), Plugins reload and dialog
+  buttons, Learn/Courses routes and the Settings dialog over Welcome.
 - `launcher_defaults_to_welcome_and_opens_a_project_only_when_passed_one`.
 - `close_project_asks_about_dirty_tabs_and_returns_to_welcome` drives Cancel
   then Discard through the real dialog and checks the file on disk is unchanged.

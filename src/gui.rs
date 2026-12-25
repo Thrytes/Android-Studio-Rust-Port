@@ -15,7 +15,7 @@ use crate::history::Caret;
 use crate::newproject::{Field, WizardStep, MIN_SDKS, TEMPLATE_NAME};
 use crate::studio::{
     line_col_at, offset_of, Banner, BuildTab, PendingSwitch, ProjectView, RunPhase, Studio,
-    SwitchChoice,
+    SwitchChoice, WelcomePage,
 };
 
 const BG: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2B);
@@ -327,6 +327,9 @@ pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
         welcome_screen(ui, studio);
         pending_dialog(ui, studio);
         new_project_dialog(ui, studio);
+        plugins_registry_dialog(ui, studio);
+        marketplace_dialog(ui, studio);
+        settings_dialog(ui, studio);
         return;
     }
     toolbar(ui, studio);
@@ -7968,6 +7971,9 @@ fn editor_area(ui: &mut egui::Ui, studio: &mut Studio) {
 
 fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open: Option<PathBuf> = None;
+    let mut next_page: Option<WelcomePage> = None;
+    let mut open_settings = false;
+    let current = studio.welcome_page;
 
     egui::Panel::left("welcome-nav")
         .exact_size(300.0)
@@ -7990,18 +7996,18 @@ fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.add_space(30.0);
 
-            // Projects is the screen that is showing. The other entries are
-            // planned items this slice does not implement; the tooltip and the
-            // follow-up tickets say so plainly.
-            welcome_nav_item(ui, "Projects", true);
-            for (label, ticket) in [
-                ("Customize", "RS-004"),
-                ("Plugins", "RS-005"),
-                ("Learn Rust Studio", "RS-006"),
-                ("My Courses", "RS-007"),
+            if welcome_nav_item(ui, "Projects", current == WelcomePage::Projects).clicked() {
+                next_page = Some(WelcomePage::Projects);
+            }
+            for (label, page) in [
+                ("Customize", WelcomePage::Customize),
+                ("Plugins", WelcomePage::Plugins),
+                ("Learn Rust Studio", WelcomePage::Learn),
+                ("My Courses", WelcomePage::Courses),
             ] {
-                welcome_nav_item(ui, label, false)
-                    .on_hover_text(format!("Not available yet ({ticket})"));
+                if welcome_nav_item(ui, label, current == page).clicked() {
+                    next_page = Some(page);
+                }
             }
 
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -8009,144 +8015,759 @@ fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.horizontal(|ui| {
                     ui.add_space(22.0);
                     let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                        ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
                     paint_gear(ui.painter(), rect);
-                    response.on_hover_text("Settings are not available yet (RS-008)");
+                    let response = response.on_hover_text("Settings (Ctrl+Alt+S)");
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Settings")
+                    });
+                    if response.clicked() {
+                        open_settings = true;
+                    }
                 });
             });
         });
 
+    if let Some(page) = next_page {
+        if page != studio.welcome_page {
+            studio.welcome_page = page;
+            studio.banner = None;
+        }
+    }
+    if open_settings {
+        studio.open_settings();
+    }
+
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(WELCOME_MAIN))
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.add_space(90.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new("Welcome to Rust Studio")
-                                .size(34.0)
-                                .strong()
-                                .color(BRIGHT),
-                        );
-                        ui.add_space(20.0);
-                        ui.label(
-                            RichText::new("Create a new project to start from scratch.")
-                                .size(14.0)
-                                .color(MUTED),
-                        );
-                        ui.add_space(2.0);
-                        ui.label(
-                            RichText::new("Open an existing project from disk or version control.")
-                                .size(14.0)
-                                .color(MUTED),
-                        );
-                        ui.add_space(46.0);
-                    });
-
-                    // Fixed-width tile slots: each tile owns exactly its own
-                    // column, so one tile cannot grow and push the others off
-                    // the row.
-                    let tile_width = 120.0;
-                    let gap = 36.0;
-                    let total = tile_width * 3.0 + gap * 2.0;
-                    ui.horizontal(|ui| {
-                        let pad = ((ui.available_width() - total) / 2.0).max(0.0);
-                        ui.add_space(pad);
-                        if welcome_tile(ui, WelcomeIcon::New, "New Project", true, tile_width) {
-                            studio.start_new_project();
-                        }
-                        ui.add_space(gap);
-                        if welcome_tile(ui, WelcomeIcon::Open, "Open", true, tile_width) {
-                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                open = Some(dir);
-                            }
-                        }
-                        ui.add_space(gap);
-                        welcome_tile(ui, WelcomeIcon::Vcs, "Get from VCS", false, tile_width);
-                    });
-
-                    ui.add_space(24.0);
-                    ui.vertical_centered(|ui| {
-                        let more = ui.add(
-                            egui::Button::new(
-                                RichText::new("More Actions v").size(13.0).color(ACCENT),
-                            )
-                            .frame(false),
-                        );
-                        if more.clicked() {
-                            studio.welcome_more_actions = !studio.welcome_more_actions;
-                        }
-                        if studio.welcome_more_actions {
-                            ui.add_space(4.0);
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Open Project…").size(12.0).color(ACCENT),
-                                    )
-                                    .frame(false),
-                                )
-                                .clicked()
-                            {
-                                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                    open = Some(dir);
-                                }
-                            }
-                            ui.label(
-                                RichText::new(
-                                    "Import Project and New Project from Version Control \
-                                     are not available yet (RS-003).",
-                                )
-                                .size(10.5)
-                                .color(WELCOME_OFF_TEXT),
-                            );
-                        }
-
-                        if let Some(Banner::Error(message)) = &studio.banner {
-                            ui.add_space(12.0);
-                            ui.label(RichText::new(message).size(11.5).color(ERROR));
-                        }
-                    });
-
-                    if !studio.recent_projects.is_empty() {
-                        ui.add_space(34.0);
-                        ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new("Recent projects")
-                                    .size(11.0)
-                                    .strong()
-                                    .color(MUTED),
-                            );
-                            ui.add_space(8.0);
-                        });
-                        for path in studio.recent_projects.clone() {
-                            let name = path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| path.display().to_string());
-                            ui.vertical_centered(|ui| {
-                                let button = ui.add(
-                                    egui::Button::new(
-                                        RichText::new(format!("{name}    {}", path.display()))
-                                            .size(11.5),
-                                    )
-                                    .min_size(egui::vec2(520.0, 34.0))
-                                    .fill(PANEL),
-                                );
-                                if button.on_hover_text(path.display().to_string()).clicked() {
-                                    open = Some(path.clone());
-                                }
-                            });
-                        }
-                    }
-                    ui.add_space(40.0);
-                });
+        .show(ui, |ui| match studio.welcome_page {
+            WelcomePage::Projects => open = welcome_projects_page(ui, studio),
+            WelcomePage::Customize => welcome_customize_page(ui, studio),
+            WelcomePage::Plugins => welcome_plugins_page(ui, studio),
+            WelcomePage::Learn => welcome_learn_page(ui, studio),
+            WelcomePage::Courses => welcome_courses_page(ui, studio),
         });
 
     if let Some(dir) = open {
         studio.request_project(&dir);
     }
+}
+
+fn welcome_projects_page(ui: &mut egui::Ui, studio: &mut Studio) -> Option<PathBuf> {
+    let mut open: Option<PathBuf> = None;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(90.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("Welcome to Rust Studio")
+                        .size(34.0)
+                        .strong()
+                        .color(BRIGHT),
+                );
+                ui.add_space(20.0);
+                ui.label(
+                    RichText::new("Create a new project to start from scratch.")
+                        .size(14.0)
+                        .color(MUTED),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("Open an existing project from disk or version control.")
+                        .size(14.0)
+                        .color(MUTED),
+                );
+                ui.add_space(46.0);
+            });
+
+            // Fixed-width tile slots: each tile owns exactly its own
+            // column, so one tile cannot grow and push the others off
+            // the row.
+            let tile_width = 120.0;
+            let gap = 36.0;
+            let total = tile_width * 3.0 + gap * 2.0;
+            ui.horizontal(|ui| {
+                let pad = ((ui.available_width() - total) / 2.0).max(0.0);
+                ui.add_space(pad);
+                if welcome_tile(ui, WelcomeIcon::New, "New Project", true, tile_width) {
+                    studio.start_new_project();
+                }
+                ui.add_space(gap);
+                if welcome_tile(ui, WelcomeIcon::Open, "Open", true, tile_width) {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        open = Some(dir);
+                    }
+                }
+                ui.add_space(gap);
+                welcome_tile(ui, WelcomeIcon::Vcs, "Get from VCS", false, tile_width);
+            });
+
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| {
+                let more = ui.add(
+                    egui::Button::new(RichText::new("More Actions v").size(13.0).color(ACCENT))
+                        .frame(false),
+                );
+                if more.clicked() {
+                    studio.welcome_more_actions = !studio.welcome_more_actions;
+                }
+                if studio.welcome_more_actions {
+                    ui.add_space(4.0);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Open Project…").size(12.0).color(ACCENT),
+                            )
+                            .frame(false),
+                        )
+                        .clicked()
+                    {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            open = Some(dir);
+                        }
+                    }
+                    ui.label(
+                        RichText::new(
+                            "Import Project and New Project from Version Control \
+                             are not available yet (RS-003).",
+                        )
+                        .size(10.5)
+                        .color(WELCOME_OFF_TEXT),
+                    );
+                }
+
+                if let Some(Banner::Error(message)) = &studio.banner {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(message).size(11.5).color(ERROR));
+                }
+            });
+
+            if !studio.recent_projects.is_empty() {
+                ui.add_space(34.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("Recent projects")
+                            .size(11.0)
+                            .strong()
+                            .color(MUTED),
+                    );
+                    ui.add_space(8.0);
+                });
+                for path in studio.recent_projects.clone() {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string());
+                    ui.vertical_centered(|ui| {
+                        let button = ui.add(
+                            egui::Button::new(
+                                RichText::new(format!("{name}    {}", path.display())).size(11.5),
+                            )
+                            .min_size(egui::vec2(520.0, 34.0))
+                            .fill(PANEL),
+                        );
+                        if button.on_hover_text(path.display().to_string()).clicked() {
+                            open = Some(path.clone());
+                        }
+                    });
+                }
+            }
+            ui.add_space(40.0);
+        });
+    open
+}
+
+/// Shared scroll frame for the Welcome sections beside Projects.
+fn welcome_page_shell(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(38.0);
+            ui.horizontal(|ui| {
+                ui.add_space(44.0);
+                ui.vertical(|ui| {
+                    let width = (ui.available_width() - 44.0).max(360.0);
+                    ui.set_max_width(width);
+                    add(ui);
+                });
+            });
+            ui.add_space(40.0);
+        });
+}
+
+fn welcome_page_heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    ui.label(RichText::new(title).size(28.0).strong().color(BRIGHT));
+    ui.add_space(6.0);
+    ui.label(RichText::new(subtitle).size(12.5).color(MUTED));
+    ui.add_space(10.0);
+}
+
+fn welcome_section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(8.0);
+    ui.label(RichText::new(title).size(14.0).strong().color(BRIGHT));
+    ui.add_space(4.0);
+}
+
+fn welcome_page_banner(ui: &mut egui::Ui, studio: &Studio) {
+    if let Some(banner) = &studio.banner {
+        let (text, color) = match banner {
+            Banner::Error(message) => (message.as_str(), ERROR),
+            Banner::Info(message) => (message.as_str(), RUN_GREEN),
+        };
+        ui.add_space(4.0);
+        ui.label(RichText::new(text).size(10.5).color(color));
+    }
+}
+
+fn welcome_card(
+    ui: &mut egui::Ui,
+    title: &str,
+    lines: &[&str],
+    add_actions: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Frame::NONE
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.label(RichText::new(title).size(14.0).strong().color(BRIGHT));
+            ui.add_space(4.0);
+            for line in lines {
+                ui.label(RichText::new(*line).size(10.5).color(TEXT));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(add_actions);
+        });
+    ui.add_space(10.0);
+}
+
+/// Welcome -> Customize: theme, editor and keymap controls that work before
+/// a project is open.
+fn welcome_customize_page(ui: &mut egui::Ui, studio: &mut Studio) {
+    welcome_page_shell(ui, "welcome-customize", |ui| {
+        welcome_page_heading(
+            ui,
+            "Customize Rust Studio",
+            "Pick an appearance and tune the editor and keymap. Theme and keymap changes apply immediately; Apply and save stores the editor preferences.",
+        );
+        welcome_page_banner(ui, studio);
+
+        welcome_section(ui, "Appearance");
+        let light = studio.editor_light_theme;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Editor theme").size(11.5));
+            if ui.selectable_label(!light, "Dark").clicked() && light {
+                studio.set_editor_theme(false);
+            }
+            if ui.selectable_label(light, "Light").clicked() && !light {
+                studio.set_editor_theme(true);
+            }
+            ui.label(
+                RichText::new(if light { "Light" } else { "Dark" })
+                    .size(10.0)
+                    .color(MUTED),
+            );
+        });
+        ui.horizontal(|ui| {
+            let label = ui.label(RichText::new("Interface zoom").size(11.5));
+            let mut zoom = ui.ctx().zoom_factor();
+            let response = ui
+                .add(egui::Slider::new(&mut zoom, 0.5..=2.0).step_by(0.1))
+                .labelled_by(label.id);
+            if response.changed() {
+                ui.ctx().set_zoom_factor(zoom);
+            }
+            ui.label(RichText::new(zoom_percent(zoom)).size(9.5).color(MUTED));
+        });
+
+        welcome_section(ui, "Editor");
+        ui.horizontal(|ui| {
+            let label = ui.label(RichText::new("Font size").size(11.5));
+            ui.add(egui::Slider::new(
+                &mut studio.editor_settings.font_size,
+                8.0..=28.0,
+            ))
+            .labelled_by(label.id);
+        });
+        ui.horizontal(|ui| {
+            let label = ui.label(RichText::new("Tab size").size(11.5));
+            ui.add(egui::Slider::new(
+                &mut studio.editor_settings.tab_size,
+                1..=8,
+            ))
+            .labelled_by(label.id);
+        });
+        ui.checkbox(
+            &mut studio.editor_settings.soft_wrap,
+            RichText::new("Soft wrap").size(11.5),
+        );
+        ui.checkbox(
+            &mut studio.editor_settings.show_line_numbers,
+            RichText::new("Show line numbers").size(11.5),
+        );
+        ui.horizontal(|ui| {
+            if ui.button("Apply and save").clicked() {
+                studio.apply_editor_settings();
+                studio.banner = Some(Banner::Info("Editor settings saved.".to_string()));
+            }
+            if ui.button("Open all settings").clicked() {
+                studio.open_settings();
+            }
+        });
+
+        welcome_section(ui, "Keymap");
+        ui.label(
+            RichText::new(
+                "Shortcut edits apply to this session. Open all settings to manage profiles and portable settings.",
+            )
+            .size(10.0)
+            .color(MUTED),
+        );
+        let profile_names: Vec<String> = studio
+            .keymap_profiles
+            .names()
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        let active_profile = studio.keymap.name.clone();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Profile").size(11.5));
+            let combo = egui::ComboBox::from_id_salt("welcome-keymap-profile")
+                .selected_text(active_profile.clone())
+                .show_ui(ui, |ui| {
+                    for name in &profile_names {
+                        if ui
+                            .selectable_label(active_profile == name.as_str(), name.as_str())
+                            .clicked()
+                        {
+                            studio.keymap_switch_profile(name);
+                        }
+                    }
+                });
+            combo.response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::accesskit::Role::ComboBox,
+                    true,
+                    "Welcome keymap profile",
+                )
+            });
+            if ui.button("Reset all shortcuts").clicked() {
+                studio.keymap_reset_all();
+                studio.banner = Some(Banner::Info("Keymap reset to defaults.".to_string()));
+            }
+        });
+
+        let filter_id = ui.make_persistent_id("welcome-keymap-filter");
+        let mut filter: String = ui
+            .ctx()
+            .data(|data| data.get_temp(filter_id))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            let label = ui.label(RichText::new("Find action").size(10.5).color(MUTED));
+            ui.add(
+                egui::TextEdit::singleline(&mut filter)
+                    .hint_text("save, Ctrl+S")
+                    .desired_width(160.0),
+            )
+            .labelled_by(label.id);
+        });
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(filter_id, filter.clone()));
+        let query = filter.trim().to_lowercase();
+        let bindings: Vec<(String, String)> = studio
+            .keymap
+            .bindings
+            .iter()
+            .filter_map(|binding| {
+                let chord = crate::keymap::format_chord(&binding.chord);
+                let matches = query.is_empty()
+                    || binding.action.to_lowercase().contains(&query)
+                    || chord.to_lowercase().contains(&query);
+                matches.then(|| (binding.action.clone(), chord))
+            })
+            .collect();
+        if bindings.is_empty() {
+            ui.label(
+                RichText::new("No matching shortcuts.")
+                    .size(10.0)
+                    .color(MUTED),
+            );
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("welcome-keymap-list")
+            .max_height(180.0)
+            .show(ui, |ui| {
+                for (action, chord) in &bindings {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{action:<26} {chord}"))
+                                .monospace()
+                                .size(10.0)
+                                .color(TEXT),
+                        );
+                        if ui.small_button("Rebind").clicked() {
+                            studio.keymap_edit_action = action.clone();
+                            studio.keymap_edit_chord = chord.clone();
+                        }
+                        if ui.small_button("Reset").clicked() {
+                            studio.keymap_reset(action);
+                        }
+                    });
+                }
+            });
+        ui.horizontal(|ui| {
+            let label = ui.label(RichText::new("Chord").size(10.5).color(MUTED));
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.keymap_edit_chord)
+                    .desired_width(120.0)
+                    .hint_text("Ctrl+Shift+F"),
+            )
+            .labelled_by(label.id);
+            let selected = !studio.keymap_edit_action.is_empty();
+            if ui
+                .add_enabled(selected, egui::Button::new("Set shortcut"))
+                .clicked()
+                && !studio.keymap_rebind()
+            {
+                studio.banner = Some(Banner::Error("Invalid chord.".to_string()));
+            }
+        });
+        if !studio.keymap_edit_action.is_empty() {
+            ui.label(
+                RichText::new(format!("Editing: {}", studio.keymap_edit_action))
+                    .size(10.0)
+                    .color(MUTED),
+            );
+        }
+        for (chord, actions) in studio.keymap_conflicts() {
+            ui.label(
+                RichText::new(format!("Conflict {chord}: {}", actions.join(", ")))
+                    .size(10.0)
+                    .color(ERROR),
+            );
+        }
+    });
+}
+
+/// Welcome -> Plugins: a live summary with routes to the full plugin manager
+/// and marketplace.
+fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
+    welcome_page_shell(ui, "welcome-plugins", |ui| {
+        welcome_page_heading(
+            ui,
+            "Plugin manager",
+            "Install catalog plugins, browse the marketplace, and see what loaded from your plugin folder.",
+        );
+        welcome_page_banner(ui, studio);
+
+        ui.horizontal(|ui| {
+            if ui.button("Open plugin manager").clicked() {
+                studio.plugins_open = true;
+            }
+            if ui.button("Open marketplace").clicked() {
+                studio.marketplace_open = true;
+            }
+            if ui.button("Reload plugins").clicked() {
+                match studio.reload_plugins() {
+                    Ok(()) => studio.banner = Some(Banner::Info("Plugins reloaded.".to_string())),
+                    Err(message) => studio.banner = Some(Banner::Error(message)),
+                }
+            }
+        });
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(studio.plugin_registry.summary())
+                .monospace()
+                .size(10.5),
+        );
+        for error in studio.plugin_registry.errors().to_vec() {
+            ui.label(RichText::new(error).size(10.0).color(ERROR));
+        }
+
+        welcome_section(ui, "Installed plugins");
+        let plugins: Vec<String> = studio.plugin_registry.plugins().to_vec();
+        if plugins.is_empty() {
+            ui.label(
+                RichText::new("No plugins loaded. Install one from the catalog or marketplace.")
+                    .size(10.5)
+                    .color(MUTED),
+            );
+        }
+        for id in &plugins {
+            let capabilities = studio.plugin_registry.capabilities_of(id).join(", ");
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(id).monospace().size(10.5).color(TEXT));
+                let detail = if capabilities.is_empty() {
+                    "no capabilities declared".to_string()
+                } else {
+                    format!("capabilities: {capabilities}")
+                };
+                ui.label(RichText::new(detail).size(10.0).color(MUTED));
+            });
+        }
+
+        welcome_section(ui, "Language servers");
+        let servers: Vec<(String, String, String)> = studio
+            .plugin_registry
+            .servers()
+            .iter()
+            .map(|server| {
+                (
+                    server.language.clone(),
+                    server.command.clone(),
+                    server.args.join(" "),
+                )
+            })
+            .collect();
+        if servers.is_empty() {
+            ui.label(
+                RichText::new("No language servers contributed yet.")
+                    .size(10.5)
+                    .color(MUTED),
+            );
+        }
+        for (language, command, args) in servers {
+            ui.label(
+                RichText::new(format!("{language} -> {command} {args}"))
+                    .monospace()
+                    .size(10.0)
+                    .color(MUTED),
+            );
+        }
+
+        welcome_section(ui, "Catalog updates");
+        if studio.plugins_catalog_cache.is_none() {
+            studio.plugins_catalog_cache = Some(studio.catalog_plugin_rows());
+        }
+        let rows = studio.plugins_catalog_cache.clone().unwrap_or_default();
+        let stale: Vec<(String, String)> = rows
+            .iter()
+            .filter(|row| row.needs_update)
+            .filter_map(|row| {
+                crate::plugincatalog::entry(&row.id)
+                    .map(|entry| (row.id.clone(), entry.name.to_string()))
+            })
+            .collect();
+        if stale.is_empty() {
+            ui.label(
+                RichText::new("Installed catalog plugins are up to date.")
+                    .size(10.5)
+                    .color(MUTED),
+            );
+        }
+        for (id, name) in stale {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{name} has a newer catalog manifest.")).size(10.5));
+                if ui.button(format!("Update {name}")).clicked() {
+                    match studio.update_catalog_plugin(&id) {
+                        Ok(message) => studio.banner = Some(Banner::Info(message)),
+                        Err(message) => studio.banner = Some(Banner::Error(message)),
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Welcome -> Learn Rust Studio: an offline quick guide with routes into the
+/// real workflows.
+fn welcome_learn_page(ui: &mut egui::Ui, studio: &mut Studio) {
+    welcome_page_shell(ui, "welcome-learn", |ui| {
+        welcome_page_heading(
+            ui,
+            "Quick start guide",
+            "Short, offline pointers for everyday work in Rust Studio.",
+        );
+        welcome_page_banner(ui, studio);
+
+        welcome_card(
+            ui,
+            "Start a project",
+            &[
+                "New Project walks through template, name, save location and SDK.",
+                "Open loads an existing checkout; recent projects stay on the Projects page.",
+                "Save with Ctrl+S; unsaved tabs prompt before a project switch or close.",
+            ],
+            |ui| {
+                if ui.button("New Project").clicked() {
+                    studio.start_new_project();
+                }
+                if ui.button("Back to Projects").clicked() {
+                    studio.welcome_page = WelcomePage::Projects;
+                }
+            },
+        );
+        welcome_card(
+            ui,
+            "Edit and navigate",
+            &[
+                "Ctrl+Shift+A opens the command palette; Ctrl+Shift+N jumps to a file.",
+                "Ctrl+F finds in the active file, Ctrl+Shift+F searches the project.",
+                "Ctrl+B goes to a declaration, Alt+Enter offers quick fixes, Shift+F6 renames.",
+            ],
+            |ui| {
+                if ui.button("Open Customize").clicked() {
+                    studio.welcome_page = WelcomePage::Customize;
+                }
+                if ui.button("Open all settings").clicked() {
+                    studio.open_settings();
+                }
+            },
+        );
+        welcome_card(
+            ui,
+            "Build, run and debug",
+            &[
+                "Sync Gradle from the Build panel, pick a run configuration, then Run with Shift+F10.",
+                "Build output, tests, the debugger and device tools live in the tool-window rail.",
+                "Every action has a name in the command palette when you forget a shortcut.",
+            ],
+            |ui| {
+                if ui.button("Open Plugins").clicked() {
+                    studio.welcome_page = WelcomePage::Plugins;
+                }
+                if ui.button("Open Settings").clicked() {
+                    studio.open_settings();
+                }
+            },
+        );
+        welcome_card(
+            ui,
+            "Extend Rust Studio",
+            &[
+                "Plugins contribute language servers, templates, tool windows, commands, grammars and DAP adapters.",
+                "The bundled catalog installs and updates manifests; Marketplace adds binary packages.",
+            ],
+            |ui| {
+                if ui.button("Open plugin manager").clicked() {
+                    studio.plugins_open = true;
+                }
+                if ui.button("Open marketplace").clicked() {
+                    studio.marketplace_open = true;
+                }
+            },
+        );
+    });
+}
+
+#[derive(Clone, Copy)]
+enum WelcomeCourseAction {
+    NewProject,
+    OpenCustomize,
+    OpenPlugins,
+    OpenLearn,
+}
+
+struct WelcomeCourse {
+    title: &'static str,
+    summary: &'static str,
+    steps: &'static [&'static str],
+    action: &'static str,
+    route: WelcomeCourseAction,
+}
+
+const WELCOME_COURSES: &[WelcomeCourse] = &[
+    WelcomeCourse {
+        title: "First project",
+        summary: "Create, open and save a project from the Welcome screen.",
+        steps: &[
+            "Choose New Project, pick a template and set the save location.",
+            "Open a source file from the Project pane.",
+            "Make an edit and save it with Ctrl+S.",
+        ],
+        action: "Start first project",
+        route: WelcomeCourseAction::NewProject,
+    },
+    WelcomeCourse {
+        title: "Customize your workspace",
+        summary: "Switch the theme and tune the editor and keymap.",
+        steps: &[
+            "Pick Dark or Light on the Customize page.",
+            "Adjust font size, tab size and soft wrap.",
+            "Rebind a shortcut or reset the keymap from the same page.",
+        ],
+        action: "Start customize course",
+        route: WelcomeCourseAction::OpenCustomize,
+    },
+    WelcomeCourse {
+        title: "Add a plugin",
+        summary: "Bring in language servers, templates and tool windows.",
+        steps: &[
+            "Open the Plugins page and review what is installed.",
+            "Open the plugin manager to install a catalog entry.",
+            "Use Open marketplace to browse binary packages.",
+        ],
+        action: "Start plugin course",
+        route: WelcomeCourseAction::OpenPlugins,
+    },
+    WelcomeCourse {
+        title: "Move around faster",
+        summary: "Learn the commands and shortcuts that reach every workflow.",
+        steps: &[
+            "Open the quick start guide for navigation shortcuts.",
+            "Use Ctrl+Shift+A to find any action by name.",
+            "Try Ctrl+Shift+N to jump straight to a file.",
+        ],
+        action: "Start navigation course",
+        route: WelcomeCourseAction::OpenLearn,
+    },
+];
+
+/// Welcome -> My Courses: built-in guided checklists that jump into the real
+/// workflows instead of pointing at an external account.
+fn welcome_courses_page(ui: &mut egui::Ui, studio: &mut Studio) {
+    welcome_page_shell(ui, "welcome-courses", |ui| {
+        welcome_page_heading(
+            ui,
+            "Guided courses",
+            "Short, hands-on checklists. Each one opens the matching tool so you can learn by doing; no account or network connection is needed.",
+        );
+        welcome_page_banner(ui, studio);
+        for course in WELCOME_COURSES {
+            egui::Frame::NONE
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(course.title)
+                            .size(14.0)
+                            .strong()
+                            .color(BRIGHT),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(course.summary).size(10.5).color(MUTED));
+                    ui.add_space(4.0);
+                    for (index, step) in course.steps.iter().enumerate() {
+                        ui.label(
+                            RichText::new(format!("{}. {step}", index + 1))
+                                .size(10.5)
+                                .color(TEXT),
+                        );
+                    }
+                    ui.add_space(6.0);
+                    if ui.button(course.action).clicked() {
+                        match course.route {
+                            WelcomeCourseAction::NewProject => studio.start_new_project(),
+                            WelcomeCourseAction::OpenCustomize => {
+                                studio.welcome_page = WelcomePage::Customize
+                            }
+                            WelcomeCourseAction::OpenPlugins => {
+                                studio.welcome_page = WelcomePage::Plugins
+                            }
+                            WelcomeCourseAction::OpenLearn => {
+                                studio.welcome_page = WelcomePage::Learn
+                            }
+                        }
+                    }
+                });
+            ui.add_space(10.0);
+        }
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -8232,14 +8853,7 @@ fn welcome_tile(
 
 fn welcome_nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(width, 52.0),
-        if selected {
-            egui::Sense::hover()
-        } else {
-            egui::Sense::click()
-        },
-    );
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 52.0), egui::Sense::click());
     let background = if selected {
         WELCOME_SELECT
     } else if response.hovered() {
@@ -8261,8 +8875,7 @@ fn welcome_nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Res
             TEXT
         },
     );
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, !selected, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
     response
 }
 
@@ -14659,7 +15272,14 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut close = false;
     let mut reload = false;
     let mut install: Option<String> = None;
+    let mut update: Option<String> = None;
     let mut changes: Vec<(String, String, String)> = Vec::new();
+    // Read each catalog manifest's on-disk state once per opening (or after a
+    // reload/install/update invalidates the cache), not on every frame.
+    if studio.plugins_catalog_cache.is_none() {
+        studio.plugins_catalog_cache = Some(studio.catalog_plugin_rows());
+    }
+    let catalog_rows = studio.plugins_catalog_cache.clone().unwrap_or_default();
     let plugin_ids: Vec<String> = studio.plugin_registry.plugins().to_vec();
     egui::Window::new("Plugins")
         .collapsible(false)
@@ -14801,16 +15421,33 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             }
             ui.separator();
             ui.label(RichText::new("Catalog").size(11.0).strong());
-            for entry in crate::plugincatalog::entries() {
-                let installed = studio
-                    .plugin_registry
-                    .plugins()
-                    .iter()
-                    .any(|id| id == entry.id);
+            for row in &catalog_rows {
+                let Some(entry) = crate::plugincatalog::entry(&row.id) else {
+                    continue;
+                };
                 ui.horizontal(|ui| {
-                    if installed {
+                    if row.installed {
                         ui.label(RichText::new(entry.name).monospace().size(10.5));
-                        ui.label(RichText::new("installed").size(10.0).color(MUTED));
+                        ui.label(
+                            RichText::new(if row.disabled {
+                                "installed (disabled)"
+                            } else {
+                                "installed"
+                            })
+                            .size(10.0)
+                            .color(MUTED),
+                        );
+                        if row.needs_update
+                            && ui
+                                .small_button("Update")
+                                .on_hover_text(format!(
+                                    "The installed manifest of {} differs from the catalog (a possible capability change).",
+                                    entry.name
+                                ))
+                                .clicked()
+                        {
+                            update = Some(entry.id.to_string());
+                        }
                     } else {
                         if ui.button(format!("Install {}", entry.name)).clicked() {
                             install = Some(entry.id.to_string());
@@ -14857,11 +15494,18 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
     }
+    if let Some(id) = update {
+        match studio.update_catalog_plugin(&id) {
+            Ok(message) => studio.banner = Some(Banner::Info(message)),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
     for (plugin, key, value) in changes {
         studio.set_plugin_setting(&plugin, &key, &value);
     }
     if close {
         studio.plugins_open = false;
+        studio.plugins_catalog_cache = None;
     }
 }
 
@@ -14880,11 +15524,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         crate::marketplace::search(entries, &studio.marketplace_query)
             .into_iter()
             .map(|entry| {
-                let installed = studio
-                    .plugin_registry
-                    .plugins()
-                    .iter()
-                    .any(|id| id == &entry.id);
+                let installed = studio.plugin_installed_on_disk(&entry.id);
                 (entry.clone(), installed)
             })
             .collect()
@@ -25120,6 +25760,34 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut action: Option<Action> = None;
     let mut browse = false;
+    // When Finish is refused because the installed catalog plugin is stale,
+    // offer a one-click refresh from the bundled catalog instead of making the
+    // user hand-edit plugin.toml.
+    let update_candidate: Option<(String, String)> = if wizard
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("project-write"))
+    {
+        wizard.plugin_template.as_ref().and_then(|template| {
+            let plugin = template.plugin.as_str();
+            if studio
+                .plugin_registry
+                .capabilities_of(plugin)
+                .iter()
+                .any(|capability| capability == "project-write")
+            {
+                return None;
+            }
+            if studio.catalog_plugin_needs_update(plugin) != Some(true) {
+                return None;
+            }
+            crate::plugincatalog::entry(plugin)
+                .map(|entry| (plugin.to_string(), entry.name.to_string()))
+        })
+    } else {
+        None
+    };
+    let mut refresh_plugin: Option<String> = None;
     let width = if wizard.step == WizardStep::Template {
         640.0
     } else {
@@ -25365,6 +26033,27 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     if let Some(error) = &wizard.error {
                         ui.add_space(6.0);
                         ui.label(RichText::new(error).size(11.5).color(ERROR));
+                        if let Some((plugin, name)) = &update_candidate {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .button(format!("Update {name} plugin"))
+                                    .on_hover_text(
+                                        "Replace the installed plugin.toml with the bundled catalog manifest, then try again.",
+                                    )
+                                    .clicked()
+                                {
+                                    refresh_plugin = Some(plugin.clone());
+                                }
+                                ui.label(
+                                    RichText::new(
+                                        "The installed manifest is older than the bundled catalog.",
+                                    )
+                                    .size(10.0)
+                                    .color(MUTED),
+                                );
+                            });
+                        }
                     }
 
                     ui.add_space(16.0);
@@ -25397,6 +26086,30 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
             wizard.location = dir.display().to_string();
             wizard.error = None;
+        }
+    }
+
+    if let Some(plugin) = refresh_plugin {
+        match studio.update_catalog_plugin(&plugin) {
+            Ok(_) => {
+                wizard.error = None;
+                studio.new_project = Some(wizard);
+                let template = studio
+                    .new_project
+                    .as_ref()
+                    .and_then(|wizard| wizard.plugin_template.clone());
+                if let Some(template) = template {
+                    if let Err(error) = studio.start_plugin_template(&template) {
+                        if let Some(wizard) = studio.new_project.as_mut() {
+                            wizard.error = Some(error);
+                        }
+                    }
+                }
+                return;
+            }
+            Err(error) => {
+                wizard.error = Some(error);
+            }
         }
     }
 

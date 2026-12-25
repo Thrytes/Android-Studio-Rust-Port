@@ -1798,6 +1798,17 @@ pub enum LayoutMode {
     Design,
 }
 
+/// The section of the Welcome screen shown beside the sidebar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WelcomePage {
+    #[default]
+    Projects,
+    Customize,
+    Plugins,
+    Learn,
+    Courses,
+}
+
 /// A line the developer marked with F11.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bookmark {
@@ -2738,6 +2749,15 @@ pub struct ResourceUsage {
     pub helper_working_set_bytes: u64,
 }
 
+/// One catalog row's on-disk state, cached while the Plugins dialog is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogPluginRow {
+    pub id: String,
+    pub installed: bool,
+    pub disabled: bool,
+    pub needs_update: bool,
+}
+
 pub struct Studio {
     pub project: Option<PathBuf>,
     /// Projects opened before, most recent first (Welcome screen).
@@ -2870,6 +2890,9 @@ pub struct Studio {
     /// Parsed marketplace listing, cached while the dialog is open so the
     /// external JSON file is not re-read every frame.
     pub marketplace_cache: Option<Vec<crate::marketplace::MarketplaceEntry>>,
+    /// Catalog rows, cached while the Plugins dialog is open so the on-disk
+    /// manifests are not re-read every frame.
+    pub plugins_catalog_cache: Option<Vec<CatalogPluginRow>>,
     /// Tool windows.
     pub show_project: bool,
     pub show_build: bool,
@@ -3044,6 +3067,8 @@ pub struct Studio {
     pub restore_session: bool,
     /// Whether the Welcome screen's "More Actions" list is expanded.
     pub welcome_more_actions: bool,
+    /// Which Welcome sidebar entry is currently displayed.
+    pub welcome_page: WelcomePage,
     /// On-demand Gradle project discovery.
     pub sync: SyncState,
     /// CPU call-stack sampling (RS-242).
@@ -4734,6 +4759,7 @@ impl Studio {
             marketplace_open: false,
             marketplace_query: String::new(),
             marketplace_cache: None,
+            plugins_catalog_cache: None,
             show_project: true,
             show_build: false,
             show_structure: false,
@@ -4851,6 +4877,7 @@ impl Studio {
             structure_height: 240.0,
             restore_session: true,
             welcome_more_actions: false,
+            welcome_page: WelcomePage::Projects,
             sync: SyncState::Never,
             sync_rx: None,
             sync_generation: 0,
@@ -8460,12 +8487,19 @@ impl Studio {
                 )));
                 self.start_sync();
             }
-            Ok((Err(message), _)) => self.banner = Some(Banner::Error(message)),
+            Ok((Err(message), _)) => {
+                if let Some(wizard) = self.new_project.as_mut() {
+                    wizard.error = Some(message.clone());
+                }
+                self.banner = Some(Banner::Error(message));
+            }
             Err(TryRecvError::Empty) => self.template_job = Some(job),
             Err(TryRecvError::Disconnected) => {
-                self.banner = Some(Banner::Error(
-                    "The template command stopped unexpectedly.".to_string(),
-                ));
+                let message = "The template command stopped unexpectedly.".to_string();
+                if let Some(wizard) = self.new_project.as_mut() {
+                    wizard.error = Some(message.clone());
+                }
+                self.banner = Some(Banner::Error(message));
             }
         }
     }
@@ -9440,8 +9474,15 @@ impl Studio {
         {
             return Ok(());
         }
+        let hint = if self.catalog_plugin_needs_update(plugin) == Some(true) {
+            format!(
+                "update its manifest to the bundled catalog (Build -> Plugin Registry -> Update) or add capabilities = [\"{capability}\"] to its plugin.toml."
+            )
+        } else {
+            format!("add capabilities = [\"{capability}\"] to its plugin.toml.")
+        };
         Err(format!(
-            "Plugin `{plugin}` does not declare the `{capability}` capability; add capabilities = [\"{capability}\"] to its plugin.toml."
+            "Plugin `{plugin}` does not declare the `{capability}` capability; {hint}"
         ))
     }
 
@@ -11432,6 +11473,7 @@ impl Studio {
 
     /// Reload the registry from `dir` and refresh the run configurations.
     fn reload_plugins_from(&mut self, dir: &Path) -> Result<(), String> {
+        self.plugins_catalog_cache = None;
         self.plugin_registry.reload_from_dir(dir)?;
         self.refresh_plugin_configs();
         self.sync_plugged_grammars();
@@ -11524,6 +11566,88 @@ impl Studio {
             .map_err(|error| format!("Could not write manifest: {error}"))?;
         self.reload_plugins_from(dir)?;
         Ok(format!("Installed {} from the marketplace.", entry.name))
+    }
+
+    /// Whether a plugin folder with a `plugin.toml` exists on disk for `id`,
+    /// including a disabled folder or one the registry skipped.
+    pub fn plugin_installed_on_disk(&self, id: &str) -> bool {
+        plugins_dir().is_some_and(|dir| dir.join(id).join("plugin.toml").is_file())
+    }
+
+    /// Catalog rows with their on-disk state (installed, disabled, update
+    /// available), for caching while the Plugins dialog is open.
+    pub fn catalog_plugin_rows(&self) -> Vec<CatalogPluginRow> {
+        let dir = plugins_dir();
+        crate::plugincatalog::entries()
+            .iter()
+            .map(|entry| {
+                let Some(dir) = &dir else {
+                    return CatalogPluginRow {
+                        id: entry.id.to_string(),
+                        installed: false,
+                        disabled: false,
+                        needs_update: false,
+                    };
+                };
+                let folder = dir.join(entry.id);
+                let manifest = folder.join("plugin.toml");
+                let installed = manifest.is_file();
+                let disabled = folder.join("disabled").exists();
+                let needs_update = installed
+                    && fs::read_to_string(&manifest)
+                        .map(|current| current.trim() != entry.manifest.trim())
+                        .unwrap_or(true);
+                CatalogPluginRow {
+                    id: entry.id.to_string(),
+                    installed,
+                    disabled,
+                    needs_update,
+                }
+            })
+            .collect()
+    }
+
+    /// Whether an installed catalog plugin's on-disk manifest differs from the
+    /// catalog's current manifest (for example when a newer catalog adds a
+    /// capability). `None` when the plugin is not installed.
+    pub fn catalog_plugin_needs_update(&self, id: &str) -> Option<bool> {
+        let dir = plugins_dir()?;
+        let entry = crate::plugincatalog::entry(id)?;
+        let manifest_path = dir.join(id).join("plugin.toml");
+        let current = fs::read_to_string(manifest_path).ok()?;
+        Some(current.trim() != entry.manifest.trim())
+    }
+
+    /// Bring an installed catalog plugin's manifest up to date with the
+    /// catalog (e.g. a newly added capability). Never touches a folder that
+    /// is not installed, and refuses to overwrite with an unparseable
+    /// manifest.
+    pub fn update_catalog_plugin(&mut self, id: &str) -> Result<String, String> {
+        let Some(dir) = plugins_dir() else {
+            return Err("APPDATA is not set, so there is no plugin folder.".to_string());
+        };
+        self.update_catalog_plugin_into(id, &dir)
+    }
+
+    /// Update a catalog plugin manifest in `dir` and reload the registry from it.
+    fn update_catalog_plugin_into(&mut self, id: &str, dir: &Path) -> Result<String, String> {
+        let entry = crate::plugincatalog::entry(id)
+            .ok_or_else(|| format!("Unknown catalog plugin '{id}'."))?;
+        let manifest_path = dir.join(id).join("plugin.toml");
+        if !manifest_path.exists() {
+            return Err(format!("{} is not installed.", entry.name));
+        }
+        let current = fs::read_to_string(&manifest_path)
+            .map_err(|error| format!("Could not read {}: {error}", manifest_path.display()))?;
+        if current.trim() == entry.manifest.trim() {
+            return Err(format!("{} is already up to date.", entry.name));
+        }
+        crate::pluginmanifest::parse(entry.manifest)
+            .map_err(|error| format!("Catalog manifest for '{id}' is invalid: {error}"))?;
+        fs::write(&manifest_path, entry.manifest)
+            .map_err(|error| format!("Could not write {}: {error}", manifest_path.display()))?;
+        self.reload_plugins_from(dir)?;
+        Ok(format!("Updated {}.", entry.name))
     }
 
     /// Install a catalog plugin into `dir` and reload the registry from it.
@@ -26930,6 +27054,15 @@ impl Studio {
         self.editor_light_theme
     }
 
+    /// Select the editor theme; returns whether it changed.
+    pub fn set_editor_theme(&mut self, light: bool) -> bool {
+        if self.editor_light_theme == light {
+            return false;
+        }
+        self.toggle_editor_theme();
+        true
+    }
+
     /// One-line correlation of a captured network log block.
     ///
     /// Returns `METHOD /path [status] -> initiating frame`, or `None` when the
@@ -32016,6 +32149,47 @@ while ($true) {
             .start_plugin_template(&template)
             .expect_err("a template without project-write is rejected");
         assert!(error.contains("`project-write`"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn catalog_update_repairs_a_stale_installed_manifest() {
+        let root = scratch("catalog-update");
+        let plugins = root.join("RustStudio").join("plugins");
+        let dir = plugins.join("dart-flutter");
+        fs::create_dir_all(&dir).unwrap();
+        let stale = "id = \"dart-flutter\"\nname = \"Dart & Flutter\"\nversion = \"0.1.0\"\napi = 305\ncapabilities = [\"spawn\"]\n[contributes.lsp.dart]\ncommand = \"dart\"\nargs = [\"language-server\"]\n";
+        let previous_appdata = std::env::var("APPDATA").ok();
+        std::env::set_var("APPDATA", &root);
+        let mut studio = studio_for(&root);
+        assert!(studio.catalog_plugin_needs_update("dart-flutter").is_none());
+        fs::write(dir.join("plugin.toml"), stale).unwrap();
+        assert_eq!(
+            studio.catalog_plugin_needs_update("dart-flutter"),
+            Some(true)
+        );
+        let message = studio
+            .update_catalog_plugin_into("dart-flutter", &plugins)
+            .unwrap();
+        assert_eq!(message, "Updated Dart & Flutter.");
+        let updated = fs::read_to_string(dir.join("plugin.toml")).unwrap();
+        assert!(updated.contains("project-write"), "{updated}");
+        assert!(studio
+            .plugin_registry
+            .plugins()
+            .contains(&"dart-flutter".to_string()));
+        let error = studio
+            .update_catalog_plugin_into("dart-flutter", &plugins)
+            .unwrap_err();
+        assert!(error.contains("up to date"), "{error}");
+        assert_eq!(
+            studio.catalog_plugin_needs_update("dart-flutter"),
+            Some(false)
+        );
+        match previous_appdata {
+            Some(path) => std::env::set_var("APPDATA", path),
+            None => std::env::remove_var("APPDATA"),
+        }
         let _ = fs::remove_dir_all(&root);
     }
 

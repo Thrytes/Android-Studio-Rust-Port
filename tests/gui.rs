@@ -14,7 +14,7 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use rstudio::gui::{apply_theme, StudioApp};
 use rstudio::newproject::WizardStep;
-use rstudio::studio::{BuildTab, RunConfig, Studio, SyncState};
+use rstudio::studio::{Banner, BuildTab, RunConfig, Studio, SyncState, WelcomePage};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -650,6 +650,299 @@ fn welcome_new_project_wizard_keeps_values_when_going_back() {
 }
 
 #[test]
+fn welcome_sidebar_navigation_switches_between_working_pages() {
+    let studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    let mut h = harness_for(studio);
+    h.run();
+
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Projects);
+    assert!(
+        h.query_by_label("Welcome to Rust Studio").is_some(),
+        "Projects page missing"
+    );
+    for (label, page, heading) in [
+        ("Customize", WelcomePage::Customize, "Customize Rust Studio"),
+        ("Plugins", WelcomePage::Plugins, "Plugin manager"),
+        ("Learn Rust Studio", WelcomePage::Learn, "Quick start guide"),
+        ("My Courses", WelcomePage::Courses, "Guided courses"),
+    ] {
+        assert!(
+            h.query_by_label(label).is_some(),
+            "sidebar entry {label} is missing"
+        );
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(
+            h.state().studio.welcome_page,
+            page,
+            "clicking {label} did not switch page"
+        );
+        assert!(
+            h.query_by_label(heading).is_some(),
+            "{heading} heading missing after clicking {label}"
+        );
+        // The selected entry stays a live button, so hidden "not available"
+        // placeholders are truly gone.
+        assert!(
+            h.query_by_label_contains("Not available yet").is_none(),
+            "placeholder tooltip/notice still present on {heading}"
+        );
+    }
+
+    h.get_by_label("Projects").click();
+    h.run();
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Projects);
+    assert!(
+        h.query_by_label("Welcome to Rust Studio").is_some(),
+        "Projects did not restore the welcome page"
+    );
+}
+
+#[test]
+fn welcome_customize_page_edits_theme_editor_and_keymap_without_a_project() {
+    let studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    let mut h = harness_for(studio);
+    h.run();
+    h.get_by_label("Customize").click();
+    h.run();
+
+    // Theme switches immediately, before any project is open.
+    assert!(!h.state().studio.editor_light_theme);
+    h.get_by_label("Light").click();
+    h.run();
+    assert!(
+        h.state().studio.editor_light_theme,
+        "Light did not switch the editor theme"
+    );
+    h.get_by_label("Dark").click();
+    h.run();
+    assert!(
+        !h.state().studio.editor_light_theme,
+        "Dark did not switch the editor theme back"
+    );
+
+    // Editor controls edit the live settings.
+    let soft_wrap = h.state().studio.editor_settings.soft_wrap;
+    h.get_by_label("Soft wrap").click();
+    h.run();
+    assert_ne!(
+        h.state().studio.editor_settings.soft_wrap,
+        soft_wrap,
+        "Soft wrap checkbox did not toggle"
+    );
+
+    let action = h.state().studio.keymap.bindings[0].action.clone();
+    let default_chord = rstudio::keymap::default_keymap()
+        .bindings
+        .iter()
+        .find(|binding| binding.action == action)
+        .map(|binding| rstudio::keymap::format_chord(&binding.chord))
+        .expect("default binding");
+    h.state_mut().studio.keymap_edit_action = action.clone();
+    h.state_mut().studio.keymap_edit_chord = "Ctrl+Alt+Shift+F9".to_string();
+    h.run();
+    h.get_by_label("Set shortcut").click();
+    h.run();
+    let rebound = h
+        .state()
+        .studio
+        .keymap
+        .bindings
+        .iter()
+        .find(|binding| binding.action == action)
+        .map(|binding| rstudio::keymap::format_chord(&binding.chord))
+        .unwrap();
+    assert_eq!(rebound, "Ctrl+Alt+Shift+F9", "Set shortcut did not rebind");
+
+    h.get_by_label("Reset all shortcuts").click();
+    h.run();
+    let reset = h
+        .state()
+        .studio
+        .keymap
+        .bindings
+        .iter()
+        .find(|binding| binding.action == action)
+        .map(|binding| rstudio::keymap::format_chord(&binding.chord))
+        .unwrap();
+    assert_eq!(reset, default_chord, "Reset all shortcuts did not restore");
+
+    // The route to the full Settings window renders over Welcome.
+    h.get_by_label("Open all settings").click();
+    h.run();
+    assert!(h.state().studio.settings_open);
+    assert!(
+        h.query_all_by_label("Apply").count() >= 1,
+        "Settings dialog did not render over Welcome"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.settings_open);
+    assert_eq!(
+        h.state().studio.welcome_page,
+        WelcomePage::Customize,
+        "closing Settings must keep the Customize page"
+    );
+}
+
+#[test]
+fn welcome_plugins_page_opens_manager_marketplace_and_reloads() {
+    let studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    let mut h = harness_for(studio);
+    h.run();
+    h.get_by_label("Plugins").click();
+    h.run();
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Plugins);
+
+    h.get_by_label("Reload plugins").click();
+    h.run();
+    // Other GUI tests temporarily point APPDATA at their scratch folders, so a
+    // parallel run can make this read miss the plugin folder. Either outcome
+    // still proves the button reloads and reports its result.
+    match &h.state().studio.banner {
+        Some(Banner::Info(message)) if message == "Plugins reloaded." => {}
+        Some(Banner::Error(message))
+            if message.contains("APPDATA")
+                || message.contains("plugins")
+                || message.contains("os error") => {}
+        other => panic!("Reload plugins banner was {other:?}"),
+    }
+
+    h.get_by_label("Open plugin manager").click();
+    h.run();
+    assert!(
+        h.state().studio.plugins_open,
+        "Open plugin manager did not open the registry dialog"
+    );
+    assert!(
+        h.query_by_label("Catalog").is_some(),
+        "Plugin manager dialog missing over Welcome"
+    );
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    assert!(
+        !h.state().studio.plugins_open,
+        "Plugin manager Close did not dismiss the dialog"
+    );
+
+    h.get_by_label("Open marketplace").click();
+    h.run();
+    assert!(
+        h.state().studio.marketplace_open,
+        "Open marketplace did not open the marketplace dialog"
+    );
+    assert!(
+        h.query_by_label_contains("Search plugins and install them in one click")
+            .is_some(),
+        "Marketplace dialog missing over Welcome"
+    );
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    assert!(!h.state().studio.marketplace_open);
+}
+
+#[test]
+fn welcome_learn_and_courses_pages_route_into_workflows() {
+    let studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    let mut h = harness_for(studio);
+    h.run();
+    h.get_by_label("Learn Rust Studio").click();
+    h.run();
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Learn);
+
+    h.get_by_label("New Project").click();
+    h.run();
+    assert!(h.state().studio.new_project.is_some());
+    assert!(
+        h.query_by_label("Choose a project template").is_some(),
+        "New Project from Learn did not open the wizard"
+    );
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(h.state().studio.new_project.is_none());
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Learn);
+
+    h.get_by_label("Open Customize").click();
+    h.run();
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Customize);
+
+    h.get_by_label("Learn Rust Studio").click();
+    h.run();
+    h.get_by_label("Open Plugins").click();
+    h.run();
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Plugins);
+
+    h.get_by_label("Learn Rust Studio").click();
+    h.run();
+    h.get_by_label("Open Settings").click();
+    h.run();
+    assert!(h.state().studio.settings_open);
+    assert!(
+        h.query_all_by_label("Apply").count() >= 1,
+        "Open Settings from Learn did not render Settings"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.settings_open);
+
+    h.get_by_label("My Courses").click();
+    h.run();
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Courses);
+
+    h.get_by_label("Start first project").click();
+    h.run();
+    assert!(h.state().studio.new_project.is_some());
+    h.get_by_label("Cancel").click();
+    h.run();
+
+    h.get_by_label("Start customize course").click();
+    h.run();
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Customize);
+
+    h.get_by_label("My Courses").click();
+    h.run();
+    h.get_by_label("Start plugin course").click();
+    h.run();
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Plugins);
+
+    h.get_by_label("My Courses").click();
+    h.run();
+    h.get_by_label("Start navigation course").click();
+    h.run();
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Learn);
+}
+
+#[test]
+fn welcome_settings_gear_opens_settings_over_the_welcome_screen() {
+    let studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    let mut h = harness_for(studio);
+    h.run();
+    assert!(!h.state().studio.settings_open);
+    assert_eq!(h.query_all_by_label("Settings").count(), 1);
+
+    h.get_by_label("Settings").click();
+    h.run();
+    assert!(
+        h.state().studio.settings_open,
+        "Welcome gear did not open Settings"
+    );
+    assert!(
+        h.query_all_by_label("Apply").count() >= 1,
+        "Settings window missing over Welcome"
+    );
+    assert!(
+        h.query_all_by_label("Settings").count() >= 2,
+        "Settings window title missing"
+    );
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().studio.settings_open);
+    assert_eq!(h.state().studio.welcome_page, WelcomePage::Projects);
+    assert!(h.query_by_label("Welcome to Rust Studio").is_some());
+}
+
+#[test]
 fn welcome_wizard_lists_a_plugin_template() {
     let root = project_with("wizard-plugin-template", &[("a.txt", "alpha")]);
     let plugins = scratch("wizard-plugin-template-plugins");
@@ -695,6 +988,89 @@ fn welcome_wizard_lists_a_plugin_template() {
     h.run();
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&plugins);
+}
+
+#[test]
+fn flutter_wizard_offers_a_one_click_catalog_update_for_a_stale_plugin() {
+    let root = project_with("wizard-stale-plugin", &[("a.txt", "alpha")]);
+    let appdata = scratch("wizard-stale-plugin-appdata");
+    let plugins = appdata.join("RustStudio").join("plugins");
+    let folder = plugins.join("dart-flutter");
+    fs::create_dir_all(&folder).unwrap();
+    // An installation from before the catalog gained `project-write`.
+    fs::write(
+        folder.join("plugin.toml"),
+        "id = \"dart-flutter\"\nname = \"Dart & Flutter\"\nversion = \"0.1.0\"\napi = 305\n\
+         capabilities = [\"spawn\", \"project-read\"]\n\
+         [contributes.templates.flutter_app]\nlabel = \"Flutter App\"\ncommand = \"flutter create --org {org} {name}\"\n",
+    )
+    .unwrap();
+
+    let previous_appdata = std::env::var("APPDATA").ok();
+    std::env::set_var("APPDATA", &appdata);
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.save_actions.ensure_final_newline = false;
+    studio.load_plugins(&plugins);
+    let mut h = harness_for(studio);
+    h.run();
+
+    h.get_by_label("New Project").click();
+    h.run();
+    h.get_by_label("Flutter App").click();
+    h.run();
+    h.get_by_label("Next").click();
+    h.run();
+    {
+        // A missing folder keeps the retry after the update from spawning a
+        // real `flutter create`, while still exercising the capability gate.
+        let wizard = h.state_mut().studio.new_project.as_mut().unwrap();
+        wizard.location = root.join("missing-save-folder").display().to_string();
+    }
+    h.get_by_label("Finish").click_accesskit();
+    h.run();
+    let error = h
+        .state()
+        .studio
+        .new_project
+        .as_ref()
+        .and_then(|wizard| wizard.error.clone())
+        .expect("Finish should report the missing project-write capability");
+    assert!(error.contains("project-write"), "{error}");
+    assert!(
+        h.query_by_label("Update Dart & Flutter plugin").is_some(),
+        "the wizard should offer the catalog update"
+    );
+
+    h.get_by_label("Update Dart & Flutter plugin").click();
+    h.run();
+    let manifest = fs::read_to_string(folder.join("plugin.toml")).unwrap();
+    assert!(manifest.contains("project-write"), "{manifest}");
+    assert!(h
+        .state()
+        .studio
+        .plugin_registry
+        .capabilities_of("dart-flutter")
+        .iter()
+        .any(|capability| capability == "project-write"));
+    let error = h
+        .state()
+        .studio
+        .new_project
+        .as_ref()
+        .and_then(|wizard| wizard.error.clone())
+        .unwrap_or_default();
+    assert!(
+        error.contains("does not exist") && !error.contains("project-write"),
+        "the retry should get past the capability gate, error was {error:?}"
+    );
+
+    match previous_appdata {
+        Some(path) => std::env::set_var("APPDATA", path),
+        None => std::env::remove_var("APPDATA"),
+    }
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&appdata);
 }
 
 #[test]
