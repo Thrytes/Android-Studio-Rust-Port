@@ -5,9 +5,10 @@ is the one-click way to find and install plugins, in the spirit of VS Code's
 Extensions view:
 
 - a search box filters by name, id, publisher, description or tag;
-- each result shows name, publisher, version, description, tags and an
-  **Install** button;
-- installed entries are marked **Installed**;
+- each result is a card showing name, publisher, version, description, tag
+  chips and an **Install** button;
+- installed entries show a green **Installed** badge;
+- an empty search shows a friendly empty state instead of a blank list;
 - installing writes the plugin's `plugin.toml` into the per-user plugin folder
   and reloads the registry, so the plugin is live immediately.
 

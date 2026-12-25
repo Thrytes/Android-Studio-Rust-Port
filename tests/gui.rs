@@ -913,6 +913,50 @@ fn welcome_learn_and_courses_pages_route_into_workflows() {
 }
 
 #[test]
+fn welcome_learn_page_shows_detailed_guides() {
+    let studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    let mut h = harness_for(studio);
+    h.run();
+    h.get_by_label("Learn Rust Studio").click();
+    h.run();
+
+    // The shared action panel and the first detailed guide render above the
+    // fold, so the route buttons stay reachable without scrolling.
+    assert!(
+        h.query_by_label("Jump straight in").is_some(),
+        "Learn action panel missing"
+    );
+    assert!(
+        h.query_by_label("Start your first project").is_some(),
+        "First Learn guide missing"
+    );
+    assert!(
+        h.query_by_label_contains("New Project opens a wizard")
+            .is_some(),
+        "Guide step text missing"
+    );
+    assert!(
+        h.query_by_label_contains("Save the active file").is_some(),
+        "Guide shortcut chip missing"
+    );
+    // All route buttons remain present on the page.
+    for label in [
+        "New Project",
+        "Back to Projects",
+        "Open Customize",
+        "Open Plugins",
+        "Open Settings",
+        "Open plugin manager",
+        "Open marketplace",
+    ] {
+        assert!(
+            h.query_by_label(label).is_some(),
+            "Learn action button missing: {label}"
+        );
+    }
+}
+
+#[test]
 fn welcome_settings_gear_opens_settings_over_the_welcome_screen() {
     let studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
     let mut h = harness_for(studio);
@@ -1662,6 +1706,38 @@ fn close_project_asks_about_dirty_tabs_and_returns_to_welcome() {
     assert!(
         h.state().studio.recent_projects.iter().any(|p| p == &root),
         "recent project history must survive closing the project"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn toolbar_home_saves_dirty_tabs_and_returns_to_welcome() {
+    let root = project_with("home-button-ui", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    h.run();
+    h.get_by_label("a.txt").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .set_text_value_accesskit("alpha edited");
+    h.run();
+
+    // The Home button lives in the editor toolbar.
+    h.get_by_label("Home").click();
+    h.run();
+
+    assert!(
+        h.state().studio.project.is_none(),
+        "Home did not close the project"
+    );
+    assert!(
+        h.query_by_label("Welcome to Rust Studio").is_some(),
+        "Welcome must come back after Home"
+    );
+    // Home saves the dirty buffer automatically (no Discard prompt).
+    assert_eq!(
+        fs::read_to_string(root.join("a.txt")).unwrap(),
+        "alpha edited"
     );
 
     let _ = fs::remove_dir_all(&root);

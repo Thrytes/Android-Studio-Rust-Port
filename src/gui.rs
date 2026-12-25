@@ -40,6 +40,14 @@ const WELCOME_TILE: Color32 = Color32::from_rgb(0x4A, 0x6F, 0xB5);
 const WELCOME_TILE_OFF: Color32 = Color32::from_rgb(0x45, 0x48, 0x4A);
 const WELCOME_OFF_TEXT: Color32 = Color32::from_rgb(0x7A, 0x7E, 0x81);
 
+// Modern surface tints for dialogs, cards and guide chips.
+const FIELD: Color32 = Color32::from_rgb(0x2E, 0x31, 0x34);
+const CARD: Color32 = Color32::from_rgb(0x37, 0x3A, 0x3D);
+const CHIP: Color32 = Color32::from_rgb(0x46, 0x4A, 0x4E);
+const ACCENT_DIM: Color32 = Color32::from_rgb(0x2C, 0x4A, 0x74);
+const SUCCESS_BADGE: Color32 = Color32::from_rgb(0x2B, 0x45, 0x31);
+const SUCCESS_TEXT: Color32 = Color32::from_rgb(0x93, 0xD2, 0x9D);
+
 pub fn apply_theme(ctx: &egui::Context) {
     apply_theme_mode(ctx, false);
 }
@@ -1940,10 +1948,28 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                     studio.nav_forward();
                 }
 
+                // Home: save every dirty buffer and return to the Welcome
+                // screen (an Android-Studio-style "go home" escape hatch).
+                let home = ui
+                    .add(
+                        egui::Button::new(RichText::new("Home").strong().size(13.0).color(BRIGHT))
+                            .fill(ACCENT_DIM)
+                            .stroke(Stroke::new(1.0, ACCENT))
+                            .corner_radius(CornerRadius::same(4)),
+                    )
+                    .on_hover_text("Save all and return to Welcome (Alt+H)");
+                home.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Home")
+                });
+                if home.clicked() {
+                    studio.go_home();
+                }
+
                 // RS-777: Alt+letter invokes the command carrying that
                 // access key; the action dialogs restore editor focus.
                 if let Some(key) = alt_mnemonic(ui.ctx()) {
                     match key {
+                        'h' => studio.go_home(),
                         'f' => {
                             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                 studio.pending = None;
@@ -8044,7 +8070,7 @@ fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
             WelcomePage::Projects => open = welcome_projects_page(ui, studio),
             WelcomePage::Customize => welcome_customize_page(ui, studio),
             WelcomePage::Plugins => welcome_plugins_page(ui, studio),
-            WelcomePage::Learn => welcome_learn_page(ui, studio),
+            WelcomePage::Learn => open = welcome_learn_page(ui, studio),
             WelcomePage::Courses => welcome_courses_page(ui, studio),
         });
 
@@ -8219,29 +8245,6 @@ fn welcome_page_banner(ui: &mut egui::Ui, studio: &Studio) {
         ui.add_space(4.0);
         ui.label(RichText::new(text).size(10.5).color(color));
     }
-}
-
-fn welcome_card(
-    ui: &mut egui::Ui,
-    title: &str,
-    lines: &[&str],
-    add_actions: impl FnOnce(&mut egui::Ui),
-) {
-    egui::Frame::NONE
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::same(12))
-        .show(ui, |ui| {
-            ui.label(RichText::new(title).size(14.0).strong().color(BRIGHT));
-            ui.add_space(4.0);
-            for line in lines {
-                ui.label(RichText::new(*line).size(10.5).color(TEXT));
-            }
-            ui.add_space(8.0);
-            ui.horizontal(add_actions);
-        });
-    ui.add_space(10.0);
 }
 
 /// Welcome -> Customize: theme, editor and keymap controls that work before
@@ -8572,84 +8575,192 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
     });
 }
 
-/// Welcome -> Learn Rust Studio: an offline quick guide with routes into the
-/// real workflows.
-fn welcome_learn_page(ui: &mut egui::Ui, studio: &mut Studio) {
+/// Welcome -> Learn Rust Studio: a detailed, offline set of guides with
+/// numbered steps, shortcut chips and routes into the real workflows.
+fn welcome_learn_page(ui: &mut egui::Ui, studio: &mut Studio) -> Option<PathBuf> {
+    let open: Option<PathBuf> = None;
     welcome_page_shell(ui, "welcome-learn", |ui| {
         welcome_page_heading(
             ui,
             "Quick start guide",
-            "Short, offline pointers for everyday work in Rust Studio.",
+            "Detailed, offline guides for everyday work. Each guide ends with buttons that jump straight into the matching workflow.",
         );
         welcome_page_banner(ui, studio);
 
-        welcome_card(
+        // A single action panel keeps every jump-in button above the fold so
+        // the guides below can be read without hunting for the route back.
+        welcome_guide(
             ui,
-            "Start a project",
-            &[
-                "New Project walks through template, name, save location and SDK.",
-                "Open loads an existing checkout; recent projects stay on the Projects page.",
-                "Save with Ctrl+S; unsaved tabs prompt before a project switch or close.",
-            ],
+            "Jump straight in",
+            "Every route from the Learn page in one place.",
             |ui| {
-                if ui.button("New Project").clicked() {
-                    studio.start_new_project();
-                }
-                if ui.button("Back to Projects").clicked() {
-                    studio.welcome_page = WelcomePage::Projects;
-                }
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("New Project").clicked() {
+                        studio.start_new_project();
+                    }
+                    if ui.button("Back to Projects").clicked() {
+                        studio.welcome_page = WelcomePage::Projects;
+                    }
+                    if ui.button("Open Customize").clicked() {
+                        studio.welcome_page = WelcomePage::Customize;
+                    }
+                    if ui.button("Open all settings").clicked() {
+                        studio.open_settings();
+                    }
+                    if ui.button("Open Plugins").clicked() {
+                        studio.welcome_page = WelcomePage::Plugins;
+                    }
+                    if ui.button("Open Settings").clicked() {
+                        studio.open_settings();
+                    }
+                    if ui.button("Open plugin manager").clicked() {
+                        studio.plugins_open = true;
+                    }
+                    if ui.button("Open marketplace").clicked() {
+                        studio.marketplace_open = true;
+                    }
+                });
             },
         );
-        welcome_card(
+
+        welcome_guide(
+            ui,
+            "Start your first project",
+            "Go from an empty workspace to saved files in a few clicks.",
+            |ui| {
+                guide_subheading(ui, "Create or open");
+                guide_step(ui, 1, "New Project opens a wizard. Choose a template, name the project, pick a save location and select an SDK; each step validates before Continue.");
+                guide_step(ui, 2, "The save location defaults to your Android projects folder; Browse picks another. The folder is created when you finish.");
+                guide_step(ui, 3, "Open loads an existing checkout from disk. Recent projects stay on the Projects page and reopen with one click.");
+                guide_subheading(ui, "Save your work");
+                guide_step(ui, 4, "Editors open in tabs. A starred tab marks unsaved changes; Ctrl+S saves the active file.");
+                guide_step(ui, 5, "Closing a project or quitting prompts about dirty tabs. Home saves everything automatically and returns here.");
+                guide_shortcut(ui, "Ctrl+S", "Save the active file");
+                guide_shortcut(ui, "Alt+H", "Save all and return to Welcome");
+            },
+        );
+
+        welcome_guide(
             ui,
             "Edit and navigate",
-            &[
-                "Ctrl+Shift+A opens the command palette; Ctrl+Shift+N jumps to a file.",
-                "Ctrl+F finds in the active file, Ctrl+Shift+F searches the project.",
-                "Ctrl+B goes to a declaration, Alt+Enter offers quick fixes, Shift+F6 renames.",
-            ],
+            "Shortcuts that move you around without touching the mouse.",
             |ui| {
-                if ui.button("Open Customize").clicked() {
-                    studio.welcome_page = WelcomePage::Customize;
-                }
-                if ui.button("Open all settings").clicked() {
-                    studio.open_settings();
-                }
+                guide_subheading(ui, "Find anything");
+                guide_step(ui, 1, "Command palette Ctrl+Shift+A finds every action by name; start typing to filter.");
+                guide_step(ui, 2, "Jump to any file with Ctrl+Shift+N, to a line with Ctrl+G, and to a class with Ctrl+N.");
+                guide_step(ui, 3, "Go to a declaration with Ctrl+B; Alt+Enter offers quick fixes; Shift+F6 renames.");
+                guide_subheading(ui, "Search and move");
+                guide_step(ui, 4, "Find in the active file with Ctrl+F; Ctrl+Shift+F searches the whole project. Ctrl+R replaces.");
+                guide_step(ui, 5, "Back and Forward (Ctrl+Alt+Left / Right) walk your caret history through files.");
+                guide_step(ui, 6, "Tabs support middle-click close, a close button, and a context menu with Close Others / Close All.");
+                guide_shortcut(ui, "Ctrl+Shift+A", "Action palette");
+                guide_shortcut(ui, "Ctrl+F / Ctrl+Shift+F", "Find / Find in files");
             },
         );
-        welcome_card(
+
+        welcome_guide(
             ui,
             "Build, run and debug",
-            &[
-                "Sync Gradle from the Build panel, pick a run configuration, then Run with Shift+F10.",
-                "Build output, tests, the debugger and device tools live in the tool-window rail.",
-                "Every action has a name in the command palette when you forget a shortcut.",
-            ],
+            "Sync, configure and launch like Android Studio.",
             |ui| {
-                if ui.button("Open Plugins").clicked() {
-                    studio.welcome_page = WelcomePage::Plugins;
-                }
-                if ui.button("Open Settings").clicked() {
-                    studio.open_settings();
-                }
+                guide_subheading(ui, "Build");
+                guide_step(ui, 1, "Sync Gradle from the Build panel before running; the status-bar chips show sync, index and provider readiness.");
+                guide_step(ui, 2, "Build output, tests, the debugger and device tools live in tool-window panels you can expand from the rail.");
+                guide_subheading(ui, "Run and debug");
+                guide_step(ui, 3, "Pick a run configuration next to Run, then Run (Shift+F10) builds and launches; Debug (Shift+F9) pauses at breakpoints.");
+                guide_step(ui, 4, "Device Tools lists attached devices; Logcat shows filtered device logs while an app runs.");
+                guide_step(ui, 5, "Plugin-provided DAP adapters add language debuggers. Stop sends q to plugin subprocesses before killing them.");
+                guide_shortcut(ui, "Shift+F10 / Shift+F9", "Run / Debug");
+                guide_shortcut(ui, "Ctrl+Alt+S", "Open the settings dialog");
             },
         );
-        welcome_card(
+
+        welcome_guide(
             ui,
             "Extend Rust Studio",
-            &[
-                "Plugins contribute language servers, templates, tool windows, commands, grammars and DAP adapters.",
-                "The bundled catalog installs and updates manifests; Marketplace adds binary packages.",
-            ],
+            "Make the IDE yours with plugins, catalog installs and the Marketplace.",
             |ui| {
-                if ui.button("Open plugin manager").clicked() {
-                    studio.plugins_open = true;
-                }
-                if ui.button("Open marketplace").clicked() {
-                    studio.marketplace_open = true;
-                }
+                guide_subheading(ui, "Plugins");
+                guide_step(ui, 1, "The bundled catalog has ready-made manifests for major languages; installing writes a plugin.toml into your user plugin folder.");
+                guide_step(ui, 2, "Reload plugins after adding folders manually; failures appear in the Plugin manager with reasons.");
+                guide_subheading(ui, "Marketplace");
+                guide_step(ui, 3, "The Marketplace lists searchable entries with one-click Install; package entries are SHA-256 verified before extraction.");
+                guide_step(ui, 4, "Capabilities gate what a plugin may do: spawn, project-read, project-write and network. Disabled folders are skipped.");
+                guide_step(ui, 5, "Catalog updates surface on the Plugins page when a newer manifest exists; Update refreshes them in place.");
             },
         );
+    });
+    open
+}
+
+/// One detailed guide card on the Learn page.
+fn welcome_guide(ui: &mut egui::Ui, title: &str, intro: &str, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::NONE
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 5.0;
+            ui.horizontal(|ui| {
+                egui::Frame::NONE
+                    .fill(ACCENT)
+                    .corner_radius(CornerRadius::same(3))
+                    .inner_margin(Margin::symmetric(5, 2))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(title)
+                                .size(13.5)
+                                .strong()
+                                .color(Color32::from_rgb(0x0F, 0x22, 0x36)),
+                        );
+                    });
+            });
+            ui.label(RichText::new(intro).size(10.5).color(MUTED));
+            ui.add_space(4.0);
+            body(ui);
+        });
+    ui.add_space(12.0);
+}
+
+/// Small uppercase-ish section title inside a guide.
+fn guide_subheading(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(text).size(10.5).strong().color(ACCENT));
+    ui.add_space(2.0);
+}
+
+/// A numbered step with a painted circle badge.
+fn guide_step(ui: &mut egui::Ui, number: usize, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(10), ACCENT_DIM);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            number.to_string(),
+            FontId::proportional(10.5),
+            BRIGHT,
+        );
+        ui.label(RichText::new(text).size(11.0).color(TEXT));
+    });
+}
+
+/// A monospace key chip followed by its description.
+fn guide_shortcut(ui: &mut egui::Ui, keys: &str, desc: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        egui::Frame::NONE
+            .fill(CHIP)
+            .corner_radius(CornerRadius::same(5))
+            .inner_margin(Margin::symmetric(6, 1))
+            .show(ui, |ui| {
+                ui.label(RichText::new(keys).monospace().size(10.0).color(ACCENT));
+            });
+        ui.label(RichText::new(desc).size(10.0).color(MUTED));
     });
 }
 
@@ -15534,85 +15645,84 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     egui::Window::new("Marketplace")
         .collapsible(false)
         .resizable(true)
-        .default_width(620.0)
+        .default_width(680.0)
+        .min_width(480.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
             ui.label(
-                RichText::new("Search plugins and install them in one click. Language servers still need their tool on PATH.")
-                    .size(10.0)
-                    .color(MUTED),
+                RichText::new("Plugin Marketplace")
+                    .size(17.0)
+                    .strong()
+                    .color(BRIGHT),
             );
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(
+                    "Search plugins and install them in one click. Language servers still need their tool on PATH.",
+                )
+                .size(10.5)
+                .color(MUTED),
+            );
+            ui.add_space(8.0);
+
+            // Search field styled as a rounded, filled input.
+            ui.add(
+                egui::TextEdit::singleline(&mut studio.marketplace_query)
+                    .hint_text("name, id, publisher or tag…")
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(FIELD)
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(10, 8)),
+                    )
+                    .text_color(BRIGHT)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Search").size(10.5).color(MUTED));
-                ui.add(
-                    egui::TextEdit::singleline(&mut studio.marketplace_query)
-                        .hint_text("name, id, publisher or tag…")
-                        .desired_width(320.0),
-                );
-            });
-            if view.is_empty() {
                 ui.label(
-                    RichText::new("No plugins match the search.")
+                    RichText::new(format!("{} plugin(s)", view.len()))
                         .size(10.0)
                         .color(MUTED),
                 );
-            }
-            egui::ScrollArea::vertical()
-                .max_height(380.0)
-                .show(ui, |ui| {
-                    for (entry, installed) in &view {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    RichText::new(&entry.name).size(11.0).strong(),
-                                );
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} · {} · {}",
-                                        entry.publisher, entry.version, entry.id
-                                    ))
-                                    .size(10.0)
-                                    .color(MUTED),
-                                );
-                                ui.label(
-                                    RichText::new(&entry.description)
-                                        .size(10.0)
-                                        .color(MUTED),
-                                );
-                                if !entry.tags.is_empty() {
-                                    ui.label(
-                                        RichText::new(entry.tags.join("  "))
-                                            .size(9.5)
-                                            .color(MUTED),
-                                    );
-                                }
-                            });
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if *installed {
-                                        ui.label(
-                                            RichText::new("Installed")
-                                                .size(10.0)
-                                                .color(MUTED),
-                                        );
-                                    } else if ui
-                                        .button(format!("Install {}", entry.name))
-                                        .clicked()
-                                    {
-                                        install = Some(entry.id.clone());
-                                    }
-                                },
-                            );
-                        });
-                        ui.separator();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Close").clicked() {
+                        close = true;
                     }
                 });
-            ui.horizontal(|ui| {
-                if ui.button("Close").clicked() {
-                    close = true;
-                }
             });
+            ui.add_space(6.0);
+
+            if view.is_empty() {
+                egui::Frame::NONE
+                    .fill(CARD)
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new("No plugins match the search.")
+                                    .size(11.5)
+                                    .color(BRIGHT),
+                            );
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new("Try a different name, id, publisher or tag.")
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                        });
+                    });
+            } else {
+                egui::ScrollArea::vertical()
+                    .max_height(400.0)
+                    .show(ui, |ui| {
+                        for (entry, installed) in &view {
+                            marketplace_entry_card(ui, entry, *installed, &mut install);
+                            ui.add_space(8.0);
+                        }
+                    });
+            }
         });
     if let Some(id) = install {
         match studio.install_marketplace_plugin(&id) {
@@ -15623,6 +15733,103 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if close {
         studio.marketplace_open = false;
         studio.marketplace_cache = None;
+    }
+}
+
+/// One marketplace result as a modern card: name and meta on top, description,
+/// tag chips, and an install/installed action on the right.
+fn marketplace_entry_card(
+    ui: &mut egui::Ui,
+    entry: &crate::marketplace::MarketplaceEntry,
+    installed: bool,
+    install: &mut Option<String>,
+) {
+    let frame = egui::Frame::NONE
+        .fill(CARD)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width((ui.available_width() - 132.0).max(180.0));
+                    ui.label(RichText::new(&entry.name).size(13.5).strong().color(BRIGHT));
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {} · {}",
+                            entry.publisher, entry.version, entry.id
+                        ))
+                        .size(10.0)
+                        .color(MUTED),
+                    );
+                    ui.label(RichText::new(&entry.description).size(10.5).color(TEXT));
+                    if !entry.tags.is_empty() {
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for tag in &entry.tags {
+                                egui::Frame::NONE
+                                    .fill(CHIP)
+                                    .corner_radius(CornerRadius::same(9))
+                                    .inner_margin(Margin::symmetric(7, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(tag.as_str()).size(9.5).color(MUTED),
+                                        );
+                                    });
+                            }
+                        });
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if installed {
+                        egui::Frame::NONE
+                            .fill(SUCCESS_BADGE)
+                            .corner_radius(CornerRadius::same(9))
+                            .inner_margin(Margin::symmetric(8, 3))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("Installed")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(SUCCESS_TEXT),
+                                );
+                            });
+                    } else if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(format!("Install {}", entry.name))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(Color32::from_rgb(0x0F, 0x22, 0x36)),
+                            )
+                            .fill(ACCENT)
+                            .corner_radius(CornerRadius::same(6)),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        *install = Some(entry.id.clone());
+                    }
+                });
+            });
+        });
+    let response = frame.response;
+    if response.hovered() {
+        let painter = ui.painter_at(response.rect);
+        painter.rect_filled(
+            response.rect,
+            CornerRadius::same(8),
+            Color32::from_white_alpha(8),
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                response.rect.min,
+                egui::pos2(response.rect.min.x + 3.0, response.rect.max.y),
+            ),
+            CornerRadius::ZERO,
+            ACCENT,
+        );
     }
 }
 

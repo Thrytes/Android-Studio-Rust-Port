@@ -10911,6 +10911,36 @@ impl Studio {
         self.cursor = (1, 1);
     }
 
+    /// Return to the Welcome screen: save every dirty buffer in the active
+    /// project, then close the project. This is the toolbar Home action. On a
+    /// save conflict the project stays open and the conflict dialog is raised
+    /// so the user can resolve it before leaving.
+    pub fn go_home(&mut self) {
+        // Saving every dirty tab keeps the Home button non-destructive: the
+        // user's latest edits are written before the editor is dismissed.
+        let mut save_error: Option<String> = None;
+        for index in 0..self.tabs.len() {
+            if self.tabs[index].dirty() {
+                let path = self.tabs[index].path.clone();
+                match self.tabs[index].save() {
+                    Ok(()) => self.invalidate_android_view(),
+                    Err(SaveError::Conflict) => {
+                        self.raise_save_conflict(&path);
+                        save_error = Some("Resolve the save conflict first.".to_string());
+                        break;
+                    }
+                    Err(SaveError::Io(e)) => {
+                        save_error = Some(format!("Save failed for {}: {e}", display_name(&path)));
+                        break;
+                    }
+                }
+            }
+        }
+        if save_error.is_none() {
+            self.close_project();
+        }
+    }
+
     // ------------------------------------------------------------- history
 
     /// Record a destination as a character offset into that file, so Back can
