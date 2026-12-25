@@ -30275,18 +30275,26 @@ mod tests {
 
     fn studio_for(root: &Path) -> Studio {
         // All studio tests write plugin settings (and other workspace state)
-        // into a scratch file next to the project, never into the real
-        // %APPDATA% and never inside the project tree (so project listings
-        // do not see it).
-        let settings = root
-            .parent()
-            .map(|parent| {
-                parent.join(format!(
-                    "workspace-{}.json",
-                    root.file_name().unwrap_or_default().to_string_lossy()
-                ))
-            })
-            .unwrap_or_else(|| root.join("workspace.json"));
+        // into a scratch file, never into the real %APPDATA% and never inside
+        // the project tree (so project listings do not see it). Roots inside
+        // the repository fixtures use the temp directory so tests never leave
+        // stray settings files in the repo.
+        let settings = if root.starts_with(Path::new(env!("CARGO_MANIFEST_DIR"))) {
+            std::env::temp_dir().join(format!(
+                "rstudio-test-workspace-{}-{}.json",
+                std::process::id(),
+                root.file_name().unwrap_or_default().to_string_lossy()
+            ))
+        } else {
+            root.parent()
+                .map(|parent| {
+                    parent.join(format!(
+                        "workspace-{}.json",
+                        root.file_name().unwrap_or_default().to_string_lossy()
+                    ))
+                })
+                .unwrap_or_else(|| root.join("workspace.json"))
+        };
         set_test_settings_path(Some(settings));
         let mut studio = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
         studio.restore_session = false;
