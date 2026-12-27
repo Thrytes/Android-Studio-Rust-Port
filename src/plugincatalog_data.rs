@@ -402,6 +402,7 @@ pub fn metadata(id: &str) -> Option<EntryMetadata> {
     metadata_core(id)
         .or_else(|| metadata_new_lsp(id))
         .or_else(|| metadata_new_cli(id))
+        .or_else(|| metadata_expansion(id))
 }
 
 /// The catalog entry whose VS Code extension id matches `vscode_id`.
@@ -457,6 +458,8 @@ pub fn extra_entries() -> &'static [CatalogEntry] {
     ALL.get_or_init(|| {
         let mut all = extra_lsp_entries().to_vec();
         all.extend_from_slice(extra_cli_entries());
+        all.extend_from_slice(expansion_lsp_entries());
+        all.extend_from_slice(expansion_cli_entries());
         all
     })
 }
@@ -870,7 +873,7 @@ fn extra_lsp_entries() -> &'static [CatalogEntry] {
         CatalogEntry { id: "vim-lsp", name: "Vimscript", language: "vim", server: "vim-language-server", hint: "npm install -g vim-language-server", manifest: lsp_manifest!("vim-lsp", "Vimscript", "vim", "vim-language-server", "args = [\"--stdio\"]\n", ["vim"]) },
         CatalogEntry { id: "solidity-lsp", name: "Solidity", language: "solidity", server: "nomicfoundation-solidity-language-server", hint: "npm install -g @nomicfoundation/solidity-language-server", manifest: lsp_manifest!("solidity-lsp", "Solidity", "solidity", "nomicfoundation-solidity-language-server", "args = [\"--stdio\"]\n", ["sol"]) },
         CatalogEntry { id: "esbonio", name: "reStructuredText (esbonio)", language: "rst", server: "esbonio", hint: "pip install esbonio (or pipx install esbonio)", manifest: lsp_manifest!("esbonio", "reStructuredText (esbonio)", "rst", "esbonio", "args = [\"server\"]\n", ["rst"]) },
-        CatalogEntry { id: "cmake-lsp", name: "CMake", language: "cmake", server: "cmake-language-server", hint: "pip install cmake-language-server (handles .cmake files; CMakeLists.txt routing is not automatic).", manifest: lsp_manifest!("cmake-lsp", "CMake", "cmake", "cmake-language-server", "args = []\n", ["cmake"]) },
+        CatalogEntry { id: "cmake-lsp", name: "CMake", language: "cmake", server: "cmake-language-server", hint: "pip install cmake-language-server \"pygls<2\" (Python <=3.13 recommended; handles .cmake files; CMakeLists.txt routing is not automatic).", manifest: lsp_manifest!("cmake-lsp", "CMake", "cmake", "cmake-language-server", "args = []\n", ["cmake"]) },
         CatalogEntry { id: "r-lsp", name: "R", language: "r", server: "Rscript", hint: "Install R and run install.packages('languageserver').", manifest: lsp_manifest!("r-lsp", "R", "r", "Rscript", "args = [\"-e\", \"languageserver::run()\"]\n", ["r"]) },
         CatalogEntry { id: "perl-lsp", name: "Perl (Perl Navigator)", language: "perl", server: "perlnavigator", hint: "Install Perl Navigator (npm install -g perlnavigator-server) and put perlnavigator on PATH.", manifest: lsp_manifest!("perl-lsp", "Perl (Perl Navigator)", "perl", "perlnavigator", "args = [\"--stdio\"]\n", ["pl", "pm", "t"]) },
         CatalogEntry { id: "elm-lsp", name: "Elm", language: "elm", server: "elm-language-server", hint: "npm install -g @elm-tooling/elm-language-server", manifest: lsp_manifest!("elm-lsp", "Elm", "elm", "elm-language-server", "args = [\"--stdio\"]\n", ["elm"]) },
@@ -948,6 +951,211 @@ fn extra_cli_entries() -> &'static [CatalogEntry] {
         CatalogEntry { id: "yamale", name: "Yamale", language: "yaml", server: "yamale", hint: "pip install yamale", manifest: tool_manifest!("yamale", "Yamale", "yamale", "Yamale validate", "yamale -s {project}/schema.yaml {project}/data.yaml") },
         CatalogEntry { id: "mkdocs", name: "MkDocs", language: "markdown", server: "mkdocs", hint: "pip install mkdocs", manifest: tool_manifest!("mkdocs", "MkDocs", "mkdocs", "MkDocs build", "mkdocs build --strict -f {project}/mkdocs.yml") },
         CatalogEntry { id: "pydocstyle", name: "pydocstyle", language: "python", server: "pydocstyle", hint: "pip install pydocstyle", manifest: tool_manifest!("pydocstyle", "pydocstyle", "pydocstyle", "pydocstyle", "pydocstyle {project}") },
+    ]
+}
+
+/// Metadata for the 75-entry expansion (200-entry catalog, 2026-12-27).
+fn metadata_expansion(id: &str) -> Option<EntryMetadata> {
+    use Category::*;
+    use InstallMethod::*;
+    let verification = Verification::ManifestOnly;
+    let (category, vscode_extension, install) = match id {
+        // New language servers.
+        "groovy-lsp" => (AndroidJvm, "", Manual),
+        "d-lsp" => (Systems, "", Manual),
+        "ada-lsp" => (Systems, "", Manual),
+        "nim-lsp" => (Systems, "", Manual),
+        "odin-lsp" => (Systems, "", Manual),
+        "dhall-lsp" => (Infrastructure, "", Manual),
+        "racket-lsp" => (Backend, "", Manual),
+        "cairo-lsp" => (Backend, "StarkWare.cairo1", Manual),
+        "pascal-lsp" => (Backend, "", Manual),
+        "puppet-lsp" => (Infrastructure, "puppet.puppet-vscode", Manual),
+        "powershell-lsp" => (Scripting, "ms-vscode.powershell", Manual),
+        "starlark-lsp" => (Infrastructure, "BazelBuild.vscode-bazel", Manual),
+        "wgsl-lsp" => (GameDev, "", Cargo("wgsl_analyzer")),
+        "haxe-lsp" => (Backend, "nadako.vshaxe", Manual),
+        "fennel-lsp" => (Backend, "", Manual),
+        // Python tools.
+        "pycodestyle" => (FormattingLinting, "", Pip("pycodestyle")),
+        "pyflakes" => (FormattingLinting, "", Pip("pyflakes")),
+        "autoflake" => (FormattingLinting, "", Pip("autoflake")),
+        "xenon" => (FormattingLinting, "", Pip("xenon")),
+        "interrogate" => (FormattingLinting, "", Pip("interrogate")),
+        "sphinx-build" => (Documentation, "", Pip("sphinx")),
+        "robot-framework" => (Backend, "robocorp.robotframework-lsp", Pip("robotframework")),
+        "behave" => (Backend, "", Pip("behave")),
+        // JavaScript and web tools.
+        "standard" => (FormattingLinting, "", Npm("standard")),
+        "xo" => (FormattingLinting, "", Npm("xo")),
+        "jest" => (Web, "Orta.vscode-jest", Npm("jest")),
+        "mocha" => (Web, "", Npm("mocha")),
+        "html-validate" => (Web, "", Npm("html-validate")),
+        "dprint" => (FormattingLinting, "dprint.dprint", Npm("dprint")),
+        "svelte-check" => (Web, "svelte.svelte-vscode", Npm("svelte-check")),
+        "vue-tsc" => (Web, "Vue.volar", Npm("vue-tsc")),
+        "npm-audit" => (Infrastructure, "", Manual),
+        "madge" => (Web, "", Npm("madge")),
+        // JVM tools.
+        "spotbugs" => (AndroidJvm, "", Manual),
+        "google-java-format" => (AndroidJvm, "", Manual),
+        "ktfmt" => (AndroidJvm, "", Manual),
+        // Systems, Go, Rust and infrastructure tools.
+        "cargo-deny" => (Infrastructure, "", Cargo("cargo-deny --locked")),
+        "cargo-audit" => (Systems, "", Cargo("cargo-audit --locked")),
+        "cargo-nextest" => (Systems, "", Cargo("cargo-nextest --locked")),
+        "golangci-lint" => (
+            FormattingLinting,
+            "golang.go",
+            Go("github.com/golangci/golangci-lint/cmd/golangci-lint@latest"),
+        ),
+        "staticcheck" => (
+            FormattingLinting,
+            "golang.go",
+            Go("honnef.co/go/tools/cmd/staticcheck@latest"),
+        ),
+        "gofmt" => (FormattingLinting, "golang.go", Manual),
+        "go-vet" => (FormattingLinting, "golang.go", Manual),
+        "go-test" => (Backend, "golang.go", Manual),
+        "shellcheck" => (FormattingLinting, "timonwong.shellcheck", Winget("koalaman.shellcheck")),
+        "shfmt" => (FormattingLinting, "", Go("mvdan.cc/sh/v3/cmd/shfmt@latest")),
+        "clang-tidy" => (FormattingLinting, "llvm-vs-code-extensions.vscode-clangd", Manual),
+        "cpplint" => (FormattingLinting, "", Pip("cpplint")),
+        "ctest" => (Systems, "", Manual),
+        "checkov" => (Infrastructure, "Bridgecrew.checkov", Pip("checkov")),
+        "kube-linter" => (
+            Infrastructure,
+            "",
+            Go("golang.stackrox.io/kube-linter/cmd/kube-linter@latest"),
+        ),
+        "yamlfmt" => (FormattingLinting, "", Go("github.com/google/yamlfmt/cmd/yamlfmt@latest")),
+        "trufflehog" => (
+            Infrastructure,
+            "",
+            Go("github.com/trufflesecurity/trufflehog/v3@latest"),
+        ),
+        "semgrep" => (Infrastructure, "semgrep.semgrep", Pip("semgrep")),
+        // Documentation, markup and diagram tools.
+        "alex" => (Documentation, "", Npm("alex")),
+        "textlint" => (Documentation, "taichi.vscode-textlint", Npm("textlint")),
+        "asciidoctor" => (Documentation, "asciidoctor.asciidoctor-vscode", Gem("asciidoctor")),
+        "mermaid-cli" => (Documentation, "", Npm("@mermaid-js/mermaid-cli")),
+        "graphviz" => (Documentation, "", Manual),
+        "d2" => (Documentation, "terrastruct.d2", Manual),
+        "mdbook" => (Documentation, "", Cargo("mdbook --locked")),
+        "hugo" => (Documentation, "budparr.language-hugo-vscode", Winget("Gohugoio.Hugo")),
+        "chktex" => (Documentation, "James-Yu.latex-workshop", Manual),
+        "statix" => (Systems, "", Cargo("statix --locked")),
+        // Other language linters, formatters and test runners.
+        "php-cs-fixer" => (FormattingLinting, "junstyle.php-cs-fixer", Manual),
+        "phpunit" => (Backend, "emallin.phpunit", Manual),
+        "rspec" => (Backend, "", Gem("rspec")),
+        "hlint" => (FormattingLinting, "haskell.haskell", Manual),
+        "ormolu" => (FormattingLinting, "haskell.haskell", Manual),
+        "clj-kondo" => (FormattingLinting, "betterthantomorrow.calva", Manual),
+        "luacheck" => (FormattingLinting, "sumneko.lua", Manual),
+        "stylua" => (FormattingLinting, "JohnnyMorganz.stylua", Cargo("stylua --locked")),
+        "solhint" => (Backend, "", Npm("solhint")),
+        "perlcritic" => (FormattingLinting, "", Manual),
+        "xmllint" => (FormattingLinting, "redhat.vscode-xml", Manual),
+        _ => return None,
+    };
+    Some(EntryMetadata {
+        category,
+        vscode_extension,
+        verification,
+        install,
+    })
+}
+
+fn expansion_lsp_entries() -> &'static [CatalogEntry] {
+    &[
+        CatalogEntry { id: "groovy-lsp", name: "Groovy", language: "groovy", server: "groovy-language-server", hint: "Install groovy-language-server from GitHub releases and put it on PATH.", manifest: lsp_manifest!("groovy-lsp", "Groovy", "groovy", "groovy-language-server", "args = []\n", ["groovy", "gradle", "gvy"]) },
+        CatalogEntry { id: "d-lsp", name: "D (serve-d)", language: "d", server: "serve-d", hint: "Install serve-d (dub fetch serve-d) and put it on PATH.", manifest: lsp_manifest!("d-lsp", "D (serve-d)", "d", "serve-d", "args = []\n", ["d", "di"]) },
+        CatalogEntry { id: "ada-lsp", name: "Ada", language: "ada", server: "ada_language_server", hint: "Install the Ada Language Server (ada_language_server) and put it on PATH.", manifest: lsp_manifest!("ada-lsp", "Ada", "ada", "ada_language_server", "args = []\n", ["adb", "ads", "ada"]) },
+        CatalogEntry { id: "nim-lsp", name: "Nim", language: "nim", server: "nimlangserver", hint: "Install nimlangserver (nimble install nimlangserver) and put it on PATH.", manifest: lsp_manifest!("nim-lsp", "Nim", "nim", "nimlangserver", "args = [\"--stdio\"]\n", ["nim", "nims", "nimble"]) },
+        CatalogEntry { id: "odin-lsp", name: "Odin", language: "odin", server: "ols", hint: "Install ols (the Odin language server) and put it on PATH.", manifest: lsp_manifest!("odin-lsp", "Odin", "odin", "ols", "args = []\n", ["odin"]) },
+        CatalogEntry { id: "dhall-lsp", name: "Dhall", language: "dhall", server: "dhall-lsp-server", hint: "Install dhall-lsp-server (cabal install dhall-lsp-server) and put it on PATH.", manifest: lsp_manifest!("dhall-lsp", "Dhall", "dhall", "dhall-lsp-server", "args = []\n", ["dhall"]) },
+        CatalogEntry { id: "racket-lsp", name: "Racket", language: "racket", server: "racket-langserver", hint: "Install racket-langserver (raco pkg install racket-langserver) and put it on PATH.", manifest: lsp_manifest!("racket-lsp", "Racket", "racket", "racket-langserver", "args = []\n", ["rkt", "scrbl"]) },
+        CatalogEntry { id: "cairo-lsp", name: "Cairo", language: "cairo", server: "cairo-language-server", hint: "Install cairo-language-server (scarb) and put it on PATH.", manifest: lsp_manifest!("cairo-lsp", "Cairo", "cairo", "cairo-language-server", "args = []\n", ["cairo"]) },
+        CatalogEntry { id: "pascal-lsp", name: "Pascal", language: "pascal", server: "pasls", hint: "Install Pascal Language Server (pasls) and put it on PATH.", manifest: lsp_manifest!("pascal-lsp", "Pascal", "pascal", "pasls", "args = []\n", ["pas", "dpr"]) },
+        CatalogEntry { id: "puppet-lsp", name: "Puppet", language: "puppet", server: "puppet-languageserver", hint: "Install the Puppet Language Server (puppet-languageserver) and put it on PATH.", manifest: lsp_manifest!("puppet-lsp", "Puppet", "puppet", "puppet-languageserver", "args = [\"--stdio\"]\n", ["pp", "epp"]) },
+        CatalogEntry { id: "powershell-lsp", name: "PowerShell", language: "powershell", server: "PowerShellEditorServices", hint: "Install PowerShell Editor Services and put PowerShellEditorServices on PATH.", manifest: lsp_manifest!("powershell-lsp", "PowerShell", "powershell", "PowerShellEditorServices", "args = [\"--startLanguageServer\"]\n", ["ps1", "psm1", "psd1"]) },
+        CatalogEntry { id: "starlark-lsp", name: "Starlark / Bazel", language: "starlark", server: "starpls", hint: "Install starpls from GitHub releases and put it on PATH.", manifest: lsp_manifest!("starlark-lsp", "Starlark / Bazel", "starlark", "starpls", "args = [\"lsp\"]\n", ["bzl", "star"]) },
+        CatalogEntry { id: "wgsl-lsp", name: "WGSL", language: "wgsl", server: "wgsl_analyzer", hint: "cargo install wgsl_analyzer", manifest: lsp_manifest!("wgsl-lsp", "WGSL", "wgsl", "wgsl_analyzer", "args = []\n", ["wgsl"]) },
+        CatalogEntry { id: "haxe-lsp", name: "Haxe", language: "haxe", server: "haxe-language-server", hint: "Install haxe-language-server (haxelib install haxe-language-server) and put it on PATH.", manifest: lsp_manifest!("haxe-lsp", "Haxe", "haxe", "haxe-language-server", "args = []\n", ["hx"]) },
+        CatalogEntry { id: "fennel-lsp", name: "Fennel", language: "fennel", server: "fennel-ls", hint: "Install fennel-ls from GitHub releases and put it on PATH.", manifest: lsp_manifest!("fennel-lsp", "Fennel", "fennel", "fennel-ls", "args = []\n", ["fnl"]) },
+    ]
+}
+
+fn expansion_cli_entries() -> &'static [CatalogEntry] {
+    &[
+        // Python.
+        CatalogEntry { id: "pycodestyle", name: "pycodestyle", language: "python", server: "pycodestyle", hint: "pip install pycodestyle", manifest: tool_manifest!("pycodestyle", "pycodestyle", "pycodestyle", "pycodestyle", "pycodestyle {project}") },
+        CatalogEntry { id: "pyflakes", name: "pyflakes", language: "python", server: "pyflakes", hint: "pip install pyflakes", manifest: tool_manifest!("pyflakes", "pyflakes", "pyflakes", "pyflakes", "pyflakes {project}") },
+        CatalogEntry { id: "autoflake", name: "autoflake", language: "python", server: "autoflake", hint: "pip install autoflake", manifest: tool_manifest!("autoflake", "autoflake", "autoflake", "autoflake --check", "autoflake --check -r {project}") },
+        CatalogEntry { id: "xenon", name: "Xenon", language: "python", server: "xenon", hint: "pip install xenon", manifest: tool_manifest!("xenon", "Xenon", "xenon", "Xenon complexity", "xenon --max-absolute B {project}") },
+        CatalogEntry { id: "interrogate", name: "interrogate", language: "python", server: "interrogate", hint: "pip install interrogate", manifest: tool_manifest!("interrogate", "interrogate", "interrogate", "interrogate", "interrogate -q {project}") },
+        CatalogEntry { id: "sphinx-build", name: "Sphinx", language: "python", server: "sphinx-build", hint: "pip install sphinx", manifest: tool_manifest!("sphinx-build", "Sphinx", "sphinx-build", "Sphinx build", "sphinx-build -b html {project} {project}/_build/html") },
+        CatalogEntry { id: "robot-framework", name: "Robot Framework Runner", language: "robotframework", server: "robot", hint: "pip install robotframework", manifest: tool_manifest!("robot-framework", "Robot Framework Runner", "robot-framework", "Robot tests", "robot {project}") },
+        CatalogEntry { id: "behave", name: "Behave", language: "python", server: "behave", hint: "pip install behave", manifest: tool_manifest!("behave", "Behave", "behave", "Behave", "behave {project}") },
+        // JavaScript and web.
+        CatalogEntry { id: "standard", name: "StandardJS", language: "javascript", server: "standard", hint: "npm install -g standard", manifest: tool_manifest!("standard", "StandardJS", "standard", "StandardJS", "standard {project}") },
+        CatalogEntry { id: "xo", name: "XO", language: "javascript", server: "xo", hint: "npm install -g xo", manifest: tool_manifest!("xo", "XO", "xo", "XO", "xo {project}") },
+        CatalogEntry { id: "jest", name: "Jest", language: "javascript", server: "jest", hint: "npm install -g jest", manifest: tool_manifest!("jest", "Jest", "jest", "Jest", "jest --rootDir {project}") },
+        CatalogEntry { id: "mocha", name: "Mocha", language: "javascript", server: "mocha", hint: "npm install -g mocha", manifest: tool_manifest!("mocha", "Mocha", "mocha", "Mocha", "mocha {project}") },
+        CatalogEntry { id: "html-validate", name: "html-validate", language: "html", server: "html-validate", hint: "npm install -g html-validate", manifest: tool_manifest!("html-validate", "html-validate", "html-validate", "html-validate", "html-validate {project}") },
+        CatalogEntry { id: "dprint", name: "dprint", language: "typescript", server: "dprint", hint: "npm install -g dprint", manifest: tool_manifest!("dprint", "dprint", "dprint", "dprint check", "dprint check {project}") },
+        CatalogEntry { id: "svelte-check", name: "svelte-check", language: "svelte", server: "svelte-check", hint: "npm install -g svelte-check", manifest: tool_manifest!("svelte-check", "svelte-check", "svelte-check", "svelte-check", "svelte-check --workspace {project}") },
+        CatalogEntry { id: "vue-tsc", name: "vue-tsc", language: "vue", server: "vue-tsc", hint: "npm install -g vue-tsc", manifest: tool_manifest!("vue-tsc", "vue-tsc", "vue-tsc", "vue-tsc", "vue-tsc --noEmit -p {project}/tsconfig.json") },
+        CatalogEntry { id: "npm-audit", name: "npm audit", language: "javascript", server: "npm", hint: "Install Node.js and put npm on PATH.", manifest: tool_manifest!("npm-audit", "npm audit", "npm-audit", "npm audit", "npm audit --prefix {project}") },
+        CatalogEntry { id: "madge", name: "Madge", language: "javascript", server: "madge", hint: "npm install -g madge", manifest: tool_manifest!("madge", "Madge", "madge", "Madge circular", "madge --circular {project}") },
+        // JVM.
+        CatalogEntry { id: "spotbugs", name: "SpotBugs", language: "java", server: "spotbugs", hint: "Install SpotBugs (spotbugs.bat on Windows) and put spotbugs on PATH.", manifest: tool_manifest!("spotbugs", "SpotBugs", "spotbugs", "SpotBugs", "spotbugs -textui {project}") },
+        CatalogEntry { id: "google-java-format", name: "google-java-format", language: "java", server: "google-java-format", hint: "Download google-java-format from GitHub releases and put it on PATH.", manifest: tool_manifest!("google-java-format", "google-java-format", "google-java-format", "google-java-format --dry-run", "google-java-format --dry-run {project}") },
+        CatalogEntry { id: "ktfmt", name: "ktfmt", language: "kotlin", server: "ktfmt", hint: "Download ktfmt from GitHub releases and put it on PATH.", manifest: tool_manifest!("ktfmt", "ktfmt", "ktfmt", "ktfmt --dry-run", "ktfmt --dry-run {project}") },
+        // Systems, Go, Rust and infrastructure.
+        CatalogEntry { id: "cargo-deny", name: "cargo deny", language: "rust", server: "cargo", hint: "cargo install cargo-deny --locked", manifest: tool_manifest!("cargo-deny", "cargo deny", "cargo-deny", "cargo deny", "cargo deny check --manifest-path {project}/Cargo.toml") },
+        CatalogEntry { id: "cargo-audit", name: "cargo audit", language: "rust", server: "cargo", hint: "cargo install cargo-audit --locked", manifest: tool_manifest!("cargo-audit", "cargo audit", "cargo-audit", "cargo audit", "cargo audit --file {project}/Cargo.lock") },
+        CatalogEntry { id: "cargo-nextest", name: "cargo nextest", language: "rust", server: "cargo", hint: "cargo install cargo-nextest --locked", manifest: tool_manifest!("cargo-nextest", "cargo nextest", "cargo-nextest", "cargo nextest", "cargo nextest run --manifest-path {project}/Cargo.toml") },
+        CatalogEntry { id: "golangci-lint", name: "golangci-lint", language: "go", server: "golangci-lint", hint: "go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest", manifest: tool_manifest!("golangci-lint", "golangci-lint", "golangci-lint", "golangci-lint", "golangci-lint run {project}/...") },
+        CatalogEntry { id: "staticcheck", name: "staticcheck", language: "go", server: "staticcheck", hint: "go install honnef.co/go/tools/cmd/staticcheck@latest", manifest: tool_manifest!("staticcheck", "staticcheck", "staticcheck", "staticcheck", "staticcheck {project}/...") },
+        CatalogEntry { id: "gofmt", name: "gofmt", language: "go", server: "gofmt", hint: "Install Go and put gofmt on PATH.", manifest: tool_manifest!("gofmt", "gofmt", "gofmt", "gofmt -l", "gofmt -l {project}") },
+        CatalogEntry { id: "go-vet", name: "go vet", language: "go", server: "go", hint: "Install Go and put go on PATH.", manifest: tool_manifest!("go-vet", "go vet", "go-vet", "go vet", "go vet {project}/...") },
+        CatalogEntry { id: "go-test", name: "go test", language: "go", server: "go", hint: "Install Go and put go on PATH.", manifest: tool_manifest!("go-test", "go test", "go-test", "go test", "go test {project}/...") },
+        CatalogEntry { id: "shellcheck", name: "ShellCheck", language: "shellscript", server: "shellcheck", hint: "Install ShellCheck (winget install koalaman.shellcheck) and put shellcheck on PATH.", manifest: tool_manifest!("shellcheck", "ShellCheck", "shellcheck", "ShellCheck", "shellcheck {project}") },
+        CatalogEntry { id: "shfmt", name: "shfmt", language: "shellscript", server: "shfmt", hint: "go install mvdan.cc/sh/v3/cmd/shfmt@latest", manifest: tool_manifest!("shfmt", "shfmt", "shfmt", "shfmt -d", "shfmt -d {project}") },
+        CatalogEntry { id: "clang-tidy", name: "clang-tidy", language: "cpp", server: "clang-tidy", hint: "Install LLVM (clang-tidy) and put clang-tidy on PATH.", manifest: tool_manifest!("clang-tidy", "clang-tidy", "clang-tidy", "clang-tidy", "clang-tidy {project}/main.cpp --") },
+        CatalogEntry { id: "cpplint", name: "cpplint", language: "cpp", server: "cpplint", hint: "pip install cpplint", manifest: tool_manifest!("cpplint", "cpplint", "cpplint", "cpplint", "cpplint {project}") },
+        CatalogEntry { id: "ctest", name: "CTest", language: "cpp", server: "ctest", hint: "Install CMake and put ctest on PATH.", manifest: tool_manifest!("ctest", "CTest", "ctest", "CTest", "ctest --test-dir {project}") },
+        CatalogEntry { id: "checkov", name: "Checkov", language: "infrastructure", server: "checkov", hint: "pip install checkov", manifest: tool_manifest!("checkov", "Checkov", "checkov", "Checkov", "checkov -d {project}") },
+        CatalogEntry { id: "kube-linter", name: "kube-linter", language: "yaml", server: "kube-linter", hint: "go install golang.stackrox.io/kube-linter/cmd/kube-linter@latest", manifest: tool_manifest!("kube-linter", "kube-linter", "kube-linter", "kube-linter", "kube-linter lint {project}") },
+        CatalogEntry { id: "yamlfmt", name: "yamlfmt", language: "yaml", server: "yamlfmt", hint: "go install github.com/google/yamlfmt/cmd/yamlfmt@latest", manifest: tool_manifest!("yamlfmt", "yamlfmt", "yamlfmt", "yamlfmt -lint", "yamlfmt -lint {project}") },
+        CatalogEntry { id: "trufflehog", name: "TruffleHog", language: "secrets", server: "trufflehog", hint: "go install github.com/trufflesecurity/trufflehog/v3@latest", manifest: tool_manifest!("trufflehog", "TruffleHog", "trufflehog", "TruffleHog", "trufflehog filesystem {project}") },
+        CatalogEntry { id: "semgrep", name: "Semgrep", language: "infrastructure", server: "semgrep", hint: "pip install semgrep", manifest: tool_manifest!("semgrep", "Semgrep", "semgrep", "Semgrep", "semgrep --config auto --quiet {project}") },
+        // Documentation, markup and diagrams.
+        CatalogEntry { id: "alex", name: "Alex", language: "markdown", server: "alex", hint: "npm install -g alex", manifest: tool_manifest!("alex", "Alex", "alex", "Alex", "alex {project}") },
+        CatalogEntry { id: "textlint", name: "textlint", language: "markdown", server: "textlint", hint: "npm install -g textlint", manifest: tool_manifest!("textlint", "textlint", "textlint", "textlint", "textlint {project}") },
+        CatalogEntry { id: "asciidoctor", name: "Asciidoctor", language: "asciidoc", server: "asciidoctor", hint: "gem install asciidoctor", manifest: tool_manifest!("asciidoctor", "Asciidoctor", "asciidoctor", "Asciidoctor", "asciidoctor {project}/index.adoc") },
+        CatalogEntry { id: "mermaid-cli", name: "Mermaid CLI", language: "mermaid", server: "mmdc", hint: "npm install -g @mermaid-js/mermaid-cli", manifest: tool_manifest!("mermaid-cli", "Mermaid CLI", "mermaid-cli", "Mermaid diagram", "mmdc -i {project}/diagram.mmd -o {project}/diagram.svg") },
+        CatalogEntry { id: "graphviz", name: "Graphviz", language: "graphviz", server: "dot", hint: "Install Graphviz and put dot on PATH.", manifest: tool_manifest!("graphviz", "Graphviz", "graphviz", "Graphviz diagram", "dot -Tsvg {project}/graph.dot -o {project}/graph.svg") },
+        CatalogEntry { id: "d2", name: "D2", language: "d2", server: "d2", hint: "Install D2 from terrastruct.com and put d2 on PATH.", manifest: tool_manifest!("d2", "D2", "d2", "D2 diagram", "d2 {project}/diagram.d2 {project}/diagram.svg") },
+        CatalogEntry { id: "mdbook", name: "mdBook", language: "markdown", server: "mdbook", hint: "cargo install mdbook --locked", manifest: tool_manifest!("mdbook", "mdBook", "mdbook", "mdBook build", "mdbook build {project}") },
+        CatalogEntry { id: "hugo", name: "Hugo", language: "markdown", server: "hugo", hint: "winget install Gohugoio.Hugo", manifest: tool_manifest!("hugo", "Hugo", "hugo", "Hugo build", "hugo --source {project}") },
+        CatalogEntry { id: "chktex", name: "ChkTeX", language: "latex", server: "chktex", hint: "Install ChkTeX (comes with TeX Live) and put chktex on PATH.", manifest: tool_manifest!("chktex", "ChkTeX", "chktex", "ChkTeX", "chktex -q {project}") },
+        CatalogEntry { id: "statix", name: "Statix", language: "nix", server: "statix", hint: "cargo install statix --locked", manifest: tool_manifest!("statix", "Statix", "statix", "Statix", "statix check {project}") },
+        // Other language linters, formatters and test runners.
+        CatalogEntry { id: "php-cs-fixer", name: "PHP CS Fixer", language: "php", server: "php-cs-fixer", hint: "Install PHP CS Fixer (php-cs-fixer.phar) and put php-cs-fixer on PATH.", manifest: tool_manifest!("php-cs-fixer", "PHP CS Fixer", "php-cs-fixer", "PHP CS Fixer --dry-run", "php-cs-fixer fix --dry-run --diff {project}") },
+        CatalogEntry { id: "phpunit", name: "PHPUnit", language: "php", server: "phpunit", hint: "Install PHPUnit and put phpunit on PATH.", manifest: tool_manifest!("phpunit", "PHPUnit", "phpunit", "PHPUnit", "phpunit {project}") },
+        CatalogEntry { id: "rspec", name: "RSpec", language: "ruby", server: "rspec", hint: "gem install rspec", manifest: tool_manifest!("rspec", "RSpec", "rspec", "RSpec", "rspec {project}") },
+        CatalogEntry { id: "hlint", name: "HLint", language: "haskell", server: "hlint", hint: "Install HLint (cabal install hlint) and put hlint on PATH.", manifest: tool_manifest!("hlint", "HLint", "hlint", "HLint", "hlint {project}") },
+        CatalogEntry { id: "ormolu", name: "Ormolu", language: "haskell", server: "ormolu", hint: "Install Ormolu (cabal install ormolu) and put ormolu on PATH.", manifest: tool_manifest!("ormolu", "Ormolu", "ormolu", "Ormolu --mode check", "ormolu --mode check {project}") },
+        CatalogEntry { id: "clj-kondo", name: "clj-kondo", language: "clojure", server: "clj-kondo", hint: "Install clj-kondo from GitHub releases and put it on PATH.", manifest: tool_manifest!("clj-kondo", "clj-kondo", "clj-kondo", "clj-kondo", "clj-kondo --lint {project}") },
+        CatalogEntry { id: "luacheck", name: "Luacheck", language: "lua", server: "luacheck", hint: "Install Luacheck (luarocks install luacheck) and put luacheck on PATH.", manifest: tool_manifest!("luacheck", "Luacheck", "luacheck", "Luacheck", "luacheck {project}") },
+        CatalogEntry { id: "stylua", name: "StyLua", language: "lua", server: "stylua", hint: "cargo install stylua --locked", manifest: tool_manifest!("stylua", "StyLua", "stylua", "StyLua --check", "stylua --check {project}") },
+        CatalogEntry { id: "solhint", name: "Solhint", language: "solidity", server: "solhint", hint: "npm install -g solhint", manifest: tool_manifest!("solhint", "Solhint", "solhint", "Solhint", "solhint {project}") },
+        CatalogEntry { id: "perlcritic", name: "Perl::Critic", language: "perl", server: "perlcritic", hint: "Install Perl::Critic (cpanm Perl::Critic) and put perlcritic on PATH.", manifest: tool_manifest!("perlcritic", "Perl::Critic", "perlcritic", "perlcritic", "perlcritic {project}") },
+        CatalogEntry { id: "xmllint", name: "xmllint", language: "xml", server: "xmllint", hint: "Install libxml2 (xmllint) and put xmllint on PATH.", manifest: tool_manifest!("xmllint", "xmllint", "xmllint", "xmllint --noout", "xmllint --noout {project}") },
     ]
 }
 

@@ -53,8 +53,8 @@ languages:
 - **Tool windows (M3, done for command-backed windows).** `[contributes.toolwindows.<key>]`
   runs a plugin command hidden from the **Plugin Tools** dialog (Build panel)
   and shows its output; the Dart & Flutter fixture contributes Flutter DevTools.
-- **One-click installs (catalog).** The Plugins dialog lists **125 plugins** -
-  **59 language servers** and **66 tool-window tools** - grouped by category,
+- **One-click installs (catalog).** The Plugins dialog lists **200 plugins** -
+  **74 language servers** and **126 tool-window tools** - grouped by category,
   with explicit setup states (not installed, manifest only, toolchain missing,
   disabled, server present, ready), **Install**, **Set up**, cancel/retry and
   enable/disable/remove actions. Guided setup runs supported distribution
@@ -78,7 +78,7 @@ languages:
   run writes `target/acceptance/catalog-acceptance.json` + `.md` with per-entry
   states (Pass / Partial / Failed / Blocked / Unsupported / Untested) and per
   step results (init, diagnostics, completion, hover, navigation, symbols,
-  formatting, shutdown). Deterministic acceptance tests cover all 59 LSP
+  formatting, shutdown). Deterministic acceptance tests cover all 74 LSP
   fixtures.
 - **Built-in syntax colouring (M3, basic).** `src/highlight.rs` colours Dart
   and the common plugin languages (keywords, comments, strings, numbers,

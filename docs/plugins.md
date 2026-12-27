@@ -26,19 +26,29 @@ and Compose support stays built-in; everything else is a plugin.
 > show its output in the **Plugin Tools** dialog, and editor commands
 > (completion, hover, definition, format, code actions, rename, signature help,
 > outline) ask the plugin server that owns the file. A built-in catalog offers
-> one-click installs for **125 plugins**: **59 language servers** (26 original
+> one-click installs for **200 plugins**: **74 language servers** (26 original
 > servers plus Vue, Svelte, Astro, Scala, Elixir, Haskell, Zig, Nix, OCaml,
 > F#/C#, Clojure, Assembly, LaTeX, Typst, Prisma, Fortran, Gleam, Vim script,
 > Solidity, reStructuredText, CMake, R, Perl, Elm, PureScript, Jsonnet, CUE,
-> Robot Framework, Bicep, Luau, VHDL, Verilog/SystemVerilog and Erlang)
-> and **66 tool-window tools** (6 original plus Prettier, ESLint, Biome, Oxlint,
+> Robot Framework, Bicep, Luau, VHDL, Verilog/SystemVerilog, Erlang, Groovy, D,
+> Ada, Nim, Odin, Dhall, Racket, Cairo, Pascal, Puppet, PowerShell,
+> Starlark/Bazel, WGSL, Haxe and Fennel)
+> and **126 tool-window tools** (6 original plus Prettier, ESLint, Biome, Oxlint,
 > Ruff, mypy, flake8, pylint, Pyright, Bandit, RuboCop, rustfmt, Clippy, tflint,
 > terraform fmt, Vale, codespell, typos, EditorConfig Checker, buf, protolint,
 > zig fmt, cppcheck, ansible-lint, HTMLHint, PHP_CodeSniffer, PHPStan, scalafmt,
 > Deno lint/fmt, tsc, Gitleaks, Trivy config, Hadolint, PMD, djLint, rstcheck,
 > doc8, Helm lint, kubeconform, Checkmake, markdownlint-cli2, CSpell, Stylelint,
 > markdown-link-check, Spectral, pytest, Vitest, jscpd, depcheck, clang-format,
-> mdformat, Vulture, Radon, Yamale, MkDocs and pydocstyle). Catalog metadata
+> mdformat, Vulture, Radon, Yamale, MkDocs, pydocstyle, pycodestyle, pyflakes,
+> autoflake, Xenon, interrogate, Sphinx, Robot Framework Runner, Behave,
+> StandardJS, XO, Jest, Mocha, html-validate, dprint, svelte-check, vue-tsc,
+> npm audit, Madge, SpotBugs, google-java-format, ktfmt, cargo deny/audit/nextest,
+> golangci-lint, staticcheck, gofmt, go vet/test, ShellCheck, shfmt, clang-tidy,
+> cpplint, CTest, Checkov, kube-linter, yamlfmt, TruffleHog, Semgrep, Alex,
+> textlint, Asciidoctor, Mermaid CLI, Graphviz, D2, mdBook, Hugo, ChkTeX, Statix,
+> PHP CS Fixer, PHPUnit, RSpec, HLint, Ormolu, clj-kondo, Luacheck, StyLua,
+> Solhint, Perl::Critic and xmllint). Catalog metadata
 > lives in `src/plugincatalog_data.rs`; `src/plugincatalog.rs` keeps the
 > original 32 manifests and merges the data-driven additions.
 > Only entries with a fresh real-server run are marked **verified** in the

@@ -383,6 +383,11 @@ impl LspClient {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
+        let init_options = if options.is_null() {
+            json!({})
+        } else {
+            options
+        };
         let initialized = client.request_cancellable(
             "initialize",
             json!({
@@ -390,7 +395,7 @@ impl LspClient {
                 "clientInfo": {"name": "Rust Studio", "version": env!("CARGO_PKG_VERSION")},
                 "rootUri": root_uri,
                 "workspaceFolders": [{"uri": root_uri, "name": root_name}],
-                "initializationOptions": options,
+                "initializationOptions": init_options,
                 "capabilities": client_capabilities()
             }),
             Duration::from_secs(60),

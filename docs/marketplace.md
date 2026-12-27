@@ -14,10 +14,10 @@ Extensions view:
 
 ## Sources
 
-The default listing is the built-in catalog (`src/plugincatalog.rs`): 32
-plugins (26 language servers, 6 tool-window tools). An external listing is
-merged in when the `RUSTUDIO_MARKETPLACE` environment variable points at a
-JSON file:
+The default listing is the built-in catalog (`src/plugincatalog.rs` plus
+`src/plugincatalog_data.rs`): 200 plugins (74 language servers, 126
+tool-window tools). An external listing is merged in when the
+`RUSTUDIO_MARKETPLACE` environment variable points at a JSON file:
 
 ```json
 {

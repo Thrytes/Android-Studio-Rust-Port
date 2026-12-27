@@ -1,5 +1,5 @@
 //! Catalog acceptance: deterministic checks, a reusable inventory report and
-//! opt-in real-tool acceptance for the 125-entry catalog (2026-12-27).
+//! opt-in real-tool acceptance for the 200-entry catalog (2026-12-27).
 //!
 //! Default (deterministic, offline) tests check LSP fixtures, filetype routing,
 //! manifest validity, metadata and write:
@@ -183,6 +183,77 @@ const LSP_FIXTURES: &[(&str, &str, &str)] = &[
         "erlang-ls",
         "demo.erl",
         "-module(demo).\n-export([greet/0]).\ngreet() -> ok.\n",
+    ),
+    (
+        "groovy-lsp",
+        "Main.groovy",
+        "class Main {\n  static void main(String[] args) { println 'hi' }\n}\n",
+    ),
+    ("d-lsp", "main.d", "import std.stdio;\nvoid main() { writeln(\"hi\"); }\n"),
+    (
+        "ada-lsp",
+        "main.adb",
+        "procedure Main is\nbegin\n   null;\nend Main;\n",
+    ),
+    (
+        "nim-lsp",
+        "main.nim",
+        "proc greet(name: string): string =\n  \"hi \" & name\n",
+    ),
+    (
+        "odin-lsp",
+        "main.odin",
+        "package main\nmain :: proc() {\n}\n",
+    ),
+    (
+        "dhall-lsp",
+        "config.dhall",
+        "{ name = \"demo\" }\n",
+    ),
+    (
+        "racket-lsp",
+        "main.rkt",
+        "#lang racket\n(define (greet name) (string-append \"hi \" name))\n",
+    ),
+    (
+        "cairo-lsp",
+        "main.cairo",
+        "fn greet(name: felt252) -> felt252 {\n    name\n}\n",
+    ),
+    (
+        "pascal-lsp",
+        "main.pas",
+        "program Main;\nbegin\n  writeln('hi');\nend.\n",
+    ),
+    (
+        "puppet-lsp",
+        "site.pp",
+        "class demo {\n  notify { 'hi': }\n}\n",
+    ),
+    (
+        "powershell-lsp",
+        "script.ps1",
+        "function Greet($name) {\n    Write-Output \"hi $name\"\n}\n",
+    ),
+    (
+        "starlark-lsp",
+        "main.bzl",
+        "def greet(name):\n    return \"hi \" + name\n",
+    ),
+    (
+        "wgsl-lsp",
+        "main.wgsl",
+        "fn greet() -> f32 {\n    return 1.0;\n}\n",
+    ),
+    (
+        "haxe-lsp",
+        "Main.hx",
+        "class Main {\n  static function main() {\n    trace('hi');\n  }\n}\n",
+    ),
+    (
+        "fennel-lsp",
+        "init.fnl",
+        "(fn greet [name]\n  (.. \"hi \" name))\n",
     ),
 ];
 
@@ -1908,6 +1979,37 @@ const REAL_TOOL_CASES: &[RealTool] = &[
         key: "mdformat",
         files: &[("README.md", "*   item one\n* item two\n")],
         expect: "not formatted",
+        expect_file: None,
+    },
+    RealTool {
+        id: "pycodestyle",
+        key: "pycodestyle",
+        files: &[("src/bad.py", "def f(x,y):\n    return x+y\n")],
+        expect: "e231",
+        expect_file: None,
+    },
+    RealTool {
+        id: "pyflakes",
+        key: "pyflakes",
+        files: &[("src/bad.py", "import os\n\ndef f():\n    return 1\n")],
+        expect: "unused",
+        expect_file: None,
+    },
+    RealTool {
+        id: "sphinx-build",
+        key: "sphinx-build",
+        files: &[
+            ("conf.py", "project = 'Demo'\n"),
+            ("index.rst", "Demo\n====\n\nWelcome.\n"),
+        ],
+        expect: "build succeeded",
+        expect_file: Some(("_build/html/index.html", "Welcome.")),
+    },
+    RealTool {
+        id: "robot-framework",
+        key: "robot-framework",
+        files: &[("suite.robot", "*** Test Cases ***\nExample\n    Log    hi\n")],
+        expect: "pass",
         expect_file: None,
     },
 ];
