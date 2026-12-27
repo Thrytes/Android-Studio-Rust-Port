@@ -246,16 +246,16 @@ pub fn apply_theme_mode(ctx: &egui::Context, light: bool) {
         visuals.window_corner_radius = CornerRadius::same(RADIUS_LG);
         visuals.menu_corner_radius = CornerRadius::same(RADIUS_MD);
         visuals.window_shadow = egui::epaint::Shadow {
-            offset: [0, 6],
-            blur: 24,
+            offset: [0, 4],
+            blur: 10,
             spread: 0,
-            color: Color32::from_black_alpha(120),
+            color: Color32::from_black_alpha(80),
         };
         visuals.popup_shadow = egui::epaint::Shadow {
-            offset: [0, 4],
-            blur: 16,
+            offset: [0, 2],
+            blur: 6,
             spread: 0,
-            color: Color32::from_black_alpha(100),
+            color: Color32::from_black_alpha(70),
         };
     }
     for widget in [
@@ -303,6 +303,26 @@ fn card_frame() -> egui::Frame {
         .stroke(Stroke::new(1.0, BORDER))
         .corner_radius(CornerRadius::same(RADIUS_MD))
         .inner_margin(Margin::same(SPACE_MD as i8))
+}
+
+/// Draw a dark modal scrim behind a centered dialog and return `true` when
+/// the user clicks outside the dialog or presses Escape.
+fn modal_backdrop(ctx: &egui::Context, id: &'static str, allow_dismiss: bool) -> bool {
+    let screen = ctx.content_rect();
+    let clicked = egui::Area::new(egui::Id::unique(id))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .interactable(allow_dismiss)
+        .show(ctx, |ui| {
+            let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            ui.painter()
+                .rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(135));
+            allow_dismiss && response.clicked()
+        })
+        .inner;
+    let escape = allow_dismiss
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    clicked || escape
 }
 
 /// Dialog surface: elevated fill, subtle border, rounded corners and shadow.
@@ -16699,13 +16719,20 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .data(|data| data.get_temp(catalog_search_id))
         .unwrap_or_default();
     let job_present = studio.catalog_setup.is_some();
+    let backdrop_dismiss = modal_backdrop(ui.ctx(), "plugins-backdrop", !studio.marketplace_open);
+    if backdrop_dismiss {
+        close = true;
+    }
 
+    let max_dialog = ui.ctx().content_rect().size() - egui::vec2(48.0, 48.0);
     egui::Window::new("Plugins")
         .collapsible(false)
         .resizable(true)
-        .default_width(960.0)
-        .default_height(700.0)
-        .min_width(760.0)
+        .default_width(960.0_f32.min(max_dialog.x.max(320.0)))
+        .default_height(700.0_f32.min(max_dialog.y.max(320.0)))
+        .min_width(640.0_f32.min(max_dialog.x.max(320.0)))
+        .max_width(max_dialog.x.max(320.0))
+        .max_height(max_dialog.y.max(320.0))
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
@@ -17277,29 +17304,42 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     if studio.marketplace_cache.is_none() {
         studio.marketplace_cache = Some(studio.marketplace_entries());
+        ui.ctx()
+            .data_mut(|data| data.remove::<std::collections::HashMap<String, (bool, String)>>(egui::Id::unique("marketplace-installed-map")));
     }
     if studio.marketplace_tools.is_none() {
         let entries = studio.marketplace_cache.as_deref().unwrap_or(&[]);
         let mut tools = std::collections::HashMap::new();
         for entry in entries {
-            if entry.required_tool.is_empty() {
-                continue;
+            if !entry.required_tool.is_empty() {
+                tools
+                    .entry(entry.required_tool.clone())
+                    .or_insert_with(|| crate::pluginlsp::resolve(&entry.required_tool).is_some());
             }
-            tools
-                .entry(entry.required_tool.clone())
-                .or_insert_with(|| crate::pluginlsp::resolve(&entry.required_tool).is_some());
+            if let Some(catalog) = crate::plugincatalog::entry(&entry.id) {
+                tools
+                    .entry(catalog.server.to_string())
+                    .or_insert_with(|| crate::plugincatalog::server_available(catalog));
+            }
         }
         studio.marketplace_tools = Some(tools);
     }
-    let plugins_root = plugin_root_dir();
-    let installed_map: std::collections::HashMap<String, crate::plugininstall::Installed> =
-        plugins_root
-            .as_deref()
-            .map(crate::plugininstall::list)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|item| (item.id.clone(), item))
-            .collect();
+    let installed_map_id = egui::Id::unique("marketplace-installed-map");
+    let installed_map: std::collections::HashMap<String, (bool, String)> = ui
+        .ctx()
+        .data(|data| data.get_temp(installed_map_id))
+        .unwrap_or_else(|| {
+            let map: std::collections::HashMap<String, (bool, String)> = plugin_root_dir()
+                .as_deref()
+                .map(crate::plugininstall::list)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|item| (item.id, (item.enabled, item.version)))
+                .collect();
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(installed_map_id, map.clone()));
+            map
+        });
     let entries = studio.marketplace_cache.as_deref().unwrap_or(&[]);
     let categories = crate::marketplace::categories(entries);
     let tools = studio.marketplace_tools.as_ref();
@@ -17311,13 +17351,12 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     .into_iter()
     .map(|entry| {
         let installed = installed_map.get(&entry.id);
-        let on_disk = plugins_root
-            .as_ref()
-            .is_some_and(|dir| dir.join(&entry.id).join("plugin.toml").is_file());
         let meta = crate::plugincatalog::metadata(&entry.id);
         let catalog_entry = crate::plugincatalog::entry(&entry.id);
         let server_available = match catalog_entry {
-            Some(catalog) => crate::plugincatalog::server_available(catalog),
+            Some(catalog) => tools
+                .and_then(|map| map.get(catalog.server).copied())
+                .unwrap_or_else(|| crate::plugincatalog::server_available(catalog)),
             None => true,
         };
         MarketplaceCardView {
@@ -17333,16 +17372,9 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             verified_capabilities: entry.verified_capabilities.clone(),
             vscode_ids: entry.vscode_ids.clone(),
             setup: entry.setup.clone(),
-            installed: on_disk || installed.is_some(),
-            disabled: installed.map_or_else(
-                || {
-                    plugins_root
-                        .as_ref()
-                        .is_some_and(|dir| dir.join(&entry.id).join("disabled").exists())
-                },
-                |item| !item.enabled,
-            ),
-            installed_version: installed.map(|item| item.version.clone()),
+            installed: installed.is_some(),
+            disabled: installed.is_some_and(|(enabled, _)| !enabled),
+            installed_version: installed.map(|(_, version)| version.clone()),
             tool_available: tools
                 .and_then(|map| map.get(&entry.required_tool).copied())
                 .unwrap_or(true),
@@ -17360,6 +17392,8 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
     let technical_id = egui::Id::unique("marketplace-technical-details");
     let installed_only_id = egui::Id::unique("marketplace-installed-only");
+    let verified_only_id = egui::Id::unique("marketplace-verified-only");
+    let ready_only_id = egui::Id::unique("marketplace-ready-only");
     let technical: bool = ui
         .ctx()
         .data(|data| data.get_temp(technical_id))
@@ -17367,6 +17401,14 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut installed_only: bool = ui
         .ctx()
         .data(|data| data.get_temp(installed_only_id))
+        .unwrap_or(false);
+    let mut verified_only: bool = ui
+        .ctx()
+        .data(|data| data.get_temp(verified_only_id))
+        .unwrap_or(false);
+    let mut ready_only: bool = ui
+        .ctx()
+        .data(|data| data.get_temp(ready_only_id))
         .unwrap_or(false);
     let mut actions = MarketplaceActions::default();
     let mut close = false;
@@ -17378,18 +17420,33 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             error: job.error.clone(),
             output: job.output.clone(),
         });
-    let results_count = view
+    let verified_count = view
         .iter()
-        .filter(|entry| !installed_only || entry.installed)
+        .filter(|entry| !entry.verified.is_empty())
         .count();
     let ready_count = view.iter().filter(|entry| entry.ready).count();
+    let visible: Vec<&MarketplaceCardView> = view
+        .iter()
+        .filter(|entry| {
+            (!installed_only || entry.installed)
+                && (!verified_only || !entry.verified.is_empty())
+                && (!ready_only || entry.ready)
+        })
+        .collect();
+    let results_count = visible.len();
+    if modal_backdrop(ui.ctx(), "marketplace-backdrop", true) {
+        close = true;
+    }
 
+    let max_dialog = ui.ctx().content_rect().size() - egui::vec2(48.0, 48.0);
     egui::Window::new("Marketplace")
         .collapsible(false)
         .resizable(true)
-        .default_width(980.0)
-        .default_height(720.0)
-        .min_width(720.0)
+        .default_width(980.0_f32.min(max_dialog.x.max(320.0)))
+        .default_height(720.0_f32.min(max_dialog.y.max(320.0)))
+        .min_width(640.0_f32.min(max_dialog.x.max(320.0)))
+        .max_width(max_dialog.x.max(320.0))
+        .max_height(max_dialog.y.max(320.0))
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
@@ -17452,6 +17509,12 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 if filter_chip(ui, "Installed only", installed_only).clicked() {
                     installed_only = !installed_only;
                 }
+                if filter_chip(ui, "Verified only", verified_only).clicked() {
+                    verified_only = !verified_only;
+                }
+                if filter_chip(ui, "Ready only", ready_only).clicked() {
+                    ready_only = !ready_only;
+                }
                 if filter_chip(ui, "Technical details", technical).clicked() {
                     ui.ctx().data_mut(|data| data.insert_temp(technical_id, !technical));
                 }
@@ -17465,6 +17528,14 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ACCENT,
                         INFO_BADGE,
                     );
+                    if verified_count > 0 {
+                        status_pill(
+                            ui,
+                            &format!("{verified_count} verified"),
+                            ACCENT,
+                            INFO_BADGE,
+                        );
+                    }
                     if ready_count > 0 {
                         status_pill(
                             ui,
@@ -17476,10 +17547,6 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
             });
             ui.add_space(SPACE_SM);
-            let visible: Vec<&MarketplaceCardView> = view
-                .iter()
-                .filter(|entry| !installed_only || entry.installed)
-                .collect();
             if visible.is_empty() {
                 egui::Frame::NONE
                     .fill(CARD)
@@ -17526,6 +17593,8 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         });
     ui.ctx().data_mut(|data| {
         data.insert_temp(installed_only_id, installed_only);
+        data.insert_temp(verified_only_id, verified_only);
+        data.insert_temp(ready_only_id, ready_only);
     });
     let acted = actions.install.is_some()
         || actions.setup.is_some()
@@ -17573,12 +17642,18 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.plugins_catalog_cache = None;
         studio.marketplace_cache = None;
         studio.marketplace_tools = None;
+        ui.ctx().data_mut(|data| {
+            data.remove::<std::collections::HashMap<String, (bool, String)>>(installed_map_id)
+        });
         ui.ctx().request_repaint();
     }
     if close {
         studio.marketplace_open = false;
         studio.marketplace_cache = None;
         studio.marketplace_tools = None;
+        ui.ctx().data_mut(|data| {
+            data.remove::<std::collections::HashMap<String, (bool, String)>>(installed_map_id)
+        });
     }
 }
 
@@ -22641,12 +22716,18 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut import_vscode = false;
     let portable_path_id = ui.make_persistent_id("settings-portable-path");
     let portable_imported_id = ui.make_persistent_id("settings-portable-imported");
+    if modal_backdrop(ui.ctx(), "settings-backdrop", !studio.vscode_import_open) {
+        open = false;
+    }
+    let max_dialog = ui.ctx().content_rect().size() - egui::vec2(48.0, 48.0);
     egui::Window::new("Settings")
         .collapsible(false)
         .resizable(true)
-        .default_width(860.0)
-        .default_height(640.0)
-        .min_width(720.0)
+        .default_width(860.0_f32.min(max_dialog.x.max(320.0)))
+        .default_height(640.0_f32.min(max_dialog.y.max(320.0)))
+        .min_width(640.0_f32.min(max_dialog.x.max(320.0)))
+        .max_width(max_dialog.x.max(320.0))
+        .max_height(max_dialog.y.max(320.0))
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .open(&mut open)
         .frame(dialog_surface(ui))
@@ -25207,13 +25288,16 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let plan = studio.vscode_import_plan.clone();
     let error = studio.vscode_import_error.clone();
     let report = studio.vscode_import_report.clone();
+    let max_dialog = ui.ctx().content_rect().size() - egui::vec2(48.0, 48.0);
     egui::Window::new("Import from VS Code")
         .open(&mut open)
         .collapsible(false)
         .resizable(true)
-        .default_width(760.0)
-        .default_height(600.0)
-        .min_width(620.0)
+        .default_width(760.0_f32.min(max_dialog.x.max(320.0)))
+        .default_height(600.0_f32.min(max_dialog.y.max(320.0)))
+        .min_width(560.0_f32.min(max_dialog.x.max(320.0)))
+        .max_width(max_dialog.x.max(320.0))
+        .max_height(max_dialog.y.max(320.0))
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
@@ -33418,20 +33502,30 @@ fn installed_plugin_card(
                 }
             });
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if let Some(job) = this_job.filter(|job| job.is_running()) {
                 status_pill(ui, job.stage.label(), ACCENT, INFO_BADGE);
             } else if failed {
                 status_pill(ui, "Failed", ERROR, ERROR_BADGE);
                 if let Some(error) = this_job.and_then(|job| job.error.as_deref()) {
-                    ui.label(RichText::new(error).size(FONT_BADGE).color(ERROR));
+                    ui.add(egui::Label::new(RichText::new(error).size(FONT_BADGE).color(ERROR)).wrap());
                 }
             } else if row.disabled {
                 status_pill(ui, "Disabled", TEXT, CHIP);
             } else if row.setup.is_ready() {
                 status_pill(ui, "Ready", SUCCESS_TEXT, SUCCESS_BADGE);
                 if let Some(evidence) = studio.catalog_verified.get(&row.id) {
-                    ui.label(RichText::new(evidence).size(FONT_BADGE).color(MUTED));
+                    let short = evidence.split('(').next().unwrap_or(evidence).trim();
+                    let summary = if short.len() > 80 {
+                        format!("{}…", &short[..80])
+                    } else {
+                        short.to_string()
+                    };
+                    ui.add(
+                        egui::Label::new(RichText::new(summary).size(FONT_BADGE).color(MUTED))
+                            .wrap(),
+                    )
+                    .on_hover_text(evidence);
                 }
             } else if row.setup == crate::plugincatalog::SetupState::ServerPresent {
                 status_pill(
@@ -33440,10 +33534,13 @@ fn installed_plugin_card(
                     WARNING,
                     Color32::from_rgb(0x3D, 0x33, 0x1C),
                 );
-                ui.label(
-                    RichText::new("Server found; verification has not run on this machine.")
-                        .size(FONT_BADGE)
-                        .color(MUTED),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Server found; verification has not run on this machine.")
+                            .size(FONT_BADGE)
+                            .color(MUTED),
+                    )
+                    .wrap(),
                 );
             } else {
                 status_pill(
@@ -33453,10 +33550,15 @@ fn installed_plugin_card(
                     Color32::from_rgb(0x3D, 0x33, 0x1C),
                 );
                 if let Some(program) = row.setup.toolchain_missing() {
-                    ui.label(
-                        RichText::new(format!("Install {program} on PATH, then click Set up."))
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "Install {program} on PATH, then click Set up."
+                            ))
                             .size(FONT_BADGE)
                             .color(MUTED),
+                        )
+                        .wrap(),
                     );
                 }
             }

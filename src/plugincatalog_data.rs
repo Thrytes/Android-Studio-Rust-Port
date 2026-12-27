@@ -403,6 +403,217 @@ pub fn metadata(id: &str) -> Option<EntryMetadata> {
         .or_else(|| metadata_new_lsp(id))
         .or_else(|| metadata_new_cli(id))
         .or_else(|| metadata_expansion(id))
+        .map(|mut meta| {
+            if !meta.verification.is_server_verified() {
+                if let Some(verified) = real_run_verification_2026_12_27(id) {
+                    meta.verification = verified;
+                }
+            }
+            meta
+        })
+}
+
+/// Real-tool acceptance results backfilled from `target/acceptance/catalog-acceptance.json`
+/// (2026-12-27 run: 200 entries | tested 71 | pass 48 | partial 23 | failed 0).
+/// Only full `pass` entries are promoted to `Verification::Server`; the 13
+/// historical 2026-12-24 entries keep their original evidence above.
+fn real_run_verification_2026_12_27(id: &str) -> Option<Verification> {
+    match id {
+        "typescript-lsp" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities:
+                "init, diagnostics, completion, hover, definition, symbols, formatting, shutdown",
+        }),
+        "ktlint" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "detekt" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "checkstyle" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "plantuml" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "sqlfluff" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "yamllint" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "prettier" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "eslint" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "biome" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "oxlint" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "black" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "ruff" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "ruff-format" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "isort" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "mypy" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "flake8" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "pylint" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 20)",
+        }),
+        "pyright" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "bandit" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "cargo-fmt" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "cargo-clippy" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "codespell" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 65)",
+        }),
+        "htmlhint" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "tsc" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 2)",
+        }),
+        "djlint" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "rstcheck" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "doc8" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "markdownlint-cli2" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "cspell" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "stylelint" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 2)",
+        }),
+        "markdown-link-check" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "spectral" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "pytest" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "vitest" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "jscpd" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "depcheck" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit -1)",
+        }),
+        "clang-format" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "mdformat" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "vulture" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 3)",
+        }),
+        "radon" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "yamale" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "mkdocs" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "pydocstyle" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "pycodestyle" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "pyflakes" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 1)",
+        }),
+        "sphinx-build" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        "robot-framework" => Some(Verification::Server {
+            date: "2026-12-27",
+            capabilities: "tool window run passed (exit 0)",
+        }),
+        _ => None,
+    }
 }
 
 /// The catalog entry whose VS Code extension id matches `vscode_id`.
@@ -983,7 +1194,11 @@ fn metadata_expansion(id: &str) -> Option<EntryMetadata> {
         "xenon" => (FormattingLinting, "", Pip("xenon")),
         "interrogate" => (FormattingLinting, "", Pip("interrogate")),
         "sphinx-build" => (Documentation, "", Pip("sphinx")),
-        "robot-framework" => (Backend, "robocorp.robotframework-lsp", Pip("robotframework")),
+        "robot-framework" => (
+            Backend,
+            "robocorp.robotframework-lsp",
+            Pip("robotframework"),
+        ),
         "behave" => (Backend, "", Pip("behave")),
         // JavaScript and web tools.
         "standard" => (FormattingLinting, "", Npm("standard")),
@@ -1017,9 +1232,17 @@ fn metadata_expansion(id: &str) -> Option<EntryMetadata> {
         "gofmt" => (FormattingLinting, "golang.go", Manual),
         "go-vet" => (FormattingLinting, "golang.go", Manual),
         "go-test" => (Backend, "golang.go", Manual),
-        "shellcheck" => (FormattingLinting, "timonwong.shellcheck", Winget("koalaman.shellcheck")),
+        "shellcheck" => (
+            FormattingLinting,
+            "timonwong.shellcheck",
+            Winget("koalaman.shellcheck"),
+        ),
         "shfmt" => (FormattingLinting, "", Go("mvdan.cc/sh/v3/cmd/shfmt@latest")),
-        "clang-tidy" => (FormattingLinting, "llvm-vs-code-extensions.vscode-clangd", Manual),
+        "clang-tidy" => (
+            FormattingLinting,
+            "llvm-vs-code-extensions.vscode-clangd",
+            Manual,
+        ),
         "cpplint" => (FormattingLinting, "", Pip("cpplint")),
         "ctest" => (Systems, "", Manual),
         "checkov" => (Infrastructure, "Bridgecrew.checkov", Pip("checkov")),
@@ -1028,7 +1251,11 @@ fn metadata_expansion(id: &str) -> Option<EntryMetadata> {
             "",
             Go("golang.stackrox.io/kube-linter/cmd/kube-linter@latest"),
         ),
-        "yamlfmt" => (FormattingLinting, "", Go("github.com/google/yamlfmt/cmd/yamlfmt@latest")),
+        "yamlfmt" => (
+            FormattingLinting,
+            "",
+            Go("github.com/google/yamlfmt/cmd/yamlfmt@latest"),
+        ),
         "trufflehog" => (
             Infrastructure,
             "",
@@ -1038,12 +1265,20 @@ fn metadata_expansion(id: &str) -> Option<EntryMetadata> {
         // Documentation, markup and diagram tools.
         "alex" => (Documentation, "", Npm("alex")),
         "textlint" => (Documentation, "taichi.vscode-textlint", Npm("textlint")),
-        "asciidoctor" => (Documentation, "asciidoctor.asciidoctor-vscode", Gem("asciidoctor")),
+        "asciidoctor" => (
+            Documentation,
+            "asciidoctor.asciidoctor-vscode",
+            Gem("asciidoctor"),
+        ),
         "mermaid-cli" => (Documentation, "", Npm("@mermaid-js/mermaid-cli")),
         "graphviz" => (Documentation, "", Manual),
         "d2" => (Documentation, "terrastruct.d2", Manual),
         "mdbook" => (Documentation, "", Cargo("mdbook --locked")),
-        "hugo" => (Documentation, "budparr.language-hugo-vscode", Winget("Gohugoio.Hugo")),
+        "hugo" => (
+            Documentation,
+            "budparr.language-hugo-vscode",
+            Winget("Gohugoio.Hugo"),
+        ),
         "chktex" => (Documentation, "James-Yu.latex-workshop", Manual),
         "statix" => (Systems, "", Cargo("statix --locked")),
         // Other language linters, formatters and test runners.
@@ -1054,7 +1289,11 @@ fn metadata_expansion(id: &str) -> Option<EntryMetadata> {
         "ormolu" => (FormattingLinting, "haskell.haskell", Manual),
         "clj-kondo" => (FormattingLinting, "betterthantomorrow.calva", Manual),
         "luacheck" => (FormattingLinting, "sumneko.lua", Manual),
-        "stylua" => (FormattingLinting, "JohnnyMorganz.stylua", Cargo("stylua --locked")),
+        "stylua" => (
+            FormattingLinting,
+            "JohnnyMorganz.stylua",
+            Cargo("stylua --locked"),
+        ),
         "solhint" => (Backend, "", Npm("solhint")),
         "perlcritic" => (FormattingLinting, "", Manual),
         "xmllint" => (FormattingLinting, "redhat.vscode-xml", Manual),
@@ -1196,11 +1435,15 @@ mod tests {
             })
             .map(|entry| entry.id)
             .collect();
-        assert_eq!(verified.len(), 13, "{verified:?}");
+        assert_eq!(verified.len(), 55, "{verified:?}");
         for id in &verified {
             let meta = metadata(id).unwrap();
             assert!(!meta.verification.capabilities().is_empty(), "{id}");
-            assert!(meta.verification.label().contains("2026-12-24"));
+            let label = meta.verification.label();
+            assert!(
+                label.contains("2026-12-24") || label.contains("2026-12-27"),
+                "{id}: {label}"
+            );
         }
         assert!(metadata("vue").unwrap().verification == Verification::ManifestOnly);
     }

@@ -668,7 +668,7 @@ fn catalog_metadata_covers_all_entries_without_overstating_verification() {
                 .contains("manifest validated only"));
         }
     }
-    assert_eq!(verified, 13);
+    assert_eq!(verified, 55);
     let entry = plugincatalog::entry("yaml-lsp").unwrap();
     assert!(!entry.manifest.is_empty());
 }

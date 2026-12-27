@@ -29,5 +29,24 @@ label = "Flutter DevTools"
 command = "dart devtools --no-launch-browser --machine {vm_service}"
 requires = ["vm_service"]
 
+[contributes.toolwindows.pub_get]
+label = "Flutter Pub Get"
+command = "flutter pub get"
+requires = ["project"]
+
+[contributes.toolwindows.pub_upgrade]
+label = "Flutter Pub Upgrade"
+command = "flutter pub upgrade"
+requires = ["project"]
+
+[contributes.toolwindows.analyze]
+label = "Flutter Analyze"
+command = "flutter analyze"
+requires = ["project"]
+
+[contributes.toolwindows.doctor]
+label = "Flutter Doctor"
+command = "flutter doctor"
+
 [contributes.filetypes]
 dart = "dart"

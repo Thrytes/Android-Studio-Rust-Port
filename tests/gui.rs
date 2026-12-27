@@ -10477,7 +10477,7 @@ fn marketplace_dialog_filters_categories_and_shows_setup_and_verification() {
         "setup instructions missing"
     );
     assert!(
-        h.query_by_label_contains("VS Code: Vue.volar").is_some(),
+        h.query_all_by_label_contains("VS Code: Vue.volar").count() >= 1,
         "VS Code id missing"
     );
     assert!(

@@ -58,6 +58,25 @@ label = "Flutter DevTools"
 command = "dart devtools --no-launch-browser --machine {vm_service}"
 requires = ["vm_service"]
 
+[contributes.toolwindows.pub_get]
+label = "Flutter Pub Get"
+command = "flutter pub get"
+requires = ["project"]
+
+[contributes.toolwindows.pub_upgrade]
+label = "Flutter Pub Upgrade"
+command = "flutter pub upgrade"
+requires = ["project"]
+
+[contributes.toolwindows.analyze]
+label = "Flutter Analyze"
+command = "flutter analyze"
+requires = ["project"]
+
+[contributes.toolwindows.doctor]
+label = "Flutter Doctor"
+command = "flutter doctor"
+
 [contributes.filetypes]
 dart = "dart"
 "#;
@@ -890,7 +909,7 @@ mod tests {
         let dart = entry("dart-flutter").expect("Dart & Flutter is in the catalog");
         assert_eq!(dart.language, "dart");
         let manifest = manifest(dart);
-        assert_eq!(manifest.toolwindows.len(), 1);
+        assert_eq!(manifest.toolwindows.len(), 5);
         assert_eq!(manifest.runs.len(), 1);
         assert_eq!(manifest.templates.len(), 1);
         let text = pluginmanifest::to_text(&manifest);

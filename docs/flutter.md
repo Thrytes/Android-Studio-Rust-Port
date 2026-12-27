@@ -51,6 +51,14 @@ The manifest contributes:
 - `[contributes.toolwindows.devtools]` - the tool window `Flutter DevTools`,
   command `dart devtools --no-launch-browser --machine {vm_service}`, needs a
   running app's VM service URI;
+- `[contributes.toolwindows.pub_get]` - `Flutter Pub Get`, command
+  `flutter pub get`;
+- `[contributes.toolwindows.pub_upgrade]` - `Flutter Pub Upgrade`, command
+  `flutter pub upgrade`;
+- `[contributes.toolwindows.analyze]` - `Flutter Analyze`, command
+  `flutter analyze`;
+- `[contributes.toolwindows.doctor]` - `Flutter Doctor`, command
+  `flutter doctor`;
 - `[contributes.filetypes]` - `.dart` maps to language `dart`.
 
 To check it loaded, open the Build panel's **Plugin Registry** button: the
