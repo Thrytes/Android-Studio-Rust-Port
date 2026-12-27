@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
+  <rect width="1080" height="1350" fill="#0B0B0C"/>
+  <rect x="96" y="96" width="24" height="24" fill="#C4552D"/>
+  <text x="540" y="620" text-anchor="middle" font-family="Helvetica Neue, Arial, sans-serif" font-size="120" font-weight="700" fill="#FFFFFF">Plugins are</text>
+  <text x="540" y="760" text-anchor="middle" font-family="Helvetica Neue, Arial, sans-serif" font-size="120" font-weight="700" fill="#FFFFFF">processes</text>
+  <rect x="440" y="830" width="200" height="2" fill="#FFFFFF"/>
+  <text x="540" y="900" text-anchor="middle" font-family="Helvetica Neue, Arial, sans-serif" font-size="34" letter-spacing="8" fill="#FFFFFF">LSP · DAP · CLI</text>
+</svg>

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Compatibility laboratory manifest. Tier 0 lists the deterministic local fixtures. Real projects are pinned checkouts that must be added deliberately; the harness never invents a project result.",
+  "description": "Compatibility laboratory manifest. Tier 0 lists the deterministic local fixtures. Tier 1 lists ten pinned public Android projects; the harness never clones or checks out a project and never invents a result. Toolchain requirements are candidate estimates to confirm from each checkout before the first real run (see compatibility/TIER-1-PLAN.md).",
   "inventory": {
     "extensions": [".kt", ".java", ".xml"],
     "excludeDirectories": ["build", ".gradle", ".idea"],
@@ -23,7 +23,88 @@
       "notes": "Variant-specific source sets (free/pro/debug overlays)."
     }
   ],
-  "realProjects": [],
+  "realProjects": [
+    {
+      "name": "newpipe",
+      "url": "https://github.com/TeamNewPipe/NewPipe",
+      "revision": "v0.28.1",
+      "requirements": { "jdk": "17", "androidSdk": "android-35", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/newpipe",
+      "notes": "Multi-module Java/Kotlin media frontend; candidate requirements, confirm compileSdk/JDK from the checkout."
+    },
+    {
+      "name": "antennapod",
+      "url": "https://github.com/AntennaPod/AntennaPod",
+      "revision": "3.9.0",
+      "requirements": { "jdk": "17", "androidSdk": "android-36", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/antennapod",
+      "notes": "Podcast app with flavors and many modules; candidate requirements, confirm compileSdk/JDK at the tag."
+    },
+    {
+      "name": "ankidroid",
+      "url": "https://github.com/ankidroid/Anki-Android",
+      "revision": "v2.19.3",
+      "requirements": { "jdk": "17", "androidSdk": "android-35", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/ankidroid",
+      "notes": "Large Kotlin/Java multi-module app; candidate requirements, confirm at the tag."
+    },
+    {
+      "name": "bitwarden-android",
+      "url": "https://github.com/bitwarden/android",
+      "revision": "v2025.3.0",
+      "requirements": { "jdk": "17", "androidSdk": "android-35", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/bitwarden-android",
+      "notes": "Kotlin multi-module app with Kotlin Multiplatform modules; candidate requirements, confirm at the tag."
+    },
+    {
+      "name": "termux-app",
+      "url": "https://github.com/termux/termux-app",
+      "revision": "v0.118.3",
+      "requirements": { "jdk": "17", "androidSdk": "android-35", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/termux-app",
+      "notes": "Java app with native terminal libraries and multiple plugins; candidate requirements, confirm at the tag."
+    },
+    {
+      "name": "keepassdx",
+      "url": "https://github.com/Kunzisoft/KeePassDX",
+      "revision": "4.6.3",
+      "requirements": { "jdk": "17", "androidSdk": "android-35", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/keepassdx",
+      "notes": "Kotlin/Java password manager with native libraries; candidate requirements, confirm at the tag."
+    },
+    {
+      "name": "markor",
+      "url": "https://github.com/gsantner/markor",
+      "revision": "v2026.10.0",
+      "requirements": { "jdk": "17", "androidSdk": "android-35", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/markor",
+      "notes": "Java markdown editor app; candidate requirements, confirm at the tag."
+    },
+    {
+      "name": "fossify-calendar",
+      "url": "https://github.com/FossifyOrg/Calendar",
+      "revision": "1.12.2",
+      "requirements": { "jdk": "17", "androidSdk": "android-35", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/fossify-calendar",
+      "notes": "Kotlin calendar app with Kotlin DSL build scripts; candidate requirements, confirm at the tag."
+    },
+    {
+      "name": "nowinandroid",
+      "url": "https://github.com/android/nowinandroid",
+      "revision": "0.1.1",
+      "requirements": { "jdk": "17", "androidSdk": "android-35", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/nowinandroid",
+      "notes": "Large Kotlin multiplatform reference app with many modules; candidate requirements, JDK may be 21 at later tags."
+    },
+    {
+      "name": "compose-samples",
+      "url": "https://github.com/android/compose-samples",
+      "revision": "v2024.05.00",
+      "requirements": { "jdk": "17", "androidSdk": "android-35", "gradle": "wrapper", "device": true },
+      "checkout": "compatibility/checkouts/compose-samples",
+      "notes": "Collection of standalone Compose sample apps; candidate requirements, confirm each sample's compileSdk."
+    }
+  ],
   "realProjectSchema": {
     "name": "string - unique project name",
     "url": "string - public repository URL",
@@ -34,6 +115,7 @@
       "gradle": "string - 'wrapper' or a pinned Gradle version",
       "device": "boolean - true when deployment/debugging rows need a device"
     },
-    "checkout": "string (optional) - local path to a prepared checkout; the harness never clones or checks out"
+    "checkout": "string (optional) - local path to a prepared checkout, relative to the repository root or absolute; the harness never clones or checks out",
+    "notes": "string (optional) - provenance and caveats for the pinned entry"
   }
 }

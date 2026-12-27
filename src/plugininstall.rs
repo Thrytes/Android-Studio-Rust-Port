@@ -144,30 +144,82 @@ pub fn install_from(dir: &Path, source: &Path) -> Result<String, String> {
 
     fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
     let staging = dir.join(format!(".{id}.staging"));
-    if staging.exists() {
-        fs::remove_dir_all(&staging)
-            .map_err(|error| format!("cannot clear {}: {error}", staging.display()))?;
+    let backup = dir.join(format!(".{id}.backup"));
+    for leftover in [&staging, &backup] {
+        if leftover.exists() {
+            fs::remove_dir_all(leftover)
+                .map_err(|error| format!("cannot clear {}: {error}", leftover.display()))?;
+        }
     }
 
-    // Copy first, then swap, so a failed copy never destroys the working install.
-    let result = (|| {
-        copy_dir(source, &staging)?;
-        if keep_disabled {
-            fs::write(staging.join(DISABLED_MARKER), b"")
-                .map_err(|error| format!("cannot keep the disabled marker: {error}"))?;
-        }
-        if target.exists() {
-            fs::remove_dir_all(&target)
-                .map_err(|error| format!("cannot replace {}: {error}", target.display()))?;
-        }
-        fs::rename(&staging, &target)
-            .map_err(|error| format!("cannot move {} into place: {error}", staging.display()))
-    })();
-
+    // Copy and stage first, move the old install aside, then publish. Any
+    // failure before publish completes restores the previous working copy.
+    let result = install_from_staged(
+        source,
+        &staging,
+        &target,
+        &backup,
+        keep_disabled,
+        |_| Ok(()),
+    );
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
     }
     result.map(|()| id)
+}
+
+/// Stage `source`, swap it into `target`, and roll back `target` from `backup`
+/// when the publish step fails. `before_publish` runs after the old install has
+/// moved aside and before the staged copy is renamed into place.
+fn install_from_staged(
+    source: &Path,
+    staging: &Path,
+    target: &Path,
+    backup: &Path,
+    keep_disabled: bool,
+    before_publish: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    copy_dir(source, staging)?;
+    if keep_disabled {
+        fs::write(staging.join(DISABLED_MARKER), b"")
+            .map_err(|error| format!("cannot keep the disabled marker: {error}"))?;
+    }
+    let had_target = target.exists();
+    if had_target {
+        fs::rename(target, backup).map_err(|error| {
+            format!(
+                "cannot move {} aside for replacement: {error}",
+                target.display()
+            )
+        })?;
+    }
+    let published = (|| {
+        before_publish(target)?;
+        fs::rename(staging, target)
+            .map_err(|error| format!("cannot move {} into place: {error}", staging.display()))
+    })();
+    match published {
+        Ok(()) => {
+            if had_target {
+                let _ = fs::remove_dir_all(backup);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            let _ = fs::remove_dir_all(staging);
+            if had_target {
+                if target.exists() {
+                    let _ = fs::remove_dir_all(target);
+                }
+                if let Err(restore) = fs::rename(backup, target) {
+                    return Err(format!(
+                        "{error}; could not restore previous install: {restore}"
+                    ));
+                }
+            }
+            Err(error)
+        }
+    }
 }
 
 /// One-line state of an installed set, e.g. `2 plugin(s): 1 enabled, 1 disabled`.
@@ -479,6 +531,40 @@ mod tests {
             "an update keeps an enabled plugin enabled"
         );
         assert_eq!(items[0].dir, plugins.join("live.plugin"));
+    }
+
+    #[test]
+    fn failed_update_publish_restores_the_previous_working_install() {
+        let scratch = Scratch::new("update-rollback");
+        let plugins = scratch.path().join("plugins");
+        let old = write_plugin(scratch.path(), "rollback.plugin", "1.0.0");
+        fs::write(old.join("working.txt"), "still works").unwrap();
+        install_from(&plugins, &old).unwrap();
+        set_enabled(&plugins, "rollback.plugin", false).unwrap();
+
+        let newer = write_plugin(&scratch.path().join("new"), "rollback.plugin", "2.0.0");
+        fs::write(newer.join("new-only.txt"), "new").unwrap();
+        let target = plugins.join("rollback.plugin");
+        let staging = plugins.join(".rollback.plugin.staging");
+        let backup = plugins.join(".rollback.plugin.backup");
+
+        let error = install_from_staged(&newer, &staging, &target, &backup, true, |_| {
+            Err("simulated publish failure".to_string())
+        })
+        .unwrap_err();
+        assert!(error.contains("simulated publish failure"), "{error}");
+
+        let items = list(&plugins);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].version, "1.0.0", "old version must survive");
+        assert!(!items[0].enabled, "disabled marker must survive rollback");
+        assert_eq!(
+            fs::read_to_string(target.join("working.txt")).unwrap(),
+            "still works"
+        );
+        assert!(!target.join("new-only.txt").exists());
+        assert!(!staging.exists());
+        assert!(!backup.exists());
     }
 
     #[test]

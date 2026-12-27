@@ -425,7 +425,12 @@ fn flutter_debug_breakpoint_step_continue_stop_on_a_real_device() {
         studio.poll();
         std::thread::sleep(Duration::from_millis(300));
     }
-    println!("app pid after stop: {:?}", app_pid(&device, &package));
+    let pid = app_pid(&device, &package);
+    println!("app pid after stop: {pid:?}");
+    assert!(
+        pid.is_empty(),
+        "the app process is still running on {device} after Stop: {pid}"
+    );
 
     drop(studio);
     match previous_appdata {

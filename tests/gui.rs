@@ -19,12 +19,16 @@ use rstudio::studio::{Banner, BuildTab, RunConfig, Studio, SyncState, WelcomePag
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "rstudio-gui-{}-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::SeqCst),
-        name
-    ));
+    // Keep every test scratch folder inside the project tree.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("tmp")
+        .join(format!(
+            "rstudio-gui-{}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst),
+            name
+        ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -721,7 +725,9 @@ fn welcome_customize_page_edits_theme_editor_and_keymap_without_a_project() {
         "Dark did not switch the editor theme back"
     );
 
-    // Editor controls edit the live settings.
+    // Editor controls live under the Editor category.
+    h.get_by_label("Editor").click();
+    h.run();
     let soft_wrap = h.state().studio.editor_settings.soft_wrap;
     h.get_by_label("Soft wrap").click();
     h.run();
@@ -731,6 +737,8 @@ fn welcome_customize_page_edits_theme_editor_and_keymap_without_a_project() {
         "Soft wrap checkbox did not toggle"
     );
 
+    h.get_by_label("Keymap").click();
+    h.run();
     let action = h.state().studio.keymap.bindings[0].action.clone();
     let default_chord = rstudio::keymap::default_keymap()
         .bindings
@@ -768,6 +776,8 @@ fn welcome_customize_page_edits_theme_editor_and_keymap_without_a_project() {
     assert_eq!(reset, default_chord, "Reset all shortcuts did not restore");
 
     // The route to the full Settings window renders over Welcome.
+    h.get_by_label("Tools").click();
+    h.run();
     h.get_by_label("Open all settings").click();
     h.run();
     assert!(h.state().studio.settings_open);
@@ -907,7 +917,9 @@ fn welcome_learn_and_courses_pages_route_into_workflows() {
 
     h.get_by_label("My Courses").click();
     h.run();
-    h.get_by_label("Start navigation course").click();
+    // The fourth course card sits below the fold at the 816 px harness height;
+    // the accesskit click reaches the scrolled button, the pointer click does not.
+    h.get_by_label("Start navigation course").click_accesskit();
     h.run();
     assert_eq!(h.state().studio.welcome_page, WelcomePage::Learn);
 }
@@ -1293,14 +1305,14 @@ fn welcome_screen_replaces_the_editor_until_a_project_is_open() {
     );
     assert!(h.query_by_label("New Project").is_some());
     assert!(h.query_by_label("Open").is_some());
-    assert!(h.query_by_label("Get from VCS").is_some());
+    assert!(h.query_by_label("Import from VS Code").is_some());
     assert!(h.query_by_label("More Actions v").is_some());
 
     // All three tiles share one row, in order, inside the window. A tile that
-    // grows to fill the row (which hid Open and Get from VCS) fails this.
+    // grows to fill the row (which hid Open and Import from VS Code) fails this.
     let new = h.query_by_label("New Project").unwrap().rect();
     let open_tile = h.query_by_label("Open").unwrap().rect();
-    let vcs = h.query_by_label("Get from VCS").unwrap().rect();
+    let vcs = h.query_by_label("Import from VS Code").unwrap().rect();
     assert!(
         new.left() < open_tile.left() && open_tile.left() < vcs.left(),
         "action tiles are not laid out left to right: {new:?} {open_tile:?} {vcs:?}"
@@ -1341,6 +1353,99 @@ fn welcome_screen_replaces_the_editor_until_a_project_is_open() {
             .is_none(),
         "the editor placeholder should not show on the welcome screen"
     );
+}
+
+#[test]
+fn welcome_import_from_vscode_tile_opens_the_wizard_without_a_project() {
+    let root = scratch("welcome-vscode-tile");
+    let user = root.join("Code").join("User");
+    fs::create_dir_all(&user).unwrap();
+    fs::write(
+        user.join("settings.json"),
+        "{\n  \"editor.fontSize\": 15,\n  \"editor.tabSize\": 3,\n  \"editor.wordWrap\": \"on\"\n}\n",
+    )
+    .unwrap();
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    assert!(studio.project.is_none());
+    studio.restore_session = false;
+    studio.recent_projects.clear();
+    studio.vscode_import_path = user.display().to_string();
+    let mut h = harness_for(studio);
+    h.run();
+
+    // The previously disabled Welcome tile must be enabled and open the
+    // existing import wizard, with no project open and no VS Code install
+    // detected through the environment (the user folder is supplied above).
+    h.get_by_label("Import from VS Code").click();
+    h.run();
+
+    let studio = &h.state().studio;
+    assert!(
+        studio.vscode_import_open,
+        "clicking the Welcome tile must open the Import from VS Code wizard"
+    );
+    assert!(
+        studio.vscode_import_error.is_none(),
+        "unexpected import error: {:?}",
+        studio.vscode_import_error
+    );
+    let plan = studio
+        .vscode_import_plan
+        .as_ref()
+        .expect("the wizard must preview the detected folder");
+    assert_eq!(plan.settings.applied.len(), 2);
+    assert!(
+        h.query_by_label_contains("Settings: 2 mapped, 1 skipped")
+            .is_some(),
+        "the wizard preview is not shown after clicking the tile"
+    );
+    assert!(h.query_by_label("Detect").is_some());
+    assert!(h.query_by_label("Preview").is_some());
+    assert!(h.query_by_label("Apply selected").is_some());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn welcome_import_from_vscode_tile_keeps_manual_entry_when_folder_is_missing() {
+    let root = scratch("welcome-vscode-missing");
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    assert!(studio.project.is_none());
+    studio.restore_session = false;
+    studio.recent_projects.clear();
+    studio.vscode_import_path = root.join("missing-vscode-folder").display().to_string();
+    let mut h = harness_for(studio);
+    h.run();
+
+    h.get_by_label("Import from VS Code").click();
+    h.run();
+
+    let studio = &h.state().studio;
+    assert!(
+        studio.vscode_import_open,
+        "the wizard must open even when the VS Code folder is missing"
+    );
+    assert!(studio.vscode_import_plan.is_none());
+    assert!(
+        studio
+            .vscode_import_error
+            .as_deref()
+            .is_some_and(|error| error.contains("not found")),
+        "missing-folder error: {:?}",
+        studio.vscode_import_error
+    );
+    assert!(h.query_by_label_contains("not found").is_some());
+    assert!(h.query_by_label("Detect").is_some());
+    assert!(h.query_by_label("Preview").is_some());
+    assert!(h.query_by_label("Apply selected").is_some());
+
+    // Cancel is safe: nothing is applied and the wizard closes.
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    assert!(
+        !h.state().studio.vscode_import_open,
+        "Close must cancel the wizard without applying"
+    );
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -4471,6 +4576,110 @@ fn use_fake_adb(studio: &mut Studio, root: &Path) {
 }
 
 #[test]
+fn device_manager_starts_and_stops_the_remu_virtual_device() {
+    let root = project_with("dialog-remu", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    use_fake_adb(&mut h.state_mut().studio, &root);
+    h.state_mut().studio.remu_path = Some(PathBuf::from(env!("CARGO_BIN_EXE_fake-remu")));
+    h.state_mut().studio.device_manager_open = true;
+    h.run();
+    assert!(
+        h.query_by_label("REMU emulator").is_some(),
+        "Device Manager REMU row missing"
+    );
+
+    h.get_by_label("Start REMU").click();
+    h.run();
+    assert_eq!(
+        h.state().studio.remu_state(),
+        Some(rstudio::emulator::EmulatorState::Starting),
+        "banner: {:?}",
+        h.state().studio.banner
+    );
+    h.run();
+    h.get_by_label("Stop REMU").click();
+    h.run();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        h.run();
+        if h.state().studio.remu_state() == Some(rstudio::emulator::EmulatorState::Stopped) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(
+        h.state().studio.remu_state(),
+        Some(rstudio::emulator::EmulatorState::Stopped)
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn device_manager_offers_stop_for_a_failed_launch_whose_process_is_alive() {
+    let root = project_with("dialog-remu-failed", &[("a.txt", "alpha")]);
+    let mut h = harness(&root);
+    use_fake_adb(&mut h.state_mut().studio, &root);
+    h.state_mut().studio.remu_path = Some(PathBuf::from(env!("CARGO_BIN_EXE_fake-remu")));
+    h.state_mut().studio.remu_headless = true;
+    h.state_mut().studio.remu_startup_timeout_secs = 1;
+    // A free port keeps this test from colliding with the other Device
+    // Manager test that launches fake REMU on the default bridge port.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    h.state_mut().studio.remu_port = listener.local_addr().unwrap().port();
+    drop(listener);
+    h.state_mut().studio.device_manager_open = true;
+    h.run();
+
+    h.get_by_label("Start REMU").click();
+    h.run();
+    // Fake adb never lists the REMU serial, so the launch times out while the
+    // process is still alive.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        h.run();
+        if h.state().studio.remu_state() == Some(rstudio::emulator::EmulatorState::Failed) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(
+        h.state().studio.remu_state(),
+        Some(rstudio::emulator::EmulatorState::Failed),
+        "banner: {:?}",
+        h.state().studio.banner
+    );
+    assert!(h.state().studio.remu_process_alive());
+    h.run();
+    assert!(
+        h.query_by_label("Start REMU").is_none(),
+        "Start REMU must not be offered while the process is alive"
+    );
+    assert!(
+        h.query_by_label("Stop REMU").is_some(),
+        "Stop REMU must be offered for a live failed launch"
+    );
+
+    h.get_by_label("Stop REMU").click();
+    h.run();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        h.run();
+        if h.state().studio.remu_state() == Some(rstudio::emulator::EmulatorState::Stopped) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(
+        h.state().studio.remu_state(),
+        Some(rstudio::emulator::EmulatorState::Stopped)
+    );
+    assert!(!h.state().studio.remu_process_alive());
+    h.run();
+    assert!(h.query_by_label("Start REMU").is_some());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn storage_button_opens_the_device_storage_dialog() {
     let root = project_with("dialog-storage", &[("a.txt", "alpha")]);
     let mut h = harness(&root);
@@ -6632,7 +6841,7 @@ fn marketplace_dialog_searches_and_installs_in_one_click() {
         h.state().studio.plugin_registry.plugins(),
         &["community-tool".to_string()]
     );
-    assert!(h.query_by_label("Installed").is_some());
+    assert!(h.query_all_by_label("Installed").count() >= 1);
     assert!(plugin_dir
         .join("RustStudio/plugins/community-tool/plugin.toml")
         .is_file());
@@ -9632,7 +9841,12 @@ fn hot_reload_and_hot_restart_buttons_write_to_a_running_plugin_run() {
             ("a.txt", "alpha"),
         ],
     );
+    // Run the helper by its relative path: the command template splits on
+    // whitespace, and the project path may contain spaces. The explicit `.\`
+    // prefix still resolves the file when NoDefaultCurrentDirectoryInExePath
+    // stops cmd.exe from searching the current directory.
     let reader = root.join("read-stdin.bat");
+    assert!(reader.is_file());
     let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
     studio.restore_session = false;
     studio.save_actions.ensure_final_newline = false;
@@ -9642,10 +9856,7 @@ fn hot_reload_and_hot_restart_buttons_write_to_a_running_plugin_run() {
     )
     .unwrap();
     studio.plugin_registry.add_manifest(&manifest);
-    studio.configs = vec![plugin_hotkey_config(&format!(
-        "cmd.exe /c {}",
-        reader.display()
-    ))];
+    studio.configs = vec![plugin_hotkey_config("cmd.exe /c .\\read-stdin.bat")];
     studio.selected_config = 0;
     let mut h = wide_harness_for(studio);
     h.run();
@@ -9810,8 +10021,10 @@ fn plugin_catalog_lists_entries_with_install_buttons_in_the_plugins_dialog() {
 
     assert!(
         h.query_by_label("Catalog").is_some(),
-        "the Plugins dialog has no Catalog section"
+        "the Plugins dialog has no Catalog tab"
     );
+    h.get_by_label("Catalog").click_accesskit();
+    h.run();
     for name in [
         "Dart & Flutter",
         "Python",
@@ -10137,5 +10350,166 @@ fn debug_button_reports_a_plugin_configuration_without_a_debug_adapter() {
         "the toolbar banner does not show the debug refusal"
     );
     assert!(!h.state().studio.dap_debugging());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn vscode_import_wizard_previews_and_applies_selected_changes() {
+    let root = project_with("vscode-import-wizard", &[("Main.kt", "fun main() {}\n")]);
+    let user = root.join("Code").join("User");
+    fs::create_dir_all(user.join("snippets")).unwrap();
+    fs::write(
+        user.join("settings.json"),
+        "{\n  // comment\n  \"editor.fontSize\": 15,\n  \"editor.tabSize\": 3,\n  \"editor.wordWrap\": \"on\",\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        user.join("keybindings.json"),
+        "[\n  { \"key\": \"ctrl+alt+f\", \"command\": \"editor.action.formatDocument\" },\n  { \"key\": \"ctrl+k ctrl+s\", \"command\": \"workbench.action.files.save\" }\n]\n",
+    )
+    .unwrap();
+    fs::write(
+        user.join("snippets/kotlin.json"),
+        "{\n  \"Log debug\": { \"prefix\": \"logd\", \"body\": [\"Log.d(\\\"$1\\\", \\\"$2\\\")\", \"$0\"], \"description\": \"Log debug\" }\n}\n",
+    )
+    .unwrap();
+    let settings = root.join("workspace.json");
+    rstudio::studio::set_test_settings_path(Some(settings));
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.save_actions.ensure_final_newline = false;
+    studio.load_project(&root);
+    studio.preview_vscode_import(&user);
+    studio.vscode_import_open = true;
+    studio.vscode_import_selection.extensions = false;
+    let mut h = wide_harness_for(studio);
+    h.run();
+
+    assert!(
+        h.query_all_by_label_contains("Import from VS Code").count() >= 1,
+        "the wizard window is not visible"
+    );
+    assert!(
+        h.query_by_label_contains("Settings: 2 mapped, 1 skipped")
+            .is_some(),
+        "settings preview counts missing"
+    );
+    assert!(
+        h.query_by_label_contains("Keybindings: 1 mapped, 1 skipped")
+            .is_some(),
+        "keybinding preview counts missing"
+    );
+    assert!(
+        h.query_by_label_contains("Snippets: 1 supported, 0 skipped")
+            .is_some(),
+        "snippet preview counts missing"
+    );
+
+    // The real dialog button runs the apply action and shows its report.
+    h.get_by_label("Apply selected").click_accesskit();
+    h.run();
+    assert_eq!(h.state().studio.editor_settings.font_size, 15.0);
+    assert_eq!(h.state().studio.editor_settings.tab_size, 3);
+    assert_eq!(
+        h.state()
+            .studio
+            .keymap
+            .action_for(&rstudio::keymap::parse_chord("ctrl+alt+f").unwrap()),
+        Some("format")
+    );
+    assert_eq!(h.state().studio.user_snippets.len(), 1);
+    let report = h.state().studio.vscode_import_report.clone().unwrap();
+    assert_eq!(report.settings_applied.len(), 2);
+    assert_eq!(report.keybindings_applied, vec!["format"]);
+    assert_eq!(report.snippets_imported, vec!["Log debug"]);
+    assert_eq!(report.skipped_settings, 1);
+    assert_eq!(report.skipped_keybindings, 1);
+    // The summary appears in both the wizard and the banner, so count matches.
+    assert!(
+        h.query_all_by_label_contains("Imported 2 setting(s), 1 keybinding(s), 1 snippet(s)")
+            .count()
+            >= 1,
+        "the applied report summary is not shown in the wizard"
+    );
+
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        !h.state().studio.vscode_import_open,
+        "Escape did not close the VS Code import wizard"
+    );
+    rstudio::studio::set_test_settings_path(None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn marketplace_dialog_filters_categories_and_shows_setup_and_verification() {
+    let root = project_with("marketplace-metadata", &[("a.txt", "alpha")]);
+    let mut studio = Studio::new(PathBuf::from("rstudio-not-used-here.exe"));
+    studio.restore_session = false;
+    studio.save_actions.ensure_final_newline = false;
+    studio.load_project(&root);
+    studio.marketplace_open = true;
+    studio.marketplace_category = "Web & Frontend".to_string();
+    let mut h = wide_harness_for(studio);
+    h.run();
+
+    assert!(
+        h.query_by_label("Vue").is_some(),
+        "Web & Frontend category did not include Vue"
+    );
+    // Technical details are collapsed by default; the toggle reveals them.
+    assert!(
+        h.query_by_label_contains("Required tool: vue-language-server")
+            .is_none(),
+        "technical details must stay collapsed by default"
+    );
+    h.get_by_label("Technical details").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Required tool: vue-language-server")
+            .is_some(),
+        "required tool row missing"
+    );
+    assert!(
+        h.query_by_label_contains("Setup: npm install -g @vue/language-server")
+            .is_some(),
+        "setup instructions missing"
+    );
+    assert!(
+        h.query_by_label_contains("VS Code: Vue.volar").is_some(),
+        "VS Code id missing"
+    );
+    assert!(
+        h.query_all_by_label_contains("Verified: manifest validated only")
+            .count()
+            >= 1,
+        "untested entry is not labelled manifest-only"
+    );
+    assert!(
+        h.query_by_label("Dart & Flutter").is_none(),
+        "category filter did not exclude Android & JVM entries"
+    );
+
+    // Switch to a category with a verified server entry.
+    h.state_mut().studio.marketplace_category = "Backend & Languages".to_string();
+    h.run();
+    assert!(
+        h.query_all_by_label_contains(
+            "Verified: real server run verified 2026-12-24: diagnostics, hover, document symbols"
+        )
+        .count()
+            >= 1,
+        "verified server evidence missing"
+    );
+    assert!(
+        h.query_all_by_label_contains("Tested capabilities: diagnostics, hover, document symbols")
+            .count()
+            >= 1,
+        "verified capabilities missing"
+    );
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    assert!(!h.state().studio.marketplace_open);
     let _ = fs::remove_dir_all(&root);
 }

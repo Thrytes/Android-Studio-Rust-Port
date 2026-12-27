@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -230,7 +231,7 @@ pub struct LspClient {
     stdin: Arc<Mutex<ChildStdin>>,
     pending: Arc<Mutex<HashMap<u64, Sender<Value>>>>,
     diagnostics: Arc<Mutex<HashMap<PathBuf, Vec<Diagnostic>>>>,
-    versions: Mutex<HashMap<PathBuf, i32>>,
+    versions: Arc<Mutex<HashMap<PathBuf, i32>>>,
     /// Text last sent per document, for minimal incremental changes.
     sent_text: Mutex<HashMap<PathBuf, String>>,
     /// What the server advertised in its initialize result.
@@ -247,9 +248,21 @@ impl LspClient {
     /// Spawn `command` and initialize it with server-specific options (for
     /// example the Kotlin server's active-variant analysis settings).
     pub fn start_with_options(
+        command: Command,
+        root: &Path,
+        options: Value,
+    ) -> Result<Self, String> {
+        Self::start_with_options_cancellable(command, root, options, None)
+    }
+
+    /// Like [`Self::start_with_options`], but the initialize handshake stops
+    /// promptly when `cancel` becomes true. Used by plugin verification so a
+    /// hung server cannot keep a cancelled setup job alive.
+    pub fn start_with_options_cancellable(
         mut command: Command,
         root: &Path,
         options: Value,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Self, String> {
         command
             .stdin(Stdio::piped())
@@ -275,10 +288,12 @@ impl LspClient {
         let stdin = Arc::new(Mutex::new(stdin));
         let pending: Arc<Mutex<HashMap<u64, Sender<Value>>>> = Arc::default();
         let diagnostics: Arc<Mutex<HashMap<PathBuf, Vec<Diagnostic>>>> = Arc::default();
+        let versions: Arc<Mutex<HashMap<PathBuf, i32>>> = Arc::default();
 
         {
             let pending = Arc::clone(&pending);
             let diagnostics = Arc::clone(&diagnostics);
+            let versions = Arc::clone(&versions);
             let stdin = Arc::clone(&stdin);
             thread::spawn(move || {
                 let mut reader = BufReader::new(stdout);
@@ -321,8 +336,18 @@ impl LspClient {
                         (None, Some(method)) if method == "textDocument/publishDiagnostics" => {
                             if let Some(params) = message.get("params") {
                                 if let Some((path, list)) = parse_publish(params) {
-                                    if let Ok(mut map) = diagnostics.lock() {
-                                        map.insert(path, list);
+                                    let published = params.get("version").and_then(Value::as_i64);
+                                    let current = versions
+                                        .lock()
+                                        .ok()
+                                        .and_then(|map| map.get(&path).copied());
+                                    // A late publish for an older document version
+                                    // must not overwrite diagnostics from newer
+                                    // edits the client already sent.
+                                    if !published_is_stale(published, current) {
+                                        if let Ok(mut map) = diagnostics.lock() {
+                                            map.insert(path, list);
+                                        }
                                     }
                                 }
                             }
@@ -347,7 +372,7 @@ impl LspClient {
             stdin,
             pending,
             diagnostics,
-            versions: Mutex::new(HashMap::new()),
+            versions,
             sent_text: Mutex::new(HashMap::new()),
             capabilities: Mutex::new(ServerCapabilities::default()),
             next_id: Mutex::new(0),
@@ -358,7 +383,7 @@ impl LspClient {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let initialized = client.request(
+        let initialized = client.request_cancellable(
             "initialize",
             json!({
                 "processId": std::process::id(),
@@ -369,6 +394,7 @@ impl LspClient {
                 "capabilities": client_capabilities()
             }),
             Duration::from_secs(60),
+            cancel,
         )?;
         if let Ok(mut capabilities) = client.capabilities.lock() {
             *capabilities = ServerCapabilities::parse(&initialized);
@@ -379,6 +405,18 @@ impl LspClient {
 
     /// Send one request and wait for its response, up to `timeout`.
     pub fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        self.request_cancellable(method, params, timeout, None)
+    }
+
+    /// Send one request and wait for its response, aborting within ~50 ms when
+    /// `cancel` is set.
+    pub fn request_cancellable(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Value, String> {
         let id = {
             let mut next = self
                 .next_id
@@ -393,26 +431,51 @@ impl LspClient {
             .map_err(|_| "language server pending map poisoned".to_string())?
             .insert(id, tx);
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
-        match rx.recv_timeout(timeout) {
-            Ok(message) => {
-                if let Some(error) = message.get("error") {
-                    Err(format!("{method}: {error}"))
-                } else {
-                    Ok(message.get("result").cloned().unwrap_or(Value::Null))
-                }
-            }
-            Err(_) => {
+        let deadline = std::time::Instant::now() + timeout;
+        let message = loop {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 if let Ok(mut pending) = self.pending.lock() {
                     pending.remove(&id);
                 }
-                Err(format!("{method}: no response from language server"))
+                return Err(format!("{method}: cancelled"));
             }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                if let Ok(mut pending) = self.pending.lock() {
+                    pending.remove(&id);
+                }
+                return Err(format!("{method}: no response from language server"));
+            }
+            let wait = remaining.min(Duration::from_millis(50));
+            match rx.recv_timeout(wait) {
+                Ok(message) => break message,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    if let Ok(mut pending) = self.pending.lock() {
+                        pending.remove(&id);
+                    }
+                    return Err(format!("{method}: no response from language server"));
+                }
+            }
+        };
+        if let Some(error) = message.get("error") {
+            Err(format!("{method}: {error}"))
+        } else {
+            Ok(message.get("result").cloned().unwrap_or(Value::Null))
         }
     }
 
     /// Send a notification (no response expected).
     pub fn notify(&self, method: &str, params: Value) -> Result<(), String> {
         self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    /// Ask the server to shut down, then send the `exit` notification.
+    /// The child process is reaped when this client is dropped.
+    pub fn shutdown(&self) -> Result<(), String> {
+        let _ = self.request("shutdown", Value::Null, std::time::Duration::from_secs(5));
+        let _ = self.notify("exit", Value::Null);
+        Ok(())
     }
 
     fn send(&self, message: Value) -> Result<(), String> {
@@ -513,6 +576,11 @@ impl LspClient {
         }
         if let Ok(mut texts) = self.sent_text.lock() {
             texts.remove(path);
+        }
+        // Diagnostics belong to the open document: drop them on close so a
+        // stale list cannot reappear if the file is reopened later.
+        if let Ok(mut map) = self.diagnostics.lock() {
+            map.remove(path);
         }
         self.notify(
             "textDocument/didClose",
@@ -815,6 +883,37 @@ pub fn language_id(path: &Path) -> Option<&'static str> {
         "svelte" => Some("svelte"),
         "scss" => Some("scss"),
         "less" => Some("less"),
+        "astro" => Some("astro"),
+        "scala" | "sbt" | "sc" => Some("scala"),
+        "ex" | "exs" => Some("elixir"),
+        "hs" | "lhs" => Some("haskell"),
+        "zig" => Some("zig"),
+        "nix" => Some("nix"),
+        "ml" | "mli" => Some("ocaml"),
+        "fs" | "fsi" | "fsx" | "fsscript" => Some("fsharp"),
+        "clj" | "cljs" | "cljc" | "edn" => Some("clojure"),
+        "asm" | "s" => Some("asm"),
+        "tex" | "bib" | "sty" | "cls" => Some("latex"),
+        "typ" => Some("typst"),
+        "prisma" => Some("prisma"),
+        "f" | "for" | "f77" | "f90" | "f95" | "f03" | "f08" => Some("fortran"),
+        "gleam" => Some("gleam"),
+        "vim" => Some("vim"),
+        "sol" => Some("solidity"),
+        "rst" => Some("rst"),
+        "cmake" => Some("cmake"),
+        "r" => Some("r"),
+        "pl" | "pm" | "t" => Some("perl"),
+        "elm" => Some("elm"),
+        "purs" => Some("purescript"),
+        "jsonnet" | "libsonnet" => Some("jsonnet"),
+        "cue" => Some("cue"),
+        "robot" => Some("robotframework"),
+        "bicep" => Some("bicep"),
+        "luau" => Some("luau"),
+        "vhd" | "vhdl" => Some("vhdl"),
+        "v" | "sv" | "vh" => Some("verilog"),
+        "erl" | "hrl" => Some("erlang"),
         _ => None,
     }
 }
@@ -1176,6 +1275,16 @@ fn read_message(reader: &mut impl BufRead) -> std::io::Result<Option<Value>> {
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
+/// Whether a published diagnostic list is older than the document version
+/// last sent. Diagnostics without a version are accepted because several
+/// servers omit it.
+fn published_is_stale(published: Option<i64>, current: Option<i32>) -> bool {
+    match (published, current) {
+        (Some(published), Some(current)) => published < i64::from(current),
+        _ => false,
+    }
+}
+
 fn parse_publish(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
     let uri = params.get("uri")?.as_str()?;
     let list = params.get("diagnostics")?.as_array()?;
@@ -1452,6 +1561,16 @@ fn parse_location(value: &Value) -> Option<Location> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_diagnostics_older_than_the_document_version_are_stale() {
+        assert!(published_is_stale(Some(1), Some(2)));
+        assert!(!published_is_stale(Some(2), Some(2)));
+        assert!(!published_is_stale(Some(3), Some(2)));
+        // Missing version or no sent version: accepted as before.
+        assert!(!published_is_stale(None, Some(2)));
+        assert!(!published_is_stale(Some(1), None));
+    }
 
     #[test]
     fn framing_roundtrip() {

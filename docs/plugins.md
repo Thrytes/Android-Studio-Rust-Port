@@ -26,13 +26,34 @@ and Compose support stays built-in; everything else is a plugin.
 > show its output in the **Plugin Tools** dialog, and editor commands
 > (completion, hover, definition, format, code actions, rename, signature help,
 > outline) ask the plugin server that owns the file. A built-in catalog offers
-> one-click installs for 32 plugins: 26 language servers (19 languages plus TOML,
-> XML, Markdown, GraphQL, Protocol Buffers, Terraform and Dockerfile) and 6
-> tool-window tools (ktlint, detekt, Checkstyle, PlantUML, SQLFluff, yamllint).
-> Basic built-in syntax colouring (`src/highlight.rs`) covers Dart and the
-> common plugin languages (keywords, comments, strings, numbers, annotations);
-> plugin-declared grammars are supported through `[contributes.grammars.<lang>]`
-> keyword tables; M4 (marketplace download) is **planned**. Each section below
+> one-click installs for **125 plugins**: **59 language servers** (26 original
+> servers plus Vue, Svelte, Astro, Scala, Elixir, Haskell, Zig, Nix, OCaml,
+> F#/C#, Clojure, Assembly, LaTeX, Typst, Prisma, Fortran, Gleam, Vim script,
+> Solidity, reStructuredText, CMake, R, Perl, Elm, PureScript, Jsonnet, CUE,
+> Robot Framework, Bicep, Luau, VHDL, Verilog/SystemVerilog and Erlang)
+> and **66 tool-window tools** (6 original plus Prettier, ESLint, Biome, Oxlint,
+> Ruff, mypy, flake8, pylint, Pyright, Bandit, RuboCop, rustfmt, Clippy, tflint,
+> terraform fmt, Vale, codespell, typos, EditorConfig Checker, buf, protolint,
+> zig fmt, cppcheck, ansible-lint, HTMLHint, PHP_CodeSniffer, PHPStan, scalafmt,
+> Deno lint/fmt, tsc, Gitleaks, Trivy config, Hadolint, PMD, djLint, rstcheck,
+> doc8, Helm lint, kubeconform, Checkmake, markdownlint-cli2, CSpell, Stylelint,
+> markdown-link-check, Spectral, pytest, Vitest, jscpd, depcheck, clang-format,
+> mdformat, Vulture, Radon, Yamale, MkDocs and pydocstyle). Catalog metadata
+> lives in `src/plugincatalog_data.rs`; `src/plugincatalog.rs` keeps the
+> original 32 manifests and merges the data-driven additions.
+> Only entries with a fresh real-server run are marked **verified** in the
+> marketplace; the other entries are marked **manifest validated only**.
+> (The Marketplace card for **Import from VS Code** is now an enabled Welcome
+> tile; see `docs/vscode-import.md`.) The 2026-12-27 real-tool acceptance run
+> covers 67 entries (44 pass, 21 partial, 2 failed, 58 blocked by missing
+> prerequisites, 0 untested) and is recorded in
+> `target/acceptance/catalog-acceptance.json` + `.md`; the per-entry catalog
+> verification dates above are not back-filled from it.
+> M4 (marketplace download) is implemented for explicit package listings;
+> the built-in catalog installs manifests only or starts guided setup for
+> distribution toolchains. Basic built-in syntax colouring (`src/highlight.rs`)
+> covers common plugin languages; plugin-declared grammars are supported
+> through `[contributes.grammars.<lang>]` keyword tables. Each section below
 > says which milestone a feature belongs to.
 
 ## What a plugin is
@@ -199,24 +220,62 @@ error is shown in the dialog banner.
 ### Built-in catalog (one-click install)
 
 Below the loaded plugins the dialog lists the built-in catalog
-(`src/plugincatalog.rs`): 26 language servers - Dart & Flutter, Python,
-TypeScript & JavaScript, Go, Rust, C/C++, Java, Kotlin, Ruby, PHP, Swift, C#,
-Lua, YAML, JSON, HTML, CSS, Shell (Bash), SQL, TOML, XML, Markdown, GraphQL,
-Protocol Buffers, Terraform and Dockerfile - plus 6 tool-window tools that
-mirror popular Android Studio plugins: ktlint, detekt, Checkstyle, PlantUML,
-SQLFluff and yamllint. Each row shows either **installed** or an **Install**
-button plus a server status:
+(`src/plugincatalog.rs` + `src/plugincatalog_data.rs`): **59 language servers**
+and **66 tool-window tools** across Android/JVM, Web, Backend, Systems,
+Databases, Documentation/LaTeX, Infrastructure, Scripting, Game/GPU-adjacent
+and formatting/linting categories. Each row shows the setup state, not a
+single misleading "installed" flag:
 
-- `<server> on PATH` - the language server executable is found by the same
-  resolver the launcher uses (`.bat`/`.cmd` shims through `PATHEXT`).
-- `<server> missing - <install hint>` - the manifest can still be installed;
-  the hint names the package to install (e.g. `npm install -g pyright`).
+- **Not installed** - no manifest in `<plugins>/<id>/`.
+- **Manifest installed, server missing** - `plugin.toml` exists but the
+  executable is not found by the same resolver the launcher uses
+  (`.bat`/`.cmd` shims through `PATHEXT`).
+- **Toolchain missing: `<tool>`** - a required distribution tool (npm, pip,
+  cargo, go, gem, dotnet, zig, ...) is not on `PATH`; guided setup is not
+  offered until it is.
+- **Disabled** - a `disabled` marker is present.
+- **Server present (not yet initialized)** - manifest and executable exist;
+  the marketplace keeps this entry unverified until a real server run is
+  recorded.
+- **Ready** - manifest and executable exist **and** the entry has recorded
+  real-server verification. Install never claims this state by itself.
 
 **Install** writes `<plugins>/<id>/plugin.toml` and reloads the registry at
-once, so the plugin's servers, run configurations, templates and tool windows
-are live without a restart. An already installed entry is not overwritten - a
-manually installed plugin with the same id keeps winning. The catalog is
-offline: it installs manifests only, never downloads or runs server binaries.
+once. An already installed entry is not overwritten. **Set up** starts guided
+installation for supported distribution methods (npm, pip, cargo, go, gem,
+dotnet, zig or a documented shell tool) as a hidden child process pumped by
+`Studio::poll`, so the IDE stays responsive; **Cancel** stops the job and
+**Retry** appears after a failure. Missing toolchains and large external SDKs
+(Dart/Flutter, Android, .NET SDK, GHC, R, TeX, ...) fail with visible setup
+guidance instead of a false success. A successful guided install only moves the
+row to **Server present**; **Ready** requires a recorded real-server check.
+Enable/disable and remove work per row without restarting the IDE.
+
+### Import from VS Code
+
+The Settings dialog's portable-settings section and the Plugins dialog have an
+**Import from VS Code...** button (`src/vscodeimport.rs` +
+`Studio::open_vscode_import`). The wizard:
+
+1. detects the VS Code user folder (or accepts a manually picked folder);
+2. parses `settings.json`, `keybindings.json` and `snippets/*.json` with JSONC
+   comments and trailing commas;
+3. maps supported settings through the existing settings application path
+   (`editor.fontSize`, `tabSize`, `wordWrap`, `insertSpaces`, `rulers` and
+   friends), shown in a preview with mapped/skipped counts;
+4. maps known keybindings to Rust Studio actions in the active keymap profile
+   (removals, multi-chord and unknown commands are skipped and listed);
+5. converts supported snippets into live templates (`$1`/`$0` → `$SLOTn$`/`$END$`)
+   and stores them in the settings file for the Insert Live Template popup;
+6. maps known VS Code extension IDs (e.g. `Vue.volar`, `rust-lang.rust-analyzer`)
+   to catalog plugins and installs **only their manifests**;
+7. lists unsupported settings, keybindings, snippets and extensions with a
+   clear reason - VS Code extension packages are never executed as Rust Studio
+   plugins.
+
+Each item can be selected or deselected before **Apply selected**. Applying
+persists through the existing settings/keymap/settings-file functions; portable
+settings import remains a separate command.
 
 ## Dart/Flutter walkthrough
 

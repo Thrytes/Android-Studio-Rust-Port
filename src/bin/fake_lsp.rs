@@ -13,9 +13,16 @@ fn main() {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     let mut texts: HashMap<String, String> = HashMap::new();
+    let mut versions: HashMap<String, i64> = HashMap::new();
     let mut configuration = Value::Null;
     // Last `textDocument/rangeFormatting` range, readable back by a test.
     let mut last_range = Value::Null;
+    // Optional artificial delay for cancellation tests. Read once at startup so
+    // changing the parent environment later does not affect a running server.
+    let initialize_delay_ms = std::env::var("RUSTUDIO_FAKE_LSP_INIT_DELAY_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
 
     while let Some(message) = read_message(&mut reader) {
         let method = message
@@ -25,34 +32,46 @@ fn main() {
             .to_string();
         let id = message.get("id").cloned();
         match method.as_str() {
-            "initialize" => reply(
-                &mut out,
-                id,
-                json!({"capabilities": {
-                    "textDocumentSync": 1,
-                    "definitionProvider": true,
-                    "hoverProvider": true,
-                    "referencesProvider": true,
-                    "documentFormattingProvider": true,
-                    "rangeFormattingProvider": true
-                }}),
-            ),
+            "initialize" => {
+                if initialize_delay_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(initialize_delay_ms));
+                }
+                reply(
+                    &mut out,
+                    id,
+                    json!({"capabilities": {
+                        "textDocumentSync": 1,
+                        "definitionProvider": true,
+                        "hoverProvider": true,
+                        "referencesProvider": true,
+                        "documentFormattingProvider": true,
+                        "rangeFormattingProvider": true
+                    }}),
+                )
+            }
             "initialized" => {}
             "textDocument/didOpen" => {
                 let text_document = &message["params"]["textDocument"];
                 let uri = text_document["uri"].as_str().unwrap_or("").to_string();
                 let text = text_document["text"].as_str().unwrap_or("").to_string();
+                let version = text_document["version"].as_i64().unwrap_or(1);
                 texts.insert(uri.clone(), text.clone());
-                publish_diagnostics(&mut out, &uri, &text);
+                versions.insert(uri.clone(), version);
+                publish_diagnostics(&mut out, &uri, &text, Some(version));
             }
             "textDocument/didChange" => {
                 let text_document = &message["params"]["textDocument"];
                 let uri = text_document["uri"].as_str().unwrap_or("").to_string();
                 if let Some(text) = message["params"]["contentChanges"][0]["text"].as_str() {
+                    let version = text_document["version"]
+                        .as_i64()
+                        .or_else(|| versions.get(&uri).map(|v| v + 1))
+                        .unwrap_or(1);
                     texts.insert(uri.clone(), text.to_string());
+                    versions.insert(uri.clone(), version);
                     // Republish after every change: a fixed document clears
                     // its old diagnostics, like a real server.
-                    publish_diagnostics(&mut out, &uri, text);
+                    publish_diagnostics(&mut out, &uri, text, Some(version));
                 }
             }
             "textDocument/didClose" => {
@@ -235,6 +254,29 @@ fn main() {
             // Test hooks: die mid-request, and answer only after a delay so a
             // client can time out while the reply is still in flight.
             "rustStudio/crash" => std::process::exit(0),
+            // Test hook: publish a diagnostic list for an explicit document
+            // version so a client can prove stale publishes are ignored.
+            "rustStudio/publishVersioned" => {
+                let params = &message["params"];
+                let uri = params["uri"].as_str().unwrap_or("").to_string();
+                let version = params["version"].as_i64();
+                let message_text = params["message"].as_str();
+                let diagnostics = match message_text {
+                    Some(text) => json!([{
+                        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+                        "severity": 1,
+                        "source": "fake-lsp",
+                        "message": text
+                    }]),
+                    None => json!([]),
+                };
+                let mut published = json!({"uri": uri, "diagnostics": diagnostics});
+                if let Some(version) = version {
+                    published["version"] = json!(version);
+                }
+                notify(&mut out, "textDocument/publishDiagnostics", published);
+                reply(&mut out, id, Value::Null);
+            }
             "rustStudio/echoAfter" => {
                 let delay = message["params"]["delayMs"].as_u64().unwrap_or(0);
                 std::thread::sleep(std::time::Duration::from_millis(delay));
@@ -262,7 +304,7 @@ fn notify(out: &mut impl Write, method: &str, params: Value) {
 }
 
 /// One diagnostic while the text still has `missing`, none once it is fixed.
-fn publish_diagnostics(out: &mut impl Write, uri: &str, text: &str) {
+fn publish_diagnostics(out: &mut impl Write, uri: &str, text: &str, version: Option<i64>) {
     let diagnostics = if text.contains("missing") {
         let line = text
             .lines()
@@ -277,11 +319,11 @@ fn publish_diagnostics(out: &mut impl Write, uri: &str, text: &str) {
     } else {
         json!([])
     };
-    notify(
-        out,
-        "textDocument/publishDiagnostics",
-        json!({"uri": uri, "diagnostics": diagnostics}),
-    );
+    let mut params = json!({"uri": uri, "diagnostics": diagnostics});
+    if let Some(version) = version {
+        params["version"] = json!(version);
+    }
+    notify(out, "textDocument/publishDiagnostics", params);
 }
 
 fn write_message(out: &mut impl Write, message: &Value) {

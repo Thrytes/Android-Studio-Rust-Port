@@ -77,6 +77,21 @@ static TEMPLATES: &[Template] = &[
         description: "Main function",
         body: "fun main() {\n    $END$\n}",
     },
+    Template {
+        abbrev: "stless",
+        description: "Flutter StatelessWidget",
+        body: "class $NAME$ extends StatelessWidget {\n    const $NAME$({super.key});\n\n    @override\n    Widget build(BuildContext context) {\n        return $END$;\n    }\n}",
+    },
+    Template {
+        abbrev: "stful",
+        description: "Flutter StatefulWidget",
+        body: "class $NAME$ extends StatefulWidget {\n    const $NAME$({super.key});\n\n    @override\n    State<$NAME$> createState() => _$NAME$State();\n}\n\nclass _$NAME$State extends State<$NAME$> {\n    @override\n    Widget build(BuildContext context) {\n        return $END$;\n    }\n}",
+    },
+    Template {
+        abbrev: "stanim",
+        description: "Flutter StatefulWidget with AnimationController",
+        body: "class $NAME$ extends StatefulWidget {\n    const $NAME$({super.key});\n\n    @override\n    State<$NAME$> createState() => _$NAME$State();\n}\n\nclass _$NAME$State extends State<$NAME$> with SingleTickerProviderStateMixin {\n    late final AnimationController _controller = AnimationController(\n        vsync: this,\n        duration: const Duration(milliseconds: $DURATION$),\n    );\n\n    @override\n    void dispose() {\n        _controller.dispose();\n        super.dispose();\n    }\n\n    @override\n    Widget build(BuildContext context) {\n        return $END$;\n    }\n}",
+    },
 ];
 
 /// Built-in templates in popup order.
@@ -593,6 +608,23 @@ mod tests {
         let upper: Vec<_> = matching("SO").iter().map(|t| t.abbrev).collect();
         assert_eq!(lower, upper);
         assert!(lower.contains(&"sout"));
+    }
+
+    #[test]
+    fn flutter_live_templates_offer_widget_skeletons() {
+        for abbrev in ["stless", "stful", "stanim"] {
+            let template = matching("st")
+                .into_iter()
+                .find(|template| template.abbrev == abbrev)
+                .unwrap_or_else(|| panic!("missing Flutter template {abbrev}"));
+            assert!(template.description.contains("Flutter"), "{abbrev}");
+            let (expanded, _) = expand_with_slots(template.body, "");
+            assert!(
+                expanded.contains("Widget build(BuildContext context)"),
+                "{expanded}"
+            );
+            assert!(expanded.contains("$NAME$"), "{expanded}");
+        }
     }
 
     #[test]

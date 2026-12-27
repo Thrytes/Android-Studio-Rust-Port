@@ -1,0 +1,64 @@
+# Recommended root .gitignore for the REMU source repository.
+# Review and merge into .gitignore to prevent committing build outputs,
+# caches, disk images, logs, screenshots, secrets, or IDE state.
+
+# Cargo build outputs (root and any nested crate target dirs)
+target/
+**/target/
+
+# Release/source distribution outputs
+dist/
+*.zip
+
+# Rust backup files
+**/*.rs.bk
+
+# Logs, traces, PID files, and captured frames/screenshots
+*.log
+*.pid
+*.ppm
+*.png
+
+# Local Python bytecode caches
+__pycache__/
+*.py[cod]
+
+# Guest kernel caches, compiled artifacts, extracted trees, and Android images
+guest/cache/
+guest/artifacts/
+guest/android/artifacts/
+guest/android/images/
+guest/linux-*/
+guest/android/linux-*/
+
+# Redundant kernel config/binary backups
+*.pre-*
+
+# Disk images and APKs (never commit large binaries or userdata)
+*.img
+*.raw
+*.cpio
+*.cpio.gz
+*.apk
+*.aab
+*.tar.xz
+
+# Secrets, keystores, and ADB keys (never commit)
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+*.pfx
+adbkey
+adbkey.pub
+.env
+.env.*
+
+# Editor / IDE / OS local state
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

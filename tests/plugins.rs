@@ -86,7 +86,10 @@ fn fixture_manifests_match_their_files() {
     assert_eq!(dart.name, "Dart & Flutter");
     assert_eq!(dart.version, "0.1.0");
     assert_eq!(dart.api, 305);
-    assert_eq!(dart.capabilities, vec!["spawn", "project-read"]);
+    assert_eq!(
+        dart.capabilities,
+        vec!["spawn", "project-read", "project-write"]
+    );
     assert!(
         pluginmanifest::compatible(&dart, HOST_PLUGIN_API),
         "the fixture is written for the host API"
@@ -130,7 +133,10 @@ fn fixture_manifests_match_their_files() {
     assert_eq!(python.name, "Python");
     assert_eq!(python.version, "0.1.0");
     assert_eq!(python.api, 305);
-    assert_eq!(python.capabilities, vec!["spawn", "project-read"]);
+    assert_eq!(
+        python.capabilities,
+        vec!["spawn", "project-read", "project-write"]
+    );
     assert!(pluginmanifest::compatible(&python, HOST_PLUGIN_API));
 
     assert_eq!(python.lsp.len(), 1);
@@ -166,7 +172,10 @@ fn fixture_manifests_match_their_files() {
     assert_eq!(typescript.name, "TypeScript");
     assert_eq!(typescript.version, "0.1.0");
     assert_eq!(typescript.api, 305);
-    assert_eq!(typescript.capabilities, vec!["spawn", "project-read"]);
+    assert_eq!(
+        typescript.capabilities,
+        vec!["spawn", "project-read", "project-write"]
+    );
     assert!(pluginmanifest::compatible(&typescript, HOST_PLUGIN_API));
 
     assert_eq!(typescript.lsp.len(), 1);
@@ -606,7 +615,10 @@ fn native_fixture_manifests_match_their_files() {
     assert_eq!(gopls.name, "Go");
     assert_eq!(gopls.version, "0.1.0");
     assert_eq!(gopls.api, 305);
-    assert_eq!(gopls.capabilities, vec!["spawn", "project-read"]);
+    assert_eq!(
+        gopls.capabilities,
+        vec!["spawn", "project-read", "project-write"]
+    );
     assert!(pluginmanifest::compatible(&gopls, HOST_PLUGIN_API));
 
     assert_eq!(gopls.lsp.len(), 1);
@@ -629,7 +641,10 @@ fn native_fixture_manifests_match_their_files() {
     assert_eq!(clangd.name, "C/C++");
     assert_eq!(clangd.version, "0.1.0");
     assert_eq!(clangd.api, 305);
-    assert_eq!(clangd.capabilities, vec!["spawn", "project-read"]);
+    assert_eq!(
+        clangd.capabilities,
+        vec!["spawn", "project-read", "project-write"]
+    );
     assert!(pluginmanifest::compatible(&clangd, HOST_PLUGIN_API));
 
     assert_eq!(clangd.lsp.len(), 1);
@@ -662,7 +677,10 @@ fn native_fixture_manifests_match_their_files() {
     assert_eq!(rust_analyzer.name, "Rust");
     assert_eq!(rust_analyzer.version, "0.1.0");
     assert_eq!(rust_analyzer.api, 305);
-    assert_eq!(rust_analyzer.capabilities, vec!["spawn", "project-read"]);
+    assert_eq!(
+        rust_analyzer.capabilities,
+        vec!["spawn", "project-read", "project-write"]
+    );
     assert!(pluginmanifest::compatible(&rust_analyzer, HOST_PLUGIN_API));
 
     assert_eq!(rust_analyzer.lsp.len(), 1);

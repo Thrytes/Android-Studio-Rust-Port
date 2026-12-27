@@ -110,6 +110,7 @@ fix auth (`gh auth switch`, `gh auth login`) rather than rewriting the remote.
 - `src/sync.rs`, `src/resources.rs`, `src/findinfiles.rs`, `src/structure.rs` - discovery, resources, search, outline.
 - `src/history.rs`, `src/lines.rs`, `src/build.rs`, `src/apk.rs`, `src/adb.rs` - history, lines, build, artifacts, adb.
 - `src/processext.rs` - process helpers, including `hide_window` for native children.
+- `src/remu.rs` - managed REMU virtual-device subprocess (`remu start --control-stdin --adb-port 15555`); REMU source lives in `remu/`.
 - `src/bin/rust_studio.rs` - native window entry; `src/bin/fake_*.rs` - test stand-ins.
 - `tests/`, `fixtures/`, `docs/re/` - integration tests, sample apps, engineering notes.
 

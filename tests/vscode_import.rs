@@ -18,7 +18,10 @@ use std::sync::{Mutex, MutexGuard};
 use rstudio::studio::Studio;
 // `crate::vscodeimport` inside the library is `rstudio::vscodeimport` here:
 // an integration test is its own crate, linked against the library.
-use rstudio::vscodeimport::{map_settings, Mapped};
+use rstudio::vscodeimport::{
+    convert_snippet_body, map_extensions, map_keybindings, map_settings, parse_snippets, Mapped,
+    VscodeImportSelection,
+};
 
 /// `APPDATA` is process-wide, so tests in this binary run one at a time.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -74,7 +77,7 @@ fn vscode_user_dir(root: &Path) -> PathBuf {
     write(
         &user.join("keybindings.json"),
         r#"[
-    { "key": "ctrl+alt+l", "command": "editor.action.formatDocument" },
+    { "key": "ctrl+alt+f", "command": "editor.action.formatDocument" },
     { "key": "ctrl+k ctrl+s", "command": "-editor.action.insertSnippet" }
 ]
 "#,
@@ -454,5 +457,297 @@ fn mapped_vscode_settings_chain_into_the_portable_import() {
     // Skips never reach the portable importer at all.
     assert!(!applied.iter().any(|key| key == "editor.wordWrap"));
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn keybindings_map_supported_commands_and_skip_removals_and_chords() {
+    let json = r#"[
+        // formatting
+        { "key": "ctrl+alt+l", "command": "editor.action.formatDocument" },
+        { "key": "ctrl+s", "command": "workbench.action.files.save", "when": "editorFocus" },
+        { "key": "ctrl+k ctrl+s", "command": "workbench.action.files.save" },
+        { "key": "ctrl+alt+x", "command": "-editor.action.insertSnippet" },
+        { "key": "ctrl+alt+y", "command": "extension.unknownCommand" },
+        { "key": "ctrl+alt+", "command": "editor.action.formatDocument" }
+    ]"#;
+    let mapped = map_keybindings(json).unwrap();
+    assert_eq!(mapped.mapped.len(), 2, "{mapped:?}");
+    assert_eq!(mapped.mapped[0].action, "format");
+    assert_eq!(mapped.mapped[0].chord, "Ctrl+Alt+L");
+    assert_eq!(mapped.mapped[1].action, "save");
+    assert_eq!(mapped.mapped[1].chord, "Ctrl+S");
+    let reasons: Vec<&str> = mapped
+        .skipped
+        .iter()
+        .map(|item| item.reason.as_str())
+        .collect();
+    assert!(
+        reasons.contains(&"multi-chord keybindings are not supported"),
+        "{mapped:?}"
+    );
+    assert!(
+        reasons.contains(&"removal entries are not imported"),
+        "{mapped:?}"
+    );
+    assert!(
+        reasons.contains(&"no Rust Studio action for this VS Code command"),
+        "{mapped:?}"
+    );
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason.contains("unsupported key chord")),
+        "{mapped:?}"
+    );
+    assert!(map_keybindings("{\"a\": 1}")
+        .unwrap_err()
+        .contains("JSON array"));
+}
+
+#[test]
+fn snippet_parser_handles_jsonc_prefixes_bodies_and_tabstops() {
+    let json = r#"{
+        // comment
+        "Log debug": {
+            "prefix": ["logd", "ld"],
+            "body": ["Log.d(\"${1:TAG}\", \"$2\")", "$0"],
+            "description": "Log debug",
+        },
+        "Broken": { "prefix": "br", "body": [], }
+    }"#;
+    let parsed = parse_snippets(json, "snippets/kotlin.json").unwrap();
+    assert_eq!(parsed.snippets.len(), 1);
+    let snippet = &parsed.snippets[0];
+    assert_eq!(snippet.prefix, "logd");
+    assert_eq!(snippet.description, "Log debug");
+    assert_eq!(snippet.body, "Log.d(\"TAG\", \"$SLOT2$\")\n$END$");
+    assert_eq!(parsed.skipped.len(), 1);
+    assert!(parsed.skipped[0].contains("Broken"));
+    assert_eq!(
+        convert_snippet_body("cost is \\$5 ${1:name} $0"),
+        "cost is $5 name $END$"
+    );
+}
+
+#[test]
+fn extension_mapping_matches_catalog_and_explains_unsupported_ones() {
+    let json = r#"[
+        { "identifier": { "id": "redhat.java" }, "version": "1.30.0" },
+        { "identifier": { "id": "vscjava.vscode-gradle" }, "version": "3.13.4" },
+        "ms-python.python"
+    ]"#;
+    let mapped = map_extensions(json).unwrap();
+    assert_eq!(mapped.mapped.len(), 2);
+    assert_eq!(mapped.mapped[0].plugin_id, "java-lsp");
+    assert_eq!(mapped.mapped[1].plugin_id, "python-lsp");
+    assert_eq!(mapped.unsupported.len(), 1);
+    assert_eq!(mapped.unsupported[0].vscode_id, "vscjava.vscode-gradle");
+    assert!(mapped.unsupported[0]
+        .reason
+        .contains("does not run VS Code extension packages"));
+}
+
+#[test]
+fn vscode_wizard_previews_and_applies_real_changes_with_accurate_counts() {
+    let root = scratch("wizard-apply");
+    let user = vscode_user_dir(&root);
+    let (mut studio, _guard) = studio_for(&root);
+
+    // Detection uses APPDATA; point it at the scratch root that holds Code/User.
+    std::env::set_var("APPDATA", &root);
+    assert!(studio.detect_vscode_user_dir());
+    assert_eq!(studio.vscode_import_path, user.display().to_string());
+    // Return APPDATA to the scratch appdata so plugin folders stay isolated.
+    std::env::set_var("APPDATA", root.join("appdata"));
+
+    let plan = studio.vscode_import_plan.clone().expect("preview plan");
+    assert_eq!(plan.settings.applied.len(), 3);
+    assert_eq!(plan.settings.skipped.len(), 4);
+    assert_eq!(plan.keybindings.mapped.len(), 1);
+    assert_eq!(plan.keybindings.mapped[0].action, "format");
+    assert_eq!(plan.keybindings.skipped.len(), 1);
+    assert_eq!(plan.snippets.len(), 1);
+    assert_eq!(plan.extensions.mapped.len(), 2);
+    assert_eq!(plan.extensions.unsupported.len(), 1);
+    assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+
+    let report = studio.apply_selected_vscode_import().expect("apply");
+    assert_eq!(
+        report.settings_applied,
+        vec!["editor.fontSize", "editor.formatOnSave", "editor.tabSize"]
+    );
+    assert_eq!(report.keybindings_applied, vec!["format"]);
+    assert_eq!(report.snippets_imported, vec!["Log debug"]);
+    assert_eq!(report.plugins_installed, vec!["java-lsp", "python-lsp"]);
+    assert_eq!(report.skipped_settings, 4);
+    assert_eq!(report.skipped_keybindings, 1);
+    assert_eq!(report.skipped_snippets, 0);
+    assert_eq!(report.unsupported_extensions, 1);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let summary = report.summary();
+    assert!(
+        summary.contains(
+            "Imported 3 setting(s), 1 keybinding(s), 1 snippet(s), 2 new plugin manifest(s)"
+        ),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("Skipped 4 setting(s), 1 keybinding(s)"),
+        "{summary}"
+    );
+
+    // Real editor state changed.
+    assert_eq!(studio.editor_settings.font_size, 16.0);
+    assert_eq!(studio.editor_settings.tab_size, 2);
+    assert!(studio.editor_settings.format_on_save);
+    // Real keymap action bound (Ctrl+Alt+F is not the built-in format chord).
+    let chord = rstudio::keymap::parse_chord("ctrl+alt+f").unwrap();
+    assert_eq!(studio.keymap.action_for(&chord), Some("format"));
+    assert_eq!(
+        studio
+            .keymap
+            .action_for(&rstudio::keymap::parse_chord("ctrl+alt+l").unwrap()),
+        None,
+        "rebinding format replaces its old chord"
+    );
+    // Snippet stored with converted tabstops.
+    assert_eq!(studio.user_snippets.len(), 1);
+    assert!(studio.user_snippets[0].body.contains("$SLOT1$"));
+    // Catalog manifests were written, but the server is not claimed installed.
+    assert!(studio.plugin_installed_on_disk("java-lsp"));
+    assert!(studio.plugin_installed_on_disk("python-lsp"));
+    let rows = studio.catalog_plugin_rows();
+    let java = rows.iter().find(|row| row.id == "java-lsp").unwrap();
+    assert!(java.installed);
+    assert_eq!(
+        java.server_available,
+        rstudio::plugincatalog::server_available(
+            rstudio::plugincatalog::entry("java-lsp").unwrap()
+        )
+    );
+    assert!(!java.setup.is_ready() || java.server_available);
+    // Unsupported extension package was not installed or executed.
+    assert!(!studio.plugin_installed_on_disk("vscjava.vscode-gradle"));
+
+    // Persistence: a fresh Studio sees the imported editor settings, keymap,
+    // snippets and plugin manifests.
+    drop(studio);
+    let mut reopened = Studio::new(PathBuf::from("does-not-exist-rstudio.exe"));
+    reopened.restore_session = false;
+    assert_eq!(reopened.editor_settings.font_size, 16.0);
+    assert_eq!(reopened.editor_settings.tab_size, 2);
+    assert_eq!(reopened.keymap.action_for(&chord), Some("format"));
+    assert_eq!(reopened.user_snippets.len(), 1);
+    reopened.load_default_plugins();
+    assert!(reopened
+        .plugin_registry
+        .plugins()
+        .iter()
+        .any(|id| id == "java-lsp"));
+    assert!(reopened
+        .plugin_registry
+        .plugins()
+        .iter()
+        .any(|id| id == "python-lsp"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn vscode_wizard_applies_only_selected_categories_and_handles_missing_folder() {
+    let root = scratch("wizard-selection");
+    let user = vscode_user_dir(&root);
+    let (mut studio, _guard) = studio_for(&root);
+    studio.open_vscode_import();
+    // APPDATA is the scratch appdata, so automatic detection finds nothing;
+    // selecting the fixture folder manually is the fallback path.
+    assert!(studio.vscode_import_plan.is_none());
+    assert!(studio
+        .vscode_import_error
+        .clone()
+        .unwrap()
+        .contains("not found"));
+    studio.vscode_import_path = user.display().to_string();
+    studio.preview_vscode_import(&user);
+    let report = studio
+        .apply_vscode_import(VscodeImportSelection {
+            settings: true,
+            keybindings: false,
+            snippets: false,
+            extensions: false,
+        })
+        .unwrap();
+    assert_eq!(report.settings_applied.len(), 3);
+    assert_eq!(report.skipped_settings, 4);
+    assert!(report.keybindings_applied.is_empty());
+    assert!(report.snippets_imported.is_empty());
+    assert!(report.plugins_installed.is_empty());
+    assert_eq!(report.skipped_keybindings, 0);
+    assert_eq!(report.skipped_snippets, 0);
+    assert_eq!(report.unsupported_extensions, 0);
+    assert_eq!(studio.editor_settings.font_size, 16.0);
+    assert!(studio
+        .keymap
+        .action_for(&rstudio::keymap::parse_chord("ctrl+alt+f").unwrap())
+        .is_none());
+    assert!(studio.user_snippets.is_empty());
+    assert!(!studio.plugin_installed_on_disk("java-lsp"));
+
+    studio.preview_vscode_import(&root.join("missing-vscode-folder"));
+    assert!(studio.vscode_import_plan.is_none());
+    let error = studio.vscode_import_error.clone().unwrap();
+    assert!(error.contains("not found"), "{error}");
+    assert!(studio
+        .apply_selected_vscode_import()
+        .unwrap_err()
+        .contains("No VS Code import preview"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn vscode_wizard_reports_parse_warnings_and_keeps_other_categories() {
+    let root = scratch("wizard-warnings");
+    let user = root.join("Code").join("User");
+    write(&user.join("settings.json"), r#"{ "editor.fontSize": 0 }"#);
+    write(&user.join("keybindings.json"), "{ not json");
+    write(&user.join("snippets").join("bad.json"), "[]");
+    write(
+        &user.join("extensions.json"),
+        r#"[{ "identifier": { "id": "redhat.java" } }]"#,
+    );
+    let (mut studio, _guard) = studio_for(&root);
+    studio.preview_vscode_import(&user);
+    let plan = studio
+        .vscode_import_plan
+        .clone()
+        .expect("plan despite warnings");
+    assert_eq!(plan.warnings.len(), 2, "{:?}", plan.warnings);
+    assert!(plan
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("keybindings.json")));
+    assert!(plan
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("snippets/bad.json")));
+    assert_eq!(
+        plan.settings
+            .applied
+            .get("editor.fontSize")
+            .map(String::as_str),
+        Some("0")
+    );
+    assert_eq!(plan.extensions.mapped.len(), 1);
+    let report = studio
+        .apply_vscode_import(VscodeImportSelection {
+            settings: false,
+            keybindings: false,
+            snippets: false,
+            extensions: true,
+        })
+        .unwrap();
+    assert_eq!(report.plugins_installed, vec!["java-lsp"]);
     let _ = std::fs::remove_dir_all(&root);
 }

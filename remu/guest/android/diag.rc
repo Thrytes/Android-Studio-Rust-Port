@@ -1,0 +1,16 @@
+# REMU bring-up diagnostic init script.
+#
+# Booted with androidboot.init_rc=/metadata/diag.rc so that init parses this
+# file instead of the default boot scripts. It imports the stock init.rc
+# unchanged and adds log forwarding to the serial console, so the normal
+# Android boot is preserved (stock init stays PID 1, SELinux enforcing).
+import /system/etc/init/hw/init.rc
+
+service remu-logcat /system/bin/logcat -b all -v epoch -f /dev/console
+    class late_start
+    user root
+    group root log
+    disabled
+
+on boot
+    start remu-logcat

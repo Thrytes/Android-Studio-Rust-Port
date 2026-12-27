@@ -53,10 +53,33 @@ languages:
 - **Tool windows (M3, done for command-backed windows).** `[contributes.toolwindows.<key>]`
   runs a plugin command hidden from the **Plugin Tools** dialog (Build panel)
   and shows its output; the Dart & Flutter fixture contributes Flutter DevTools.
-- **One-click installs (catalog).** The Plugins dialog lists ready manifests for
-  32 plugins - 26 language servers and 6 tool-window lint/format tools - with
-  an **Install** button and a server-on-PATH status; no manual folder copy is
-  needed. It writes `plugin.toml` only and never downloads servers.
+- **One-click installs (catalog).** The Plugins dialog lists **125 plugins** -
+  **59 language servers** and **66 tool-window tools** - grouped by category,
+  with explicit setup states (not installed, manifest only, toolchain missing,
+  disabled, server present, ready), **Install**, **Set up**, cancel/retry and
+  enable/disable/remove actions. Guided setup runs supported distribution
+  commands hidden and pumped by `Studio::poll`; it never marks an entry ready
+  just because a manifest was written. Only entries with a fresh real-server
+  run (13 at present: toml, xml, markdown, graphql, proto, terraform-ls and
+  six CLI tools plus previously proven servers) are labelled verified in the
+  marketplace; the rest are labelled manifest validated only.
+- **VS Code import wizard.** The Welcome/Projects **Import from VS Code**
+  tile, Settings → **Import from VS Code...**, the Plugins dialog and the
+  Plugin Manager all open the same wizard. It detects or takes a VS Code user
+  folder, previews mapped and skipped settings, keybindings, snippets and
+  extension-to-catalog matches, then applies the selected subset and persists
+  it. VS Code extension packages are never executed; unmatched extensions are
+  listed with a reason. It works without an open project, and a missing VS Code
+  folder keeps the wizard open for manual folder entry.
+- **Per-plugin verification evidence.** `target/acceptance/catalog-inventory.json`
+  + `.md` (written by the deterministic `catalog_acceptance` test) list every
+  catalog entry with executable, arguments, extensions, install method,
+  prerequisites, historical verification and fixture. The opt-in real-tool
+  run writes `target/acceptance/catalog-acceptance.json` + `.md` with per-entry
+  states (Pass / Partial / Failed / Blocked / Unsupported / Untested) and per
+  step results (init, diagnostics, completion, hover, navigation, symbols,
+  formatting, shutdown). Deterministic acceptance tests cover all 59 LSP
+  fixtures.
 - **Built-in syntax colouring (M3, basic).** `src/highlight.rs` colours Dart
   and the common plugin languages (keywords, comments, strings, numbers,
   annotations) in the editor, including the incremental token path; it is a

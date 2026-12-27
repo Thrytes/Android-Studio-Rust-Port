@@ -1,23 +1,45 @@
 # Importing VS Code settings
 
-There is **no VS Code importer in Rust Studio**. What exists is a library
-function that maps a VS Code `settings.json` into Rust Studio's portable
-settings, plus the portable settings import in the Settings dialog. This page
-documents both, and nothing else.
+Rust Studio has a **VS Code import wizard** plus two library helpers:
+`vscodeimport::map_settings` and `Studio::import_portable_settings` for Rust
+Studio's own portable JSON format.
 
-## What works today
+Open the wizard from the **Welcome → Projects** tile **Import from VS Code**
+(works without an open project), **Welcome → Plugins**, **Welcome → Settings**,
+**Settings → Portable & import → Import from VS Code...**, the Plugin Manager or
+the Marketplace-adjacent plugin pages. Every entry point calls the same
+`Studio::open_vscode_import` wizard. If no VS Code user folder is found, the
+wizard stays open with a clear message and accepts a typed folder path (with
+**Detect** and **Preview** buttons). VS Code extension packages are never
+executed; only manifests mapped to the Rust Studio catalog are written.
 
-### `vscodeimport::map_settings` (library function only)
+## VS Code import wizard
 
-`src/vscodeimport.rs` exposes `map_settings(json: &str) -> Result<Mapped, String>`.
-It accepts VS Code's `settings.json` as JSONC (line and block comments,
-trailing commas and a leading BOM are tolerated), requires a top-level JSON
-object, and returns:
+`Studio::open_vscode_import` detects a user folder under `%APPDATA%` (`Code`,
+`Code - Insiders`, `VSCodium`) or accepts a typed path. `preview_vscode_import`
+reads these files when present and produces a `VscodeImportPlan`:
 
-- `applied` - Rust Studio portable key -> stringified value, sorted by key;
-- `skipped` - keys that were not applied, sorted by key.
+- `settings.json` - JSONC (comments, trailing commas, leading BOM) mapped with
+  `vscodeimport::map_settings`.
+- `keybindings.json` - supported commands mapped into the active keymap
+  profile; removals, chords and unknown commands are skipped.
+- `snippets/*.json` - parsed into user snippets; unsupported prefixes or
+  invalid files become warnings or skipped items.
+- `extensions.json` - extension ids matched against the Rust Studio catalog;
+  unmatched extensions are listed with a reason.
 
-Mapping table (exact - these are the only keys it maps):
+The wizard lets you select which categories to apply. `apply_selected_vscode_import`
+(or `apply_vscode_import(selection)`) applies each selected part through the
+existing appliers, persists settings/keymaps/snippets, installs only the
+matched catalog manifests, and returns a `VscodeImportReport` whose summary
+shows applied and skipped counts. Missing or invalid files are reported as
+warnings, and the other categories still import. Errors are shown in the
+dialog; nothing is applied when no preview exists.
+
+### Exact settings mapping
+
+`vscodeimport::map_settings(json) -> Result<Mapped, String>` maps only keys
+with identical meaning:
 
 | VS Code key | Rust Studio key |
 | --- | --- |
@@ -25,27 +47,18 @@ Mapping table (exact - these are the only keys it maps):
 | `editor.tabSize` | `editor.tabSize` |
 | `editor.formatOnSave` | `editor.formatOnSave` |
 
-Value and skip rules:
+- Scalar values (string, number, boolean) are stringified. Objects, arrays and
+  `null` skip the key, even when the key is mapped.
+- Every other VS Code key is skipped (for example `editor.wordWrap`,
+  `editor.lineNumbers`, `workbench.colorTheme`, `files.exclude`).
+- Malformed JSON is `invalid VS Code settings JSON: ...`; a non-object top
+  level is `VS Code settings must be a JSON object.`.
+- `Mapped::applied` is a sorted map; `Mapped::skipped` is sorted.
 
-- Scalar values are stringified: a string as-is, a number as its JSON text
-  (`14`, `13.5`), a boolean as `true` / `false`.
-- A key is skipped when it is not in the mapping table - every other VS Code
-  key, including near misses like `editor.wordWrap`.
-- A key is also skipped when its value is an object, an array or `null`, even
-  if the key is mapped (`{"editor.fontSize": {"value": 14}}` skips
-  `editor.fontSize`).
+## Portable settings import (Settings dialog)
 
-Malformed JSON is `invalid VS Code settings JSON: ...`; valid JSON whose
-top-level value is not an object (`[]`, `null`, `"text"`) is
-`VS Code settings must be a JSON object.`.
-
-No UI calls `map_settings`: there is no menu item, button or command for it.
-
-### Portable settings import (Settings dialog)
-
-Settings -> Portable settings -> Import applies Rust Studio's own format: a
-flat JSON object whose values are all strings. Export in the same section
-writes that format.
+**Settings → Portable & import → Import** applies Rust Studio's own format: a
+flat JSON object whose values are all strings. **Export** writes that format.
 
 ```json
 {
@@ -71,93 +84,24 @@ writes that format.
 - JSONC is **not** accepted here: comments and trailing commas are a parse
   error.
 
-Tested by: `tests/vscode_import.rs` (10 tests).
-
 ## What does not work
 
-- **No VS Code import UI** - no product code reads a VS Code user directory.
-- **`keybindings.json` - not supported.** Keybindings are not imported.
-- **Snippets (`snippets/*.json`) - not supported.** There is no snippet
-  import.
-- **Extensions (`extensions.json`) - not supported.** VS Code extensions do
-  not run in Rust Studio; see [plugins.md](plugins.md).
-- **No end-to-end conversion.** A real VS Code `settings.json` is rejected by
-  the portable importer (non-string values, JSONC). `map_settings` handles it
-  but is not wired to the importer, so the portable JSON has to be written by
-  hand.
+- VS Code extension code is not run. Extensions only map to Rust Studio
+  catalog manifests where the wizard finds a supported equivalent; other
+  extensions are reported as unsupported.
+- Keybindings that use multi-key chords, removals or commands Rust Studio does
+  not implement are skipped (not imported).
+- Snippets keep Rust Studio's snippet format after conversion; VS Code-only
+  snippet features that have no Rust Studio equivalent are not guaranteed.
+- The portable JSON importer does not accept JSONC or non-string values; use
+  the VS Code wizard for a real `settings.json`.
 
-Dart/Flutter tooling is delivered differently, through Rust Studio plugins -
-see [flutter.md](flutter.md).
+Dart/Flutter tooling is delivered through Rust Studio plugins - see
+[flutter.md](flutter.md). Plugin catalogs and installation are described in
+[plugins.md](plugins.md).
 
-## Worked example
+## Tests
 
-`settings.json`:
-
-```jsonc
-// VS Code user settings
-{
-    "editor.fontSize": 14,
-    "editor.tabSize": 4,
-    "editor.formatOnSave": true,
-    "editor.wordWrap": "on",
-    "editor.lineNumbers": "relative",
-    "editor.rulers": [80, 120],
-    "workbench.colorTheme": "Default Dark Modern",
-    "files.exclude": {
-        "**/.git": true
-    },
-}
-```
-
-`map_settings` result:
-
-applied (sorted):
-
-| Rust Studio key | Value |
-| --- | --- |
-| `editor.fontSize` | `"14"` |
-| `editor.formatOnSave` | `"true"` |
-| `editor.tabSize` | `"4"` |
-
-skipped (sorted): `editor.lineNumbers`, `editor.rulers`, `editor.wordWrap`,
-`files.exclude`, `workbench.colorTheme`.
-
-`applied` is already key -> string, the same shape the portable importer
-accepts, so the portable file for those entries would be:
-
-```json
-{
-  "editor.fontSize": "14",
-  "editor.formatOnSave": "true",
-  "editor.tabSize": "4"
-}
-```
-
-No code writes that file for you.
-
-## Troubleshooting
-
-- **`editor.wordWrap` is skipped** - it is an enum (`off`, `on`,
-  `wordWrapColumn`, `bounded`), while Rust Studio's nearest key
-  `editor.softWrap` is a boolean. Not the same setting, so it is not guessed.
-- **`workbench.colorTheme` is skipped** - it names a theme, while Rust
-  Studio's `theme.light` is a boolean (and `preview.theme` is a different
-  concept). No identical counterpart.
-- **`files.exclude` is skipped** - it is a map of glob patterns used to hide
-  files. Rust Studio's nearest key `search.excludes` is a semicolon-separated
-  list of folder names for search, which is not the same setting. The value is
-  also an object, so it would be skipped anyway.
-- **`editor.fontSize must be a string value.`** - a real VS Code
-  `settings.json` was given to the portable importer, which only takes string
-  values.
-- **Import fails on a file with comments** - portable import does not accept
-  JSONC. Remove comments and trailing commas first, or read the file with
-  `map_settings`, which does accept JSONC.
-- **`Expected a JSON object of settings.`** - the file is an array, e.g.
-  `keybindings.json` or `extensions.json`, or a top-level `null`/string.
-- **`invalid VS Code settings JSON: ...`** - `map_settings` got malformed JSON
-  (empty input, unbalanced braces, single-quoted keys).
-- **`VS Code settings must be a JSON object.`** - `map_settings` got valid
-  JSON whose top-level value is an array, `null` or a string.
-- **Nothing changed after importing unknown keys** - unknown keys are ignored
-  by design; the Settings dialog lists only what was applied.
+- `tests/vscode_import.rs` - 16 tests covering settings/keybindings/snippets/
+  extensions mapping, the preview/apply wizard, selection handling, missing
+  folders and warnings, plus the portable importer format.

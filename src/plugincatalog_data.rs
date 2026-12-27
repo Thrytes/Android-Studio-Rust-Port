@@ -1,0 +1,1075 @@
+//! Catalog metadata, setup state and additional catalog entries.
+//!
+//! The first 32 entries live in `plugincatalog.rs`. This module adds the
+//! metadata every entry shares (category, VS Code equivalent, real-server
+//! verification, install method) and the newer entries, written with small
+//! manifest macros so the data stays compact and consistent.
+
+use crate::plugincatalog::CatalogEntry;
+
+/// One broad ecosystem group used by the marketplace filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    AndroidJvm,
+    Web,
+    Backend,
+    Systems,
+    Databases,
+    Documentation,
+    Infrastructure,
+    Scripting,
+    GameDev,
+    FormattingLinting,
+}
+
+impl Category {
+    /// Filter order in the marketplace; "All" is added by the UI.
+    pub const ALL: [Category; 10] = [
+        Category::AndroidJvm,
+        Category::Web,
+        Category::Backend,
+        Category::Systems,
+        Category::Databases,
+        Category::Documentation,
+        Category::Infrastructure,
+        Category::Scripting,
+        Category::GameDev,
+        Category::FormattingLinting,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::AndroidJvm => "Android & JVM",
+            Category::Web => "Web & Frontend",
+            Category::Backend => "Backend & Languages",
+            Category::Systems => "Systems",
+            Category::Databases => "Databases",
+            Category::Documentation => "Documentation",
+            Category::Infrastructure => "Infrastructure",
+            Category::Scripting => "Scripting",
+            Category::GameDev => "Game Development",
+            Category::FormattingLinting => "Formatting & Linting",
+        }
+    }
+}
+
+/// How far an entry was actually verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verification {
+    /// A real server or tool was started and answered requests on `date`.
+    Server {
+        date: &'static str,
+        capabilities: &'static str,
+    },
+    /// Manifest parses and resolves; no real-server run was recorded yet.
+    ManifestOnly,
+}
+
+impl Verification {
+    pub fn is_server_verified(self) -> bool {
+        matches!(self, Verification::Server { .. })
+    }
+
+    pub fn capabilities(self) -> &'static str {
+        match self {
+            Verification::Server { capabilities, .. } => capabilities,
+            Verification::ManifestOnly => "",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Verification::Server { date, capabilities } => {
+                format!("real server run verified {date}: {capabilities}")
+            }
+            Verification::ManifestOnly => {
+                "manifest validated only; no real-server run recorded".to_string()
+            }
+        }
+    }
+}
+
+/// One guided install command for a missing external tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallCommand {
+    pub program: String,
+    pub args: Vec<String>,
+    pub display: String,
+    /// Extra environment variables for the child process (for example GOBIN).
+    pub env: Vec<(&'static str, String)>,
+    /// True when the command installs into the Rust Studio managed tools folder.
+    pub managed: bool,
+}
+
+/// How the required external tool for an entry can be installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallMethod {
+    Npm(&'static str),
+    Cargo(&'static str),
+    Go(&'static str),
+    Pip(&'static str),
+    Gem(&'static str),
+    Dotnet(&'static str),
+    Winget(&'static str),
+    /// SDK download or toolchain component; setup guidance only.
+    Manual,
+}
+
+impl InstallMethod {
+    /// Program whose presence is required before the guided command can run.
+    pub fn toolchain_program(self) -> Option<&'static str> {
+        match self {
+            InstallMethod::Npm(_) => Some("npm"),
+            InstallMethod::Cargo(_) => Some("cargo"),
+            InstallMethod::Go(_) => Some("go"),
+            InstallMethod::Pip(_) => Some("pip"),
+            InstallMethod::Gem(_) => Some("gem"),
+            InstallMethod::Dotnet(_) => Some("dotnet"),
+            InstallMethod::Winget(_) => Some("winget"),
+            InstallMethod::Manual => None,
+        }
+    }
+
+    /// Short label for docs and the per-entry installation report.
+    pub fn label(self) -> &'static str {
+        match self {
+            InstallMethod::Npm(_) => "npm (managed tools folder)",
+            InstallMethod::Cargo(_) => "cargo (managed tools folder)",
+            InstallMethod::Go(_) => "go install (managed tools folder)",
+            InstallMethod::Pip(_) => "pip --prefix (managed tools folder)",
+            InstallMethod::Gem(_) => "gem (managed tools folder)",
+            InstallMethod::Dotnet(_) => "dotnet tool (managed tools folder)",
+            InstallMethod::Winget(_) => "winget (system-wide, needs approval)",
+            InstallMethod::Manual => "manual setup required",
+        }
+    }
+
+    /// Guided command that installs the tool, or `None` for manual setups.
+    ///
+    /// Kept for callers that only need to know whether guided setup exists or
+    /// want the plain command text. Installation itself uses
+    /// [`InstallMethod::command_in`] so tools go into the IDE-managed folder.
+    pub fn command(self) -> Option<InstallCommand> {
+        let (program, args): (&str, Vec<String>) = match self {
+            InstallMethod::Npm(spec) => {
+                let mut args = vec!["install".to_string(), "-g".to_string()];
+                args.extend(spec.split_whitespace().map(str::to_string));
+                ("npm", args)
+            }
+            InstallMethod::Cargo(spec) => {
+                let mut args = vec!["install".to_string()];
+                args.extend(spec.split_whitespace().map(str::to_string));
+                ("cargo", args)
+            }
+            InstallMethod::Go(spec) => ("go", vec!["install".to_string(), spec.to_string()]),
+            InstallMethod::Pip(spec) => ("pip", vec!["install".to_string(), spec.to_string()]),
+            InstallMethod::Gem(spec) => ("gem", vec!["install".to_string(), spec.to_string()]),
+            InstallMethod::Dotnet(spec) => (
+                "dotnet",
+                vec![
+                    "tool".to_string(),
+                    "install".to_string(),
+                    "--global".to_string(),
+                    spec.to_string(),
+                ],
+            ),
+            InstallMethod::Winget(id) => (
+                "winget",
+                vec![
+                    "install".to_string(),
+                    "--id".to_string(),
+                    id.to_string(),
+                    "-e".to_string(),
+                    "--accept-source-agreements".to_string(),
+                    "--accept-package-agreements".to_string(),
+                ],
+            ),
+            InstallMethod::Manual => return None,
+        };
+        let display = format!("{program} {}", args.join(" "));
+        Some(InstallCommand {
+            program: program.to_string(),
+            args,
+            display,
+            env: Vec::new(),
+            managed: false,
+        })
+    }
+
+    /// Guided command that installs into `root` (the Rust Studio managed
+    /// tools folder) where the package manager supports a local prefix.
+    ///
+    /// `winget` always installs system-wide; its command keeps that behavior
+    /// and is marked unmanaged, so the UI only runs it after the user clicks
+    /// Install and shows that it changes the system.
+    pub fn command_in(self, root: &std::path::Path) -> Option<InstallCommand> {
+        match self {
+            InstallMethod::Npm(spec) => {
+                let prefix = root.join("npm");
+                let mut args = vec![
+                    "install".to_string(),
+                    "--global".to_string(),
+                    "--prefix".to_string(),
+                    prefix.display().to_string(),
+                ];
+                args.extend(spec.split_whitespace().map(str::to_string));
+                let display = format!("npm {}", args.join(" "));
+                Some(InstallCommand {
+                    program: "npm".to_string(),
+                    args,
+                    display,
+                    env: vec![("npm_config_prefix", prefix.display().to_string())],
+                    managed: true,
+                })
+            }
+            InstallMethod::Pip(spec) => {
+                let prefix = root.join("python");
+                let args = vec![
+                    "install".to_string(),
+                    "--prefix".to_string(),
+                    prefix.display().to_string(),
+                    spec.to_string(),
+                ];
+                Some(InstallCommand {
+                    program: "pip".to_string(),
+                    args,
+                    display: format!("pip install --prefix {}", prefix.display()),
+                    env: Vec::new(),
+                    managed: true,
+                })
+            }
+            InstallMethod::Cargo(spec) => {
+                let cargo_root = root.join("cargo");
+                let mut args = vec![
+                    "install".to_string(),
+                    "--root".to_string(),
+                    cargo_root.display().to_string(),
+                ];
+                args.extend(spec.split_whitespace().map(str::to_string));
+                let display = format!("cargo {}", args.join(" "));
+                Some(InstallCommand {
+                    program: "cargo".to_string(),
+                    args,
+                    display,
+                    env: Vec::new(),
+                    managed: true,
+                })
+            }
+            InstallMethod::Go(spec) => {
+                let go_bin = root.join("go").join("bin");
+                let args = vec!["install".to_string(), spec.to_string()];
+                let display = format!("go {}", args.join(" "));
+                Some(InstallCommand {
+                    program: "go".to_string(),
+                    args,
+                    display,
+                    env: vec![("GOBIN", go_bin.display().to_string())],
+                    managed: true,
+                })
+            }
+            InstallMethod::Gem(spec) => {
+                let gem_root = root.join("gem");
+                let gem_bin = gem_root.join("bin");
+                let args = vec![
+                    "install".to_string(),
+                    "--install-dir".to_string(),
+                    gem_root.display().to_string(),
+                    "--bindir".to_string(),
+                    gem_bin.display().to_string(),
+                    spec.to_string(),
+                ];
+                let display = format!("gem {}", args.join(" "));
+                Some(InstallCommand {
+                    program: "gem".to_string(),
+                    args,
+                    display,
+                    env: Vec::new(),
+                    managed: true,
+                })
+            }
+            InstallMethod::Dotnet(spec) => {
+                let dotnet_root = root.join("dotnet");
+                let args = vec![
+                    "tool".to_string(),
+                    "install".to_string(),
+                    "--tool-path".to_string(),
+                    dotnet_root.display().to_string(),
+                    spec.to_string(),
+                ];
+                let display = format!("dotnet {}", args.join(" "));
+                Some(InstallCommand {
+                    program: "dotnet".to_string(),
+                    args,
+                    display,
+                    env: Vec::new(),
+                    managed: true,
+                })
+            }
+            InstallMethod::Winget(_) => self.command().map(|mut command| {
+                command.display = format!("{} (system-wide)", command.display);
+                command
+            }),
+            InstallMethod::Manual => None,
+        }
+    }
+}
+
+/// Root folder for IDE-managed language servers and tools.
+///
+/// On Windows this is `%APPDATA%\RustStudio\tools`. Other platforms use
+/// `$HOME/.rust-studio/tools`.
+pub fn managed_tools_root() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        let appdata = std::env::var_os("APPDATA")?;
+        Some(
+            std::path::PathBuf::from(appdata)
+                .join("RustStudio")
+                .join("tools"),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            std::path::PathBuf::from(home)
+                .join(".rust-studio")
+                .join("tools"),
+        )
+    }
+}
+
+/// Shared metadata for a catalog entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntryMetadata {
+    pub category: Category,
+    /// Comma-separated VS Code extension ids that this plugin replaces.
+    pub vscode_extension: &'static str,
+    pub verification: Verification,
+    pub install: InstallMethod,
+}
+
+/// Where one catalog entry is in the setup sequence.
+///
+/// A written manifest is never reported as an installed server: the states
+/// separate the manifest, the executable, the toolchain and a verified server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupState {
+    NotInstalled,
+    Disabled,
+    ToolchainMissing(&'static str),
+    InstalledServerMissing,
+    ServerPresent,
+    Ready,
+}
+
+impl SetupState {
+    pub fn label(self) -> String {
+        match self {
+            SetupState::NotInstalled => "not installed".to_string(),
+            SetupState::Disabled => "manifest installed (disabled)".to_string(),
+            SetupState::ToolchainMissing(program) => format!(
+                "manifest installed; server executable missing; toolchain '{program}' missing"
+            ),
+            SetupState::InstalledServerMissing => {
+                "manifest installed; server executable missing".to_string()
+            }
+            SetupState::ServerPresent => {
+                "manifest installed; server executable present; not yet verified".to_string()
+            }
+            SetupState::Ready => "ready for use (server initialized)".to_string(),
+        }
+    }
+
+    pub fn is_ready(self) -> bool {
+        matches!(self, SetupState::Ready)
+    }
+
+    pub fn manifest_installed(self) -> bool {
+        !matches!(self, SetupState::NotInstalled)
+    }
+
+    pub fn toolchain_missing(self) -> Option<&'static str> {
+        match self {
+            SetupState::ToolchainMissing(program) => Some(program),
+            _ => None,
+        }
+    }
+}
+
+/// Metadata for `id`, or `None` for an unknown id.
+pub fn metadata(id: &str) -> Option<EntryMetadata> {
+    metadata_core(id)
+        .or_else(|| metadata_new_lsp(id))
+        .or_else(|| metadata_new_cli(id))
+}
+
+/// The catalog entry whose VS Code extension id matches `vscode_id`.
+pub fn plugin_for_vscode_extension(vscode_id: &str) -> Option<&'static CatalogEntry> {
+    let wanted = vscode_id.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    crate::plugincatalog::entries().iter().find(|entry| {
+        metadata(entry.id).is_some_and(|meta| {
+            meta.vscode_extension
+                .split(',')
+                .any(|id| id.trim().eq_ignore_ascii_case(wanted))
+        })
+    })
+}
+
+/// Setup state for `entry` given whether its manifest folder exists.
+pub fn setup_state(
+    entry: &CatalogEntry,
+    installed: bool,
+    disabled: bool,
+    verified_on_this_machine: bool,
+) -> SetupState {
+    if !installed {
+        return SetupState::NotInstalled;
+    }
+    if disabled {
+        return SetupState::Disabled;
+    }
+    let meta = metadata(entry.id);
+    if !crate::plugincatalog::server_available(entry) {
+        if let Some(program) = meta
+            .map(|meta| meta.install)
+            .and_then(InstallMethod::toolchain_program)
+        {
+            if crate::pluginlsp::resolve(program).is_none() {
+                return SetupState::ToolchainMissing(program);
+            }
+        }
+        return SetupState::InstalledServerMissing;
+    }
+    if verified_on_this_machine {
+        SetupState::Ready
+    } else {
+        SetupState::ServerPresent
+    }
+}
+
+/// Additional entries: language servers first, then CLI tools.
+pub fn extra_entries() -> &'static [CatalogEntry] {
+    static ALL: std::sync::OnceLock<Vec<CatalogEntry>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all = extra_lsp_entries().to_vec();
+        all.extend_from_slice(extra_cli_entries());
+        all
+    })
+}
+
+macro_rules! lsp_manifest {
+    ($id:literal, $name:literal, $lang:literal, $command:literal, $args:literal, [$($ext:literal),+ $(,)?]) => {
+        concat!(
+            "id = \"", $id, "\"\nname = \"", $name, "\"\nversion = \"0.1.0\"\napi = 305\n",
+            "capabilities = [\"spawn\", \"project-read\", \"project-write\"]\n\n",
+            "[contributes.lsp.", $lang, "]\ncommand = \"", $command, "\"\n",
+            $args,
+            "\n[contributes.filetypes]\n",
+            $( $ext, " = \"", $lang, "\"\n", )+
+        )
+    };
+}
+
+macro_rules! tool_manifest {
+    ($id:literal, $name:literal, $key:literal, $label:literal, $command:literal) => {
+        concat!(
+            "id = \"",
+            $id,
+            "\"\nname = \"",
+            $name,
+            "\"\nversion = \"0.1.0\"\napi = 305\n",
+            "capabilities = [\"spawn\", \"project-read\", \"project-write\"]\n\n",
+            "[contributes.toolwindows.",
+            $key,
+            "]\nlabel = \"",
+            $label,
+            "\"\n",
+            "command = \"",
+            $command,
+            "\"\nrequires = [\"project\"]\n"
+        )
+    };
+}
+
+fn metadata_core(id: &str) -> Option<EntryMetadata> {
+    use Category::*;
+    use InstallMethod::*;
+    use Verification::*;
+    let server = |capabilities: &'static str| Server {
+        date: "2026-12-24",
+        capabilities,
+    };
+    let (category, vscode_extension, verification, install) = match id {
+        "dart-flutter" => (
+            AndroidJvm,
+            "Dart.dart, Dart-Code.flutter",
+            ManifestOnly,
+            Manual,
+        ),
+        "python-lsp" => (
+            Backend,
+            "ms-python.python, ms-pyright.pyright",
+            ManifestOnly,
+            Npm("pyright"),
+        ),
+        "typescript-lsp" => (
+            Web,
+            "",
+            ManifestOnly,
+            Npm("typescript typescript-language-server"),
+        ),
+        "gopls" => (
+            Backend,
+            "golang.go",
+            ManifestOnly,
+            Go("golang.org/x/tools/gopls@latest"),
+        ),
+        "rust-analyzer" => (Systems, "rust-lang.rust-analyzer", ManifestOnly, Manual),
+        "clangd" => (
+            Systems,
+            "llvm-vs-code-extensions.vscode-clangd",
+            ManifestOnly,
+            Manual,
+        ),
+        "java-lsp" => (AndroidJvm, "redhat.java", ManifestOnly, Manual),
+        "kotlin-lsp" => (AndroidJvm, "fwcd.kotlin", ManifestOnly, Manual),
+        "ruby-lsp" => (
+            Backend,
+            "castwide.solargraph",
+            ManifestOnly,
+            Gem("solargraph"),
+        ),
+        "php-lsp" => (
+            Backend,
+            "bmewburn.vscode-intelephense-client",
+            ManifestOnly,
+            Npm("intelephense"),
+        ),
+        "swift-lsp" => (Backend, "swiftlang.swift-vscode", ManifestOnly, Manual),
+        "csharp-lsp" => (Backend, "ms-dotnettools.csharp", ManifestOnly, Manual),
+        "lua-lsp" => (Scripting, "sumneko.lua", ManifestOnly, Manual),
+        "yaml-lsp" => (
+            Infrastructure,
+            "redhat.vscode-yaml",
+            ManifestOnly,
+            Npm("yaml-language-server"),
+        ),
+        "json-lsp" => (Web, "", ManifestOnly, Npm("vscode-langservers-extracted")),
+        "html-lsp" => (Web, "", ManifestOnly, Npm("vscode-langservers-extracted")),
+        "css-lsp" => (Web, "", ManifestOnly, Npm("vscode-langservers-extracted")),
+        "shellscript-lsp" => (
+            Scripting,
+            "mads-hartmann.bash-ide-vscode",
+            ManifestOnly,
+            Npm("bash-language-server"),
+        ),
+        "sql-lsp" => (
+            Databases,
+            "",
+            ManifestOnly,
+            Go("github.com/sqls-server/sqls@latest"),
+        ),
+        "toml-lsp" => (
+            Backend,
+            "tamasfe.even-better-toml",
+            server("diagnostics, hover, document symbols"),
+            Cargo("taplo-cli --locked"),
+        ),
+        "xml-lsp" => (
+            Documentation,
+            "redhat.vscode-xml",
+            server("diagnostics, hover, document symbols"),
+            Manual,
+        ),
+        "markdown-lsp" => (
+            Documentation,
+            "",
+            server("document symbols, diagnostics"),
+            Manual,
+        ),
+        "graphql-lsp" => (
+            Web,
+            "GraphQL.vscode-graphql",
+            server("diagnostics, hover, document symbols"),
+            Npm("graphql-language-service-cli"),
+        ),
+        "protobuf-lsp" => (
+            Backend,
+            "zxh404.vscode-proto3",
+            server("diagnostics, hover, document symbols"),
+            Cargo("protols"),
+        ),
+        "terraform-lsp" => (
+            Infrastructure,
+            "hashicorp.terraform",
+            server("diagnostics, hover, document symbols"),
+            Manual,
+        ),
+        "dockerfile-lsp" => (
+            Infrastructure,
+            "ms-azuretools.vscode-docker",
+            server("hover"),
+            Npm("dockerfile-language-server-nodejs"),
+        ),
+        "ktlint" => (
+            FormattingLinting,
+            "",
+            server("lint report; exit code 0 with findings"),
+            Manual,
+        ),
+        "detekt" => (
+            FormattingLinting,
+            "",
+            server("lint report; exit code 1 on findings"),
+            Manual,
+        ),
+        "checkstyle" => (
+            FormattingLinting,
+            "shengchen.vscode-checkstyle",
+            server("lint report; exit code 0 with findings"),
+            Manual,
+        ),
+        "plantuml" => (
+            Documentation,
+            "jebbs.plantuml",
+            server("writes SVG; exit code 0"),
+            Manual,
+        ),
+        "sqlfluff" => (
+            FormattingLinting,
+            "sqlfluff.vscode-sqlfluff",
+            server("lint report; exit code 1 on findings"),
+            Pip("sqlfluff"),
+        ),
+        "yamllint" => (
+            FormattingLinting,
+            "",
+            server("lint report; exit code 1 on findings"),
+            Pip("yamllint"),
+        ),
+        _ => return None,
+    };
+    Some(EntryMetadata {
+        category,
+        vscode_extension,
+        verification,
+        install,
+    })
+}
+
+fn metadata_new_lsp(id: &str) -> Option<EntryMetadata> {
+    use Category::*;
+    use InstallMethod::*;
+    use Verification::ManifestOnly;
+    let (category, vscode_extension, install) = match id {
+        "vue" => (Web, "Vue.volar", Npm("@vue/language-server")),
+        "svelte" => (Web, "svelte.svelte-vscode", Npm("svelte-language-server")),
+        "astro" => (
+            Web,
+            "astro-build.astro-vscode",
+            Npm("@astrojs/language-server"),
+        ),
+        "scala-metals" => (AndroidJvm, "scalameta.metals", Manual),
+        "elixir-ls" => (Backend, "JakeBecker.elixir-ls", Manual),
+        "haskell-hls" => (Backend, "haskell.haskell", Manual),
+        "zig-zls" => (Systems, "ziglang.vscode-zig", Manual),
+        "nix-nil" => (Systems, "", Manual),
+        "ocaml-lsp" => (Backend, "ocamllabs.ocaml-platform", Manual),
+        "fsharp-lsp" => (Backend, "Ionide.ionide-fsharp", Dotnet("fsautocomplete")),
+        "clojure-lsp" => (Backend, "betterthantomorrow.calva", Manual),
+        "asm-lsp" => (Systems, "", Cargo("asm-lsp")),
+        "texlab" => (Documentation, "efoerster.texlab", Cargo("texlab --locked")),
+        "tinymist" => (Documentation, "myriad-dreamin.tinymist", Manual),
+        "prisma-lsp" => (Databases, "Prisma.prisma", Npm("@prisma/language-server")),
+        "fortls" => (Systems, "fortran-lang.linter-gfortran", Pip("fortls")),
+        "gleam-lsp" => (Backend, "gleam.gleam", Manual),
+        "vim-lsp" => (Scripting, "", Npm("vim-language-server")),
+        "solidity-lsp" => (
+            Backend,
+            "NomicFoundation.hardhat-solidity",
+            Npm("@nomicfoundation/solidity-language-server"),
+        ),
+        "esbonio" => (Documentation, "", Pip("esbonio")),
+        "cmake-lsp" => (Systems, "", Pip("cmake-language-server")),
+        "r-lsp" => (Backend, "REditorSupport.r", Manual),
+        "perl-lsp" => (Scripting, "", Manual),
+        "elm-lsp" => (
+            Web,
+            "Elmtooling.elm-ls-vscode",
+            Npm("@elm-tooling/elm-language-server"),
+        ),
+        "purescript-lsp" => (
+            Web,
+            "nwolverson.ide-purescript",
+            Npm("purescript-language-server"),
+        ),
+        "jsonnet-lsp" => (
+            Infrastructure,
+            "Grafana.vscode-jsonnet",
+            Go("github.com/grafana/jsonnet-language-server@latest"),
+        ),
+        "cue-lsp" => (Infrastructure, "", Go("cuelang.org/go/cmd/cue@latest")),
+        "robotframework-lsp" => (
+            Backend,
+            "robocorp.robotframework-lsp",
+            Pip("robotframework-lsp"),
+        ),
+        "bicep-lsp" => (Infrastructure, "ms-azuretools.vscode-bicep", Manual),
+        "luau-lsp" => (GameDev, "JohnnyMorganz.luau-lsp", Manual),
+        "vhdl-lsp" => (Systems, "", Cargo("vhdl_ls")),
+        "verilog-lsp" => (Systems, "", Manual),
+        "erlang-ls" => (Backend, "erlang-ls.erlang-ls", Manual),
+        _ => return None,
+    };
+    Some(EntryMetadata {
+        category,
+        vscode_extension,
+        verification: ManifestOnly,
+        install,
+    })
+}
+
+fn metadata_new_cli(id: &str) -> Option<EntryMetadata> {
+    use Category::*;
+    use InstallMethod::*;
+    use Verification::ManifestOnly;
+    let (category, vscode_extension, install) = match id {
+        "prettier" => (FormattingLinting, "esbenp.prettier-vscode", Npm("prettier")),
+        "eslint" => (FormattingLinting, "dbaeumer.vscode-eslint", Npm("eslint")),
+        "biome" => (FormattingLinting, "biomejs.biome", Npm("@biomejs/biome")),
+        "oxlint" => (FormattingLinting, "", Npm("oxlint")),
+        "black" => (FormattingLinting, "ms-python.black-formatter", Pip("black")),
+        "ruff" => (FormattingLinting, "charliermarsh.ruff", Pip("ruff")),
+        "ruff-format" => (FormattingLinting, "charliermarsh.ruff", Pip("ruff")),
+        "isort" => (FormattingLinting, "ms-python.isort", Pip("isort")),
+        "mypy" => (
+            FormattingLinting,
+            "ms-python.mypy-type-checker",
+            Pip("mypy"),
+        ),
+        "flake8" => (FormattingLinting, "ms-python.flake8", Pip("flake8")),
+        "pylint" => (FormattingLinting, "ms-python.pylint", Pip("pylint")),
+        "pyright" => (FormattingLinting, "ms-pyright.pyright", Npm("pyright")),
+        "bandit" => (FormattingLinting, "", Pip("bandit")),
+        "rubocop" => (FormattingLinting, "misogi.ruby-rubocop", Gem("rubocop")),
+        "cargo-fmt" => (FormattingLinting, "rust-lang.rust-analyzer", Manual),
+        "cargo-clippy" => (FormattingLinting, "rust-lang.rust-analyzer", Manual),
+        "tflint" => (Infrastructure, "", Winget("TerraformLinters.tflint")),
+        "terraform-fmt" => (
+            Infrastructure,
+            "hashicorp.terraform",
+            Winget("Hashicorp.Terraform"),
+        ),
+        "vale" => (
+            Documentation,
+            "ChrisChinchilla.vale-vscode",
+            Winget("errata-ai.Vale"),
+        ),
+        "codespell" => (Documentation, "", Pip("codespell")),
+        "typos" => (Documentation, "", Cargo("typos-cli --locked")),
+        "editorconfig-checker" => (FormattingLinting, "EditorConfig.EditorConfig", Manual),
+        "buf" => (Backend, "bufbuild.vscode-buf", Winget("bufbuild.buf")),
+        "protolint" => (
+            Backend,
+            "yoheimuta.vscode-protolint",
+            Go("github.com/yoheimuta/protolint/cmd/protolint@latest"),
+        ),
+        "zig-fmt" => (FormattingLinting, "ziglang.vscode-zig", Manual),
+        "cppcheck" => (FormattingLinting, "", Manual),
+        "ansible-lint" => (Infrastructure, "redhat.ansible", Pip("ansible-lint")),
+        "htmlhint" => (FormattingLinting, "", Npm("htmlhint")),
+        "phpcs" => (FormattingLinting, "", Manual),
+        "phpstan" => (FormattingLinting, "", Manual),
+        "scalafmt" => (FormattingLinting, "scalameta.metals", Manual),
+        "deno-lint" => (
+            FormattingLinting,
+            "denoland.vscode-deno",
+            Winget("DenoLand.Deno"),
+        ),
+        "deno-fmt" => (
+            FormattingLinting,
+            "denoland.vscode-deno",
+            Winget("DenoLand.Deno"),
+        ),
+        "tsc" => (FormattingLinting, "", Npm("typescript")),
+        "gitleaks" => (Infrastructure, "", Manual),
+        "trivy-config" => (Infrastructure, "", Manual),
+        "hadolint" => (Infrastructure, "", Manual),
+        "pmd" => (FormattingLinting, "", Manual),
+        "djlint" => (FormattingLinting, "", Pip("djlint")),
+        "rstcheck" => (Documentation, "", Pip("rstcheck")),
+        "doc8" => (Documentation, "", Pip("doc8")),
+        "helm-lint" => (Infrastructure, "", Manual),
+        "kubeconform" => (Infrastructure, "", Manual),
+        "checkmake" => (FormattingLinting, "", Manual),
+        "markdownlint-cli2" => (
+            Documentation,
+            "DavidAnson.vscode-markdownlint",
+            Npm("markdownlint-cli2"),
+        ),
+        "cspell" => (
+            Documentation,
+            "streetsidesoftware.code-spell-checker",
+            Npm("cspell"),
+        ),
+        "stylelint" => (
+            FormattingLinting,
+            "stylelint.vscode-stylelint",
+            Npm("stylelint"),
+        ),
+        "markdown-link-check" => (Documentation, "", Npm("markdown-link-check")),
+        "spectral" => (
+            Backend,
+            "stoplight.spectral",
+            Npm("@stoplight/spectral-cli"),
+        ),
+        "pytest" => (Backend, "", Pip("pytest")),
+        "vitest" => (Web, "vitest.explorer", Npm("vitest")),
+        "jscpd" => (FormattingLinting, "", Npm("jscpd")),
+        "depcheck" => (Web, "", Npm("depcheck")),
+        "clang-format" => (FormattingLinting, "xaver.clang-format", Pip("clang-format")),
+        "mdformat" => (Documentation, "", Pip("mdformat")),
+        "vulture" => (FormattingLinting, "", Pip("vulture")),
+        "radon" => (FormattingLinting, "", Pip("radon")),
+        "yamale" => (Infrastructure, "", Pip("yamale")),
+        "mkdocs" => (Documentation, "", Pip("mkdocs")),
+        "pydocstyle" => (FormattingLinting, "", Pip("pydocstyle")),
+        _ => return None,
+    };
+    Some(EntryMetadata {
+        category,
+        vscode_extension,
+        verification: ManifestOnly,
+        install,
+    })
+}
+
+fn extra_lsp_entries() -> &'static [CatalogEntry] {
+    &[
+        CatalogEntry { id: "vue", name: "Vue", language: "vue", server: "vue-language-server", hint: "npm install -g @vue/language-server", manifest: lsp_manifest!("vue", "Vue", "vue", "vue-language-server", "args = [\"--stdio\"]\n", ["vue"]) },
+        CatalogEntry { id: "svelte", name: "Svelte", language: "svelte", server: "svelteserver", hint: "npm install -g svelte-language-server", manifest: lsp_manifest!("svelte", "Svelte", "svelte", "svelteserver", "args = [\"--stdio\"]\n", ["svelte"]) },
+        CatalogEntry { id: "astro", name: "Astro", language: "astro", server: "astro-ls", hint: "npm install -g @astrojs/language-server", manifest: lsp_manifest!("astro", "Astro", "astro", "astro-ls", "args = [\"--stdio\"]\n", ["astro"]) },
+        CatalogEntry { id: "scala-metals", name: "Scala (Metals)", language: "scala", server: "metals", hint: "Install Coursier and run: cs install metals", manifest: lsp_manifest!("scala-metals", "Scala (Metals)", "scala", "metals", "args = []\n", ["scala", "sbt", "sc"]) },
+        CatalogEntry { id: "elixir-ls", name: "Elixir (ElixirLS)", language: "elixir", server: "language_server", hint: "Install an ElixirLS release and add its folder to PATH (Windows: language_server.bat).", manifest: lsp_manifest!("elixir-ls", "Elixir (ElixirLS)", "elixir", "language_server", "args = []\n", ["ex", "exs"]) },
+        CatalogEntry { id: "haskell-hls", name: "Haskell (HLS)", language: "haskell", server: "haskell-language-server-wrapper", hint: "Install GHCup and run: ghcup install hls", manifest: lsp_manifest!("haskell-hls", "Haskell (HLS)", "haskell", "haskell-language-server-wrapper", "args = [\"--lsp\"]\n", ["hs", "lhs"]) },
+        CatalogEntry { id: "zig-zls", name: "Zig (ZLS)", language: "zig", server: "zls", hint: "Download a ZLS release and put zls on PATH.", manifest: lsp_manifest!("zig-zls", "Zig (ZLS)", "zig", "zls", "args = []\n", ["zig"]) },
+        CatalogEntry { id: "nix-nil", name: "Nix (nil)", language: "nix", server: "nil", hint: "cargo install --git https://github.com/oxalica/nil nil", manifest: lsp_manifest!("nix-nil", "Nix (nil)", "nix", "nil", "args = []\n", ["nix"]) },
+        CatalogEntry { id: "ocaml-lsp", name: "OCaml (ocaml-lsp)", language: "ocaml", server: "ocamllsp", hint: "opam install ocaml-lsp-server", manifest: lsp_manifest!("ocaml-lsp", "OCaml (ocaml-lsp)", "ocaml", "ocamllsp", "args = []\n", ["ml", "mli"]) },
+        CatalogEntry { id: "fsharp-lsp", name: "F# (FsAutoComplete)", language: "fsharp", server: "fsautocomplete", hint: "dotnet tool install --global fsautocomplete", manifest: lsp_manifest!("fsharp-lsp", "F# (FsAutoComplete)", "fsharp", "fsautocomplete", "args = []\n", ["fs", "fsi", "fsx", "fsscript"]) },
+        CatalogEntry { id: "clojure-lsp", name: "Clojure (clojure-lsp)", language: "clojure", server: "clojure-lsp", hint: "Install clojure-lsp from GitHub releases and put it on PATH.", manifest: lsp_manifest!("clojure-lsp", "Clojure (clojure-lsp)", "clojure", "clojure-lsp", "args = []\n", ["clj", "cljs", "cljc", "edn"]) },
+        CatalogEntry { id: "asm-lsp", name: "Assembly (asm-lsp)", language: "asm", server: "asm-lsp", hint: "cargo install asm-lsp", manifest: lsp_manifest!("asm-lsp", "Assembly (asm-lsp)", "asm", "asm-lsp", "args = []\n", ["asm", "s"]) },
+        CatalogEntry { id: "texlab", name: "LaTeX (texlab)", language: "latex", server: "texlab", hint: "cargo install texlab --locked", manifest: lsp_manifest!("texlab", "LaTeX (texlab)", "latex", "texlab", "args = []\n", ["tex", "bib", "sty", "cls"]) },
+        CatalogEntry { id: "tinymist", name: "Typst (tinymist)", language: "typst", server: "tinymist", hint: "Install tinymist from GitHub releases and put it on PATH.", manifest: lsp_manifest!("tinymist", "Typst (tinymist)", "typst", "tinymist", "args = [\"lsp\"]\n", ["typ"]) },
+        CatalogEntry { id: "prisma-lsp", name: "Prisma", language: "prisma", server: "prisma-language-server", hint: "npm install -g @prisma/language-server", manifest: lsp_manifest!("prisma-lsp", "Prisma", "prisma", "prisma-language-server", "args = [\"--stdio\"]\n", ["prisma"]) },
+        CatalogEntry { id: "fortls", name: "Fortran (fortls)", language: "fortran", server: "fortls", hint: "pip install fortls", manifest: lsp_manifest!("fortls", "Fortran (fortls)", "fortran", "fortls", "args = []\n", ["f", "for", "f77", "f90", "f95", "f03", "f08"]) },
+        CatalogEntry { id: "gleam-lsp", name: "Gleam", language: "gleam", server: "gleam", hint: "Install Gleam and put gleam on PATH.", manifest: lsp_manifest!("gleam-lsp", "Gleam", "gleam", "gleam", "args = [\"lsp\"]\n", ["gleam"]) },
+        CatalogEntry { id: "vim-lsp", name: "Vimscript", language: "vim", server: "vim-language-server", hint: "npm install -g vim-language-server", manifest: lsp_manifest!("vim-lsp", "Vimscript", "vim", "vim-language-server", "args = [\"--stdio\"]\n", ["vim"]) },
+        CatalogEntry { id: "solidity-lsp", name: "Solidity", language: "solidity", server: "nomicfoundation-solidity-language-server", hint: "npm install -g @nomicfoundation/solidity-language-server", manifest: lsp_manifest!("solidity-lsp", "Solidity", "solidity", "nomicfoundation-solidity-language-server", "args = [\"--stdio\"]\n", ["sol"]) },
+        CatalogEntry { id: "esbonio", name: "reStructuredText (esbonio)", language: "rst", server: "esbonio", hint: "pip install esbonio (or pipx install esbonio)", manifest: lsp_manifest!("esbonio", "reStructuredText (esbonio)", "rst", "esbonio", "args = [\"server\"]\n", ["rst"]) },
+        CatalogEntry { id: "cmake-lsp", name: "CMake", language: "cmake", server: "cmake-language-server", hint: "pip install cmake-language-server (handles .cmake files; CMakeLists.txt routing is not automatic).", manifest: lsp_manifest!("cmake-lsp", "CMake", "cmake", "cmake-language-server", "args = []\n", ["cmake"]) },
+        CatalogEntry { id: "r-lsp", name: "R", language: "r", server: "Rscript", hint: "Install R and run install.packages('languageserver').", manifest: lsp_manifest!("r-lsp", "R", "r", "Rscript", "args = [\"-e\", \"languageserver::run()\"]\n", ["r"]) },
+        CatalogEntry { id: "perl-lsp", name: "Perl (Perl Navigator)", language: "perl", server: "perlnavigator", hint: "Install Perl Navigator (npm install -g perlnavigator-server) and put perlnavigator on PATH.", manifest: lsp_manifest!("perl-lsp", "Perl (Perl Navigator)", "perl", "perlnavigator", "args = [\"--stdio\"]\n", ["pl", "pm", "t"]) },
+        CatalogEntry { id: "elm-lsp", name: "Elm", language: "elm", server: "elm-language-server", hint: "npm install -g @elm-tooling/elm-language-server", manifest: lsp_manifest!("elm-lsp", "Elm", "elm", "elm-language-server", "args = [\"--stdio\"]\n", ["elm"]) },
+        CatalogEntry { id: "purescript-lsp", name: "PureScript", language: "purescript", server: "purescript-language-server", hint: "npm install -g purescript-language-server", manifest: lsp_manifest!("purescript-lsp", "PureScript", "purescript", "purescript-language-server", "args = [\"--stdio\"]\n", ["purs"]) },
+        CatalogEntry { id: "jsonnet-lsp", name: "Jsonnet", language: "jsonnet", server: "jsonnet-language-server", hint: "go install github.com/grafana/jsonnet-language-server@latest", manifest: lsp_manifest!("jsonnet-lsp", "Jsonnet", "jsonnet", "jsonnet-language-server", "args = []\n", ["jsonnet", "libsonnet"]) },
+        CatalogEntry { id: "cue-lsp", name: "CUE", language: "cue", server: "cue", hint: "go install cuelang.org/go/cmd/cue@latest", manifest: lsp_manifest!("cue-lsp", "CUE", "cue", "cue", "args = [\"lsp\"]\n", ["cue"]) },
+        CatalogEntry { id: "robotframework-lsp", name: "Robot Framework", language: "robotframework", server: "robotframework_ls", hint: "pip install robotframework-lsp", manifest: lsp_manifest!("robotframework-lsp", "Robot Framework", "robotframework", "robotframework_ls", "args = []\n", ["robot"]) },
+        CatalogEntry { id: "bicep-lsp", name: "Bicep", language: "bicep", server: "bicep-langserver", hint: "Install the Bicep CLI and the Bicep language server (bicep-langserver) with the Azure CLI or the VS Code Bicep extension, then put bicep-langserver on PATH.", manifest: lsp_manifest!("bicep-lsp", "Bicep", "bicep", "bicep-langserver", "args = []\n", ["bicep"]) },
+        CatalogEntry { id: "luau-lsp", name: "Luau", language: "luau", server: "luau-lsp", hint: "Download luau-lsp from GitHub releases and put it on PATH.", manifest: lsp_manifest!("luau-lsp", "Luau", "luau", "luau-lsp", "args = [\"lsp\"]\n", ["luau"]) },
+        CatalogEntry { id: "vhdl-lsp", name: "VHDL", language: "vhdl", server: "vhdl_ls", hint: "cargo install vhdl_ls", manifest: lsp_manifest!("vhdl-lsp", "VHDL", "vhdl", "vhdl_ls", "args = []\n", ["vhd", "vhdl"]) },
+        CatalogEntry { id: "verilog-lsp", name: "Verilog / SystemVerilog", language: "verilog", server: "verible-verilog-ls", hint: "Install Verible from GitHub releases and put verible-verilog-ls on PATH.", manifest: lsp_manifest!("verilog-lsp", "Verilog / SystemVerilog", "verilog", "verible-verilog-ls", "args = []\n", ["v", "sv", "vh"]) },
+        CatalogEntry { id: "erlang-ls", name: "Erlang (erlang_ls)", language: "erlang", server: "erlang_ls", hint: "Install Erlang/OTP and erlang_ls, then put erlang_ls on PATH.", manifest: lsp_manifest!("erlang-ls", "Erlang (erlang_ls)", "erlang", "erlang_ls", "args = []\n", ["erl", "hrl"]) },
+    ]
+}
+
+fn extra_cli_entries() -> &'static [CatalogEntry] {
+    &[
+        CatalogEntry { id: "prettier", name: "Prettier", language: "javascript", server: "prettier", hint: "npm install -g prettier", manifest: tool_manifest!("prettier", "Prettier", "prettier", "Prettier", "prettier --check {project}") },
+        CatalogEntry { id: "eslint", name: "ESLint", language: "javascript", server: "eslint", hint: "npm install -g eslint", manifest: tool_manifest!("eslint", "ESLint", "eslint", "ESLint", "eslint {project}") },
+        CatalogEntry { id: "biome", name: "Biome", language: "javascript", server: "biome", hint: "npm install -g @biomejs/biome", manifest: tool_manifest!("biome", "Biome", "biome", "Biome", "biome check {project}") },
+        CatalogEntry { id: "oxlint", name: "oxlint", language: "javascript", server: "oxlint", hint: "npm install -g oxlint", manifest: tool_manifest!("oxlint", "oxlint", "oxlint", "oxlint", "oxlint {project}") },
+        CatalogEntry { id: "black", name: "Black", language: "python", server: "black", hint: "pip install black", manifest: tool_manifest!("black", "Black", "black", "Black", "black --check {project}") },
+        CatalogEntry { id: "ruff", name: "Ruff", language: "python", server: "ruff", hint: "pip install ruff", manifest: tool_manifest!("ruff", "Ruff", "ruff", "Ruff lint", "ruff check {project}") },
+        CatalogEntry { id: "ruff-format", name: "Ruff Format", language: "python", server: "ruff", hint: "pip install ruff", manifest: tool_manifest!("ruff-format", "Ruff Format", "ruff-format", "Ruff format", "ruff format --check {project}") },
+        CatalogEntry { id: "isort", name: "isort", language: "python", server: "isort", hint: "pip install isort", manifest: tool_manifest!("isort", "isort", "isort", "isort", "isort --check-only {project}") },
+        CatalogEntry { id: "mypy", name: "mypy", language: "python", server: "mypy", hint: "pip install mypy", manifest: tool_manifest!("mypy", "mypy", "mypy", "mypy", "mypy {project}") },
+        CatalogEntry { id: "flake8", name: "Flake8", language: "python", server: "flake8", hint: "pip install flake8", manifest: tool_manifest!("flake8", "Flake8", "flake8", "Flake8", "flake8 {project}") },
+        CatalogEntry { id: "pylint", name: "Pylint", language: "python", server: "pylint", hint: "pip install pylint", manifest: tool_manifest!("pylint", "Pylint", "pylint", "Pylint", "pylint {project}") },
+        CatalogEntry { id: "pyright", name: "Pyright CLI", language: "python", server: "pyright", hint: "npm install -g pyright", manifest: tool_manifest!("pyright", "Pyright CLI", "pyright", "Pyright", "pyright {project}") },
+        CatalogEntry { id: "bandit", name: "Bandit", language: "python", server: "bandit", hint: "pip install bandit", manifest: tool_manifest!("bandit", "Bandit", "bandit", "Bandit", "bandit -r {project}") },
+        CatalogEntry { id: "rubocop", name: "RuboCop", language: "ruby", server: "rubocop", hint: "gem install rubocop", manifest: tool_manifest!("rubocop", "RuboCop", "rubocop", "RuboCop", "rubocop {project}") },
+        CatalogEntry { id: "cargo-fmt", name: "cargo fmt", language: "rust", server: "cargo", hint: "rustup component add rustfmt", manifest: tool_manifest!("cargo-fmt", "cargo fmt", "cargo-fmt", "cargo fmt --check", "cargo fmt --manifest-path {project}/Cargo.toml -- --check") },
+        CatalogEntry { id: "cargo-clippy", name: "cargo clippy", language: "rust", server: "cargo", hint: "rustup component add clippy", manifest: tool_manifest!("cargo-clippy", "cargo clippy", "cargo-clippy", "cargo clippy", "cargo clippy --manifest-path {project}/Cargo.toml") },
+        CatalogEntry { id: "tflint", name: "TFLint", language: "terraform", server: "tflint", hint: "winget install TerraformLinters.tflint", manifest: tool_manifest!("tflint", "TFLint", "tflint", "TFLint", "tflint --chdir={project}") },
+        CatalogEntry { id: "terraform-fmt", name: "terraform fmt", language: "terraform", server: "terraform", hint: "winget install Hashicorp.Terraform", manifest: tool_manifest!("terraform-fmt", "terraform fmt", "terraform-fmt", "terraform fmt --check", "terraform fmt -check -recursive {project}") },
+        CatalogEntry { id: "vale", name: "Vale", language: "markdown", server: "vale", hint: "winget install errata-ai.Vale", manifest: tool_manifest!("vale", "Vale", "vale", "Vale", "vale {project}") },
+        CatalogEntry { id: "codespell", name: "codespell", language: "markdown", server: "codespell", hint: "pip install codespell", manifest: tool_manifest!("codespell", "codespell", "codespell", "codespell", "codespell {project}") },
+        CatalogEntry { id: "typos", name: "typos", language: "markdown", server: "typos", hint: "cargo install typos-cli --locked", manifest: tool_manifest!("typos", "typos", "typos", "typos", "typos {project}") },
+        CatalogEntry { id: "editorconfig-checker", name: "EditorConfig Checker", language: "editorconfig", server: "editorconfig-checker", hint: "go install github.com/editorconfig-checker/editorconfig-checker/v3/cmd/editorconfig-checker@latest", manifest: tool_manifest!("editorconfig-checker", "EditorConfig Checker", "editorconfig-checker", "EditorConfig Checker", "editorconfig-checker {project}") },
+        CatalogEntry { id: "buf", name: "Buf", language: "proto", server: "buf", hint: "winget install bufbuild.buf", manifest: tool_manifest!("buf", "Buf", "buf", "Buf lint", "buf lint {project}") },
+        CatalogEntry { id: "protolint", name: "protolint", language: "proto", server: "protolint", hint: "go install github.com/yoheimuta/protolint/cmd/protolint@latest", manifest: tool_manifest!("protolint", "protolint", "protolint", "protolint", "protolint lint {project}") },
+        CatalogEntry { id: "zig-fmt", name: "zig fmt", language: "zig", server: "zig", hint: "Install Zig and put zig on PATH.", manifest: tool_manifest!("zig-fmt", "zig fmt", "zig-fmt", "zig fmt --check", "zig fmt --check {project}") },
+        CatalogEntry { id: "cppcheck", name: "Cppcheck", language: "cpp", server: "cppcheck", hint: "Install Cppcheck (winget install Cppcheck.Cppcheck) and put cppcheck on PATH.", manifest: tool_manifest!("cppcheck", "Cppcheck", "cppcheck", "Cppcheck", "cppcheck --enable=warning --quiet {project}") },
+        CatalogEntry { id: "ansible-lint", name: "ansible-lint", language: "yaml", server: "ansible-lint", hint: "pip install ansible-lint", manifest: tool_manifest!("ansible-lint", "ansible-lint", "ansible-lint", "ansible-lint", "ansible-lint {project}") },
+        CatalogEntry { id: "htmlhint", name: "HTMLHint", language: "html", server: "htmlhint", hint: "npm install -g htmlhint", manifest: tool_manifest!("htmlhint", "HTMLHint", "htmlhint", "HTMLHint", "htmlhint {project}") },
+        CatalogEntry { id: "phpcs", name: "PHP_CodeSniffer", language: "php", server: "phpcs", hint: "composer global require squizlabs/php_codesniffer (put Composer's global bin on PATH).", manifest: tool_manifest!("phpcs", "PHP_CodeSniffer", "phpcs", "PHP_CodeSniffer", "phpcs {project}") },
+        CatalogEntry { id: "phpstan", name: "PHPStan", language: "php", server: "phpstan", hint: "composer global require phpstan/phpstan (put Composer's global bin on PATH).", manifest: tool_manifest!("phpstan", "PHPStan", "phpstan", "PHPStan", "phpstan analyse {project}") },
+        CatalogEntry { id: "scalafmt", name: "scalafmt", language: "scala", server: "scalafmt", hint: "Install scalafmt (cs install scalafmt) and put it on PATH.", manifest: tool_manifest!("scalafmt", "scalafmt", "scalafmt", "scalafmt --test", "scalafmt --test {project}") },
+        CatalogEntry { id: "deno-lint", name: "Deno Lint", language: "typescript", server: "deno", hint: "winget install DenoLand.Deno", manifest: tool_manifest!("deno-lint", "Deno Lint", "deno-lint", "Deno lint", "deno lint {project}") },
+        CatalogEntry { id: "deno-fmt", name: "Deno Format", language: "typescript", server: "deno", hint: "winget install DenoLand.Deno", manifest: tool_manifest!("deno-fmt", "Deno Format", "deno-fmt", "Deno fmt --check", "deno fmt --check {project}") },
+        CatalogEntry { id: "tsc", name: "TypeScript (tsc)", language: "typescript", server: "tsc", hint: "npm install -g typescript", manifest: tool_manifest!("tsc", "TypeScript (tsc)", "tsc", "tsc --noEmit", "tsc --noEmit -p {project}/tsconfig.json") },
+        CatalogEntry { id: "gitleaks", name: "Gitleaks", language: "secrets", server: "gitleaks", hint: "Install gitleaks from GitHub releases and put it on PATH.", manifest: tool_manifest!("gitleaks", "Gitleaks", "gitleaks", "Gitleaks", "gitleaks dir {project}") },
+        CatalogEntry { id: "trivy-config", name: "Trivy Config", language: "infrastructure", server: "trivy", hint: "Install Trivy (winget install AquaSecurity.Trivy) and put trivy on PATH.", manifest: tool_manifest!("trivy-config", "Trivy Config", "trivy-config", "Trivy config", "trivy config {project}") },
+        CatalogEntry { id: "hadolint", name: "hadolint", language: "dockerfile", server: "hadolint", hint: "Install hadolint from GitHub releases and put it on PATH (checks the project root Dockerfile).", manifest: tool_manifest!("hadolint", "hadolint", "hadolint", "hadolint", "hadolint {project}/Dockerfile") },
+        CatalogEntry { id: "pmd", name: "PMD", language: "java", server: "pmd", hint: "Install Apache PMD (pmd.bat on Windows) and put it on PATH.", manifest: tool_manifest!("pmd", "PMD", "pmd", "PMD", "pmd check -d {project} -R rulesets/java/quickstart.xml") },
+        CatalogEntry { id: "djlint", name: "djLint", language: "html", server: "djlint", hint: "pip install djlint", manifest: tool_manifest!("djlint", "djLint", "djlint", "djLint", "djlint --check {project}") },
+        CatalogEntry { id: "rstcheck", name: "rstcheck", language: "rst", server: "rstcheck", hint: "pip install rstcheck", manifest: tool_manifest!("rstcheck", "rstcheck", "rstcheck", "rstcheck", "rstcheck -r {project}") },
+        CatalogEntry { id: "doc8", name: "doc8", language: "rst", server: "doc8", hint: "pip install doc8", manifest: tool_manifest!("doc8", "doc8", "doc8", "doc8", "doc8 {project}") },
+        CatalogEntry { id: "helm-lint", name: "Helm Lint", language: "yaml", server: "helm", hint: "Install Helm and put helm on PATH (run in a chart directory).", manifest: tool_manifest!("helm-lint", "Helm Lint", "helm-lint", "Helm lint", "helm lint {project}") },
+        CatalogEntry { id: "kubeconform", name: "kubeconform", language: "yaml", server: "kubeconform", hint: "Install kubeconform and put it on PATH.", manifest: tool_manifest!("kubeconform", "kubeconform", "kubeconform", "kubeconform", "kubeconform {project}") },
+        CatalogEntry { id: "checkmake", name: "checkmake", language: "makefile", server: "checkmake", hint: "Install checkmake and put it on PATH (checks the project root Makefile).", manifest: tool_manifest!("checkmake", "checkmake", "checkmake", "checkmake", "checkmake {project}/Makefile") },
+        CatalogEntry { id: "markdownlint-cli2", name: "markdownlint-cli2", language: "markdown", server: "markdownlint-cli2", hint: "npm install -g markdownlint-cli2", manifest: tool_manifest!("markdownlint-cli2", "markdownlint-cli2", "markdownlint-cli2", "markdownlint-cli2", "markdownlint-cli2 {project}/README.md") },
+        CatalogEntry { id: "cspell", name: "CSpell", language: "markdown", server: "cspell", hint: "npm install -g cspell", manifest: tool_manifest!("cspell", "CSpell", "cspell", "CSpell", "cspell --no-progress {project}/README.md") },
+        CatalogEntry { id: "stylelint", name: "Stylelint", language: "css", server: "stylelint", hint: "npm install -g stylelint", manifest: tool_manifest!("stylelint", "Stylelint", "stylelint", "Stylelint", "stylelint {project}/style.css") },
+        CatalogEntry { id: "markdown-link-check", name: "markdown-link-check", language: "markdown", server: "markdown-link-check", hint: "npm install -g markdown-link-check", manifest: tool_manifest!("markdown-link-check", "markdown-link-check", "markdown-link-check", "markdown-link-check", "markdown-link-check {project}/README.md") },
+        CatalogEntry { id: "spectral", name: "Spectral", language: "yaml", server: "spectral", hint: "npm install -g @stoplight/spectral-cli", manifest: tool_manifest!("spectral", "Spectral", "spectral", "Spectral lint", "spectral lint {project}/openapi.yaml") },
+        CatalogEntry { id: "pytest", name: "pytest", language: "python", server: "pytest", hint: "pip install pytest", manifest: tool_manifest!("pytest", "pytest", "pytest", "pytest", "pytest -q {project}") },
+        CatalogEntry { id: "vitest", name: "Vitest", language: "typescript", server: "vitest", hint: "npm install -g vitest", manifest: tool_manifest!("vitest", "Vitest", "vitest", "Vitest run", "vitest run --root {project}") },
+        CatalogEntry { id: "jscpd", name: "jscpd", language: "javascript", server: "jscpd", hint: "npm install -g jscpd", manifest: tool_manifest!("jscpd", "jscpd", "jscpd", "jscpd", "jscpd --silent --format javascript {project}") },
+        CatalogEntry { id: "depcheck", name: "depcheck", language: "javascript", server: "depcheck", hint: "npm install -g depcheck", manifest: tool_manifest!("depcheck", "depcheck", "depcheck", "depcheck", "depcheck {project}") },
+        CatalogEntry { id: "clang-format", name: "clang-format", language: "cpp", server: "clang-format", hint: "pip install clang-format", manifest: tool_manifest!("clang-format", "clang-format", "clang-format", "clang-format --dry-run", "clang-format --dry-run --Werror {project}/main.cpp") },
+        CatalogEntry { id: "mdformat", name: "mdformat", language: "markdown", server: "mdformat", hint: "pip install mdformat (optional plugin: mdformat-gfm)", manifest: tool_manifest!("mdformat", "mdformat", "mdformat", "mdformat --check", "mdformat --check {project}/README.md") },
+        CatalogEntry { id: "vulture", name: "Vulture", language: "python", server: "vulture", hint: "pip install vulture", manifest: tool_manifest!("vulture", "Vulture", "vulture", "Vulture", "vulture {project}") },
+        CatalogEntry { id: "radon", name: "Radon", language: "python", server: "radon", hint: "pip install radon", manifest: tool_manifest!("radon", "Radon", "radon", "Radon complexity", "radon cc {project}") },
+        CatalogEntry { id: "yamale", name: "Yamale", language: "yaml", server: "yamale", hint: "pip install yamale", manifest: tool_manifest!("yamale", "Yamale", "yamale", "Yamale validate", "yamale -s {project}/schema.yaml {project}/data.yaml") },
+        CatalogEntry { id: "mkdocs", name: "MkDocs", language: "markdown", server: "mkdocs", hint: "pip install mkdocs", manifest: tool_manifest!("mkdocs", "MkDocs", "mkdocs", "MkDocs build", "mkdocs build --strict -f {project}/mkdocs.yml") },
+        CatalogEntry { id: "pydocstyle", name: "pydocstyle", language: "python", server: "pydocstyle", hint: "pip install pydocstyle", manifest: tool_manifest!("pydocstyle", "pydocstyle", "pydocstyle", "pydocstyle", "pydocstyle {project}") },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugincatalog;
+    use std::collections::HashSet;
+
+    #[test]
+    fn catalog_reaches_100_entries_with_metadata() {
+        assert!(
+            plugincatalog::entries().len() >= 100,
+            "catalog has {} entries",
+            plugincatalog::entries().len()
+        );
+        let mut ids = HashSet::new();
+        for entry in plugincatalog::entries() {
+            assert!(ids.insert(entry.id), "duplicate id {}", entry.id);
+            let meta = metadata(entry.id).unwrap_or_else(|| panic!("{} has no metadata", entry.id));
+            assert!(!meta.category.label().is_empty());
+            if let Some(command) = meta.install.command() {
+                assert!(!command.program.is_empty());
+                assert!(command.display.starts_with(&command.program));
+            }
+            if !meta.vscode_extension.is_empty() {
+                assert!(!entry.name.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn only_real_run_entries_are_marked_server_verified() {
+        let verified: Vec<&str> = plugincatalog::entries()
+            .iter()
+            .filter(|entry| {
+                metadata(entry.id).is_some_and(|meta| meta.verification.is_server_verified())
+            })
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(verified.len(), 13, "{verified:?}");
+        for id in &verified {
+            let meta = metadata(id).unwrap();
+            assert!(!meta.verification.capabilities().is_empty(), "{id}");
+            assert!(meta.verification.label().contains("2026-12-24"));
+        }
+        assert!(metadata("vue").unwrap().verification == Verification::ManifestOnly);
+    }
+
+    #[test]
+    fn guided_install_commands_use_verified_distribution_methods() {
+        let npm = InstallMethod::Npm("typescript typescript-language-server")
+            .command()
+            .unwrap();
+        assert_eq!(npm.program, "npm");
+        assert_eq!(
+            npm.args,
+            vec!["install", "-g", "typescript", "typescript-language-server"]
+        );
+        let winget = InstallMethod::Winget("DenoLand.Deno").command().unwrap();
+        assert_eq!(winget.program, "winget");
+        assert!(winget.args.contains(&"DenoLand.Deno".to_string()));
+        assert!(InstallMethod::Dotnet("fsautocomplete")
+            .command()
+            .unwrap()
+            .args
+            .contains(&"--global".to_string()));
+        assert!(InstallMethod::Manual.command().is_none());
+        assert_eq!(InstallMethod::Pip("ruff").toolchain_program(), Some("pip"));
+        assert_eq!(InstallMethod::Manual.toolchain_program(), None);
+    }
+
+    #[test]
+    fn vscode_extensions_map_to_catalog_plugins() {
+        assert_eq!(
+            plugin_for_vscode_extension("redhat.java").map(|entry| entry.id),
+            Some("java-lsp")
+        );
+        assert_eq!(
+            plugin_for_vscode_extension("dbaeumer.vscode-eslint").map(|entry| entry.id),
+            Some("eslint")
+        );
+        assert_eq!(
+            plugin_for_vscode_extension("MS-PYTHON.PYTHON").map(|entry| entry.id),
+            Some("python-lsp")
+        );
+        assert!(plugin_for_vscode_extension("unknown.extension").is_none());
+        assert!(plugin_for_vscode_extension("").is_none());
+    }
+
+    #[test]
+    fn setup_state_separates_manifest_server_and_toolchain() {
+        let missing_manual = plugincatalog::CatalogEntry {
+            id: "xml-lsp",
+            name: "XML",
+            language: "xml",
+            server: "rstudio-missing-server-xyz",
+            hint: "manual",
+            manifest: "",
+        };
+        assert_eq!(
+            setup_state(&missing_manual, false, false, false),
+            SetupState::NotInstalled
+        );
+        assert_eq!(
+            setup_state(&missing_manual, true, true, false),
+            SetupState::Disabled
+        );
+        assert_eq!(
+            setup_state(&missing_manual, true, false, false),
+            SetupState::InstalledServerMissing
+        );
+        let label = SetupState::ToolchainMissing("npm").label();
+        assert!(label.contains("manifest installed"), "{label}");
+        assert!(label.contains("toolchain 'npm' missing"), "{label}");
+        assert!(SetupState::Ready.is_ready());
+        assert!(!SetupState::ServerPresent.is_ready());
+        assert!(SetupState::ServerPresent.manifest_installed());
+        assert_eq!(SetupState::ServerPresent.toolchain_missing(), None);
+        assert_eq!(
+            SetupState::ToolchainMissing("pip").toolchain_missing(),
+            Some("pip")
+        );
+    }
+}

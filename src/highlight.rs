@@ -1262,6 +1262,36 @@ fn code_styled(
             }
             continue;
         }
+        // Triple-quoted multiline string (Dart, Kotlin, Java text blocks,
+        // Swift): runs until the closing `"""`, across newlines.
+        if c == '"' && bytes.get(i + 1) == Some(&'"') && bytes.get(i + 2) == Some(&'"') {
+            let start = i;
+            i += 3;
+            while i < bytes.len() {
+                if bytes[i] == '\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == '"'
+                    && bytes.get(i + 1) == Some(&'"')
+                    && bytes.get(i + 2) == Some(&'"')
+                {
+                    i += 3;
+                    break;
+                }
+                i += 1;
+            }
+            let slice: String = bytes[start..i].iter().collect();
+            // Newlines stay uncoloured so one-shot layout matches the
+            // incremental line-based lexer (which emits `ws:\n` per line).
+            for (n, part) in slice.split('\n').enumerate() {
+                if n > 0 {
+                    push(&mut job, &font, "\n", BASE);
+                }
+                push(&mut job, &font, part, STRING);
+            }
+            continue;
+        }
         // String or char literal (single line, which is enough for the demo).
         if c == '"' || c == '\'' {
             let quote = c;
@@ -1654,8 +1684,14 @@ pub struct DirtyRange {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ScanState {
     Normal,
-    BlockComment { depth: usize },
-    RawString { hashes: usize },
+    BlockComment {
+        depth: usize,
+    },
+    RawString {
+        hashes: usize,
+    },
+    /// Inside a `"""..."""` multiline string (Dart, Kotlin, Java).
+    TripleString,
 }
 
 /// Iterate `(1-based line number, line text without '\n', has newline)`.
@@ -1774,6 +1810,29 @@ fn scan_line_ascii(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) 
                     ScanState::RawString { hashes }
                 };
             }
+            ScanState::TripleString => {
+                let start = i;
+                let mut closed = false;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"'
+                        && bytes.get(i + 1) == Some(&b'"')
+                        && bytes.get(i + 2) == Some(&b'"')
+                    {
+                        i += 3;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                push_token_str(tokens, "raw", &line[start..i]);
+                if closed {
+                    *state = ScanState::Normal;
+                }
+            }
             ScanState::Normal => {
                 let c = bytes[i];
                 // Line comment.
@@ -1837,6 +1896,32 @@ fn scan_line_ascii(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) 
                         }
                         continue;
                     }
+                }
+                // Triple-quoted multiline string (Dart, Kotlin, Java).
+                if c == b'"' && bytes.get(i + 1) == Some(&b'"') && bytes.get(i + 2) == Some(&b'"') {
+                    let start = i;
+                    i += 3;
+                    let mut closed = false;
+                    while i < bytes.len() {
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                            i += 2;
+                            continue;
+                        }
+                        if bytes[i] == b'"'
+                            && bytes.get(i + 1) == Some(&b'"')
+                            && bytes.get(i + 2) == Some(&b'"')
+                        {
+                            i += 3;
+                            closed = true;
+                            break;
+                        }
+                        i += 1;
+                    }
+                    push_token_str(tokens, "raw", &line[start..i]);
+                    if !closed {
+                        *state = ScanState::TripleString;
+                    }
+                    continue;
                 }
                 // String or char literal. Normal strings do not span lines.
                 if c == b'"' || c == b'\'' {
@@ -1974,6 +2059,29 @@ fn scan_line_chars(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) 
                     ScanState::RawString { hashes }
                 };
             }
+            ScanState::TripleString => {
+                let start = i;
+                let mut closed = false;
+                while i < chars.len() {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        i += 2;
+                        continue;
+                    }
+                    if chars[i] == '"'
+                        && chars.get(i + 1) == Some(&'"')
+                        && chars.get(i + 2) == Some(&'"')
+                    {
+                        i += 3;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                push_token(tokens, "raw", &chars[start..i]);
+                if closed {
+                    *state = ScanState::Normal;
+                }
+            }
             ScanState::Normal => {
                 let c = chars[i];
                 // Line comment.
@@ -2037,6 +2145,32 @@ fn scan_line_chars(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) 
                         }
                         continue;
                     }
+                }
+                // Triple-quoted multiline string (Dart, Kotlin, Java).
+                if c == '"' && chars.get(i + 1) == Some(&'"') && chars.get(i + 2) == Some(&'"') {
+                    let start = i;
+                    i += 3;
+                    let mut closed = false;
+                    while i < chars.len() {
+                        if chars[i] == '\\' && i + 1 < chars.len() {
+                            i += 2;
+                            continue;
+                        }
+                        if chars[i] == '"'
+                            && chars.get(i + 1) == Some(&'"')
+                            && chars.get(i + 2) == Some(&'"')
+                        {
+                            i += 3;
+                            closed = true;
+                            break;
+                        }
+                        i += 1;
+                    }
+                    push_token(tokens, "raw", &chars[start..i]);
+                    if !closed {
+                        *state = ScanState::TripleString;
+                    }
+                    continue;
                 }
                 // String or char literal. Normal strings do not span lines.
                 if c == '"' || c == '\'' {
@@ -2762,6 +2896,74 @@ mod tests {
 
         let cached = layout_tokens(&all_tokens(text), text, "dart", font);
         assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+    }
+
+    #[test]
+    fn dart_triple_quoted_strings_are_coloured_across_lines() {
+        let text = "final s = \"\"\"\nline one\nline two\"\"\";\nfinal n = 1;\n";
+        let font = FontId::monospace(13.0);
+        let job = layout(text, "dart", font.clone());
+        assert_eq!(char_color(&job, "line one"), Some(STRING));
+        assert_eq!(char_color(&job, "line two"), Some(STRING));
+        assert_eq!(char_color(&job, "final"), Some(KEYWORD));
+        assert_eq!(char_color(&job, "s ="), Some(BASE));
+        assert_eq!(char_color(&job, "1"), Some(NUMBER));
+
+        let cached = layout_tokens(&all_tokens(text), text, "dart", font);
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+        assert!(
+            all_tokens(text)
+                .iter()
+                .any(|token| token.starts_with("raw:")),
+            "triple strings share the multi-line raw token kind"
+        );
+    }
+
+    #[test]
+    fn unterminated_triple_quoted_string_keeps_the_rest_as_string() {
+        let text = "final s = \"\"\"unfinished\nfinal n = 1;\n";
+        let font = FontId::monospace(13.0);
+        let job = layout(text, "dart", font.clone());
+        assert_eq!(char_color(&job, "unfinished"), Some(STRING));
+        assert_eq!(char_color(&job, "final n"), Some(STRING));
+        let cached = layout_tokens(&all_tokens(text), text, "dart", font);
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+    }
+
+    #[test]
+    fn incremental_tracks_a_triple_quoted_string_being_closed() {
+        let old_text = "final s = \"\"\"one\ntwo\n";
+        let new_text = "final s = \"\"\"one\ntwo\"\"\";\nfinal n = 1;\n";
+        let old_tokens = all_tokens(old_text);
+        let expected = all_tokens(new_text);
+        assert_eq!(incremental(&old_tokens, new_text, old_text), expected);
+        let font = FontId::monospace(13.0);
+        let cached = layout_tokens(&expected, new_text, "dart", font.clone());
+        let job = layout(new_text, "dart", font);
+        assert_eq!(per_char_colors(&cached), per_char_colors(&job));
+    }
+
+    #[test]
+    fn kotlin_triple_quoted_multiline_sql_is_still_retagged() {
+        let text = "val q = \"\"\"\nSELECT id\nFROM users\n\"\"\"\n";
+        let tokens = all_tokens(text);
+        assert!(
+            tokens.iter().any(|t| t.starts_with("raw:\"\"\"")),
+            "{tokens:?}"
+        );
+        let retagged = retag_injections(&tokens, text);
+        assert_eq!(tokens_text(&retagged), text);
+        assert!(
+            retagged.iter().any(|t| t.starts_with("injkw:SELECT")),
+            "{retagged:?}"
+        );
+        assert!(
+            retagged.iter().any(|t| t.starts_with("injkw:FROM")),
+            "{retagged:?}"
+        );
+        let font = FontId::monospace(13.0);
+        let cached = layout_tokens(&tokens, text, "kt", font);
+        assert!(colors(&cached).contains(&INJECTION));
     }
 
     #[test]

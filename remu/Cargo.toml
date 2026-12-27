@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/remu-core",
+    "crates/remu-devices",
+    "crates/remu-storage",
+    "crates/remu-virtio",
+    "crates/remu-gpu",
+    "crates/remu-gfxstream",
+    "crates/remu-boot",
+    "crates/remu-machine",
+    "crates/remu-whpx",
+    "crates/remu-window",
+    "crates/remu-cli",
+    "crates/remu-adb",
+    "crates/remu-net",
+    "crates/remu-control",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Thrytes"]
+
+[workspace.dependencies]
+remu-adb = { path = "crates/remu-adb" }
+remu-net = { path = "crates/remu-net" }
+remu-core = { path = "crates/remu-core" }
+remu-devices = { path = "crates/remu-devices" }
+remu-storage = { path = "crates/remu-storage" }
+remu-virtio = { path = "crates/remu-virtio" }
+remu-gpu = { path = "crates/remu-gpu" }
+remu-boot = { path = "crates/remu-boot" }
+remu-machine = { path = "crates/remu-machine" }
+remu-whpx = { path = "crates/remu-whpx" }
+remu-window = { path = "crates/remu-window" }
+remu-control = { path = "crates/remu-control" }
+thiserror = "2.0"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Hypervisor",
+    "Win32_System_Memory",
+    "Win32_System_Power",
+] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+# The release profile is intentionally conservative: the emulator is a long-lived
+# interactive process where predictable latency matters more than the last few
+# percent of throughput.
+[profile.release]
+lto = "thin"
+codegen-units = 1

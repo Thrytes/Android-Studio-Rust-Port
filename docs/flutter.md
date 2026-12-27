@@ -191,15 +191,24 @@ Implemented and automated-tested (deterministic fake adapter process):
   Pause, Step Over, Step Into, Step Out and Stop are enabled according to the
   session state; DAP sessions show Continue/Stop rather than the JDWP
   Resume/Detach labels. `continued` returns the session to Running.
-- **Cleanup.** Stop sends a best-effort `disconnect`, kills the adapter process
-  tree and clears pending requests and language state. Closing a project or
-  switching projects stops a live Dart session as well as any JDWP session.
-- **Tests.** 11 `dapdebug` unit tests and 20 `studio_debug::tests` fake-adapter
-  integration cases cover selection, start, launch failure, breakpoint
-  registration and mid-session changes, rejected breakpoints, stopped event,
-  opening the paused source, frames, frame variables, continue, steps, pause,
-  failed scopes request, stop, project switch, unexpected exit and the JDWP
-  tests. GUI tests
+- **Cleanup.** Stop ends a Dart DAP session gracefully: it sends `terminate`
+  (the Flutter adapter runs `app.stop` for the launched app and waits for it),
+  waits up to 3 s for the response or a `terminated`/`exited` event, then sends
+  `disconnect` with `terminateDebuggee: true`, waits up to 1 s for that
+  response, and only then kills the adapter process tree and clears pending
+  requests and language state. Closing a project or switching projects stops
+  a live Dart session as well as any JDWP session. The fake-adapter
+  regression test `stop_sends_terminate_and_waits_for_the_adapter_to_stop_the_app`
+  proves the order and that the adapter's stop work finishes before the kill;
+  adapters that reject `terminate` still fall through to the bounded wait and
+  the kill.
+- **Tests.** 11 `dapdebug` unit tests and the `studio_debug::tests`
+  fake-adapter integration cases cover selection, start, launch failure,
+  breakpoint registration and mid-session changes, rejected breakpoints,
+  stopped event, opening the paused source, frames, frame variables, continue,
+  steps, pause, failed scopes request, graceful stop (terminate, bounded wait,
+  disconnect with `terminateDebuggee`, then kill), project switch, unexpected
+  exit and the JDWP tests. GUI tests
   `debug_button_runs_a_dart_session_with_gutter_breakpoint_and_debugger_controls`
   and `debug_button_reports_a_plugin_configuration_without_a_debug_adapter`
   drive the gutter, Debug button, Debugger controls and Stop through
@@ -222,11 +231,17 @@ Real-adapter tested:
   `main.dart:13` in `MyApp.build` with locals `context`, `this` and `title`,
   one Step Over paused again (reason `step`, line 13 column 5), Continue
   returned to Running, and Stop sent `disconnect` and stopped the adapter.
-  Known gap: the probe app process on the device was still present 30 s after
-  Stop (the test prints the pid but does not assert it is gone; it had to be
-  force-stopped manually). A first run without force-stopping a stale app
-  process missed the breakpoint for 600 s; stopping the app first made the
-  run pass.
+  With that build the probe app process on the device was still present 30 s
+  after Stop (the test prints the pid but does not assert it is gone; it had
+  to be force-stopped manually). A first run without force-stopping a stale
+  app process missed the breakpoint for 600 s; stopping the app first made the
+  run pass. **Update 2026-12-26:** Stop now sends `terminate` first and waits
+  before `disconnect` (see Cleanup above). This is covered by a fake-adapter
+  regression test (`stop_sends_terminate_and_waits_for_the_adapter_to_stop_the_app`,
+  plus `shutdown_message_matching_only_accepts_shutdown_messages`). The
+  real-device re-run is still pending: no Android device was attached on
+  2026-12-26 (`adb devices -l` empty), so the device-side app cleanup is not
+  yet externally verified with the new code.
 
 Not verified:
 

@@ -130,26 +130,59 @@ fn walk(directory: &Path, excluded: &[&str], entries: &mut Vec<TreeEntry>) {
 /// becomes Created, Removed or Modified. Results are sorted by the affected
 /// path so a poll produces a stable list.
 pub fn compare_tree(before: &[TreeEntry], after: &[TreeEntry]) -> Vec<TreeChange> {
+    // Sort both sides once, then merge them in linear time. The previous
+    // implementation searched the other snapshot for every entry (O(n^2)),
+    // which stalled the UI thread on large projects where the poll walks
+    // thousands of files every two seconds.
+    let mut old_sorted: Vec<&TreeEntry> = before.iter().collect();
+    let mut new_sorted: Vec<&TreeEntry> = after.iter().collect();
+    old_sorted.sort_by(|a, b| a.path.cmp(&b.path));
+    new_sorted.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut removed: Vec<&TreeEntry> = Vec::new();
+    let mut created: Vec<&TreeEntry> = Vec::new();
     let mut changes = Vec::new();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < old_sorted.len() && j < new_sorted.len() {
+        match old_sorted[i].path.cmp(&new_sorted[j].path) {
+            std::cmp::Ordering::Less => {
+                removed.push(old_sorted[i]);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                created.push(new_sorted[j]);
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                if old_sorted[i].stamp != new_sorted[j].stamp {
+                    changes.push(TreeChange::Modified(old_sorted[i].path.clone()));
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    removed.extend(old_sorted[i..].iter().copied());
+    created.extend(new_sorted[j..].iter().copied());
 
-    let mut removed: Vec<&TreeEntry> = before
-        .iter()
-        .filter(|old| !after.iter().any(|new| new.path == old.path))
-        .collect();
-    let mut created: Vec<&TreeEntry> = after
-        .iter()
-        .filter(|new| !before.iter().any(|old| old.path == new.path))
-        .collect();
-    removed.sort_by(|a, b| a.path.cmp(&b.path));
-    created.sort_by(|a, b| a.path.cmp(&b.path));
-
+    // Pair removed and created entries that share the same stamp as renames.
+    // A queue per stamp keeps the earlier first-match order (created entries
+    // are already sorted by path) without scanning `created` for every entry.
+    let mut by_stamp: std::collections::BTreeMap<
+        (u64, Option<std::time::SystemTime>),
+        std::collections::VecDeque<usize>,
+    > = std::collections::BTreeMap::new();
+    for (index, entry) in created.iter().enumerate() {
+        by_stamp
+            .entry((entry.stamp.len, entry.stamp.modified))
+            .or_default()
+            .push_back(index);
+    }
     let mut used = vec![false; created.len()];
     for old in &removed {
-        let pair = created
-            .iter()
-            .enumerate()
-            .find(|(index, new)| !used[*index] && new.stamp == old.stamp)
-            .map(|(index, _)| index);
+        let pair = by_stamp
+            .get_mut(&(old.stamp.len, old.stamp.modified))
+            .and_then(|queue| queue.pop_front());
         match pair {
             Some(index) => {
                 used[index] = true;
@@ -164,14 +197,6 @@ pub fn compare_tree(before: &[TreeEntry], after: &[TreeEntry]) -> Vec<TreeChange
     for (index, new) in created.iter().enumerate() {
         if !used[index] {
             changes.push(TreeChange::Created(new.path.clone()));
-        }
-    }
-
-    for old in before {
-        if let Some(new) = after.iter().find(|new| new.path == old.path) {
-            if new.stamp != old.stamp {
-                changes.push(TreeChange::Modified(old.path.clone()));
-            }
         }
     }
 
@@ -389,5 +414,45 @@ mod tests {
             compare_tree(&before, &after),
             vec![TreeChange::Renamed { from: old, to: new }]
         );
+    }
+
+    #[test]
+    fn compare_tree_handles_a_large_snapshot_in_linear_time() {
+        let stamp = |len: u64| FileStamp {
+            modified: None,
+            len,
+        };
+        let before: Vec<TreeEntry> = (0..8_000u64)
+            .map(|i| TreeEntry {
+                path: PathBuf::from(format!("src/file_{i:05}.kt")),
+                stamp: stamp(i),
+            })
+            .collect();
+        // Two modified, one removed, one created, one renamed (same stamp).
+        let mut after: Vec<TreeEntry> = before.clone();
+        after[10].stamp = stamp(99_999);
+        after[20].stamp = stamp(88_888);
+        after.retain(|entry| entry.path != before[30].path);
+        after.push(TreeEntry {
+            path: PathBuf::from("src/renamed/file_00031.kt"),
+            stamp: before[31].stamp,
+        });
+        after.push(TreeEntry {
+            path: PathBuf::from("src/file_new.kt"),
+            stamp: stamp(777_777),
+        });
+        // Remove the original of the rename (it moved).
+        after.retain(|entry| entry.path != before[31].path);
+
+        let changes = compare_tree(&before, &after);
+        assert!(changes.contains(&TreeChange::Modified(before[10].path.clone())));
+        assert!(changes.contains(&TreeChange::Modified(before[20].path.clone())));
+        assert!(changes.contains(&TreeChange::Removed(before[30].path.clone())));
+        assert!(changes.contains(&TreeChange::Renamed {
+            from: before[31].path.clone(),
+            to: PathBuf::from("src/renamed/file_00031.kt"),
+        }));
+        assert!(changes.contains(&TreeChange::Created(PathBuf::from("src/file_new.kt"))));
+        assert_eq!(changes.len(), 5, "{changes:?}");
     }
 }

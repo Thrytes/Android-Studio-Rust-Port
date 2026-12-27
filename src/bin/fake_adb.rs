@@ -21,6 +21,14 @@ fn main() {
         }
     }
 
+    // Optional delay so a test can prove the GUI thread never waits on adb.
+    if let Some(ms) = env::var("FAKE_ADB_DELAY_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+
     // Optional one-shot failure injection, to prove the chain stops where it should.
     if env::var("FAKE_ADB_FAIL_INSTALL").is_ok() && args.iter().any(|a| a == "install") {
         eprintln!("Failure [INSTALL_FAILED_TEST]");
@@ -44,12 +52,44 @@ fn main() {
         let devices =
             env::var("FAKE_ADB_DEVICES").unwrap_or_else(|_| "FAKE0001:device".to_string());
         for entry in devices.split(',').map(str::trim).filter(|e| !e.is_empty()) {
-            let mut parts = entry.splitn(2, ':');
-            let serial = parts.next().unwrap_or("FAKE0001");
-            let state = parts.next().unwrap_or("device");
+            // Split on the LAST colon so a loopback serial like
+            // `127.0.0.1:15555:device` keeps its port.
+            let (serial, state) = entry.rsplit_once(':').unwrap_or((entry, "device"));
             println!("{serial}\t{state} product:fake model:Pixel_Fake device:fake");
         }
         println!();
+        return;
+    }
+
+    // ADB bridge commands driven by Studio's REMU polling and deployment.
+    match args.first().map(String::as_str) {
+        Some("connect") => {
+            let address = args.get(1).map(String::as_str).unwrap_or("");
+            println!("connected to {address}");
+            return;
+        }
+        Some("disconnect") => {
+            let address = args.get(1).map(String::as_str).unwrap_or("");
+            println!("disconnected {address}");
+            return;
+        }
+        Some("start-server") | Some("kill-server") => return,
+        Some("emu") => {
+            println!(
+                "{}",
+                env::var("FAKE_ADB_AVD").unwrap_or_else(|_| "Pixel_Fake".to_string())
+            );
+            println!("OK");
+            return;
+        }
+        _ => {}
+    }
+
+    if joined.contains("getprop") && joined.contains("sys.boot_completed") {
+        println!(
+            "{}",
+            env::var("FAKE_ADB_BOOT").unwrap_or_else(|_| "1".to_string())
+        );
         return;
     }
 

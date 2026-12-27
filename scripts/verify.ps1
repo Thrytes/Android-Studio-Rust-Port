@@ -3,8 +3,8 @@
     Fast verification gate for Rust Studio.
 .DESCRIPTION
     Runs each suite as its own hidden cargo process, keeps going after a
-    failure and exits 1 when any step failed. Logs go to
-    $env:TEMP\rstudio-verify\<timestamp>\.
+    failure and exits 1 when any step failed. Logs stay inside the project:
+    target\verify-logs\<timestamp>\.
 
     Every child process is started with -WindowStyle Hidden and its output is
     redirected to a log file, so the script never opens a visible window.
@@ -25,7 +25,7 @@ param(
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$logDir = Join-Path $env:TEMP "rstudio-verify\$stamp"
+$logDir = Join-Path $root "target\verify-logs\$stamp"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 $steps = @()

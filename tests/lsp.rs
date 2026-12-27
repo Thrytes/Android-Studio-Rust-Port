@@ -95,6 +95,73 @@ fn completion_items_roundtrip() {
 }
 
 #[test]
+fn stale_publish_diagnostics_do_not_overwrite_newer_results() {
+    let root = unique_dir();
+    let client = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)
+        .expect("fake-lsp should start");
+    let file = root.join("Sample.kt");
+    let uri = rstudio::lsp::path_to_uri(&file);
+
+    client
+        .did_open(&file, "kotlin", "fun main() {\n    missing()\n}\n")
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.diagnostics_for(&file).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.diagnostics_for(&file).len(), 1);
+
+    // The clean edit is version 2; the server publishes an empty list for it.
+    client.did_change(&file, "fun main() {\n}\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !client.diagnostics_for(&file).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        client.diagnostics_for(&file).is_empty(),
+        "the clean edit did not clear the diagnostic"
+    );
+
+    // A late publish for version 1 must not bring the old diagnostic back.
+    client
+        .request(
+            "rustStudio/publishVersioned",
+            serde_json::json!({"uri": uri, "version": 1, "message": "stale result"}),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+    assert!(
+        client.diagnostics_for(&file).is_empty(),
+        "a stale version overwrote newer diagnostics: {:?}",
+        client.diagnostics_for(&file)
+    );
+
+    // A publish for the current version is accepted.
+    client
+        .request(
+            "rustStudio/publishVersioned",
+            serde_json::json!({"uri": uri, "version": 2, "message": "fresh result"}),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.diagnostics_for(&file).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.diagnostics_for(&file).len(), 1);
+    assert_eq!(client.diagnostics_for(&file)[0].message, "fresh result");
+
+    // Closing the document drops its cached diagnostics.
+    client.did_close(&file).unwrap();
+    assert!(
+        client.diagnostics_for(&file).is_empty(),
+        "diagnostics survived didClose"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn code_actions_return_workspace_edit() {
     let root = unique_dir();
     let client = LspClient::start(Command::new(env!("CARGO_BIN_EXE_fake-lsp")), &root)

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
+  <rect width="1080" height="1350" fill="#0B0B0C"/>
+  <rect x="96" y="96" width="24" height="24" fill="#C4552D"/>
+  <text x="96" y="650" font-family="Helvetica Neue, Arial, sans-serif" font-size="140" font-weight="700" fill="#FFFFFF">Written</text>
+  <text x="96" y="800" font-family="Helvetica Neue, Arial, sans-serif" font-size="140" font-weight="700" fill="#FFFFFF">in Rust</text>
+  <rect x="96" y="870" width="200" height="2" fill="#FFFFFF"/>
+  <text x="96" y="940" font-family="Helvetica Neue, Arial, sans-serif" font-size="36" fill="#FFFFFF">Rust + egui</text>
+</svg>

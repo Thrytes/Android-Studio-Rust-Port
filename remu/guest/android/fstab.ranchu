@@ -1,0 +1,30 @@
+# REMU Android bring-up fstab for the virtio-mmio platform.
+#
+# <dev> <mnt_point> <type> <mnt_flags> <fs_mgr_flags>
+#
+# Disks (order matters: the vendor fstab of the Android images expects
+# userdata on /dev/block/vdc):
+#   vda = system disk   (GPT: vbmeta, super)
+#   vdb = vendor disk   (GPT: vendor)
+#   vdc = userdata
+#   vdd = metadata disk (GPT: metadata)
+#
+# The super partition holds the dynamic partitions; the first column of a
+# "logical" entry is the logical partition name, not a device path.
+# Both erofs and ext4 entries are listed for each partition, mirroring the
+# vendor fstab: fs_mgr tries them in order and keeps the first that mounts.
+
+system /system erofs ro wait,logical,first_stage_mount
+system /system ext4 ro wait,logical,first_stage_mount
+system_ext /system_ext erofs ro wait,logical,first_stage_mount
+system_ext /system_ext ext4 ro wait,logical,first_stage_mount
+vendor /vendor erofs ro wait,logical,first_stage_mount
+vendor /vendor ext4 ro wait,logical,first_stage_mount
+product /product erofs ro wait,logical,first_stage_mount
+product /product ext4 ro wait,logical,first_stage_mount
+system_dlkm /system_dlkm erofs ro wait,logical,first_stage_mount
+system_dlkm /system_dlkm ext4 ro wait,logical,first_stage_mount
+
+# The metadata image is a dirty ext4: it must be mounted read-write.
+/dev/block/by-name/metadata /metadata ext4 noatime,nosuid,nodev wait,formattable,first_stage_mount
+/dev/block/vdc /data ext4 noatime,nosuid,nodev wait,check,formattable,latemount

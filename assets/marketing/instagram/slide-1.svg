@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
+  <rect width="1080" height="1350" fill="#0B0B0C"/>
+  <rect x="96" y="96" width="24" height="24" fill="#C4552D"/>
+  <rect x="440" y="520" width="200" height="2" fill="#FFFFFF"/>
+  <text x="540" y="660" text-anchor="middle" font-family="Helvetica Neue, Arial, sans-serif" font-size="118" font-weight="700" fill="#FFFFFF">Rust Studio</text>
+  <text x="540" y="740" text-anchor="middle" font-family="Helvetica Neue, Arial, sans-serif" font-size="34" letter-spacing="14" fill="#FFFFFF">IDE</text>
+</svg>

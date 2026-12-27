@@ -16,6 +16,94 @@ use crate::history::{Caret, EditHistory, EditKind};
 type GroupedEdits = Vec<(String, Vec<(usize, String, String)>)>;
 type MoveJournal = Vec<(PathBuf, Option<(String, Caret)>, String)>;
 
+/// Result of one background ADB probe used by emulator launches and REMU.
+///
+/// Every `adb.exe` call runs on a worker thread: a slow or dead bridge must
+/// never block the window's frame loop.
+struct EmulatorProbeResult {
+    /// Fresh device rows when the list was read, or the error text.
+    devices: Option<Vec<crate::devices::DeviceInfo>>,
+    devices_error: Option<String>,
+    /// `getprop sys.boot_completed` output for the serials that were asked.
+    boot: Vec<(String, Result<String, String>)>,
+}
+
+/// Run one bounded ADB probe off the UI thread.
+///
+/// `remu` is the managed REMU serial (connected first so a loopback bridge
+/// shows up in `adb devices`). `boot_serials` are the devices whose boot
+/// property is read. `resolve_avds` fills the AVD name of SDK emulators for
+/// the existing Android AVD flow.
+fn run_emulator_probe(
+    adb: Option<PathBuf>,
+    remu: Option<String>,
+    boot_serials: Vec<String>,
+    resolve_avds: bool,
+) -> EmulatorProbeResult {
+    let Some(adb) = adb.or_else(|| crate::adb::locate(None).ok()) else {
+        return EmulatorProbeResult {
+            devices: None,
+            devices_error: Some(
+                "adb.exe was not found; set ANDROID_HOME or install Android SDK platform-tools"
+                    .to_string(),
+            ),
+            boot: Vec::new(),
+        };
+    };
+    if let Some(serial) = &remu {
+        let _ = crate::adb::connect(&adb, serial);
+    }
+    let mut result = EmulatorProbeResult {
+        devices: None,
+        devices_error: None,
+        boot: Vec::new(),
+    };
+    match crate::adb::ensure_adb_running(&adb) {
+        Ok(_) => match crate::adb::devices_long(&adb) {
+            Ok(output) => {
+                let mut devices = crate::devices::parse_devices(&output);
+                if resolve_avds {
+                    for device in devices
+                        .iter_mut()
+                        .filter(|device| device.kind == crate::devices::DeviceKind::Emulator)
+                    {
+                        if let Ok(output) = crate::adb::avd_name(&adb, &device.serial) {
+                            device.avd = crate::devices::avd_name_from_console(&output);
+                        }
+                    }
+                }
+                result.devices = Some(devices);
+            }
+            Err(message) => result.devices_error = Some(message),
+        },
+        Err(message) => result.devices_error = Some(message),
+    }
+    let online: Vec<String> = result
+        .devices
+        .as_ref()
+        .map(|devices| {
+            devices
+                .iter()
+                .filter(|device| device.state == crate::devices::DeviceState::Online)
+                .map(|device| device.serial.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    for serial in boot_serials {
+        if online.contains(&serial) {
+            result.boot.push((
+                serial.clone(),
+                crate::adb::shell(&adb, &serial, "getprop sys.boot_completed"),
+            ));
+        } else {
+            result
+                .boot
+                .push((serial.clone(), Err("device is not online".to_string())));
+        }
+    }
+    result
+}
+
 /// Directories that are generated or irrelevant and never shown in the tree.
 pub const SKIP_DIRS: &[&str] = &[
     "build",
@@ -2033,6 +2121,72 @@ fn plugins_dir() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("RustStudio").join("plugins"))
 }
 
+/// Per-user record of catalog plugins that passed current-machine
+/// verification, keyed by plugin id with the verified server fingerprint.
+fn catalog_verification_path() -> Option<PathBuf> {
+    let base = std::env::var("APPDATA").ok()?;
+    Some(
+        PathBuf::from(base)
+            .join("RustStudio")
+            .join("plugin-verifications.json"),
+    )
+}
+
+fn load_catalog_verifications() -> (HashMap<String, String>, HashMap<String, String>) {
+    let mut evidence = HashMap::new();
+    let mut fingerprints = HashMap::new();
+    let Some(path) = catalog_verification_path() else {
+        return (evidence, fingerprints);
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return (evidence, fingerprints);
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return (evidence, fingerprints);
+    };
+    let Some(entries) = value.as_object() else {
+        return (evidence, fingerprints);
+    };
+    for (id, record) in entries {
+        let fingerprint = record.get("fingerprint").and_then(|v| v.as_str());
+        let proof = record.get("evidence").and_then(|v| v.as_str());
+        if let (Some(fingerprint), Some(proof)) = (fingerprint, proof) {
+            if !fingerprint.is_empty() && !proof.is_empty() {
+                evidence.insert(id.clone(), proof.to_string());
+                fingerprints.insert(id.clone(), fingerprint.to_string());
+            }
+        }
+    }
+    (evidence, fingerprints)
+}
+
+fn save_catalog_verifications(
+    evidence: &HashMap<String, String>,
+    fingerprints: &HashMap<String, String>,
+) {
+    let Some(path) = catalog_verification_path() else {
+        return;
+    };
+    let mut entries = serde_json::Map::new();
+    for (id, proof) in evidence {
+        if let Some(fingerprint) = fingerprints.get(id) {
+            entries.insert(
+                id.clone(),
+                serde_json::json!({
+                    "fingerprint": fingerprint,
+                    "evidence": proof,
+                }),
+            );
+        }
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&serde_json::Value::Object(entries)) {
+        let _ = fs::write(path, text);
+    }
+}
+
 fn settings_json() -> serde_json::Value {
     let Some(path) = settings_path() else {
         return serde_json::json!({});
@@ -2214,6 +2368,81 @@ fn save_keymap_profiles(library: &crate::keymapprofile::Library) {
     }
     value["keymap_profiles"] = serde_json::json!(library.encode());
     write_settings(&value);
+}
+
+/// Imported user snippets stored under `user_snippets` in settings.json.
+fn load_user_snippets() -> Vec<crate::vscodeimport::Snippet> {
+    let settings = settings_json();
+    let Some(items) = settings
+        .get("user_snippets")
+        .and_then(|value| value.as_array())
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let field = |name: &str| item.get(name).and_then(|value| value.as_str());
+            let name = field("name")?.to_string();
+            let prefix = field("prefix")?.to_string();
+            let body = field("body")?.to_string();
+            if name.is_empty() || prefix.is_empty() || body.is_empty() {
+                return None;
+            }
+            Some(crate::vscodeimport::Snippet {
+                name,
+                prefix,
+                description: field("description").unwrap_or("").to_string(),
+                body,
+                source: field("source").unwrap_or("settings").to_string(),
+            })
+        })
+        .collect()
+}
+
+fn save_user_snippets(snippets: &[crate::vscodeimport::Snippet]) {
+    let mut value = settings_json();
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    value["user_snippets"] = serde_json::Value::Array(
+        snippets
+            .iter()
+            .map(|snippet| {
+                serde_json::json!({
+                    "name": snippet.name,
+                    "prefix": snippet.prefix,
+                    "description": snippet.description,
+                    "body": snippet.body,
+                    "source": snippet.source,
+                })
+            })
+            .collect(),
+    );
+    write_settings(&value);
+}
+
+/// Keymap restored from the active saved profile (default when none is saved).
+fn load_active_keymap() -> crate::keymap::Keymap {
+    let library = load_keymap_profiles();
+    let mut keymap = crate::keymap::default_keymap();
+    if let Some(name) = library.active_name() {
+        let bindings: Vec<crate::keymap::Binding> = library
+            .active()
+            .iter()
+            .filter_map(|binding| {
+                crate::keymap::parse_chord(&binding.chord).map(|chord| crate::keymap::Binding {
+                    action: binding.action.clone(),
+                    chord,
+                })
+            })
+            .collect();
+        if !bindings.is_empty() {
+            keymap.name = name.to_string();
+            keymap.bindings = bindings;
+        }
+    }
+    keymap
 }
 
 /// One keymap binding in the profile library's text form.
@@ -2756,6 +2985,94 @@ pub struct CatalogPluginRow {
     pub installed: bool,
     pub disabled: bool,
     pub needs_update: bool,
+    pub server_available: bool,
+    pub setup: crate::plugincatalog::SetupState,
+}
+
+/// Phase of one guided catalog setup command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogSetupPhase {
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+/// Detailed stage of the one-click setup lifecycle, shown as progress text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogSetupStage {
+    CheckingPrerequisites,
+    CheckingExistingServer,
+    Installing,
+    Registering,
+    Verifying,
+    Ready,
+    Failed,
+    Cancelled,
+    PrerequisiteMissing,
+    ManualSetup,
+}
+
+impl CatalogSetupStage {
+    pub fn label(self) -> &'static str {
+        match self {
+            CatalogSetupStage::CheckingPrerequisites => "Checking prerequisites",
+            CatalogSetupStage::CheckingExistingServer => "Checking existing server",
+            CatalogSetupStage::Installing => "Installing dependencies",
+            CatalogSetupStage::Registering => "Registering plugin",
+            CatalogSetupStage::Verifying => "Verifying language server",
+            CatalogSetupStage::Ready => "Ready",
+            CatalogSetupStage::Failed => "Failed",
+            CatalogSetupStage::Cancelled => "Cancelled",
+            CatalogSetupStage::PrerequisiteMissing => "Prerequisite missing",
+            CatalogSetupStage::ManualSetup => "Manual setup required",
+        }
+    }
+}
+
+/// One guided language-server/tool install started from the Plugins or
+/// Marketplace dialog. It registers the manifest, runs the managed install
+/// command hidden when needed, then verifies the installed server. All work is
+/// polled from [`Studio::poll`], so the IDE stays responsive.
+pub struct CatalogSetupJob {
+    pub plugin_id: String,
+    pub command: String,
+    pub phase: CatalogSetupPhase,
+    pub stage: CatalogSetupStage,
+    pub exit_code: Option<i32>,
+    pub output: String,
+    pub error: Option<String>,
+    pub run: Option<Run>,
+    /// True only after the current machine passed verification.
+    pub verified: bool,
+    verification: Option<Receiver<Result<crate::pluginverify::Verification, String>>>,
+    /// Cancellation flag shared with the verification worker.
+    verification_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+impl CatalogSetupJob {
+    pub fn is_running(&self) -> bool {
+        self.phase == CatalogSetupPhase::Running
+    }
+
+    /// Progress line for the marketplace/plugins dialogs.
+    pub fn progress_label(&self) -> String {
+        match self.phase {
+            CatalogSetupPhase::Succeeded => {
+                format!("{}: ready", self.plugin_id)
+            }
+            CatalogSetupPhase::Failed => match self.stage {
+                CatalogSetupStage::PrerequisiteMissing | CatalogSetupStage::ManualSetup => {
+                    format!("{}: {}", self.plugin_id, self.stage.label())
+                }
+                _ => format!("{}: failed", self.plugin_id),
+            },
+            CatalogSetupPhase::Cancelled => format!("{}: cancelled", self.plugin_id),
+            CatalogSetupPhase::Running => {
+                format!("{}: {}", self.plugin_id, self.stage.label())
+            }
+        }
+    }
 }
 
 pub struct Studio {
@@ -2887,12 +3204,31 @@ pub struct Studio {
     pub marketplace_open: bool,
     /// Marketplace search query.
     pub marketplace_query: String,
+    /// Marketplace category filter; empty means all categories.
+    pub marketplace_category: String,
     /// Parsed marketplace listing, cached while the dialog is open so the
     /// external JSON file is not re-read every frame.
     pub marketplace_cache: Option<Vec<crate::marketplace::MarketplaceEntry>>,
+    /// Required-tool availability, cached with the marketplace listing.
+    pub marketplace_tools: Option<std::collections::HashMap<String, bool>>,
     /// Catalog rows, cached while the Plugins dialog is open so the on-disk
     /// manifests are not re-read every frame.
     pub plugins_catalog_cache: Option<Vec<CatalogPluginRow>>,
+    /// Guided catalog setup job (server/tool install), if one was started.
+    pub catalog_setup: Option<CatalogSetupJob>,
+    /// Plugin ids that passed current-machine verification, with evidence.
+    pub catalog_verified: HashMap<String, String>,
+    /// Server/manifest fingerprint recorded at verification time per plugin.
+    catalog_verification_fingerprints: HashMap<String, String>,
+    /// Import from VS Code wizard state.
+    pub vscode_import_open: bool,
+    pub vscode_import_path: String,
+    pub vscode_import_plan: Option<crate::vscodeimport::VscodeImportPlan>,
+    pub vscode_import_selection: crate::vscodeimport::VscodeImportSelection,
+    pub vscode_import_report: Option<crate::vscodeimport::VscodeImportReport>,
+    pub vscode_import_error: Option<String>,
+    /// User snippets imported from VS Code (or saved in settings).
+    pub user_snippets: Vec<crate::vscodeimport::Snippet>,
     /// Tool windows.
     pub show_project: bool,
     pub show_build: bool,
@@ -4343,6 +4679,9 @@ pub struct Studio {
     dependencies_rx: Option<Receiver<Result<Vec<String>, String>>>,
     /// Device Manager tool window.
     pub device_manager_open: bool,
+    /// Set when Device Manager is opened so its first frame reloads SDK, ADB
+    /// and AVDs even when a project already loaded the SDK earlier.
+    pub device_manager_refresh: bool,
     /// Device bug report dialog.
     /// Device bug report dialog.
     /// Device bug report dialog.
@@ -4401,7 +4740,25 @@ pub struct Studio {
     pub avd_names: Vec<String>,
     /// Emulator launches owned by this session, with their processes.
     emulator_processes: Vec<(crate::emulator::EmulatorLaunch, Child)>,
-    /// Throttle for boot polling.
+    /// Managed REMU emulator started from the Device Manager.
+    remu_session: Option<crate::remu::RemuSession>,
+    /// Explicit REMU executable path (settings or tests).
+    pub remu_path: Option<PathBuf>,
+    /// Start REMU without its own window.
+    pub remu_headless: bool,
+    /// Loopback ADB bridge port requested for the next REMU launch.
+    pub remu_port: u16,
+    /// Seconds REMU may take to open ADB and finish boot before it fails.
+    pub remu_startup_timeout_secs: u64,
+    /// True from spawn until the REMU process is seen to exit. Tracked
+    /// separately from the ADB state so a lost bridge never looks like exit.
+    remu_process_alive: bool,
+    /// Actionable REMU status text for the Device Manager (bridge hints,
+    /// failure diagnostics).
+    remu_status_detail: Option<String>,
+    /// Single-flight background ADB probe for emulator launches and REMU.
+    probe_rx: Option<Receiver<EmulatorProbeResult>>,
+    /// Throttle for starting background probes (also used by the boot wait).
     emulator_checked: Option<std::time::Instant>,
     /// Bounded boot wait running off the UI thread.
     boot_wait_rx: Option<Receiver<(String, crate::emulator::BootOutcome)>>,
@@ -4669,6 +5026,7 @@ impl Studio {
     pub fn new(cli: PathBuf) -> Self {
         let (project_width, build_height) = load_ui_sizes();
         let working_sets_dir = working_sets_dir();
+        let (catalog_verified, catalog_verification_fingerprints) = load_catalog_verifications();
         Self {
             project: None,
             recent_projects: load_recent_projects(),
@@ -4758,8 +5116,20 @@ impl Studio {
             active_run_is_plugin: false,
             marketplace_open: false,
             marketplace_query: String::new(),
+            marketplace_category: String::new(),
             marketplace_cache: None,
+            marketplace_tools: None,
             plugins_catalog_cache: None,
+            catalog_setup: None,
+            catalog_verified,
+            catalog_verification_fingerprints,
+            vscode_import_open: false,
+            vscode_import_path: String::new(),
+            vscode_import_plan: None,
+            vscode_import_selection: crate::vscodeimport::VscodeImportSelection::default(),
+            vscode_import_report: None,
+            vscode_import_error: None,
+            user_snippets: load_user_snippets(),
             show_project: true,
             show_build: false,
             show_structure: false,
@@ -5638,7 +6008,7 @@ impl Studio {
             motion: load_motion(),
             motion_dirty: true,
             file_associations: load_file_associations(),
-            keymap: crate::keymap::default_keymap(),
+            keymap: load_active_keymap(),
             keymap_edit_action: String::new(),
             keymap_edit_chord: String::new(),
             keymap_profiles: {
@@ -5750,6 +6120,7 @@ impl Studio {
             libraries: Vec::new(),
             dependencies_rx: None,
             device_manager_open: false,
+            device_manager_refresh: false,
             bugreport_open: false,
             bugreport_zip: String::new(),
             bugreport_query: String::new(),
@@ -5798,6 +6169,14 @@ impl Studio {
             sdk_install_plan: None,
             avd_names: Vec::new(),
             emulator_processes: Vec::new(),
+            remu_session: None,
+            remu_path: None,
+            remu_headless: false,
+            remu_port: crate::remu::DEFAULT_ADB_PORT,
+            remu_startup_timeout_secs: crate::remu::STARTUP_TIMEOUT_SECS,
+            remu_process_alive: false,
+            remu_status_detail: None,
+            probe_rx: None,
             emulator_checked: None,
             boot_wait_rx: None,
             wireless_open: false,
@@ -9863,6 +10242,7 @@ impl Studio {
         // Adapter messages from the DAP reader thread: bounded per frame.
         self.poll_dap_events();
         self.poll_template_job();
+        self.poll_catalog_setup();
         self.poll_find_in_files();
         // Publish unsaved buffers for the MCP session bridge (cheap when idle).
         self.write_session_snapshot();
@@ -9984,6 +10364,18 @@ impl Studio {
             _ => {}
         }
 
+        // Collect the background ADB probe result, if one finished. All adb
+        // work runs on a worker thread, never inside this frame loop.
+        if let Some(rx) = self.probe_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.probe_rx = None;
+                    self.apply_emulator_probe(result);
+                }
+                Err(TryRecvError::Disconnected) => self.probe_rx = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         // Advance IDE-launched emulators from their process and adb state.
         let online: Vec<String> = self
             .device_infos
@@ -10065,39 +10457,111 @@ impl Studio {
             }
         }
 
-        // Confirm Android finished booting before calling an emulator ready.
-        let boot_due = self
+        // Managed REMU emulator: detect process exit on every poll. ADB work
+        // runs only in the background probe; the process is tracked separately
+        // from the bridge so a lost connection never looks like an exit.
+        let mut remu_exit: Option<(crate::emulator::EmulatorState, String)> = None;
+        if let Some(remu) = self.remu_session.as_mut() {
+            if let Some(code) = remu.try_wait() {
+                remu.process_exited(code);
+                let state = remu.state();
+                let detail = remu.diagnostics(Some(code));
+                remu_exit = Some((state, detail));
+            }
+        }
+        if let Some((state, detail)) = remu_exit {
+            self.remu_process_alive = false;
+            match state {
+                crate::emulator::EmulatorState::Stopped => {
+                    self.remu_status_detail = None;
+                    self.banner = Some(Banner::Info("REMU emulator stopped.".to_string()));
+                }
+                crate::emulator::EmulatorState::Failed => {
+                    self.remu_status_detail = Some(detail.clone());
+                    self.banner = Some(Banner::Error(detail));
+                }
+                _ => {}
+            }
+        }
+
+        // Startup deadline: a live process whose bridge never came up must
+        // not stay "Starting…" forever. Stop stays available for cleanup.
+        let startup_timeout = std::time::Duration::from_secs(self.remu_startup_timeout_secs.max(1));
+        let remu_timed_out = self.remu_session.as_ref().is_some_and(|remu| {
+            matches!(
+                remu.state(),
+                crate::emulator::EmulatorState::Starting
+                    | crate::emulator::EmulatorState::WaitingForAdb
+                    | crate::emulator::EmulatorState::Booting
+            ) && remu.elapsed() >= startup_timeout
+        });
+        if remu_timed_out {
+            let serial = self.remu_serial().unwrap_or_default();
+            let tail = self
+                .remu_session
+                .as_ref()
+                .map(|remu| remu.log_tail())
+                .unwrap_or_default();
+            let mut detail = format!(
+                "REMU did not finish booting on {serial} within {} s. The process is still running: check the REMU window (first boot asks to allow USB debugging), then press Stop REMU and start it again.",
+                startup_timeout.as_secs()
+            );
+            if !tail.trim().is_empty() {
+                detail.push_str("\nLast output:\n");
+                detail.push_str(&tail);
+            }
+            if let Some(remu) = self.remu_session.as_mut() {
+                remu.fail(detail.clone());
+            }
+            self.remu_status_detail = Some(detail.clone());
+            self.banner = Some(Banner::Error(detail));
+        }
+
+        // Start at most one background probe per second while an emulator
+        // launch or the REMU bridge is settling. Single flight: no overlapping
+        // probes and no ADB subprocess on the UI thread.
+        let avd_busy = self
+            .emulator_processes
+            .iter()
+            .any(|(launch, _)| launch.is_busy());
+        let remu_active = matches!(
+            self.remu_state(),
+            Some(
+                crate::emulator::EmulatorState::Starting
+                    | crate::emulator::EmulatorState::WaitingForAdb
+                    | crate::emulator::EmulatorState::Booting
+                    | crate::emulator::EmulatorState::Disconnected
+            )
+        );
+        let probe_due = self
             .emulator_checked
             .map(|at| at.elapsed() > std::time::Duration::from_secs(1))
             .unwrap_or(true);
-        let booting: Vec<String> = self
-            .emulator_processes
-            .iter()
-            .filter(|(launch, _)| launch.state == crate::emulator::EmulatorState::Booting)
-            .filter_map(|(launch, _)| launch.serial.clone())
-            .collect();
-        if boot_due && !booting.is_empty() {
-            self.emulator_checked = Some(std::time::Instant::now());
-            if let Ok(adb) = crate::adb::locate(None) {
-                let booted: Vec<String> = booting
-                    .into_iter()
-                    .filter(|serial| {
-                        crate::adb::shell(&adb, serial, "getprop sys.boot_completed")
-                            .map(|output| crate::emulator::boot_completed(&output))
-                            .unwrap_or(false)
-                    })
-                    .collect();
-                for (launch, _) in self.emulator_processes.iter_mut() {
-                    if launch
-                        .serial
-                        .as_ref()
-                        .map(|serial| booted.contains(serial))
-                        .unwrap_or(false)
-                    {
-                        launch.apply(crate::emulator::EmulatorEvent::BootCompleted);
-                    }
+        if (avd_busy || remu_active) && self.probe_rx.is_none() && probe_due {
+            let adb = self.sdk_location.as_ref().and_then(|sdk| sdk.adb.clone());
+            let remu = if remu_active {
+                self.remu_serial()
+            } else {
+                None
+            };
+            let mut boot_serials: Vec<String> = self
+                .emulator_processes
+                .iter()
+                .filter(|(launch, _)| launch.state == crate::emulator::EmulatorState::Booting)
+                .filter_map(|(launch, _)| launch.serial.clone())
+                .collect();
+            if let Some(serial) = &remu {
+                if !boot_serials.contains(serial) {
+                    boot_serials.push(serial.clone());
                 }
             }
+            let (tx, rx) = channel();
+            self.emulator_checked = Some(std::time::Instant::now());
+            self.probe_rx = Some(rx);
+            thread::spawn(move || {
+                let result = run_emulator_probe(adb, remu, boot_serials, avd_busy);
+                let _ = tx.send(result);
+            });
         }
 
         // Mirror processes: detect early exits and mark live ones Running.
@@ -10138,28 +10602,6 @@ impl Studio {
                     self.tree = scan_tree(&project);
                     // The symbol index no longer matches the tree; rescan lazily.
                     self.invalidate_symbol_index();
-                    self.banner = Some(Banner::Info(format!(
-                        "{} project file(s) changed on disk; tree refreshed.",
-                        changes.len()
-                    )));
-                }
-            }
-        }
-        // Project-wide outside changes: a throttled metadata snapshot catches
-        // files created, removed or renamed while the project is open.
-        let project_poll_due = self
-            .project_poll_at
-            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
-        if project_poll_due {
-            if let Some(project) = self.project.clone() {
-                self.project_poll_at = Some(std::time::Instant::now());
-                let after = crate::filewatch::snapshot(&project, SKIP_DIRS);
-                let changes = crate::filewatch::compare_tree(&self.project_stamps, &after);
-                if !changes.is_empty() {
-                    self.project_stamps = after;
-                    self.tree = scan_tree(&project);
-                    // The symbol index no longer matches the tree; rescan lazily.
-                    self.symbol_index_scanned = false;
                     self.banner = Some(Banner::Info(format!(
                         "{} project file(s) changed on disk; tree refreshed.",
                         changes.len()
@@ -10468,10 +10910,19 @@ impl Studio {
                         ));
                     }
                 } else {
-                    self.selected_device = devices
-                        .iter()
-                        .find(|d| d.state == "device")
-                        .map(|d| d.serial.clone());
+                    // Nothing was chosen yet: prefer the REMU virtual device
+                    // over an SDK emulator that happens to be listed first.
+                    let managed = self.remu_serial().filter(|serial| {
+                        devices
+                            .iter()
+                            .any(|d| d.serial == *serial && d.state == "device")
+                    });
+                    self.selected_device = managed.or_else(|| {
+                        devices
+                            .iter()
+                            .find(|d| d.state == "device")
+                            .map(|d| d.serial.clone())
+                    });
                 }
                 self.devices = devices;
             }
@@ -10816,6 +11267,31 @@ impl Studio {
                 return Some(std::time::Duration::from_millis(250));
             }
             return Some(std::time::Duration::from_millis(120));
+        }
+        // A launch still settling, or a REMU bridge being probed, settles
+        // through background work. Keep polling so the Device Manager shows
+        // the new state without waiting for the next mouse or key event.
+        let settling = self
+            .emulator_processes
+            .iter()
+            .any(|(launch, _)| launch.is_busy())
+            || matches!(
+                self.remu_state(),
+                Some(
+                    crate::emulator::EmulatorState::Starting
+                        | crate::emulator::EmulatorState::WaitingForAdb
+                        | crate::emulator::EmulatorState::Booting
+                        | crate::emulator::EmulatorState::Stopping
+                )
+            );
+        if settling || self.boot_wait_rx.is_some() || self.probe_rx.is_some() {
+            return Some(std::time::Duration::from_millis(250));
+        }
+        if matches!(
+            self.remu_state(),
+            Some(crate::emulator::EmulatorState::Disconnected)
+        ) {
+            return Some(std::time::Duration::from_millis(500));
         }
         None
     }
@@ -11604,6 +12080,77 @@ impl Studio {
         plugins_dir().is_some_and(|dir| dir.join(id).join("plugin.toml").is_file())
     }
 
+    fn persist_catalog_verifications(&self) {
+        save_catalog_verifications(
+            &self.catalog_verified,
+            &self.catalog_verification_fingerprints,
+        );
+    }
+
+    fn clear_catalog_verification(&mut self, id: &str) {
+        let removed_evidence = self.catalog_verified.remove(id).is_some();
+        let removed_fingerprint = self.catalog_verification_fingerprints.remove(id).is_some();
+        if removed_evidence || removed_fingerprint {
+            self.persist_catalog_verifications();
+        }
+    }
+
+    /// Whether `entry` passed verification on this machine and both its
+    /// catalog manifest and resolved server executable are unchanged since.
+    fn catalog_verified_current(&self, entry: &crate::plugincatalog::CatalogEntry) -> bool {
+        let Some(recorded) = self.catalog_verification_fingerprints.get(entry.id) else {
+            return false;
+        };
+        if !self.catalog_verified.contains_key(entry.id) {
+            return false;
+        }
+        crate::pluginverify::server_fingerprint(entry).is_some_and(|current| &current == recorded)
+    }
+
+    /// Public readiness check used by the Marketplace dialog: persisted
+    /// verification counts only while the server still matches its recorded
+    /// fingerprint. Unknown or non-catalog ids are never ready.
+    pub fn catalog_verified_on_machine(&self, id: &str) -> bool {
+        crate::plugincatalog::entry(id).is_some_and(|entry| self.catalog_verified_current(entry))
+    }
+
+    /// Write a catalog manifest without reloading the registry. Setup keeps
+    /// the plugin unregistered until its server passes verification.
+    fn ensure_catalog_manifest(&mut self, id: &str) -> Result<(), String> {
+        let entry = crate::plugincatalog::entry(id)
+            .ok_or_else(|| format!("Unknown catalog plugin '{id}'."))?;
+        let dir = plugins_dir()
+            .ok_or_else(|| "APPDATA is not set, so there is no plugin folder.".to_string())?;
+        let target = dir.join(entry.id);
+        let manifest_path = target.join("plugin.toml");
+        if manifest_path.is_file() {
+            return Ok(());
+        }
+        fs::create_dir_all(&target)
+            .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
+        fs::write(&manifest_path, entry.manifest)
+            .map_err(|error| format!("Could not write {}: {error}", manifest_path.display()))?;
+        self.plugins_catalog_cache = None;
+        self.marketplace_cache = None;
+        Ok(())
+    }
+
+    /// Reload the registry after verification and activate the language
+    /// service when the active editor file matches the newly ready plugin.
+    fn register_verified_catalog_plugin(&mut self, id: &str) -> Result<(), String> {
+        let dir = plugins_dir()
+            .ok_or_else(|| "APPDATA is not set, so there is no plugin folder.".to_string())?;
+        self.reload_plugins_from(&dir)?;
+        let active = self.doc().map(|doc| (doc.path.clone(), doc.text.clone()));
+        if let Some((path, text)) = active {
+            if self.plugin_lsp_for(&path).is_some() {
+                self.lsp_did_open(&path, &text);
+            }
+        }
+        let _ = id;
+        Ok(())
+    }
+
     /// Catalog rows with their on-disk state (installed, disabled, update
     /// available), for caching while the Plugins dialog is open.
     pub fn catalog_plugin_rows(&self) -> Vec<CatalogPluginRow> {
@@ -11611,27 +12158,32 @@ impl Studio {
         crate::plugincatalog::entries()
             .iter()
             .map(|entry| {
-                let Some(dir) = &dir else {
-                    return CatalogPluginRow {
-                        id: entry.id.to_string(),
-                        installed: false,
-                        disabled: false,
-                        needs_update: false,
-                    };
+                let server_available = crate::plugincatalog::server_available(entry);
+                let (installed, disabled, needs_update) = if let Some(dir) = &dir {
+                    let folder = dir.join(entry.id);
+                    let manifest = folder.join("plugin.toml");
+                    let installed = manifest.is_file();
+                    let disabled = folder.join("disabled").exists();
+                    let needs_update = installed
+                        && fs::read_to_string(&manifest)
+                            .map(|current| current.trim() != entry.manifest.trim())
+                            .unwrap_or(true);
+                    (installed, disabled, needs_update)
+                } else {
+                    (false, false, false)
                 };
-                let folder = dir.join(entry.id);
-                let manifest = folder.join("plugin.toml");
-                let installed = manifest.is_file();
-                let disabled = folder.join("disabled").exists();
-                let needs_update = installed
-                    && fs::read_to_string(&manifest)
-                        .map(|current| current.trim() != entry.manifest.trim())
-                        .unwrap_or(true);
                 CatalogPluginRow {
                     id: entry.id.to_string(),
                     installed,
                     disabled,
                     needs_update,
+                    server_available,
+                    setup: crate::plugincatalog::setup_state(
+                        entry,
+                        installed,
+                        disabled,
+                        self.catalog_verified_current(entry),
+                    ),
                 }
             })
             .collect()
@@ -11680,6 +12232,397 @@ impl Studio {
         Ok(format!("Updated {}.", entry.name))
     }
 
+    /// Enable or disable an installed catalog plugin and reload the registry.
+    pub fn set_catalog_plugin_enabled(
+        &mut self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<String, String> {
+        let dir = plugins_dir()
+            .ok_or_else(|| "APPDATA is not set, so there is no plugin folder.".to_string())?;
+        crate::plugininstall::set_enabled(&dir, id, enabled)?;
+        self.reload_plugins_from(&dir)?;
+        self.plugins_catalog_cache = None;
+        self.marketplace_cache = None;
+        let name = crate::plugincatalog::entry(id)
+            .map(|entry| entry.name.to_string())
+            .unwrap_or_else(|| id.to_string());
+        Ok(format!(
+            "{} {}.",
+            name,
+            if enabled { "enabled" } else { "disabled" }
+        ))
+    }
+
+    /// Remove an installed plugin folder (catalog or marketplace) and reload.
+    pub fn remove_installed_plugin(&mut self, id: &str) -> Result<String, String> {
+        let dir = plugins_dir()
+            .ok_or_else(|| "APPDATA is not set, so there is no plugin folder.".to_string())?;
+        let installed = crate::plugininstall::list(&dir)
+            .into_iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| format!("Plugin '{id}' is not installed."))?;
+        fs::remove_dir_all(&installed.dir)
+            .map_err(|error| format!("Could not remove {}: {error}", installed.dir.display()))?;
+        self.reload_plugins_from(&dir)?;
+        self.plugins_catalog_cache = None;
+        self.marketplace_cache = None;
+        if self
+            .catalog_setup
+            .as_ref()
+            .is_some_and(|job| job.plugin_id == id && job.is_running())
+        {
+            self.cancel_catalog_install();
+        }
+        self.catalog_setup = None;
+        self.clear_catalog_verification(id);
+        Ok(format!("Removed {id}."))
+    }
+
+    /// Start guided setup for a catalog entry.
+    ///
+    /// The manifest is written first when missing, then the guided install
+    /// command runs hidden in the background. A missing toolchain or a manual
+    /// SDK produces a visible failed job with guidance; the manifest alone is
+    /// never reported as a ready server.
+    pub fn start_catalog_install(&mut self, id: &str) -> Result<(), String> {
+        let entry = crate::plugincatalog::entry(id)
+            .ok_or_else(|| format!("Unknown catalog plugin '{id}'."))?;
+        let meta = crate::plugincatalog::metadata(id)
+            .ok_or_else(|| format!("No setup metadata for '{id}'."))?;
+        if let Some(job) = self.catalog_setup.as_ref() {
+            if job.is_running() {
+                if job.plugin_id == id {
+                    self.banner = Some(Banner::Info(format!(
+                        "{} is already being installed.",
+                        entry.name
+                    )));
+                    return Ok(());
+                }
+                return Err(format!(
+                    "Another plugin installation is running ({}). Cancel it or wait.",
+                    job.plugin_id
+                ));
+            }
+        }
+        // Stage the manifest before probing/installing. The registry stays
+        // untouched until the server has been verified on this machine.
+        self.ensure_catalog_manifest(id)?;
+        if crate::plugincatalog::server_available(entry) {
+            return self.begin_setup_verification(id, String::new());
+        }
+        let tools_root = crate::plugincatalog::managed_tools_root().ok_or_else(|| {
+            "APPDATA is not set, so there is no managed tools folder.".to_string()
+        })?;
+        let Some(command) = meta.install.command_in(&tools_root) else {
+            let message = format!(
+                "Guided setup is not available for {}: {}",
+                entry.name, entry.hint
+            );
+            self.catalog_setup = Some(CatalogSetupJob {
+                plugin_id: id.to_string(),
+                command: String::new(),
+                phase: CatalogSetupPhase::Failed,
+                stage: CatalogSetupStage::ManualSetup,
+                exit_code: None,
+                output: String::new(),
+                error: Some(message.clone()),
+                run: None,
+                verified: false,
+                verification: None,
+                verification_cancel: None,
+            });
+            return Err(message);
+        };
+        if crate::pluginlsp::resolve(&command.program).is_none() {
+            let message = format!(
+                "Toolchain missing: '{}' is not on PATH. Install it, then retry. Guidance: {}",
+                command.program, entry.hint
+            );
+            self.catalog_setup = Some(CatalogSetupJob {
+                plugin_id: id.to_string(),
+                command: command.display.clone(),
+                phase: CatalogSetupPhase::Failed,
+                stage: CatalogSetupStage::PrerequisiteMissing,
+                exit_code: None,
+                output: String::new(),
+                error: Some(message.clone()),
+                run: None,
+                verified: false,
+                verification: None,
+                verification_cancel: None,
+            });
+            return Err(message);
+        }
+        let mut process = crate::pluginlsp::command_for(&command.program, &command.args);
+        for (name, value) in &command.env {
+            process.env(name, value);
+        }
+        crate::processext::hide_window(&mut process);
+        let display = command.display.clone();
+        match Run::spawn(process, &format!("Install {}", entry.name)) {
+            Ok(run) => {
+                let message = format!("Installing {} with: {display}", entry.name);
+                self.catalog_setup = Some(CatalogSetupJob {
+                    plugin_id: id.to_string(),
+                    command: display,
+                    phase: CatalogSetupPhase::Running,
+                    stage: CatalogSetupStage::Installing,
+                    exit_code: None,
+                    output: String::new(),
+                    error: None,
+                    run: Some(run),
+                    verified: false,
+                    verification: None,
+                    verification_cancel: None,
+                });
+                self.banner = Some(Banner::Info(message));
+                self.plugins_catalog_cache = None;
+                self.marketplace_cache = None;
+                Ok(())
+            }
+            Err(error) => {
+                let message = format!("Could not start '{}': {error}", command.display);
+                self.catalog_setup = Some(CatalogSetupJob {
+                    plugin_id: id.to_string(),
+                    command: display,
+                    phase: CatalogSetupPhase::Failed,
+                    stage: CatalogSetupStage::Failed,
+                    exit_code: None,
+                    output: String::new(),
+                    error: Some(message.clone()),
+                    run: None,
+                    verified: false,
+                    verification: None,
+                    verification_cancel: None,
+                });
+                Err(message)
+            }
+        }
+    }
+
+    /// Start verification for an existing or just-installed plugin.
+    fn begin_setup_verification(&mut self, id: &str, output: String) -> Result<(), String> {
+        let entry = crate::plugincatalog::entry(id)
+            .ok_or_else(|| format!("Unknown catalog plugin '{id}'."))?;
+        let (receiver, cancel) = Self::spawn_verification(id)?;
+        self.catalog_setup = Some(CatalogSetupJob {
+            plugin_id: id.to_string(),
+            command: format!("verify {}", entry.server),
+            phase: CatalogSetupPhase::Running,
+            stage: CatalogSetupStage::Verifying,
+            exit_code: None,
+            output,
+            error: None,
+            run: None,
+            verified: false,
+            verification: Some(receiver),
+            verification_cancel: Some(cancel),
+        });
+        self.banner = Some(Banner::Info(format!(
+            "Verifying {} with a temporary workspace...",
+            entry.name
+        )));
+        self.plugins_catalog_cache = None;
+        self.marketplace_cache = None;
+        Ok(())
+    }
+
+    /// Cancel a running guided install; the output seen so far is kept.
+    pub fn cancel_catalog_install(&mut self) {
+        let Some(job) = self.catalog_setup.as_mut() else {
+            return;
+        };
+        if let Some(run) = job.run.as_mut() {
+            if run.is_running() {
+                run.cancel();
+            }
+            job.output = run.log.text();
+            job.exit_code = run.exit_code;
+        }
+        if let Some(cancel) = job.verification_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if job.phase == CatalogSetupPhase::Running {
+            job.phase = CatalogSetupPhase::Cancelled;
+            job.stage = CatalogSetupStage::Cancelled;
+            job.error = None;
+            job.verification = None;
+            job.verification_cancel = None;
+        }
+    }
+
+    /// Poll the guided install process; called from [`Self::poll`].
+    pub fn poll_catalog_setup(&mut self) {
+        let verification = self.catalog_setup.as_mut().and_then(|job| {
+            let receiver = job.verification.as_ref()?;
+            match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err("verification worker stopped.".to_string()))
+                }
+            }
+        });
+        if let Some(result) = verification {
+            let plugin_id = self
+                .catalog_setup
+                .as_ref()
+                .map(|job| job.plugin_id.clone())
+                .unwrap_or_default();
+            let name = crate::plugincatalog::entry(&plugin_id)
+                .map(|entry| entry.name.to_string())
+                .unwrap_or_else(|| plugin_id.clone());
+            let mut evidence = None;
+            let mut fingerprint = None;
+            let mut failure = None;
+            if let Some(job) = self.catalog_setup.as_mut() {
+                job.verification = None;
+                job.verification_cancel = None;
+                match result {
+                    Ok(verification) => {
+                        job.verified = true;
+                        job.stage = CatalogSetupStage::Ready;
+                        job.phase = CatalogSetupPhase::Succeeded;
+                        job.error = None;
+                        evidence = Some(verification.evidence);
+                        fingerprint = Some(verification.fingerprint);
+                    }
+                    Err(error) if error == "cancelled" => {
+                        job.verified = false;
+                        job.stage = CatalogSetupStage::Cancelled;
+                        job.phase = CatalogSetupPhase::Cancelled;
+                        job.error = None;
+                    }
+                    Err(error) => {
+                        job.verified = false;
+                        job.stage = CatalogSetupStage::Failed;
+                        job.phase = CatalogSetupPhase::Failed;
+                        job.error = Some(error.clone());
+                        failure = Some(error);
+                    }
+                }
+            }
+            self.plugins_catalog_cache = None;
+            self.marketplace_cache = None;
+            if let (Some(evidence), Some(fingerprint)) = (evidence, fingerprint) {
+                self.catalog_verified
+                    .insert(plugin_id.clone(), evidence.clone());
+                self.catalog_verification_fingerprints
+                    .insert(plugin_id.clone(), fingerprint);
+                self.persist_catalog_verifications();
+                match self.register_verified_catalog_plugin(&plugin_id) {
+                    Ok(()) => {
+                        self.banner = Some(Banner::Info(format!("{name} verified: {evidence}")));
+                    }
+                    Err(error) => {
+                        if let Some(job) = self.catalog_setup.as_mut() {
+                            job.verified = false;
+                            job.stage = CatalogSetupStage::Failed;
+                            job.phase = CatalogSetupPhase::Failed;
+                            job.error = Some(error.clone());
+                        }
+                        self.banner = Some(Banner::Error(format!(
+                            "Could not register {plugin_id}: {error}"
+                        )));
+                    }
+                }
+            } else if let Some(error) = failure {
+                self.banner = Some(Banner::Error(format!(
+                    "Verification failed for {plugin_id}: {error}"
+                )));
+            }
+            return;
+        }
+        let Some(job) = self.catalog_setup.as_mut() else {
+            return;
+        };
+        if job.phase != CatalogSetupPhase::Running {
+            if let Some(run) = job.run.as_ref() {
+                job.output = run.log.text();
+            }
+            return;
+        }
+        let Some(run) = job.run.as_mut() else {
+            return;
+        };
+        run.poll();
+        job.output = run.log.text();
+        if run.is_running() {
+            return;
+        }
+        job.exit_code = run.exit_code;
+        let run_phase = run.phase;
+        let exit_code = job.exit_code;
+        job.run = None;
+        if run_phase != RunPhase::Succeeded {
+            job.phase = if run_phase == RunPhase::Cancelled {
+                CatalogSetupPhase::Cancelled
+            } else {
+                CatalogSetupPhase::Failed
+            };
+            job.stage = if job.phase == CatalogSetupPhase::Cancelled {
+                CatalogSetupStage::Cancelled
+            } else {
+                CatalogSetupStage::Failed
+            };
+            if job.phase == CatalogSetupPhase::Failed {
+                let tail = job
+                    .output
+                    .lines()
+                    .rev()
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                job.error = Some(if tail.is_empty() {
+                    format!("Install command exited with {exit_code:?}.")
+                } else {
+                    format!("Install command exited with {exit_code:?}: {tail}")
+                });
+            }
+            let plugin_id = job.plugin_id.clone();
+            let error = job.error.clone().unwrap_or_default();
+            let cancelled = job.phase == CatalogSetupPhase::Cancelled;
+            self.banner = Some(if cancelled {
+                Banner::Info(format!("Installation of {plugin_id} cancelled."))
+            } else {
+                Banner::Error(format!("Setup failed for {plugin_id}: {error}"))
+            });
+            self.plugins_catalog_cache = None;
+            self.marketplace_cache = None;
+            return;
+        }
+        // Install succeeded: verify the server. The registry reload happens
+        // after verification succeeds (the manifest is already on disk).
+        let plugin_id = job.plugin_id.clone();
+        let receiver = Self::spawn_verification(&plugin_id);
+        match receiver {
+            Ok((receiver, cancel)) => {
+                if let Some(job) = self.catalog_setup.as_mut() {
+                    job.stage = CatalogSetupStage::Verifying;
+                    job.verification = Some(receiver);
+                    job.verification_cancel = Some(cancel);
+                }
+            }
+            Err(error) => {
+                let message = format!("Could not start verification: {error}");
+                if let Some(job) = self.catalog_setup.as_mut() {
+                    job.phase = CatalogSetupPhase::Failed;
+                    job.stage = CatalogSetupStage::Failed;
+                    job.error = Some(message.clone());
+                }
+                self.banner = Some(Banner::Error(format!(
+                    "Setup failed for {plugin_id}: {error}"
+                )));
+            }
+        }
+        self.plugins_catalog_cache = None;
+        self.marketplace_cache = None;
+    }
+
     /// Install a catalog plugin into `dir` and reload the registry from it.
     fn install_catalog_plugin_into(&mut self, id: &str, dir: &Path) -> Result<String, String> {
         let entry = crate::plugincatalog::entry(id)
@@ -11695,6 +12638,31 @@ impl Studio {
             .map_err(|error| format!("Could not write {}: {error}", manifest_path.display()))?;
         self.reload_plugins_from(dir)?;
         Ok(format!("Installed {}.", entry.name))
+    }
+
+    /// Start the verification worker for a catalog plugin. Returns the result
+    /// channel and the shared flag that stops a hung handshake on cancel.
+    #[allow(clippy::type_complexity)]
+    fn spawn_verification(
+        id: &str,
+    ) -> Result<
+        (
+            Receiver<Result<crate::pluginverify::Verification, String>>,
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+        ),
+        String,
+    > {
+        let entry = crate::plugincatalog::entry(id)
+            .ok_or_else(|| format!("Unknown catalog plugin '{id}'."))?;
+        let (sender, receiver) = channel();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_cancel = std::sync::Arc::clone(&cancel);
+        thread::spawn(move || {
+            let result =
+                crate::pluginverify::verify_entry_cancellable(&entry, Some(&worker_cancel));
+            let _ = sender.send(result);
+        });
+        Ok((receiver, cancel))
     }
 
     /// Load plugins from the per-user plugin folder, when it exists.
@@ -22299,7 +23267,19 @@ impl Studio {
         let Some(template) = crate::livetemplates::templates().get(index) else {
             return;
         };
-        let body = template.body;
+        self.insert_template_body(template.body);
+    }
+
+    /// Insert an imported user snippet as one undo step.
+    pub fn insert_user_snippet(&mut self, index: usize) {
+        let Some(snippet) = self.user_snippets.get(index).cloned() else {
+            return;
+        };
+        self.insert_template_body(&snippet.body);
+    }
+
+    /// Shared live-template insertion for built-in templates and user snippets.
+    fn insert_template_body(&mut self, body: &str) {
         let Some(doc) = self.doc_mut() else {
             return;
         };
@@ -24257,6 +25237,184 @@ impl Studio {
             applied.len()
         )));
         Ok(applied)
+    }
+
+    // ---------------------------------------------------- VS Code import
+
+    /// Open the Import from VS Code wizard, detect the user folder and build
+    /// a preview when a folder is known.
+    pub fn open_vscode_import(&mut self) {
+        self.vscode_import_open = true;
+        self.vscode_import_error = None;
+        self.vscode_import_report = None;
+        self.vscode_import_selection = crate::vscodeimport::VscodeImportSelection::default();
+        if self.vscode_import_path.trim().is_empty() {
+            if let Some(dir) = crate::vscodeimport::default_user_dir() {
+                self.vscode_import_path = dir.display().to_string();
+            }
+        }
+        let path = self.vscode_import_path.trim().to_string();
+        if path.is_empty() {
+            self.vscode_import_plan = None;
+            self.vscode_import_error = Some(
+                "VS Code user folder not found. Enter the folder, for example %APPDATA%\\Code\\User."
+                    .to_string(),
+            );
+        } else {
+            self.preview_vscode_import(Path::new(&path));
+        }
+    }
+
+    /// Fill the path with the detected VS Code user folder and preview it.
+    pub fn detect_vscode_user_dir(&mut self) -> bool {
+        match crate::vscodeimport::default_user_dir() {
+            Some(dir) => {
+                self.vscode_import_path = dir.display().to_string();
+                self.preview_vscode_import(&dir);
+                true
+            }
+            None => {
+                self.vscode_import_plan = None;
+                self.vscode_import_error = Some(
+                    "No VS Code user folder found under %APPDATA% (Code, Code - Insiders, VSCodium). Enter a folder manually."
+                        .to_string(),
+                );
+                false
+            }
+        }
+    }
+
+    /// Read the VS Code user folder and store a preview plan.
+    pub fn preview_vscode_import(&mut self, dir: &Path) {
+        self.vscode_import_report = None;
+        self.vscode_import_selection = crate::vscodeimport::VscodeImportSelection::default();
+        match crate::vscodeimport::build_plan(dir) {
+            Ok(plan) => {
+                self.vscode_import_error = None;
+                self.vscode_import_plan = Some(plan);
+            }
+            Err(error) => {
+                self.vscode_import_plan = None;
+                self.vscode_import_error = Some(error);
+            }
+        }
+    }
+
+    /// Apply the selected parts of the current preview and persist them.
+    ///
+    /// Settings go through the existing portable-setting applier; keybindings
+    /// update the active keymap profile; snippets are stored in settings; and
+    /// mapped extension ids install their catalog manifests only (no VS Code
+    /// extension code is ever executed).
+    pub fn apply_vscode_import(
+        &mut self,
+        selection: crate::vscodeimport::VscodeImportSelection,
+    ) -> Result<crate::vscodeimport::VscodeImportReport, String> {
+        let plan = self.vscode_import_plan.clone().ok_or_else(|| {
+            "No VS Code import preview. Select a folder and run Preview first.".to_string()
+        })?;
+        let mut report = crate::vscodeimport::VscodeImportReport::default();
+        if selection.settings {
+            report.skipped_settings = plan.settings.skipped.len();
+            for (key, value) in &plan.settings.applied {
+                match self.apply_portable_setting(key, value) {
+                    Ok(true) => report.settings_applied.push(key.clone()),
+                    Ok(false) => {}
+                    Err(error) => report.errors.push(format!("{key}: {error}")),
+                }
+            }
+            if !report.settings_applied.is_empty() {
+                self.apply_editor_settings();
+            }
+        }
+        if selection.keybindings {
+            report.skipped_keybindings = plan.keybindings.skipped.len();
+            for binding in &plan.keybindings.mapped {
+                self.keymap.bindings =
+                    crate::keymap::set(&self.keymap.bindings, &binding.action, &binding.chord);
+                if !report.keybindings_applied.contains(&binding.action) {
+                    report.keybindings_applied.push(binding.action.clone());
+                }
+            }
+            if !report.keybindings_applied.is_empty() {
+                let bindings = self.keymap.bindings.iter().map(profile_binding).collect();
+                let name = self.keymap.name.clone();
+                if self.keymap_profiles.save(&name, bindings) {
+                    save_keymap_profiles(&self.keymap_profiles);
+                }
+            }
+        }
+        if selection.snippets {
+            report.skipped_snippets = plan.skipped_snippets.len();
+            for snippet in &plan.snippets {
+                let position = self.user_snippets.iter().position(|existing| {
+                    existing.prefix == snippet.prefix
+                        && existing.name == snippet.name
+                        && existing.source == snippet.source
+                });
+                match position {
+                    Some(index) => self.user_snippets[index] = snippet.clone(),
+                    None => self.user_snippets.push(snippet.clone()),
+                }
+                if !report.snippets_imported.contains(&snippet.name) {
+                    report.snippets_imported.push(snippet.name.clone());
+                }
+            }
+            if !plan.snippets.is_empty() {
+                save_user_snippets(&self.user_snippets);
+            }
+        }
+        if selection.extensions {
+            report.unsupported_extensions = plan.extensions.unsupported.len();
+            for extension in &plan.extensions.mapped {
+                if self.plugin_installed_on_disk(&extension.plugin_id) {
+                    if !report
+                        .plugins_already_installed
+                        .contains(&extension.plugin_id)
+                    {
+                        report
+                            .plugins_already_installed
+                            .push(extension.plugin_id.clone());
+                    }
+                    continue;
+                }
+                match self.install_catalog_plugin(&extension.plugin_id) {
+                    Ok(_) => {
+                        if !report.plugins_installed.contains(&extension.plugin_id) {
+                            report.plugins_installed.push(extension.plugin_id.clone());
+                        }
+                    }
+                    Err(error) => report.errors.push(format!(
+                        "{} ({}): {error}",
+                        extension.plugin_id, extension.vscode_id
+                    )),
+                }
+            }
+        }
+        let summary = report.summary();
+        self.banner = Some(if report.errors.is_empty() {
+            Banner::Info(summary)
+        } else {
+            Banner::Error(summary)
+        });
+        self.vscode_import_report = Some(report.clone());
+        self.plugins_catalog_cache = None;
+        self.marketplace_cache = None;
+        Ok(report)
+    }
+
+    /// Apply the categories currently ticked in the wizard.
+    pub fn apply_selected_vscode_import(
+        &mut self,
+    ) -> Result<crate::vscodeimport::VscodeImportReport, String> {
+        let selection = self.vscode_import_selection;
+        self.apply_vscode_import(selection)
+    }
+
+    /// Close the wizard and forget transient errors.
+    pub fn close_vscode_import(&mut self) {
+        self.vscode_import_open = false;
+        self.vscode_import_error = None;
     }
 
     /// Apply one portable key; `false` for keys this build does not know.
@@ -27448,6 +28606,124 @@ impl Studio {
 
     // ------------------------------------------------------- device manager
 
+    /// Apply one finished background ADB probe to device rows, AVD launches
+    /// and the managed REMU state. Runs on the UI thread with data only.
+    fn apply_emulator_probe(&mut self, result: EmulatorProbeResult) {
+        match &result.devices {
+            Some(devices) => {
+                self.device_infos = devices.clone();
+                self.devices = self
+                    .device_infos
+                    .iter()
+                    .map(|info| crate::adb::Device {
+                        serial: info.serial.clone(),
+                        state: match info.state {
+                            crate::devices::DeviceState::Online => "device",
+                            crate::devices::DeviceState::Unauthorized => "unauthorized",
+                            crate::devices::DeviceState::Offline => "offline",
+                            _ => "offline",
+                        }
+                        .to_string(),
+                    })
+                    .collect();
+                self.devices_loaded = true;
+                self.device_error = crate::devices::approval_hint(&self.device_infos);
+            }
+            None => {
+                if let Some(message) = &result.devices_error {
+                    self.device_error = Some(message.clone());
+                }
+            }
+        }
+
+        // AVD launches: Ready only after the boot property, never from ADB.
+        for (serial, output) in &result.boot {
+            let booted = output
+                .as_ref()
+                .map(|text| crate::emulator::boot_property_is_set(text))
+                .unwrap_or(false);
+            if !booted {
+                continue;
+            }
+            for (launch, _) in self.emulator_processes.iter_mut() {
+                if launch.state == crate::emulator::EmulatorState::Booting
+                    && launch.serial.as_deref() == Some(serial.as_str())
+                {
+                    launch.apply(crate::emulator::EmulatorEvent::BootCompleted);
+                }
+            }
+        }
+
+        // Managed REMU: process liveness is handled in `poll`; here only the
+        // bridge and boot observations move the state.
+        let Some(serial) = self.remu_serial() else {
+            return;
+        };
+        let device = self
+            .device_infos
+            .iter()
+            .find(|device| device.serial == serial)
+            .cloned();
+        let online = device
+            .as_ref()
+            .is_some_and(|device| device.state == crate::devices::DeviceState::Online);
+        let booted = result.boot.iter().any(|(probed, output)| {
+            probed == &serial
+                && output
+                    .as_ref()
+                    .map(|text| crate::emulator::boot_property_is_set(text))
+                    .unwrap_or(false)
+        });
+        let previous_detail = self.remu_status_detail.clone();
+        let mut new_state = None;
+        let mut became_ready = false;
+        if let Some(remu) = self.remu_session.as_mut() {
+            let state = remu.state();
+            let bridge_seen = matches!(
+                state,
+                crate::emulator::EmulatorState::WaitingForAdb
+                    | crate::emulator::EmulatorState::Booting
+                    | crate::emulator::EmulatorState::Ready
+            );
+            if online {
+                remu.observe_adb(true);
+                if remu.state() == crate::emulator::EmulatorState::Booting && booted {
+                    remu.mark_booted();
+                    became_ready = remu.state() == crate::emulator::EmulatorState::Ready;
+                }
+            } else if bridge_seen {
+                remu.observe_adb(false);
+            }
+            new_state = Some(remu.state());
+        }
+        if let Some(state) = new_state {
+            self.remu_status_detail = match state {
+                crate::emulator::EmulatorState::Starting
+                | crate::emulator::EmulatorState::WaitingForAdb => Some(format!(
+                    "Waiting for the ADB bridge on {serial}. If the REMU window asks to allow USB debugging, accept it, then keep the device unlocked."
+                )),
+                crate::emulator::EmulatorState::Booting => Some(format!(
+                    "REMU bridge is online on {serial}; waiting for Android to finish booting."
+                )),
+                crate::emulator::EmulatorState::Ready => None,
+                crate::emulator::EmulatorState::Disconnected => Some(format!(
+                    "REMU process is still running, but ADB cannot reach {serial}. The bridge may be restarting; Stop REMU still closes it."
+                )),
+                crate::emulator::EmulatorState::Stopping => {
+                    Some("Stopping REMU and syncing the guest…".to_string())
+                }
+                crate::emulator::EmulatorState::Failed => previous_detail,
+                crate::emulator::EmulatorState::Stopped => None,
+            };
+        }
+        if became_ready {
+            if self.selected_device.is_none() {
+                self.selected_device = Some(serial.clone());
+            }
+            self.banner = Some(Banner::Info(format!("REMU emulator ready on {serial}.")));
+        }
+    }
+
     /// Refresh device rows through `adb`, restarting a dead server once.
     ///
     /// A restart that fails is reported in `device_error`; an empty list
@@ -27645,6 +28921,123 @@ impl Studio {
         launch.apply(crate::emulator::EmulatorEvent::ProcessStarted);
         self.emulator_processes.push((launch, child));
         Ok(())
+    }
+
+    /// Find the REMU executable: configured path, `RUSTUDIO_REMU`, a copy
+    /// beside Rust Studio, or the project's `remu/` build folder.
+    pub fn remu_executable(&self) -> Option<PathBuf> {
+        crate::remu::locate(
+            self.remu_path.as_deref(),
+            self.project.as_deref(),
+            self.cli.parent(),
+        )
+    }
+
+    /// Start REMU as a managed child process with its ADB bridge.
+    ///
+    /// A live REMU process (even one whose bridge is disconnected) blocks a
+    /// second launch: one VM owns the userdata disks and the ADB port.
+    pub fn launch_remu(&mut self) -> Result<(), String> {
+        if let Some(remu) = self.remu_session.as_mut() {
+            if remu.is_alive() {
+                return Err(match remu.state() {
+                    crate::emulator::EmulatorState::Disconnected => format!(
+                        "REMU is still running on {}, but its ADB bridge is not connected. Stop REMU first, or accept the USB debugging prompt in the REMU window.",
+                        remu.serial()
+                    ),
+                    crate::emulator::EmulatorState::Failed => format!(
+                        "The REMU process on {} is still running after a failure. Stop REMU before starting it again.",
+                        remu.serial()
+                    ),
+                    _ => "REMU emulator is already running.".to_string(),
+                });
+            }
+        }
+        if self
+            .remu_state()
+            .map(|state| {
+                !matches!(
+                    state,
+                    crate::emulator::EmulatorState::Stopped
+                        | crate::emulator::EmulatorState::Failed
+                )
+            })
+            .unwrap_or(false)
+        {
+            return Err("REMU emulator is already running.".to_string());
+        }
+        let exe = self.remu_executable().ok_or_else(|| {
+            "REMU emulator was not found. Build remu/target/release/remu.exe, place remu.exe beside Rust Studio, or set RUSTUDIO_REMU.".to_string()
+        })?;
+        let port = self.remu_port;
+        if !crate::remu::port_available(port) {
+            return Err(format!(
+                "ADB bridge port 127.0.0.1:{port} is already in use. Another REMU instance or program holds it. Stop that program, then press Start REMU again."
+            ));
+        }
+        let workspace = crate::remu::workspace_dir(&exe);
+        let adb = self.sdk_location.as_ref().and_then(|sdk| sdk.adb.clone());
+        let config = crate::remu::RemuConfig {
+            port,
+            headless: self.remu_headless,
+            startup_timeout_secs: self.remu_startup_timeout_secs,
+            ..crate::remu::RemuConfig::default()
+        };
+        let serial = config.serial();
+        let session =
+            crate::remu::RemuSession::spawn(&exe, workspace.as_deref(), config, adb.as_deref())?;
+        self.remu_session = Some(session);
+        self.remu_process_alive = true;
+        self.emulator_checked = None;
+        self.remu_status_detail = Some(format!(
+            "Waiting for the ADB bridge on {serial}. A first boot asks to allow USB debugging in the REMU window."
+        ));
+        // Starting REMU is an explicit device choice: deploy to it instead of
+        // a stale Android Studio emulator selection. The banner says so.
+        self.selected_device = Some(serial.clone());
+        let window = if self.remu_headless {
+            "without a window"
+        } else {
+            "in its own REMU window"
+        };
+        self.banner = Some(Banner::Info(format!(
+            "Started REMU {window} on {serial}; waiting for ADB. Deployment target is now {serial}."
+        )));
+        Ok(())
+    }
+
+    /// Ask the managed REMU emulator to sync and stop through stdin.
+    pub fn stop_remu(&mut self) -> Result<(), String> {
+        let session = self
+            .remu_session
+            .as_mut()
+            .ok_or("REMU emulator is not running.")?;
+        if !session.is_alive() {
+            return Err("REMU emulator is not running.".to_string());
+        }
+        session.request_stop()?;
+        self.remu_status_detail = Some("Stopping REMU and syncing the guest…".to_string());
+        Ok(())
+    }
+
+    /// State of the managed REMU emulator, if this session started one.
+    pub fn remu_state(&self) -> Option<crate::emulator::EmulatorState> {
+        self.remu_session.as_ref().map(|session| session.state())
+    }
+
+    /// ADB serial of the managed REMU emulator (`127.0.0.1:<port>`).
+    pub fn remu_serial(&self) -> Option<String> {
+        self.remu_session.as_ref().map(|session| session.serial())
+    }
+
+    /// True while the REMU process started by this session is alive.
+    pub fn remu_process_alive(&self) -> bool {
+        self.remu_process_alive
+    }
+
+    /// Actionable REMU status text for the Device Manager.
+    pub fn remu_status_detail(&self) -> Option<&str> {
+        self.remu_status_detail.as_deref()
     }
 
     /// Apply one boot outcome to its launch and to the banner.
@@ -31716,6 +33109,13 @@ while ($true) {
         'textDocument/documentSymbol' {
             Send (@{ jsonrpc = '2.0'; id = $id; result = @(@{ name = 'pluginMain'; kind = 12; range = @{ start = @{ line = 0; character = 0 }; end = @{ line = 0; character = 3 } }; selectionRange = @{ start = @{ line = 0; character = 0 }; end = @{ line = 0; character = 3 } } }) })
         }
+        'textDocument/codeAction' {
+            $edits = @(@{ range = @{ start = @{ line = 0; character = 4 }; end = @{ line = 0; character = 7 } }; newText = 'sum' })
+            $changes = @{}
+            $changes[$script:docUri] = $edits
+            $edit = @{ changes = $changes }
+            Send (@{ jsonrpc = '2.0'; id = $id; result = @(@{ title = 'Rename add to sum'; kind = 'quickfix'; edit = $edit }) })
+        }
         'shutdown' {
             Send (@{ jsonrpc = '2.0'; id = $id; result = $null })
         }
@@ -31794,6 +33194,31 @@ while ($true) {
             studio.tabs[studio.active_tab].caret < 10,
             "definition did not move the caret: {}",
             studio.tabs[studio.active_tab].caret
+        );
+
+        // Code actions come from the plugin server and apply as an undoable
+        // edit; the change is pushed back to the server as didChange.
+        studio.tabs[studio.active_tab].set_caret(call_offset, call_offset);
+        studio.lsp_code_actions_at_caret().unwrap();
+        assert!(
+            !studio.code_actions.is_empty(),
+            "plugin code actions missing"
+        );
+        assert_eq!(studio.code_actions[0].title, "Rename add to sum");
+        assert!(studio.code_actions_open);
+        studio.apply_code_action(0).unwrap();
+        assert!(studio.code_actions.is_empty());
+        assert!(!studio.code_actions_open);
+        let updated = studio.doc().unwrap().text.clone();
+        assert!(
+            updated.starts_with("int sum("),
+            "code action edit missing: {updated}"
+        );
+        assert!(studio.doc().unwrap().dirty());
+        assert_eq!(
+            studio.lsp_sent.get(&dart).map(String::as_str),
+            Some(updated.as_str()),
+            "didChange was not sent after the code action"
         );
 
         // The status bar names the running server, not always Kotlin.

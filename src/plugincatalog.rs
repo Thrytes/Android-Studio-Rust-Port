@@ -8,6 +8,11 @@
 
 use crate::pluginmanifest;
 
+pub use crate::plugincatalog_data::{
+    managed_tools_root, metadata, plugin_for_vscode_extension, setup_state, Category,
+    EntryMetadata, InstallCommand, InstallMethod, SetupState, Verification,
+};
+
 /// One ready-made plugin manifest in the catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CatalogEntry {
@@ -525,7 +530,20 @@ requires = ["project"]
 "#;
 
 /// Every catalog entry, in the order the Plugins dialog lists them.
+///
+/// The original 32 entries are listed first, followed by the entries from
+/// [`crate::plugincatalog_data`]. The combined slice is built once.
 pub fn entries() -> &'static [CatalogEntry] {
+    static ALL: std::sync::OnceLock<Vec<CatalogEntry>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all = base_entries().to_vec();
+        all.extend_from_slice(crate::plugincatalog_data::extra_entries());
+        all
+    })
+}
+
+/// The original 32 curated entries.
+fn base_entries() -> &'static [CatalogEntry] {
     &[
         CatalogEntry {
             id: "dart-flutter",

@@ -49,6 +49,11 @@ path = "src/bin/fake_lsp.rs"
 name = "fake-terminal"
 path = "src/bin/fake_terminal.rs"
 
+# Test-only stand-in for the REMU emulator executable.
+[[bin]]
+name = "fake-remu"
+path = "src/bin/fake_remu.rs"
+
 # The native window.
 [[bin]]
 name = "rust-studio"
@@ -58,6 +63,8 @@ path = "src/bin/rust_studio.rs"
 serde_json = "1.0.154"
 egui = "0.38"
 eframe = { version = "0.38", default-features = false, features = [
+    "accesskit",
+    "clipboard",
     "default_fonts",
     "glow",
     "wayland",

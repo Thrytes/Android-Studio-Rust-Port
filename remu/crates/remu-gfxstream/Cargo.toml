@@ -1,0 +1,22 @@
+[package]
+name = "remu-gfxstream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Isolated Windows x64 gfxstream renderer diagnostics for REMU"
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+remu-whpx = { workspace = true, features = ["gpu-lab"] }
+remu-gpu = { workspace = true, features = ["gpu-lab"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

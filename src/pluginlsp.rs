@@ -115,28 +115,63 @@ pub fn resolve(name: &str) -> Option<std::path::PathBuf> {
         vec![String::new()]
     };
     for dir in std::env::split_paths(&path) {
-        // On Windows the PATHEXT forms must win: the Flutter SDK ships an
-        // extensionless `dart` bash script next to `dart.bat`, and only the
-        // .bat is executable through CreateProcess.
-        if cfg!(windows) {
-            for extension in &extensions {
-                let candidate = dir.join(format!("{name}{extension}"));
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-            let direct = dir.join(name);
-            if direct.is_file() {
-                return Some(direct);
-            }
-        } else {
-            let direct = dir.join(name);
-            if direct.is_file() {
-                return Some(direct);
-            }
+        if let Some(found) = find_in_dir(&dir, name, &extensions) {
+            return Some(found);
+        }
+    }
+    // Managed installs do not change the user's PATH. Search the Rust Studio
+    // tools folder too, after PATH, so an existing user install still wins.
+    for dir in managed_tool_dirs() {
+        if let Some(found) = find_in_dir(&dir, name, &extensions) {
+            return Some(found);
         }
     }
     None
+}
+
+fn find_in_dir(
+    dir: &std::path::Path,
+    name: &str,
+    extensions: &[String],
+) -> Option<std::path::PathBuf> {
+    // On Windows the PATHEXT forms must win: the Flutter SDK ships an
+    // extensionless `dart` bash script next to `dart.bat`, and only the .bat
+    // is executable through CreateProcess.
+    if cfg!(windows) {
+        for extension in extensions {
+            let candidate = dir.join(format!("{name}{extension}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        let direct = dir.join(name);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        None
+    } else {
+        let direct = dir.join(name);
+        direct.is_file().then_some(direct)
+    }
+}
+
+/// Folders that hold IDE-managed tools, in search order.
+///
+/// Must match the prefixes used by [`crate::plugincatalog::InstallMethod::command_in`].
+fn managed_tool_dirs() -> Vec<std::path::PathBuf> {
+    let Some(root) = crate::plugincatalog::managed_tools_root() else {
+        return Vec::new();
+    };
+    vec![
+        root.join("bin"),
+        root.join("npm"),
+        root.join("npm").join("bin"),
+        root.join("python").join("Scripts"),
+        root.join("cargo").join("bin"),
+        root.join("go").join("bin"),
+        root.join("gem").join("bin"),
+        root.join("dotnet"),
+    ]
 }
 
 /// Whether `path` is a batch shim that needs `cmd.exe`.

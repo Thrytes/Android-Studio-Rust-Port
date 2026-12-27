@@ -1,0 +1,13 @@
+[package]
+name = "remu-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Disk image backends for the remu Android emulator"
+
+[dependencies]
+remu-core.workspace = true
+
+[lints]
+workspace = true

@@ -22,10 +22,22 @@ it actually ran and passed.
   launches the launcher activity and verifies it in `dumpsys activity`. It is
   `untested` without a device and `pass` only when install and launch are both
   verified.
-- **Real-project tiers (1 and up)** are planned: the manifest describes pinned
-  public projects, but `run.ps1` does not execute them yet. Asking for any tier
-  other than 0 exits with code 2. The tier plan (10, 25, 50, 100, 250+
-  projects) is in `COMPATIBILITY.md`.
+- **Tier 1 - pinned real projects** (executable). Runs the ten entries in
+  `realProjects` from the manifest. The harness never clones: a missing
+  `checkout` records every row as `blocked` with the missing path and pinned
+  revision. For a prepared checkout it verifies the pinned revision (`git
+  rev-parse HEAD`), JDK, SDK platform, Gradle wrapper and version, then runs
+  baseline `gradlew.bat --quiet assembleDebug`, `rustStudioImport` (`rstudio
+  open --project <dir> --json`), `sync` (`gradlew.bat --quiet projects` plus
+  inventory), `build` (`rstudio build --project <dir> --task assembleDebug`),
+  `unitTests` (`gradlew.bat --quiet testDebugUnitTest` when `src/test` or
+  `src/androidTest` sources exist), `navigation` (`untested`: no headless
+  navigation check is scripted) and `deployment` (the shared deployment
+  path). Rows that need `rstudio.exe` are `blocked` when the binary is not
+  built. The plan, pins and exact blocked prerequisites are in
+  `compatibility/TIER-1-PLAN.md`.
+- **Tiers 2 and up** are not implemented; asking for them exits with code 2.
+  The tier plan (10, 25, 50, 100, 250+ projects) is in `COMPATIBILITY.md`.
 
 Every child process (cargo, Gradle, adb, test binaries) is started with
 `Start-Process -WindowStyle Hidden`; the harness never opens a window.
@@ -51,7 +63,7 @@ Exit codes as the script actually behaves (verified by running it):
 |---|---|
 | `0` | The run completed and no operation or check ended `failed`. Also the exit code of every `--dry-run`. |
 | `1` | At least one operation or check ended `failed`. |
-| `2` | Usage error (unknown argument, `--tier` without a numeric value) or the requested tier is not implemented (`--tier 1` and above in this scaffold). |
+| `2` | Usage error (unknown argument, `--tier` without a numeric value) or the requested tier is not implemented (`--tier 2` and above). |
 
 Note that `blocked`, `untested` and `n/a` do **not** make the exit code 1: a
 run can exit 0 while whole operations never executed. Read the matrix, not
@@ -123,10 +135,14 @@ separate generated file; the project x operation matrix is inside it):
 - `checks[]` - the shared tier-0 suites (`workflow_e2e`, `gui`) with command,
   outcome, reason, exit code, duration, parsed test summary and output tail.
 - `projects[]` - one entry per manifest project (`name`, `kind`, `path`) with
-  `operations`: `importSync`, `unitTests`, `build`, `deployment`. Each
-  operation has `outcome`, `reason` and optional `details` (inventory counts,
-  Gradle command/exit code/stdout tail; deployment adds adb path, device
-  serial, API level, APK/package/launcher activity and one `steps[]` entry per
+  `operations`: tier 0 uses `importSync`, `unitTests`, `build`, `deployment`;
+  tier 1 uses `baselineBuild`, `rustStudioImport`, `sync`, `build`,
+  `unitTests`, `navigation`, `deployment` and adds `revision` and `details`
+  (`checkout`, `checkoutRevision`, `pinnedCommit`, `gradleWrapperVersion`,
+  `toolchain`, `inventory`, `timings`). Each operation has `outcome`, `reason`
+  and optional `details` (inventory counts, Gradle command/exit code/stdout
+  tail; deployment adds adb path, device serial, API level,
+  APK/package/launcher activity and one `steps[]` entry per
   install/verify/launch/cleanup command with its status and output tail).
 - `summary` - counts per outcome for operations and checks.
 
@@ -153,6 +169,8 @@ current):
   `details.steps`. A pass requires both install and launch verification, and
   API-gated steps are recorded as `skipped-for-api`, never `pass`.
   The app is uninstalled after a pass and left installed after a failure.
-- Real tiers are not implemented: `realProjects` is empty and `--tier 1` (or
-  higher) exits 2. Deployment is `untested` without a device and
-  `pass`/`failed` with one.
+- Tier 1 now has ten pinned public projects in the manifest, but no
+  checkout exists on this machine and the harness never clones. A tier-1 run
+  on 2026-12-26 recorded all rows blocked on the missing checkouts (see
+  `TIER-1-PLAN.md`); no public project has been executed. Deployment is
+  `untested` without a device and `pass`/`failed` with one.

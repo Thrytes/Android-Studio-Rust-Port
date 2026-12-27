@@ -8,7 +8,7 @@ success.
 | Tier | Scope | State |
 |---|---|---|
 | 0 | Deterministic local fixtures (`fixtures/demo-app`, `modules-app`, `variants-app`) | Executed by `compatibility/run.ps1` (fast suites + per-fixture inventory). |
-| 1 | 10 pinned public Android projects | Not started. |
+| 1 | 10 pinned public Android projects | Harness executable (`run.ps1 --tier 1`); ten pins in the manifest. Not executed: every project is blocked on a missing prepared checkout (see `compatibility/TIER-1-PLAN.md`). |
 | 2 | 25 projects | Not started. |
 | 3 | 50 projects | Not started. |
 | 4 | 100 projects | Not started. |
@@ -130,9 +130,14 @@ Rules:
   harness never clones or checks out a repository.
 - Never add a result by hand. Results come from a run.
 
-Higher tiers read this list, but this scaffold only executes tier 0:
-`--tier 1` and above exit with "not implemented" until the real-project path is
-built out.
+Tier 1 (`run.ps1 --tier 1`) executes this list: it verifies the pinned
+revision, JDK, SDK platform and Gradle wrapper, then runs the baseline wrapper
+build, `rstudio open`, Gradle configuration/inventory, `rstudio build`, unit
+tests when test sources exist, and deployment. Navigation stays `untested`
+(no headless navigation check is scripted). Missing checkouts are `blocked`
+with the expected path and revision; the harness never clones. Tiers 2 and
+above exit with "not implemented". See `compatibility/TIER-1-PLAN.md` for the
+ten pins, candidate toolchain requirements and exact unblock steps.
 
 ## How results are recorded
 
@@ -141,9 +146,12 @@ built out.
 - `checks`: the shared tier-0 suites (`workflow_e2e`, `gui`) with command,
   outcome, exit code, duration and the parsed test summary.
 - `projects`: one entry per manifest project, each with one entry per operation
-  (`importSync`, `unitTests`, `build`, `deployment`) plus a `details` object for
-  measured evidence (inventory counts, Gradle command and exit code, device
-  list).
+  (`importSync`, `unitTests`, `build`, `deployment` in tier 0;
+  `baselineBuild`, `rustStudioImport`, `sync`, `build`, `unitTests`,
+  `navigation`, `deployment` in tier 1) plus a `details` object for measured
+  evidence (inventory counts, Gradle command and exit code, device list, and
+  for tier 1 the verified revision, toolchain, Gradle wrapper version and
+  timings).
 - `summary`: counts per outcome for operations and checks.
 
 Every operation uses exactly one outcome: `pass`, `partial`, `failed`,

@@ -1,0 +1,9 @@
+[package]
+name = "remu-adb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local REMU lifecycle and standalone platform-tools client"
+
+[lints]
+workspace = true

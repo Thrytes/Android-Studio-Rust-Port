@@ -1,0 +1,28 @@
+# REMU Cuttlefish (cutf_cvm) bring-up fstab for the virtio-mmio platform.
+#
+# Disks:
+#   vda = super     (raw liblp super image, androidboot.super_partition=vda, slot _a)
+#   vdb = metadata  (GPT partition 1 named "metadata", ext4)
+#   vdc = userdata  (GPT partition 1 named "userdata", encrypted ext4 via dm-default-key)
+#
+# Logical partitions in super_a (A/B slot _a, EROFS):
+system /system erofs ro wait,logical,first_stage_mount,slotselect
+system /system ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect
+system_ext /system_ext erofs ro wait,logical,first_stage_mount,slotselect,nofail
+system_ext /system_ext ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect,nofail
+vendor /vendor erofs ro wait,logical,first_stage_mount,slotselect
+vendor /vendor ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect
+product /product erofs ro wait,logical,first_stage_mount,slotselect,nofail
+product /product ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect,nofail
+odm /odm erofs ro wait,logical,first_stage_mount,slotselect,nofail
+odm /odm ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect,nofail
+system_dlkm /system_dlkm erofs ro wait,logical,first_stage_mount,slotselect,nofail
+system_dlkm /system_dlkm ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect,nofail
+vendor_dlkm /vendor_dlkm erofs ro wait,logical,first_stage_mount,slotselect,nofail
+vendor_dlkm /vendor_dlkm ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect,nofail
+odm_dlkm /odm_dlkm erofs ro wait,logical,first_stage_mount,slotselect,nofail
+odm_dlkm /odm_dlkm ext4 noatime,ro,errors=panic wait,logical,first_stage_mount,slotselect,nofail
+
+/dev/block/by-name/metadata /metadata ext4 nodev,noatime,nosuid wait,formattable,first_stage_mount
+/dev/block/by-name/misc /misc emmc defaults defaults
+/dev/block/by-name/userdata /data ext4 nodev,noatime,nosuid,errors=panic latemount,wait,check,formattable,keydirectory=/metadata/vold/metadata_encryption,fileencryption=aes-256-xts:aes-256-cts

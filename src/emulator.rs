@@ -98,6 +98,15 @@ impl EmulatorLaunch {
                     self.state = EmulatorState::Booting;
                 }
             },
+            // The bridge came back while the process stayed alive. The boot
+            // property decides Ready again; the serial must still match.
+            EmulatorState::Disconnected => match self.serial.as_deref() {
+                Some(tracked) if tracked != serial => {}
+                _ => {
+                    self.serial = Some(serial.to_string());
+                    self.state = EmulatorState::Booting;
+                }
+            },
             _ => {}
         }
     }
@@ -112,7 +121,8 @@ impl EmulatorLaunch {
 
     fn on_stop_requested(&mut self) {
         // A disconnected emulator can still have a live process behind it, so
-        // it may be stopped too.
+        // it may be stopped too. A launch marked Failed by a startup timeout
+        // also still owns its process until it exits.
         if matches!(
             self.state,
             EmulatorState::Starting
@@ -120,6 +130,7 @@ impl EmulatorLaunch {
                 | EmulatorState::Booting
                 | EmulatorState::Ready
                 | EmulatorState::Disconnected
+                | EmulatorState::Failed
         ) {
             self.state = EmulatorState::Stopping;
         }
@@ -156,9 +167,17 @@ impl EmulatorLaunch {
     }
 
     fn on_adb_lost(&mut self) {
-        // Losing ADB after boot makes the device undeployable even if the
-        // process is still alive.
-        if self.state == EmulatorState::Ready {
+        // Losing ADB makes the device undeployable even if the process is
+        // still alive. This applies before boot too: the process stays owned
+        // (only Stop or exit settles it), but the bridge must return and boot
+        // must be confirmed again before the device is Ready.
+        if matches!(
+            self.state,
+            EmulatorState::Starting
+                | EmulatorState::WaitingForAdb
+                | EmulatorState::Booting
+                | EmulatorState::Ready
+        ) {
             self.state = EmulatorState::Disconnected;
         }
     }
@@ -202,6 +221,18 @@ pub fn boot_completed(getprop_output: &str) -> bool {
             None => false,
         }
     })
+}
+
+/// True when a `getprop sys.boot_completed` query reports `1`.
+///
+/// With the key on the command line `getprop` prints only the bare value
+/// (`1`), so [`boot_completed`] alone would reject it. Use this for that
+/// single-key query; use [`boot_completed`] for `getprop` dumps and
+/// `name=value` text.
+pub fn boot_property_is_set(output: &str) -> bool {
+    output
+        .lines()
+        .any(|line| line.trim() == "1" || boot_completed(line))
 }
 
 fn bracket_pair(line: &str) -> Option<(&str, &str)> {
@@ -277,7 +308,7 @@ pub fn wait_for_boot_with(
     let mut elapsed = std::time::Duration::ZERO;
     loop {
         match poll(serial) {
-            Ok(output) if boot_completed(&output) => return BootOutcome::Booted,
+            Ok(output) if boot_property_is_set(&output) => return BootOutcome::Booted,
             Ok(_) => {}
             Err(message) => {
                 return BootOutcome::AdbError {
@@ -500,6 +531,32 @@ mod tests {
     }
 
     #[test]
+    fn adb_lost_during_boot_disconnects_but_keeps_the_process_owned() {
+        let mut launch = booting_launch("Pixel_7", "emulator-5554");
+        launch.apply(EmulatorEvent::AdbLost);
+        assert_eq!(launch.state, EmulatorState::Disconnected);
+        assert_eq!(launch.serial.as_deref(), Some("emulator-5554"));
+        assert!(!launch.deployable());
+        // Stop still works: the process is alive behind the lost bridge.
+        launch.apply(EmulatorEvent::StopRequested);
+        assert_eq!(launch.state, EmulatorState::Stopping);
+    }
+
+    #[test]
+    fn bridge_return_moves_disconnected_back_to_booting_for_the_same_serial() {
+        let mut launch = booting_launch("Pixel_7", "emulator-5554");
+        launch.apply(EmulatorEvent::BootCompleted);
+        launch.apply(EmulatorEvent::AdbLost);
+        launch.apply(EmulatorEvent::AdbAppeared("emulator-5556".to_string()));
+        assert_eq!(launch.state, EmulatorState::Disconnected);
+        launch.apply(EmulatorEvent::AdbAppeared("emulator-5554".to_string()));
+        assert_eq!(launch.state, EmulatorState::Booting);
+        assert!(!launch.deployable());
+        launch.apply(EmulatorEvent::BootCompleted);
+        assert_eq!(launch.state, EmulatorState::Ready);
+    }
+
+    #[test]
     fn boot_completed_requires_the_property() {
         assert!(boot_completed("sys.boot_completed=1\n"));
         assert!(boot_completed("sys.boot_completed=1\r\n"));
@@ -509,6 +566,17 @@ mod tests {
         assert!(!boot_completed("device\n"));
         assert!(!boot_completed("1\n"));
         assert!(!boot_completed(""));
+    }
+
+    #[test]
+    fn boot_property_is_set_accepts_the_bare_getprop_value() {
+        // `adb shell getprop sys.boot_completed` prints just the value.
+        assert!(boot_property_is_set("1\n"));
+        assert!(boot_property_is_set("1\r\n"));
+        assert!(boot_property_is_set("sys.boot_completed=1\n"));
+        assert!(!boot_property_is_set("0\n"));
+        assert!(!boot_property_is_set("device\n"));
+        assert!(!boot_property_is_set(""));
     }
 
     #[test]

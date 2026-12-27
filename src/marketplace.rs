@@ -52,23 +52,79 @@ pub struct MarketplaceEntry {
     pub package_url: Option<String>,
     /// SHA-256 hex digest of the package file; verified before extraction.
     pub sha256: Option<String>,
+    /// Catalog category label; external listings default to `Other`.
+    pub category: String,
+    /// External executable the plugin needs, e.g. a language server or CLI.
+    pub required_tool: String,
+    /// Verification label (real-server run vs manifest-only).
+    pub verified: String,
+    /// Capabilities proven with a real server or tool, when any.
+    pub verified_capabilities: Vec<String>,
+    /// VS Code extension ids this plugin replaces, when any.
+    pub vscode_ids: Vec<String>,
+    /// Short setup instructions for the required external tool.
+    pub setup: String,
 }
 
 /// Build the default marketplace listing from the built-in catalog.
 pub fn catalog_entries() -> Vec<MarketplaceEntry> {
     plugincatalog::entries()
         .iter()
-        .map(|entry| MarketplaceEntry {
-            id: entry.id.to_string(),
-            name: entry.name.to_string(),
-            publisher: "Rust Studio".to_string(),
-            version: "0.1.0".to_string(),
-            description: format!("{} — language server via {}", entry.language, entry.server),
-            tags: vec![entry.language.to_string(), "lsp".to_string()],
-            manifest: Some(entry.manifest.to_string()),
-            download_url: None,
-            package_url: None,
-            sha256: None,
+        .map(|entry| {
+            let meta = plugincatalog::metadata(entry.id);
+            let verification = meta
+                .map(|meta| meta.verification)
+                .unwrap_or(plugincatalog::Verification::ManifestOnly);
+            let is_lsp = entry.manifest.contains("[contributes.lsp.");
+            MarketplaceEntry {
+                id: entry.id.to_string(),
+                name: entry.name.to_string(),
+                publisher: "Rust Studio".to_string(),
+                version: "0.1.0".to_string(),
+                description: format!(
+                    "{} — {} via {}",
+                    entry.language,
+                    if is_lsp {
+                        "language server"
+                    } else {
+                        "CLI tool window"
+                    },
+                    entry.server
+                ),
+                tags: vec![
+                    entry.language.to_string(),
+                    if is_lsp { "lsp" } else { "tool" }.to_string(),
+                ],
+                manifest: Some(entry.manifest.to_string()),
+                download_url: None,
+                package_url: None,
+                sha256: None,
+                category: meta
+                    .map(|meta| meta.category.label().to_string())
+                    .unwrap_or_else(|| "Other".to_string()),
+                required_tool: entry.server.to_string(),
+                verified: verification.label(),
+                verified_capabilities: if verification.is_server_verified() {
+                    verification
+                        .capabilities()
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                vscode_ids: meta
+                    .map(|meta| meta.vscode_extension)
+                    .unwrap_or("")
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                setup: entry.hint.to_string(),
+            }
         })
         .collect()
 }
@@ -125,6 +181,46 @@ pub fn parse(text: &str) -> Result<Vec<MarketplaceEntry>, String> {
             download_url: download_url.map(str::to_string),
             package_url: package_url.map(str::to_string),
             sha256: sha256.map(str::to_string),
+            category: row
+                .get("category")
+                .and_then(|value| value.as_str())
+                .unwrap_or("Other")
+                .to_string(),
+            required_tool: row
+                .get("required_tool")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string(),
+            verified: row
+                .get("verified")
+                .and_then(|value| value.as_str())
+                .unwrap_or("community listing — not verified")
+                .to_string(),
+            verified_capabilities: row
+                .get("verified_capabilities")
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            vscode_ids: row
+                .get("vscode_ids")
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            setup: row
+                .get("setup")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string(),
         });
     }
     Ok(entries)
@@ -144,25 +240,56 @@ pub fn load_default() -> Vec<MarketplaceEntry> {
     entries
 }
 
+fn matches_query(entry: &MarketplaceEntry, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    entry.id.to_lowercase().contains(query)
+        || entry.name.to_lowercase().contains(query)
+        || entry.publisher.to_lowercase().contains(query)
+        || entry.description.to_lowercase().contains(query)
+        || entry.category.to_lowercase().contains(query)
+        || entry
+            .tags
+            .iter()
+            .any(|tag| tag.to_lowercase().contains(query))
+}
+
 /// Case-insensitive search over id, name, publisher, description and tags.
 pub fn search<'a>(entries: &'a [MarketplaceEntry], query: &str) -> Vec<&'a MarketplaceEntry> {
     let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return entries.iter().collect();
-    }
+    entries
+        .iter()
+        .filter(|entry| matches_query(entry, &query))
+        .collect()
+}
+
+/// Search plus an optional category filter (`""` or `"All"` means every category).
+pub fn filter<'a>(
+    entries: &'a [MarketplaceEntry],
+    query: &str,
+    category: &str,
+) -> Vec<&'a MarketplaceEntry> {
+    let query = query.trim().to_lowercase();
+    let category = category.trim();
+    let all = category.is_empty() || category.eq_ignore_ascii_case("All");
     entries
         .iter()
         .filter(|entry| {
-            entry.id.to_lowercase().contains(&query)
-                || entry.name.to_lowercase().contains(&query)
-                || entry.publisher.to_lowercase().contains(&query)
-                || entry.description.to_lowercase().contains(&query)
-                || entry
-                    .tags
-                    .iter()
-                    .any(|tag| tag.to_lowercase().contains(&query))
+            matches_query(entry, &query) && (all || entry.category.eq_ignore_ascii_case(category))
         })
         .collect()
+}
+
+/// Category labels present in `entries`, in listing order.
+pub fn categories(entries: &[MarketplaceEntry]) -> Vec<String> {
+    let mut categories = Vec::new();
+    for entry in entries {
+        if !entry.category.is_empty() && !categories.contains(&entry.category) {
+            categories.push(entry.category.clone());
+        }
+    }
+    categories
 }
 
 /// The `curl.exe` command line used to fetch a remote manifest. Exposed for
@@ -375,6 +502,45 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("sha256"), "{error}");
+    }
+
+    #[test]
+    fn catalog_marketplace_filter_categories_and_metadata() {
+        let entries = catalog_entries();
+        assert!(
+            entries.len() >= 100,
+            "catalog has {} entries",
+            entries.len()
+        );
+        let web = filter(&entries, "", "Web & Frontend");
+        assert!(web.iter().any(|entry| entry.id == "vue"));
+        assert!(web.iter().all(|entry| entry.category == "Web & Frontend"));
+        let all = filter(&entries, "", "All");
+        assert_eq!(all.len(), entries.len());
+        assert!(categories(&entries).len() >= 8);
+
+        let vue = entries.iter().find(|entry| entry.id == "vue").unwrap();
+        assert_eq!(vue.required_tool, "vue-language-server");
+        assert!(vue.verified.contains("manifest validated only"));
+        assert!(vue.verified_capabilities.is_empty());
+        assert!(vue.setup.contains("npm install -g @vue/language-server"));
+        assert_eq!(vue.vscode_ids, vec!["Vue.volar"]);
+
+        let toml = entries.iter().find(|entry| entry.id == "toml-lsp").unwrap();
+        assert!(toml
+            .verified
+            .contains("real server run verified 2026-12-24"));
+        assert!(!toml.verified_capabilities.is_empty());
+        assert_eq!(toml.required_tool, "taplo");
+
+        // External listings are never presented as verified.
+        let external = parse(
+            r#"{"plugins": [{"id": "x", "name": "X", "publisher": "p",
+                "version": "1", "description": "d", "manifest": "id = \"x\"\n"}]}"#,
+        )
+        .unwrap();
+        assert!(external[0].verified.contains("not verified"));
+        assert_eq!(external[0].category, "Other");
     }
 
     #[cfg(windows)]

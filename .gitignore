@@ -1,6 +1,17 @@
 # Rust build artifacts
 /target/
 
+# REMU emulator build output and local runtime images (source lives in /remu/)
+/remu/target/
+/remu/guest/cache/
+/remu/guest/artifacts/
+/remu/guest/android/artifacts/
+/remu/guest/android/images/
+/remu/guest/linux-*/
+/remu/guest/android/linux-*/
+/remu/tools/wsl/
+/compatibility/checkouts/
+
 # Freebuff local state
 /.freebuff/
 

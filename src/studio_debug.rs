@@ -10,6 +10,17 @@ use crate::debugger::{
 use crate::studio::{Banner, SessionTransport, Studio};
 use std::path::{Path, PathBuf};
 
+/// How long a DAP `terminate` request may take before the session asks the
+/// adapter to disconnect anyway. The Flutter adapter answers `terminate` by
+/// asking `flutter run` to stop the app on the device (`app.stop`), then
+/// exits; a bare `disconnect` only kills the flutter process and leaves the
+/// launched app alive, so the graceful request comes first.
+const DAP_TERMINATE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long a DAP `disconnect` request may take to end the adapter before its
+/// process tree is killed.
+const DAP_DISCONNECT_WAIT: std::time::Duration = std::time::Duration::from_millis(1000);
+
 impl Studio {
     /// Attach to the running app's JVM over JDWP and report the VM identity.
     /// This is the working attach slice: the session stack (client, values,
@@ -271,11 +282,35 @@ impl Studio {
     }
 
     /// Stop the Dart adapter and drop the kept client and event channel.
+    ///
+    /// A user Stop asks the adapter to stop the debuggee first: DAP's
+    /// `terminate` request lets the Flutter adapter send `app.stop` to
+    /// `flutter run`, which stops the launched app on the device. After a
+    /// bounded wait the session sends `disconnect` (`terminateDebuggee: true`)
+    /// and then kills the adapter's process tree, so an adapter that ignores
+    /// both can never hang the Stop action.
     pub fn stop_dap_session(&mut self) {
-        if let Some(client) = self.dap_client.as_mut() {
+        self.close_dap_session(true);
+    }
+
+    /// End the DAP client. `graceful` asks the adapter to terminate the
+    /// debuggee first; adapter-initiated endings (events or process exit)
+    /// skip straight to `disconnect`.
+    fn close_dap_session(&mut self, graceful: bool) {
+        if self.dap_client.is_some() && graceful {
+            let seq = self
+                .dap_client
+                .as_mut()
+                .and_then(|client| client.send("terminate", "{}").ok());
+            self.wait_for_dap_shutdown(seq, DAP_TERMINATE_WAIT);
+        }
+        if self.dap_client.is_some() {
             // Best effort: tell the adapter the session is over before its
             // process tree is terminated.
-            let _ = client.send("disconnect", &crate::dapdebug::disconnect_arguments(true));
+            if let Some(client) = self.dap_client.as_mut() {
+                let _ = client.send("disconnect", &crate::dapdebug::disconnect_arguments(true));
+            }
+            self.wait_for_dap_shutdown(None, DAP_DISCONNECT_WAIT);
         }
         // Drop the receiver first: the reader thread has nobody left to
         // deliver to, and kill() joins it after terminating the child.
@@ -285,6 +320,47 @@ impl Studio {
         }
         self.dap_pending.clear();
         self.dap_language = None;
+    }
+
+    /// Wait up to `wait` for the adapter to exit or answer a shutdown request.
+    ///
+    /// `request_seq` matches the response to the `terminate` request when one
+    /// was sent; `None` matches a `disconnect` response. A `terminated` or
+    /// `exited` event, a closed event channel or a dead adapter also ends the
+    /// wait. Shutdown traffic is consumed here and discarded: the session is
+    /// already ending, so these messages must not reach the state handlers.
+    fn wait_for_dap_shutdown(
+        &mut self,
+        request_seq: Option<u32>,
+        wait: std::time::Duration,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            let Some(client) = self.dap_client.as_mut() else {
+                return true;
+            };
+            if client.try_exit().is_some() {
+                return true;
+            }
+            let Some(events) = self.dap_events.as_ref() else {
+                return false;
+            };
+            loop {
+                match events.try_recv() {
+                    Ok(body) => {
+                        if shutdown_message_done(&body, request_seq) {
+                            return true;
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => return true,
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     /// Whether a DAP debug adapter session is live.
@@ -765,7 +841,9 @@ impl Studio {
 
     /// End the DAP session, drop the adapter and leave one banner message.
     fn finish_dap_session(&mut self, state: SessionState, message: String, error: bool) {
-        self.stop_dap_session();
+        // The adapter already ended the debuggee (event or process exit), so
+        // there is no live debuggee to terminate gracefully.
+        self.close_dap_session(false);
         self.debug.set_state(state);
         self.debug.paused_thread = None;
         self.debug.frames.clear();
@@ -1427,6 +1505,31 @@ impl Studio {
         let rules = crate::networkrules::parse(rules_text);
         let rule = crate::networkrules::apply(&rules, method, url)?;
         Some(crate::networkrules::apply_response(rule, &original))
+    }
+}
+
+/// True when one framed adapter message completes a shutdown step: a response
+/// to the tracked request (`terminate` by sequence number, or `disconnect`
+/// when `request_seq` is `None`) or a `terminated`/`exited` event.
+///
+/// Ordinary events (`output`, `stopped`, ...) and unrelated responses must not
+/// end the wait, so a chatty adapter still gets the full grace period.
+fn shutdown_message_done(body: &str, request_seq: Option<u32>) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    match value.get("type").and_then(serde_json::Value::as_str) {
+        Some("event") => matches!(
+            value.get("event").and_then(serde_json::Value::as_str),
+            Some("terminated") | Some("exited")
+        ),
+        Some("response") => match request_seq {
+            Some(seq) => {
+                value.get("request_seq").and_then(serde_json::Value::as_u64) == Some(u64::from(seq))
+            }
+            None => value.get("command").and_then(serde_json::Value::as_str) == Some("disconnect"),
+        },
+        _ => false,
     }
 }
 
@@ -2635,6 +2738,171 @@ while ($true) {
         assert!(!studio.dap_debugging());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Fake adapter whose `terminate` handler takes 300 ms (like the Flutter
+    /// adapter waiting for `flutter run` to stop the app) and writes a marker
+    /// file before answering. `disconnect` is answered and exits.
+    #[cfg(windows)]
+    const STOP_MARKER_ADAPTER: &str = r#"
+param([string]$Log, [string]$Marker)
+$stdin = [Console]::In
+$stdout = [Console]::Out
+function Send-Message([string]$text) {
+    $bytes = [Text.Encoding]::UTF8.GetByteCount($text)
+    $stdout.Write("Content-Length: $bytes`r`n`r`n$text")
+    $stdout.Flush()
+}
+while ($true) {
+    $length = -1
+    while (($line = $stdin.ReadLine()) -ne $null) {
+        if ($line -eq '') { break }
+        if ($line -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] }
+    }
+    if ($length -lt 0) { break }
+    $buffer = New-Object char[] $length
+    $read = 0
+    while ($read -lt $length) {
+        $count = $stdin.Read($buffer, $read, $length - $read)
+        if ($count -le 0) { break }
+        $read += $count
+    }
+    if ($read -gt 0) { $body = -join $buffer[0..($read - 1)] } else { $body = '' }
+    Add-Content -Path $Log -Value $body
+    $seq = 0
+    if ($body -match '"seq":\s*(\d+)') { $seq = [int]$Matches[1] }
+    $command = ''
+    if ($body -match '"command":\s*"([^"]+)"') { $command = $Matches[1] }
+    if ($command -eq 'initialize') {
+        Send-Message ('{"seq":1,"type":"response","request_seq":' + $seq + ',"success":true,"command":"initialize"}')
+        Send-Message '{"seq":2,"type":"event","event":"initialized","body":{}}'
+    } elseif ($command -eq 'launch') {
+        Send-Message ('{"seq":3,"type":"response","request_seq":' + $seq + ',"success":true,"command":"launch"}')
+    } elseif ($command -eq 'terminate') {
+        Start-Sleep -Milliseconds 300
+        Set-Content -Path $Marker -Value 'app-stopped'
+        Send-Message ('{"seq":4,"type":"response","request_seq":' + $seq + ',"success":true,"command":"terminate"}')
+    } elseif ($command -eq 'disconnect') {
+        Send-Message ('{"seq":5,"type":"response","request_seq":' + $seq + ',"success":true,"command":"disconnect"}')
+        exit 0
+    } else {
+        Send-Message ('{"seq":6,"type":"response","request_seq":' + $seq + ',"success":true,"command":"' + $command + '"}')
+    }
+}
+"#;
+
+    #[cfg(windows)]
+    #[test]
+    fn stop_sends_terminate_and_waits_for_the_adapter_to_stop_the_app() {
+        let root = scratch("dart-debug-stop-terminate");
+        let main = flutter_project(&root);
+        let mut studio = studio_for(&root);
+        let script = root.join("stop_marker_adapter.ps1");
+        let log = root.join("adapter.log");
+        let marker = root.join("app-stopped.txt");
+        std::fs::write(&script, STOP_MARKER_ADAPTER).unwrap();
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"dart-flutter\"\napi = 305\ncapabilities = [\"spawn\"]\n\
+             [contributes.dap.dart]\ncommand = \"flutter\"\nargs = [\"debug-adapter\"]\n\
+             [contributes.run.flutter]\nlabel = \"Flutter Run\"\n\
+             command = \"flutter run -d {device}\"\nrequires = [\"device\"]\n",
+        )
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+        if let Some(adapter) = studio
+            .plugin_registry
+            .dap
+            .iter_mut()
+            .find(|adapter| adapter.language == "dart")
+        {
+            adapter.command = "powershell".to_string();
+            adapter.args = vec![
+                "-NoProfile".to_string(),
+                "-NonInteractive".to_string(),
+                "-ExecutionPolicy".to_string(),
+                "Bypass".to_string(),
+                "-File".to_string(),
+                script.display().to_string(),
+                "-Log".to_string(),
+                log.display().to_string(),
+                "-Marker".to_string(),
+                marker.display().to_string(),
+            ];
+        }
+        studio.refresh_plugin_configs();
+        let index = studio
+            .configs
+            .iter()
+            .position(|config| {
+                config
+                    .plugin_run
+                    .as_ref()
+                    .is_some_and(|run| run.key == "flutter")
+            })
+            .expect("the Flutter Run configuration is registered");
+        studio.select_config(index);
+        studio.request_file(&main);
+        studio.selected_device = Some("emulator-5554".to_string());
+        studio.debug_active().expect("the Dart session starts");
+
+        studio.stop_debug_session();
+        assert!(!studio.dap_debugging(), "the Dart adapter was not stopped");
+        // The adapter answered terminate only after its 300 ms stop work:
+        // the marker proves the session waited instead of killing it at once.
+        assert!(
+            marker.is_file(),
+            "the adapter was killed before it stopped the app; log: {}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        let text = std::fs::read_to_string(&log).unwrap();
+        let terminate_at = text
+            .find("\"command\":\"terminate\"")
+            .unwrap_or_else(|| panic!("no terminate request in the adapter log: {text}"));
+        let disconnect_at = text
+            .find("\"command\":\"disconnect\"")
+            .unwrap_or_else(|| panic!("no disconnect request in the adapter log: {text}"));
+        assert!(
+            terminate_at < disconnect_at,
+            "terminate must precede disconnect: {text}"
+        );
+        assert!(
+            text.contains("\"terminateDebuggee\":true"),
+            "disconnect must ask to terminate the debuggee: {text}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shutdown_message_matching_only_accepts_shutdown_messages() {
+        assert!(shutdown_message_done(
+            r#"{"type":"response","request_seq":7,"command":"terminate"}"#,
+            Some(7)
+        ));
+        assert!(!shutdown_message_done(
+            r#"{"type":"response","request_seq":6,"command":"threads"}"#,
+            Some(7)
+        ));
+        assert!(shutdown_message_done(
+            r#"{"type":"response","command":"disconnect"}"#,
+            None
+        ));
+        assert!(!shutdown_message_done(
+            r#"{"type":"response","command":"terminate"}"#,
+            None
+        ));
+        assert!(shutdown_message_done(
+            r#"{"type":"event","event":"terminated"}"#,
+            Some(3)
+        ));
+        assert!(shutdown_message_done(
+            r#"{"type":"event","event":"exited"}"#,
+            None
+        ));
+        assert!(!shutdown_message_done(
+            r#"{"type":"event","event":"output"}"#,
+            Some(3)
+        ));
+        assert!(!shutdown_message_done("not json", None));
     }
 
     #[cfg(windows)]

@@ -18,8 +18,17 @@
     skipped-for-api instead of passing them. Every cargo/test/Gradle/adb child
     process is started with Start-Process -WindowStyle Hidden.
 
-    Higher tiers read realProjects from the manifest but are not executable in
-    this scaffold yet.
+    Tier 1 runs pinned real projects from realProjects. It never clones or
+    checks out anything: a project whose 'checkout' directory is missing is
+    recorded as blocked on every operation with the exact missing path and
+    revision. When a checkout exists, the harness verifies the pinned
+    revision, JDK and SDK platform requirements, then runs the baseline
+    wrapper build (assembleDebug), Gradle configuration (projects), unit tests
+    (testDebugUnitTest when test sources exist), the Rust Studio CLI import
+    (rstudio open) and build (rstudio build --task assembleDebug), inventory,
+    and deployment. Navigation stays untested because no headless navigation
+    check is scripted; the Rust Studio operations are blocked when
+    rstudio.exe has not been built. Tiers 2 and above exit 2.
 
     Exit codes: 0 = no failed outcome, 1 = at least one failed check or
     operation, 2 = usage error or unimplemented tier.
@@ -666,6 +675,387 @@ function Invoke-FixtureChecks {
     }
 }
 
+function Get-JavaInfo {
+    $java = $null
+    if ($env:JAVA_HOME) {
+        $candidate = Join-Path $env:JAVA_HOME "bin\java.exe"
+        if (Test-Path -LiteralPath $candidate) { $java = $candidate }
+    }
+    if (-not $java) {
+        $command = Get-Command java -ErrorAction SilentlyContinue
+        if ($command) { $java = $command.Source }
+    }
+    if (-not $java) {
+        return [ordered]@{ java = $null; major = $null; version = $null; outputTail = $null }
+    }
+    $run = Invoke-HiddenProcess -FilePath $java -Arguments @("-version") -WorkingDirectory $repoRoot -TimeoutSeconds 60
+    $text = (([string]$run.stdoutTail + "`n" + [string]$run.stderrTail).Trim())
+    $major = $null
+    $versionText = $null
+    if ($text -match 'version "(\d+)(?:\.(\d+))?') {
+        $first = [int]$Matches[1]
+        if ($first -eq 1 -and $Matches[2]) { $major = [int]$Matches[2] } else { $major = $first }
+    }
+    if ($text -match 'version "([^"]+)"') { $versionText = $Matches[1] }
+    return [ordered]@{
+        java       = $java
+        major      = $major
+        version    = $versionText
+        outputTail = Get-TextTail -Text $text -Max 1000
+    }
+}
+
+function Get-GitRevisionInfo {
+    param([string]$Path, [string]$Pinned)
+    $result = [ordered]@{ ok = $false; head = $null; pinnedCommit = $null; reason = $null }
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $git) {
+        $result.reason = "git not found on PATH; cannot verify the pinned revision '$Pinned'."
+        return $result
+    }
+    $headRun = Invoke-HiddenProcess -FilePath $git.Source -Arguments @("-C", $Path, "rev-parse", "HEAD") -WorkingDirectory $repoRoot -TimeoutSeconds 60
+    if ($headRun.exitCode -ne 0) {
+        $result.reason = "Checkout at '$Path' is not a git working tree; cannot verify pinned revision '$Pinned'."
+        return $result
+    }
+    $result.head = ([string]$headRun.stdoutTail).Trim()
+    $pinnedRun = Invoke-HiddenProcess -FilePath $git.Source -Arguments @("-C", $Path, "rev-parse", ($Pinned + "^{commit}")) -WorkingDirectory $repoRoot -TimeoutSeconds 60
+    if ($pinnedRun.exitCode -ne 0) {
+        $result.reason = "Pinned revision '$Pinned' is not present in the checkout at '$Path'."
+        return $result
+    }
+    $result.pinnedCommit = ([string]$pinnedRun.stdoutTail).Trim()
+    if ($result.head -ne $result.pinnedCommit) {
+        $result.reason = "Checkout HEAD $($result.head) does not match pinned revision '$Pinned' ($($result.pinnedCommit)). Check out the pinned revision before running."
+        return $result
+    }
+    $result.ok = $true
+    return $result
+}
+
+function Get-GradleWrapperVersion {
+    param([string]$ProjectPath)
+    $properties = Join-Path $ProjectPath "gradle\wrapper\gradle-wrapper.properties"
+    if (-not (Test-Path -LiteralPath $properties)) { return $null }
+    foreach ($line in Get-Content -LiteralPath $properties) {
+        if ($line -match 'distributionUrl\s*=\s*.*gradle-([0-9][0-9A-Za-z.\-]*)-(?:bin|all)\.zip') { return $Matches[1] }
+    }
+    return $null
+}
+
+function Find-RustStudioBinary {
+    param([string]$RepoRoot)
+    foreach ($relative in @("target\release\rstudio.exe", "target\debug\rstudio.exe")) {
+        $candidate = Join-Path $RepoRoot $relative
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    return $null
+}
+
+function Resolve-CheckoutPath {
+    param([string]$RepoRoot, $Project)
+    $raw = [string]$Project.checkout
+    if (-not $raw) { return $null }
+    $normalized = $raw.Replace('/', '\')
+    if ([System.IO.Path]::IsPathRooted($normalized)) { return $normalized }
+    return (Join-Path $RepoRoot $normalized)
+}
+
+function Invoke-RealProjectChecks {
+    param(
+        [Parameter(Mandatory = $true)]$Project,
+        [Parameter(Mandatory = $true)]$InventoryConfig,
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)]$DeviceInfo
+    )
+
+    $name = [string]$Project.name
+    $url = [string]$Project.url
+    $pinned = [string]$Project.revision
+    $requirements = $Project.requirements
+    $rawCheckout = [string]$Project.checkout
+    $checkoutPath = Resolve-CheckoutPath -RepoRoot $RepoRoot -Project $Project
+    $operationNames = @("baselineBuild", "rustStudioImport", "sync", "build", "unitTests", "navigation", "deployment")
+
+    $javaInfo = Get-JavaInfo
+    $requiredJdk = 0
+    if ($requirements -and $requirements.jdk) { $requiredJdk = [int]$requirements.jdk }
+    $requiredSdk = ""
+    if ($requirements -and $requirements.androidSdk) { $requiredSdk = [string]$requirements.androidSdk }
+
+    $sdkPath = $null
+    if ($checkoutPath -and (Test-Path -LiteralPath $checkoutPath)) { $sdkPath = Get-AndroidSdkPath -ProjectPath $checkoutPath }
+    else { $sdkPath = Get-AndroidSdkPath -ProjectPath "" }
+    $sdkPlatformPresent = $false
+    if ($sdkPath -and $requiredSdk) {
+        $sdkPlatformPresent = Test-Path -LiteralPath (Join-Path $sdkPath ("platforms\" + $requiredSdk))
+    }
+    $jdkSatisfied = $false
+    if ($requiredJdk -gt 0 -and $null -ne $javaInfo.major) { $jdkSatisfied = ($javaInfo.major -ge $requiredJdk) }
+    $rstudio = Find-RustStudioBinary -RepoRoot $RepoRoot
+
+    $toolchain = [ordered]@{
+        requirements       = $requirements
+        javaHome           = $env:JAVA_HOME
+        javaPath           = $javaInfo.java
+        javaVersion        = $javaInfo.version
+        javaMajor          = $javaInfo.major
+        jdkSatisfied       = $jdkSatisfied
+        androidSdk         = $sdkPath
+        sdkPlatform        = $requiredSdk
+        sdkPlatformPresent = $sdkPlatformPresent
+        rustStudioBinary   = $rstudio
+    }
+    $projectDetails = [ordered]@{
+        url        = $url
+        revision   = $pinned
+        checkout   = $checkoutPath
+        notes      = [string]$Project.notes
+        toolchain  = $toolchain
+        timings    = [ordered]@{}
+    }
+    $operations = [ordered]@{}
+
+    # --- prepared checkout is mandatory: the harness never clones ----------
+    if (-not $checkoutPath -or -not (Test-Path -LiteralPath $checkoutPath)) {
+        $displayCheckout = $rawCheckout
+        if ($checkoutPath) { $displayCheckout = $checkoutPath }
+        $reason = "Prepared checkout not found at '$displayCheckout'. Clone $url and check out '$pinned' into that directory; the harness never clones or checks out a repository."
+        foreach ($op in $operationNames) {
+            $operations[$op] = New-Operation -Outcome "blocked" -Reason $reason
+        }
+        return [ordered]@{
+            name       = $name
+            kind       = "real"
+            path       = $rawCheckout
+            revision   = $pinned
+            details    = $projectDetails
+            operations = $operations
+        }
+    }
+
+    # --- verify the pinned revision ----------------------------------------
+    $gitInfo = Get-GitRevisionInfo -Path $checkoutPath -Pinned $pinned
+    $projectDetails["checkoutRevision"] = $gitInfo.head
+    $projectDetails["pinnedCommit"] = $gitInfo.pinnedCommit
+    if (-not $gitInfo.ok) {
+        foreach ($op in $operationNames) {
+            $operations[$op] = New-Operation -Outcome "blocked" -Reason $gitInfo.reason
+        }
+        return [ordered]@{
+            name       = $name
+            kind       = "real"
+            path       = $rawCheckout
+            revision   = $pinned
+            details    = $projectDetails
+            operations = $operations
+        }
+    }
+
+    # --- toolchain requirements --------------------------------------------
+    $facts = Get-ProjectFacts -ProjectPath $checkoutPath -InventoryConfig $InventoryConfig
+    $projectDetails["inventory"] = $facts.inventory
+    $projectDetails["unitTestSourceFiles"] = $facts.unitTestSources
+    $wrapperVersion = $null
+    if ($facts.gradleWrapper) { $wrapperVersion = Get-GradleWrapperVersion -ProjectPath $checkoutPath }
+    $projectDetails["gradleWrapperVersion"] = $wrapperVersion
+
+    $toolchainReason = $null
+    if ($requiredJdk -gt 0) {
+        if (-not $javaInfo.java) {
+            $toolchainReason = "JDK $requiredJdk or newer required, but no java.exe was found (set JAVA_HOME or put java on PATH)."
+        }
+        elseif (-not $jdkSatisfied) {
+            $found = "unknown"
+            if ($null -ne $javaInfo.major) { $found = [string]$javaInfo.major }
+            $toolchainReason = "JDK $requiredJdk or newer required, found Java $found at $($javaInfo.java)."
+        }
+    }
+    if (-not $toolchainReason) {
+        if (-not $sdkPath) {
+            $toolchainReason = "Android SDK not found (local.properties sdk.dir, ANDROID_HOME or ANDROID_SDK_ROOT)."
+        }
+        elseif ($requiredSdk -and -not $sdkPlatformPresent) {
+            $toolchainReason = "Android SDK platform '$requiredSdk' not installed under '$sdkPath\platforms'."
+        }
+        elseif (-not $facts.gradleWrapper) {
+            $toolchainReason = "No Gradle wrapper (gradlew.bat) in the checkout."
+        }
+        elseif ($requirements -and $requirements.gradle -and ([string]$requirements.gradle -ne "wrapper")) {
+            $wanted = [string]$requirements.gradle
+            if ($wrapperVersion -ne $wanted) {
+                $toolchainReason = "Checkout wrapper is Gradle '$wrapperVersion' but the manifest pins Gradle '$wanted'."
+            }
+        }
+    }
+
+    $gradlew = Join-Path $checkoutPath "gradlew.bat"
+    $rstudioMissingReason = "rstudio.exe has not been built. Run 'cargo build --locked --release --bin rstudio' (or --bin rstudio for debug) before the real-project run."
+
+    if ($toolchainReason) {
+        foreach ($op in @("baselineBuild", "sync", "build", "unitTests")) {
+            $operations[$op] = New-Operation -Outcome "blocked" -Reason $toolchainReason
+        }
+    }
+    else {
+        # --- baseline build with the project's own wrapper -----------------
+        $baseline = Invoke-HiddenProcess -FilePath $gradlew -Arguments @("--quiet", "assembleDebug") -WorkingDirectory $checkoutPath -TimeoutSeconds 1800
+        $baselineApk = Find-FixtureDebugApk -ProjectPath $checkoutPath
+        $baselineDetails = [ordered]@{
+            command    = $baseline.commandLine
+            exitCode   = $baseline.exitCode
+            durationMs = $baseline.durationMs
+            timedOut   = $baseline.timedOut
+            apk        = $baselineApk
+            outputTail = (([string]$baseline.stdoutTail + "`n" + [string]$baseline.stderrTail).Trim())
+        }
+        $projectDetails.timings["baselineBuildMs"] = $baseline.durationMs
+        if ($baseline.timedOut) {
+            $operations["baselineBuild"] = New-Operation -Outcome "failed" -Reason "Baseline 'gradlew.bat --quiet assembleDebug' timed out after 1800s." -Details $baselineDetails
+        }
+        elseif ($baseline.error) {
+            $operations["baselineBuild"] = New-Operation -Outcome "blocked" -Reason ("Could not start the Gradle wrapper: " + $baseline.error) -Details $baselineDetails
+        }
+        elseif ($baseline.exitCode -ne 0) {
+            $operations["baselineBuild"] = New-Operation -Outcome "failed" -Reason "Baseline 'gradlew.bat --quiet assembleDebug' exited with code $($baseline.exitCode). Upstream project failure; not a Rust Studio regression." -Details $baselineDetails
+        }
+        elseif (-not $baselineApk) {
+            $operations["baselineBuild"] = New-Operation -Outcome "failed" -Reason "Baseline build exited 0 but no debug APK was found under build\outputs\apk." -Details $baselineDetails
+        }
+        else {
+            $operations["baselineBuild"] = New-Operation -Outcome "pass" -Details $baselineDetails
+        }
+
+        # --- Gradle configuration and inventory ---------------------------
+        $sync = Invoke-HiddenProcess -FilePath $gradlew -Arguments @("--quiet", "projects") -WorkingDirectory $checkoutPath -TimeoutSeconds 600
+        $syncDetails = [ordered]@{
+            inventory  = $facts.inventory
+            command    = $sync.commandLine
+            exitCode   = $sync.exitCode
+            durationMs = $sync.durationMs
+            timedOut   = $sync.timedOut
+            stdoutTail = $sync.stdoutTail
+            stderrTail = $sync.stderrTail
+        }
+        $projectDetails.timings["syncMs"] = $sync.durationMs
+        if ($sync.timedOut) {
+            $operations["sync"] = New-Operation -Outcome "failed" -Reason "Gradle configuration timed out after 600s." -Details $syncDetails
+        }
+        elseif ($sync.error) {
+            $operations["sync"] = New-Operation -Outcome "blocked" -Reason ("Could not start the Gradle wrapper: " + $sync.error) -Details $syncDetails
+        }
+        elseif ($sync.exitCode -ne 0) {
+            $operations["sync"] = New-Operation -Outcome "failed" -Reason "Gradle configuration exited with code $($sync.exitCode). Upstream project failure; not a Rust Studio regression." -Details $syncDetails
+        }
+        elseif ($facts.inventory.total -eq 0) {
+            $operations["sync"] = New-Operation -Outcome "failed" -Reason "Gradle configured the project but the Android file inventory is empty." -Details $syncDetails
+        }
+        else {
+            $operations["sync"] = New-Operation -Outcome "pass" -Details $syncDetails
+        }
+
+        # --- unit tests ----------------------------------------------------
+        $testDetails = [ordered]@{ testSourceFiles = $facts.unitTestSources }
+        if ($facts.unitTestSources -eq 0) {
+            $operations["unitTests"] = New-Operation -Outcome "n/a" -Reason "No Android unit test sources (src/test or src/androidTest) in the checkout." -Details $testDetails
+        }
+        else {
+            $tests = Invoke-HiddenProcess -FilePath $gradlew -Arguments @("--quiet", "testDebugUnitTest") -WorkingDirectory $checkoutPath -TimeoutSeconds 1800
+            $testDetails["command"] = $tests.commandLine
+            $testDetails["exitCode"] = $tests.exitCode
+            $testDetails["durationMs"] = $tests.durationMs
+            $testDetails["timedOut"] = $tests.timedOut
+            $testDetails["outputTail"] = (([string]$tests.stdoutTail + "`n" + [string]$tests.stderrTail).Trim())
+            $projectDetails.timings["unitTestsMs"] = $tests.durationMs
+            if ($tests.timedOut) {
+                $operations["unitTests"] = New-Operation -Outcome "failed" -Reason "Gradle testDebugUnitTest timed out after 1800s." -Details $testDetails
+            }
+            elseif ($tests.error) {
+                $operations["unitTests"] = New-Operation -Outcome "blocked" -Reason ("Could not start the Gradle wrapper: " + $tests.error) -Details $testDetails
+            }
+            elseif ($tests.exitCode -ne 0) {
+                $operations["unitTests"] = New-Operation -Outcome "failed" -Reason "Gradle testDebugUnitTest exited with code $($tests.exitCode). Upstream test failure; not a Rust Studio regression." -Details $testDetails
+            }
+            else {
+                $operations["unitTests"] = New-Operation -Outcome "pass" -Details $testDetails
+            }
+        }
+
+        # --- build through Rust Studio's CLI -------------------------------
+        if (-not $rstudio) {
+            $operations["build"] = New-Operation -Outcome "blocked" -Reason $rstudioMissingReason
+        }
+        else {
+            $build = Invoke-HiddenProcess -FilePath $rstudio -Arguments @("build", "--project", $checkoutPath, "--task", "assembleDebug") -WorkingDirectory $checkoutPath -TimeoutSeconds 1800
+            $buildDetails = [ordered]@{
+                command    = $build.commandLine
+                exitCode   = $build.exitCode
+                durationMs = $build.durationMs
+                timedOut   = $build.timedOut
+                outputTail = (([string]$build.stdoutTail + "`n" + [string]$build.stderrTail).Trim())
+            }
+            $projectDetails.timings["rustStudioBuildMs"] = $build.durationMs
+            if ($build.timedOut) {
+                $operations["build"] = New-Operation -Outcome "failed" -Reason "rstudio build timed out after 1800s." -Details $buildDetails
+            }
+            elseif ($build.error) {
+                $operations["build"] = New-Operation -Outcome "blocked" -Reason ("Could not start rstudio.exe: " + $build.error) -Details $buildDetails
+            }
+            elseif ($build.exitCode -ne 0) {
+                $operations["build"] = New-Operation -Outcome "failed" -Reason "rstudio build exited with code $($build.exitCode)." -Details $buildDetails
+            }
+            else {
+                $operations["build"] = New-Operation -Outcome "pass" -Details $buildDetails
+            }
+        }
+    }
+
+    # --- Rust Studio import ------------------------------------------------
+    if (-not $rstudio) {
+        $operations["rustStudioImport"] = New-Operation -Outcome "blocked" -Reason $rstudioMissingReason
+    }
+    else {
+        $open = Invoke-HiddenProcess -FilePath $rstudio -Arguments @("open", "--project", $checkoutPath, "--json") -WorkingDirectory $checkoutPath -TimeoutSeconds 600
+        $openDetails = [ordered]@{
+            command    = $open.commandLine
+            exitCode   = $open.exitCode
+            durationMs = $open.durationMs
+            timedOut   = $open.timedOut
+            stdoutTail = $open.stdoutTail
+            stderrTail = $open.stderrTail
+        }
+        $projectDetails.timings["rustStudioImportMs"] = $open.durationMs
+        if ($open.timedOut) {
+            $operations["rustStudioImport"] = New-Operation -Outcome "failed" -Reason "rstudio open timed out after 600s." -Details $openDetails
+        }
+        elseif ($open.error) {
+            $operations["rustStudioImport"] = New-Operation -Outcome "blocked" -Reason ("Could not start rstudio.exe: " + $open.error) -Details $openDetails
+        }
+        elseif ($open.exitCode -ne 0) {
+            $operations["rustStudioImport"] = New-Operation -Outcome "failed" -Reason "rstudio open exited with code $($open.exitCode)." -Details $openDetails
+        }
+        else {
+            $operations["rustStudioImport"] = New-Operation -Outcome "pass" -Details $openDetails
+        }
+    }
+
+    # --- navigation --------------------------------------------------------
+    $operations["navigation"] = New-Operation -Outcome "untested" -Reason "Symbol navigation needs an interactive GUI check; no headless navigation command is scripted in this harness yet."
+
+    # --- deployment --------------------------------------------------------
+    $deploymentFixture = [ordered]@{ name = $name; path = $checkoutPath }
+    $operations["deployment"] = Invoke-FixtureDeployment -Fixture $deploymentFixture -ProjectPath $checkoutPath -Facts $facts -DeviceInfo $DeviceInfo
+
+    return [ordered]@{
+        name       = $name
+        kind       = "real"
+        path       = $rawCheckout
+        revision   = $pinned
+        details    = $projectDetails
+        operations = $operations
+    }
+}
+
 function Invoke-HarnessCheck {
     param(
         [Parameter(Mandatory = $true)][string]$Name,
@@ -784,10 +1174,33 @@ if ($DryRun) {
     else {
         $realProjects = @($manifest.realProjects)
         Write-Host "Tier $Tier - pinned real projects ($($realProjects.Count) configured)"
+        $javaInfo = Get-JavaInfo
+        $rstudio = Find-RustStudioBinary -RepoRoot $repoRoot
         foreach ($project in $realProjects) {
+            $checkoutPath = Resolve-CheckoutPath -RepoRoot $repoRoot -Project $project
+            $present = $false
+            if ($checkoutPath) { $present = Test-Path -LiteralPath $checkoutPath }
             Write-Host "  - $($project.name) @ $($project.revision) $($project.url)"
+            Write-Host "    checkout: $checkoutPath"
+            if (-not $present) {
+                Write-Host "    state: blocked - prepared checkout not found (the harness never clones)"
+                continue
+            }
+            $gitInfo = Get-GitRevisionInfo -Path $checkoutPath -Pinned ([string]$project.revision)
+            if ($gitInfo.ok) { Write-Host "    revision: verified $($gitInfo.head)" }
+            else { Write-Host "    revision: blocked - $($gitInfo.reason)" }
+            $req = $project.requirements
+            Write-Host "    requirements: JDK $($req.jdk) (found: $($javaInfo.version)), SDK platform $($req.androidSdk), Gradle $($req.gradle)"
+            Write-Host "    operations: baseline assembleDebug, rustStudioImport (rstudio open), sync (gradlew projects), build (rstudio build), unitTests (testDebugUnitTest when tests exist), navigation (untested), deployment"
         }
-        Write-Host "  NOTE: this scaffold executes tier 0 only; no real project is run."
+        if ($Tier -eq 1) {
+            if ($rstudio) { Write-Host "Rust Studio CLI: $rstudio" }
+            else { Write-Host "Rust Studio CLI: not built - rstudio import/build rows will be blocked" }
+            Write-Host "  NOTE: tier 1 executes pinned checkouts only; missing checkouts are recorded as blocked, never passed."
+        }
+        else {
+            Write-Host "  NOTE: tiers 2 and above are not implemented; no real project is run."
+        }
     }
     Write-Host ""
     Write-Host "Dry run: no command executed, compatibility/results.json not written."
@@ -795,28 +1208,43 @@ if ($DryRun) {
 }
 
 # ---------------------------------------------------------------------------
-# Higher tiers are manifest-only in this scaffold
+# Tiers above 1 are not implemented
 # ---------------------------------------------------------------------------
-if ($Tier -ne 0) {
+if ($Tier -gt 1) {
     Write-Host "Tier $Tier is not implemented in this scaffold." -ForegroundColor Red
-    Write-Host "Tier 0 (fixtures) is the only executable tier. Add pinned projects to realProjects and extend run.ps1 before running higher tiers." -ForegroundColor Red
+    Write-Host "Tier 0 (fixtures) and tier 1 (pinned real projects) are executable. Tiers 2 and above are not." -ForegroundColor Red
     exit 2
 }
 
-# ---------------------------------------------------------------------------
-# Tier 0 - fixtures
-# ---------------------------------------------------------------------------
-$projects = @()
-foreach ($fixture in @($manifest.fixtures)) {
-    Write-Host "Running fixture $($fixture.name)..."
-    $projects += Invoke-FixtureChecks -Fixture $fixture -InventoryConfig $inventoryConfig -RepoRoot $repoRoot -DeviceInfo $deviceInfo
-}
+$tierName = "fixtures"
+if ($Tier -eq 0) {
+    # -----------------------------------------------------------------------
+    # Tier 0 - fixtures
+    # -----------------------------------------------------------------------
+    $projects = @()
+    foreach ($fixture in @($manifest.fixtures)) {
+        Write-Host "Running fixture $($fixture.name)..."
+        $projects += Invoke-FixtureChecks -Fixture $fixture -InventoryConfig $inventoryConfig -RepoRoot $repoRoot -DeviceInfo $deviceInfo
+    }
 
-$checks = @()
-Write-Host "Running harness check: cargo test --locked --test workflow_e2e ..."
-$checks += Invoke-HarnessCheck -Name "workflow_e2e" -CargoArguments @("test", "--locked", "--test", "workflow_e2e") -RepoRoot $repoRoot
-Write-Host "Running harness check: cargo test --locked --test gui ..."
-$checks += Invoke-HarnessCheck -Name "gui" -CargoArguments @("test", "--locked", "--test", "gui") -RepoRoot $repoRoot
+    $checks = @()
+    Write-Host "Running harness check: cargo test --locked --test workflow_e2e ..."
+    $checks += Invoke-HarnessCheck -Name "workflow_e2e" -CargoArguments @("test", "--locked", "--test", "workflow_e2e") -RepoRoot $repoRoot
+    Write-Host "Running harness check: cargo test --locked --test gui ..."
+    $checks += Invoke-HarnessCheck -Name "gui" -CargoArguments @("test", "--locked", "--test", "gui") -RepoRoot $repoRoot
+}
+else {
+    # -----------------------------------------------------------------------
+    # Tier 1 - pinned real projects
+    # -----------------------------------------------------------------------
+    $tierName = "pinned-real-projects"
+    $projects = @()
+    foreach ($project in @($manifest.realProjects)) {
+        Write-Host "Checking real project $($project.name) @ $($project.revision)..."
+        $projects += Invoke-RealProjectChecks -Project $project -InventoryConfig $inventoryConfig -RepoRoot $repoRoot -DeviceInfo $deviceInfo
+    }
+    $checks = @()
+}
 
 # ---------------------------------------------------------------------------
 # Results
@@ -843,13 +1271,15 @@ if ($cargoCommand) { $cargoPath = $cargoCommand.Source }
 $results = [ordered]@{
     schemaVersion = 1
     generatedAt   = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    tier          = 0
-    tierName      = "fixtures"
+    tier          = $Tier
+    tierName      = $tierName
     environment   = [ordered]@{
         os         = [System.Environment]::OSVersion.VersionString
         powershell = $PSVersionTable.PSVersion.ToString()
         androidSdk = $sdkForEnvironment
         javaHome   = $env:JAVA_HOME
+        javaPath   = $javaInfo.java
+        javaVersion = $javaInfo.version
         adb        = $deviceInfo.adb
         devices    = @($deviceInfo.devices)
         cargo      = $cargoPath
